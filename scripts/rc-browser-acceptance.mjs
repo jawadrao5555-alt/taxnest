@@ -2729,15 +2729,16 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   await addressPicker.selectOption(address);
   const deliveryCard = page.locator('[data-delivery-customer]');
   await deliveryCard.waitFor({ state: 'visible' });
-  await saveEvidenceScreenshot(page, 'order-customer-delivery-' + v.width + '.png');
+  await saveEvidenceScreenshot(page, 'order-customer-delivery-' + v.width);
   await page.evaluate(() => {
     const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
     state.setOrderType('takeaway');
   });
   await deliveryCard.waitFor({ state: 'hidden' });
+  await saveEvidenceScreenshot(page, 'order-customer-takeaway-' + v.width);
   await page.locator('[data-order-customer-control]:visible').click();
   await page.locator('[data-selected-customer-review]:visible').getByText(correctedPhone).waitFor();
-  await saveEvidenceScreenshot(page, 'order-customer-takeaway-review-' + v.width + '.png');
+  await saveEvidenceScreenshot(page, 'order-customer-takeaway-review-' + v.width);
   await page.evaluate(customer => {
     const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
     if (state.selectedCustomer.id !== customer.id || state.selectedCustomer.phone !== customer.phone) {

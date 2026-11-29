@@ -263,6 +263,44 @@ class HealthLabWorkflowTest extends TestCase
         $this->get(route('health.lab.orders.show', $order))->assertForbidden();
     }
 
+    public function test_lab_worklist_pagination_keeps_search_stage_and_branch_scope(): void
+    {
+        $company = $this->makeWorkspace('hospital', 'LAB-WORKLIST-PAGES');
+        $main = Branch::create(['company_id' => $company->id, 'name' => 'Main', 'is_active' => true]);
+        $other = Branch::create(['company_id' => $company->id, 'name' => 'Other', 'is_active' => true]);
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $technician = $this->staff($company, 'health_lab_tech');
+        DB::table('branch_user')->insert(['branch_id' => $main->id, 'user_id' => $technician->id]);
+
+        $patient = $this->patient($company, 'PAGE-QA', $main);
+        $unmatched = $this->patient($company, 'PAGE-OTHER', $main);
+        $outsideBranch = $this->patient($company, 'PAGE-BRANCH', $other);
+        $created = now()->toDateTimeString();
+        for ($i = 0; $i < 21; $i++) {
+            $this->operationsOrder($owner, $patient, $created);
+        }
+        $eligibleIds = HealthLabOrder::query()->where('health_patient_id', $patient->id)->latest('id')->pluck('id')->all();
+        $this->operationsOrder($owner, $patient, $created, verified: true);
+        $this->operationsOrder($owner, $unmatched, $created);
+        $this->operationsOrder($owner, $outsideBranch, $created);
+
+        $this->actingAs($technician, 'health');
+        $filters = ['stage' => 'collection', 'q' => 'page-qa'];
+        $page = $this->get(route('health.lab', $filters))->assertOk()->viewData('orders');
+        $this->assertSame(21, $page->total());
+        $this->assertSame(array_slice($eligibleIds, 0, 20), $page->getCollection()->modelKeys());
+
+        $next = $page->nextPageUrl();
+        $this->assertNotNull($next);
+        parse_str((string) parse_url($next, PHP_URL_QUERY), $query);
+        $this->assertEquals($filters + ['page' => '2'], $query);
+        $lastPage = $this->get($next)->assertOk()->viewData('orders');
+        $this->assertSame(array_slice($eligibleIds, 20), $lastPage->getCollection()->modelKeys());
+
+        $unfiltered = $this->get(route('health.lab', ['stage' => 'collection']))->assertOk()->viewData('orders');
+        $this->assertSame(22, $unfiltered->total(), 'The technician must not see another branch in the queue count');
+    }
+
     public function test_opd_visit_links_a_lab_order_with_the_scoped_encounter_context(): void
     {
         $company = $this->makeWorkspace('hospital', 'LAB-OPD', ['lab', 'accounts', 'opd']);

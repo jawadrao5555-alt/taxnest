@@ -12,7 +12,8 @@ final class PreviewSwitchCsv extends Command
         {file : Local UTF-8 CSV with source_id, display_name, optional email and phone}
         {source : Stable source system reference code}
         {scope : Stable approved customer scope reference code}
-        {authorization : Reference to the recorded authorization for this extract}';
+        {authorization : Reference to the recorded authorization for this extract}
+        {--map=* : Assign a canonical field to a source header using field=header (repeat for every mapped field)}';
 
     protected $description = 'Validate an authorized local CSV extract and print a dry-run manifest';
 
@@ -22,6 +23,17 @@ final class PreviewSwitchCsv extends Command
             $this->error('CSV dry runs are available only in local or testing environments.');
 
             return self::FAILURE;
+        }
+
+        $sourceColumns = [];
+        foreach ($this->option('map') as $mapping) {
+            $parts = explode('=', $mapping, 2);
+            if (count($parts) !== 2 || isset($sourceColumns[$parts[0]])) {
+                $this->error('Use one field=header mapping per canonical field.');
+
+                return self::FAILURE;
+            }
+            $sourceColumns[$parts[0]] = $parts[1];
         }
 
         $path = (string) $this->argument('file');
@@ -55,6 +67,7 @@ final class PreviewSwitchCsv extends Command
                 (string) $this->argument('source'),
                 (string) $this->argument('scope'),
                 (string) $this->argument('authorization'),
+                $sourceColumns,
             );
         } catch (InvalidArgumentException $exception) {
             $this->error($exception->getMessage());

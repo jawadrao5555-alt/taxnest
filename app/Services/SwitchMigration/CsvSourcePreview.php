@@ -17,8 +17,10 @@ final class CsvSourcePreview
      * Prepare a customer-master dry run from bytes read from an authorized extract.
      * Only manifest metadata and digests are returned. The authorization reference
      * is supplied by the operator and does not independently verify access.
+     *
+     * @param array<string, string> $sourceColumns Canonical field to source header.
      */
-    public function preview(string $sourceBytes, string $source, string $scope, string $authorizationReference): array
+    public function preview(string $sourceBytes, string $source, string $scope, string $authorizationReference, array $sourceColumns = []): array
     {
         foreach ([$source, $scope, $authorizationReference] as $identifier) {
             if (preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,95}\z/', $identifier) !== 1) {
@@ -59,22 +61,62 @@ final class CsvSourcePreview
                 return $this->report($manifest, 0, [], [$this->issue(1, 'invalid_header')], false);
             }
 
-            $fields = array_map(fn ($field) => strtolower(trim((string) $field)), $header['fields']);
+            $fields = array_map(function ($field) use ($sourceColumns) {
+                $label = trim((string) $field);
+
+                return $sourceColumns === [] ? strtolower($label) : mb_strtolower($label, 'UTF-8');
+            }, $header['fields']);
             $columns = [...self::REQUIRED_FIELDS, ...self::OPTIONAL_FIELDS];
             if (count(array_unique($fields)) !== count($fields)) {
                 return $this->report($manifest, 0, [], [$this->issue(1, 'duplicate_header')], false);
             }
-            if (array_diff(self::REQUIRED_FIELDS, $fields) || array_diff($fields, $columns)) {
+            if ($sourceColumns === [] && (array_diff(self::REQUIRED_FIELDS, $fields) || array_diff($fields, $columns))) {
                 return $this->report($manifest, 0, [], [$this->issue(1, 'invalid_header_columns')], false);
             }
 
-            return $this->scan($stream, $csv, $manifest, $fields, $columns);
+            $columnIndexes = $sourceColumns === [] ? array_flip($fields) : $this->resolveColumns($fields, $columns, $sourceColumns);
+            if ($columnIndexes === null) {
+                return $this->report($manifest, 0, [], [$this->issue(1, 'invalid_column_mapping')], false);
+            }
+            if ($sourceColumns !== []) {
+                // Keep the mapping auditable without exposing source headers.
+                $manifest['source_column_indexes'] = $columnIndexes;
+                $manifest['ignored_source_columns'] = count($fields) - count($columnIndexes);
+            }
+
+            return $this->scan($stream, $csv, $manifest, count($fields), $columnIndexes, $columns);
         } finally {
             fclose($stream);
         }
     }
 
-    private function scan($stream, string $csv, array $manifest, array $fields, array $columns): array
+    /** @return array<string, int>|null Zero-based source offsets in canonical field order. */
+    private function resolveColumns(array $fields, array $columns, array $sourceColumns): ?array
+    {
+        if (array_diff(self::REQUIRED_FIELDS, array_keys($sourceColumns)) || array_diff(array_keys($sourceColumns), $columns)) {
+            return null;
+        }
+
+        $indexes = [];
+        foreach ($columns as $column) {
+            if (!array_key_exists($column, $sourceColumns)) {
+                continue;
+            }
+            $label = $sourceColumns[$column];
+            if (!is_string($label) || trim($label) === '' || !mb_check_encoding($label, 'UTF-8')) {
+                return null;
+            }
+            $index = array_search(mb_strtolower(trim($label), 'UTF-8'), $fields, true);
+            if ($index === false || in_array($index, $indexes, true)) {
+                return null;
+            }
+            $indexes[$column] = $index;
+        }
+
+        return $indexes;
+    }
+
+    private function scan($stream, string $csv, array $manifest, int $headerWidth, array $columnIndexes, array $columns): array
     {
         $seen = [];
         $accepted = [];
@@ -96,13 +138,15 @@ final class CsvSourcePreview
                 $complete = false;
                 continue;
             }
-            if (count($record['fields']) !== count($fields)) {
+            if (count($record['fields']) !== $headerWidth) {
                 $issues[] = $this->issue($number, 'column_count_mismatch');
                 continue;
             }
 
-            $values = array_combine($fields, array_map(fn ($field) => trim((string) $field), $record['fields']));
-            $canonical = array_replace(array_fill_keys($columns, ''), $values);
+            $canonical = array_fill_keys($columns, '');
+            foreach ($columnIndexes as $column => $index) {
+                $canonical[$column] = trim((string) $record['fields'][$index]);
+            }
             $sourceId = $canonical['source_id'];
             if (preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $sourceId) !== 1) {
                 $issues[] = $this->issue($number, 'invalid_source_id');

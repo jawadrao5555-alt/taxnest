@@ -521,6 +521,7 @@ class RequestedPackageSignupTest extends TestCase
 
     public function test_approval_activates_the_explicitly_configured_di_period(): void
     {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(12, 0));
         $plan = $this->plan('Business', 'di');
         $company = $this->pendingCompany('di', $plan, 'quarterly');
 
@@ -531,11 +532,13 @@ class RequestedPackageSignupTest extends TestCase
         $this->assertSame('quarterly', $sub->billing_cycle);
         // Explicit quarterly total; no invented short-cycle discount.
         $this->assertSame(8700.0, (float) $sub->final_price);
-        $this->assertSame(3, (int) $sub->start_date->diffInMonths($sub->end_date), 'Expiry must match the configured cycle charged');
+        $this->assertSame('2026-11-29', $sub->start_date->toDateString());
+        $this->assertSame('2027-02-28', $sub->end_date->toDateString(), 'Quarterly expiry clamps to the last day of February');
     }
 
     public function test_approval_activates_a_di_package_annually_when_no_cycle_was_stored(): void
     {
+        $this->travelTo(now()->setDate(2028, 2, 29)->setTime(12, 0));
         $plan = $this->plan('Business', 'di');
         $company = $this->pendingCompany('di', $plan, null);
 
@@ -543,11 +546,13 @@ class RequestedPackageSignupTest extends TestCase
 
         $this->assertSame('annual', $sub->billing_cycle);
         $this->assertSame(33840.0, (float) $sub->final_price);
-        $this->assertSame(12, (int) $sub->start_date->diffInMonths($sub->end_date));
+        $this->assertSame('2028-02-29', $sub->start_date->toDateString());
+        $this->assertSame('2029-02-28', $sub->end_date->toDateString());
     }
 
     public function test_approval_activates_an_fbr_package_for_a_full_year(): void
     {
+        $this->travelTo(now()->setDate(2028, 2, 29)->setTime(12, 0));
         $plan = $this->plan('Business', 'fbrpos');
         $company = $this->pendingCompany('fbrpos', $plan, 'annual');
 
@@ -556,7 +561,8 @@ class RequestedPackageSignupTest extends TestCase
         $this->assertSame('annual', $sub->billing_cycle);
         // 23 Aug 2026: fbrpos price IS the yearly rate — never ×12 again.
         $this->assertSame(3000.0, (float) $sub->final_price);
-        $this->assertSame(12, (int) $sub->start_date->diffInMonths($sub->end_date));
+        $this->assertSame('2028-02-29', $sub->start_date->toDateString());
+        $this->assertSame('2029-02-28', $sub->end_date->toDateString());
     }
 
     public function test_missing_or_unactivated_short_request_requires_review_without_annual_fallback(): void

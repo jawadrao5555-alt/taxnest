@@ -53,6 +53,63 @@ class SwitchCsvSourcePreviewTest extends TestCase
         self::assertSame(['duplicate_source_id', 'duplicate_source_id', 'duplicate_source_id'], array_column($result['issues'], 'code'));
     }
 
+    public function test_explicit_source_mapping_keeps_canonical_checksums_and_omits_headers_and_values(): void
+    {
+        $preview = new CsvSourcePreview();
+        $canonical = $preview->preview(
+            "source_id,display_name,email\na-11,Example Customer,example@example.invalid\n",
+            'source', 'scope', 'approval-1',
+        );
+        $mapped = $preview->preview(
+            "Private Ref,Contact Mail,Customer Label,Internal Note\na-11,example@example.invalid,Example Customer,private-detail\n",
+            'source', 'scope', 'approval-1',
+            ['display_name' => 'Customer Label', 'source_id' => ' private ref ', 'email' => 'CONTACT MAIL'],
+        );
+
+        self::assertSame('valid', $mapped['status']);
+        self::assertSame($canonical['record_checksums'], $mapped['record_checksums']);
+        self::assertNotSame($canonical['input_sha256'], $mapped['input_sha256']);
+        self::assertArrayNotHasKey('source_column_indexes', $canonical);
+        self::assertSame(['source_id' => 0, 'display_name' => 2, 'email' => 1], $mapped['source_column_indexes']);
+        self::assertSame(1, $mapped['ignored_source_columns']);
+        $json = json_encode($mapped, JSON_THROW_ON_ERROR);
+        foreach (['Private Ref', 'Contact Mail', 'Customer Label', 'Internal Note', 'Example Customer', 'private-detail'] as $privateValue) {
+            self::assertStringNotContainsString($privateValue, $json);
+        }
+    }
+
+    #[DataProvider('invalidMappings')]
+    public function test_invalid_explicit_mapping_fails_before_any_record_is_accepted(array $mapping): void
+    {
+        $report = (new CsvSourcePreview())->preview("Ref,Full Name\na-11,Example Customer\n", 'source', 'scope', 'approval-1', $mapping);
+
+        self::assertSame('rejected', $report['status']);
+        self::assertSame(0, $report['observed_records']);
+        self::assertFalse($report['record_scan_complete']);
+        self::assertSame([['record' => 1, 'code' => 'invalid_column_mapping']], $report['issues']);
+    }
+
+    public static function invalidMappings(): array
+    {
+        return [
+            'missing required field' => [['source_id' => 'Ref']],
+            'missing source header' => [['source_id' => 'Ref', 'display_name' => 'Absent']],
+            'one header for two fields' => [['source_id' => 'Ref', 'display_name' => ' ref ']],
+            'unexpected canonical field' => [['source_id' => 'Ref', 'display_name' => 'Full Name', 'other' => 'Extra']],
+        ];
+    }
+
+    public function test_explicit_mapping_still_validates_each_records_original_column_count(): void
+    {
+        $report = (new CsvSourcePreview())->preview(
+            "Ref,Full Name,Ignored\na-11,Example Customer\n", 'source', 'scope', 'approval-1',
+            ['source_id' => 'Ref', 'display_name' => 'Full Name'],
+        );
+
+        self::assertSame('rejected', $report['status']);
+        self::assertSame([['record' => 2, 'code' => 'column_count_mismatch']], $report['issues']);
+    }
+
     public static function invalidFiles(): array
     {
         return [

@@ -132,6 +132,87 @@ class DistributionStockLedgerTest extends TestCase
         $this->assertDatabaseCount('distribution_stock_movements', 0);
     }
 
+    public function test_stock_view_preserves_exact_balances_and_paginates_original_movements(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('READ-ONE');
+        $ledger = new DistributionStockLedger;
+        $empty = $ledger->stockAt($actor, $warehouse, $item);
+        $this->assertSame(0, $empty['quantity_base_units']);
+        $this->assertSame([], $empty['movements']);
+        $this->assertNull($empty['next_before_movement_id']);
+
+        $oldest = $ledger->record($actor, $warehouse, $units['carton'], '1.25', (string) Str::uuid());
+        $middle = $ledger->record($actor, $warehouse, $units['pack'], '-1', (string) Str::uuid());
+        $latest = $ledger->record($actor, $warehouse, $units['piece'], '-3', (string) Str::uuid());
+        DB::table('distribution_item_units')->where('id', $units['carton'])->update(['base_units_per_unit' => 48]);
+
+        $firstPage = $ledger->stockAt($actor, $warehouse, $item, 2);
+        $this->assertSame('MAIN', $firstPage['warehouse']['code']);
+        $this->assertSame('ITEM-01', $firstPage['item']['sku']);
+        $this->assertSame('piece', $firstPage['item']['base_unit']);
+        $this->assertSame(21, $firstPage['quantity_base_units']);
+        $this->assertSame([(int) $latest->id, (int) $middle->id], array_column($firstPage['movements'], 'id'));
+        $this->assertSame((int) $middle->id, $firstPage['next_before_movement_id']);
+
+        $ledger->record($actor, $warehouse, $units['piece'], '1', (string) Str::uuid());
+        $secondPage = $ledger->stockAt($actor, $warehouse, $item, 2, $firstPage['next_before_movement_id']);
+        $this->assertSame(22, $secondPage['quantity_base_units']);
+        $this->assertSame([(int) $oldest->id], array_column($secondPage['movements'], 'id'));
+        $this->assertSame('1.250000', $secondPage['movements'][0]['quantity']);
+        $this->assertSame(24, $secondPage['movements'][0]['base_units_per_unit']);
+        $this->assertSame(30, $secondPage['movements'][0]['balance_after_base_units']);
+        $this->assertArrayNotHasKey('request_key', $secondPage['movements'][0]);
+        $this->assertArrayNotHasKey('recorded_by', $secondPage['movements'][0]);
+        $this->assertNull($secondPage['next_before_movement_id']);
+        $this->assertDatabaseCount('distribution_stock_movements', 4);
+    }
+
+    public function test_stock_view_rejects_foreign_stock_inactive_actors_and_invalid_cursors(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('READ-TWO');
+        [$other, $otherWarehouse, $otherItem, $otherUnits] = $this->tenant('READ-THREE');
+        $staff = User::factory()->create(['company_id' => $actor->company_id, 'role' => 'employee', 'is_active' => true]);
+        $inactive = User::factory()->create(['company_id' => $actor->company_id, 'role' => 'company_admin', 'is_active' => true]);
+        User::query()->whereKey($inactive->id)->update(['is_active' => false]);
+        $ledger = new DistributionStockLedger;
+        $ownMovement = $ledger->record($actor, $warehouse, $units['piece'], '3', (string) Str::uuid());
+        $foreignMovement = $ledger->record($other, $otherWarehouse, $otherUnits['piece'], '9', (string) Str::uuid());
+
+        foreach ([
+            [$actor, $otherWarehouse, $item, 404],
+            [$actor, $warehouse, $otherItem, 404],
+            [$staff, $warehouse, $item, 403],
+            [$inactive, $warehouse, $item, 403],
+        ] as [$user, $targetWarehouse, $targetItem, $status]) {
+            $this->assertStockAccessDenied(fn () => $ledger->stockAt($user, $targetWarehouse, $targetItem), $status);
+        }
+        $bounded = $ledger->stockAt($actor, $warehouse, $item, 10, $foreignMovement->id);
+        $this->assertSame(3, $bounded['quantity_base_units']);
+        $this->assertSame([(int) $ownMovement->id], array_column($bounded['movements'], 'id'));
+        $this->assertInvalid(fn () => $ledger->stockAt($actor, $warehouse, $item, 101), 'page_size');
+        $this->assertInvalid(fn () => $ledger->stockAt($actor, $warehouse, $item, 10, 0), 'before_movement_id');
+
+        app()->instance('currentCompanyId', $other->company_id);
+        try {
+            $this->assertStockAccessDenied(fn () => $ledger->stockAt($actor, $warehouse, $item), 403);
+        } finally {
+            app()->forgetInstance('currentCompanyId');
+        }
+        Company::query()->whereKey($actor->company_id)->update(['company_status' => 'suspended']);
+        $this->assertStockAccessDenied(fn () => $ledger->stockAt($actor, $warehouse, $item), 403);
+        $this->assertDatabaseCount('distribution_stock_movements', 2);
+    }
+
+    private function assertStockAccessDenied(callable $read, int $status): void
+    {
+        try {
+            $read();
+            $this->fail('An unauthorized stock read succeeded.');
+        } catch (HttpException $error) {
+            $this->assertSame($status, $error->getStatusCode());
+        }
+    }
+
     private function tenant(string $code): array
     {
         $company = Company::create([

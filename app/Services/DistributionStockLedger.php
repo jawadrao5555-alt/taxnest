@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Company;
 use App\Models\DistributionStockMovement;
 use App\Models\User;
 use Brick\Math\BigDecimal;
@@ -16,9 +17,7 @@ final class DistributionStockLedger
 {
     public function record(User $actor, int $warehouseId, int $unitId, string $quantity, string $requestKey): DistributionStockMovement
     {
-        $companyId = (int) $actor->company_id;
-        abort_unless($actor->exists && $companyId && User::query()->whereKey($actor->getKey())
-            ->where('company_id', $companyId)->where('role', 'company_admin')->where('is_active', true)->exists(), 403);
+        $companyId = $this->administratorCompanyId($actor);
         if (! Str::isUuid($requestKey)) {
             throw ValidationException::withMessages(['request_key' => 'Use a valid request key.']);
         }
@@ -77,6 +76,71 @@ final class DistributionStockLedger
             // A simultaneous retry for another warehouse can race the tenant-wide key.
             return $this->replay($companyId, $requestKey, $warehouseId, $unitId, $quantity) ?? throw $exception;
         }
+    }
+
+    /**
+     * Current balance and one newest-first page for a single warehouse and item.
+     * The current balance can change between pages; the cursor advances through
+     * the immutable movement rows without repeating newer movements.
+     */
+    public function stockAt(User $actor, int $warehouseId, int $itemId, int $pageSize = 50, ?int $beforeMovementId = null): array
+    {
+        $companyId = $this->administratorCompanyId($actor);
+        if (app()->bound('currentCompanyId') && app('currentCompanyId')) {
+            abort_unless((int) app('currentCompanyId') === $companyId, 403);
+        }
+        abort_unless(Company::query()->whereKey($companyId)->where('company_status', 'active')->exists(), 403);
+
+        if ($pageSize < 1 || $pageSize > 100) {
+            throw ValidationException::withMessages(['page_size' => 'Choose between 1 and 100 movements per page.']);
+        }
+        if ($beforeMovementId !== null && $beforeMovementId < 1) {
+            throw ValidationException::withMessages(['before_movement_id' => 'Use a positive movement ID.']);
+        }
+
+        return DB::transaction(function () use ($companyId, $warehouseId, $itemId, $pageSize, $beforeMovementId) {
+            // Readers share the warehouse lock. Posts take it exclusively before
+            // writing either ledger table, so the balance and page agree.
+            $warehouse = DB::table('distribution_warehouses')->where('company_id', $companyId)
+                ->where('id', $warehouseId)->sharedLock()->first(['id', 'code', 'name']);
+            abort_unless($warehouse, 404);
+            $item = DB::table('distribution_items')->where('company_id', $companyId)
+                ->where('id', $itemId)->first(['id', 'sku', 'name', 'base_unit']);
+            abort_unless($item, 404);
+
+            $stockKey = ['company_id' => $companyId, 'warehouse_id' => $warehouseId, 'item_id' => $itemId];
+            $balance = DB::table('distribution_stock_balances')->where($stockKey)->value('quantity_base_units');
+            $rows = DistributionStockMovement::query()->where($stockKey)
+                ->when($beforeMovementId !== null, fn ($query) => $query->where('id', '<', $beforeMovementId))
+                ->orderByDesc('id')->limit($pageSize + 1)
+                ->get(['id', 'quantity', 'unit_code', 'base_units_per_unit', 'delta_base_units', 'balance_after_base_units', 'created_at']);
+            $page = $rows->take($pageSize);
+
+            return [
+                'warehouse' => (array) $warehouse,
+                'item' => (array) $item,
+                'quantity_base_units' => (int) ($balance ?? 0),
+                'movements' => $page->map(fn (DistributionStockMovement $movement) => [
+                    'id' => (int) $movement->id,
+                    'quantity' => $movement->quantity,
+                    'unit_code' => $movement->unit_code,
+                    'base_units_per_unit' => $movement->base_units_per_unit,
+                    'delta_base_units' => $movement->delta_base_units,
+                    'balance_after_base_units' => $movement->balance_after_base_units,
+                    'created_at' => $movement->created_at->toISOString(),
+                ])->all(),
+                'next_before_movement_id' => $rows->count() > $pageSize ? (int) $page->last()->id : null,
+            ];
+        }, 3);
+    }
+
+    private function administratorCompanyId(User $actor): int
+    {
+        $companyId = (int) $actor->company_id;
+        abort_unless($actor->exists && $companyId && User::query()->whereKey($actor->getKey())
+            ->where('company_id', $companyId)->where('role', 'company_admin')->where('is_active', true)->exists(), 403);
+
+        return $companyId;
     }
 
     private function replay(int $companyId, string $requestKey, int $warehouseId, int $unitId, BigDecimal $quantity): ?DistributionStockMovement

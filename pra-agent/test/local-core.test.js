@@ -263,6 +263,7 @@ function fakeSafeStorage() {
             items: [{ name: 'Tea', quantity: 2, unit_price: 100, line_total: 200 }],
             totals: { subtotal: 200, discount_amount: 0, tax_amount: 32, total_amount: 232 },
             discount_type: 'percentage', discount_value: 0,
+            customer_id: 71, customer_name: 'Synthetic customer', customer_phone: '03340000111',
         });
         const first = accept()(owner, sale('offline-uuid-00000001'));
         assert.strictEqual(first.status, 'accepted_local');
@@ -270,6 +271,9 @@ function fakeSafeStorage() {
         assert.strictEqual(accept()(owner, sale('offline-uuid-00000001')).status, 'duplicate');
         store.close();
         store = new EventStore(options);
+        const persisted = store.pending()[0].payload.sale;
+        assert.strictEqual(persisted.customer_id, 71);
+        assert.strictEqual(persisted.customer_phone, '03340000111');
         for (const sessionScope of [{ ...scope, user_id: '4' }, { ...scope, branch_id: '5' }]) {
             assert.deepStrictEqual(accept(sessionScope)(owner, {
                 ...sale('offline-uuid-00000001'), scope: sessionScope,

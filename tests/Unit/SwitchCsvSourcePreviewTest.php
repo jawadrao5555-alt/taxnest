@@ -110,6 +110,41 @@ class SwitchCsvSourcePreviewTest extends TestCase
         self::assertSame([['record' => 2, 'code' => 'column_count_mismatch']], $report['issues']);
     }
 
+    public function test_a_valid_looking_extract_must_match_the_expected_source_count_when_supplied(): void
+    {
+        $preview = new CsvSourcePreview();
+        $input = "source_id,display_name\na-11,Example Customer\n";
+        $default = $preview->preview($input, 'source', 'scope', 'approval-1');
+        $matched = $preview->preview($input, 'source', 'scope', 'approval-1', expectedRecords: 1);
+        $mismatch = $preview->preview($input, 'source', 'scope', 'approval-1', expectedRecords: 2);
+
+        self::assertArrayNotHasKey('expected_source_records', $default);
+        self::assertArrayNotHasKey('source_count_reconciliation', $default);
+        self::assertSame('valid', $matched['status']);
+        self::assertSame('matched', $matched['source_count_reconciliation']);
+        self::assertSame('rejected', $mismatch['status']);
+        self::assertSame('mismatch', $mismatch['source_count_reconciliation']);
+        self::assertSame(2, $mismatch['expected_source_records']);
+        self::assertSame(1, $mismatch['observed_records']);
+        self::assertSame([['record' => null, 'code' => 'source_record_count_mismatch']], $mismatch['issues']);
+        self::assertSame($default['record_checksums'], $mismatch['record_checksums']);
+        self::assertSame($default['input_sha256'], $mismatch['input_sha256']);
+    }
+
+    public function test_an_incomplete_scan_does_not_claim_to_match_the_expected_count(): void
+    {
+        $report = (new CsvSourcePreview())->preview(
+            "source_id,display_name\na-11,\"Unclosed quote\n",
+            'source', 'scope', 'approval-1', expectedRecords: 1,
+        );
+
+        self::assertSame('rejected', $report['status']);
+        self::assertSame('scan_incomplete', $report['source_count_reconciliation']);
+        self::assertSame(1, $report['observed_records']);
+        self::assertFalse($report['record_scan_complete']);
+        self::assertSame([['record' => 2, 'code' => 'malformed_record']], $report['issues']);
+    }
+
     public static function invalidFiles(): array
     {
         return [

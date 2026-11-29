@@ -13,7 +13,8 @@ final class PreviewSwitchCsv extends Command
         {source : Stable source system reference code}
         {scope : Stable approved customer scope reference code}
         {authorization : Reference to the recorded authorization for this extract}
-        {--map=* : Assign a canonical field to a source header using field=header (repeat for every mapped field)}';
+        {--map=* : Assign a canonical field to a source header using field=header (repeat for every mapped field)}
+        {--expected-records= : Independent source count for the same scope, excluding the header}';
 
     protected $description = 'Validate an authorized local CSV extract and print a dry-run manifest';
 
@@ -34,6 +35,16 @@ final class PreviewSwitchCsv extends Command
                 return self::FAILURE;
             }
             $sourceColumns[$parts[0]] = $parts[1];
+        }
+
+        $expectedRecords = $this->option('expected-records');
+        if ($expectedRecords !== null || $this->input->hasParameterOption('--expected-records', true)) {
+            $expectedRecords = filter_var($expectedRecords, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+            if ($expectedRecords === false) {
+                $this->error('Use a non-negative expected source record count.');
+
+                return self::FAILURE;
+            }
         }
 
         $path = (string) $this->argument('file');
@@ -68,6 +79,7 @@ final class PreviewSwitchCsv extends Command
                 (string) $this->argument('scope'),
                 (string) $this->argument('authorization'),
                 $sourceColumns,
+                $expectedRecords,
             );
         } catch (InvalidArgumentException $exception) {
             $this->error($exception->getMessage());

@@ -17,10 +17,19 @@ final class CsvSourcePreview
      * Prepare a customer-master dry run from bytes read from an authorized extract.
      * Only manifest metadata and digests are returned. The authorization reference
      * is supplied by the operator and does not independently verify access.
+     * The optional expected count must come from a separate count of the same
+     * source scope, excluding the CSV header.
      *
      * @param array<string, string> $sourceColumns Canonical field to source header.
      */
-    public function preview(string $sourceBytes, string $source, string $scope, string $authorizationReference, array $sourceColumns = []): array
+    public function preview(
+        string $sourceBytes,
+        string $source,
+        string $scope,
+        string $authorizationReference,
+        array $sourceColumns = [],
+        ?int $expectedRecords = null,
+    ): array
     {
         foreach ([$source, $scope, $authorizationReference] as $identifier) {
             if (preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,95}\z/', $identifier) !== 1) {
@@ -29,6 +38,9 @@ final class CsvSourcePreview
         }
         if (strlen($sourceBytes) > self::MAX_BYTES) {
             throw new InvalidArgumentException('The CSV extract exceeds the preview size limit.');
+        }
+        if ($expectedRecords !== null && $expectedRecords < 0) {
+            throw new InvalidArgumentException('Use a non-negative expected source record count.');
         }
 
         $manifest = [
@@ -41,6 +53,9 @@ final class CsvSourcePreview
             'input_sha256' => hash('sha256', $sourceBytes),
             'input_bytes' => strlen($sourceBytes),
         ];
+        if ($expectedRecords !== null) {
+            $manifest['expected_source_records'] = $expectedRecords;
+        }
         if (str_contains($sourceBytes, "\0") || !mb_check_encoding($sourceBytes, 'UTF-8')) {
             return $this->report($manifest, 0, [], [$this->issue(null, 'invalid_text_encoding')], false);
         }
@@ -217,6 +232,18 @@ final class CsvSourcePreview
 
     private function report(array $manifest, int $records, array $accepted, array $issues, bool $complete): array
     {
+        if (isset($manifest['expected_source_records'])) {
+            $reconciliation = 'scan_incomplete';
+            if ($complete) {
+                $reconciliation = 'matched';
+                if ($records !== $manifest['expected_source_records']) {
+                    $reconciliation = 'mismatch';
+                    $issues[] = $this->issue(null, 'source_record_count_mismatch');
+                }
+            }
+            $manifest['source_count_reconciliation'] = $reconciliation;
+        }
+
         usort($issues, fn ($left, $right) => ($left['record'] ?? 0) <=> ($right['record'] ?? 0));
         $acceptedCount = count($accepted);
 

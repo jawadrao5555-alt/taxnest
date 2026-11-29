@@ -73,6 +73,33 @@ class PreviewSwitchCsvCommandTest extends TestCase
         }
     }
 
+    public function test_expected_count_mismatch_exits_unsuccessfully_with_a_manifest(): void
+    {
+        $file = tmpfile();
+        self::assertIsResource($file);
+        try {
+            fwrite($file, "source_id,display_name\nref-1,Synthetic Customer\n");
+            $args = [
+                'file' => stream_get_meta_data($file)['uri'],
+                'source' => 'fixture-source',
+                'scope' => 'scope-1',
+                'authorization' => 'approval-001',
+                '--expected-records' => '2',
+            ];
+
+            self::assertSame(1, Artisan::call('switch:preview-csv', $args));
+            $manifest = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(2, $manifest['expected_source_records']);
+            self::assertSame('mismatch', $manifest['source_count_reconciliation']);
+
+            $args['--expected-records'] = '-1';
+            self::assertSame(1, Artisan::call('switch:preview-csv', $args));
+            self::assertStringContainsString('Use a non-negative expected source record count.', Artisan::output());
+        } finally {
+            fclose($file);
+        }
+    }
+
     public function test_unsupported_stream_wrappers_are_rejected(): void
     {
         $this->artisan('switch:preview-csv', [

@@ -120,6 +120,24 @@
             </div>
         </div>
 
+        @php($remindersUser = auth('pos')->user())
+        @if($remindersUser && in_array($remindersUser->pos_role ?? $remindersUser->role ?? '', ['pos_admin', 'pos_manager', 'company_admin'], true)
+            && !session('impersonation.readonly') && $company->status !== 'pending' && $company->company_status !== 'pending'
+            && isset($company->pos_inactive_regulars_hidden))
+            <form id="customer-reminders" method="POST" action="{{ route('pos.settings.customer-reminders') }}"
+                  class="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border bg-white dark:bg-gray-900">
+                @csrf
+                <input type="hidden" name="hidden" value="{{ $company->pos_inactive_regulars_hidden ? '0' : '1' }}">
+                <div>
+                    <h2 class="text-sm font-extrabold text-gray-900 dark:text-white">{{ __('pos.inactive_regulars_title') }}</h2>
+                    <p class="text-xs text-gray-600 dark:text-gray-300">{{ __('pos.ic_visibility_help') }}</p>
+                </div>
+                <button type="submit" class="px-3 py-2 rounded-lg border text-sm font-semibold">
+                    {{ __($company->pos_inactive_regulars_hidden ? 'pos.ic_show_card' : 'pos.ic_hide_card') }}
+                </button>
+            </form>
+        @endif
+
         {{-- ═══════════ POS STYLE — Full vs Saaf (owner, 22 Jul 2026) ═══════════ --}}
         <section id="style" x-data="{ curStyle: '{{ $curStyle }}', savingStyle: false, moreStyles: {{ $onFancy ? 'true' : 'false' }},
             setStyle(s) {

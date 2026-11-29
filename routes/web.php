@@ -1248,6 +1248,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     // controller enforces the admin/manager allowlist with a true 403 so the
     // card can roll the row back instead of silently "succeeding".
     Route::post('/customers/alert-dismiss', [PosController::class, 'dismissInactiveRegular'])->name('pos.customers.alert-dismiss');
+    Route::post('/settings/customer-reminders', [PosController::class, 'updateInactiveRegularsVisibility'])->name('pos.settings.customer-reminders');
 
     // Category-native service operations. Hotel is deliberately excluded by
     // PosServiceWorkflowProfiles; its stays/folio workflow remains canonical.

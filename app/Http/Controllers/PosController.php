@@ -2180,7 +2180,9 @@ class PosController extends Controller
         // Task 1161: "Purane customer khamosh hain" — repeat customers whose
         // last order is older than the inactivity window (cached per company,
         // no cron). Admin/manager-only card, same visibility as pending bills.
-        $inactiveRegulars = $isAdmin ? \App\Services\PosRepeatCustomerAlert::listFor($companyId) : collect();
+        $inactiveRegulars = $isAdmin && !$company->pos_inactive_regulars_hidden
+            ? \App\Services\PosRepeatCustomerAlert::listFor($companyId)
+            : collect();
 
         // Task 1197: per-cashier selector data for the day figures
         // (admin/manager only — an isolated cashier is forced onto self and
@@ -12061,35 +12063,47 @@ class PosController extends Controller
      */
     public function dismissInactiveRegular(Request $request)
     {
-        $user = auth('pos')->user();
-        // Same audience as the card itself — cashiers never see it.
-        $isAdmin = $user && in_array($user->pos_role ?? $user->role ?? '', ['pos_admin', 'pos_manager', 'company_admin'], true);
-        if (!$isAdmin) {
-            abort(403, 'Only POS administrators can clear customer alerts.');
+        $company = $this->inactiveRegularsAdminCompany($request);
+        $validated = $request->validate([
+            'all' => 'sometimes|boolean',
+            'customer_id' => [$request->boolean('all') ? 'prohibited' : 'required', 'integer', 'min:1'],
+        ]);
+        $customerId = isset($validated['customer_id']) ? (int) $validated['customer_id'] : null;
+        if ($customerId !== null) {
+            abort_unless(PosCustomer::where('company_id', $company->id)->whereKey($customerId)->exists(), 404);
         }
+        abort_unless(Schema::hasTable('pos_customer_alert_dismissals'), 503);
 
-        $companyId = app('currentCompanyId');
-        $customerId = (int) $request->input('customer_id');
-
-        // Company scope first: an id from another shop must not even be looked up.
-        $exists = PosCustomer::where('company_id', $companyId)->whereKey($customerId)->exists();
-        if (!$exists) {
-            return response()->json(['success' => false, 'message' => __('pos.failed_word')], 404);
-        }
-
-        if (!\App\Services\PosRepeatCustomerAlert::dismiss($companyId, $customerId, $user->id)) {
-            // Already gone from the list (someone else cleared it, or the
-            // customer ordered again) — the card just needs a refresh.
-            return response()->json([
-                'success' => true,
-                'remaining' => \App\Services\PosRepeatCustomerAlert::listFor($companyId)->count(),
-            ]);
-        }
-
+        \App\Services\PosRepeatCustomerAlert::dismissCurrent((int) $company->id, $customerId, auth('pos')->id());
         return response()->json([
             'success' => true,
-            'remaining' => \App\Services\PosRepeatCustomerAlert::listFor($companyId)->count(),
+            'remaining' => \App\Services\PosRepeatCustomerAlert::listFor((int) $company->id)->count(),
         ]);
+    }
+
+    public function updateInactiveRegularsVisibility(Request $request)
+    {
+        $company = $this->inactiveRegularsAdminCompany($request);
+        $request->validate(['hidden' => 'required|boolean']);
+        abort_unless(Schema::hasColumn('companies', 'pos_inactive_regulars_hidden'), 503);
+        Company::query()->whereKey($company->getKey())->update([
+            'pos_inactive_regulars_hidden' => $request->boolean('hidden'),
+        ]);
+
+        return $request->expectsJson()
+            ? response()->json(['success' => true])
+            : redirect(route('pos.customize').'#customer-reminders')->with('success', __('pos.ic_visibility_saved'));
+    }
+
+    private function inactiveRegularsAdminCompany(Request $request): Company
+    {
+        $user = auth('pos')->user();
+        abort_unless($user && in_array($user->pos_role ?? $user->role ?? '', ['pos_admin', 'pos_manager', 'company_admin'], true), 403);
+        abort_if($request->session()->get('impersonation.readonly'), 403);
+        $company = Company::findOrFail(app('currentCompanyId'));
+        abort_if($company->status === 'pending' || $company->company_status === 'pending', 403);
+
+        return $company;
     }
 
     private function dashboardCashier(Request $request, ?User $user): ?int

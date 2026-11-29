@@ -115,24 +115,37 @@ class PosRepeatCustomerAlert
             return false;
         }
 
-        // The stamp comes from the SERVER's own list, never from the request —
-        // otherwise a stale/forged value could silence a customer for good.
-        $row = self::rawFor($companyId)->firstWhere('id', $customerId);
-        if (!$row) {
-            return false;
-        }
+        return self::dismissCurrent($companyId, $customerId, $userId) > 0;
+    }
 
-        DB::table('pos_customer_alert_dismissals')->updateOrInsert(
-            ['company_id' => $companyId, 'customer_id' => $customerId],
-            [
-                'last_order_at' => $row['last_order_at'],
-                'dismissed_by' => $userId,
-                'updated_at' => now(),
-                'created_at' => now(),
-            ]
-        );
+    public static function dismissCurrent(int $companyId, ?int $customerId, ?int $userId): int
+    {
+        return DB::transaction(function () use ($companyId, $customerId, $userId) {
+            // Serialize dismissals from different counters in the same shop.
+            DB::table('companies')->where('id', $companyId)->lockForUpdate()->first(['id']);
+            $rows = self::listFor($companyId);
+            if ($customerId !== null) {
+                $rows = $rows->where('id', $customerId);
+            }
 
-        return true;
+            $now = now();
+            foreach ($rows->chunk(100) as $chunk) {
+                DB::table('pos_customer_alert_dismissals')->upsert(
+                    $chunk->map(fn ($row) => [
+                        'company_id' => $companyId,
+                        'customer_id' => $row['id'],
+                        'last_order_at' => $row['last_order_at'],
+                        'dismissed_by' => $userId,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ])->values()->all(),
+                    ['company_id', 'customer_id'],
+                    ['last_order_at', 'dismissed_by', 'updated_at'],
+                );
+            }
+
+            return $rows->count();
+        });
     }
 
     /** customer_id => handled-up-to last_order_at, for this company. */

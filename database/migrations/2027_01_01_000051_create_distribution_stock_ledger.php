@@ -65,6 +65,7 @@ return new class extends Migration
             $table->unsignedBigInteger('balance_after_base_units');
             $table->unsignedBigInteger('recorded_by');
             $table->timestamp('created_at');
+            $table->unique(['company_id', 'id'], 'dist_movement_identity');
             $table->unique(['company_id', 'request_key'], 'dist_movement_request');
             $table->index(['company_id', 'warehouse_id', 'item_id', 'id'], 'dist_movement_history');
             $table->foreign(['company_id', 'warehouse_id'], 'dist_movement_warehouse_fk')
@@ -72,10 +73,25 @@ return new class extends Migration
             $table->foreign(['company_id', 'item_id', 'item_unit_id'], 'dist_movement_unit_fk')
                 ->references(['company_id', 'item_id', 'id'])->on('distribution_item_units')->restrictOnDelete();
         });
+
+        Schema::create('distribution_stock_transfers', function (Blueprint $table) {
+            $table->unsignedBigInteger('company_id');
+            $table->uuid('request_key');
+            $table->unsignedBigInteger('source_movement_id');
+            $table->unsignedBigInteger('destination_movement_id');
+            $table->primary(['company_id', 'request_key'], 'dist_transfer_request');
+            $table->unique(['company_id', 'source_movement_id'], 'dist_transfer_source_identity');
+            $table->unique(['company_id', 'destination_movement_id'], 'dist_transfer_destination_identity');
+            $table->foreign(['company_id', 'source_movement_id'], 'dist_transfer_source_fk')
+                ->references(['company_id', 'id'])->on('distribution_stock_movements')->restrictOnDelete();
+            $table->foreign(['company_id', 'destination_movement_id'], 'dist_transfer_destination_fk')
+                ->references(['company_id', 'id'])->on('distribution_stock_movements')->restrictOnDelete();
+        });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('distribution_stock_transfers');
         Schema::dropIfExists('distribution_stock_movements');
         Schema::dropIfExists('distribution_stock_balances');
         Schema::dropIfExists('distribution_item_units');

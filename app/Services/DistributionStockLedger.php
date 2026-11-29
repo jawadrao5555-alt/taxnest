@@ -18,14 +18,8 @@ final class DistributionStockLedger
     public function record(User $actor, int $warehouseId, int $unitId, string $quantity, string $requestKey): DistributionStockMovement
     {
         $companyId = $this->administratorCompanyId($actor);
-        if (! Str::isUuid($requestKey)) {
-            throw ValidationException::withMessages(['request_key' => 'Use a valid request key.']);
-        }
-        if (! preg_match('/\A-?(0|[1-9]\d{0,11})(\.\d{1,6})?\z/', $quantity)) {
-            throw ValidationException::withMessages(['quantity' => 'Enter an exact quantity with up to six decimal places.']);
-        }
-        $quantity = BigDecimal::of($quantity)->toScale(6);
-        $requestKey = strtolower($requestKey);
+        $requestKey = $this->normalizedRequestKey($requestKey);
+        $quantity = $this->exactQuantity($quantity);
 
         try {
             return DB::transaction(function () use ($actor, $companyId, $warehouseId, $unitId, $quantity, $requestKey) {
@@ -78,6 +72,52 @@ final class DistributionStockLedger
         }
     }
 
+    /** @return array{debit: DistributionStockMovement, credit: DistributionStockMovement} */
+    public function transfer(User $actor, int $sourceWarehouseId, int $destinationWarehouseId, int $unitId, string $quantity, string $requestKey): array
+    {
+        $companyId = $this->activeAdministratorCompanyId($actor);
+        $requestKey = $this->normalizedRequestKey($requestKey);
+        $quantity = $this->exactQuantity($quantity);
+        if ($sourceWarehouseId === $destinationWarehouseId) {
+            throw ValidationException::withMessages(['destination_warehouse_id' => 'Choose a different destination warehouse.']);
+        }
+        if (! $quantity->isPositive()) {
+            throw ValidationException::withMessages(['quantity' => 'Transfer a positive quantity.']);
+        }
+
+        try {
+            return DB::transaction(function () use ($actor, $companyId, $sourceWarehouseId, $destinationWarehouseId, $unitId, $quantity, $requestKey) {
+                // Opposite-direction transfers acquire the same warehouse locks in the same order.
+                $warehouseIds = [$sourceWarehouseId, $destinationWarehouseId];
+                sort($warehouseIds, SORT_NUMERIC);
+                foreach ($warehouseIds as $warehouseId) {
+                    $warehouse = DB::table('distribution_warehouses')->where('company_id', $companyId)
+                        ->where('id', $warehouseId)->lockForUpdate()->first(['id']);
+                    abort_unless($warehouse, 404);
+                }
+                if ($prior = $this->replayTransfer($companyId, $requestKey, $sourceWarehouseId, $destinationWarehouseId, $unitId, $quantity)) {
+                    return $prior;
+                }
+
+                $debit = $this->record($actor, $sourceWarehouseId, $unitId, (string) $quantity->negated(), (string) Str::uuid());
+                $credit = $this->record($actor, $destinationWarehouseId, $unitId, (string) $quantity, (string) Str::uuid());
+                DB::table('distribution_stock_transfers')->insert([
+                    'company_id' => $companyId,
+                    'request_key' => $requestKey,
+                    'source_movement_id' => $debit->id,
+                    'destination_movement_id' => $credit->id,
+                ]);
+
+                return ['debit' => $debit, 'credit' => $credit];
+            }, 3);
+        } catch (UniqueConstraintViolationException $exception) {
+            // Disjoint warehouse pairs can race a reused company request key.
+            // Both movements have already rolled back before resolving that race.
+            return $this->replayTransfer($companyId, $requestKey, $sourceWarehouseId, $destinationWarehouseId, $unitId, $quantity)
+                ?? throw $exception;
+        }
+    }
+
     /**
      * Current balance and one newest-first page for a single warehouse and item.
      * The current balance can change between pages; the cursor advances through
@@ -85,11 +125,7 @@ final class DistributionStockLedger
      */
     public function stockAt(User $actor, int $warehouseId, int $itemId, int $pageSize = 50, ?int $beforeMovementId = null): array
     {
-        $companyId = $this->administratorCompanyId($actor);
-        if (app()->bound('currentCompanyId') && app('currentCompanyId')) {
-            abort_unless((int) app('currentCompanyId') === $companyId, 403);
-        }
-        abort_unless(Company::query()->whereKey($companyId)->where('company_status', 'active')->exists(), 403);
+        $companyId = $this->activeAdministratorCompanyId($actor);
 
         if ($pageSize < 1 || $pageSize > 100) {
             throw ValidationException::withMessages(['page_size' => 'Choose between 1 and 100 movements per page.']);
@@ -141,6 +177,56 @@ final class DistributionStockLedger
             ->where('company_id', $companyId)->where('role', 'company_admin')->where('is_active', true)->exists(), 403);
 
         return $companyId;
+    }
+
+    private function activeAdministratorCompanyId(User $actor): int
+    {
+        $companyId = $this->administratorCompanyId($actor);
+        if (app()->bound('currentCompanyId') && app('currentCompanyId')) {
+            abort_unless((int) app('currentCompanyId') === $companyId, 403);
+        }
+        abort_unless(Company::query()->whereKey($companyId)->where('company_status', 'active')->exists(), 403);
+
+        return $companyId;
+    }
+
+    private function normalizedRequestKey(string $requestKey): string
+    {
+        if (! Str::isUuid($requestKey)) {
+            throw ValidationException::withMessages(['request_key' => 'Use a valid request key.']);
+        }
+
+        return strtolower($requestKey);
+    }
+
+    private function exactQuantity(string $quantity): BigDecimal
+    {
+        if (! preg_match('/\A-?(0|[1-9]\d{0,11})(\.\d{1,6})?\z/', $quantity)) {
+            throw ValidationException::withMessages(['quantity' => 'Enter an exact quantity with up to six decimal places.']);
+        }
+
+        return BigDecimal::of($quantity)->toScale(6);
+    }
+
+    /** @return array{debit: DistributionStockMovement, credit: DistributionStockMovement}|null */
+    private function replayTransfer(int $companyId, string $requestKey, int $sourceWarehouseId, int $destinationWarehouseId, int $unitId, BigDecimal $quantity): ?array
+    {
+        $transfer = DB::table('distribution_stock_transfers')->where('company_id', $companyId)->where('request_key', $requestKey)->first();
+        if (! $transfer) {
+            return null;
+        }
+        $movements = DistributionStockMovement::query()->where('company_id', $companyId)
+            ->whereKey([$transfer->source_movement_id, $transfer->destination_movement_id])->get()->keyBy('id');
+        $debit = $movements->get($transfer->source_movement_id);
+        $credit = $movements->get($transfer->destination_movement_id);
+        if (! $debit || ! $credit || (int) $debit->warehouse_id !== $sourceWarehouseId
+            || (int) $credit->warehouse_id !== $destinationWarehouseId || (int) $debit->item_unit_id !== $unitId
+            || (int) $credit->item_unit_id !== $unitId || $credit->quantity !== (string) $quantity
+            || $debit->quantity !== (string) $quantity->negated()) {
+            throw ValidationException::withMessages(['request_key' => 'This request key was already used for a different stock transfer.']);
+        }
+
+        return ['debit' => $debit, 'credit' => $credit];
     }
 
     private function replay(int $companyId, string $requestKey, int $warehouseId, int $unitId, BigDecimal $quantity): ?DistributionStockMovement

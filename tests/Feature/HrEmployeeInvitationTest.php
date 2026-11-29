@@ -99,6 +99,25 @@ final class HrEmployeeInvitationTest extends TestCase
         $this->assertSame(1, $workspace->memberships()->count());
     }
 
+    public function test_pending_invitation_cannot_grant_access_after_the_issuer_loses_workspace_access(): void
+    {
+        [, $workspace, $owner, $employee, $recipient, $invitationPage] = $this->fixtures();
+        $response = $this->actingAs($owner, 'hr')->post($invitationPage, ['user_id' => $recipient->id])->assertOk();
+        $url = $this->invitationUrl($response->getContent());
+        $invitation = HrEmployeeInvitation::query()->sole();
+
+        $workspace->memberships()->where('user_id', $owner->id)->update(['active' => false]);
+        auth('hr')->logout();
+
+        $this->postJson($url, ['email' => $recipient->email, 'password' => 'password'])->assertUnprocessable();
+        $this->assertNull($invitation->fresh()->accepted_at);
+        $this->assertNull($employee->fresh()->user_id);
+        $this->assertDatabaseMissing('hr_organization_memberships', [
+            'organization_id' => $workspace->id,
+            'user_id' => $recipient->id,
+        ]);
+    }
+
     private function fixtures(): array
     {
         $company = Company::create([

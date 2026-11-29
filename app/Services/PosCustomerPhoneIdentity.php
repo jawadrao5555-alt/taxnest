@@ -2,6 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\Company;
+use App\Models\PosCustomer;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
 final class PosCustomerPhoneIdentity
 {
     public static function canonical(?string $phone): string
@@ -45,6 +52,63 @@ final class PosCustomerPhoneIdentity
             $query->whereRaw($expression.' LIKE ?', ['%'.$digits.'%']);
         } else {
             $query->whereRaw($expression.' = ?', [$digits]);
+        }
+    }
+
+    /** Explicit edits on the PRA and FBR customer management screens. */
+    public static function updateProfile(PosCustomer $customer, array $attributes, int $actorId): void
+    {
+        if (!array_key_exists('phone', $attributes)) {
+            $customer->update($attributes);
+            return;
+        }
+
+        $companyId = (int) $customer->company_id;
+        $phone = trim((string) $attributes['phone']);
+        $locks = [];
+        try {
+            if ($phone !== '') {
+                foreach (self::creationLockKeys($companyId, $phone) as $key) {
+                    $lock = Cache::lock($key, 60);
+                    $lock->block(3);
+                    $locks[] = $lock;
+                }
+            }
+            DB::transaction(function () use ($customer, $attributes, $companyId, $phone, $actorId): void {
+                Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+                $current = PosCustomer::where('company_id', $companyId)->lockForUpdate()->findOrFail($customer->id);
+                $oldPhone = trim((string) $current->phone);
+                if ($phone === $oldPhone) {
+                    unset($attributes['phone']);
+                    $current->update($attributes);
+                    return;
+                }
+                if ($oldPhone !== trim((string) $customer->phone)) {
+                    throw ValidationException::withMessages(['phone' => __('pos.customer_contact_changed')]);
+                }
+                if ($phone !== '') {
+                    $digits = self::searchDigits($phone);
+                    if (strlen($digits) < 10 || strlen($digits) > 15) {
+                        throw ValidationException::withMessages(['phone' => __('pos.customer_contact_invalid')]);
+                    }
+                    $conflict = PosCustomer::where('company_id', $companyId)->whereKeyNot($customer->id);
+                    self::constrain($conflict, 'phone', $phone, false);
+                    if ($conflict->exists()) {
+                        throw ValidationException::withMessages(['phone' => __('pos.customer_contact_duplicate')]);
+                    }
+                }
+                $before = $current->only(['name', 'phone']);
+                $attributes['phone'] = $phone === '' ? null : $phone;
+                $current->update($attributes);
+                AuditLogService::log('pos_customer_contact_changed', 'PosCustomer', $current->id,
+                    $before, $current->only(['name', 'phone']), $companyId, $actorId);
+            }, 3);
+        } catch (LockTimeoutException) {
+            throw ValidationException::withMessages(['phone' => __('pos.customer_contact_changed')]);
+        } finally {
+            foreach (array_reverse($locks) as $lock) {
+                $lock->release();
+            }
         }
     }
 

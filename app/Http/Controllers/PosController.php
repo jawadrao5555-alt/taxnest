@@ -10612,7 +10612,8 @@ class PosController extends Controller
         ]);
         $name = trim($input['name']);
         $phone = trim($input['phone']);
-        if ($name === '' || !\App\Services\PosCustomerPhoneIdentity::canonical($phone)) {
+        $digits = \App\Services\PosCustomerPhoneIdentity::searchDigits($phone);
+        if ($name === '' || strlen($digits) < 10 || strlen($digits) > 15) {
             return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
         // Fail closed if identity locking is unavailable. Share the existing
@@ -12302,7 +12303,8 @@ class PosController extends Controller
             'type' => 'required|in:registered,unregistered',
         ]);
 
-        $customer->update($request->only(['name', 'email', 'phone', 'address', 'city', 'ntn', 'cnic', 'type']));
+        \App\Services\PosCustomerPhoneIdentity::updateProfile($customer,
+            $request->only(['name', 'email', 'phone', 'address', 'city', 'ntn', 'cnic', 'type']), (int) auth('pos')->id());
         return back()->with('success', __('pos.customer_updated_success'));
     }
 

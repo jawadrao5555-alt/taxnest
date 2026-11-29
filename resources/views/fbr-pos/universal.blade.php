@@ -2729,7 +2729,13 @@ window.addEventListener('popstate', function() {
                         <p x-text="selectedCustomer.address"></p>
                         <button type="button" x-show="selectedCustomer.id" @click="loadCustomerHistory(selectedCustomer.id)" class="text-xs underline">{{ __('pos.ti_view_history') }}</button>
                     </div>
+                    @if($canManageKhata)
+                        <a x-show="selectedCustomer.id" target="_blank" rel="noopener"
+                           :href="@js(route('fbrpos.customers', [], false)) + '?customer_id=' + encodeURIComponent(selectedCustomer.id)"
+                           class="text-xs font-semibold text-blue-700 dark:text-blue-300">{{ __('pos.edit') }}</a>
+                    @else
                         <button type="button" x-show="selectedCustomer.id" @click="editCustomerName(selectedCustomer)" class="text-xs font-semibold text-blue-700 dark:text-blue-300">{{ __('pos.edit') }}</button>
+                    @endif
                 </div>
             </template>
             <div class="max-h-[40vh] overflow-y-auto">

@@ -165,6 +165,31 @@ class PosSaleCustomerNameEditTest extends TestCase
         $this->assertSame('03340000222', $foreign->fresh()->phone);
     }
 
+    public function test_pra_and_fbr_profile_phone_edits_validate_and_log_the_change(): void
+    {
+        foreach (['pos' => 'pos', 'fbrpos' => 'fbrpos'] as $guard => $product) {
+            $company = $this->company('Customer profile '.$guard, $product);
+            $owner = $this->user($company, 'pos_admin');
+            $customer = $this->customer($company, 'Synthetic profile', '03340000111');
+            $this->customer($company, 'Another profile', '+92 334 0000222');
+            $uri = route($guard.'.customers.update', $customer->id);
+            $profile = ['name' => 'Synthetic profile', 'type' => 'unregistered'];
+
+            $this->actingAs($owner, $guard)->putJson($uri, $profile + ['phone' => '0334-0000222'])
+                ->assertUnprocessable()->assertJsonValidationErrors('phone');
+            $this->putJson($uri, $profile + ['phone' => '123'])
+                ->assertUnprocessable()->assertJsonValidationErrors('phone');
+            $this->assertSame('03340000111', $customer->fresh()->phone);
+
+            $this->putJson($uri, $profile + ['phone' => '03340000333'])->assertRedirect();
+            $this->assertSame('03340000333', $customer->fresh()->phone);
+            $this->assertDatabaseHas('audit_logs', [
+                'company_id' => $company->id, 'user_id' => $owner->id, 'entity_id' => $customer->id,
+                'action' => 'pos_customer_contact_changed',
+            ]);
+        }
+    }
+
     public function test_contact_correction_rejects_normalized_duplicate_and_stale_identity_without_partial_write(): void
     {
         $company = $this->company('Contact collisions');

@@ -49,6 +49,9 @@ class FbrPosCustomerController extends Controller
         // regardless of page.
         $q = trim((string) $request->query('q', ''));
         $query = PosCustomer::where('company_id', $companyId);
+        if ($request->filled('customer_id')) {
+            $query->whereKey($request->integer('customer_id'));
+        }
         if ($q !== '') {
             $query->where(function ($w) use ($q) {
                 $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
@@ -133,7 +136,7 @@ class FbrPosCustomerController extends Controller
         if (PosCustomer::khataColumnExists('khata_limit')) {
             $updateAttrs['khata_limit'] = $request->filled('khata_limit') ? round((float) $request->khata_limit, 2) : null;
         }
-        $customer->update($updateAttrs);
+        \App\Services\PosCustomerPhoneIdentity::updateProfile($customer, $updateAttrs, (int) $this->user()->id);
         return back()->with('success', __('pos.customer_updated_success'));
     }
 

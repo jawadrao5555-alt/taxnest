@@ -1537,11 +1537,10 @@ window.addEventListener('popstate', function() {
                 <span x-show="selectedCustomer">{{ __('pos.select_customer') }}</span>
             </button>
             <template x-if="(hasDeliveryPortion()) && selectedCustomer">
-                <div data-delivery-customer class="px-3 py-2 bg-blue-50 dark:bg-blue-900/10 border-b border-blue-100 dark:border-blue-900/20 flex flex-wrap items-start gap-x-2">
-                    <div class="w-8 h-8 rounded-full bg-blue-200 dark:bg-blue-800 flex items-center justify-center flex-shrink-0 mt-0.5"><span class="text-xs font-bold text-blue-700 dark:text-blue-300" x-text="selectedCustomer.name.charAt(0)"></span></div>
-                    <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5">
-                            <p class="text-xs font-semibold text-blue-800 dark:text-blue-200 truncate" x-text="orderCustomerName"></p>
+                <div data-delivery-customer class="px-3 py-2 bg-blue-50 dark:bg-blue-900/10 border-b border-blue-100 dark:border-blue-900/20 space-y-2">
+                    <div class="min-w-0">
+                        <div class="flex items-start gap-2">
+                            <p class="text-xs font-semibold text-blue-800 dark:text-blue-200 min-w-0 flex-1 break-words" x-text="orderCustomerName"></p>
                             <button type="button" @click="showCustomerPicker = true" class="shrink-0 text-[10px] font-semibold underline">{{ __('pos.select_customer') }}</button>
                             <template x-if="customerStats && customerStats.is_frequent"><span class="freq-badge">VIP</span></template>
                         </div>
@@ -1561,56 +1560,58 @@ window.addEventListener('popstate', function() {
                             </div>
                         </template>
                     </div>
-                    <button type="button" data-save-attached-caller x-show="selectedCustomer && !selectedCustomer.id && selectedCustomer.phone" x-cloak
-                            @click="saveAttachedCallerCustomer()" class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 hover:bg-purple-200">
-                        {{ __('pos.caller_save_customer') }}
-                    </button>
-                    <button type="button" data-edit-customer-contact x-show="selectedCustomer && selectedCustomer.id" x-cloak
-                            @click="editCustomerContact(selectedCustomer)" :disabled="editingCustomerId !== null"
-                            class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 disabled:opacity-50">{{ __('pos.edit') }}</button>
-                    <button type="button" x-show="hasDeliveryPortion()" x-cloak data-edit-delivery-contact
-                            @click="openDeliveryContactEditor()" class="flex-shrink-0 rounded-lg bg-blue-100 px-2 py-1.5 text-xs font-bold text-blue-800">
-                        {{ __('pos.edit_order_delivery_address') }}
-                    </button>
-                    <dialog x-ref="deliveryContactEditor" @keydown.stop aria-labelledby="delivery-contact-title"
-                            class="m-auto w-11/12 max-w-sm rounded-xl bg-white p-4 text-gray-900 shadow-xl backdrop:bg-black/60 dark:bg-gray-900 dark:text-white">
-                        <form @submit.prevent="saveDeliveryContact()" class="space-y-3">
-                            <h2 id="delivery-contact-title" class="font-bold">{{ __('pos.edit_order_delivery_address') }}</h2>
-                            <p class="text-xs text-gray-500">{{ __('pos.order_delivery_address_hint') }}</p>
-                            <label class="block text-sm">{{ __('pos.order_delivery_address') }}
-                                <textarea x-model="deliveryContactDraft.address" maxlength="500" rows="2"
-                                          class="mt-1 block w-full rounded border-gray-300 dark:bg-gray-800"></textarea>
-                            </label>
-                            <div class="flex justify-end gap-2">
-                                <button type="button" @click="$refs.deliveryContactEditor.close()" class="rounded border px-3 py-1">{{ __('pos.cancel') }}</button>
-                                <button type="submit" class="rounded bg-blue-700 px-3 py-1 text-white">{{ __('pos.save_btn') }}</button>
-                            </div>
-                        </form>
-                    </dialog>
-                    {{-- Task 1380 (owner video, Aug 2026): attached customer ko YAHIN se
-                         hatane ka rasta. Pehle clear ka ✕ sirf products column ke customer
-                         search box par tha, is liye call se bana customer is card par
-                         chipka reh jata tha (Takeaway/Dine In par switch karne se bhi).
-                         Delivery-address wale ✕ se alag pehchan: yeh card ke UPAR-DAAYEN
-                         kone par gol bordered button hai (address ka ✕ neeche dropdown ki
-                         qatar mein, red) — aur yeh poora customer record hatata hai.
-                         Card .tn-cart-main ke andar hai, is liye dono layouts (grid ON
-                         aur products-OFF wide cart) mein wahin dikhta hai. --}}
-                    {{-- Task 1381: attached customer ko wahin se call back — cashier ko
-                         Haaliya calls kholne ki zaroorat nahi. Sirf Caller ID wali shops
-                         par, aur sirf jab number mojood ho. --}}
-                    @if(\App\Services\PosFeatureService::callerIdLive($company))
-                    <button type="button" x-show="selectedCustomer && selectedCustomer.phone" x-cloak
-                            @click="callerDialBack({ phone: selectedCustomer.phone, name: selectedCustomer.name }, { attach: false })" :disabled="callerDialBusy"
-                            title="{{ __('pos.ti_call_back') }}" aria-label="{{ __('pos.ti_call_back') }}"
-                            class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-indigo-600 dark:text-indigo-300 bg-white/70 dark:bg-gray-900/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 disabled:opacity-60 transition">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
-                    </button>
-                    @endif
-                    <button type="button" @click="clearAttachedCustomer()" title="{{ __('pos.ti_remove_customer') }}" aria-label="{{ __('pos.ti_remove_customer') }}"
-                            class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-blue-500 dark:text-blue-300 bg-white/70 dark:bg-gray-900/40 border border-blue-200 dark:border-blue-800 hover:bg-red-500 hover:text-white hover:border-red-500 transition">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
-                    </button>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" data-save-attached-caller x-show="selectedCustomer && !selectedCustomer.id && selectedCustomer.phone" x-cloak
+                                @click="saveAttachedCallerCustomer()" class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 hover:bg-purple-200">
+                            {{ __('pos.caller_save_customer') }}
+                        </button>
+                        <button type="button" data-edit-customer-contact x-show="selectedCustomer && selectedCustomer.id" x-cloak
+                                @click="editCustomerContact(selectedCustomer)" :disabled="editingCustomerId !== null"
+                                class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 disabled:opacity-50">{{ __('pos.edit') }}</button>
+                        <button type="button" x-show="hasDeliveryPortion()" x-cloak data-edit-delivery-contact
+                                @click="openDeliveryContactEditor()" class="flex-shrink-0 rounded-lg bg-blue-100 px-2 py-1.5 text-xs font-bold text-blue-800">
+                            {{ __('pos.edit_order_delivery_address') }}
+                        </button>
+                        <dialog x-ref="deliveryContactEditor" @keydown.stop aria-labelledby="delivery-contact-title"
+                                class="m-auto w-11/12 max-w-sm rounded-xl bg-white p-4 text-gray-900 shadow-xl backdrop:bg-black/60 dark:bg-gray-900 dark:text-white">
+                            <form @submit.prevent="saveDeliveryContact()" class="space-y-3">
+                                <h2 id="delivery-contact-title" class="font-bold">{{ __('pos.edit_order_delivery_address') }}</h2>
+                                <p class="text-xs text-gray-500">{{ __('pos.order_delivery_address_hint') }}</p>
+                                <label class="block text-sm">{{ __('pos.order_delivery_address') }}
+                                    <textarea x-model="deliveryContactDraft.address" maxlength="500" rows="2"
+                                              class="mt-1 block w-full rounded border-gray-300 dark:bg-gray-800"></textarea>
+                                </label>
+                                <div class="flex justify-end gap-2">
+                                    <button type="button" @click="$refs.deliveryContactEditor.close()" class="rounded border px-3 py-1">{{ __('pos.cancel') }}</button>
+                                    <button type="submit" class="rounded bg-blue-700 px-3 py-1 text-white">{{ __('pos.save_btn') }}</button>
+                                </div>
+                            </form>
+                        </dialog>
+                        {{-- Task 1380 (owner video, Aug 2026): attached customer ko YAHIN se
+                             hatane ka rasta. Pehle clear ka ✕ sirf products column ke customer
+                             search box par tha, is liye call se bana customer is card par
+                             chipka reh jata tha (Takeaway/Dine In par switch karne se bhi).
+                             Delivery-address wale ✕ se alag pehchan: yeh card ke UPAR-DAAYEN
+                             kone par gol bordered button hai (address ka ✕ neeche dropdown ki
+                             qatar mein, red) — aur yeh poora customer record hatata hai.
+                             Card .tn-cart-main ke andar hai, is liye dono layouts (grid ON
+                             aur products-OFF wide cart) mein wahin dikhta hai. --}}
+                        {{-- Task 1381: attached customer ko wahin se call back — cashier ko
+                             Haaliya calls kholne ki zaroorat nahi. Sirf Caller ID wali shops
+                             par, aur sirf jab number mojood ho. --}}
+                        @if(\App\Services\PosFeatureService::callerIdLive($company))
+                        <button type="button" x-show="selectedCustomer && selectedCustomer.phone" x-cloak
+                                @click="callerDialBack({ phone: selectedCustomer.phone, name: selectedCustomer.name }, { attach: false })" :disabled="callerDialBusy"
+                                title="{{ __('pos.ti_call_back') }}" aria-label="{{ __('pos.ti_call_back') }}"
+                                class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-indigo-600 dark:text-indigo-300 bg-white/70 dark:bg-gray-900/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 disabled:opacity-60 transition">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
+                        </button>
+                        @endif
+                        <button type="button" @click="clearAttachedCustomer()" title="{{ __('pos.ti_remove_customer') }}" aria-label="{{ __('pos.ti_remove_customer') }}"
+                                class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-blue-500 dark:text-blue-300 bg-white/70 dark:bg-gray-900/40 border border-blue-200 dark:border-blue-800 hover:bg-red-500 hover:text-white hover:border-red-500 transition">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
                     {{-- Keep the editor on its own row so contact actions cannot shrink it. --}}
                     <template x-if="hasDeliveryPortion()">
                         <div class="mt-2 w-full min-w-0 flex-none space-y-2">

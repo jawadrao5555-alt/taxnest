@@ -1375,11 +1375,10 @@ window.addEventListener('popstate', function() {
                 <span x-show="selectedCustomer">{{ __('pos.select_customer') }}</span>
             </button>
             <template x-if="(orderType === 'delivery') && selectedCustomer">
-                <div data-delivery-customer class="px-3 py-2 bg-purple-50 dark:bg-purple-900/10 border-b border-purple-100 dark:border-purple-900/20 flex items-start gap-2">
-                    <div class="w-8 h-8 rounded-full bg-purple-200 dark:bg-purple-800 flex items-center justify-center flex-shrink-0 mt-0.5"><span class="text-xs font-bold text-purple-700 dark:text-purple-300" x-text="selectedCustomer.name.charAt(0)"></span></div>
-                    <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5">
-                            <p class="text-xs font-semibold text-purple-800 dark:text-purple-200 truncate" x-text="selectedCustomer.name"></p>
+                <div data-delivery-customer class="px-3 py-2 bg-purple-50 dark:bg-purple-900/10 border-b border-purple-100 dark:border-purple-900/20 space-y-2">
+                    <div class="min-w-0">
+                        <div class="flex items-start gap-2">
+                            <p class="text-xs font-semibold text-purple-800 dark:text-purple-200 min-w-0 flex-1 break-words" x-text="selectedCustomer.name"></p>
                             <button type="button" @click="showCustomerPicker = true" class="shrink-0 text-[10px] font-semibold underline">{{ __('pos.select_customer') }}</button>
                             <template x-if="customerStats && customerStats.is_frequent"><span class="freq-badge">VIP</span></template>
                         </div>

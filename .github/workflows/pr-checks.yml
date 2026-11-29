@@ -414,11 +414,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/taxnest-synthetic-pixels"
           python3 scripts/lib/verify-synthetic-pixels.py "$RUNNER_TEMP/taxnest-synthetic-pixels/$GITHUB_JOB"
           test -f "$RUNNER_TEMP/taxnest-synthetic-pixels/$GITHUB_JOB/VERIFIED_SYNTHETIC_PIXELS"
-          for width in 1366 390; do
-            for state in delivery takeaway takeaway-review; do
-              test -s "$RUNNER_TEMP/taxnest-synthetic-pixels/$GITHUB_JOB/order-customer-$state-$width.png"
-            done
-          done
       - name: Upload verified synthetic screenshots for visual review
         if: always() && steps.synthetic_pixels.outcome == 'success'
         uses: actions/upload-artifact@v4
@@ -427,6 +422,14 @@ jobs:
           path: ${{ runner.temp }}/taxnest-synthetic-pixels/${{ github.job }}
           if-no-files-found: error
           retention-days: 14
+      - name: Require reviewed-fixture order cart images at both widths
+        if: always() && steps.synthetic_pixels.outcome == 'success'
+        run: |
+          for width in 1366 390; do
+            for state in delivery takeaway takeaway-review; do
+              test -s "$RUNNER_TEMP/taxnest-synthetic-pixels/$GITHUB_JOB/order-customer-$state-$width.png"
+            done
+          done
       - name: Sanitize CI evidence
         id: sanitize_evidence
         if: always()

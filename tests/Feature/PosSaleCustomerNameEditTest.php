@@ -124,6 +124,45 @@ class PosSaleCustomerNameEditTest extends TestCase
         $this->assertSame(1, PosCustomer::where('company_id', $company->id)->count());
         $this->assertSame('Corrected name', $customer->fresh()->name);
         $this->assertSame($before, $bill->fresh()->getAttributes());
+        $this->assertDatabaseHas('audit_logs', [
+            'company_id' => $company->id, 'entity_id' => $customer->id,
+            'action' => 'pos_customer_contact_changed',
+        ]);
+    }
+
+    public function test_checkout_and_reprint_keep_customer_snapshot_and_reject_foreign_links(): void
+    {
+        $company = $this->company('Customer snapshot')->fresh();
+        $company->update(['pra_reporting_enabled' => false, 'receipt_paper_size' => '58mm']);
+        $plan = \App\Models\PricingPlan::create([
+            'name' => 'Synthetic POS plan', 'product_type' => 'pos', 'price' => 1, 'invoice_limit' => -1, 'is_trial' => false,
+        ]);
+        \App\Models\Subscription::create([
+            'company_id' => $company->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
+        ]);
+        $owner = $this->user($company, 'pos_admin');
+        $customer = $this->customer($company, 'Synthetic buyer', '03340000111');
+        $foreign = $this->customer($this->company('Foreign snapshot shop'), 'Foreign buyer', '03340000222');
+        $payload = [
+            'items' => [['type' => 'manual', 'name' => 'Synthetic meal', 'quantity' => 1, 'unit_price' => 1300, '_manual' => true]],
+            'payment_method' => 'cash', 'discount_type' => 'amount', 'order_type' => 'takeaway',
+            'customer_id' => $customer->id, 'customer_name' => $customer->name, 'customer_phone' => $customer->phone,
+        ];
+
+        $this->actingAs($owner, 'pos')
+            ->postJson(route('pos.invoice.store'), array_replace($payload, ['customer_id' => $foreign->id]))
+            ->assertUnprocessable()->assertJsonValidationErrors('customer_id');
+        $transactionId = $this->postJson(route('pos.invoice.store'), $payload)
+            ->assertOk()->assertJsonPath('success', true)->json('transaction_id');
+        $this->assertDatabaseHas('pos_transactions', [
+            'id' => $transactionId, 'company_id' => $company->id, 'customer_id' => $customer->id,
+            'customer_name' => 'Synthetic buyer', 'customer_phone' => '03340000111', 'order_type' => 'takeaway',
+        ]);
+        $this->get(route('pos.receipt', $transactionId))->assertOk()->assertSee('03340000111');
+        $customer->update(['phone' => '03340000999']);
+        $this->get(route('pos.receipt', $transactionId))->assertOk()->assertSee('03340000111')->assertDontSee('03340000999');
+        $this->assertSame('03340000222', $foreign->fresh()->phone);
     }
 
     public function test_contact_correction_rejects_normalized_duplicate_and_stale_identity_without_partial_write(): void

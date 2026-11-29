@@ -1969,7 +1969,7 @@ class FbrPosController extends Controller
             'discount_type' => 'nullable|in:percentage,fixed',
             'discount_value' => 'nullable|numeric|min:0',
             'terminal_id' => 'nullable|integer',
-            'customer_id' => 'nullable|integer',
+            'customer_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('pos_customers', 'id')->where('company_id', $companyId)],
             'promotion_id' => 'nullable|integer',
             'promotion_code' => 'nullable|string|max:50',
             'loyalty_points_redeemed' => 'nullable|integer|min:0',

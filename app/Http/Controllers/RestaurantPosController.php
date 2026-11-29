@@ -3611,7 +3611,10 @@ class RestaurantPosController extends Controller
         $match = function ($q) use ($customer) {
             $q->where('customer_id', $customer->id);
             if (!empty($customer->phone)) {
-                $q->orWhere(fn ($phoneQuery) => \App\Services\PosCustomerPhoneIdentity::constrain($phoneQuery, 'customer_phone', $customer->phone, false));
+                $q->orWhere(function ($phoneQuery) use ($customer) {
+                        $phoneQuery->whereNull('customer_id')
+                            ->where(fn ($legacyPhone) => \App\Services\PosCustomerPhoneIdentity::constrain($legacyPhone, 'customer_phone', $customer->phone, false));
+                    });
             }
         };
 

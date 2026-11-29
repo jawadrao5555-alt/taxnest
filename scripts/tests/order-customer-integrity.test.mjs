@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const read = path => fs.readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+const phone = '03340000111';
+const otherPhone = '03340000222';
+const customer = { id: 7, name: 'Synthetic Customer', phone };
+const other = { id: 8, name: 'Synthetic Caller', phone: otherPhone };
+
+function fixture(panel, names, extra = {}) {
+    const html = read('resources/views/' + panel + '/universal.blade.php');
+    const methods = names.map(name => {
+        const pattern = new RegExp('^ {8}(?:async |get )?' + name + '\\(', 'm');
+        const start = html.search(pattern);
+        assert.ok(start >= 0, name);
+        return html.slice(start, html.indexOf('\n        },', start) + 11)
+            .replace(/\{\{[^\n]*?\}\}/g, '/test');
+    });
+    const window = { TXT: {} };
+    const context = vm.createContext({ window, ...extra });
+    vm.runInContext(read('public/js/pos-phone-identity.js'), context);
+    return vm.runInContext('({' + methods.join('') + '})', context);
+}
+
+for (const panel of ['pos', 'fbr-pos']) {
+    test(panel + ' keeps the active customer when attaching another call is declined', () => {
+        const ui = fixture(panel, ['callerBillFrom', 'callerNumberOf', ...(panel === 'pos' ? ['callerVerifiedMatch'] : [])], { confirm: () => false });
+        Object.assign(ui, {
+            selectedCustomer: customer, orderType: 'delivery',
+            guidedOrderTypes: () => ['delivery'], hasDeliveryPortion: () => true,
+            selectCustomerWithStats(c) { this.selectedCustomer = c; },
+            loadCustomerAddresses() {}, showToast() {},
+        });
+        ui.callerBillFrom({ phone: otherPhone, match: { customer_id: other.id, ...other } });
+        assert.equal(ui.selectedCustomer, customer);
+    });
+
+    test(panel + ' Enter never attaches stale partial results for a full phone', async () => {
+        const ui = fixture(panel, ['onCustomerPhoneEnter', 'isPhoneLike', 'phoneDigits']);
+        Object.assign(ui, {
+            guidedFlow: true, customerPhoneQuery: phone, customerPhoneResults: [other],
+            custHiIndex: 0, $nextTick() {}, showToast() {},
+            selectCustomerFromPhone(c) { this.selectedCustomer = c; },
+            searchCustomerByPhone() { this.customerPhoneResults = []; },
+            openInlineNewCustomer() { this.opened = true; },
+        });
+        await ui.onCustomerPhoneEnter();
+        assert.equal(ui.selectedCustomer, undefined);
+        assert.equal(ui.opened, true);
+    });
+}
+
+test('FBR Caller ID uses the incoming number when lookup supplies a different number', () => {
+    const ui = fixture('fbr-pos', ['callerNumberOf']);
+    assert.equal(ui.callerNumberOf({ phone, match: { customer_id: other.id, phone: otherPhone } }), phone);
+});
+
+test('PRA order type never substitutes an alternate delivery number for the selected identity', () => {
+    const ui = fixture('pos', ['orderCustomerPhone']);
+    Object.assign(ui, {
+        selectedCustomer: { ...customer, deliveryOrderPhone: otherPhone },
+        hasDeliveryPortion: () => true,
+    });
+    assert.equal(ui.orderCustomerPhone, phone);
+});

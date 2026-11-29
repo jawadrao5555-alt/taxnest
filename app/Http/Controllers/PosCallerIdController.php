@@ -1166,7 +1166,7 @@ class PosCallerIdController extends Controller
                 $w->orWhere('customer_id', $customerId);
             }
             if ($variants) {
-                $w->orWhereIn('customer_phone', $variants);
+                $w->orWhere(fn ($legacy) => $legacy->whereNull('customer_id')->whereIn('customer_phone', $variants));
             }
         });
         $last = $q->orderByDesc('id')->first();
@@ -1297,11 +1297,8 @@ class PosCallerIdController extends Controller
         $txn->where(function ($q) use ($customer, $variants) {
             if ($customer) {
                 $q->orWhere('customer_id', $customer->id);
-                if ($customer->phone) {
-                    $q->orWhere('customer_phone', $customer->phone);
-                }
             }
-            $q->orWhereIn('customer_phone', $variants);
+            $q->orWhere(fn ($legacy) => $legacy->whereNull('customer_id')->whereIn('customer_phone', $variants));
         });
 
         $typeReady = Schema::hasColumn('pos_transactions', 'transaction_type');

@@ -2839,21 +2839,13 @@ class PosController extends Controller
                 return redirect()->route('pos.transaction.edit', (int) $request->input('edit_bill'));
             }
             if ($editTxn) {
-                // Best-effort customer re-link (bills snapshot name/phone only) so
-                // the address book loads for delivery edits.
-                $editCustomer = null;
-                if ($editTxn->customer_phone) {
-                    $editCustomer = PosCustomer::where('company_id', $companyId)
-                        ->where('phone', $editTxn->customer_phone)
-                        ->first();
-                }
                 $editBillForJs = [
                     'id' => (int) $editTxn->id,
                     'invoice_number' => (string) $editTxn->invoice_number,
                     'fbr_service_charge' => (float)($editTxn->fbr_service_charge ?? 0),
                     'order_type' => $editTxn->order_type ?: 'takeaway',
                     'rider_collection_amount' => $editTxn->rider_collection_amount,
-                    'customer_id' => $editCustomer ? (int) $editCustomer->id : null,
+                    'customer_id' => $editTxn->customer_id ? (int) $editTxn->customer_id : null,
                     'customer_name' => $editTxn->customer_name,
                     'customer_phone' => $editTxn->customer_phone,
                     'delivery_address' => $editTxn->delivery_address,
@@ -3392,6 +3384,8 @@ class PosController extends Controller
             'discount_type' => 'required|in:percentage,amount',
             'discount_value' => 'nullable|numeric|min:0',
             'cash_received' => 'nullable|numeric|min:0',
+            'customer_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('pos_customers', 'id')->where('company_id', $companyId)],
+            'customer_phone' => 'nullable|string|max:30',
             // Item #1 (Jul 2026): delivery-address SNAPSHOT — frozen on the bill so
             // later edits to the customer's saved addresses never rewrite receipts.
             'delivery_address' => 'nullable|string|max:500',
@@ -3922,6 +3916,17 @@ class PosController extends Controller
                     ->first();
             }
 
+            $linkedOrder = $settleOrderIdIn > 0
+                ? RestaurantOrder::where('company_id', $companyId)->whereKey($settleOrderIdIn)->first()
+                : null;
+            // Older clients may omit the ID when settling a parked or waiter order.
+            // Keep its link when the same contact is being paid.
+            $customerId = $request->input('customer_id');
+            if (!$request->exists('customer_id') && $linkedOrder
+                && $linkedOrder->customer_phone === $request->input('customer_phone')) {
+                $customerId = $linkedOrder->customer_id;
+            }
+
             if ($transaction) {
                 $invoiceNumber = $transaction->invoice_number;
                 // Serial split (owner rule Jul 2026): re-resolve the serial if the
@@ -3940,6 +3945,7 @@ class PosController extends Controller
                 $transaction->update([
                     'invoice_number' => $invoiceNumber,
                     'terminal_id' => $terminalId,
+                    'customer_id' => $customerId,
                     'customer_name' => $request->customer_name,
                     'customer_phone' => $request->customer_phone,
                     'delivery_address' => $request->input('delivery_address') ?: null,
@@ -3986,6 +3992,7 @@ class PosController extends Controller
                     'terminal_id' => $terminalId,
                     'invoice_number' => $invoiceNumber,
                     'invoice_mode' => $invoiceMode,
+                    'customer_id' => $customerId,
                     'customer_name' => $request->customer_name,
                     'customer_phone' => $request->customer_phone,
                     'delivery_address' => $request->input('delivery_address') ?: null,
@@ -4456,6 +4463,7 @@ class PosController extends Controller
             : [];
 
         $request->validate([
+            'customer_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('pos_customers', 'id')->where('company_id', $companyId)],
             'items' => 'required|array|min:1|max:200',
             'items.*.name' => 'required|string|max:255',
             'items.*.quantity' => 'required|integer|min:1|max:9999',
@@ -4603,9 +4611,10 @@ class PosController extends Controller
             $transaction->update([
                 'invoice_number' => $invoiceNumberEdit,
                 'terminal_id' => $request->terminal_id,
-                'customer_name' => $request->customer_name,
-                'customer_phone' => $request->customer_phone,
-                'delivery_address' => $request->input('delivery_address') ?: null,
+                'customer_id' => $isProvisionalEdit && $request->exists('customer_id') ? $request->input('customer_id') : $transaction->customer_id,
+                'customer_name' => $isProvisionalEdit && $request->exists('customer_id') ? $request->input('customer_name') : $transaction->customer_name,
+                'customer_phone' => $isProvisionalEdit && $request->exists('customer_id') ? $request->input('customer_phone') : $transaction->customer_phone,
+                'delivery_address' => $isProvisionalEdit ? ($request->input('delivery_address') ?: null) : $transaction->delivery_address,
                 'subtotal' => $headerSubtotal,
                 'discount_type' => $discountType,
                 'discount_value' => $discountValue,
@@ -10603,8 +10612,7 @@ class PosController extends Controller
         ]);
         $name = trim($input['name']);
         $phone = trim($input['phone']);
-        $digits = preg_replace('/\D+/', '', $phone);
-        if ($name === '' || strlen($digits) < 4 || strlen($digits) > 15) {
+        if ($name === '' || !\App\Services\PosCustomerPhoneIdentity::canonical($phone)) {
             return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
         // Fail closed if identity locking is unavailable. Share the existing
@@ -10631,7 +10639,12 @@ class PosController extends Controller
                     return response()->json(['success' => false, 'message' => __('pos.customer_contact_duplicate')], 422);
                 }
                 $customer = PosCustomer::where('company_id', $companyId)->findOrFail((int) $id);
+                $before = $customer->only(['name', 'phone']);
                 $customer->update(['name' => $name, 'phone' => $phone]);
+                if ($customer->wasChanged(['name', 'phone'])) {
+                    AuditLogService::log('pos_customer_contact_changed', 'PosCustomer', $customer->id,
+                        $before, $customer->only(['name', 'phone']), $companyId, auth('pos')->id());
+                }
                 return response()->json(['success' => true, 'customer' => $customer->only(['id', 'name', 'phone', 'address'])])
                     ->header('Cache-Control', 'no-store, private');
             }, 3);
@@ -12558,7 +12571,10 @@ class PosController extends Controller
             ->where(function ($q) use ($customer) {
                 $q->where('customer_id', $customer->id);
                 if (!empty($customer->phone)) {
-                    $q->orWhere(fn ($phoneQuery) => \App\Services\PosCustomerPhoneIdentity::constrain($phoneQuery, 'customer_phone', $customer->phone, false));
+                    $q->orWhere(function ($phoneQuery) use ($customer) {
+                        $phoneQuery->whereNull('customer_id')
+                            ->where(fn ($legacyPhone) => \App\Services\PosCustomerPhoneIdentity::constrain($legacyPhone, 'customer_phone', $customer->phone, false));
+                    });
                 }
             })
             ->orderByDesc('created_at');

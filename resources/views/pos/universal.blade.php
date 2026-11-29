@@ -6421,7 +6421,7 @@ function restaurantPos() {
                 const digits = String(p.phone || '').replace(/\D/g, '');
                 if (digits && seen.has(digits)) return;
                 if (digits) seen.add(digits);
-                this.allCustomers.push({ id: null, name: p.name, phone: p.phone, address: p.address || null, _pending: true });
+                this.allCustomers.push({ id: null, name: p.name, phone: p.phone, address: p.address || null, _offlineCustomerUuid: p.uuid });
             });
         },
         // Replay queued customers. Runs BEFORE the bills so a synced bill's
@@ -6449,7 +6449,7 @@ function restaurantPos() {
                         ok++;
                         // Promote the local placeholder to the real server row so
                         // the very next bill on this screen carries a real id.
-                        this._adoptSyncedCustomer(c.phone, data.customer);
+                        this._adoptSyncedCustomer(c.uuid, data.customer);
                         continue;
                     }
                     if (res.status === 419 || res.status === 401) {
@@ -6470,15 +6470,16 @@ function restaurantPos() {
             await this.refreshOfflineCustomerCount();
             return ok;
         },
-        _adoptSyncedCustomer(phone, server) {
-            const digits = String(phone || '').replace(/\D/g, '');
-            const same = c => c && String(c.phone || '').replace(/\D/g, '') === digits;
-            (this.allCustomers || []).forEach(c => {
-                if (same(c)) { c.id = server.id; c.name = server.name || c.name; delete c._pending; }
-            });
-            if (!this.selectedCustomer?.id && same(this.selectedCustomer)) {
-                this.selectedCustomer = { ...this.selectedCustomer, id: server.id, name: server.name || this.selectedCustomer.name };
-                delete this.selectedCustomer._pending;
+        _adoptSyncedCustomer(uuid, server) {
+            const matchesPlaceholder = customer => uuid && customer && !customer.id && customer._offlineCustomerUuid === uuid;
+            for (const customer of this.allCustomers || []) {
+                if (!matchesPlaceholder(customer)) continue;
+                customer.id = server.id;
+                delete customer._offlineCustomerUuid;
+            }
+            if (matchesPlaceholder(this.selectedCustomer)) {
+                this.selectedCustomer.id = server.id;
+                delete this.selectedCustomer._offlineCustomerUuid;
             }
         },
         // ── OFFLINE QUEUE VISIBILITY ───────────────────────────────────────
@@ -10776,7 +10777,10 @@ function restaurantPos() {
         },
 
         selectCustomerFromPhone(cr) {
-            this.selectedCustomer = { id: cr.id, name: cr.name, phone: cr.phone, address: cr.address };
+            this.selectedCustomer = {
+                id: cr.id, name: cr.name, phone: cr.phone, address: cr.address,
+                _offlineCustomerUuid: cr._offlineCustomerUuid,
+            };
             this.customerStats = cr.stats || null;
             this.customerPhoneQuery = cr.name + (cr.phone ? ' · ' + cr.phone : '');
             this.customerPhoneDropdown = false;
@@ -14563,7 +14567,7 @@ function restaurantPos() {
             try { await this.idbCustPut(rec); } catch (e) { return null; }
             this._markConnectivity(false);
             await this.refreshOfflineCustomerCount();
-            const cust = { id: null, name: rec.name, phone: rec.phone, address: rec.address, _pending: true };
+            const cust = { id: null, name: rec.name, phone: rec.phone, address: rec.address, _offlineCustomerUuid: rec.uuid };
             if (!Array.isArray(this.allCustomers)) this.allCustomers = [];
             const digits = String(phone || '').replace(/\D/g, '');
             if (!this.allCustomers.some(c => String(c.phone || '').replace(/\D/g, '') === digits)) {

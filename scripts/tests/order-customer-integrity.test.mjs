@@ -110,3 +110,21 @@ test('PRA order type never substitutes an alternate delivery number for the sele
     });
     assert.equal(ui.orderCustomerPhone, phone);
 });
+
+
+test('PRA offline customer sync promotes only its own placeholder and preserves saved IDs', () => {
+    const ui = fixture('pos', ['_adoptSyncedCustomer']);
+    const first = { ...customer, id: 7 };
+    const shared = { ...customer, id: 9 };
+    const pending = { ...customer, id: null, _offlineCustomerUuid: 'queued-1' };
+    const anotherPending = { ...pending, _offlineCustomerUuid: 'queued-2' };
+    Object.assign(ui, {
+        allCustomers: [first, shared, pending, anotherPending],
+        selectedCustomer: { ...pending },
+    });
+    ui._adoptSyncedCustomer('queued-1', { id: 11, name: 'Server profile' });
+    assert.deepEqual([first.id, shared.id, pending.id, anotherPending.id], [7, 9, 11, null]);
+    assert.equal(ui.selectedCustomer.id, 11);
+    assert.equal(ui.selectedCustomer.name, customer.name);
+    assert.equal(ui.selectedCustomer.phone, phone);
+});

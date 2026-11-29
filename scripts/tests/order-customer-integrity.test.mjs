@@ -37,6 +37,30 @@ for (const panel of ['pos', 'fbr-pos']) {
         assert.equal(ui.selectedCustomer, customer);
     });
 
+    test(panel + ' blank search preserves identity and the explicit clear removes stale delivery data', () => {
+        const ui = fixture(panel, ['onCustomerPhoneInput', 'clearCustomerInput'], {
+            clearTimeout() {}, setTimeout() { assert.fail('Empty search cannot look up a customer'); },
+        });
+        const address = 'Synthetic home';
+        Object.assign(ui, {
+            selectedCustomer: customer, customerPhoneQuery: '', customerPhoneResults: [other],
+            customerPhoneDropdown: true, customerAddresses: [{ address }], selectedDeliveryAddress: address,
+            $refs: {}, showAddrNew: true, newAddrText: address, newAddrLabel: 'Home',
+            ...(panel === 'fbr-pos' ? { pendingAddrRestore: address } : {}),
+        });
+        ui.onCustomerPhoneInput();
+        assert.equal(ui.selectedCustomer, customer);
+        assert.equal(ui.selectedDeliveryAddress, address);
+        assert.equal(ui.customerPhoneDropdown, false);
+        ui.clearCustomerInput();
+        assert.equal(ui.selectedCustomer, null);
+        assert.equal(ui.selectedDeliveryAddress, '');
+        assert.equal(ui.customerAddresses.length, 0);
+        assert.equal(ui.showAddrNew, false);
+        assert.equal(ui.newAddrText, '');
+        if (panel === 'fbr-pos') assert.equal(ui.pendingAddrRestore, null);
+    });
+
     test(panel + ' search resolves on reactive state and rejects a late search response', async () => {
         const requests = new Map();
         const ui = fixture(panel, ['searchCustomerByPhone', 'isPhoneLike', 'phoneDigits'], {

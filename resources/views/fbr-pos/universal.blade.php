@@ -7970,6 +7970,12 @@ function restaurantPos() {
             this.newCustomerPhone = '';
             this.selectedCustomer = null;
             this.customerStats = null;
+            this.customerAddresses = [];
+            this.selectedDeliveryAddress = '';
+            this.pendingAddrRestore = null;
+            this.showAddrNew = false;
+            this.newAddrText = '';
+            this.newAddrLabel = '';
             this.$refs.customerPhoneInput?.focus();
         },
 

@@ -7782,7 +7782,8 @@ function restaurantPos() {
         },
 
         searchCustomerByPhone(q) {
-            const lookup = { query: q };
+            const generation = (this._customerSearch?.generation || 0) + 1;
+            const lookup = { query: q, generation };
             this._customerSearch = lookup;
             this.customerSearching = true;
             lookup.promise = (async () => {
@@ -7797,9 +7798,9 @@ function restaurantPos() {
                         c.name?.toLowerCase().includes(term) || window.TNPosPhone.matches(c.phone, q)
                     ).slice(0, 8);
                 } finally {
-                    if (this._customerSearch === lookup) this.customerSearching = false;
+                    if (this._customerSearch?.generation === generation) this.customerSearching = false;
                 }
-                if (this._customerSearch !== lookup || q !== this.customerPhoneQuery.trim()) return;
+                if (this._customerSearch?.generation !== generation || q !== this.customerPhoneQuery.trim()) return;
                 const full = this.isPhoneLike(q) && window.TNPosPhone.canonical(q);
                 this.customerPhoneResults = full ? rows.filter(c => window.TNPosPhone.canonical(c.phone) === full) : rows;
                 this.custHiIndex = 0;

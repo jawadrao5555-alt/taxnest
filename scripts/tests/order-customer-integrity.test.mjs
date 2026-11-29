@@ -37,6 +37,30 @@ for (const panel of ['pos', 'fbr-pos']) {
         assert.equal(ui.selectedCustomer, customer);
     });
 
+    test(panel + ' search resolves on reactive state and rejects a late search response', async () => {
+        const requests = new Map();
+        const ui = fixture(panel, ['searchCustomerByPhone', 'isPhoneLike', 'phoneDigits'], {
+            fetch: url => new Promise(resolve => requests.set(new URL(url, 'http://synthetic.invalid').searchParams.get('q'), resolve)),
+        });
+        let latestSearch;
+        Object.defineProperty(ui, '_customerSearch', {
+            get: () => latestSearch && new Proxy(latestSearch, {}),
+            set: value => { latestSearch = value; },
+        });
+        ui.customerPhoneQuery = otherPhone;
+        const previous = ui.searchCustomerByPhone(otherPhone);
+        ui.customerPhoneQuery = phone;
+        const current = ui.searchCustomerByPhone(phone);
+        requests.get(phone)({ ok: true, json: async () => ({ customers: [other, customer] }) });
+        await current;
+        requests.get(otherPhone)({ ok: true, json: async () => ({ customers: [other] }) });
+        await previous;
+        assert.equal(ui.customerPhoneResults.length, 1);
+        assert.equal(ui.customerPhoneResults[0], customer);
+        assert.equal(ui.customerPhoneDropdown, true);
+        assert.equal(ui.customerSearching, false);
+    });
+
     test(panel + ' Enter never attaches stale partial results for a full phone', async () => {
         const ui = fixture(panel, ['onCustomerPhoneEnter', 'isPhoneLike', 'phoneDigits']);
         Object.assign(ui, {

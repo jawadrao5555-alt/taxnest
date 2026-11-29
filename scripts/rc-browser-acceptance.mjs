@@ -2727,14 +2727,30 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   await addressPicker.selectOption(alternate);
   await page.waitForFunction(value => document.querySelector('p[x-text="selectedDeliveryAddress"]')?.innerText === value, alternate);
   await addressPicker.selectOption(address);
+  // Capture the cart a cashier actually reviews, with a real line present
+  // and the customer section scrolled into view on the narrow viewport.
+  const lineLabel = 'Synthetic address proof';
+  await page.evaluate(label => {
+    const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    state.cart = [{cart_uid:'qa-address',item_id:null,item_type:'manual',item_name:label,quantity:1,unit_price:100,is_tax_exempt:true,special_notes:''}];
+  }, lineLabel);
+  await page.waitForFunction(()=>!window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).toast.show);
   const deliveryCard = page.locator('[data-delivery-customer]');
-  await deliveryCard.waitFor({ state: 'visible' });
+  const cartLine = page.locator('[x-ref="cartList"]').getByText(lineLabel, {exact:true});
+  await cartLine.waitFor({state:'visible'});
+  await deliveryCard.getByText(correctedPhone, {exact:true}).waitFor({state:'visible'});
+  await deliveryCard.scrollIntoViewIfNeeded();
+  if (!await deliveryCard.getByText(correctedPhone, {exact:true}).evaluate(phone=>{
+    const rect=phone.getBoundingClientRect();
+    return phone.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  })) throw new Error('Selected Delivery phone is clipped or covered in the cart');
   await saveEvidenceScreenshot(page, 'order-customer-delivery-' + v.width);
   await page.evaluate(() => {
     const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
     state.setOrderType('takeaway');
   });
   await deliveryCard.waitFor({ state: 'hidden' });
+  await cartLine.scrollIntoViewIfNeeded();
   await saveEvidenceScreenshot(page, 'order-customer-takeaway-' + v.width);
   await page.locator('[data-order-customer-control]:visible').click();
   await page.locator('[data-selected-customer-review]:visible').getByText(correctedPhone).waitFor();

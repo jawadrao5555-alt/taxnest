@@ -263,6 +263,40 @@ class HealthLabWorkflowTest extends TestCase
         $this->get(route('health.lab.orders.show', $order))->assertForbidden();
     }
 
+    public function test_scanned_barcode_must_belong_to_the_item_at_the_worklist_stage(): void
+    {
+        $company = $this->makeWorkspace('lab', 'LAB-WORKLIST-BARCODE');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $patient = $this->patient($company, 'SCOPED-SCAN');
+        $testIds = [];
+        foreach (['SCAN-A', 'SCAN-B'] as $code) {
+            $testIds[] = HealthLabTest::create([
+                'company_id' => $company->id, 'code' => $code, 'name' => 'Synthetic '.$code,
+                'price_paisa' => 1000, 'is_active' => true,
+            ])->id;
+        }
+        $this->actingAs($owner, 'health');
+        $this->post(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id, 'test_ids' => $testIds, 'request_key' => (string) Str::uuid(),
+        ])->assertRedirect();
+        $order = HealthLabOrder::query()->sole();
+        [$first, $second] = $order->items()->oldest('id')->get()->all();
+        $collected = $first->specimens()->sole();
+        $pending = $second->specimens()->sole();
+        $this->post(route('health.lab.orders.collect', [$order, $first]), ['specimen_id' => $collected->id])
+            ->assertRedirect(route('health.lab.orders.show', $order));
+
+        $worklist = fn (string $stage, string $query) => $this->get(route('health.lab', [
+            'stage' => $stage, 'q' => $query,
+        ]))->assertOk();
+        $worklist('collection', $collected->barcode)->assertDontSee($order->order_no);
+        $worklist('collection', $pending->barcode)->assertSee($order->order_no);
+        $worklist('result', $pending->barcode)->assertDontSee($order->order_no);
+        $worklist('result', $collected->barcode)->assertSee($order->order_no);
+        $worklist('collection', $order->order_no)->assertSee($order->order_no);
+        $worklist('collection', $patient->mrn)->assertSee($order->order_no);
+    }
+
     public function test_lab_worklist_pagination_keeps_search_stage_and_branch_scope(): void
     {
         $company = $this->makeWorkspace('hospital', 'LAB-WORKLIST-PAGES');

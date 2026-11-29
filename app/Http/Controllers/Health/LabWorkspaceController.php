@@ -35,8 +35,14 @@ class LabWorkspaceController extends HealthPanelController
                 ->when($search !== '', fn ($query) => $query->where(fn ($matches) => $matches
                     ->where('order_no', $search)
                     ->orWhereHas('patient', fn ($patient) => $patient->where('mrn', $search))
-                    ->orWhereHas('items.specimens', fn ($specimen) => $specimen->where('barcode', $search)
-                        ->where('status', '!=', HealthLabSpecimen::REJECTED))))
+                    ->orWhereHas('items', function (Builder $items) use ($stage, $search) {
+                        if ($stage !== null) {
+                            $this->itemsAtStage($items, $stage, $search);
+                        } else {
+                            $items->whereHas('specimens', fn (Builder $specimen) => $specimen
+                                ->where('barcode', $search)->where('status', '!=', HealthLabSpecimen::REJECTED));
+                        }
+                    })))
                 ->when($stage !== null, fn (Builder $orders) => $orders->whereHas('items',
                     fn (Builder $items) => $this->itemsAtStage($items, $stage)))
                 ->latest('id')->paginate(20)->withQueryString();
@@ -60,10 +66,11 @@ class LabWorkspaceController extends HealthPanelController
         return redirect()->route('health.lab');
     }
 
-    private function itemsAtStage(Builder $items, string $stage): Builder
+    private function itemsAtStage(Builder $items, string $stage, ?string $barcode = null): Builder
     {
         $specimenStatus = $stage === 'collection' ? HealthLabSpecimen::PENDING : HealthLabSpecimen::COLLECTED;
-        $items->whereHas('latestSpecimen', fn (Builder $specimen) => $specimen->where('status', $specimenStatus));
+        $items->whereHas('latestSpecimen', fn (Builder $specimen) => $specimen->where('status', $specimenStatus)
+            ->when($barcode !== null, fn (Builder $specimen) => $specimen->where('barcode', $barcode)));
 
         return match ($stage) {
             'collection' => $items,

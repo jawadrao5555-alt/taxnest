@@ -222,6 +222,7 @@ Route::get('/sitemap.xml', function () {
     $urls = [
         ['loc' => url('/'),                'priority' => '1.0', 'changefreq' => 'weekly'],
         ['loc' => route('public.compare'), 'priority' => '0.8', 'changefreq' => 'monthly'],
+        ['loc' => route('upcoming-products.index'), 'priority' => '0.7', 'changefreq' => 'weekly'],
         ['loc' => url('/pos'),             'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => url('/fbr-pos-landing'), 'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => url('/digital-invoice'), 'priority' => '0.9', 'changefreq' => 'monthly'],
@@ -1248,6 +1249,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     // controller enforces the admin/manager allowlist with a true 403 so the
     // card can roll the row back instead of silently "succeeding".
     Route::post('/customers/alert-dismiss', [PosController::class, 'dismissInactiveRegular'])->name('pos.customers.alert-dismiss');
+    Route::post('/settings/customer-reminders', [PosController::class, 'updateInactiveRegularsVisibility'])->name('pos.settings.customer-reminders');
 
     // Category-native service operations. Hotel is deliberately excluded by
     // PosServiceWorkflowProfiles; its stays/folio workflow remains canonical.

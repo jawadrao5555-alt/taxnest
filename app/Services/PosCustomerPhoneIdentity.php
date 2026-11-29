@@ -114,6 +114,7 @@ final class PosCustomerPhoneIdentity
                 'company_id' => $companyId,
                 'name' => trim((string) ($attributes['name'] ?? '')) ?: $phone,
                 'phone' => $phone,
+                'email' => $attributes['email'] ?? null,
                 'address' => $attributes['address'] ?? null,
                 'type' => 'unregistered',
             ])];

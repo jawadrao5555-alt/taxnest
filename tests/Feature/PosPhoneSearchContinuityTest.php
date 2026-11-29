@@ -30,6 +30,27 @@ class PosPhoneSearchContinuityTest extends TestCase
         $this->assertSame('Other Contact',$foreign->fresh()->name);
     }
 
+    public function test_checkout_keeps_new_contact_email_without_overwriting_an_existing_profile(): void
+    {
+        [$company, $owner] = $this->shop();
+        $endpoint = '/pos/restaurant/api/customer-store';
+        $created = $this->actingAs($owner, 'pos')->postJson($endpoint, [
+            'name' => 'Synthetic Contact', 'phone' => '0300-1234567',
+            'email' => 'original@example.test', 'address' => 'Original synthetic address',
+        ])->assertOk()->assertJsonPath('customer.email', 'original@example.test');
+
+        $id = $created->json('customer.id');
+        $this->postJson($endpoint, [
+            'name' => 'Different typed name', 'phone' => '+92 300 1234567',
+            'email' => 'changed@example.test', 'address' => 'Different synthetic address',
+        ])->assertOk()->assertJsonPath('customer.id', $id)->assertJsonPath('existing', true);
+        $this->assertDatabaseHas('pos_customers', [
+            'id' => $id, 'company_id' => $company->id,
+            'name' => 'Synthetic Contact', 'phone' => '0300-1234567',
+            'email' => 'original@example.test', 'address' => 'Original synthetic address',
+        ]);
+    }
+
     public function test_search_combines_phone_business_day_order_and_payment_filters_before_the_limit(): void
     {
         [$company,$owner]=$this->shop();

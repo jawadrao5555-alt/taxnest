@@ -2064,13 +2064,14 @@ class RestaurantPosController extends Controller
             'name' => 'nullable|string|max:255',
             'phone' => ['required','string','max:30','regex:/^[0-9+().\s-]+$/u'],
             'address' => 'nullable|string|max:500',
+            'email' => 'nullable|email|max:255',
         ]);
 
         if (strlen(\App\Services\PosCustomerPhoneIdentity::searchDigits($request->phone)) < 3) {
             return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
         $result = \App\Services\PosCustomerPhoneIdentity::findOrCreateAtCheckout(
-            (int) $companyId, $request->phone, $request->only(['name', 'address'])
+            (int) $companyId, $request->phone, $request->only(['name', 'address', 'email'])
         );
 
         return response()->json($result, $result['success'] ? 200 : 409);

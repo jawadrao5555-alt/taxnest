@@ -1969,7 +1969,7 @@ class FbrPosController extends Controller
             'discount_type' => 'nullable|in:percentage,fixed',
             'discount_value' => 'nullable|numeric|min:0',
             'terminal_id' => 'nullable|integer',
-            'customer_id' => 'nullable|integer',
+            'customer_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('pos_customers', 'id')->where('company_id', $companyId)],
             'promotion_id' => 'nullable|integer',
             'promotion_code' => 'nullable|string|max:50',
             'loyalty_points_redeemed' => 'nullable|integer|min:0',
@@ -10516,26 +10516,15 @@ class FbrPosController extends Controller
     public function apiCustomerSearch(Request $request)
     {
         $companyId = app('currentCompanyId');
-        $q = $request->get('q', '');
+        $q = $request->validate(['q' => 'nullable|string|max:100'])['q'] ?? '';
 
         if (strlen($q) < 2) {
             return response()->json(['customers' => []]);
         }
 
-        // Pizza Master (Aug 2026): match phone on digits-only both sides (dashes/spaces tolerated).
-        // Phone-only grammar gate (same as client isPhoneLike): letters = name search, never phone.
-        $digits = preg_match('/^[0-9+()\s\-]+$/', trim($q)) ? preg_replace('/\D+/', '', $q) : '';
-        $customers = \App\Models\PosCustomer::where('company_id', $companyId)
-            ->where('is_active', true)
-            ->where(function ($query) use ($q, $digits) {
-                $query->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($q) . '%'])
-                    ->orWhereRaw('LOWER(phone) LIKE ?', ['%' . strtolower($q) . '%']);
-                if (strlen($digits) >= 4) {
-                    $query->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone,''),'-',''),' ',''),'(',''),')',''),'+','') LIKE ?", ['%' . $digits . '%']);
-                }
-            })
-            ->limit(8)
-            ->get(['id', 'name', 'phone', 'email', 'address', 'khata_balance']);
+        [$customers, $ambiguous] = \App\Services\PosCustomerPhoneIdentity::checkoutSearch(
+            (int) $companyId, trim($q), ['id', 'name', 'phone', 'email', 'address', 'khata_balance']
+        );
 
         $result = [];
         foreach ($customers as $c) {
@@ -10560,21 +10549,23 @@ class FbrPosController extends Controller
             ];
         }
 
-        return response()->json(['customers' => $result]);
+        return response()->json(['customers' => $result, 'ambiguous' => $ambiguous]);
     }
 
     public function apiCustomerLookup(Request $request)
     {
         $companyId = app('currentCompanyId');
-        $phone = $request->get('phone', '');
+        $phone = $request->validate(['phone' => 'nullable|string|max:30'])['phone'] ?? '';
 
         if (strlen($phone) < 4) {
             return response()->json(['found' => false]);
         }
 
-        $customer = \App\Models\PosCustomer::where('company_id', $companyId)
-            ->where('phone', $phone)
-            ->first();
+        $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
+        if ($matches->count() > 1) {
+            return response()->json(['found' => false, 'ambiguous' => true]);
+        }
+        $customer = $matches->first();
 
         if (!$customer) {
             $partials = \App\Models\PosCustomer::where('company_id', $companyId)
@@ -10614,30 +10605,17 @@ class FbrPosController extends Controller
 
         $request->validate([
             'name' => 'required|string|max:255',
-            'phone' => 'required|string|max:30',
+            'phone' => ['required', 'string', 'max:30', 'regex:/^[0-9+().\s-]+$/u'],
             'address' => 'nullable|string|max:500',
         ]);
-
-        $existing = \App\Models\PosCustomer::where('company_id', $companyId)
-            ->where('phone', $request->phone)
-            ->first();
-
-        if ($existing) {
-            if ($request->address && !$existing->address) {
-                $existing->update(['address' => $request->address]);
-            }
-            return response()->json(['success' => true, 'customer' => $existing, 'existing' => true]);
+        if (strlen(\App\Services\PosCustomerPhoneIdentity::searchDigits($request->phone)) < 3) {
+            return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
+        $result = \App\Services\PosCustomerPhoneIdentity::findOrCreateAtCheckout(
+            (int) $companyId, $request->phone, $request->only(['name', 'address'])
+        );
 
-        $customer = \App\Models\PosCustomer::create([
-            'company_id' => $companyId,
-            'name' => $request->name,
-            'phone' => $request->phone,
-            'address' => $request->address,
-            'type' => 'unregistered',
-        ]);
-
-        return response()->json(['success' => true, 'customer' => $customer]);
+        return response()->json($result, $result['success'] ? 200 : 409);
     }
 
     public function apiCustomerHistory($id)

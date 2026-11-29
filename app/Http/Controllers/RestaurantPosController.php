@@ -2019,21 +2019,9 @@ class RestaurantPosController extends Controller
             return response()->json(['customers' => []]);
         }
 
-        // Pizza Master (Aug 2026): cashiers type numbers with dashes/spaces (03001-1234567)
-        // and old rows may be STORED with separators too — match on digits-only both sides.
-        // Phone-only grammar gate (same as client isPhoneLike): letters = name search, never phone.
-        $digits = preg_match('/^[0-9+()\s\-]+$/', trim($q)) ? preg_replace('/\D+/', '', $q) : '';
-        $customers = PosCustomer::where('company_id', $companyId)
-            ->where('is_active', true)
-            ->where(function ($query) use ($q, $digits) {
-                $query->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($q) . '%'])
-                    ->orWhereRaw('LOWER(phone) LIKE ?', ['%' . strtolower($q) . '%']);
-                if (strlen($digits) >= 4) {
-                    $query->orWhere(fn ($phoneQuery) => \App\Services\PosCustomerPhoneIdentity::constrain($phoneQuery, 'phone', $q));
-                }
-            })
-            ->limit(8)
-            ->get(['id', 'name', 'phone', 'email', 'address']);
+        [$customers, $ambiguous] = \App\Services\PosCustomerPhoneIdentity::checkoutSearch(
+            (int) $companyId, trim($q), ['id', 'name', 'phone', 'email', 'address']
+        );
 
         $result = [];
         foreach ($customers as $c) {
@@ -2061,7 +2049,7 @@ class RestaurantPosController extends Controller
             ];
         }
 
-        return response()->json(['customers' => $result]);
+        return response()->json(['customers' => $result, 'ambiguous' => $ambiguous]);
     }
 
     public function customerStore(Request $request)
@@ -2078,60 +2066,14 @@ class RestaurantPosController extends Controller
             'address' => 'nullable|string|max:500',
         ]);
 
-        // Dedupe on the DIGITS, not the typed string. Two tills, an offline
-        // replay and a walk-in re-save all reach this method with the same
-        // number written differently (0300-1234567 / 0300 1234567 / +923001234567),
-        // and an exact-string match would create a fresh "customer" for each.
-        // The lock closes the last gap: two requests that both find nothing and
-        // both insert. pos_customers has no unique (company_id, phone) index —
-        // adding one would fail on shards that already carry duplicates — so
-        // the check-and-create is serialised per company+number instead.
-        if (strlen(preg_replace('/\D+/', '', (string) $request->phone)) < 3) return response()->json(['success'=>false,'message'=>__('pos.customer_contact_invalid')],422);
-        $digits = \App\Services\PosCustomerPhoneIdentity::canonical((string) $request->phone);
-        $lock = null;
-        try {
-            $lock = Cache::lock('poscust:' . $companyId . ':' . $digits, 10);
-            $lock->block(5);
-        } catch (\Throwable $e) {
-            $lock = null; // database company-row lock below remains authoritative when cache is unavailable
+        if (strlen(\App\Services\PosCustomerPhoneIdentity::searchDigits($request->phone)) < 3) {
+            return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
+        $result = \App\Services\PosCustomerPhoneIdentity::findOrCreateAtCheckout(
+            (int) $companyId, $request->phone, $request->only(['name', 'address'])
+        );
 
-        try {
-            return DB::transaction(function () use ($request, $companyId) {
-                Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
-                $existing = $this->findPosCustomerByPhone($companyId, (string) $request->phone);
-
-                if ($existing) {
-                    if ($request->address && ! $existing->address) {
-                        $existing->update(['address' => $request->address]);
-                    }
-
-                    return response()->json(['success' => true, 'customer' => $existing, 'existing' => true]);
-                }
-
-                $customer = PosCustomer::create([
-                    'company_id' => $companyId,
-                    'name' => trim((string) $request->name) !== '' ? trim($request->name) : $request->phone,
-                    'phone' => $request->phone,
-                    'email' => $request->email,
-                    'address' => $request->address,
-                    'type' => 'unregistered',
-                ]);
-                return response()->json(['success' => true, 'customer' => $customer]);
-            }, 3);
-        } finally {
-            optional($lock)->release();
-        }
-    }
-
-    /** Same canonical phone identity for local/international spellings; company scoped. */
-    private function findPosCustomerByPhone(int|string|null $companyId, string $phone): ?PosCustomer
-    {
-        $exact = PosCustomer::where('company_id', $companyId)->where('phone', $phone)->first();
-        if ($exact) return $exact; // Preserve existing duplicate-row selection; never silently merge profiles.
-        $query = PosCustomer::where('company_id', $companyId);
-        \App\Services\PosCustomerPhoneIdentity::constrain($query, 'phone', $phone, false);
-        return $query->orderBy('id')->first();
+        return response()->json($result, $result['success'] ? 200 : 409);
     }
 
     /**
@@ -3101,7 +3043,11 @@ class RestaurantPosController extends Controller
             return response()->json(['found' => false]);
         }
 
-        $customer = $this->findPosCustomerByPhone($companyId, $phone);
+        $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
+        if ($matches->count() > 1) {
+            return response()->json(['found' => false, 'ambiguous' => true]);
+        }
+        $customer = $matches->first();
 
         if (!$customer) {
             $partials = PosCustomer::where('company_id', $companyId)
@@ -3610,8 +3556,11 @@ class RestaurantPosController extends Controller
         // dikhane lagte hain.
         $match = function ($q) use ($customer) {
             $q->where('customer_id', $customer->id);
-            if (!empty($customer->phone)) {
-                $q->orWhere(fn ($phoneQuery) => \App\Services\PosCustomerPhoneIdentity::constrain($phoneQuery, 'customer_phone', $customer->phone, false));
+            if (\App\Services\PosCustomerPhoneIdentity::uniquelyIdentifies($customer)) {
+                $q->orWhere(function ($phoneQuery) use ($customer) {
+                        $phoneQuery->whereNull('customer_id')
+                            ->where(fn ($legacyPhone) => \App\Services\PosCustomerPhoneIdentity::constrain($legacyPhone, 'customer_phone', $customer->phone, false));
+                    });
             }
         };
 

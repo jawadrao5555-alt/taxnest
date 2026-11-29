@@ -75,13 +75,13 @@ class PosPhoneSearchContinuityTest extends TestCase
         $this->getJson('/pos/restaurant/api/customer-search?q[]=bad')->assertUnprocessable();
     }
 
-    public function test_legacy_duplicate_profiles_are_not_merged_or_reassigned_when_an_exact_phone_is_supplied(): void
+    public function test_legacy_duplicate_profiles_require_explicit_selection_even_with_a_saved_phone_format(): void
     {
         [$company,$owner]=$this->shop();
         $first=PosCustomer::create(['company_id'=>$company->id,'name'=>'Synthetic First','phone'=>'0300-1234567','is_active'=>true]);
         $exact=PosCustomer::create(['company_id'=>$company->id,'name'=>'Synthetic Exact','phone'=>'+92 300 1234567','is_active'=>true]);
-        $this->actingAs($owner,'pos')->getJson('/pos/restaurant/api/customer-lookup?'.http_build_query(['phone'=>'+92 300 1234567']))->assertOk()->assertJsonPath('customer.id',$exact->id);
-        $this->postJson('/pos/restaurant/api/customer-store',['phone'=>'+92 300 1234567'])->assertOk()->assertJsonPath('customer.id',$exact->id);
+        $this->actingAs($owner,'pos')->getJson('/pos/restaurant/api/customer-lookup?'.http_build_query(['phone'=>'+92 300 1234567']))->assertOk()->assertJsonPath('ambiguous',true)->assertJsonPath('found',false);
+        $this->postJson('/pos/restaurant/api/customer-store',['phone'=>'+92 300 1234567'])->assertConflict()->assertJsonPath('success',false);
         $this->assertSame(2,PosCustomer::where('company_id',$company->id)->count());
         $this->assertSame('Synthetic First',$first->fresh()->name);
     }

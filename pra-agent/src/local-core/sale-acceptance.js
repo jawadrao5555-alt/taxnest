@@ -118,6 +118,7 @@ function createSaleAcceptance(options) {
                 cash_received: command.payment_method === 'cash' && command.cash_received != null
                     ? money(command.cash_received) : null,
                 terminal_id: command.terminal_id || null,
+                customer_id: Number.isSafeInteger(command.customer_id) && command.customer_id > 0 ? command.customer_id : null,
                 customer_name: typeof command.customer_name === 'string' ? command.customer_name.slice(0, 255) : null,
                 customer_phone: typeof command.customer_phone === 'string' ? command.customer_phone.slice(0, 40) : null,
             };

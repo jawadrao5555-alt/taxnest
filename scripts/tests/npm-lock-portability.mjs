@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Agent 1.13.42 changes only the two root release version fields.
 // Reviewed 28 November: Agent 1.13.41 advances only the two root release version fields.
 // Reviewed 27 November: Agent 1.13.40 advances only the two root release version fields.
 // Reviewed 19 November: Agent 1.13.39 changes only the two root version fields. Dependencies are unchanged.
@@ -90,7 +91,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 294,
     resolved: 293,
-    graph: '37c07659428fde53b93c963e34ca01e072ba43d03ea0cd147bda248f3e94bf12',
+    graph: '283094b1b8f2df1aabfb6ce1c2d16eefae655f549651f00d98216965e06bc2af',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

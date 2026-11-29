@@ -2,6 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\Company;
+use App\Models\PosCustomer;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
 final class PosCustomerPhoneIdentity
 {
     public static function canonical(?string $phone): string
@@ -45,6 +52,128 @@ final class PosCustomerPhoneIdentity
             $query->whereRaw($expression.' LIKE ?', ['%'.$digits.'%']);
         } else {
             $query->whereRaw($expression.' = ?', [$digits]);
+        }
+    }
+
+    public static function exactMatches(int $companyId, ?string $phone): \Illuminate\Database\Eloquent\Collection
+    {
+        $query = PosCustomer::where('company_id', $companyId);
+        self::constrain($query, 'phone', (string) $phone, false);
+
+        return $query->orderBy('id')->limit(2)->get();
+    }
+
+    /** Search by a complete phone first. Names and partial numbers are suggestions. */
+    public static function checkoutSearch(int $companyId, string $term, array $columns): array
+    {
+        $digits = self::searchDigits($term);
+        $fullPhone = $digits !== '' && PkPhone::normalize($term) !== null;
+        $query = PosCustomer::where('company_id', $companyId)->where('is_active', true);
+        if ($fullPhone) {
+            self::constrain($query, 'phone', $term, false);
+        } else {
+            $query->where(function ($suggestions) use ($term, $digits) {
+                $suggestions->whereRaw('LOWER(name) LIKE ?', ['%'.mb_strtolower($term).'%']);
+                if (strlen($digits) >= 3) {
+                    $suggestions->orWhere(fn ($phone) => self::constrain($phone, 'phone', $term));
+                }
+            });
+        }
+
+        return [
+            $query->orderBy('id')->limit(8)->get($columns),
+            $fullPhone && self::exactMatches($companyId, $term)->count() > 1,
+        ];
+    }
+
+    public static function uniquelyIdentifies(PosCustomer $customer): bool
+    {
+        if (!$customer->phone) {
+            return false;
+        }
+
+        $matches = self::exactMatches((int) $customer->company_id, $customer->phone);
+
+        return $matches->count() === 1 && (int) $matches->first()->id === (int) $customer->id;
+    }
+
+    /** A save from checkout selects an exact profile or creates a new one. */
+    public static function findOrCreateAtCheckout(int $companyId, string $phone, array $attributes): array
+    {
+        return DB::transaction(function () use ($companyId, $phone, $attributes): array {
+            Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+            $matches = self::exactMatches($companyId, $phone);
+            if ($matches->count() > 1) {
+                return ['success' => false, 'message' => __('pos.customer_phone_ambiguous')];
+            }
+            if ($existing = $matches->first()) {
+                return ['success' => true, 'customer' => $existing, 'existing' => true];
+            }
+
+            return ['success' => true, 'customer' => PosCustomer::create([
+                'company_id' => $companyId,
+                'name' => trim((string) ($attributes['name'] ?? '')) ?: $phone,
+                'phone' => $phone,
+                'address' => $attributes['address'] ?? null,
+                'type' => 'unregistered',
+            ])];
+        }, 3);
+    }
+
+    /** Explicit edits on the PRA and FBR customer management screens. */
+    public static function updateProfile(PosCustomer $customer, array $attributes, int $actorId): void
+    {
+        if (!array_key_exists('phone', $attributes)) {
+            $customer->update($attributes);
+            return;
+        }
+
+        $companyId = (int) $customer->company_id;
+        $phone = trim((string) $attributes['phone']);
+        $locks = [];
+        try {
+            if ($phone !== '') {
+                foreach (self::creationLockKeys($companyId, $phone) as $key) {
+                    $lock = Cache::lock($key, 60);
+                    $lock->block(3);
+                    $locks[] = $lock;
+                }
+            }
+            DB::transaction(function () use ($customer, $attributes, $companyId, $phone, $actorId): void {
+                Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+                $current = PosCustomer::where('company_id', $companyId)->lockForUpdate()->findOrFail($customer->id);
+                $oldPhone = trim((string) $current->phone);
+                if ($phone === $oldPhone) {
+                    unset($attributes['phone']);
+                    $current->update($attributes);
+                    return;
+                }
+                if ($oldPhone !== trim((string) $customer->phone)) {
+                    throw ValidationException::withMessages(['phone' => __('pos.customer_contact_changed')]);
+                }
+                if ($phone !== '') {
+                    $digits = self::searchDigits($phone);
+                    if (strlen($digits) < 10 || strlen($digits) > 15) {
+                        throw ValidationException::withMessages(['phone' => __('pos.customer_contact_invalid')]);
+                    }
+                    $conflict = PosCustomer::where('company_id', $companyId)->whereKeyNot($customer->id);
+                    self::constrain($conflict, 'phone', $phone, false);
+                    if ($conflict->exists()) {
+                        throw ValidationException::withMessages(['phone' => __('pos.customer_contact_duplicate')]);
+                    }
+                }
+                $before = $current->only(['name', 'phone']);
+                $attributes['phone'] = $phone === '' ? null : $phone;
+                $current->update($attributes);
+                AuditLogService::log('pos_customer_contact_changed', 'PosCustomer', $current->id,
+                    $before, $current->only(['name', 'phone']), $companyId, $actorId);
+            }, 3);
+        } catch (LockTimeoutException) {
+            throw ValidationException::withMessages(['phone' => __('pos.customer_contact_changed')]);
+        } finally {
+            foreach (array_reverse($locks) as $lock) {
+                $lock->release();
+            }
         }
     }
 

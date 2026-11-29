@@ -276,6 +276,20 @@ class InvoiceSendTest extends TestCase
 
     // ─── 3. send-info prefill + share_uuid self-heal ─────────────────────
 
+    public function test_send_info_does_not_prefill_from_a_same_name_profile(): void
+    {
+        $company = $this->makeCompany();
+        $user = $this->makeUser($company);
+        foreach (['03340000111', '03340000222'] as $phone) {
+            DB::table('customer_profiles')->insert([
+                'company_id' => $company->id, 'name' => 'XYZ', 'phone' => $phone, 'is_active' => true,
+            ]);
+        }
+        $id = $this->makeInvoice($company, ['buyer_name' => 'XYZ', 'buyer_ntn' => null, 'buyer_cnic' => null]);
+        $this->actingAs($user)->getJson("/invoice/{$id}/send-info")->assertOk()
+            ->assertJsonPath('phone', null)->assertJsonPath('has_profile', false);
+    }
+
     public function test_send_info_prefills_from_ntn_matched_profile_and_heals_share_uuid(): void
     {
         $company = $this->makeCompany();

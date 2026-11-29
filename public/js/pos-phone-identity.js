@@ -13,6 +13,11 @@
     }
     root.TNPosPhone = {
         canonical,
+        verifiedCallerMatch(event) {
+            const phone = canonical(event?.phone);
+            const match = event?.match;
+            return phone && match && match.matched_by !== 'name' && canonical(match.phone) === phone ? match : null;
+        },
         matches(value, query) {
             const term = String(query || '').trim();
             if (!/^[0-9+().\s-]+$/.test(term)) return false;

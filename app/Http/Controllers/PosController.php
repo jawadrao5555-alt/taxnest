@@ -12506,13 +12506,16 @@ class PosController extends Controller
                 $hasType = $typeRaw !== null && trim($typeRaw) !== '';
                 $type = strtolower((string) $typeRaw) === 'registered' ? 'registered' : 'unregistered';
 
-                $existing = null;
-                if (!empty($phone)) {
-                    $existing = PosCustomer::where('company_id', $companyId)->where('phone', $phone)->first();
+                $phones = empty($phone) ? collect()
+                    : \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
+                $identities = empty($cnic) ? collect()
+                    : PosCustomer::where('company_id', $companyId)->where('cnic', $cnic)->limit(2)->get();
+                if ($phones->count() > 1 || $identities->count() > 1
+                    || ($phones->isNotEmpty() && $identities->isNotEmpty() && !$phones->first()->is($identities->first()))) {
+                    $skipped++;
+                    continue;
                 }
-                if (!$existing && !empty($cnic)) {
-                    $existing = PosCustomer::where('company_id', $companyId)->where('cnic', $cnic)->first();
-                }
+                $existing = $phones->first() ?? $identities->first();
 
                 $fields = [
                     'name' => $name,
@@ -12529,7 +12532,7 @@ class PosController extends Controller
                     // so blank cells never null out existing data.
                     $updateData = [];
                     foreach ($fields as $k => $val) {
-                        if ($val !== null && $val !== '') {
+                        if ($k !== 'phone' && $val !== null && $val !== '') {
                             $updateData[$k] = $val;
                         }
                     }

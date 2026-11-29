@@ -165,6 +165,92 @@ class PosSaleCustomerNameEditTest extends TestCase
         $this->assertSame('03340000222', $foreign->fresh()->phone);
     }
 
+    public function test_same_name_customers_keep_distinct_snapshots_in_all_order_types(): void
+    {
+        foreach (['pos' => '/pos', 'fbrpos' => '/fbr-pos'] as $guard => $prefix) {
+            $company = $this->company('Synthetic same-name '.$guard, $guard);
+            $company->update(['pra_reporting_enabled' => false, 'fbr_reporting_enabled' => false]);
+            $plan = \App\Models\PricingPlan::create([
+                'name' => 'Synthetic same-name plan '.$guard, 'product_type' => $guard,
+                'price' => 1, 'invoice_limit' => -1, 'is_trial' => false,
+            ]);
+            \App\Models\Subscription::create([
+                'company_id' => $company->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+                'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
+            ]);
+            $this->actingAs($this->user($company, 'pos_admin'), $guard);
+            $api = $prefix.($guard === 'pos' ? '/restaurant/api' : '/api');
+            $profiles = [];
+            foreach ([
+                ['XYZ', '03340000111', 'Synthetic lane A'], ['XYZ', '03340000222', 'Synthetic lane B'],
+                ['Ali', '03340000333', 'Synthetic lane C'], ['Ali', '03340000444', 'Synthetic lane D'],
+            ] as [$name, $phone, $address]) {
+                $profile = $this->postJson($api.'/customer-store', [
+                    'name' => $name, 'phone' => $phone, 'address' => $address,
+                ])->assertOk()->assertJsonPath('customer.phone', $phone)->json('customer');
+                $profiles[] = $profile;
+            }
+            [$a, $b] = $profiles;
+            $this->assertNotSame($a['id'], $b['id']);
+            $this->getJson($api.'/customer-lookup?phone='.urlencode('+92 334 0000111'))
+                ->assertOk()->assertJsonPath('customer.id', $a['id']);
+            $this->postJson($api.'/customer-store', [
+                'name' => 'XYZ', 'phone' => '+92 334 0000111', 'address' => 'Do not replace',
+            ])->assertOk()->assertJsonPath('existing', true)->assertJsonPath('customer.id', $a['id'])
+                ->assertJsonPath('customer.address', $a['address']);
+
+            foreach ($profiles as $index => $profile) {
+                $other = $profiles[$index ^ 1];
+                $nameUrl = $prefix.'/api/customers/'.$profile['id'].'/name';
+                $this->patchJson($nameUrl, ['name' => 'Temporary'])->assertOk();
+                $this->patchJson($nameUrl, ['name' => $profile['name'], 'phone' => $other['phone']])->assertOk();
+                foreach (['delivery', 'takeaway', 'dine_in'] as $type) {
+                    $item = $guard === 'pos' ? ['name' => 'Synthetic meal', 'type' => 'manual', '_manual' => true]
+                        : ['item_name' => 'Synthetic meal'];
+                    $address = $type === 'delivery' ? $profile['address'] : null;
+                    $payload = [
+                        'items' => [$item + ['unit_price' => 1300, 'quantity' => 1, 'is_tax_exempt' => true]],
+                        'payment_method' => 'cash', 'cash_received' => 1300, 'order_type' => $type,
+                        'customer_id' => $profile['id'], 'customer_name' => $profile['name'],
+                        'customer_phone' => $profile['phone'], 'delivery_address' => $address,
+                    ];
+                    if ($guard === 'pos') {
+                        $payload['discount_type'] = 'amount';
+                    }
+                    $store = $prefix.($guard === 'pos' ? '/invoice/store' : '/store');
+                    $transactionId = $this->postJson($store, $payload)->assertOk()
+                        ->assertJsonPath('success', true)->json('transaction_id');
+                    $this->assertDatabaseHas($guard === 'pos' ? 'pos_transactions' : 'fbr_pos_transactions', [
+                        'id' => $transactionId, 'company_id' => $company->id, 'customer_id' => $profile['id'],
+                        'customer_phone' => $profile['phone'], 'customer_name' => $profile['name'],
+                        'order_type' => $type, 'delivery_address' => $address,
+                    ]);
+                    for ($print = 0; $print < 2; $print++) {
+                        $this->get($prefix.'/transaction/'.$transactionId.'/receipt')->assertOk()
+                            ->assertSee($profile['name'])->assertSee($profile['phone'])->assertDontSee($other['phone']);
+                    }
+                }
+                $this->assertDatabaseHas('pos_customers', [
+                    'id' => $profile['id'], 'company_id' => $company->id, 'name' => $profile['name'],
+                    'phone' => $profile['phone'], 'address' => $profile['address'],
+                ]);
+                if ($guard === 'pos') {
+                    $this->get($prefix.'/customers/'.$profile['id'].'/history')->assertOk()
+                        ->assertViewHas('transactions', fn ($transactions) => $transactions->count() === 3);
+                } else {
+                    $this->getJson($api.'/customer-history/'.$profile['id'])->assertOk()->assertJsonCount(3, 'recent_orders');
+                }
+            }
+
+            $this->customer($company, 'Shared phone profile', '+92 334 0000111');
+            $this->getJson($api.'/customer-lookup?phone='.$a['phone'])
+                ->assertOk()->assertJsonPath('ambiguous', true)->assertJsonPath('found', false);
+            $this->postJson($api.'/customer-store', ['name' => 'XYZ', 'phone' => $a['phone']])
+                ->assertConflict()->assertJsonPath('success', false);
+            $this->assertSame(5, PosCustomer::where('company_id', $company->id)->count());
+        }
+    }
+
     public function test_pra_and_fbr_profile_phone_edits_validate_and_log_the_change(): void
     {
         foreach (['pos' => 'pos', 'fbrpos' => 'fbrpos'] as $guard => $product) {

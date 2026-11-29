@@ -7324,6 +7324,7 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'edit_customer_phone' => 'Customer ka durust phone number likhein',
     'customer_contact_invalid' => 'Customer ka naam aur durust phone number likhein.',
     'customer_contact_changed' => 'Customer ki tafseel badal gayi hai. Dobara talash karke koshish karein.',
+    'customer_phone_ambiguous' => 'Yeh mobile number aik se zyada customers ka hai. Search se sahi customer select karein.',
     'customer_contact_duplicate' => 'Yeh number doosre saved customer ka hai. Usi customer ko chunein.',
     'settle_select_all_cash' => 'Tamam cash bills chunein',
     'settle_selected_delivery_hint' => 'Jo bills abhi baqi rakhne hain unka nishan hata dein. Poori raqam wale selected bills Delivered ho jayenge. Baqi bills nahi badlenge.',

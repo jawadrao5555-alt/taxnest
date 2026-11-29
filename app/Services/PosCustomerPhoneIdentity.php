@@ -55,6 +55,71 @@ final class PosCustomerPhoneIdentity
         }
     }
 
+    public static function exactMatches(int $companyId, ?string $phone): \Illuminate\Database\Eloquent\Collection
+    {
+        $query = PosCustomer::where('company_id', $companyId);
+        self::constrain($query, 'phone', (string) $phone, false);
+
+        return $query->orderBy('id')->limit(2)->get();
+    }
+
+    /** Search by a complete phone first. Names and partial numbers are suggestions. */
+    public static function checkoutSearch(int $companyId, string $term, array $columns): array
+    {
+        $digits = self::searchDigits($term);
+        $fullPhone = $digits !== '' && PkPhone::normalize($term) !== null;
+        $query = PosCustomer::where('company_id', $companyId)->where('is_active', true);
+        if ($fullPhone) {
+            self::constrain($query, 'phone', $term, false);
+        } else {
+            $query->where(function ($suggestions) use ($term, $digits) {
+                $suggestions->whereRaw('LOWER(name) LIKE ?', ['%'.mb_strtolower($term).'%']);
+                if (strlen($digits) >= 3) {
+                    $suggestions->orWhere(fn ($phone) => self::constrain($phone, 'phone', $term));
+                }
+            });
+        }
+
+        return [
+            $query->orderBy('id')->limit(8)->get($columns),
+            $fullPhone && self::exactMatches($companyId, $term)->count() > 1,
+        ];
+    }
+
+    public static function uniquelyIdentifies(PosCustomer $customer): bool
+    {
+        if (!$customer->phone) {
+            return false;
+        }
+
+        $matches = self::exactMatches((int) $customer->company_id, $customer->phone);
+
+        return $matches->count() === 1 && (int) $matches->first()->id === (int) $customer->id;
+    }
+
+    /** A save from checkout selects an exact profile or creates a new one. */
+    public static function findOrCreateAtCheckout(int $companyId, string $phone, array $attributes): array
+    {
+        return DB::transaction(function () use ($companyId, $phone, $attributes): array {
+            Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+            $matches = self::exactMatches($companyId, $phone);
+            if ($matches->count() > 1) {
+                return ['success' => false, 'message' => __('pos.customer_phone_ambiguous')];
+            }
+            if ($existing = $matches->first()) {
+                return ['success' => true, 'customer' => $existing, 'existing' => true];
+            }
+
+            return ['success' => true, 'customer' => PosCustomer::create([
+                'company_id' => $companyId,
+                'name' => trim((string) ($attributes['name'] ?? '')) ?: $phone,
+                'phone' => $phone,
+                'address' => $attributes['address'] ?? null,
+                'type' => 'unregistered',
+            ])];
+        }, 3);
+    }
+
     /** Explicit edits on the PRA and FBR customer management screens. */
     public static function updateProfile(PosCustomer $customer, array $attributes, int $actorId): void
     {

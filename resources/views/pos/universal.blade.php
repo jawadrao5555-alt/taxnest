@@ -5130,6 +5130,8 @@ function restaurantPos() {
         selectedCustomer: null,
         customerPhoneQuery: '',
         customerPhoneResults: [],
+        customerChoiceConfirmed: false,
+        customerPhoneLookupAmbiguous: false,
         editingCustomerId: null,
         customerPhoneDropdown: false,
         custHiIndex: 0,
@@ -10608,8 +10610,9 @@ function restaurantPos() {
         async lookupCustomerByPhone(phone) {
             try {
                 const res = await fetch('/pos/restaurant/api/customer-lookup?phone=' + encodeURIComponent(phone));
-                this.customerLookupResult = await res.json();
-            } catch(e) { this.customerLookupResult = null; }
+                const result = await res.json();
+                if (phone === this.customerSearch.trim()) this.customerLookupResult = result;
+            } catch(e) { if (phone === this.customerSearch.trim()) this.customerLookupResult = null; }
         },
 
         selectLookedUpCustomer() {
@@ -10660,6 +10663,7 @@ function restaurantPos() {
             this.customerPhoneResults = [];
             this.customerPhoneDropdown = false;
             this.custHiIndex = 0;
+            this.customerChoiceConfirmed = false;
             if (q.length >= 2) {
                 this.customerPhoneTimer = setTimeout(() => this.searchCustomerByPhone(q), 150);
             }
@@ -10670,6 +10674,7 @@ function restaurantPos() {
             if (!this.customerPhoneDropdown || this.customerPhoneResults.length === 0) return;
             const n = this.customerPhoneResults.length;
             this.custHiIndex = ((this.custHiIndex + dir) % n + n) % n;
+            this.customerChoiceConfirmed = true;
             this.$nextTick(() => {
                 document.querySelector('[data-cust-row="' + this.custHiIndex + '"]')?.scrollIntoView({ block: 'nearest' });
             });
@@ -10682,11 +10687,15 @@ function restaurantPos() {
             this.customerSearching = true;
             lookup.promise = (async () => {
                 let rows;
+                let requiresChoice = false;
                 try {
                     const res = await fetch('/pos/restaurant/api/customer-search?q=' + encodeURIComponent(q));
                     if (!res.ok) throw new Error('Customer search failed');
-                    rows = (await res.json()).customers || [];
+                    const result = await res.json();
+                    rows = result.customers || [];
+                    requiresChoice = !!result.ambiguous;
                 } catch (e) {
+                    requiresChoice = true; // The offline list may contain only part of the address book.
                     const term = q.toLowerCase();
                     rows = (this.allCustomers || []).filter(c =>
                         c.name?.toLowerCase().includes(term) || window.TNPosPhone.matches(c.phone, q)
@@ -10697,7 +10706,9 @@ function restaurantPos() {
                 if (this._customerSearch?.generation !== generation || q !== this.customerPhoneQuery.trim()) return;
                 const full = this.isPhoneLike(q) && window.TNPosPhone.canonical(q);
                 this.customerPhoneResults = full ? rows.filter(c => window.TNPosPhone.canonical(c.phone) === full) : rows;
+                this.customerPhoneLookupAmbiguous = requiresChoice;
                 this.custHiIndex = 0;
+                this.customerChoiceConfirmed = false;
                 this.customerPhoneDropdown = true;
             })();
             return lookup.promise;
@@ -10715,8 +10726,13 @@ function restaurantPos() {
                 if (q !== this.customerPhoneQuery.trim() || this.selectedCustomer !== before) return;
             }
             const full = this.isPhoneLike(q) && window.TNPosPhone.canonical(q);
-            const picked = this.customerPhoneResults[this.custHiIndex];
-            if (q && this.customerPhoneDropdown && picked && (!full || window.TNPosPhone.canonical(picked.phone) === full)) {
+            const matches = full
+                ? this.customerPhoneResults.filter(c => window.TNPosPhone.canonical(c.phone) === full)
+                : this.customerPhoneResults;
+            const chosen = this.customerChoiceConfirmed ? this.customerPhoneResults[this.custHiIndex] : null;
+            if (q && this.customerPhoneDropdown && matches.length) {
+                const picked = matches.includes(chosen) ? chosen : (full && matches.length === 1 && !this.customerPhoneLookupAmbiguous ? matches[0] : null);
+                if (!picked) return; // Name searches and shared phones require an explicit row choice.
                 this.selectCustomerFromPhone(picked);
                 if (this.guidedFlow) this.flowStep = 'items';
                 return;

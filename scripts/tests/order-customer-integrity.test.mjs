@@ -61,6 +61,27 @@ for (const panel of ['pos', 'fbr-pos']) {
         assert.equal(ui.customerSearching, false);
     });
 
+    test(panel + ' requires an explicit row choice for duplicate names and shared phones', async () => {
+        const ui = fixture(panel, ['onCustomerPhoneEnter', 'isPhoneLike', 'phoneDigits']);
+        const a = { ...customer, name: 'XYZ' };
+        const b = { ...other, name: 'XYZ' };
+        Object.assign(ui, {
+            customerPhoneQuery: 'XYZ', customerPhoneDropdown: true,
+            customerPhoneResults: [a, b], custHiIndex: 0,
+            selectCustomerFromPhone(c) { this.selectedCustomer = c; },
+        });
+        await ui.onCustomerPhoneEnter();
+        assert.equal(ui.selectedCustomer, undefined);
+        ui.customerPhoneQuery = phone;
+        ui.customerPhoneResults = [a, { ...b, phone }];
+        await ui.onCustomerPhoneEnter();
+        assert.equal(ui.selectedCustomer, undefined);
+        ui.customerChoiceConfirmed = true;
+        ui.custHiIndex = 1;
+        await ui.onCustomerPhoneEnter();
+        assert.equal(ui.selectedCustomer.id, b.id);
+    });
+
     test(panel + ' Enter never attaches stale partial results for a full phone', async () => {
         const ui = fixture(panel, ['onCustomerPhoneEnter', 'isPhoneLike', 'phoneDigits']);
         Object.assign(ui, {

@@ -345,13 +345,16 @@ class FbrPosCustomerController extends Controller
                 $hasType = $typeRaw !== null && trim($typeRaw) !== '';
                 $type = strtolower((string) $typeRaw) === 'registered' ? 'registered' : 'unregistered';
 
-                $existing = null;
-                if (!empty($phone)) {
-                    $existing = PosCustomer::where('company_id', $companyId)->where('phone', $phone)->first();
+                $phones = empty($phone) ? collect()
+                    : \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
+                $identities = empty($cnic) ? collect()
+                    : PosCustomer::where('company_id', $companyId)->where('cnic', $cnic)->limit(2)->get();
+                if ($phones->count() > 1 || $identities->count() > 1
+                    || ($phones->isNotEmpty() && $identities->isNotEmpty() && !$phones->first()->is($identities->first()))) {
+                    $skipped++;
+                    continue;
                 }
-                if (!$existing && !empty($cnic)) {
-                    $existing = PosCustomer::where('company_id', $companyId)->where('cnic', $cnic)->first();
-                }
+                $existing = $phones->first() ?? $identities->first();
 
                 $fields = [
                     'name' => $name,
@@ -368,7 +371,7 @@ class FbrPosCustomerController extends Controller
                     // so blank cells never null out existing data.
                     $updateData = [];
                     foreach ($fields as $k => $val) {
-                        if ($val !== null && $val !== '') {
+                        if ($k !== 'phone' && $val !== null && $val !== '') {
                             $updateData[$k] = $val;
                         }
                     }
@@ -413,8 +416,11 @@ class FbrPosCustomerController extends Controller
             ->where('status', 'completed')
             ->where(function ($q) use ($customer) {
                 $q->where('customer_id', $customer->id);
-                if (!empty($customer->phone)) {
-                    $q->orWhere('customer_phone', $customer->phone);
+                if (\App\Services\PosCustomerPhoneIdentity::uniquelyIdentifies($customer)) {
+                    $q->orWhere(function ($legacy) use ($customer) {
+                        $legacy->whereNull('customer_id');
+                        \App\Services\PosCustomerPhoneIdentity::constrain($legacy, 'customer_phone', $customer->phone, false);
+                    });
                 }
             })
             ->orderByDesc('created_at')

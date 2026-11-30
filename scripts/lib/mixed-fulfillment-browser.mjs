@@ -113,7 +113,10 @@ export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
     else await page.evaluate(id=>{const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));d.recallOrder(d.heldOrders.find(o=>o.id===id));},second.id);
     await openCart();await root().locator('[data-video="open-payment"]').click();
     if(await page.locator('[data-pay-delivery-collection]:visible').count())throw Error('New bill still asks for portion collection');
-    const {ok:paid,body:result}=await capturePost(page,url=>url.href===baseUrl+'/pos/restaurant/orders/'+second.id+'/pay',()=>page.locator('[data-video="cash-payment"]:visible').click());
+    // The real checkout can replace the recalled held order before paying it.
+    // Capture only the same-origin payment endpoint, not a specific held ID.
+    const origin=new URL(baseUrl).origin;
+    const {ok:paid,body:result}=await capturePost(page,url=>url.origin===origin&&/^\/pos\/restaurant\/orders\/\d+\/pay$/.test(url.pathname),()=>page.locator('[data-video="cash-payment"]:visible').click());
     if(!paid||!result.success||Number(result.total_amount)!==300)throw Error('Separate bill payment failed: '+JSON.stringify(result));
     const receipt=await page.request.get(baseUrl+'/pos/transaction/'+result.transaction_id+'/receipt');const text=await receipt.text();
     if(!receipt.ok()||!text.includes('Parcel'))throw Error('Receipt lost item note');

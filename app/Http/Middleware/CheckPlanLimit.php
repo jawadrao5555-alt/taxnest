@@ -210,7 +210,8 @@ class CheckPlanLimit
                         // controller's replay guard and get the saved bill back — never
                         // a quota error for a bill that already exists.
                         $offlineUuid = trim((string) $request->input('offline_uuid', ''));
-                        if ($request->routeIs('fbrpos.store') && $offlineUuid !== '' && strlen($offlineUuid) <= 64
+                        if ($request->isMethod('POST') && $request->is('fbr-pos/store')
+                            && $offlineUuid !== '' && strlen($offlineUuid) <= 64
                             && self::fbrOfflineUuidColumnExists()
                             && (\App\Models\FbrPosTransaction::where('company_id', $companyId)->where('offline_uuid', $offlineUuid)->exists()
                                 || PosSaleReplay::find('fbrpos', (int) $companyId, $offlineUuid))) {

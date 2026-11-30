@@ -86,6 +86,24 @@ final class PosSaleReplay
         return $explicit;
     }
 
+    public static function branchForNewSale(Request $request, int $companyId): ?int
+    {
+        if ($request->attributes->has('agent_core_sale_branch_id')) {
+            return self::requestedBranch($request);
+        }
+
+        $explicit = (int) $request->input('offline_branch_id');
+        // Preserve the browser's established new-sale fallback for stale
+        // tags or another company's branch. This is never a replay lookup:
+        // saved receipts always go through assertBranch's strict scope check.
+        if ($explicit <= 0 || !Schema::hasTable('branches') || !DB::table('branches')
+            ->where('company_id', $companyId)->where('id', $explicit)->exists()) {
+            return null;
+        }
+
+        return self::requestedBranch($request);
+    }
+
     public static function assertBranch(?int $branchId, Request $request): void
     {
         if ($branchId !== null && !$request->attributes->has('agent_core_sale_branch_id')) {

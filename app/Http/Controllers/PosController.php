@@ -3888,7 +3888,7 @@ class PosController extends Controller
         // Replay can happen in a different session, but only an authorized
         // queued branch may be used for the new sale.
         $offlineBranchId = $offlineUuidColumnExists
-            ? \App\Services\PosSaleReplay::requestedBranch($request)
+            ? \App\Services\PosSaleReplay::branchForNewSale($request, (int) $companyId)
             : null;
 
         DB::beginTransaction();

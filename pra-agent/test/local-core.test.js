@@ -644,6 +644,74 @@ function fakeSafeStorage() {
         assert.strictEqual(new EventStore(storeOptions(root)).status().rejected_count, 100);
         fs.rmSync(root, { recursive: true, force: true });
     });
+    await it('a full durable review batch cannot starve later signed events', async function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-review-rotation-'));
+        try {
+            const store = new EventStore(storeOptions(root));
+            const { signWireEvent } = require('../src/local-core/lease-chain');
+            const secret = Buffer.alloc(32, 7).toString('base64url');
+            const hashes = ['0'.repeat(64)];
+            for (let sequence = 1; sequence <= 101; sequence++) {
+                const e = event('signed-review-' + sequence);
+                e.type = 'order.updated';
+                e.payload = { schema: 'local-core.order.v1', command_type: 'order.line.add',
+                    aggregate_id: 'aggregate-' + sequence, aggregate_revision: 1, data: {} };
+                const signed = signWireEvent({
+                    event_id: e.id, event_type: e.type, occurred_at: new Date(e.at_ms).toISOString(),
+                    idempotency_key: e.idempotency_key, scope: e.scope, payload: e.payload,
+                }, { signing_secret: secret, lease_id: 1, next_sequence: sequence, prev_hash: hashes[sequence - 1] });
+                e.scope_lease_id = 1;
+                e.scope_lease = 'synthetic-test-lease';
+                e.lease_chain = { lease_id: 1, sequence, prev_hash: signed.prev_hash, signature: signed.signature };
+                hashes[sequence] = signed.chain_hash;
+                store.append(e);
+            }
+            const sequencesSeen = [];
+            let persistedThrough = 0;
+            let resolved = false;
+            const client = new CloudSyncClient({
+                store, batchSize: 100, deviceUid: 'device-1',
+                request: async (wire) => {
+                    const sequences = wire.events.map((e) => e.lease_chain.sequence);
+                    sequencesSeen.push(sequences);
+                    sequences.forEach((sequence, i) => {
+                        if (i) assert.ok(sequence > sequences[i - 1], 'must not reorder signed event sequences');
+                        assert.ok(sequence <= persistedThrough + 1, 'must not skip an unpersisted lease sequence');
+                        const e = wire.events[i];
+                        assert.strictEqual(e.lease_chain.prev_hash, hashes[sequence - 1]);
+                        const verified = signWireEvent(e, { signing_secret: secret, lease_id: 1,
+                            next_sequence: sequence, prev_hash: hashes[sequence - 1] });
+                        assert.strictEqual(e.lease_chain.signature, verified.signature);
+                        persistedThrough = Math.max(persistedThrough, sequence);
+                    });
+                    if (sequencesSeen.length === 1) throw new Error('synthetic response lost after inbox persistence');
+                    const projected = (e) => resolved || e.lease_chain.sequence === 101;
+                    const results = wire.events.map((e) => ({ event_id: e.event_id,
+                        status: projected(e) ? 'projected' :
+                            (['pending-domain', 'reconciliation-required', 'blocked-dependency'][e.lease_chain.sequence % 3]) }));
+                    if (sequencesSeen.length === 2) results.pop(); // 100th is not proven to the client.
+                    return { ok: true, acknowledged_ids: wire.events.filter(projected).map((e) => e.event_id), results };
+                },
+            });
+            assert.strictEqual((await client.sync()).ok, false);
+            assert.strictEqual((await client.sync()).sent, 0);
+            assert.strictEqual((await client.sync()).sent, 0);
+            const head = Array.from({ length: 100 }, (_, i) => i + 1);
+            assert.deepStrictEqual(sequencesSeen, [head, head, head],
+                'lost or incomplete results must not advance the cursor');
+            assert.strictEqual((await client.sync()).sent, 1);
+            assert.deepStrictEqual(sequencesSeen[3], [101]);
+            assert.strictEqual(store.status().pending_count, 100);
+            assert.strictEqual(store.status().rejected_count, 0);
+            assert.strictEqual(store.syncResult('signed-review-101').status, 'projected');
+            resolved = true;
+            assert.strictEqual((await client.sync()).sent, 100);
+            assert.deepStrictEqual(sequencesSeen[4], head, 'retry the head in a separate ascending batch');
+            assert.strictEqual(store.status().pending_count, 0);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
     fs.rmSync(dir, { recursive: true, force: true });
     console.log(passed + ' passed' + (process.exitCode ? ' — WITH FAILURES' : ''));
     process.exit(process.exitCode || 0);

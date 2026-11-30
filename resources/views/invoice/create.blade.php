@@ -265,6 +265,9 @@
                                         <option value="zero_rated">Zero Rated</option>
                                         <option value="fed_services" title="FBR only accepts a 16% tax rate for Services (FED in ST Mode)">Services (FED in ST Mode)</option>
                                         <option value="services" title="Plain services (no FED) — tax rate follows your province's services rate">Services</option>
+                                        @foreach(\App\Services\DiSpecialTax::RULES as $code => $rule)
+                                            <option value="{{ $code }}">{{ $rule['label'] }}</option>
+                                        @endforeach
                                     </select>
                                 </div>
                                 <div>
@@ -332,7 +335,7 @@
                                 </div>
                                 <div>
                                     <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Tax Rate (%)</label>
-                                    <input type="number" step="0.01" min="0" max="100" x-model="item.tax_rate" @input="calcTax(index)" :name="'items[' + index + '][tax_rate]'"
+                                    <input type="number" step="0.01" min="0" max="100" x-model="item.tax_rate" @input="calcTax(index)" :readonly="!!diSpecialTax.getRule(item)" :name="'items[' + index + '][tax_rate]'"
                                         class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100 shadow-sm text-sm focus:ring-emerald-500/50 focus:border-emerald-500">
                                 </div>
                             </div>
@@ -364,6 +367,8 @@
                                     <p class="mt-1 text-xs text-gray-600 dark:text-gray-300">The DSI template lists schedules and serials separately. Check the selected pair with Validate FBR Payload.</p>
                                 </div>
                             </div>
+
+                            @include('invoice.partials.dsi-reference-picker')
 
                             <div x-show="item.schedule_hint" x-cloak class="mb-3 px-3 py-2 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-700 rounded-lg">
                                 <p class="text-xs text-indigo-700 dark:text-indigo-300" x-text="item.schedule_hint"></p>
@@ -453,7 +458,8 @@
                                 </div>
                                 <div>
                                     <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">MRP / Retail Price (PKR)</label>
-                                    <input type="number" step="0.01" min="0" :name="'items[' + index + '][mrp]'" x-model="item.mrp" @input="item.mrpManual = true; calcTax(index)" placeholder="0.00"
+                                    <p x-show="diSpecialTax.getRule(item)?.retail" x-cloak class="mb-1 text-xs text-gray-600 dark:text-gray-300">Enter the printed retail price for the selected selling unit.</p>
+                                    <input type="number" step="0.01" min="0" :name="'items[' + index + '][mrp]'" x-model="item.mrp" @input="item.mrpManual = true; calcTax(index)" :required="!!diSpecialTax.getRule(item)?.retail" :readonly="!!diSpecialTax.getRule(item) && !diSpecialTax.getRule(item).retail" placeholder="0.00"
                                         class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100 shadow-sm text-sm focus:ring-emerald-500/50 focus:border-emerald-500">
                                 </div>
                             </div>
@@ -497,6 +503,10 @@
                         <div class="flex justify-between items-center text-sm text-gray-600 dark:text-gray-400">
                             <span>Total Sales Tax</span>
                             <span class="font-medium" x-text="'PKR ' + totalSalesTax()"></span>
+                        </div>
+                        <div x-show="Number(totalFederalExcise()) > 0" x-cloak class="flex justify-between items-center text-sm text-gray-600 dark:text-gray-400">
+                            <span>Federal Excise Duty</span>
+                            <span class="font-medium" x-text="'PKR ' + totalFederalExcise()"></span>
                         </div>
                         <div x-show="applyFurtherTax" x-cloak class="flex justify-between items-center text-sm text-orange-600 dark:text-orange-400">
                             <span>Further Tax (4%)</span>
@@ -769,11 +779,13 @@
                 },
 
                 // Branch change → supplier province change → services default rate change (SN019).
+                referenceBranchId: '',
                 onBranchChange(branchId) {
+                    this.referenceBranchId = branchId;
                     const rate = branchServicesRates[branchId] ?? companyServicesRate;
                     defaultTaxRates.services = rate;
                     this.items.forEach((item, idx) => {
-                        if (item.schedule_type === 'services') {
+                        if (item.schedule_type === 'services' && !item.di_tax_profile_revision) {
                             item.tax_rate = rate;
                             this.calcTax(idx);
                         }
@@ -785,6 +797,7 @@
                     window.invoiceFormInstance = this;
                     // old('branch_id') may pre-select a branch on a validation bounce — sync services default rate.
                     const branchSel = document.getElementById('branch_id_select');
+                    this.referenceBranchId = branchSel?.value || '';
                     if (branchSel && branchSel.value) defaultTaxRates.services = branchServicesRates[branchSel.value] ?? companyServicesRate;
                     this.submitting = false; // safety reset on (re)mount
                     if (aiPrefill && Array.isArray(aiPrefill.items) && aiPrefill.items.length) {
@@ -823,6 +836,7 @@
                             tax: it.tax ?? 0,
                             schedule_type: it.schedule_type || 'standard',
                             sro_schedule_no: it.sro_schedule_no || '',
+                            fbr_reference_checked: Number(it.fbr_reference_checked || 0),
                             serial_no: it.serial_no || '',
                             // AI-read printed MRP (3rd Schedule): mrpManual=true
                             // so the price->MRP auto-sync never overwrites it.
@@ -877,6 +891,10 @@
                 },
 
                 applyScheduleRules(item) {
+                    const special = window.diSpecialTax.getRule(item);
+                    if (special) {
+                        item.tax_rate = special.percentage;
+                    }
                     let rules = getScheduleRules(item.schedule_type, item.tax_rate);
                     item.requires_sro = rules.requires_sro;
                     item.requires_serial = rules.requires_serial;
@@ -892,6 +910,16 @@
                         item.thirdScheduleOverrideAcknowledged = item.schedule_type === 'standard';
                     }
                     item.tax_rate = defaultTaxRates[item.schedule_type] ?? companyStandardRate;
+                    const special = window.diSpecialTax.getRule(item);
+                    if (special) {
+                        item.default_uom = 'Kilograms';
+                        item.sro_schedule_no = special.schedule;
+                        item.serial_no = special.serial;
+                        item.mrp = '';
+                        item.mrpManual = true;
+                        item.petroleum_levy = '';
+                        item.show_petroleum_levy = false;
+                    }
                     this.applyScheduleRules(item);
                     this.calcTax(index);
                     this.validateMixedSchedules();
@@ -934,20 +962,31 @@
                     let item = this.items[index];
                     if (!item.hs_code || item.hs_code.length < 4) return;
                     if (item.product_id && !forceProductLookup) return;
+                    const lookupHs = item.hs_code;
+                    const lookupProduct = item.product_id;
                     try {
                         let res = await fetch('/api/hs-lookup?hs_code=' + encodeURIComponent(item.hs_code));
                         let data = await res.json();
+                        if (item.hs_code !== lookupHs || item.product_id !== lookupProduct) return;
+                        if (item.di_tax_profile_revision) {
+                            item.show_st_withheld = !!data.st_withheld_applicable;
+                            item.show_petroleum_levy = !!data.petroleum_levy_applicable;
+                            if (!item.show_st_withheld) item.st_withheld_at_source = false;
+                            if (!item.show_petroleum_levy) item.petroleum_levy = '';
+                            return;
+                        }
                         item.hsUnmapped = !!data.hs_unmapped;
                         if (data && data.pct_code) {
                             item.pct_code = data.pct_code;
                             item.thirdScheduleRecommended = !!data.third_schedule_recommended;
                             item.thirdScheduleTaxRate = (parseFloat(data.tax_rate) || 18);
                             const keepChosenStandard = item.thirdScheduleRecommended && item.thirdScheduleOverrideAcknowledged && item.schedule_type === 'standard';
-                            if (!keepChosenStandard) {
+                            const special = window.diSpecialTax.getRule(item);
+                            if (!keepChosenStandard && !special) {
                                 item.schedule_type = data.schedule_type;
                                 item.tax_rate = (parseFloat(data.tax_rate) || 0);
                             }
-                            if (data.default_uom) item.default_uom = data.default_uom;
+                            if (data.default_uom && !special) item.default_uom = data.default_uom;
                             item.show_st_withheld = !!data.st_withheld_applicable;
                             item.show_petroleum_levy = !!data.petroleum_levy_applicable;
                             if (!item.show_st_withheld) item.st_withheld_at_source = false;
@@ -990,17 +1029,19 @@
                     let item = this.items[index];
                     let unitPrice = this.effectivePrice(item);
                     let qty = Number(parseFloat(item.quantity || 0).toFixed(4));
-                    let subtotal = Number((unitPrice * qty).toFixed(2));
-                    if (!item.mrpManual && unitPrice > 0) item.mrp = unitPrice.toFixed(2);
+                    const special = window.diSpecialTax.getRule(item);
+                    let subtotal = special ? window.diSpecialTax.round(unitPrice * qty, 2) : Number((unitPrice * qty).toFixed(2));
+                    if (!special && !item.mrpManual && unitPrice > 0) item.mrp = unitPrice.toFixed(2);
                     let taxBase = item.schedule_type === '3rd_schedule' && parseFloat(item.mrp || 0) > 0
                         ? Number((parseFloat(item.mrp) * qty).toFixed(2)) : subtotal;
-                    item.tax = parseFloat(((parseFloat(item.tax_rate || 0) / 100) * taxBase).toFixed(2));
+                    item.tax = special ? window.diSpecialTax.salesTax(item, subtotal)
+                        : parseFloat(((parseFloat(item.tax_rate || 0) / 100) * taxBase).toFixed(2));
                     if (this.applyFurtherTax) {
                         item.further_tax = parseFloat((subtotal * 0.04).toFixed(2));
                     } else {
                         item.further_tax = 0;
                     }
-                    if (!item.mrpManual && unitPrice > 0) {
+                    if (!special && !item.mrpManual && unitPrice > 0) {
                         item.mrp = unitPrice.toFixed(2);
                     }
                     this.applyScheduleRules(item);
@@ -1022,13 +1063,14 @@
                 itemTotal(index) {
                     let item = this.items[index];
                     let sub = this.effectivePrice(item) * parseFloat(item.quantity || 0);
-                    return (sub + parseFloat(item.tax || 0) + parseFloat(item.further_tax || 0)).toFixed(2);
+                    return (sub + parseFloat(item.tax || 0) + window.diSpecialTax.excise(item) + parseFloat(item.further_tax || 0)).toFixed(2);
                 },
                 onDocTypeChange() {},
 
                 totalExclST() {
                     return this.items.reduce((total, item) => {
-                        return total + Number((this.effectivePrice(item) * Number(parseFloat(item.quantity || 0).toFixed(4))).toFixed(2));
+                        const net = this.effectivePrice(item) * Number(parseFloat(item.quantity || 0).toFixed(4));
+                        return total + (window.diSpecialTax.getRule(item) ? window.diSpecialTax.round(net, 2) : Number(net.toFixed(2)));
                     }, 0).toFixed(2);
                 },
                 totalSalesTax() {
@@ -1036,13 +1078,16 @@
                         return total + parseFloat(item.tax || 0);
                     }, 0).toFixed(2);
                 },
+                totalFederalExcise() {
+                    return this.items.reduce((total, item) => total + window.diSpecialTax.excise(item), 0).toFixed(2);
+                },
                 totalFurtherTax() {
                     return this.items.reduce((total, item) => {
                         return total + parseFloat(item.further_tax || 0);
                     }, 0).toFixed(2);
                 },
                 grandTotal() {
-                    return (parseFloat(this.totalExclST()) + parseFloat(this.totalSalesTax()) + parseFloat(this.totalFurtherTax())).toFixed(2);
+                    return (parseFloat(this.totalExclST()) + parseFloat(this.totalSalesTax()) + parseFloat(this.totalFurtherTax()) + parseFloat(this.totalFederalExcise())).toFixed(2);
                 },
                 whtAmount() {
                     return '0.00';
@@ -1097,6 +1142,7 @@
                 effectivePrice(item) {
                     let rate = Number(item.price || 0);
                     if (!item.selling_packing_id || !item.price_includes_tax) return rate;
+                    if (window.diSpecialTax.getRule(item)) return window.diSpecialTax.exclusivePrice(item, rate);
                     const taxRate = Number(item.tax_rate || 0) / 100;
                     if (item.schedule_type === '3rd_schedule') return Number((rate - Number(item.mrp || 0) * taxRate).toFixed(6));
                     if (['exempt', 'zero_rated'].includes(item.schedule_type)) return rate;
@@ -1133,6 +1179,8 @@
                     item.source_invoice_item_id = '';
                     item.price_includes_tax = false;
                     item.product_id = product.id;
+                    item.di_tax_profile_revision = product.di_tax_profile_revision || '';
+                    item.fbr_reference_checked = Boolean(item.di_tax_profile_revision);
                     item.packings = product.selling_packings || [];
                     item.selling_packing_id = '';
                     item.packing_history = null;
@@ -1143,15 +1191,18 @@
                     item.description = product.name;
                     item.price = parseFloat(product.default_price);
                     item.schedule_type = product.schedule_type || 'standard';
-                    item.tax_rate = Math.round(parseFloat(product.default_tax_rate));
+                    item.tax_rate = parseFloat(product.default_tax_rate);
                     this.applyScheduleRules(item);
-                    if (product.sro_reference) item.sro_schedule_no = product.sro_reference;
-                    if (product.serial_number) item.serial_no = product.serial_number;
+                    item.sro_schedule_no = product.sro_reference || '';
+                    item.serial_no = product.serial_number || '';
                     if (product.mrp) {
                         item.mrp = product.mrp;
                         item.mrpManual = (parseFloat(product.mrp) !== parseFloat(product.default_price));
                     }
                     item.default_uom = this.mapUom(product.uom);
+                    item.di_tax_profile_values = item.di_tax_profile_revision
+                        ? JSON.stringify([item.hs_code, item.pct_code, item.default_uom, item.schedule_type, Number(item.tax_rate), item.sro_schedule_no, item.serial_no])
+                        : '';
                     item.productSearch = product.name;
                     item.showDropdown = false;
                     item.hsLookupInfo = 'From product: ' + product.name + ' | Schedule: ' + item.schedule_type;

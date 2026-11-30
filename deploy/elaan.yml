@@ -1,7 +1,7 @@
-title: "School aur Hospital mein wohi FBR Settings"
-audience: fbr_pos
+title: "PRA POS mein regular customer reminders ab asani se hatayein"
+audience: pos
 type: improvement
 points:
-  - "School aur Hospital ki Settings mein FBR Integration Settings kholein. Yahan baqi FBR POS categories wala poora setup milega."
-  - "FBR ON/OFF, Submission Mode, POS configuration, Test Connection aur Desktop Agent ki settings aik hi jagah hain."
-  - "Pehle se saved settings mehfooz hain. Purani receipts apne asal submission mode aur POS ID ke sath rahengi."
+  - "Dashboard par Regular customers gone quiet mein ek reminder hatane ke liye us ke saamne × dabayein."
+  - "Saare maujooda reminders ek saath hatane ke liye Dismiss all dabayein. Customer aur order history mehfooz rahegi."
+  - "Hide this card se card chhupa dein. Dobara dikhane ke liye Customize POS mein Show this card dabayein."

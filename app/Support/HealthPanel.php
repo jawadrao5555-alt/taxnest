@@ -2,6 +2,9 @@
 
 namespace App\Support;
 
+use App\Models\SystemSetting;
+use Illuminate\Database\Eloquent\Model;
+
 /**
  * The HEALTHCARE VERTICAL's identity — one place, so nothing has to guess.
  *
@@ -74,7 +77,7 @@ final class HealthPanel
      */
     public static function registrationOpen(): bool
     {
-        return (bool) config('health.registration_open', false);
+        return SystemSetting::get(SystemSetting::ERP_HEALTH_SIGNUP, config('health.registration_open') ? '1' : '0') === '1';
     }
 
     /** True when the request path belongs to this panel. */
@@ -83,6 +86,13 @@ final class HealthPanel
         $path = ltrim($path, '/');
 
         return $path === self::PATH_PREFIX || str_starts_with($path, self::PATH_PREFIX . '/');
+    }
+
+    /** A missing legacy vertical belongs to Healthcare. Explicit other verticals never do. */
+    public static function ownsErpRecord(Model $record): bool
+    {
+        return self::isProductType($record->getAttribute('product_type'))
+            && in_array($record->getAttribute(NestErps::VERTICAL_COLUMN), [null, '', self::VERTICAL], true);
     }
 
     /**

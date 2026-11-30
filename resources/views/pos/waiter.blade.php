@@ -576,7 +576,7 @@
                             {{-- Task 626: takeaway OFF = parcel (non-dine-in) orders par
                                  waiter ka Add Items rasta bhi band — order dikh jata hai
                                  (status/settle cashier side), append nahi hota. --}}
-                            <button @click="startAppend(o)" x-show="(canTakeaway || o.order_type === 'dine_in') && !o.local" class="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition">{{ __('pos.add_items') }}</button>
+                            <button @click="startAppend(o)" x-show="(!o.status || o.status === 'held') && (canTakeaway || o.order_type === 'dine_in') && !o.local" class="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition">{{ __('pos.add_items') }}</button>
                             {{-- Offline (local) order: no sequential offline append vocabulary, so append/shift/cancel wait for the net. --}}
                             <span x-show="o.local" class="text-[11px] font-bold text-amber-700 dark:text-amber-300">{{ __('pos.waiter_local_order_hint') }}</span>
                             {{-- Table Shift (owner batch, 26 Jul 2026): sirf dine-in
@@ -588,7 +588,7 @@
                                  Task 527: admin-controlled permission (default OFF) —
                                  band ho to button hi nahi (server bhi 403 deta hai). --}}
                             @if($waiterCanCancel ?? false)
-                            <button x-show="!o.assigned_cashier_id && !o.local" @click="cancelAsk = o" class="px-4 py-2 rounded-lg bg-white dark:bg-gray-800 border border-red-300 dark:border-red-700 text-red-600 dark:text-red-400 hover:bg-red-50 text-xs font-bold transition">✕ {{ __('pos.cancel') }}</button>
+                            <button x-show="(!o.status || o.status === 'held') && !o.assigned_cashier_id && !o.local" @click="cancelAsk = o" class="px-4 py-2 rounded-lg bg-white dark:bg-gray-800 border border-red-300 dark:border-red-700 text-red-600 dark:text-red-400 hover:bg-red-50 text-xs font-bold transition">✕ {{ __('pos.cancel') }}</button>
                             @endif
                         </div>
                     </div>
@@ -1174,37 +1174,9 @@ function waiterApp() {
             if (this.tablesLoading) return;
             this.showTables = true;
             this.tablesLoading = true;
-            const requestSerial = ++this._tableRequestSerial;
             try {
-                const headers = { 'Accept': 'application/json' };
-                if (this._tableEtag) headers['If-None-Match'] = this._tableEtag;
-                const res = await this._fetchWithTimeout('/pos/waiter/api/tables', { headers });
-                if (requestSerial !== this._tableRequestSerial) return;
-                if (res.status !== 304) {
-                    if (!res.ok) {
-                        // Net/server down: purani list ZINDA rakho aur saaf batao ke
-                        // rabta nahi ho raha. List khali karna jhoot tha — waiter ko
-                        // "koi table configure nahi hai" nazar aata tha.
-                        if (!this._tablesFromLocalCore()) this.tablesError = true;
-                    }
-                    else {
-                        const etag = res.headers.get('ETag');
-                        if (etag) this._tableEtag = etag;
-                        this.tables = await res.json();
-                        this.tablesError = false;
-                        this.tablesLocal = false;
-                    }
-                } else {
-                    this.tablesError = false;
-                    this.tablesLocal = false;
-                }
-            } catch (e) {
-                if (requestSerial === this._tableRequestSerial && !this._tablesFromLocalCore()) this.tablesError = true;
+                await this.reloadTablesQuiet();
             } finally {
-                // Release the spinner UNCONDITIONALLY. The serial decides whose DATA
-                // wins, never who owns the loading flag: a background refresh that
-                // starts mid-request bumps the serial, and gating the cleanup on it
-                // left the picker stuck on "Loading…" with no way out.
                 this.tablesLoading = false;
             }
         },
@@ -1221,6 +1193,8 @@ function waiterApp() {
                 const local = window.TaxNestWaiterLocalCore && window.TaxNestWaiterLocalCore.listTables();
                 if (!Array.isArray(local)) return false;
                 this.tables = local;
+                // An ETag describes the cloud list, not the replacement LAN list.
+                this._tableEtag = null;
                 this.tablesError = false;
                 this.tablesLocal = true;
                 return true;
@@ -1426,9 +1400,12 @@ function waiterApp() {
                 const res = await this._fetchWithTimeout('/pos/waiter/api/tables', { headers });
                 if (requestSerial !== this._tableRequestSerial) return;
                 if (res.status !== 304 && res.ok) {
-                    const etag = res.headers.get('ETag');
-                    if (etag) this._tableEtag = etag;
-                    this.tables = await res.json();
+                    const tables = await res.json();
+                    if (requestSerial !== this._tableRequestSerial || !Array.isArray(tables)) return;
+                    this._tableEtag = res.headers.get('ETag');
+                    this.tables = tables;
+                    this.tablesLocal = false;
+                    this.tablesError = false;
                 }
             } catch (e) { /* silent — grid shows "koi khali table nahi" */ }
             finally { this.shiftTablesLoading = false; }
@@ -1604,7 +1581,7 @@ function waiterApp() {
         // My open parcel (takeaway/delivery) orders — used by the Parcel button
         // badge and its inline sub-list (Task #342, Aug 2026).
         parcelOrders() {
-            return this.myOrders.filter(o => o.order_type !== 'dine_in');
+            return this.myOrders.filter(o => o.order_type !== 'dine_in' && (!o.status || o.status === 'held'));
         },
 
         // Tap the Parcel button (Task #342): agar khule parcel orders hain to
@@ -1645,12 +1622,15 @@ function waiterApp() {
                 if (this._tableEtag) headers['If-None-Match'] = this._tableEtag;
                 const res = await this._fetchWithTimeout('/pos/waiter/api/tables', { headers });
                 if (requestSerial !== this._tableRequestSerial) return;
-                if (res.status === 304) { this.tablesError = false; this.tablesLocal = false; return; }
+                if (res.status === 304 && headers['If-None-Match']) {
+                    this.tablesError = false;
+                    return;
+                }
                 if (!res.ok) { if (!this._tablesFromLocalCore()) this.tablesError = true; return; }
                 const tables = await res.json();
                 if (requestSerial !== this._tableRequestSerial) return;
-                const etag = res.headers.get('ETag');
-                if (etag) this._tableEtag = etag;
+                if (!Array.isArray(tables)) throw new Error('Invalid table list');
+                this._tableEtag = res.headers.get('ETag');
                 this.tables = tables;
                 this.tablesError = false;
                 this.tablesLocal = false;

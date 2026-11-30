@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class InvoiceItem extends Model
 {
     protected $fillable = [
+        'fbr_reference_checked',
         'inventory_snapshot',
         'st_withheld_amount',
         'invoice_id',
@@ -30,6 +31,7 @@ class InvoiceItem extends Model
     ];
 
     protected $casts = [
+        'fbr_reference_checked' => 'boolean',
         'inventory_snapshot' => 'array',
         'selling_snapshot' => 'array',
         'st_withheld_amount' => 'float',
@@ -41,6 +43,13 @@ class InvoiceItem extends Model
         'price' => 'float',
         'tax' => 'float',
     ];
+
+    public function getDiFederalExciseAttribute(): float
+    {
+        $rule = \App\Services\DiSpecialTax::rule($this->schedule_type);
+
+        return $rule ? \App\Services\DiSpecialTax::excise($rule, (float) $this->quantity) : 0.0;
+    }
 
     public function invoice()
     {

@@ -18,6 +18,7 @@ use App\Services\SroSuggestionService;
 use App\Services\ScheduleEngine;
 use App\Services\GlobalHsService;
 use App\Services\FbrService;
+use App\Services\DiSpecialTax;
 use App\Services\DiFiscalSubmissionState;
 use App\Services\ComplianceScoreService;
 use App\Services\HsUsagePatternService;
@@ -331,11 +332,12 @@ class InvoiceController extends Controller
             'invoice_date' => 'nullable|date|before_or_equal:today',
             'items' => 'required|array|min:1',
             'items.*.hs_code' => 'required|string|max:50',
+            'items.*.fbr_reference_checked' => 'nullable|boolean',
             'items.*.description' => 'required|string|max:255',
             'items.*.quantity' => 'required|numeric|min:0.0001',
             'items.*.price' => 'required|numeric|min:0.01',
             'items.*.tax' => 'required|numeric|min:0',
-            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services',
+            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services,'.implode(',', array_keys(DiSpecialTax::RULES)),
             'items.*.pct_code' => 'nullable|string|max:50',
             'items.*.tax_rate' => 'nullable|numeric|min:0|max:100',
             'items.*.sro_schedule_no' => 'nullable|string|max:100',
@@ -354,7 +356,11 @@ class InvoiceController extends Controller
             'items.*.price.min' => 'Item prices must be greater than Rs 0. FBR rejects free/bonus lines (error 0300). Note the free item in the description of a paid line or omit it.',
         ]);
 
-        $request->merge(['items' => \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId)]);
+        $request->merge(['items' => DiSpecialTax::normalizeItems(
+            \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId),
+            $request->input('document_type'),
+            \Illuminate\Support\Carbon::parse($request->input('invoice_date') ?: now()->toDateString())->toDateString(),
+        )]);
         $itemsWithTaxRate = collect($request->items)->map(function ($item) {
             $item['tax_rate'] = isset($item['tax_rate']) && is_numeric($item['tax_rate']) ? floatval($item['tax_rate']) : null;
             return $item;
@@ -445,6 +451,7 @@ class InvoiceController extends Controller
 
                 InvoiceItem::create([
                     'invoice_id' => $invoice->id,
+                    ...(!empty($item['fbr_reference_checked']) ? ['fbr_reference_checked' => true] : []),
                     ...(!empty($item['selling_snapshot']) ? ['selling_snapshot' => $item['selling_snapshot']] : []),
                     ...(!empty($item['inventory_snapshot']) ? ['inventory_snapshot' => $item['inventory_snapshot']] : []),
                     'hs_code' => $item['hs_code'],
@@ -631,11 +638,12 @@ class InvoiceController extends Controller
             'invoice_date' => 'nullable|date|before_or_equal:today',
             'items' => 'required|array|min:1',
             'items.*.hs_code' => 'required|string|max:50',
+            'items.*.fbr_reference_checked' => 'nullable|boolean',
             'items.*.description' => 'required|string|max:255',
             'items.*.quantity' => 'required|numeric|min:0.0001',
             'items.*.price' => 'required|numeric|min:0.01',
             'items.*.tax' => 'required|numeric|min:0',
-            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services',
+            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services,'.implode(',', array_keys(DiSpecialTax::RULES)),
             'items.*.pct_code' => 'nullable|string|max:50',
             'items.*.tax_rate' => 'nullable|numeric|min:0|max:100',
             'items.*.sro_schedule_no' => 'nullable|string|max:100',
@@ -654,7 +662,11 @@ class InvoiceController extends Controller
             'items.*.price.min' => 'Item prices must be greater than Rs 0. FBR rejects free/bonus lines (error 0300). Note the free item in the description of a paid line or omit it.',
         ]);
 
-        $request->merge(['items' => \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId, $invoice)]);
+        $request->merge(['items' => DiSpecialTax::normalizeItems(
+            \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId, $invoice),
+            $request->input('document_type'),
+            \Illuminate\Support\Carbon::parse($request->input('invoice_date') ?: ($invoice->invoice_date ?: now()->toDateString()))->toDateString(),
+        )]);
         $itemsWithTaxRate = collect($request->items)->map(function ($item) {
             $item['tax_rate'] = isset($item['tax_rate']) && is_numeric($item['tax_rate']) ? floatval($item['tax_rate']) : null;
             return $item;
@@ -766,6 +778,7 @@ class InvoiceController extends Controller
 
                 InvoiceItem::create([
                     'invoice_id' => $invoice->id,
+                    ...(!empty($item['fbr_reference_checked']) ? ['fbr_reference_checked' => true] : []),
                     ...(!empty($item['selling_snapshot']) ? ['selling_snapshot' => $item['selling_snapshot']] : []),
                     ...(!empty($item['inventory_snapshot']) ? ['inventory_snapshot' => $item['inventory_snapshot']] : []),
                     'hs_code' => $item['hs_code'],
@@ -1216,6 +1229,7 @@ class InvoiceController extends Controller
                         'status' => 'success',
                         'invoice_id' => $invoice->id,
                         'fbr_invoice_number' => $fbrNum,
+                        'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                         'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                         'execution_ms' => $result['execution_ms'],
                         'message' => 'Invoice submitted via Direct MIS mode',
@@ -1302,6 +1316,7 @@ class InvoiceController extends Controller
                     'status' => 'success',
                     'invoice_id' => $invoice->id,
                     'fbr_invoice_number' => $fbrNum,
+                    'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                     'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                     'execution_ms' => $result['execution_ms'],
                     'compliance_score' => $scoreResult['final_score'],
@@ -1405,6 +1420,7 @@ class InvoiceController extends Controller
                     'status' => 'success',
                     'invoice_id' => $invoice->id,
                     'fbr_invoice_number' => $fbrNum,
+                    'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                     'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                     'execution_ms' => $result['execution_ms'],
                     'message' => 'Invoice successfully submitted to FBR',
@@ -1539,6 +1555,7 @@ class InvoiceController extends Controller
                     'status' => 'success',
                     'invoice_id' => $invoice->id,
                     'fbr_invoice_number' => $fbrNum,
+                    'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                     'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                     'message' => 'Invoice successfully submitted to FBR',
                 ]);

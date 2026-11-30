@@ -59,6 +59,23 @@
     @if(data_get($snapshot, 'review.at'))<br>Verified on: {{ data_get($snapshot, 'review.at') }}@endif
 </div>
 <table>
+    @if($discount = $snapshot[\App\Services\VerifiedSubscriptionDocuments::HISTORICAL_DISCOUNT] ?? null)
+        <tr><td>Recorded package price</td><td class="amount">PKR {{ number_format($discount['gross_paisa'] / 100, 2) }}</td></tr>
+        <tr><td>Agreed historical discount ({{ number_format($discount['discount_basis_points'] / 100, 2) }}%)</td><td class="amount">PKR {{ number_format($discount['discount_paisa'] / 100, 2) }}</td></tr>
+        <tr><td>Agreed net package price</td><td class="amount">PKR {{ number_format($discount['net_paisa'] / 100, 2) }}</td></tr>
+    @endif
+    @if(isset($snapshot['erp_upgrade']['gross_package_paisa'], $snapshot['erp_upgrade']['applied_credit_paisa']))
+        <tr><td>ERP package price</td><td class="amount">PKR {{ number_format($snapshot['erp_upgrade']['gross_package_paisa'] / 100, 2) }}</td></tr>
+        <tr><td>Credit from existing paid term</td><td class="amount">PKR {{ number_format($snapshot['erp_upgrade']['applied_credit_paisa'] / 100, 2) }}</td></tr>
+    @endif
+    @if($bundle = $snapshot[\App\Services\PosSignupBundle::KEY] ?? null)
+        @if($bundle['federal'])
+            <tr><td>{{ \App\Services\PosAddonPricingService::definitions()[$bundle['federal']]['label'] }}</td><td class="amount">PKR {{ number_format($bundle['federal_amount'], 2) }}</td></tr>
+        @endif
+        @if($bundle['branch_slots'] > 0)
+            <tr><td>Extra branches × {{ $bundle['branch_slots'] }}</td><td class="amount">PKR {{ number_format($bundle['branch_amount'], 2) }}</td></tr>
+        @endif
+    @endif
     @unless($historical)
         <tr><td>Invoice amount</td><td class="amount">PKR {{ number_format((float) ($snapshot['amount_due'] ?? $invoice->amount), 2) }}</td></tr>
     @endunless

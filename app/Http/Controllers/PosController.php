@@ -28,9 +28,13 @@ use App\Services\PosFeatureService;
 use App\Services\PosPlanComparisonService;
 use App\Services\RestaurantOrderPaymentCalculator;
 use App\Support\PosPaymentBuckets;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Log;
 
 class PosController extends Controller
@@ -46,6 +50,7 @@ class PosController extends Controller
         if (!$branch) return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
         $response = [
             'success' => true,
+            'immediate_sale_allowed' => $user->isPosAdmin() || $user->isPosCashier(),
             'company_id' => (string) app('currentCompanyId'),
             'branch_id' => (string) $branch,
             'user_id' => (string) $user->id,
@@ -2142,13 +2147,7 @@ class PosController extends Controller
                 ->value('c');
         }
 
-        // Same pattern as DI dashboard: unread company notifications, 30-day auto-expiry.
-        $notifications = \App\Models\Notification::where('company_id', $companyId)
-            ->where('read', false)
-            ->where('created_at', '>=', now()->subDays(30))
-            ->orderBy('created_at', 'desc')
-            ->take(5)
-            ->get();
+        $notifications = \App\Models\Notification::forPosDashboard($company);
 
         // Opening Cash Balance (Jul 2026): today's drawer opening — card on the
         // dashboard prompts entry at day start; locked once today is closed.
@@ -2181,7 +2180,9 @@ class PosController extends Controller
         // Task 1161: "Purane customer khamosh hain" — repeat customers whose
         // last order is older than the inactivity window (cached per company,
         // no cron). Admin/manager-only card, same visibility as pending bills.
-        $inactiveRegulars = $isAdmin ? \App\Services\PosRepeatCustomerAlert::listFor($companyId) : collect();
+        $inactiveRegulars = $isAdmin && !$company->pos_inactive_regulars_hidden
+            ? \App\Services\PosRepeatCustomerAlert::listFor($companyId)
+            : collect();
 
         // Task 1197: per-cashier selector data for the day figures
         // (admin/manager only — an isolated cashier is forced onto self and
@@ -3792,6 +3793,16 @@ class PosController extends Controller
         // — khata/search/returns/PRA sab serial par chalte hain.
         $billTokenFields = [];
         $billStream = $initialPraStatus === 'pending' ? 'pra' : 'local';
+        if ($settleOrderIdIn > 0 && \Illuminate\Support\Facades\Schema::hasColumn('restaurant_orders', 'held_billing_stream')) {
+            $heldOrder = \App\Models\RestaurantOrder::where('company_id', $companyId)->find($settleOrderIdIn);
+            if ($heldOrder && !$heldOrder->allowsHeldBillingStream($billStream)) {
+                $message = __('This order belongs to a different billing stream.');
+                if ($request->expectsJson()) {
+                    return response()->json(['success' => false, 'error' => $message, 'message' => $message], 403);
+                }
+                return back()->withInput()->with('error', $message);
+            }
+        }
         $billStyleCol = $billStream === 'pra' ? 'pra_number_style' : 'local_number_style';
         if (\App\Support\PosBillNumberStyle::needsToken($company->{$billStyleCol} ?? 'serial')
             && \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'bill_token')) {
@@ -4331,6 +4342,7 @@ class PosController extends Controller
                 'kot_order_id' => $settleKotPending ? (int) $request->input('incoming_order_id') : null,
                 'wa_phone' => $waShare['wa_phone'],
                 'share_url' => $waShare['share_url'],
+                'wa_customer_name' => $waShare['wa_customer_name'] ?? null,
                 'message' => $successMessage,
             ]);
         }
@@ -5846,7 +5858,7 @@ class PosController extends Controller
                     }
                     if (strlen(\App\Services\PosCustomerPhoneIdentity::searchDigits($term)) >= 3) $match->orWhere(fn ($phoneQuery) => \App\Services\PosCustomerPhoneIdentity::constrain($phoneQuery, 'customer_phone', $term));
                     if (is_numeric($term)) $match->orWhereRaw('CAST(total_amount AS CHAR) LIKE ?', ['%'.$term.'%']);
-                    if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions','bill_token') && preg_match('/^(?:[LPE]-?)?0*(\d+)$/iD', $term, $token)) $match->orWhereRaw('CAST(bill_token AS CHAR) LIKE ?', ['%'.$token[1].'%']);
+                    if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions','bill_token') && preg_match('/^(?:[BLPE]-?)?0*(\d+)$/iD', $term, $token)) $match->orWhereRaw('CAST(bill_token AS CHAR) LIKE ?', ['%'.$token[1].'%']);
                 });
             })
             ->when(!empty($validated['order_type']), fn ($q) => $q->where('order_type', $validated['order_type']))
@@ -6306,6 +6318,7 @@ class PosController extends Controller
                 'id'             => $id,
                 'wa_phone'       => $waShare['wa_phone'],
                 'share_url'      => $waShare['share_url'],
+                'wa_customer_name' => $waShare['wa_customer_name'] ?? null,
             ]);
         }
 
@@ -6320,6 +6333,7 @@ class PosController extends Controller
                 'id'             => $id,
                 'wa_phone'       => $waShare['wa_phone'],
                 'share_url'      => $waShare['share_url'],
+                'wa_customer_name' => $waShare['wa_customer_name'] ?? null,
             ]);
         }
 
@@ -6339,6 +6353,7 @@ class PosController extends Controller
                     'id'             => $id,
                     'wa_phone'       => $waShare['wa_phone'],
                     'share_url'      => $waShare['share_url'],
+                    'wa_customer_name' => $waShare['wa_customer_name'] ?? null,
                 ]);
             }
 
@@ -7274,7 +7289,8 @@ class PosController extends Controller
         $company = Company::findOrFail($companyId);
         $user = auth('pos')->user();
         abort_if($user->posCustomAllows('reports') === false, 403);
-        $date = \App\Services\PosBusinessDay::current($companyId);
+        $filters = $request->validate(['date' => ['sometimes', 'date_format:Y-m-d']]);
+        $date = $filters['date'] ?? \App\Services\PosBusinessDay::current($companyId);
         $tab = $this->salesReportTab($request, $user);
         $cashier = $user->isPosCashier() ? (int) $user->id : $this->dashboardCashier($request, $user);
         $history = \App\Services\PosFinancialHistory::report($companyId, $date, $date, $tab, $cashier, $user,
@@ -7282,7 +7298,7 @@ class PosController extends Controller
         $presentation = \App\Services\PosReportPresentation::fromHistory($history);
         $showProducts = PosFeatureService::planAllows($company, 'analytics_enabled');
 
-        return response()->view('pos.partials.dashboard-sales-overview', compact('presentation', 'showProducts'))
+        return response()->view('pos.partials.dashboard-sales-overview', compact('presentation', 'showProducts', 'tab'))
             ->header('Cache-Control', 'private, no-store')
             ->header('X-Pos-Report-Fragment', 'sales');
     }
@@ -7309,6 +7325,32 @@ class PosController extends Controller
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name', 'pos_role']);
+
+        if ($request->boolean('top_items')) {
+            abort_if($user->posCustomAllows('reports') === false, 403);
+            $itemSales = $this->reportItemSales($request, $companyId, $tab, $cashierFilter, $user);
+            $selectedCashier = $cashierFilter;
+            $canExportsPlan = PosFeatureService::planAllows($company, 'reports_enabled');
+
+            return view('pos.reports-items', compact('itemSales', 'tab', 'selectedCashier', 'teamMembers', 'isCashier', 'canExportsPlan'));
+        }
+
+        if ($request->boolean('top_customers')) {
+            abort_if($user->posCustomAllows('reports') === false || !PosFeatureService::planAllows($company, 'analytics_enabled'), 403);
+            [$from, $to] = array_map(fn ($date) => $date->toDateString(), $this->resolveReportRange($request));
+            $search = trim($request->validate(['customer' => ['nullable', 'string', 'max:255']])['customer'] ?? '');
+            $selectedCashier = $cashierFilter;
+            $scope = ['tab' => $tab, 'cashier' => $selectedCashier, 'from' => $from, 'to' => $to];
+            $ranked = $this->rankReportCustomers(
+                $this->reportRangeSalesQuery($companyId, $from, $to, $tab, $cashierFilter, $user)
+                    ->get(['customer_id', 'customer_name', 'customer_phone', 'total_amount'])
+            )->when($search !== '', fn ($rows) => $rows->filter(fn ($row) => mb_stripos($row->name, $search) !== false));
+            $page = LengthAwarePaginator::resolveCurrentPage();
+            $customers = new LengthAwarePaginator($ranked->forPage($page, 25), $ranked->count(), 25, $page, ['path' => $request->url()]);
+            $customers->appends($scope + ['top_customers' => 1, 'customer' => $search]);
+
+            return view('pos.reports-customers', compact('customers', 'search', 'scope', 'tab', 'selectedCashier', 'teamMembers', 'isCashier'));
+        }
 
         $modeFilter = function ($q) use ($tab, $cashierFilter, $user) {
             // Task 1186: derived viewers see their own cross-stream rows too
@@ -7360,32 +7402,6 @@ class PosController extends Controller
             ->orderByDesc('total_revenue')
             ->take(10)
             ->get();
-
-        // Dashboard best-seller cards link here with top_items=1. Deliberately
-        // use the same report range, stream/cashier and branch choke point as
-        // every other report query. Unlike the monthly summary above, detailed
-        // mode has no presentation limit: every matching product is shown.
-        $topItemsDetailed = null;
-        $topItemsRange = null;
-        if ($request->boolean('top_items')) {
-            [$topItemsFrom, $topItemsTo] = $this->resolveReportRange($request);
-            $topItemsRange = (object) ['from' => $topItemsFrom, 'to' => $topItemsTo];
-            $topItemsDetailed = PosTransactionItem::whereHas('transaction', function ($q) use ($companyId, $tab, $cashierFilter, $typeReady, $user, $topItemsFrom, $topItemsTo) {
-                $q->where('company_id', $companyId)
-                    ->where('status', 'completed')
-                    ->whereBetween('business_date', [$topItemsFrom->toDateString(), $topItemsTo->toDateString()]);
-                if ($typeReady) {
-                    $q->where(function ($w) {
-                        $w->whereNull('transaction_type')->orWhere('transaction_type', '!=', 'return');
-                    });
-                }
-                $this->applyReportFilters($q, $tab, $cashierFilter, $user);
-            })
-                ->selectRaw('item_name, SUM(quantity) as total_qty, SUM(subtotal) as total_revenue')
-                ->groupBy('item_name')
-                ->orderByDesc('total_revenue')
-                ->get();
-        }
 
         $monthlyTrend = PosTransaction::where('company_id', $companyId)
             ->where('status', 'completed')
@@ -7440,7 +7456,7 @@ class PosController extends Controller
         $financialHistory = \App\Services\PosFinancialHistory::report($companyId, $historyFrom->toDateString(), $historyTo->toDateString(), $tab, $cashierFilter, $user,
             fn ($q) => $this->applyReportFilters($q, $tab, $cashierFilter, $user));
 
-        return view('pos.reports', compact('financialHistory', 'dailySales', 'paymentSummary', 'topItems', 'topItemsDetailed', 'topItemsRange', 'monthlyTrend', 'tab', 'hasPinSet', 'localCount', 'user', 'teamMembers', 'isCashier', 'selectedCashier', 'localBills', 'monthStart', 'rangeAnalytics', 'reportBusinessDate'));
+        return view('pos.reports', compact('financialHistory', 'dailySales', 'paymentSummary', 'topItems', 'monthlyTrend', 'tab', 'hasPinSet', 'localCount', 'user', 'teamMembers', 'isCashier', 'selectedCashier', 'localBills', 'monthStart', 'rangeAnalytics', 'reportBusinessDate'));
     }
 
     /**
@@ -7475,6 +7491,89 @@ class PosController extends Controller
             compact('company', 'analytics', 'tab', 'financialHistory'),
             'Sales-Analytics-' . $analytics->from . '-to-' . $analytics->to . '.pdf'
         );
+    }
+
+    public function reportsItemsPdf(Request $request)
+    {
+        if ($r = $this->planGate('reports_enabled')) {
+            return $r;
+        }
+        $companyId = (int) app('currentCompanyId');
+        $company = Company::findOrFail($companyId);
+        $user = auth('pos')->user();
+        abort_if($user->posCustomAllows('reports') === false, 403);
+        $request->validate(['cashier' => ['nullable', 'regex:/^(all|[1-9][0-9]*)$/']]);
+        $cashierFilter = ($user->pos_role ?? 'pos_admin') === 'pos_cashier'
+            ? (string) $user->id : ($request->input('cashier') ?? 'all');
+        $tab = $this->salesReportTab($request, $user);
+        $itemSales = $this->reportItemSales($request, $companyId, $tab, $cashierFilter, $user);
+
+        return $this->renderReportPdf(
+            'pos.reports-items-pdf',
+            compact('company', 'itemSales', 'tab'),
+            'Sales-Items-'.$itemSales['from'].'-to-'.$itemSales['to'].'.pdf'
+        );
+    }
+
+    private function reportItemSales(Request $request, int $companyId, string $tab, $cashierFilter, $user): array
+    {
+        $filters = $request->validate([
+            'item' => ['nullable', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:255'],
+        ]);
+        [$from, $to] = $this->resolveReportRange($request);
+        $first = $from->toDateString();
+        $last = $to->toDateString();
+        $item = trim($filters['item'] ?? '');
+        $category = trim($filters['category'] ?? '');
+
+        $typeReady = Schema::hasColumn('pos_transactions', 'transaction_type');
+        $sales = PosTransactionItem::whereHas('transaction', function ($q) use ($companyId, $tab, $cashierFilter, $typeReady, $user, $first, $last) {
+            $q->where('company_id', $companyId)
+                ->where('status', 'completed')
+                ->whereBetween('business_date', [$first, $last]);
+            // The top-selling report ranks sales; refunded lines stay out of the ranking.
+            if ($typeReady) {
+                $q->where(fn ($w) => $w->whereNull('transaction_type')->orWhere('transaction_type', '!=', 'return'));
+            }
+            $this->applyReportFilters($q, $tab, $cashierFilter, $user);
+        });
+        if ($item !== '') {
+            $pattern = '%'.strtr($item, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+            $sales->whereRaw("item_name ".\App\Helpers\DbCompat::like()." ? ESCAPE '!'", [$pattern]);
+        }
+
+        // Category follows the company's current catalog; saved line names
+        // remain searchable even when their original product no longer exists.
+        $catalog = Schema::hasColumns('pos_products', ['company_id', 'category'])
+            ? PosProduct::where('company_id', $companyId)->whereNotNull('category')->where('category', '<>', '')
+            : null;
+        if ($category !== '') {
+            if ($catalog === null) {
+                $sales->whereRaw('1 = 0');
+            } else {
+                $sales->where('item_type', 'product')
+                    ->whereIn('item_id', (clone $catalog)->where('category', $category)->select('id'));
+            }
+        }
+
+        $rows = $sales->selectRaw('item_name, SUM(quantity) as total_qty, SUM(subtotal) as total_revenue')
+            ->groupBy('item_name')
+            ->orderByDesc('total_revenue')
+            ->orderBy('item_name')
+            ->get();
+
+        return [
+            'rows' => $rows,
+            'subtotal' => $rows->sum('total_revenue'),
+            'quantity' => $rows->sum('total_qty'),
+            'from' => $first,
+            'to' => $last,
+            'item' => $item,
+            'category' => $category,
+            'categories' => $catalog?->distinct()->orderBy('category')->pluck('category') ?? collect(),
+            'cashier' => $cashierFilter === 'all' ? null : User::where('company_id', $companyId)->whereKey($cashierFilter)->value('name'),
+        ];
     }
 
     public function exportReportCsv(Request $request)
@@ -10587,6 +10686,55 @@ class PosController extends Controller
         ])->header('Cache-Control', 'no-store, private');
     }
 
+    public function updateSavedCustomerAddress(Request $request, int $customer, int $address)
+    {
+        abort_unless(auth('pos')->user()?->isPosAdmin(), 403);
+        $companyId = app('currentCompanyId');
+        $data = $request->validate([
+            'address' => 'required|string|max:500',
+            'label' => 'nullable|string|max:50',
+            'expected_address' => 'required|string',
+            'expected_label' => 'present|nullable|string|max:50',
+        ]);
+
+        return DB::transaction(function () use ($companyId, $customer, $address, $data) {
+            $profile = PosCustomer::where('company_id', $companyId)->lockForUpdate()->findOrFail($customer);
+            $extras = \App\Models\PosCustomerAddress::where('company_id', $companyId)
+                ->where('customer_id', $customer)->lockForUpdate()->get();
+            $extra = $address === 0 ? null : $extras->firstWhere('id', $address);
+            abort_if($address > 0 && !$extra, 404);
+
+            $previous = $extra ? $extra->address : $profile->address;
+            $previousLabel = $extra?->label;
+            abort_if(trim((string) $previous) === '', 404);
+            if (trim($previous) !== trim($data['expected_address'])
+                || trim((string) $previousLabel) !== trim((string) $data['expected_label'])) {
+                return response()->json(['message' => __('pos.customer_contact_changed')], 409);
+            }
+
+            $text = trim($data['address']);
+            $label = $data['label'] ?? null;
+            $normalized = mb_strtolower($text);
+            $duplicate = ($address > 0 && mb_strtolower(trim((string) $profile->address)) === $normalized)
+                || $extras->contains(fn ($row) => (int) $row->id !== $address
+                    && mb_strtolower(trim($row->address)) === $normalized);
+            if ($duplicate) {
+                return response()->json(['message' => __('pos.address_already_saved')], 422);
+            }
+
+            if ($extra) {
+                $extra->update(['address' => $text, 'label' => $label]);
+            } else {
+                $profile->update(['address' => $text]);
+            }
+
+            return response()->json([
+                'success' => true,
+                'address' => ['id' => $address, 'label' => $extra ? $label : 'Default', 'address' => $text],
+            ])->header('Cache-Control', 'private, no-store');
+        }, 3);
+    }
+
     public function apiStoreCustomerAddress(Request $request)
     {
         $companyId = app('currentCompanyId');
@@ -11915,35 +12063,47 @@ class PosController extends Controller
      */
     public function dismissInactiveRegular(Request $request)
     {
-        $user = auth('pos')->user();
-        // Same audience as the card itself — cashiers never see it.
-        $isAdmin = $user && in_array($user->pos_role ?? $user->role ?? '', ['pos_admin', 'pos_manager', 'company_admin'], true);
-        if (!$isAdmin) {
-            abort(403, 'Only POS administrators can clear customer alerts.');
+        $company = $this->inactiveRegularsAdminCompany($request);
+        $validated = $request->validate([
+            'all' => 'sometimes|boolean',
+            'customer_id' => [$request->boolean('all') ? 'prohibited' : 'required', 'integer', 'min:1'],
+        ]);
+        $customerId = isset($validated['customer_id']) ? (int) $validated['customer_id'] : null;
+        if ($customerId !== null) {
+            abort_unless(PosCustomer::where('company_id', $company->id)->whereKey($customerId)->exists(), 404);
         }
+        abort_unless(Schema::hasTable('pos_customer_alert_dismissals'), 503);
 
-        $companyId = app('currentCompanyId');
-        $customerId = (int) $request->input('customer_id');
-
-        // Company scope first: an id from another shop must not even be looked up.
-        $exists = PosCustomer::where('company_id', $companyId)->whereKey($customerId)->exists();
-        if (!$exists) {
-            return response()->json(['success' => false, 'message' => __('pos.failed_word')], 404);
-        }
-
-        if (!\App\Services\PosRepeatCustomerAlert::dismiss($companyId, $customerId, $user->id)) {
-            // Already gone from the list (someone else cleared it, or the
-            // customer ordered again) — the card just needs a refresh.
-            return response()->json([
-                'success' => true,
-                'remaining' => \App\Services\PosRepeatCustomerAlert::listFor($companyId)->count(),
-            ]);
-        }
-
+        \App\Services\PosRepeatCustomerAlert::dismissCurrent((int) $company->id, $customerId, auth('pos')->id());
         return response()->json([
             'success' => true,
-            'remaining' => \App\Services\PosRepeatCustomerAlert::listFor($companyId)->count(),
+            'remaining' => \App\Services\PosRepeatCustomerAlert::listFor((int) $company->id)->count(),
         ]);
+    }
+
+    public function updateInactiveRegularsVisibility(Request $request)
+    {
+        $company = $this->inactiveRegularsAdminCompany($request);
+        $request->validate(['hidden' => 'required|boolean']);
+        abort_unless(Schema::hasColumn('companies', 'pos_inactive_regulars_hidden'), 503);
+        Company::query()->whereKey($company->getKey())->update([
+            'pos_inactive_regulars_hidden' => $request->boolean('hidden'),
+        ]);
+
+        return $request->expectsJson()
+            ? response()->json(['success' => true])
+            : redirect(route('pos.customize').'#customer-reminders')->with('success', __('pos.ic_visibility_saved'));
+    }
+
+    private function inactiveRegularsAdminCompany(Request $request): Company
+    {
+        $user = auth('pos')->user();
+        abort_unless($user && in_array($user->pos_role ?? $user->role ?? '', ['pos_admin', 'pos_manager', 'company_admin'], true), 403);
+        abort_if($request->session()->get('impersonation.readonly'), 403);
+        $company = Company::findOrFail(app('currentCompanyId'));
+        abort_if($company->status === 'pending' || $company->company_status === 'pending', 403);
+
+        return $company;
     }
 
     private function dashboardCashier(Request $request, ?User $user): ?int
@@ -12033,7 +12193,18 @@ class PosController extends Controller
         // The search box filters on the SERVER so any phone/name is findable
         // regardless of page.
         $q = trim((string) $request->query('q', ''));
+        $user = auth('pos')->user();
+        $quietOnly = $request->query('group') === 'gone-quiet';
+        if ($quietOnly) {
+            abort_unless($user?->isPosAdmin(), 403);
+        }
+        $inactiveMap = \App\Services\PosRepeatCustomerAlert::mapFor($companyId);
+
         $query = PosCustomer::where('company_id', $companyId);
+        if ($quietOnly) {
+            $query->whereIntegerInRaw('id', array_keys($inactiveMap));
+        }
+        $totalCount = (clone $query)->count();
         if ($q !== '') {
             $query->where(function ($w) use ($q) {
                 $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
@@ -12048,15 +12219,10 @@ class PosController extends Controller
                     ->orWhere('ntn', 'like', $like);
             });
         }
-        $totalCount = PosCustomer::where('company_id', $companyId)->count();
         // except('rows'): the live-search flag must never leak into the pager
         // links, or clicking page 2 would download the JSON payload.
-        $customers = $query->orderBy('name')->paginate(100)->appends($request->except(['page', 'rows']));
-        $user = auth('pos')->user();
+        $customers = $query->orderBy('name')->orderBy('id')->paginate(100)->appends($request->except(['page', 'rows']));
         $isCashier = ($user->pos_role ?? 'pos_admin') === 'pos_cashier';
-        // Task 1161: khamosh-repeat chip — same cached service as the dashboard
-        // card so the definition never drifts.
-        $inactiveMap = \App\Services\PosRepeatCustomerAlert::mapFor($companyId);
 
         // Live search (owner request, 23 Aug 2026): the box searches the SERVER
         // as the shop types — no Enter, no Search button. Same query, same
@@ -12076,7 +12242,7 @@ class PosController extends Controller
             ]);
         }
 
-        return view('pos.customers', compact('customers', 'isCashier', 'q', 'totalCount', 'inactiveMap'));
+        return view('pos.customers', compact('customers', 'isCashier', 'q', 'totalCount', 'inactiveMap', 'quietOnly'));
     }
 
     public function storeCustomer(Request $request)
@@ -13515,7 +13681,7 @@ class PosController extends Controller
             }
         }
         $addonCatalog = array_filter(
-            \App\Services\PosAddonPricingService::catalog(),
+            \App\Services\PosAddonPricingService::catalog(includeUnpricedFederal: true),
             fn (array $addon) => PosFeatureService::moduleRelevant($company, (string) ($addon['gate'] ?? ''))
         );
         $relevantAddonCodes = array_keys($addonCatalog);
@@ -15402,6 +15568,33 @@ class PosController extends Controller
         ];
     }
 
+    private function reportRangeSalesQuery(int $companyId, string $from, string $to, string $tab, $cashierFilter, $user): Builder
+    {
+        // Range rankings describe gross sales. Returns stay in net reporting.
+        return PosTransaction::where('company_id', $companyId)
+            ->where('status', 'completed')
+            ->when(Schema::hasColumn('pos_transactions', 'transaction_type'), fn ($query) => $query->where(
+                fn ($sale) => $sale->whereNull('transaction_type')->orWhere('transaction_type', '!=', 'return')
+            ))
+            ->tap(fn ($query) => $this->applyReportFilters($query, $tab, $cashierFilter, $user))
+            ->whereBetween('business_date', [$from, $to]);
+    }
+
+    private function rankReportCustomers(Collection $transactions): Collection
+    {
+        return $transactions
+            ->filter(fn ($t) => $t->customer_id || !empty($t->customer_phone) || trim((string) $t->customer_name) !== '')
+            ->groupBy(fn ($t) => $t->customer_id ?: ($t->customer_phone ?: mb_strtolower(trim((string) $t->customer_name))))
+            ->map(function ($group) {
+                $bill = $group->first();
+                return (object) [
+                    'name' => trim((string) $bill->customer_name) !== '' ? $bill->customer_name : ($bill->customer_phone ?: ('Customer #' . $bill->customer_id)),
+                    'count' => $group->count(),
+                    'revenue' => (float) $group->sum('total_amount'),
+                ];
+            })->sortByDesc('revenue')->values();
+    }
+
     /**
      * Range analytics for the POS Reports page (owner request Jul 2026):
      * date-window deep dive — category breakdown w/ product drill-down, profit
@@ -15414,20 +15607,7 @@ class PosController extends Controller
     {
         $isAdminView = (bool) ($user?->isPosAdmin());
 
-        $transactions = PosTransaction::where('company_id', $companyId)
-            ->where('status', 'completed')
-            // Range analytics are GROSS sales analytics (categories, profit,
-            // hourly, cashier ranking) — return/credit-note rows are EXCLUDED
-            // here (like topItems), not netted; netted figures live in the
-            // reports() headline queries and day-close. Schema-guarded.
-            ->when(\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'transaction_type'), function ($q) {
-                $q->where(function ($w) {
-                    $w->whereNull('transaction_type')->orWhere('transaction_type', '!=', 'return');
-                });
-            })
-            // Task 1186: derived viewers' own cross-stream rows join the analytics.
-            ->tap(fn ($q) => $this->applyReportFilters($q, $tab, $cashierFilter, $user))
-            ->whereBetween('business_date', [$from->toDateString(), $to->toDateString()])
+        $transactions = $this->reportRangeSalesQuery($companyId, $from->toDateString(), $to->toDateString(), $tab, $cashierFilter, $user)
             ->get(array_merge(
                 ['id', 'created_at', 'business_date', 'created_by', 'customer_id', 'customer_name', 'customer_phone', 'subtotal', 'total_amount', 'tax_amount', 'discount_amount', 'payment_method'],
                 // Schema-guarded: order_type column added Jul 2026; pre-migration PROD
@@ -15635,17 +15815,7 @@ class PosController extends Controller
                 ->sortByDesc('revenue')->values();
         }
 
-        $topCustomers = $transactions
-            ->filter(fn ($t) => $t->customer_id || !empty($t->customer_phone) || trim((string) $t->customer_name) !== '')
-            ->groupBy(fn ($t) => $t->customer_id ?: ($t->customer_phone ?: mb_strtolower(trim((string) $t->customer_name))))
-            ->map(function ($g) {
-                $t0 = $g->first();
-                return (object) [
-                    'name' => trim((string) $t0->customer_name) !== '' ? $t0->customer_name : ($t0->customer_phone ?: ('Customer #' . $t0->customer_id)),
-                    'count' => $g->count(),
-                    'revenue' => (float) $g->sum('total_amount'),
-                ];
-            })->sortByDesc('revenue')->take(10)->values();
+        $topCustomers = $this->rankReportCustomers($transactions)->take(10);
 
         $payments = $transactions->groupBy('payment_method')->map(function ($g) {
             return (object) [

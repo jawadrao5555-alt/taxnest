@@ -90,7 +90,7 @@ class AgentCommissionService
 
     private static function createEarnLine(PaymentProof $proof): void
     {
-        if ($proof->admin_settlement_origin === 'allocated' || $proof->status !== 'verified' || (float) $proof->amount <= 0
+        if ($proof->isDocumentarySettlement() || $proof->status !== 'verified' || (float) $proof->amount <= 0
             // Legacy verified proofs predate billing_cycle; retain their
             // historical subscription-lane behaviour. New explicit cycles are
             // annual-only.
@@ -171,7 +171,7 @@ class AgentCommissionService
         $rate = $legacyProof
             ? (float) ($type === 'new' ? $agent->rate_new : $agent->rate_renewal)
             : \App\Services\DistributorPolicyService::rateForYear($year);
-        $base = (float) ($proof->distributor_net_amount ?? $proof->amount);
+        $base = (float) ($proof->distributor_net_amount ?? $proof->amount) - PosSignupBundle::federalAmount($proof->distributor_quote_snapshot);
         if ($rate <= 0) {
             $skipAttrs = [
                 'agent_id'=>$agent->id, 'company_id'=>$company->id, 'company_name'=>$company->name,

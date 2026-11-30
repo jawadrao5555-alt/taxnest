@@ -147,7 +147,7 @@
                 "name": "What do the TaxNest PRA POS plans include?",
                 "acceptedAnswer": {
                     "@@type": "Answer",
-                    "text": "The comparison table reads the current package limits and feature permissions directly from our package settings. Check its Restaurant / Kitchen, Attendance, QR Menu and WhatsApp rows for your chosen plan. Business can purchase eligible Rider Live Tracking and Caller ID add-ons; Unlimited includes them. Extra branches are priced separately. Your business category and enabled settings also determine which screens appear."
+                    "text": "The comparison table reads the current package limits and feature permissions directly from our package settings. Check its Restaurant / Kitchen, Attendance, QR Menu and WhatsApp rows for your chosen plan. Check the selected package for Rider Live Tracking and Caller ID eligibility before adding either to your quote. Extra branches are priced separately. Your business category and enabled settings also determine which screens appear."
                 }
             },
             {
@@ -163,6 +163,7 @@
     </script>
     {{-- Urdu-script font (Task 1287) — inert unless the app locale is ever 'ur'. --}}
     @include('partials.urdu-font')
+    <link rel="stylesheet" href="{{ asset('css/public-controls.css') }}?v={{ @filemtime(public_path('css/public-controls.css')) }}">
 </head>
 <body x-data="{ scrolled: false, mobileMenuOpen: false }" @scroll.window="scrolled = (window.pageYOffset > 20)">
     <div id="tn-boot" aria-hidden="true"><span>Nest<b>POS</b></span></div>
@@ -316,7 +317,7 @@
         <div class="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8">
             <div class="text-center max-w-2xl mx-auto mb-16">
                 <h2 class="text-4xl font-serif text-[#052730] mb-6">Simple pricing.</h2>
-                <p class="text-gray-600 font-light text-lg">Full PRA compliance in every plan — pick the size that fits your shop.</p>
+                <p class="text-gray-600 font-light text-lg">Compare counter features, account limits and available billing periods for your shop.</p>
             </div>
 
             {{-- Task 1483 — the comparison table IS the package block now: the
@@ -331,6 +332,15 @@
                  table. Only the three genuinely optional paid features live
                  in this separately priced add-on strip. --}}
             <x-pos-addon-strip />
+            <x-pos-federal-addon-options />
+
+            <section class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5">
+                <div>
+                    <h3 class="text-lg font-bold text-gray-900">{{ __('pos.eb_more_title') }}</h3>
+                    <p class="mt-1 text-sm text-gray-600">{{ __('pos.eb_price_line', ['price' => number_format(\App\Services\BranchAddonService::PRICE_PER_YEAR)]) }}</p>
+                </div>
+                <a href="{{ route('pos.billing') }}#extra-branches" class="text-sm font-semibold text-teal-700 underline">{{ __('pos.eb_buy_cta') }}</a>
+            </section>
 
             <div class="mt-16 text-center">
                 <a href="/pos/register" class="btn-solid bg-[#052730] text-white hover:bg-[#0A4D5C] px-8 py-4 text-base">
@@ -389,7 +399,7 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">6</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">The manager's cockpit</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Staff attendance (included from Business upward), cancelled-orders and waste reports, analytics dashboards with PDF export, per-member Custom Access permissions (Business plan and above), and a day-close that can auto-finalize leftover bills — the whole day reconciled in one screen.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Staff attendance, cancelled-orders and waste reports, analytics dashboards with PDF export, per-member permissions where included in your plan, and a day-close that can auto-finalize leftover bills — the whole day reconciled in one screen.</p>
                 </div>
 
                 <!-- Feature 7 -->
@@ -424,18 +434,20 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">11</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Madadgar — AI support</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">An in-panel support assistant that answers in Urdu, any hour of the day. It knows every TaxNest PRA POS screen — and when it can't solve something, it hands you straight to a human.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Get help inside PRA POS, including guidance in Urdu. When reporting a counter or printer issue, include the receipt or kitchen ticket reference.</p>
                 </div>
 
                 <!-- Feature 12 -->
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">12</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Counter essentials</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Order tokens printed on receipt and KOT so orders never get mixed up, customer khata and loyalty points, product Excel import/export for bulk catalogs (Business plan onwards), an optional caller-ID customer lookup add-on, tax-inclusive menu pricing, and an opening-cash record for a clean day-close.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Match receipts and kitchen tickets by order token. Queued kitchen tickets survive restarts; later additions print on separate slips. The counter also supports customer khata and loyalty points, product Excel import/export for bulk catalogs on eligible plans, an optional caller-ID customer lookup add-on, tax-inclusive menu pricing, and an opening-cash record for a clean day-close.</p>
                 </div>
             </div>
         </div>
     </section>
+
+    <x-website-clients :product="['pos', 'standalone']" />
 
     <!-- Testimonial -->
     <section class="py-24 bg-[#052730] text-white border-y border-[#0A4D5C]">
@@ -455,39 +467,39 @@
             </div>
             <div class="space-y-2" x-data="{ open: null }">
                 <div class="border-b border-gray-200">
-                    <button @click="open = (open === 1 ? null : 1)" class="w-full flex items-center justify-between py-6 text-left">
+                    <button type="button" @click="open = (open === 1 ? null : 1)" :aria-expanded="open === 1" aria-controls="pra-faq-answer-1" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
                         <span class="font-serif text-lg text-gray-900">How does the PRA connection actually work?</span>
-                        <span class="text-gray-400 font-mono text-xl" x-text="open === 1 ? '-' : '+'">+</span>
+                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 1 ? '-' : '+'">+</span>
                     </button>
-                    <div x-show="open === 1" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Two modes. Cloud mode submits bills straight from our servers to PRA. Fiscal-device mode runs a small desktop agent on your counter PC for shops whose PRA registration requires the local fiscal service — the system queues bills and the agent fiscalizes them automatically.</div>
+                    <div id="pra-faq-answer-1" x-show="open === 1" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Two modes. Cloud mode submits bills straight from our servers to PRA. Fiscal-device mode runs a small desktop agent on your counter PC for shops whose PRA registration requires the local fiscal service — the system queues bills and the agent fiscalizes them automatically.</div>
                 </div>
                 <div class="border-b border-gray-200">
-                    <button @click="open = (open === 2 ? null : 2)" class="w-full flex items-center justify-between py-6 text-left">
+                    <button type="button" @click="open = (open === 2 ? null : 2)" :aria-expanded="open === 2" aria-controls="pra-faq-answer-2" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
                         <span class="font-serif text-lg text-gray-900">Does it work for restaurants?</span>
-                        <span class="text-gray-400 font-mono text-xl" x-text="open === 2 ? '-' : '+'">+</span>
+                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 2 ? '-' : '+'">+</span>
                     </button>
-                    <div x-show="open === 2" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Yes — a full restaurant module: dine-in / takeaway / delivery order types, table management, kitchen order tickets and held orders, all on the same keyboard-fast sale screen.</div>
+                    <div id="pra-faq-answer-2" x-show="open === 2" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Yes — a full restaurant module: dine-in / takeaway / delivery order types, table management, kitchen order tickets and held orders, all on the same keyboard-fast sale screen.</div>
                 </div>
                 <div class="border-b border-gray-200">
-                    <button @click="open = (open === 3 ? null : 3)" class="w-full flex items-center justify-between py-6 text-left">
+                    <button type="button" @click="open = (open === 3 ? null : 3)" :aria-expanded="open === 3" aria-controls="pra-faq-answer-3" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
                         <span class="font-serif text-lg text-gray-900">What if my internet goes down mid-day?</span>
-                        <span class="text-gray-400 font-mono text-xl" x-text="open === 3 ? '-' : '+'">+</span>
+                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 3 ? '-' : '+'">+</span>
                     </button>
-                    <div x-show="open === 3" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Keep selling. Bills print offline and sync to PRA automatically when the connection returns — no manual re-entry, no lost sales.</div>
+                    <div id="pra-faq-answer-3" x-show="open === 3" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Keep selling. Bills print offline and sync to PRA automatically when the connection returns — no manual re-entry, no lost sales.</div>
                 </div>
                 <div class="border-b border-gray-200">
-                    <button @click="open = (open === 4 ? null : 4)" class="w-full flex items-center justify-between py-6 text-left">
+                    <button type="button" @click="open = (open === 4 ? null : 4)" :aria-expanded="open === 4" aria-controls="pra-faq-answer-4" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
                         <span class="font-serif text-lg text-gray-900">What do the plans include?</span>
-                        <span class="text-gray-400 font-mono text-xl" x-text="open === 4 ? '-' : '+'">+</span>
+                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 4 ? '-' : '+'">+</span>
                     </button>
-                    <div x-show="open === 4" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">The comparison table reads the current package limits and feature permissions directly from our package settings. Check its Restaurant / Kitchen, Attendance, QR Menu and WhatsApp rows for your chosen plan. Business can purchase eligible Rider Live Tracking and Caller ID add-ons; Unlimited includes them. Extra branches are priced separately. Your business category and enabled settings also determine which screens appear.</div>
+                    <div id="pra-faq-answer-4" x-show="open === 4" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">The comparison table reads the current package limits and feature permissions directly from our package settings. Check its Restaurant / Kitchen, Attendance, QR Menu and WhatsApp rows for your chosen plan. Check the selected package for Rider Live Tracking and Caller ID eligibility before adding either to your quote. Extra branches are priced separately. Your business category and enabled settings also determine which screens appear.</div>
                 </div>
                 <div class="border-b border-gray-200">
-                    <button @click="open = (open === 5 ? null : 5)" class="w-full flex items-center justify-between py-6 text-left">
+                    <button type="button" @click="open = (open === 5 ? null : 5)" :aria-expanded="open === 5" aria-controls="pra-faq-answer-5" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
                         <span class="font-serif text-lg text-gray-900">Is there a mobile app? Does it work in Urdu?</span>
-                        <span class="text-gray-400 font-mono text-xl" x-text="open === 5 ? '-' : '+'">+</span>
+                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 5 ? '-' : '+'">+</span>
                     </button>
-                    <div x-show="open === 5" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Yes to both. An Android app (see Downloads for current size) gives your whole team — owner, manager, waiter, cashier — the full POS on their phones, and delivery riders get their own app. The entire panel runs in Urdu, Roman Urdu or English, and each staff member picks their own language.</div>
+                    <div id="pra-faq-answer-5" x-show="open === 5" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Yes to both. An Android app (see Downloads for current size) gives your whole team — owner, manager, waiter, cashier — the full POS on their phones, and delivery riders get their own app. The entire panel runs in Urdu, Roman Urdu or English, and each staff member picks their own language.</div>
                 </div>
             </div>
         </div>

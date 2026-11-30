@@ -135,6 +135,44 @@ class PosRepeatCustomerAlertTest extends TestCase
         $this->assertSame(3, $map[$cid]['orders']);
     }
 
+    public function test_single_and_bulk_dismissals_persist_across_refresh_without_hiding_new_silences(): void
+    {
+        Schema::create('companies', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+        });
+        DB::table('companies')->insert([
+            ['id' => self::COMPANY, 'name' => 'First shop'],
+            ['id' => self::OTHER_COMPANY, 'name' => 'Other shop'],
+        ]);
+        $migration = require database_path('migrations/2026_09_18_100000_create_pos_customer_alert_dismissals_table.php');
+        $migration->up();
+
+        $customers = [];
+        for ($i = 0; $i < PosRepeatCustomerAlert::CARD_LIMIT + PosRepeatCustomerAlert::CARD_BUFFER + 2; $i++) {
+            $customers[] = $cid = $this->makeCustomer();
+            foreach ([40, 30, 20] as $daysAgo) {
+                $this->addTxn(['customer_id' => $cid, 'created_at' => now()->subDays($daysAgo)]);
+            }
+        }
+        $foreign = $this->makeCustomer(['company_id' => self::OTHER_COMPANY]);
+        foreach ([40, 30, 20] as $daysAgo) {
+            $this->addTxn(['company_id' => self::OTHER_COMPANY, 'customer_id' => $foreign, 'created_at' => now()->subDays($daysAgo)]);
+        }
+
+        $this->assertSame(1, PosRepeatCustomerAlert::dismissCurrent(self::COMPANY, $customers[0], 1));
+        $this->assertNotContains($customers[0], $this->fresh()->pluck('id'));
+        $this->assertSame(count($customers) - 1, PosRepeatCustomerAlert::dismissCurrent(self::COMPANY, null, 1));
+        $this->assertCount(0, $this->fresh());
+        $this->assertSame(0, PosRepeatCustomerAlert::dismissCurrent(self::COMPANY, null, 1));
+        $this->assertSame([$foreign], PosRepeatCustomerAlert::listFor(self::OTHER_COMPANY)->pluck('id')->all());
+        $this->assertDatabaseCount('pos_customers', count($customers) + 1);
+        $this->assertDatabaseCount('pos_transactions', (count($customers) + 1) * 3);
+
+        $this->addTxn(['customer_id' => $customers[0], 'created_at' => now()->subDays(13)]);
+        $this->assertSame([$customers[0]], $this->fresh()->pluck('id')->all());
+    }
+
     public function test_below_min_orders_or_recent_last_order_is_not_listed(): void
     {
         // Only 2 orders — not a repeat customer yet.

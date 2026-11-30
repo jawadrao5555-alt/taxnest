@@ -14,7 +14,8 @@ final class PreviewSwitchCsv extends Command
         {scope : Stable approved customer scope reference code}
         {authorization : Reference to the recorded authorization for this extract}
         {--map=* : Assign a canonical field to a source header using field=header (repeat for every mapped field)}
-        {--expected-records= : Independent source count for the same scope, excluding the header}';
+        {--expected-records= : Independent source count for the same scope, excluding the header}
+        {--delimiter=comma : Source separator: comma, semicolon or tab}';
 
     protected $description = 'Validate an authorized local CSV extract and print a dry-run manifest';
 
@@ -80,6 +81,7 @@ final class PreviewSwitchCsv extends Command
                 (string) $this->argument('authorization'),
                 $sourceColumns,
                 $expectedRecords,
+                (string) $this->option('delimiter'),
             );
         } catch (InvalidArgumentException $exception) {
             $this->error($exception->getMessage());

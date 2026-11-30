@@ -48,18 +48,20 @@ class PreviewSwitchCsvCommandTest extends TestCase
         $file = tmpfile();
         self::assertIsResource($file);
         try {
-            fwrite($file, "Customer Ref,Customer Name,Ignored\nref-1,Synthetic Customer,do-not-show\n");
+            fwrite($file, "Customer Ref;Customer Name;Ignored\nref-1;Synthetic Customer;do-not-show\n");
             $args = [
                 'file' => stream_get_meta_data($file)['uri'],
                 'source' => 'fixture-source',
                 'scope' => 'scope-1',
                 'authorization' => 'approval-001',
                 '--map' => ['source_id=Customer Ref', 'display_name=Customer Name'],
+                '--delimiter' => 'semicolon',
             ];
             self::assertSame(0, Artisan::call('switch:preview-csv', $args));
             $output = Artisan::output();
             $manifest = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
             self::assertSame(1, $manifest['accepted_records']);
+            self::assertSame('semicolon', $manifest['source_delimiter']);
             self::assertSame(['source_id' => 0, 'display_name' => 1], $manifest['source_column_indexes']);
             self::assertStringNotContainsString('Customer Ref', $output);
             self::assertStringNotContainsString('Synthetic Customer', $output);

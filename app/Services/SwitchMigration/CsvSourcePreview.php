@@ -12,6 +12,7 @@ final class CsvSourcePreview
 
     private const REQUIRED_FIELDS = ['source_id', 'display_name'];
     private const OPTIONAL_FIELDS = ['email', 'phone'];
+    private const SEPARATORS = ['comma' => ',', 'semicolon' => ';', 'tab' => "\t"];
 
     /**
      * Prepare a customer-master dry run from bytes read from an authorized extract.
@@ -29,6 +30,7 @@ final class CsvSourcePreview
         string $authorizationReference,
         array $sourceColumns = [],
         ?int $expectedRecords = null,
+        string $delimiter = 'comma',
     ): array
     {
         foreach ([$source, $scope, $authorizationReference] as $identifier) {
@@ -42,6 +44,7 @@ final class CsvSourcePreview
         if ($expectedRecords !== null && $expectedRecords < 0) {
             throw new InvalidArgumentException('Use a non-negative expected source record count.');
         }
+        $separator = self::SEPARATORS[$delimiter] ?? throw new InvalidArgumentException('Choose comma, semicolon or tab as the source delimiter.');
 
         $manifest = [
             'schema_version' => 1,
@@ -52,6 +55,7 @@ final class CsvSourcePreview
             'authorization_reference' => $authorizationReference,
             'input_sha256' => hash('sha256', $sourceBytes),
             'input_bytes' => strlen($sourceBytes),
+            'source_delimiter' => $delimiter,
         ];
         if ($expectedRecords !== null) {
             $manifest['expected_source_records'] = $expectedRecords;
@@ -71,7 +75,7 @@ final class CsvSourcePreview
                 throw new RuntimeException('Could not initialize the CSV preview.');
             }
 
-            $header = $this->readRecord($stream, $csv);
+            $header = $this->readRecord($stream, $csv, $separator);
             if ($header === null || !$header['well_formed']) {
                 return $this->report($manifest, 0, [], [$this->issue(1, 'invalid_header')], false);
             }
@@ -99,7 +103,7 @@ final class CsvSourcePreview
                 $manifest['ignored_source_columns'] = count($fields) - count($columnIndexes);
             }
 
-            return $this->scan($stream, $csv, $manifest, count($fields), $columnIndexes, $columns);
+            return $this->scan($stream, $csv, $separator, $manifest, count($fields), $columnIndexes, $columns);
         } finally {
             fclose($stream);
         }
@@ -131,7 +135,7 @@ final class CsvSourcePreview
         return $indexes;
     }
 
-    private function scan($stream, string $csv, array $manifest, int $headerWidth, array $columnIndexes, array $columns): array
+    private function scan($stream, string $csv, string $separator, array $manifest, int $headerWidth, array $columnIndexes, array $columns): array
     {
         $seen = [];
         $accepted = [];
@@ -139,7 +143,7 @@ final class CsvSourcePreview
         $records = 0;
         $complete = true;
 
-        while (($record = $this->readRecord($stream, $csv)) !== null) {
+        while (($record = $this->readRecord($stream, $csv, $separator)) !== null) {
             if ($records === self::MAX_RECORDS) {
                 $issues[] = $this->issue(null, 'record_limit_exceeded');
                 $complete = false;
@@ -199,10 +203,10 @@ final class CsvSourcePreview
         return $this->report($manifest, $records, $accepted, $issues, $complete);
     }
 
-    private function readRecord($stream, string $csv): ?array
+    private function readRecord($stream, string $csv, string $separator): ?array
     {
         $offset = ftell($stream);
-        $fields = fgetcsv($stream, null, ',', '"', '');
+        $fields = fgetcsv($stream, null, $separator, '"', '');
         if ($fields === false) {
             return null;
         }
@@ -210,8 +214,9 @@ final class CsvSourcePreview
         // fgetcsv accepts malformed quoting. Validate the exact consumed bytes
         // before treating its decoded fields as a logical source record.
         $raw = substr($csv, $offset, ftell($stream) - $offset);
-        $field = '(?:"(?:[^"]++|"")*+"|[^,"\r\n]*+)';
-        $wellFormed = preg_match('/\A'.$field.'(?:,'.$field.')*+(?:\r?\n)?\z/', $raw) === 1;
+        $escapedSeparator = preg_quote($separator, '/');
+        $field = '(?:"(?:[^"]++|"")*+"|[^'.$escapedSeparator.'"\r\n]*+)';
+        $wellFormed = preg_match('/\A'.$field.'(?:'.$escapedSeparator.$field.')*+(?:\r?\n)?\z/', $raw) === 1;
 
         return ['fields' => $fields, 'well_formed' => $wellFormed];
     }

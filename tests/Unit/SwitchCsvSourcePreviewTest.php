@@ -9,6 +9,33 @@ use PHPUnit\Framework\TestCase;
 
 class SwitchCsvSourcePreviewTest extends TestCase
 {
+    public function test_explicit_non_comma_delimiters_keep_canonical_checksums_and_validate_quoting(): void
+    {
+        $preview = new CsvSourcePreview();
+        $prefix = ['fixture-source', 'scope-1', 'approval-001'];
+        $comma = $preview->preview("source_id,display_name\nref-1,Example; Customer\n", ...$prefix);
+
+        foreach (['semicolon' => ';', 'tab' => "\t"] as $name => $separator) {
+            $bytes = "source_id{$separator}display_name\r\nref-1{$separator}\"Example; Customer\"\r\n";
+            $result = $preview->preview($bytes, ...$prefix, delimiter: $name);
+            self::assertSame('valid', $result['status']);
+            self::assertSame($name, $result['source_delimiter']);
+            self::assertSame(hash('sha256', $bytes), $result['input_sha256']);
+            self::assertSame($comma['record_checksums'], $result['record_checksums']);
+
+            $malformed = $preview->preview($bytes . "ref-2{$separator}broken\"quote\r\n", ...$prefix, delimiter: $name);
+            self::assertSame('rejected', $malformed['status']);
+            self::assertSame([['record' => 3, 'code' => 'malformed_record']], $malformed['issues']);
+            self::assertSame('rejected', $preview->preview($bytes, ...$prefix)['status']);
+        }
+    }
+
+    public function test_unsupported_delimiter_is_rejected(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        (new CsvSourcePreview())->preview('', 'fixture-source', 'scope-1', 'approval-001', delimiter: '|');
+    }
+
     public function test_source_and_record_checksums_distinguish_original_bytes_from_canonical_records(): void
     {
         $original = "source_id,display_name,email\ncustomer-07,\"Example \"\"South\"\", Office\",office@example.invalid\n";

@@ -8436,6 +8436,14 @@ function restaurantPos() {
                     this.submitting = false;
                     return;
                 }
+                if (data.receipt_unavailable) {
+                    this.setWaBill({});
+                    this.clearCart();
+                    this.showPayModal = false;
+                    this.submitting = false;
+                    this.showToast(data.message, 'success');
+                    return;
+                }
                 // Mirror payHeldOrderDirect success path so receipt modal works.
                 console.log('[storeInvoice] OK response:', data);
                 console.log('[storeInvoice] isRestaurantMode=', this.isRestaurantMode, 'transaction_id=', data.transaction_id);
@@ -8476,7 +8484,7 @@ function restaurantPos() {
                 // Held row is deleted on recall, so post-pay KOT uses the TRANSACTION
                 // reprint endpoint (isFbrHeld=false). Passing the transaction_id (not null)
                 // lets autoKotEnabled=true fire when kitchen_printer is on.
-                this.runAutoPrintChain(data.transaction_id || null, /* isFbrHeld= */ false, skipReceipt);
+                if (!data.replayed) { this.runAutoPrintChain(data.transaction_id || null, /* isFbrHeld= */ false, skipReceipt); }
                 this.clearCart();
                 this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
                 // Refresh provisional badge count if this save was provisional.
@@ -9576,6 +9584,11 @@ function restaurantPos() {
                 const data = await res.json();
                 if (data.success) {
                     this.heldOrders = this.heldOrders.filter(o => o.id !== orderId);
+                    if (data.receipt_unavailable) {
+                        this.setWaBill({});
+                        this.showToast(data.message, 'success');
+                        return;
+                    }
                     this.lastInvoiceNumber = data.invoice_number || ''; this.lastTransactionId = data.transaction_id || null;
                     this.lastOrderId = orderId || null;
                     this.lastKotPending = false; // Task 1389: PRA-shim path — this order's KOT already went out at hold time
@@ -9596,7 +9609,7 @@ function restaurantPos() {
                     // Uses postMessage-chained engine — KOT never fires before the receipt
                     // print dialog is dismissed (was a race in the old setTimeout(200/1800) impl
                     // on slow networks where KOT iframe loaded before receipt iframe).
-                    this.runAutoPrintChain(orderId, /* isFbrHeld= */ false, skipReceipt); // PRA restaurant order ID
+                    if (!data.replayed) { this.runAutoPrintChain(orderId, /* isFbrHeld= */ false, skipReceipt); }
                     // Refresh provisional badge count when this save was provisional.
                     if (provisional) { this.loadLocalBills(); }
                     // Refresh failed badge so cashier sees pending/failed state in real time.

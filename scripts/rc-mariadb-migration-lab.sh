@@ -94,11 +94,12 @@ upgrade(){
     # The upgrade fixture is fictional and must match before and after each DDL phase.
     local entitlement=database/migrations/2027_01_01_000047_create_scoped_product_entitlements.php
     local distribution=database/migrations/2027_01_01_000051_create_distribution_stock_ledger.php
-    clean_php php artisan migrate:rollback --force --no-interaction --path="$entitlement" --path="$distribution"
-    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME='scoped_product_entitlements' OR TABLE_NAME LIKE 'distribution\_%')")" == 0 ]] || fail bulk-additive-rollback-did-not-remove-tables
+    local sale_replay=database/migrations/2027_01_01_000052_create_pos_sale_replays.php
+    clean_php php artisan migrate:rollback --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 0 ]] || fail bulk-additive-rollback-did-not-remove-tables
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
-    clean_php php artisan migrate --force --no-interaction --path="$entitlement" --path="$distribution"
-    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME='scoped_product_entitlements' OR TABLE_NAME LIKE 'distribution\_%')")" == 7 ]] || fail bulk-additive-reapplication-missing-tables
+    clean_php php artisan migrate --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 8 ]] || fail bulk-additive-reapplication-missing-tables
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     printf '%s\n' "PASS: native additive entitlement and Distribution rollback and reapply preserve legacy data"
     clean_php php artisan migrate --force --no-interaction | grep -q 'Nothing to migrate' || fail non-idempotent-upgrade-migration
@@ -111,6 +112,8 @@ reviewed_callback(){
 }
 concurrency(){
     export DB_DATABASE="$FULL_DB"
+    clean_php php "$ROOT/tests/native/rc_pos_offline_day_close_replay.php" | tee "$EVIDENCE_DIR/pos-offline-day-close-replay.log"
+    grep -Fqx "PASS: native POS simultaneous retries acknowledge the original deleted Local cash bill without sale payment close history inventory fiscal or print mutations" "$EVIDENCE_DIR/pos-offline-day-close-replay.log" || fail pos-offline-day-close-replay-missing-proof
     clean_php php "$ROOT/tests/native/rc_mariadb_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_notification_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_staff_discount_concurrency.php"

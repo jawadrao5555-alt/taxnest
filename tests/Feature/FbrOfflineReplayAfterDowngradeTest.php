@@ -405,6 +405,42 @@ class FbrOfflineReplayAfterDowngradeTest extends TestCase
             ->count());
     }
 
+    public function test_deleted_fbr_receipt_still_acknowledges_original_and_new_uuid_sells(): void
+    {
+        (require database_path('migrations/2027_01_01_000052_create_pos_sale_replays.php'))->up();
+        [$company, $user] = $this->makeShop(['name' => 'Business', 'offline_enabled' => true]);
+        $uuid = 'fbr-off-e2e-deleted-original';
+        $payload = $this->queuedBillPayload($uuid);
+        \Illuminate\Support\Facades\Http::fake();
+
+        $first = $this->actingAs($user, 'fbrpos')->postJson('/fbr-pos/store', $payload)
+            ->assertOk()->assertJsonPath('success', true)->json();
+        $original = $first['transaction_id'];
+        $this->assertDatabaseHas('pos_sale_replays', [
+            'company_id' => $company->id, 'stream' => 'fbrpos',
+            'transaction_id' => $original, 'retry_hash' => hash('sha256', $uuid),
+        ]);
+
+        // Do not require the live receipt row for an offline acknowledgment.
+        DB::transaction(function () use ($original): void {
+            DB::table('fbr_pos_transaction_items')->where('transaction_id', $original)->delete();
+            DB::table('fbr_pos_transactions')->where('id', $original)->delete();
+        });
+
+        $response = $this->actingAs($user, 'fbrpos')->postJson('/fbr-pos/store', $payload);
+        $response->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('receipt_unavailable', true)
+            ->assertJsonPath('transaction_id', $original)->assertJsonPath('invoice_number', $first['invoice_number']);
+        $this->assertNull($response->json('share_url'));
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+        $this->assertDatabaseCount('fbr_pos_transaction_items', 0);
+
+        $next = $this->actingAs($user, 'fbrpos')->postJson('/fbr-pos/store', $this->queuedBillPayload('fbr-off-e2e-deleted-next'))
+            ->assertOk()->assertJsonPath('success', true);
+        $this->assertNotSame($original, $next->json('transaction_id'));
+        $this->assertDatabaseCount('fbr_pos_transactions', 1);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_starter_shop_from_day_one_can_also_land_offline_uuid_bills(): void
     {
         // Paired-then-grandfathered edge: even a shop that only ever held

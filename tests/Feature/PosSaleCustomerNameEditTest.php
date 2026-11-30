@@ -270,6 +270,13 @@ class PosSaleCustomerNameEditTest extends TestCase
                         $payload['discount_type'] = 'amount';
                     }
                     $store = $prefix.($guard === 'pos' ? '/invoice/store' : '/store');
+                    if ($type === 'delivery') {
+                        $table = $guard === 'pos' ? 'pos_transactions' : 'fbr_pos_transactions';
+                        $count = \Illuminate\Support\Facades\DB::table($table)->where('company_id', $company->id)->count();
+                        $this->postJson($store, array_replace($payload, ['customer_phone' => $other['phone']]))
+                            ->assertUnprocessable()->assertJsonValidationErrors('customer_phone');
+                        $this->assertSame($count, \Illuminate\Support\Facades\DB::table($table)->where('company_id', $company->id)->count());
+                    }
                     $transactionId = $this->postJson($store, $payload)->assertOk()
                         ->assertJsonPath('success', true)->json('transaction_id');
                     $this->assertDatabaseHas($guard === 'pos' ? 'pos_transactions' : 'fbr_pos_transactions', [

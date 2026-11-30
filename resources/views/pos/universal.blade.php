@@ -12075,6 +12075,17 @@ function restaurantPos() {
                     this.submitting = false;
                     return;
                 }
+                if (data.receipt_unavailable) {
+                    // Accepted before cleanup: acknowledge without KOT, receipt,
+                    // WhatsApp, waiter mutation or another payment attempt.
+                    this.setWaBill({});
+                    this.clearCart();
+                    this.showPayModal = false;
+                    this.submitting = false;
+                    this.saveAsProvisional = false;
+                    this.showToast(data.message, 'success');
+                    return;
+                }
                 // Mirror payHeldOrderDirect success path so receipt modal works.
                 console.log('[storeInvoice] OK response:', data);
                 this.staffDiscount = null; this.staffDiscountRequest = null;
@@ -12126,7 +12137,7 @@ function restaurantPos() {
                 // its id so the safety net can fire. A normally-printed waiter order
                 // reports kot_pending=false, so settling it prints nothing (unchanged).
                 const rescueKotOrderId = (data.kot_pending && data.kot_order_id) ? data.kot_order_id : null;
-                this.runAutoPrintChain(rescueKotOrderId, this.orderType, txnKotId, skipReceipt, false, !!data.kot_pending);
+                if (!data.replayed) { this.runAutoPrintChain(rescueKotOrderId, this.orderType, txnKotId, skipReceipt, false, !!data.kot_pending); }
                 // P7: settle the linked waiter order (atomic server-side claim) —
                 // frees the table and clears it from every cashier's Incoming list.
                 // FINAL bills only: a provisional is editable/deletable, so it must
@@ -13940,6 +13951,12 @@ function restaurantPos() {
         applyPaySuccess(data, orderId, method, savedTotal, payOrderType, skipReceipt, provisional, heldOrd) {
             orderId = (data && data.order_id) || orderId;
             this.heldOrders = this.heldOrders.filter(o => o.id !== orderId);
+            if (data.receipt_unavailable) {
+                this.setWaBill({});
+                this.showToast(data.message, 'success');
+                this.loadReprintBills();
+                return true;
+            }
             this.lastInvoiceNumber = data.invoice_number || ''; this.lastTransactionId = data.transaction_id || null;
             this.lastOrderId = orderId || null;
             // Task 1025: paid bill ki order type ka snapshot (payOrderType pehle hi
@@ -13976,7 +13993,7 @@ function restaurantPos() {
             // dekhi hi nahi" — dine-in finals par safety-net KOT isi se chalti hai.
             // Task 1379: same flag drives the popup's KOT button (first send vs reprint).
             this.lastKotPending = !!(data && data.kot_pending);
-            this.runAutoPrintChain(orderId, payOrderType, orderId ? null : (data.transaction_id || null), skipReceipt, false, !!(data && data.kot_pending));
+            if (!data.replayed) { this.runAutoPrintChain(orderId, payOrderType, orderId ? null : (data.transaction_id || null), skipReceipt, false, !!(data && data.kot_pending)); }
             // Refresh provisional badge count when this save was provisional.
             if (provisional || payOrderType === 'delivery') { this.loadLocalBills(); }
             // Refresh failed badge so cashier sees pending/failed state in real time.

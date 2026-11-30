@@ -16,6 +16,33 @@ final class PosCustomerPhoneIdentity
         return PkPhone::normalize($phone) ?? preg_replace('/\D+/', '', (string) $phone);
     }
 
+    /**
+     * Validate a new explicit selection without resolving or changing identity.
+     * Pass only a server-loaded snapshot whose saved contact the caller keeps.
+     */
+    public static function assertSelectionPhone(int $companyId, ?int $customerId, mixed $phone, ?object $saved = null): void
+    {
+        if ($customerId === null) {
+            return;
+        }
+
+        if ($saved !== null && (int) ($saved->company_id ?? 0) === $companyId
+            && (int) ($saved->customer_id ?? 0) === $customerId) {
+            return;
+        }
+
+        $customer = PosCustomer::where('company_id', $companyId)->find($customerId);
+        if (!$customer) {
+            throw ValidationException::withMessages(['customer_id' => __('pos.customer_contact_changed')]);
+        }
+
+        $selectedPhone = self::canonical($customer->phone);
+        $requestPhone = self::canonical(is_string($phone) || is_int($phone) ? (string) $phone : null);
+        if ($selectedPhone !== '' && $requestPhone !== '' && $selectedPhone !== $requestPhone) {
+            throw ValidationException::withMessages(['customer_phone' => __('pos.customer_contact_changed')]);
+        }
+    }
+
     /** Exact compatible identities; a foreign number sharing a suffix is different. */
     public static function variants(string $phone): array
     {

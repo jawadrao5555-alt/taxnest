@@ -3310,6 +3310,7 @@ class PosController extends Controller
      */
     private function offlineReplayResponse(Request $request, PosTransaction $existing)
     {
+        \App\Services\PosSaleReplay::assertBranch($existing->branch_id !== null ? (int) $existing->branch_id : null, $request);
         $replayMessage = __('pos.invoice_already_synced', ['number' => $existing->invoice_number]);
         if ($request->wantsJson()) {
             return response()->json([
@@ -3325,6 +3326,25 @@ class PosController extends Controller
             ]);
         }
         return redirect()->route('pos.transaction.show', $existing->id)->with('success', $replayMessage);
+    }
+
+    private function findSaleReplay(Request $request, int $companyId, string $uuid, bool $lock = false)
+    {
+        $query = PosTransaction::withoutGlobalScope('hide_archived')
+            ->where('company_id', $companyId)->where('offline_uuid', $uuid);
+        $existing = ($lock ? $query->lockForUpdate() : $query)->first();
+        if ($existing) {
+            if ($request->attributes->has('agent_core_sale_fingerprint')) {
+                $marker = \App\Services\PosSaleReplay::find('pos', $companyId, $uuid, $lock);
+                \App\Services\PosSaleReplay::assertAgentPayload($request, $marker);
+            }
+
+            return $this->offlineReplayResponse($request, $existing);
+        }
+
+        $marker = \App\Services\PosSaleReplay::find('pos', $companyId, $uuid, $lock);
+
+        return $marker ? \App\Services\PosSaleReplay::respond($request, $marker, 'pos.transactions') : null;
     }
 
     /**
@@ -3468,14 +3488,8 @@ class PosController extends Controller
         // deploy-before-migrate window on PROD.
         $offlineUuid = trim((string) $request->input('offline_uuid', ''));
         $offlineUuidColumnExists = $offlineUuid !== '' && \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'offline_uuid');
-        if ($offlineUuidColumnExists) {
-            $existing = PosTransaction::withoutGlobalScope('hide_archived')
-                ->where('company_id', $companyId)
-                ->where('offline_uuid', $offlineUuid)
-                ->first();
-            if ($existing) {
-                return $this->offlineReplayResponse($request, $existing);
-            }
+        if ($offlineUuidColumnExists && ($replay = $this->findSaleReplay($request, (int) $companyId, $offlineUuid))) {
+            return $replay;
         }
 
         \App\Services\PosOnlinePaymentPolicy::assertAllowed(auth('pos')->user(), (int) $companyId, $request->input('payment_method'), $request->boolean('online_payment_confirmed'));
@@ -3871,27 +3885,20 @@ class PosController extends Controller
                 }
             }
         }
-        // Multi-branch fidelity (Jul 2026): a bill queued offline on branch A
-        // must book under branch A even if the sync happens under a different
-        // login/branch context. Only accepted when the branch belongs to THIS
-        // company; otherwise falls back to the current session's branch.
-        $offlineBranchId = null;
-        if ($offlineUuidColumnExists && $request->filled('offline_branch_id')) {
-            $obId = (int) $request->input('offline_branch_id');
-            if ($obId > 0) {
-                $offlineBranchId = \App\Models\Branch::where('company_id', $companyId)
-                    ->where('id', $obId)
-                    ->value('id');
-            }
-        }
+        // Replay can happen in a different session, but only an authorized
+        // queued branch may be used for the new sale.
+        $offlineBranchId = $offlineUuidColumnExists
+            ? \App\Services\PosSaleReplay::requestedBranch($request)
+            : null;
 
         DB::beginTransaction();
         try {
             $lockedPromotionCompany = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
             $quotaContext = \App\Services\ProspectiveQuotaGuard::context((int)$companyId, false);
-            if ($quotaContext && $offlineUuidColumnExists) {
-                $saved = PosTransaction::withoutGlobalScope('hide_archived')->where('company_id',$companyId)->where('offline_uuid',$offlineUuid)->lockForUpdate()->first();
-                if ($saved) { DB::commit(); return $this->offlineReplayResponse($request, $saved); }
+            if ($offlineUuidColumnExists && ($replay = $this->findSaleReplay($request, (int) $companyId, $offlineUuid, true))) {
+                DB::commit();
+
+                return $replay;
             }
             if ($quotaContext && !$saveAsProvisional) \App\Services\ProspectiveQuotaGuard::assertPra((int)$companyId,$quotaContext);
             \App\Services\PosStaffDiscount::claim($staffApproval, (int) $companyId);
@@ -3927,7 +3934,17 @@ class PosController extends Controller
                 $customerId = $linkedOrder->customer_id;
             }
 
+            $selectedId = $customerId === null ? null : (int) $customerId;
+            $savedContact = $selectedId !== null && (int) ($transaction->customer_id ?? 0) === $selectedId
+                ? $transaction
+                : ($selectedId !== null && (int) ($linkedOrder->customer_id ?? 0) === $selectedId ? $linkedOrder : null);
+            \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone((int) $companyId, $selectedId, $request->input('customer_phone'), $savedContact);
+            $customerPhone = $savedContact ? $savedContact->customer_phone : $request->customer_phone;
+
             if ($transaction) {
+                if ($offlineUuidColumnExists && $transaction->branch_id !== null) {
+                    \App\Services\PosSaleReplay::assertBranch((int) $transaction->branch_id, $request);
+                }
                 $invoiceNumber = $transaction->invoice_number;
                 // Serial split (owner rule Jul 2026): re-resolve the serial if the
                 // reporting toggle changed between draft save and finalize. A PRA-bound
@@ -3944,10 +3961,14 @@ class PosController extends Controller
 
                 $transaction->update([
                     'invoice_number' => $invoiceNumber,
+                    ...($offlineUuidColumnExists ? [
+                        'offline_uuid' => $offlineUuid,
+                        'branch_id' => $transaction->branch_id ?? $offlineBranchId ?? app(\App\Services\BranchContextService::class)->stampBranchId(),
+                    ] : []),
                     'terminal_id' => $terminalId,
                     'customer_id' => $customerId,
                     'customer_name' => $request->customer_name,
-                    'customer_phone' => $request->customer_phone,
+                    'customer_phone' => $customerPhone,
                     'delivery_address' => $request->input('delivery_address') ?: null,
                     'subtotal' => $headerSubtotal,
                     'discount_type' => $discountType,
@@ -3994,7 +4015,7 @@ class PosController extends Controller
                     'invoice_mode' => $invoiceMode,
                     'customer_id' => $customerId,
                     'customer_name' => $request->customer_name,
-                    'customer_phone' => $request->customer_phone,
+                    'customer_phone' => $customerPhone,
                     'delivery_address' => $request->input('delivery_address') ?: null,
                     'subtotal' => $headerSubtotal,
                     'discount_type' => $discountType,
@@ -4201,12 +4222,18 @@ class PosController extends Controller
             }
 
             \App\Services\PosStaffDiscount::consumed($staffApproval, (int) $transaction->id);
+            if ($offlineUuidColumnExists) {
+                \App\Services\PosSaleReplay::remember('pos', $transaction, $offlineUuid, $request->attributes->get('agent_core_sale_fingerprint'));
+            }
             DB::commit();
         } catch (\Illuminate\Validation\ValidationException $e) {
             DB::rollBack();
             // Deal quota/stale-snapshot checks deliberately occur after the
             // transaction starts. Preserve Laravel's normal client-validation
             // contract while still rolling back any reservation/write.
+            throw $e;
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            DB::rollBack();
             throw $e;
         } catch (\Illuminate\Database\QueryException $qe) {
             DB::rollBack();
@@ -4219,15 +4246,9 @@ class PosController extends Controller
             // queued and the cashier saw an error for a bill that was saved.
             // Recovery: re-read the winner and answer exactly like the replay
             // guard. Every OTHER QueryException keeps the generic 500 below.
-            if ($offlineUuidColumnExists && self::isOfflineUuidCollision($qe)) {
-                $winner = PosTransaction::withoutGlobalScope('hide_archived')
-                    ->where('company_id', $companyId)
-                    ->where('offline_uuid', $offlineUuid)
-                    ->first();
-                if ($winner) {
-                    Log::info('POS offline race-loser recovered', ['company' => $companyId, 'uuid' => $offlineUuid, 'winner_id' => $winner->id]);
-                    return $this->offlineReplayResponse($request, $winner);
-                }
+            if ($offlineUuidColumnExists && self::isOfflineUuidCollision($qe)
+                && ($replay = $this->findSaleReplay($request, (int) $companyId, $offlineUuid))) {
+                return $replay;
             }
             $errMsg = __('pos.failed_create_invoice', ['error' => $qe->getMessage()]);
             if ($request->wantsJson()) {

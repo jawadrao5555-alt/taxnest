@@ -875,10 +875,20 @@ class AgentController extends Controller
         \App\Services\FbrPosAgentClaim::quarantineExpired((int) $company->id);
         $identity = app(\App\Services\FbrPosIdentity::class);
         $deviceUid = $this->requestDeviceUid($request);
-        $pending = $company->isLocalCollectionPilot() && !$company->fbr_reporting_enabled
+        $labIms = \App\Services\LabImsOnboarding::eligible($company);
+        $noLabQueue = $labIms && (!$deviceUid || !$company->fbr_reporting_enabled
+            || !Schema::hasTable('lab_ims_dispatch_links'));
+        $pending = $noLabQueue || ($company->isLocalCollectionPilot() && !$company->fbr_reporting_enabled)
             ? collect()
             : $identity->route(FbrPosTransaction::where('company_id', $company->id), (int) $company->id, $deviceUid)
             ->whereIn('fbr_status', ['offline', 'pending', 'failed'])
+            ->when($labIms, fn ($query) => $query->whereIn('fbr_status', ['pending', 'offline'])->whereExists(function ($linked) use ($company, $deviceUid) {
+                $linked->selectRaw('1')->from('lab_ims_dispatch_links')
+                    ->whereColumn('lab_ims_dispatch_links.transaction_id', 'fbr_pos_transactions.id')
+                    ->whereColumn('lab_ims_dispatch_links.branch_id', 'fbr_pos_transactions.branch_id')
+                    ->where('lab_ims_dispatch_links.company_id', $company->id)
+                    ->where('lab_ims_dispatch_links.device_uid', $deviceUid);
+            }))
             ->whereNull('fbr_invoice_number')
             ->whereNull('fbr_submission_hash')
             ->where(function ($q) {
@@ -904,15 +914,44 @@ class AgentController extends Controller
                 if ($company->isLocalCollectionPilot() && !\App\Services\CollectionFbrSubmission::canSubmit($txn)) {
                     continue;
                 }
-                $payload = $fbrService->buildFbrPosPayload($txn);
-                if ($txn->fbr_device_uid_snapshot && $txn->fbr_device_uid_snapshot !== $deviceUid) continue;
-                $claim = \App\Services\FbrPosAgentClaim::acquire($txn, $this->requestDeviceUid($request));
-                if ($claim === null) continue;
-                app(FbrPosSubmissionEvidenceService::class)->recordDispatch(
-                    $company,
-                    $txn,
-                    $request->input('version'), $deviceUid, $claim
-                );
+                if ($labIms) {
+                    $dispatch = DB::transaction(function () use ($company, $txn, $deviceUid, $fbrService, $request) {
+                        $current = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+                        if (! \App\Services\LabImsTransport::allowedAgentBill($current, $txn, $deviceUid)) {
+                            return null;
+                        }
+                        $payload = $fbrService->buildFbrPosPayload($txn);
+                        $claim = \App\Services\FbrPosAgentClaim::acquire($txn, $deviceUid);
+
+                        if ($claim === null) return null;
+                        app(FbrPosSubmissionEvidenceService::class)->recordDispatch(
+                            $current, $txn, $request->input('version'), $deviceUid, $claim
+                        );
+                        $recorded = DB::table(FbrPosSubmissionEvidenceService::TABLE)->where('company_id', $company->id)
+                            ->where('transaction_id', $txn->id)->where('device_uid', $deviceUid)
+                            ->where('submission_claim_hash', hash('sha256', $claim))
+                            ->whereNotNull('reviewed_device_proof_id')->exists();
+                        if (! $recorded) {
+                            throw new \RuntimeException('Lab IMS dispatch evidence was not recorded; no invoice was handed to the Agent.');
+                        }
+
+                        return [$payload, $claim];
+                    }, 3);
+                    if ($dispatch === null) continue;
+                    [$payload, $claim] = $dispatch;
+                } else {
+                    $payload = $fbrService->buildFbrPosPayload($txn);
+                    if ($txn->fbr_device_uid_snapshot && $txn->fbr_device_uid_snapshot !== $deviceUid) continue;
+                    $claim = \App\Services\FbrPosAgentClaim::acquire($txn, $deviceUid);
+                    if ($claim === null) continue;
+                }
+                if (!$labIms) {
+                    app(FbrPosSubmissionEvidenceService::class)->recordDispatch(
+                        $company,
+                        $txn,
+                        $request->input('version'), $deviceUid, $claim
+                    );
+                }
                 $invoices[] = [
                     'transaction_id' => $txn->id,
                     'invoice_number' => $txn->invoice_number,
@@ -1197,6 +1236,22 @@ class AgentController extends Controller
         if (!$txn) {
             return response()->json(['error' => 'Transaction not found'], 404);
         }
+        $labIms = \App\Services\LabImsOnboarding::eligible($company);
+        if ($labIms) {
+            $link = \App\Services\LabImsTransport::link($company, $txn);
+            $deviceUid = $this->requestDeviceUid($request);
+            if (! $link || $link->device_uid !== $deviceUid) {
+                return response()->json(['error' => 'Transaction not found'], 404);
+            }
+            $claim = (string) $request->input('submission_claim');
+            $dispatch = DB::table(FbrPosSubmissionEvidenceService::TABLE)->where('company_id', $company->id)
+                ->where('transaction_id', $txn->id)->where('device_uid', $deviceUid)
+                ->where('requested_environment', $link->environment)->first();
+            if (! $claim || ! $dispatch?->submission_claim_hash
+                || ! hash_equals($dispatch->submission_claim_hash, hash('sha256', $claim))) {
+                return response()->json(['error' => 'stale_submission_claim'], 409);
+            }
+        }
 
         $fbrInvoiceNumber = trim((string) $request->input('pra_invoice_number', ''));
         $this->recordFbrCallbackDiagnostic($request, $company, $txn);
@@ -1325,7 +1380,7 @@ class AgentController extends Controller
                 $txn->update(array_merge([
                     'fbr_status' => 'verification_pending',
                     'fbr_response_code' => $code === null ? null : mb_substr($code, 0, 250),
-                    'fbr_submission_hash' => null,
+                    'fbr_submission_hash' => $labIms ? $txn->fbr_submission_hash : null,
                 ], \App\Services\FbrService::fbrErrorPatch($reason)));
                 $evidence->recordResult(
                     $company,

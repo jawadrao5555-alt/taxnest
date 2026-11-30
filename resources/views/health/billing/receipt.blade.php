@@ -29,6 +29,7 @@
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" dir="{{ in_array(app()->getLocale(), ['ur']) ? 'rtl' : 'ltr' }}">
 <head>
+    @include('pos.partials.print-paper', ['printPaper' => $isThermal ? $size.'mm' : 'a4'])
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $bill->bill_no }}</title>

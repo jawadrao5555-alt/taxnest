@@ -1,7 +1,6 @@
-title: "PRA POS mein regular customer reminders ab asani se hatayein"
+title: "Thermal receipts aur VOID KOT ki printing behtar"
 audience: pos
 type: improvement
 points:
-  - "Dashboard par Regular customers gone quiet mein ek reminder hatane ke liye us ke saamne × dabayein."
-  - "Saare maujooda reminders ek saath hatane ke liye Dismiss all dabayein. Customer aur order history mehfooz rahegi."
-  - "Hide this card se card chhupa dein. Dobara dikhane ke liye Customize POS mein Show this card dabayein."
+  - "VOID KOT par cancel ki gayi items ki quantity sahi nazar aati hai."
+  - "Supported 58mm aur 80mm thermal printers ke liye receipt ki lambai items, totals aur footer ke mutabiq tay hoti hai."

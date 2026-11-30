@@ -5,11 +5,11 @@
 <html lang="{{ $urduScript ? 'ur' : 'en' }}" dir="{{ $urduScript ? 'rtl' : 'ltr' }}">
 <head>
     <meta charset="UTF-8">
+    @include('pos.partials.print-paper', ['printPaper' => ($hotelPaper ?? null) === 'a4' ? 'a4' : '80mm'])
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Receipt - {{ $transaction->invoice_number }}</title>
     <style>
         @page {
-            size: 80mm auto;
             margin: 0;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; font-style: normal !important; }

@@ -1,6 +1,6 @@
 # Universal thermal print integrity — independent release scope
 
-Status: investigation and implementation pending; not a deployable fix. Separate from #492. Based on main.
+Status: implementation and local verification recorded below. GitHub CI, Windows and physical printer acceptance are release gates. Separate from #492.
 
 ## Field evidence and boundaries
 
@@ -22,7 +22,7 @@ Pizza Italiano Cafe, 29 Nov 2026 20:49 PKT, order ORD-261129-91D2A, Dine-In GT2:
 3. Preserve intentional copies, separate kitchen-department tickets, authorized reprints, per-counter/branch routing, queue serialization, offline behavior, fiscal identity and A4 pagination. No changes to Day Close or protected SaaS archive.
 4. Audit all implemented paths, not just the reporting company. Map each product to actual templates, controllers, renderers and transport, and use shared helpers rather than company-specific overrides. Preserve product-specific statutory formats and existing configurations.
 
-## Product acceptance matrix (all pending)
+## Product acceptance matrix
 
 | Product | Required coverage |
 |---|---|
@@ -43,3 +43,16 @@ For each applicable route test 58mm and 80mm, short and long documents (1, 2, 3,
 ## Release gate
 
 Use this independent draft branch and PR. Do not modify #492 or its source PRs (#490, #479, #480, #482). Review compatibility with #492's customer snapshot and durable transaction retry changes; coordinate Agent version reservation and final integration order without publishing an installer or release prematurely. Use latest main for final validation. Rebase/retest if main changes. Require focused regression tests, full applicable suites, fresh exact-head CI, Windows packaging/recovery and physical thermal acceptance. Provide before/after output and product-wise results; do not weaken tests or claim unverified incident causes. No merge, deploy, Approval Relay, production record edits or unauthorized fiscal transactions without owner approval. Keep Draft until acceptance is complete.
+
+## Confirmed reproduction and implementation
+
+- VOID KOT used an inline Blade PHP block directly adjacent to an escaped echo in the quantity cell. Rendering the old template with Laravel emitted `@__raw_block_11__` and the literal PHP expression for both lines. The same fixture after the fix prints `2` and `1.25`; the dish names, table, and cancellation note remain present.
+- Thermal receipts relied on the driver's finite form length. Chromium rejected `size: 80mm auto` and its 58mm equivalent as invalid page dimensions. On a synthetic 140mm form, the actual long PRA receipt templates reproduced six pages at both widths. With content-sized output, each rendered one page with all 40 items, PKR 1,300.00 total, the PRA QR image, and the footer. The shop driver, queue form and physical cutter behavior still require observation.
+- Served thermal receipts share one before-print sizing helper, with paper width declared by the receipt layout. The Agent reuses its existing print-media measurement, exact target queue and single spool submission for declared thermal receipts. Local queue widths override the receipt width. A4 layouts and an explicitly selected Windows paper mode retain driver sizing. A driver failure does not automatically submit another job.
+- The shared paths cover PRA and standalone receipts and their reprints, FBR receipt layouts, supported Dual/IMS and Digital Invoicing previews, restaurant proof bills, hotel statements, and health, hospital and FBR school collection receipts. The kitchen uses the same corrected VOID HTML in the browser and Agent. Unmarked documents and queues still use the existing driver/profile rules. Reviewed standalone School ERP's fee receipt and lab report/label views use different document types. Full physical coverage, browser checks on those modules, and Distribution ERP verification against post-#492 main are pending.
+
+| Before, synthetic VOID KOT | After, synthetic VOID KOT |
+| --- | --- |
+| ![Unresolved Blade in quantity cells](evidence/thermal-493/kot-before.png) | ![Whole and fractional quantities](evidence/thermal-493/kot-after.png) |
+
+Local PHP coverage: 97 passed, one existing opt-in native MariaDB claim-timestamp test skipped, 1,080 assertions. Focused Agent suite: 27 passed. Chromium reproduced the fixed-form split and checked content sizing for desktop and mobile viewports and reprints. Native Electron launch on the local runner was blocked by operating-system permissions before the renderer began. Track the native Windows workflow and physical evidence at the final commit.

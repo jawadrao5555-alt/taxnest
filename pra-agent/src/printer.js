@@ -20,7 +20,7 @@ const WebSocket = require('ws');
 const { printerLaneKey, processPrintSchedule } = require('./printer-queue');
 const { nextPollDelay } = require('./printer-poll-policy');
 const { processCloudPrintJob } = require('./printer-job');
-const { normalizePaperProfiles, prepareThermalPaper } = require('./thermal-paper');
+const { normalizePaperProfiles, receiptPaperWidth, prepareThermalPaper } = require('./thermal-paper');
 let paperProfiles = {};
 function setPaperProfiles(value) { paperProfiles = normalizePaperProfiles(value); }
 
@@ -133,6 +133,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
     let tmpFile = null;
     let timer;
     let settleTimer;
+    let customPaper = false;
     const onClosed = () => done(false, 'print window closed');
     const done = (success, error, preSpool = false) => {
       if (settled) return;
@@ -148,7 +149,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
       // A thermal window has print-media emulation/CSS; discard it so no
       // later default-mode job inherits those overrides. Also destroy on
       // failure so a late load/driver callback cannot reuse the next job's DOM.
-      if (win && (paperWidth || !success)) { try { win.destroy(); } catch (e) {} }
+      if (win && (customPaper || !success)) { try { win.destroy(); } catch (e) {} }
       resolve({ success, error: error || null, ...(preSpool ? { preSpool: true } : {}) });
     };
 
@@ -185,8 +186,6 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
         settleTimer = setTimeout(async () => {
         try {
           if (settled) return;
-          const pageSize = paperWidth ? await prepareThermalPaper(win.webContents, paperWidth) : null;
-          if (settled) return;
           let target = deviceName;
           if (deviceName) {
             // During restart/update the Windows default can point to a different
@@ -202,6 +201,11 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
               return done(false, 'Windows printer list could not be read', true);
             }
           }
+          if (settled) return;
+          const width = await receiptPaperWidth(win.webContents, target, paperWidth);
+          if (settled) return;
+          customPaper = width !== null;
+          const pageSize = customPaper ? await prepareThermalPaper(win.webContents, width) : null;
           if (settled) return;
           win.webContents.print(
             {

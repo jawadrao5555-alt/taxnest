@@ -472,6 +472,9 @@
             <td class="qty">{{ __('pos.receipt_qty') }}</td>
         </tr>
         @foreach($voidItems as $vi)
+        @php
+            $cancelledQuantity = (float) ($vi['qty'] ?? 0);
+        @endphp
         <tr>
             <td class="name">
                 <span class="bold">{{ $vi['item_name'] ?? '' }}</span>
@@ -479,7 +482,7 @@
                     <br><span class="note"><span class="note-label">&raquo; {{ __('pos.kot_note') }}</span><span class="note-text">{{ $vi['notes'] }}</span></span>
                 @endif
             </td>
-            <td class="qty">@php $vq = (float) ($vi['qty'] ?? 0); @endphp{{ number_format($vq, $vq == intval($vq) ? 0 : 2) }}</td>
+            <td class="qty">{{ number_format($cancelledQuantity, $cancelledQuantity == intval($cancelledQuantity) ? 0 : 2) }}</td>
         </tr>
         @endforeach
     </table>

@@ -19,6 +19,10 @@
             </form>
         </div>
 
+        @if(app()->environment(['local', 'testing']) && config('switch.lab_rehearsal_browser') === true && \App\Services\HealthAccessService::isOwner(auth(\App\Support\HealthPanel::GUARD)->user()))
+            <a href="{{ route('health.lab.transfer') }}" class="inline-block rounded-lg border border-gray-300 px-4 py-2 font-semibold dark:border-gray-600">Historical transfer rehearsal</a>
+        @endif
+
         @if($orders !== null)
             <div class="flex flex-wrap gap-3">
                 @if(in_array('lab.orders.manage', $healthCapabilities ?? [], true))

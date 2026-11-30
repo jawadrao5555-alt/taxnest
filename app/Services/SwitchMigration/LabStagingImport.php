@@ -23,6 +23,7 @@ final class LabStagingImport
         int $expectedCount,
         ?int $expectedTotal,
         ?string $approval,
+        ?int $actorId = null,
     ): array {
         if (! app()->environment(['local', 'testing'])) {
             throw new InvalidArgumentException('Lab migration staging is available only in local or testing environments.');
@@ -42,12 +43,12 @@ final class LabStagingImport
         }
         $parsed = $this->extract->parse($bytes, $dataset, $mapping, $delimiter);
         $digest = $this->key(['lab-import-v1', $company, $branch, $source, $authorization, $dataset, $delimiter, $parsed['indexes'],
-            $expectedCount, $expectedTotal, hash('sha256', $bytes)]);
+            $expectedCount, $expectedTotal, hash('sha256', $bytes), ...($actorId === null ? [] : ['actor', $actorId])]);
         if ($approval !== null && ! hash_equals($digest, $approval)) {
             throw new InvalidArgumentException('Approval digest does not match the exact extract and settings. Preview again.');
         }
 
-        return DB::transaction(function () use ($company, $branch, $sourceKey, $dataset, $authorization, $parsed, $digest, $expectedCount, $expectedTotal, $approval) {
+        return DB::transaction(function () use ($company, $branch, $sourceKey, $dataset, $authorization, $parsed, $digest, $expectedCount, $expectedTotal, $approval, $actorId) {
             $scopeFilter = ['company_id' => $company, 'branch_id' => $branch, 'source_key' => $sourceKey];
             $scope = null;
             $issues = $parsed['issues'];
@@ -74,7 +75,7 @@ final class LabStagingImport
                 $previous = DB::table('switch_lab_batches')->where(['scope_id' => $scope->id, 'approval_digest' => $digest])
                     ->lockForUpdate()->value('summary');
                 if ($previous !== null) {
-                    return [...json_decode($previous, true, flags: JSON_THROW_ON_ERROR), 'status' => 'already_applied'];
+                    return [...array_diff_key(json_decode($previous, true, flags: JSON_THROW_ON_ERROR), ['authorized_actor_user_id' => true]), 'status' => 'already_applied'];
                 }
             }
 
@@ -149,7 +150,7 @@ final class LabStagingImport
             $summary['status'] = 'staged';
             $batch = DB::table('switch_lab_batches')->insertGetId([
                 'scope_id' => $scopeId, 'dataset' => $dataset, 'authorization_reference' => $authorization,
-                'approval_digest' => $digest, 'summary' => json_encode($summary, JSON_THROW_ON_ERROR), 'created_at' => now(),
+                'approval_digest' => $digest, 'summary' => json_encode($summary + ['authorized_actor_user_id' => $actorId], JSON_THROW_ON_ERROR), 'created_at' => now(),
             ]);
             foreach ($plan as [$recordKey, $businessKey, $record, $old]) {
                 $data = ['batch_id' => $batch, 'business_key' => $businessKey,

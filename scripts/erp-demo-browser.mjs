@@ -34,7 +34,53 @@ try {
       results.push({role,width,allowed_status:200,denied_status:deniedResponse.status(),synthetic:true});
     } finally { await context.close(); }
   }
+
+  async function verifyLabTransfer(width) {
+    const context=await browser.newContext({viewport:{width,height:width===390?844:900},serviceWorkers:'block'});
+    await context.route('**/*',route=>new URL(route.request().url()).origin===baseUrl?route.continue():route.abort());
+    const page=await context.newPage();
+    try {
+      assert.equal((await page.goto(baseUrl+'/health/login')).status(),200);
+      await page.locator('[name=login]').fill('erp.owner@example.test');
+      await page.locator('[name=password]').fill(fixture.password);
+      await Promise.all([page.waitForURL(u=>u.pathname!=='/health/login'),page.locator('form[action$="/health/login"] button[type=submit]').click()]);
+      assert.equal((await page.goto(baseUrl+'/health/lab')).status(),200);
+      await page.getByRole('link',{name:'Historical transfer rehearsal'}).click();
+      assert.equal(new URL(page.url()).pathname,'/health/lab/transfer');
+      async function sourceFields(){
+        await page.getByLabel('QA branch').selectOption({label:'Synthetic Transfer Branch'});
+        await page.getByLabel('Source code').fill('legacy-demo-'+width);
+      }
+      async function extractFields(){
+        await sourceFields();
+        await page.getByLabel('Delimiter').selectOption('tab');
+        await page.getByLabel('Authorization reference').fill('QA-'+width);
+        await page.getByLabel('Independent record count').fill('1');
+        await page.getByLabel('Or paste a fictional CSV/TSV extract').fill([
+          ['source_id','source_date','source_revision','mrn','name'],
+          ['DEMO-HIST-'+width,'2026-11-29','1','DEMO-MRN-'+width,'Fictional Hidden Name'],
+        ].map(r=>r.join('\t')).join('\n')+'\n');
+      }
+      await extractFields();
+      await page.getByRole('button',{name:'Preview',exact:true}).click();
+      await page.locator('[data-transfer-status="valid_preview"]').waitFor();
+      assert(!((await page.locator('body').innerText()).includes('Fictional Hidden Name')));
+      assert.equal(await page.getByLabel('Or paste a fictional CSV/TSV extract').inputValue(),'');
+      await extractFields();
+      await page.getByRole('checkbox',{name:'I reviewed and authorize this exact fictional QA batch.'}).check();
+      await page.getByRole('button',{name:'Apply to QA staging'}).click();
+      await page.locator('[data-transfer-status="staged"]').waitFor();
+      assert(!((await page.locator('body').innerText()).includes('Fictional Hidden Name')));
+      await sourceFields();
+      await page.getByRole('button',{name:'Reconcile',exact:true}).click();
+      await page.locator('[data-transfer-status="unreconciled"]').waitFor();
+      assert.match(await page.locator('body').innerText(),/Reconciliation does not approve cutover/);
+      console.log(`PASS: ${width}px Lab owner transfer: private preview, approved staging and reconcile screen; no cutover.`);
+      return {width,role:'owner',transfer:'preview, stage, reconcile',synthetic:true};
+    } finally { await context.close(); }
+  }
+  for(const width of [1366,390]) results.push(await verifyLabTransfer(width));
 } finally {await browser.close();}
 mkdirSync('.local/erp-demo-evidence',{recursive:true,mode:0o700});
-writeFileSync('.local/erp-demo-evidence/results.json',JSON.stringify({source_sha:process.env.ERP_DEMO_SOURCE_SHA,fixture_sha256:createHash('sha256').update(readFileSync(path)).digest('hex'),database:'taxnest_erp_demo',scope:'role access and rendering only; no clinical transactions',results},null,2),{mode:0o600});
-console.log(`PASS: ${results.length} synthetic ERP desktop/mobile role access cases. Clinical end-to-end/native concurrency is not implied.`);
+writeFileSync('.local/erp-demo-evidence/results.json',JSON.stringify({source_sha:process.env.ERP_DEMO_SOURCE_SHA,fixture_sha256:createHash('sha256').update(readFileSync(path)).digest('hex'),database:'taxnest_erp_demo',scope:'role access and Lab migration staging; no native clinical transactions',results},null,2),{mode:0o600});
+console.log(`PASS: ${results.length} synthetic ERP desktop/mobile access and Lab staging cases. Clinical end-to-end/native concurrency is not implied.`);

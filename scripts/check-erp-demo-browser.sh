@@ -29,6 +29,7 @@ export DB_HOST=127.0.0.1 DB_USERNAME=root DB_PASSWORD='' DB_SOCKET="$RC_MARIADB_
 export MAIL_MAILER=array QUEUE_CONNECTION=sync SESSION_DRIVER=file SESSION_SECURE_COOKIE=false
 export LARAVEL_STORAGE_PATH="$STATE/storage" VIEW_COMPILED_PATH="$STATE/storage/framework/views"
 export BASE_URL="$APP_URL" ERP_DEMO_SOURCE_SHA="$(git rev-parse HEAD)"
+export TAXNEST_SWITCH_LAB_REHEARSAL_BROWSER=true
 mkdir -p "$STATE/safe-runtime/browser-state" "$LARAVEL_STORAGE_PATH"/{logs,framework/views,framework/cache,framework/sessions,app/public}
 server_pid=''
 cleanup(){

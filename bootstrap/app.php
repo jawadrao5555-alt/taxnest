@@ -30,6 +30,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Keep pasted TSV/CSV edge delimiters for strict import validation.
+        $middleware->trimStrings(except: [fn ($request) => $request->is('health/lab/transfer')]);
+
         // Cloudflare in front of the origin: restore the real visitor IP from
         // CF-Connecting-IP (only when the peer is a genuine CF edge, or the
         // host's remoteip layer already restored it — spoof-safe either way).

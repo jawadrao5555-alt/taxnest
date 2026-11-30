@@ -1,3 +1,4 @@
+import { verifyAdminControlContrast } from './lib/admin-controls-contrast.mjs';
 import {pilotFiscalControlWorkflow} from './lib/pilot-fiscal-control-browser.mjs';
 import { prospectivePolicyWorkflow } from './lib/prospective-policy-browser.mjs';
 import { platformExpenseWorkflow } from './lib/platform-expense-browser.mjs';
@@ -1534,7 +1535,11 @@ async function workflow(page,t,v,diagnostics) {
   if(t.whatsappAutoSend)return whatsappAutoSendWorkflow(page,t,v);
   if(t.riderRealtime)return riderRealtimeWorkflow(page,t,v);
   if(t.liveOpsReadability)return liveOpsReadability(page,t,v);
-  if(t.companyDirectoryContrast)return companyDirectoryContrast(page,t,v);
+  if (t.companyDirectoryContrast) {
+    await companyDirectoryContrast(page, t, v);
+    await verifyAdminControlContrast(page, baseUrl, t.contrastProofCompanyId);
+    return pass(t.name+'/'+v.width+': Plans, Settings and pending payment actions contrast verified in six palettes, light/dark, keyboard and hover');
+  }
   if(t.fbrReconciliation) {
     for(const [decision,id] of Object.entries(t.fbrReconciliation[v.width])) {
       await page.goto(baseUrl+'/fbr-pos/fail-queue',{waitUntil:'domcontentloaded'});
@@ -1563,8 +1568,8 @@ async function workflow(page,t,v,diagnostics) {
   if(t.reportingConnector)return reportingConnectorWorkflow(page,t,v);
   if(t.dashboardDetails) {
     await page.goto(baseUrl+'/admin/dashboard',{waitUntil:'domcontentloaded'});
-    for(const key of ['di','pos','fbrpos']) {
-      const tab=page.locator(`.tn-company-tabs button`).filter({hasText:key==='di'?'Digital Invoice':key==='pos'?'PRA POS':'FBR POS'});
+    for(const key of ['di','pos','fbrpos','erps']) {
+      const tab=page.locator(`.tn-company-tabs button[data-company-tab="${key}"]`);
       await tab.click();
       if(await tab.getAttribute('aria-pressed')!=='true' || await page.locator('.tn-company-tabs button[aria-pressed="true"]').count()!==1) throw new Error('Selected admin company tab is not explicit: '+key);
       if(!await page.locator(`[data-company-panel="${key}"]`).isVisible() || await page.locator('[data-company-panel]:not([hidden])').count()!==1) throw new Error('Selected company tab does not show its own panel: '+key);
@@ -1573,11 +1578,13 @@ async function workflow(page,t,v,diagnostics) {
       const reportLink=panel.getByRole('link',{name:'Reports',exact:true}).first();
       if(!await reportLink.isVisible())throw new Error('Company report shortcut missing: '+key);
       const reportUrl=new URL(await reportLink.getAttribute('href'),baseUrl);
-      if(!reportUrl.searchParams.get('company_id') || !reportUrl.pathname.endsWith({di:'di_invoices',pos:'pos_transactions',fbrpos:'fbrpos_transactions'}[key]))throw new Error('Company report scope is incorrect: '+key);
+      const reportDestination={di:'di_invoices',pos:'pos_transactions',fbrpos:'fbrpos_transactions',erps:'company-usage'}[key];
+      if(!reportUrl.searchParams.get('company_id') || !reportUrl.pathname.endsWith(reportDestination)
+        || (key==='erps' && reportUrl.searchParams.get('product_scope')!=='erps'))throw new Error('Company report scope is incorrect: '+key);
 
     }
     const keys=await page.locator('[data-dashboard-metric]').evaluateAll(els=>els.map(el=>el.dataset.dashboardMetric));
-    if(keys.length!==13 || new Set(keys).size!==13) throw new Error('All 13 distinct dashboard links are required');
+    if(keys.length!==14 || new Set(keys).size!==14) throw new Error('All 14 distinct dashboard links are required');
     for(const key of keys) {
       await page.goto(baseUrl+'/admin/dashboard',{waitUntil:'domcontentloaded'});
       const link=page.locator(`[data-dashboard-metric="${key}"]`);
@@ -2598,6 +2605,18 @@ async function catalogSearchCompleteWorkflow(page,t,v) {
 async function deliveryAddressSnapshotWorkflow(page,t,v) {
   await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});
   await waitForOperationalSurface(page);await dismiss(page);
+  const addressPicker = page.locator('select[x-model="selectedDeliveryAddress"]');
+  const addressInput = page.locator('#tnNewAddrInput');
+  const addAddress = addressPicker.locator('..').getByRole('button', { name: '+ New', exact: true });
+  const openAddressEditor = async () => {
+    await addAddress.click();
+    await addressInput.waitFor({state:'visible'});
+    const usesCartWidth = await addressInput.evaluate(field => {
+      const cart = field.closest('[x-ref="cartList"]');
+      return cart && field.getBoundingClientRect().width >= cart.clientWidth * 0.85;
+    });
+    if (!usesCartWidth) throw new Error('Contact actions squeezed the delivery address editor');
+  };
   await page.evaluate(()=>{
     const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
     if(!d.guidedOrderTypes().includes('delivery'))throw new Error('Delivery fixture is missing its supported feature');
@@ -2613,6 +2632,10 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
     d.callerBillFrom({phone});
   },callerPhone);
   await openMobileCart(page,v,['Current Order']);
+  await openAddressEditor();
+  await saveEvidenceScreenshot(page,'walk-in-delivery-address-editor-'+v.width+'.png');
+  await addressInput.press('Escape');
+  await addressInput.waitFor({state:'hidden'});
   await page.locator('[data-save-attached-caller]:visible').click();
   const name=page.locator('[x-ref="newCustomerNameInput"]');await name.waitFor({state:'visible'});
   if(await name.inputValue()!=='')throw new Error('Caller phone was incorrectly prefilled as the customer name');
@@ -2633,9 +2656,15 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   });
   const data=await response.json();
   if(!response.ok()||!data.success||!data.customer?.id)throw new Error('Synthetic delivery customer setup failed');
-  await page.evaluate(customer=>{
-    const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));d.selectedCustomer=customer;
-  },data.customer);
+  const bookUrl=baseUrl+'/pos/api/customer-addresses?customer_id='+data.customer.id;
+  const [bookResponse]=await Promise.all([
+    page.waitForResponse(r=>r.url()===bookUrl&&r.request().method()==='GET'),
+    page.evaluate(customer=>{
+      window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).selectCustomerFromPhone(customer);
+    },data.customer),
+  ]);
+  const book=await bookResponse.json();
+  if(!bookResponse.ok()||!book.addresses?.some(entry=>entry.address===address))throw new Error('Saved default address missing from the real customer address book');
   await openMobileCart(page,v,['Current Order']);
   let contactPrompts=0;
   const correctedPhone='0300'+String(3000000+v.width);
@@ -2651,8 +2680,54 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   data.customer=corrected.customer;
   await page.waitForFunction(phone=>window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).selectedCustomer?.phone===phone,correctedPhone);
   await saveEvidenceScreenshot(page,'customer-contact-corrected-'+v.width+'.png');
+
+  await page.waitForFunction(defaultAddress=>{
+    const picker=document.querySelector('select[x-model="selectedDeliveryAddress"]');
+    return picker?.value===defaultAddress;
+  },address);
+  await openAddressEditor();
+  const addressError = page.locator('#tnNewAddrError');
+  const saveAddress = addressInput.locator('..').getByRole('button', { name: 'Save', exact: true });
+  const addressEndpoint = baseUrl+'/pos/api/customer-addresses';
+  let addressPosts = 0;
+  const countAddressPosts = request => {
+    if (request.url() === addressEndpoint && request.method() === 'POST') addressPosts++;
+  };
+  page.on('request', countAddressPosts);
+  await saveAddress.click();
+  await addressError.waitFor({ state: 'visible' });
+  if (!/required/i.test(await addressError.innerText()) || addressPosts !== 0) {
+    throw new Error('Blank delivery address did not show validation without posting');
+  }
+
+  const alternate = `Synthetic alternate delivery address ${v.width} near the main entrance\nSecond line with receiving instructions and gate reference`;
+  await page.locator('#tnNewAddrLabel').fill('Alternate entrance');
+  await addressInput.fill(alternate);
+  await addressError.waitFor({ state: 'hidden' });
+  const [savedAddressResponse] = await Promise.all([
+    page.waitForResponse(response => response.url() === addressEndpoint && response.request().method() === 'POST'),
+    saveAddress.click(),
+  ]);
+  page.off('request', countAddressPosts);
+  const savedAddress = await savedAddressResponse.json();
+  if (!savedAddressResponse.ok() || savedAddress.address?.address !== alternate || addressPosts !== 1) {
+    throw new Error('A single save did not persist the full address');
+  }
+  await addressInput.waitFor({ state: 'hidden' });
+  const preview = page.locator('p[x-text="selectedDeliveryAddress"]');
+  if (await addressPicker.inputValue() !== alternate || await preview.innerText() !== alternate) {
+    throw new Error('The saved address did not stay selected after its provisional picker option was replaced');
+  }
+  if (await preview.evaluate(element => element.scrollWidth > element.clientWidth || getComputedStyle(element).whiteSpace !== 'pre-wrap')) {
+    throw new Error('The selected full address could not wrap within the cart');
+  }
+  await addressPicker.selectOption(address);
+  await page.waitForFunction(value => document.querySelector('p[x-text="selectedDeliveryAddress"]')?.innerText === value, address);
+  await addressPicker.selectOption(alternate);
+  await page.waitForFunction(value => document.querySelector('p[x-text="selectedDeliveryAddress"]')?.innerText === value, alternate);
+  await addressPicker.selectOption(address);
+
   let release;const gate=new Promise(resolve=>release=resolve);
-  const bookUrl=baseUrl+'/pos/api/customer-addresses?customer_id='+data.customer.id;
   await page.route(bookUrl,async route=>{await gate;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({addresses:[{id:0,label:'Default',address}]})});});
   let moneyPosts=0;
   page.on('request',request=>{if(request.method()==='POST'&&request.url()===baseUrl+'/pos/invoice/store')moneyPosts++;});

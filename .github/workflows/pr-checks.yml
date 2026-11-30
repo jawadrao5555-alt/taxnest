@@ -391,7 +391,7 @@ jobs:
         env:
           RC_BROWSER_STATE_ROOT: /tmp/taxnest-rc-browser-${{ github.run_id }}-${{ github.job }}
         run: |
-          bash scripts/rc-safe-run -- env PLAYWRIGHT_BROWSERS_PATH="$RC_BROWSER_STATE_ROOT/playwright-cache" node --test scripts/tests/table-setting-controls.test.mjs scripts/tests/receipt-typography-browser.test.mjs scripts/tests/day-close-roll-browser.test.mjs
+          bash scripts/rc-safe-run -- env PLAYWRIGHT_BROWSERS_PATH="$RC_BROWSER_STATE_ROOT/playwright-cache" node --test scripts/tests/table-setting-controls.test.mjs scripts/tests/receipt-typography-browser.test.mjs scripts/tests/day-close-roll-browser.test.mjs scripts/tests/thermal-receipt-browser.test.mjs
       - name: Exercise general isolated browser acceptance
         env:
           RC_MARIADB_PORT: '33117'

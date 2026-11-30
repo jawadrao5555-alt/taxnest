@@ -24,17 +24,14 @@
         // logo_finals_only is ignored on FBR (no local/provisional bills flow here).
         $printStyle = $company->posReceiptStyle();
     @endphp
+    @include('pos.partials.print-paper', ['printPaper' => $paperSize === 'a4' ? 'a4' : ($is58 ? '58mm' : '80mm')])
     <style>
         @if($paperSize === 'a4')
             /* 📄 A4 mode — thermal-width receipt centered on full A4.
                15mm side + 18mm bottom margins prevent corner-cut on consumer printers. */
             @page { size: A4 portrait; margin: 15mm 15mm 18mm 15mm; }
-        @elseif($is58)
-            /* 🧾 Small thermal — 58mm continuous roll */
-            @page { size: 58mm auto; margin: 0; }
         @else
-            /* 🧾 Thermal mode — 80mm continuous roll, auto-cut */
-            @page { size: 80mm auto; margin: 0; }
+            @page { margin: 0; }
         @endif
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {

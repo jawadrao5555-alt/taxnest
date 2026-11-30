@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
 const Module = require('node:module');
 const test = require('node:test');
 const { processCloudPrintJob } = require('../src/printer-job');
@@ -24,6 +25,9 @@ class FakeWebContents extends EventEmitter {
   }
 
   async executeJavaScript(script) {
+    if (script.includes('taxnest-print-paper')) {
+      return this.owner.html.match(/name="taxnest-print-paper" content="([^"]+)"/)?.[1] ?? null;
+    }
     if (this.owner.fontsPending && !script.includes('measureReceipt')) return this.owner.fontsPending;
     if (script.includes('measureReceipt')) return this.owner.heightPx ?? 96;
     return 'fonts-ok';
@@ -47,7 +51,8 @@ class FakeBrowserWindow extends EventEmitter {
     return this.destroyed;
   }
 
-  loadFile() {
+  loadFile(file) {
+    this.html = fs.readFileSync(file, 'utf8');
     setImmediate(() => this.webContents.emit('did-finish-load'));
     return Promise.resolve();
   }
@@ -148,6 +153,31 @@ test('different printers use different windows and can spool concurrently', asyn
     { success: true, error: null },
     { success: true, error: null },
   ]);
+});
+
+test('a declared thermal receipt or A4 document keeps its paper choice through the silent print boundary', async () => {
+  printer.setPaperProfiles({'Fit kitchen': 58, 'Fit counter': 'driver'});
+  for (const [paper, queue, width] of [
+    ['80mm', 'Counter 80mm', 80],
+    ['80mm', 'Fit kitchen', 58],
+    ['a4', 'Fit kitchen', null],
+    ['80mm', 'Fit counter', null],
+    ['80mm', undefined, null],
+  ]) {
+    const result = printer.printHtml(`<meta name="taxnest-print-paper" content="${paper}"><p>Receipt</p>`, queue);
+    await waitForPending(1);
+    const pending = pendingPrints.shift();
+    try {
+      assert.equal(pending.deviceName, queue);
+      assert.deepEqual(pending.options.pageSize, width ? { width: width * 1000, height: 29000 } : undefined);
+      assert.equal(pending.options.usePrinterDefaultPageSize, width ? undefined : true);
+    } finally {
+      pending.callback(true);
+      await result;
+    }
+    assert.equal(pending.owner.destroyed, !!width);
+    assert.equal(pendingPrints.length, 0);
+  }
 });
 
 test('same printer waits for its prior spool callback', async () => {

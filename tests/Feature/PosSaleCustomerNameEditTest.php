@@ -130,6 +130,58 @@ class PosSaleCustomerNameEditTest extends TestCase
         ]);
     }
 
+    public function test_provisional_edit_preserves_same_customer_snapshot_but_can_change_selected_customer(): void
+    {
+        $company = $this->company('Provisional customer snapshot');
+        $company->update(['pra_reporting_enabled' => false, 'pos_setup_completed' => true]);
+        $plan = \App\Models\PricingPlan::create([
+            'name' => 'Synthetic POS plan', 'product_type' => 'pos', 'price' => 1, 'invoice_limit' => -1, 'is_trial' => false,
+        ]);
+        \App\Models\Subscription::create([
+            'company_id' => $company->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
+        ]);
+        $owner = $this->user($company, 'pos_admin');
+        $first = $this->customer($company, 'Synthetic Ali', '03340000111');
+        $second = $this->customer($company, 'Synthetic Ali', '03340000222');
+        $bill = \App\Models\PosTransaction::create([
+            'company_id' => $company->id, 'customer_id' => $first->id,
+            'invoice_number' => 'L-034', 'invoice_mode' => 'local', 'pra_status' => 'local',
+            'customer_name' => $first->name, 'customer_phone' => $first->phone,
+            'order_type' => 'delivery', 'delivery_address' => 'Saved synthetic address',
+            'subtotal' => 100, 'tax_amount' => 0, 'total_amount' => 100,
+            'payment_method' => 'cash', 'status' => 'completed',
+        ]);
+        $actor = $this->actingAs($owner, 'pos');
+        $actor->patchJson(route('pos.api.customers.contact', $first->id), [
+            'name' => $first->name, 'phone' => '03340000333', 'expected_phone' => '03340000111',
+        ])->assertOk();
+        $actor->get(route('pos.invoice.create', ['edit_bill' => $bill->id]))->assertOk()
+            ->assertViewHas('editBillForJs', fn ($data) => $data['customer_phone'] === '03340000111');
+        $payload = [
+            'items' => [['type' => 'manual', 'name' => 'Synthetic meal', 'quantity' => 2, 'unit_price' => 100, '_manual' => true]],
+            'payment_method' => 'cash', 'discount_type' => 'amount', 'customer_id' => $first->id,
+            'customer_name' => $first->name, 'customer_phone' => '03340000111',
+        ];
+        $actor->putJson(route('pos.transaction.update', $bill->id), $payload)->assertOk();
+        $this->assertSame('03340000111', $bill->fresh()->customer_phone);
+        $actor->putJson(route('pos.transaction.update', $bill->id), array_replace($payload, [
+            'customer_phone' => $first->fresh()->phone,
+        ]))->assertOk();
+        $this->assertSame('03340000111', $bill->fresh()->customer_phone);
+        $this->assertSame('Saved synthetic address', $bill->fresh()->delivery_address);
+
+        $actor->putJson(route('pos.transaction.update', $bill->id), array_replace($payload, [
+            'customer_id' => $second->id, 'customer_phone' => $second->phone,
+            'delivery_address' => 'Second synthetic address',
+        ]))->assertOk();
+        $this->assertSame($second->id, $bill->fresh()->customer_id);
+        $this->assertSame('03340000222', $bill->fresh()->customer_phone);
+        $this->assertSame('Second synthetic address', $bill->fresh()->delivery_address);
+        $this->assertSame('03340000333', $first->fresh()->phone);
+        $this->assertSame('03340000222', $second->fresh()->phone);
+    }
+
     public function test_checkout_and_reprint_keep_customer_snapshot_and_reject_foreign_links(): void
     {
         $company = $this->company('Customer snapshot')->fresh();

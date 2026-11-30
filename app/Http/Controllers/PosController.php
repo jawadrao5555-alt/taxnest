@@ -4608,13 +4608,30 @@ class PosController extends Controller
                 $invoiceNumberEdit = $this->generateInvoiceNumber($companyId);
             }
 
-            $transaction->update([
+            // An unrelated edit or reselect of the same ID must not refresh
+            // its saved contact from the profile. Only a new selection on a
+            // provisional bill takes a new snapshot; finalized bills stay frozen.
+            $customerChange = [];
+            if ($isProvisionalEdit && $request->exists('customer_id')) {
+                $requestedCustomerId = $request->filled('customer_id') ? (int) $request->input('customer_id') : null;
+                $savedCustomerId = $transaction->customer_id === null ? null : (int) $transaction->customer_id;
+                if ($requestedCustomerId !== $savedCustomerId) {
+                    $selected = $requestedCustomerId === null ? null
+                        : PosCustomer::where('company_id', $companyId)->findOrFail($requestedCustomerId);
+                    $customerChange = [
+                        'customer_id' => $selected?->id,
+                        'customer_name' => $selected?->name,
+                        'customer_phone' => $selected?->phone,
+                    ];
+                }
+            }
+            $deliveryChange = $isProvisionalEdit && ($request->exists('delivery_address') || $customerChange)
+                ? ['delivery_address' => $request->input('delivery_address') ?: null]
+                : [];
+
+            $transaction->update($customerChange + $deliveryChange + [
                 'invoice_number' => $invoiceNumberEdit,
                 'terminal_id' => $request->terminal_id,
-                'customer_id' => $isProvisionalEdit && $request->exists('customer_id') ? $request->input('customer_id') : $transaction->customer_id,
-                'customer_name' => $isProvisionalEdit && $request->exists('customer_id') ? $request->input('customer_name') : $transaction->customer_name,
-                'customer_phone' => $isProvisionalEdit && $request->exists('customer_id') ? $request->input('customer_phone') : $transaction->customer_phone,
-                'delivery_address' => $isProvisionalEdit ? ($request->input('delivery_address') ?: null) : $transaction->delivery_address,
                 'subtotal' => $headerSubtotal,
                 'discount_type' => $discountType,
                 'discount_value' => $discountValue,

@@ -2166,7 +2166,7 @@ class FbrPosController extends Controller
 
                 $selectedId = $request->filled('customer_id') ? (int) $request->customer_id : null;
                 $savedContact = $selectedId !== null && (int) ($draft->customer_id ?? 0) === $selectedId ? $draft : null;
-                \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone((int) $companyId, $selectedId, $request->input('customer_phone'), $savedContact);
+                \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone((int) $companyId, $selectedId, $request->input('customer_phone'), $savedContact, $offlineQueuedAt);
                 $customerPhone = $savedContact ? $savedContact->customer_phone : $request->customer_phone;
 
                 $subtotal = 0;

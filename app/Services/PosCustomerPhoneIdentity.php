@@ -2,11 +2,14 @@
 
 namespace App\Services;
 
+use App\Exceptions\PosQueuedContactReconciliation;
+use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\PosCustomer;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 final class PosCustomerPhoneIdentity
@@ -20,7 +23,7 @@ final class PosCustomerPhoneIdentity
      * Validate a new explicit selection without resolving or changing identity.
      * Pass only a server-loaded snapshot whose saved contact the caller keeps.
      */
-    public static function assertSelectionPhone(int $companyId, ?int $customerId, mixed $phone, ?object $saved = null): void
+    public static function assertSelectionPhone(int $companyId, ?int $customerId, mixed $phone, ?object $saved = null, ?\DateTimeInterface $queuedAt = null): void
     {
         if ($customerId === null) {
             return;
@@ -39,8 +42,52 @@ final class PosCustomerPhoneIdentity
         $selectedPhone = self::canonical($customer->phone);
         $requestPhone = self::canonical(is_string($phone) || is_int($phone) ? (string) $phone : null);
         if ($selectedPhone !== '' && $requestPhone !== '' && $selectedPhone !== $requestPhone) {
+            if ($queuedAt !== null) {
+                if (self::phoneProvenAtQueueTime($customer, $requestPhone, $selectedPhone, $queuedAt)) {
+                    return;
+                }
+
+                throw PosQueuedContactReconciliation::withMessages([
+                    'customer_phone' => __('pos.customer_contact_changed'),
+                ]);
+            }
             throw ValidationException::withMessages(['customer_phone' => __('pos.customer_contact_changed')]);
         }
+    }
+
+    private static function phoneProvenAtQueueTime(PosCustomer $customer, string $phone, string $current, \DateTimeInterface $queuedAt): bool
+    {
+        // Client time alone is never evidence. The existing bounded queue
+        // timestamp must line up with a complete, server-authored chain for the
+        // SAME company and selected customer. Never use a phone to reassign a bill.
+        if (!Schema::hasTable('audit_logs')) {
+            return false;
+        }
+        $other = PosCustomer::where('company_id', $customer->company_id)->whereKeyNot($customer->id);
+        self::constrain($other, 'phone', $phone, false);
+        if ($other->exists()) {
+            return false;
+        }
+
+        $changes = AuditLog::query()->where('company_id', $customer->company_id)
+            ->where('entity_type', 'PosCustomer')->where('entity_id', $customer->id)
+            ->where('action', 'pos_customer_contact_changed')
+            ->where('created_at', '>=', $queuedAt)->orderBy('created_at')->orderBy('id')->limit(101)
+            ->get(['id', 'old_values', 'new_values', 'created_at']);
+        if ($changes->isEmpty() || $changes->count() > 100 || !$changes->first()->created_at->gt($queuedAt)) {
+            return false;
+        }
+        foreach ($changes as $change) {
+            $before = (array) $change->old_values;
+            $after = (array) $change->new_values;
+            if (!array_key_exists('phone', $before) || !array_key_exists('phone', $after)
+                || self::canonical($before['phone']) !== $phone) {
+                return false;
+            }
+            $phone = self::canonical($after['phone']);
+        }
+
+        return $phone === $current;
     }
 
     /** Exact compatible identities; a foreign number sharing a suffix is different. */

@@ -3938,7 +3938,7 @@ class PosController extends Controller
             $savedContact = $selectedId !== null && (int) ($transaction->customer_id ?? 0) === $selectedId
                 ? $transaction
                 : ($selectedId !== null && (int) ($linkedOrder->customer_id ?? 0) === $selectedId ? $linkedOrder : null);
-            \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone((int) $companyId, $selectedId, $request->input('customer_phone'), $savedContact);
+            \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone((int) $companyId, $selectedId, $request->input('customer_phone'), $savedContact, $offlineQueuedAt);
             $customerPhone = $savedContact ? $savedContact->customer_phone : $request->customer_phone;
 
             if ($transaction) {

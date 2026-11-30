@@ -266,4 +266,34 @@ class PosOfflineReplayDayCloseTest extends TestCase
         $this->assertEquals($expectedOwn, array_intersect_key($this->evidence($company, $product), $expectedOwn));
         Http::assertNothingSent();
     }
+    public function test_browser_first_sync_keeps_the_contact_proven_before_an_audited_correction(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::fake();
+        $company = $this->company();
+        $owner = $this->actor($company);
+        $product = $this->product($company);
+        $customer = \App\Models\PosCustomer::create([
+            'company_id' => $company->id, 'name' => 'Synthetic historic contact', 'phone' => '03340001111',
+        ]);
+        $other = \App\Models\PosCustomer::create([
+            'company_id' => $company->id, 'name' => 'Synthetic historic contact', 'phone' => '03340003333',
+        ]);
+        $original = $this->payload($product) + [
+            'customer_id' => $customer->id, 'customer_name' => $customer->name, 'customer_phone' => '+92 334 0001111',
+        ];
+        \App\Services\PosCustomerPhoneIdentity::updateProfile($customer, ['phone' => '03340002222'], $owner->id);
+
+        $bad = array_replace($original, ['offline_uuid' => (string) Str::uuid(), 'customer_phone' => $other->phone]);
+        $this->sync($owner, $bad)->assertUnprocessable()->assertJsonValidationErrors('customer_phone');
+        $this->assertDatabaseMissing('pos_transactions', ['company_id' => $company->id, 'offline_uuid' => $bad['offline_uuid']]);
+
+        $receipt = $this->sync($owner, $original)->assertOk()->assertJsonPath('success', true)->json('transaction_id');
+        $this->assertDatabaseHas('pos_transactions', [
+            'id' => $receipt, 'customer_id' => $customer->id, 'customer_phone' => '+92 334 0001111',
+        ]);
+        $this->assertSame('03340002222', $customer->fresh()->phone);
+        Http::assertNothingSent();
+    }
+
 }

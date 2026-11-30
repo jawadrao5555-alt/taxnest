@@ -35,3 +35,13 @@ If rolling back the application, leave the markers in place. Dropping this table
 after acceptance records exist discards the post-deletion deduplication history.
 Never restore a stale database over live sales without an approved reconciliation
 and recovery plan.
+
+### Customer contact corrected before first cloud sync
+
+An already paid queued receipt can retain its frozen number after an authorized
+profile correction only when the same company's audit history proves that number
+for the same selected customer at that queue time, and no other current profile
+owns it. The timestamp alone proves nothing. The current profile is not changed.
+Unproven Agent contact conflicts remain pending for explicit review; browser
+replays keep their rejected entry in the offline queue. New online mismatches
+are still rejected. This does not reopen previously terminal Agent events.

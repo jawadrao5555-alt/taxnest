@@ -153,6 +153,7 @@ class LabImsVendorIntakeTest extends TestCase
             'tax_amount' => '1.00',
             'invoice_total' => '39.02',
             'received_amount' => '15.00',
+            'payment_method' => 'cash',
         ];
     }
 

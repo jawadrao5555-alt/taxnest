@@ -32,11 +32,12 @@ POST `/api/lab-ims/vendor/v1/invoices`:
   "discount_amount": "10.00",
   "tax_amount": "2.00",
   "invoice_total": "142.00",
-  "received_amount": "100.00"
+  "received_amount": "100.00",
+  "payment_method": "cash"
 }
 ```
 
-Post only finalized invoices. Use a stable non-sensitive external identifier, issued time with numeric offset, PKR, quantities with three decimal places, and money strings with two decimals. Line subtotal is quantity × unit price rounded half up to paisa; discount subtracts and tax adds to the line subtotal. The invoice subtotal, discount, tax and total must reconcile to the lines. Keep received amount separate and no greater than the invoiced total. The synthetic codes and amount fields here are not an official FBR payload, tax classification, or confirmation of the reporting event. Do not send test results, patient identifiers, or clinical data.
+Post only finalized invoices. Use a stable non-sensitive external identifier, issued time with numeric offset, PKR, quantities with three decimal places, and money strings with two decimals. Line subtotal is quantity × unit price rounded half up to paisa; discount subtracts and tax adds to the line subtotal. The invoice subtotal, discount, tax and total must reconcile to the lines. Keep received amount separate and no greater than the invoiced total. The draft also records the payment method (cash, card or cheque); it never fills a missing value with cash. The synthetic codes and amount fields here are not an official FBR payload, tax classification, or confirmation of the reporting event. Do not send test results, patient identifiers, or clinical data.
 
 Example saved response (201; repeat is 200):
 
@@ -53,6 +54,10 @@ Example saved response (201; repeat is 200):
 GET `/api/lab-ims/vendor/v1/invoices/{reference}` with the same scope reads status. If the original reply was lost, resend the identical POST with the same external invoice ID to get the original reference. A changed payload for that ID returns 409; never generate a new ID to recover a timeout. An unknown, expired-by-rotation or revoked credential returns 401; out-of-scope lookup returns 404; unsupported fields or invalid values return 422; rate limiting returns 429. A sibling branch cannot read another branch's receipt even under the same company.
 
 The external integration accepts the vendor’s complete finalized invoice including lines and financial totals; it is not a payment-only upload. The existing Hospital transport is a design reference, not a source of laboratory tax or installment rules. Native Lab ERP billing is a separate entry point. In the future both flows must share verified Agent dispatch and acknowledgement reconciliation. Only a valid accepted IMS response can populate `fiscal_number` and the applicable `qr_payload`; pending or unknown statuses must never include printable fiscal data. The vendor may print that accepted QR on its own receipt. TaxNest does not initiate vendor printing.
+
+## Local translation check
+
+The draft mapper provides only the monetary attributes for the existing FBR POS payload builder. It saves no fiscal transaction, sends no request and cannot grant access to an IMS device. A future dispatcher must verify and freeze the enrolled POS identity and a server-approved, branch-scoped mapping for each line. Missing, all-zero or malformed PCT codes, unspecified rates and mismatched vendor tax fail translation; amounts are never retaxed. The mapper accepts positive, fully settled invoices only. Partial receipts are retained in intake but cannot be translated until the Lab reporting event is confirmed. The draft test uses fictional PCT codes and verifies the final IMS amount through the existing FBR serializer without dispatch.
 
 ## Deferred before real use
 

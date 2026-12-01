@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {createServer} from 'node:http';
-import { exchange, invoice, mockServer, runMock } from './demo.mjs';
+import { exchange, invoice, lookupOnly, mockServer, runMock } from './demo.mjs';
 
 const capabilitiesPath = '/api/connect/v1/capabilities';
 const capabilities = {
@@ -174,6 +174,41 @@ test('server rejecting intake-only at write time stops all retries', async () =>
         await assert.rejects(exchange(origin, 'demo-only', 'DEMO-1', {preflightReference: reference}),
             /HTTP status: 409/);
         assert.deepEqual(seen.map(([method]) => method), ['GET', 'GET', 'POST']);
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+});
+
+test('status-only uses exactly two authenticated reads and no submission', async () => {
+    const reference = '0b63c5d4-fa4c-4a89-93f5-120ecf315f02';
+    const token = 'tn_sandbox_' + 'a'.repeat(64);
+    const seen = [];
+    let result = {reference, status: 'received', environment: 'sandbox', service: 'fbr_pos',
+        reported: false, fiscal_number: null, qr_payload: null, central_verification: 'unknown'};
+    const server = createServer((req, res) => {
+        seen.push([req.method, req.url, req.headers.authorization]);
+        if (req.url === capabilitiesPath) return reply(res, 200, capabilities);
+        reply(res, 200, result);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+        const origin = 'http://127.0.0.1:' + server.address().port;
+        const expected = [['GET', capabilitiesPath, 'Bearer ' + token],
+            ['GET', '/api/connect/v1/invoices/' + reference, 'Bearer ' + token]];
+        assert.deepEqual(await lookupOnly(origin, token, reference), {
+            reference, status: 'received', reported: false, central_verification: 'unknown',
+            has_fiscal_number: false, has_qr_payload: false,
+        });
+        assert.deepEqual(seen.splice(0), expected);
+        const safeResult = result;
+        result = {...safeResult, fiscal_number: 'synthetic-for-denial'};
+        await assert.rejects(lookupOnly(origin, token, reference), /outside intake-only/);
+        assert.deepEqual(seen.splice(0), expected);
+        result = {...safeResult, reference: 'e2d1cbbe-d358-4594-810f-9b70e058eda4'};
+        await assert.rejects(lookupOnly(origin, token, reference), /did not match/);
+        assert.deepEqual(seen.splice(0), expected);
+        await assert.rejects(lookupOnly(origin, 'demo-only', reference), /scoped sandbox credential/);
+        assert.deepEqual(seen, []);
     } finally {
         await new Promise(resolve => server.close(resolve));
     }

@@ -78,16 +78,7 @@ export function mockServer() {
     });
 }
 
-export async function exchange(base, token, id, {preflightReference} = {}) {
-    const origin = loopback(base);
-    if (typeof id !== 'string' || !demoId.test(id)) throw new Error('A synthetic DEMO- invoice ID is required.');
-    if (token !== 'demo-only' && (typeof token !== 'string' || !sandboxToken.test(token) || preflightReference === undefined)) {
-        throw new Error('A scoped sandbox credential and known synthetic reference are required.');
-    }
-    if (preflightReference !== undefined
-        && (typeof preflightReference !== 'string' || !uuid.test(preflightReference))) {
-        throw new Error('A known synthetic sandbox reference is required.');
-    }
+async function sandboxClient(origin, token) {
     const options = {redirect: 'error', headers: {authorization: 'Bearer ' + token, accept: 'application/json'}};
     async function fetchJson(endpoint, expected, request = {}) {
         const response = await fetch(origin + endpoint, {...options, ...request, signal: AbortSignal.timeout(5000)});
@@ -115,25 +106,55 @@ export async function exchange(base, token, id, {preflightReference} = {}) {
         || !capabilities.invoice_schemas.includes('legacy-service-v1')) {
         throw new Error('Sandbox capabilities did not confirm safe intake-only mode.');
     }
-    if (preflightReference !== undefined) {
-        const preflight = await fetchSandbox(path + '/' + preflightReference, 200);
-        if (preflight.reference !== preflightReference) {
+    async function lookup(reference) {
+        const result = await fetchSandbox(path + '/' + reference, 200);
+        if (result.reference !== reference) {
             throw new Error('The authenticated sandbox reference did not match.');
         }
+        return result;
     }
+    return {lookup, fetchSandbox, headers: options.headers};
+}
+
+function redacted(result) {
+    return {reference: result.reference, status: result.status, reported: result.reported === true,
+        central_verification: result.central_verification,
+        has_fiscal_number: Boolean(result.fiscal_number), has_qr_payload: Boolean(result.qr_payload)};
+}
+
+export async function lookupOnly(base, token, reference) {
+    const origin = loopback(base);
+    if (typeof token !== 'string' || !sandboxToken.test(token)
+        || typeof reference !== 'string' || !uuid.test(reference)) {
+        throw new Error('A scoped sandbox credential and known synthetic reference are required.');
+    }
+    const client = await sandboxClient(origin, token);
+    return redacted(await client.lookup(reference));
+}
+
+export async function exchange(base, token, id, {preflightReference} = {}) {
+    const origin = loopback(base);
+    if (typeof id !== 'string' || !demoId.test(id)) throw new Error('A synthetic DEMO- invoice ID is required.');
+    if (token !== 'demo-only' && (typeof token !== 'string' || !sandboxToken.test(token) || preflightReference === undefined)) {
+        throw new Error('A scoped sandbox credential and known synthetic reference are required.');
+    }
+    if (preflightReference !== undefined
+        && (typeof preflightReference !== 'string' || !uuid.test(preflightReference))) {
+        throw new Error('A known synthetic sandbox reference is required.');
+    }
+    const client = await sandboxClient(origin, token);
+    if (preflightReference !== undefined) await client.lookup(preflightReference);
     const body = JSON.stringify(invoice(id));
-    const submit = () => fetchSandbox(path, 202, {
-        method: 'POST', body, headers: {...options.headers, 'content-type': 'application/json', 'X-Connect-Mode': 'intake-only'},
+    const submit = () => client.fetchSandbox(path, 202, {
+        method: 'POST', body, headers: {...client.headers, 'content-type': 'application/json', 'X-Connect-Mode': 'intake-only'},
     });
     const first = await submit();
     const retry = await submit();
-    const lookup = await fetchSandbox(path + '/' + first.reference, 200);
+    const lookup = await client.lookup(first.reference);
     if (first.reference !== retry.reference || first.reference !== lookup.reference) {
         throw new Error('The original, retry and status responses did not match.');
     }
-    return {reference: first.reference, status: lookup.status, reported: lookup.reported === true,
-        central_verification: lookup.central_verification,
-        has_fiscal_number: Boolean(lookup.fiscal_number), has_qr_payload: Boolean(lookup.qr_payload)};
+    return redacted(lookup);
 }
 
 export async function runMock() {
@@ -152,12 +173,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         let result;
         if (args.length === 0) {
             result = await runMock();
+        } else if (args.length === 3 && args[0] === '--local-status') {
+            result = await lookupOnly(args[1], process.env.CONNECT_DEMO_SANDBOX_TOKEN, args[2]);
         } else {
             const [flag, base, id, preflightReference] = args;
             const token = process.env.CONNECT_DEMO_SANDBOX_TOKEN;
             if (args.length !== 4 || flag !== '--local-sandbox' || !demoId.test(id)
                 || !uuid.test(preflightReference) || !sandboxToken.test(token ?? '')) {
-                throw new Error('Usage: --local-sandbox <loopback origin> <DEMO-invoice-id> <known-synthetic-reference>; set CONNECT_DEMO_SANDBOX_TOKEN privately.');
+                throw new Error('Usage: --local-status <loopback origin> <known-synthetic-reference> or --local-sandbox <loopback origin> <DEMO-invoice-id> <known-synthetic-reference>; set CONNECT_DEMO_SANDBOX_TOKEN privately.');
             }
             result = await exchange(base, token, id, {preflightReference});
         }

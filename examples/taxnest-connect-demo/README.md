@@ -22,6 +22,14 @@ node examples/taxnest-connect-demo/demo.mjs --local-sandbox http://127.0.0.1:800
 
 Use a new ID only for a new scenario; for recovery keep the original identifier and payload. The client disallows redirects and non-loopback endpoints and never prints API credentials, fiscal codes or QR content.
 
+For a saved synthetic reference, run a read-only check without creating or retrying an invoice:
+
+```sh
+node examples/taxnest-connect-demo/demo.mjs --local-status http://127.0.0.1:8000 <known-synthetic-reference>
+```
+
+This performs only the same authenticated capability check and a GET of the specified reference, with exact-reference and intake-only validation. It requires the same operator-verified isolated listener and temporary credential. It does not verify fiscal acceptance.
+
 ## Remote destination hold
 
 Do not point this tool at a public deployment. The authenticated capabilities API verifies the active grant and dispatch setting; it is not a deployment-isolation or hostname attestation. A sandbox token, HTTPS certificate, or invoice response does not prove isolation either. Direct HTTPS submissions remain disabled; only the independently verified private loopback setup is supported. There is no production submission or claim of FBR acceptance in this demo.

@@ -1,6 +1,8 @@
 <?php
 
 return [
-    // Sandbox intake only. No route or authority dispatch is enabled by this flag.
     'enabled' => false,
+    // Internal pilot only; never enable before integration tests and device review.
+    'lab_ims_pilot' => false,
+    'lab_service_maps' => [],
 ];

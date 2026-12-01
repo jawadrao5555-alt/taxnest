@@ -23,7 +23,11 @@ final class SandboxIntake
                 'Intake-only mode requires fiscal dispatch OFF.');
             $generic = array_key_exists('schema_version', $input);
             abort_if($generic && ! $intakeOnly, 422, 'Generic invoices currently require intake-only mode.');
-            $payload = $generic ? UniversalInvoice::normalize($input) : VendorInvoice::normalize($input);
+            $payload = match ($input['schema_version'] ?? null) {
+                'connect-ims-v1' => UniversalImsPlan::normalize($input),
+                'connect-generic-v1' => UniversalInvoice::normalize($input),
+                default => $generic ? abort(422, 'Unsupported invoice schema.') : VendorInvoice::normalize($input),
+            };
             $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id,
                 $grant->environment, $grant->service, $payload['external_invoice_id']);
             try {
@@ -51,7 +55,7 @@ final class SandboxIntake
                 'intake_only_supported' => true,
                 'intake_only_ready' => $off,
                 'production_supported' => false,
-                'invoice_schemas' => ['legacy-service-v1', 'connect-generic-v1'],
+                'invoice_schemas' => ['legacy-service-v1', 'connect-generic-v1', 'connect-ims-v1'],
                 'generic_invoice_mode' => 'intake-only',
             ];
         });

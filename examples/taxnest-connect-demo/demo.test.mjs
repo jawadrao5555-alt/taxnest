@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {createServer} from 'node:http';
-import { exchange, invoice, lookupOnly, mockServer, runMock } from './demo.mjs';
+import { exchange, invoice, lookupOnly, mockServer, recoverOnly, runMock } from './demo.mjs';
 
 const capabilitiesPath = '/api/connect/v1/capabilities';
 const capabilities = {
@@ -209,6 +209,75 @@ test('status-only uses exactly two authenticated reads and no submission', async
         assert.deepEqual(seen.splice(0), expected);
         await assert.rejects(lookupOnly(origin, 'demo-only', reference), /scoped sandbox credential/);
         assert.deepEqual(seen, []);
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+});
+
+test('recovery is two authenticated reads with the original ID in the recovery header', async () => {
+    const id = 'DEMO-original-001';
+    const reference = '0b63c5d4-fa4c-4a89-93f5-120ecf315f02';
+    const token = 'tn_sandbox_' + 'a'.repeat(64);
+    const recovery = '/api/connect/v1/invoices/recovery';
+    const safe = {reference, status: 'received', environment: 'sandbox', service: 'fbr_pos',
+        reported: false, fiscal_number: null, qr_payload: null, central_verification: 'unknown'};
+    let flags = {...capabilities, external_invoice_recovery_supported: true};
+    let result = safe;
+    let status = 200;
+    const seen = [];
+    const server = createServer((req, res) => {
+        seen.push([req.method, req.url, req.headers.authorization, req.headers['x-connect-external-invoice-id']]);
+        if (req.url === capabilitiesPath) return reply(res, 200, flags);
+        reply(res, status, result);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+        const origin = 'http://127.0.0.1:' + server.address().port;
+        const preflight = ['GET', capabilitiesPath, 'Bearer ' + token, undefined];
+        const expected = [preflight, ['GET', recovery, 'Bearer ' + token, id]];
+        assert.deepEqual(await recoverOnly(origin, token, id, reference), {
+            reference, status: 'received', reported: false, central_verification: 'unknown',
+            has_fiscal_number: false, has_qr_payload: false,
+        });
+        assert.deepEqual(seen.splice(0), expected);
+        for (const [code, body, error] of [
+            [404, {}, /HTTP status: 404/],
+            [200, {...safe, reference: 'e2d1cbbe-d358-4594-810f-9b70e058eda4'}, /did not match/],
+            [200, {...safe, fiscal_number: 'must-not-surface'}, /outside intake-only/],
+        ]) {
+            status = code;
+            result = body;
+            await assert.rejects(recoverOnly(origin, token, id, reference), error);
+            assert.deepEqual(seen.splice(0), expected);
+        }
+        flags = capabilities;
+        await assert.rejects(recoverOnly(origin, token, id, reference), /confirm read-only invoice recovery/);
+        assert.deepEqual(seen.splice(0), [preflight]);
+        flags = {...capabilities, external_invoice_recovery_supported: true, fiscal_dispatch: 'potentially_enabled'};
+        await assert.rejects(recoverOnly(origin, token, id, reference), /safe intake-only mode/);
+        assert.deepEqual(seen.splice(0), [preflight]);
+        await assert.rejects(recoverOnly(origin, token, 'REAL-1', reference), /original DEMO-/);
+        await assert.rejects(recoverOnly(origin, 'demo-only', id, reference), /scoped sandbox credential/);
+        await assert.rejects(recoverOnly('https://example.invalid', token, id, reference), /numeric loopback/);
+        assert.deepEqual(seen, []);
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+});
+
+test('mock recovers only a fixture that already exists; a miss does not create one', async () => {
+    const server = mockServer();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+        const origin = 'http://127.0.0.1:' + server.address().port;
+        const headers = {authorization: 'Bearer demo-only', 'x-connect-external-invoice-id': 'DEMO-original-001'};
+        const url = origin + '/api/connect/v1/invoices/recovery';
+        assert.equal((await fetch(url, {headers})).status, 404);
+        assert.equal((await fetch(url, {headers})).status, 404);
+        const created = await exchange(origin, 'demo-only', 'DEMO-original-001');
+        const found = await fetch(url, {headers});
+        assert.equal(found.status, 200);
+        assert.equal((await found.json()).reference, created.reference);
     } finally {
         await new Promise(resolve => server.close(resolve));
     }

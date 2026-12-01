@@ -1,6 +1,6 @@
 # TaxNest Connect third-party demo
 
-An independent Node.js CLI for the sandbox invoice intake contract observed on TaxNest #501 at `96c72453fb16915c3e10f0d6a7590ec999ee91f2`. No application routes, database migrations, dispatch code or runtime dependencies are installed.
+An independent Node.js CLI for the sandbox invoice intake contract observed on TaxNest #501 at `d67601cec2aa8b25e0573eefe4769d48ecc9cd56`. No application routes, database migrations, dispatch code or runtime dependencies are installed.
 
 ```sh
 node examples/taxnest-connect-demo/demo.mjs
@@ -29,6 +29,14 @@ node examples/taxnest-connect-demo/demo.mjs --local-status http://127.0.0.1:8000
 ```
 
 This performs only the same authenticated capability check and a GET of the specified reference, with exact-reference and intake-only validation. It requires the same operator-verified isolated listener and temporary credential. It does not verify fiscal acceptance.
+
+To rehearse recovery of an already seeded synthetic invoice by its original external ID, retain the known reference separately as an independent safety check:
+
+```sh
+node examples/taxnest-connect-demo/demo.mjs --local-recover http://127.0.0.1:8000 DEMO-001 <known-synthetic-reference>
+```
+
+This read-only command requires `external_invoice_recovery_supported: true` during the same intake-only preflight, then sends the original ID only in the `X-Connect-External-Invoice-Id` header on GET. It compares the returned reference with the known fixture. Missing support, a 404, mismatched status/reference, or unsafe fiscal data stops the command; it never falls through to a POST. This demonstration intentionally requires a known reference; it is not a production lost-reference recovery procedure. Avoid logging the ID header or bearer credential.
 
 ## Remote destination hold
 

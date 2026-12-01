@@ -15,10 +15,10 @@ use DomainException;
  */
 final class InvoiceInbox
 {
-    public function receive(InvoiceIdentity $identity, array $normalized): object
+    public function receive(InvoiceIdentity $identity, array $normalized, bool $dispatchIntended = false): object
     {
         $digest = InvoiceIdentity::digest($normalized);
-        return DB::transaction(function () use ($identity, $normalized, $digest) {
+        return DB::transaction(function () use ($identity, $normalized, $digest, $dispatchIntended) {
             $company = Company::whereKey($identity->companyId)->lockForUpdate()->firstOrFail();
             if ($company->status !== 'approved' || ! $company->isActive()
                 || ! DB::table('branches')->where('company_id', $identity->companyId)
@@ -29,6 +29,9 @@ final class InvoiceInbox
                 ->where('identity_hash', $identity->key())->first();
             if ($existing) {
                 InvoiceIdentity::assertReplay($existing->payload_hash, $digest);
+                if ($dispatchIntended && ! (bool) $existing->dispatch_intended) {
+                    throw new DomainException('Intake-only invoice cannot be promoted to fiscal dispatch.');
+                }
                 return $existing;
             }
             $reference = (string) Str::uuid();
@@ -42,6 +45,7 @@ final class InvoiceInbox
                 'payload_hash' => $digest,
                 'payload_encrypted' => Crypt::encryptString(json_encode($normalized, JSON_THROW_ON_ERROR)),
                 'status' => 'received',
+                'dispatch_intended' => $dispatchIntended,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);

@@ -62,10 +62,11 @@ final class QuoteController
             $query = DB::table('connect_billing_quotes')->where('company_id', $company);
             $previous = (clone $query)->where('request_id', $requestId)->first();
             if ($previous !== null) {
+                $saved = $this->present($previous);
                 abort_unless(hash_equals($previous->snapshot_hash, hash('sha256', $encoded)), 409,
                     'This request ID was already used for different quote terms.');
 
-                return $this->privateResponse($this->present($previous));
+                return $this->privateResponse($saved);
             }
 
             $today = today();
@@ -141,9 +142,30 @@ final class QuoteController
 
     private function present(object $row): array
     {
+        try {
+            $decoded = json_decode($row->snapshot, true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            abort(503, 'Stored quote terms could not be verified.');
+        }
+
+        // Some JSON engines normalize key order and whitespace. Rebuild the
+        // original version 1 encoding before comparing its immutable digest.
+        $keys = ['version', 'currency', 'service', 'term_months', 'subtotal_minor', 'discount_minor',
+            'quoted_total_minor', 'invoice_allowance', 'overage_unit_minor', 'expires_on'];
+        abort_unless(is_array($decoded) && count($decoded) === count($keys), 503,
+            'Stored quote terms could not be verified.');
+        $terms = [];
+        foreach ($keys as $key) {
+            abort_unless(array_key_exists($key, $decoded), 503, 'Stored quote terms could not be verified.');
+            $terms[$key] = $decoded[$key];
+        }
+        abort_unless($terms['version'] === 1 && hash_equals($row->snapshot_hash,
+            hash('sha256', json_encode($terms, JSON_THROW_ON_ERROR))), 503,
+            'Stored quote terms could not be verified.');
+
         return [
             'reference' => $row->reference,
-            'terms' => json_decode($row->snapshot, true, flags: JSON_THROW_ON_ERROR),
+            'terms' => $terms,
             'created_at' => $row->created_at,
             'activation' => 'not_available',
         ];

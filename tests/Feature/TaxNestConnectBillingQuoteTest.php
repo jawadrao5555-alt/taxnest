@@ -77,6 +77,32 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
         $this->assertEquals($existingSubscriptions, DB::table('subscriptions')->orderBy('id')->get()->toArray());
     }
 
+    public function test_stored_quote_integrity_is_checked_after_database_json_normalization(): void
+    {
+        config(['taxnest-connect-billing.enabled' => true]);
+        $this->actingAs($this->administrator('super_admin'), 'admin');
+        $company = Company::create(['name' => 'Synthetic Quote Integrity', 'ntn' => '9990513',
+            'product_type' => 'erps', 'health_org_type' => 'lab', 'erps_vertical' => 'health',
+            'status' => 'approved', 'company_status' => 'active']);
+        $path = $this->routeFor($company->id);
+        $offer = $this->offer();
+        $reference = $this->postJson($path, $offer)->assertCreated()->json('reference');
+        $quote = DB::table('connect_billing_quotes')->where('reference', $reference);
+        $originalHash = $quote->value('snapshot_hash');
+        $terms = json_decode($quote->value('snapshot'), true, flags: JSON_THROW_ON_ERROR);
+        $quote->update(['snapshot' => json_encode(array_reverse($terms, true), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)]);
+        $this->getJson($path.'/'.$reference.'/preflight')->assertOk()->assertJsonPath('quote.terms.quoted_total_minor', 9000);
+        $this->postJson($path, $offer)->assertOk()->assertJsonPath('reference', $reference);
+
+        $terms['quoted_total_minor'] = 1;
+        $quote->update(['snapshot' => json_encode($terms, JSON_THROW_ON_ERROR)]);
+        $this->getJson($path)->assertStatus(503)->assertJsonMissingPath('quotes');
+        $this->getJson($path.'/'.$reference.'/preflight')->assertStatus(503)->assertJsonMissingPath('quote');
+        $this->postJson($path, $offer)->assertStatus(503)->assertJsonMissingPath('terms');
+        $this->assertSame($originalHash, $quote->value('snapshot_hash'));
+        $this->assertDatabaseCount('connect_billing_quotes', 1);
+    }
+
     private function administrator(string $role): AdminUser
     {
         return AdminUser::query()->create([

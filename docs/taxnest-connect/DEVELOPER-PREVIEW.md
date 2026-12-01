@@ -6,6 +6,12 @@ Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/5
 
 In a disposable local or testing environment, set `connect-developer.preview` to true in local configuration and sign in to the existing site, then open `/connect/developer`. The switch is off by default and the screen returns 404 in production even if the setting is on. The screen has no invoice database access, API submissions, or credential entry. [Synthetic request and response](../../resources/connect-developer/examples.json).
 
+### Lab branch intake readiness
+
+In the same enabled local/test preview, sign in through the **existing Lab panel** as a non-impersonated Lab owner and choose an active branch, then open `/connect/developer/lab-sandbox`. This read-only page uses existing Health access and active-branch rules. It checks whether that company and branch have an active `sandbox/fbr_pos` credential under the #501 gate and schema. It does not return a key, create one, expose invoice data, or infer Agent readiness. If #501 is absent, disabled, or the existing SaaS-admin-owned grant is missing/revoked, the result is not configured. The screen makes no fiscal calls and is hard-disabled outside local/testing.
+
+External developer/team roles, non-Lab pilot access, approved onboarding and any production UI require an explicitly approved, shared Connect entitlement contract. The readiness screen does not grant access to the Lab ERP or widen any existing policy.
+
 ## Sandbox contract described by the draft
 
 | Operation | Contract |

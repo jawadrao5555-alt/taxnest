@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Connect Lab Sandbox Intake</title>
+</head>
+<body>
+<main>
+    <h1>Connect Lab Sandbox Intake</h1>
+    <p>Active branch: {{ $branchName }}</p>
+    @if ($intakeReady)
+        <p>Sandbox API credential active for this branch.</p>
+    @else
+        <p>Sandbox intake not configured for this branch. Contact your TaxNest administrator.</p>
+    @endif
+    <p>This read-only check cannot issue credentials or submit invoices. An active credential does not prove Agent pairing, tax mapping, provider availability, or real FBR acceptance.</p>
+</main>
+</body>
+</html>

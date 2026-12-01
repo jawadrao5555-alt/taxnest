@@ -1,7 +1,13 @@
 <?php
 
 use App\Http\Controllers\ConnectDeveloperPortalController;
+use App\Http\Controllers\ConnectDeveloperReadinessController;
+use App\Http\Middleware\ConnectDeveloperPreview;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/connect/developer', ConnectDeveloperPortalController::class)
-    ->name('connect.developer.index');
+Route::middleware(ConnectDeveloperPreview::class)->group(function (): void {
+    Route::get('/connect/developer', ConnectDeveloperPortalController::class)
+        ->name('connect.developer.index');
+    Route::get('/connect/developer/lab-sandbox', ConnectDeveloperReadinessController::class)
+        ->middleware('health.auth')->name('connect.developer.lab-sandbox');
+});

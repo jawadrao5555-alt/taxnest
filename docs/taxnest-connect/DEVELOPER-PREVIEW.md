@@ -1,6 +1,6 @@
 # TaxNest Connect developer preview
 
-Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `033f4bfa874051e155936c6b2edbcba58d297dbf`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
+Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `a183f69354dcac5a2f9bf8f0451da8c5b1202583`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
 
 ## Local developer screen
 
@@ -16,10 +16,14 @@ External developer/team roles, non-Lab pilot access, approved onboarding and any
 
 | Operation | Contract |
 | --- | --- |
-| Submit | `POST /api/connect/v1/invoices`, bearer credential, `Content-Type: application/json`; `202` returns a reference and current status. |
+| Preflight | `GET /api/connect/v1/capabilities`, same sandbox bearer. Require `sandbox_authorized: true`, `environment: sandbox`, `service: fbr_pos`, `production_supported: false`, `intake_only_supported: true`, `intake_only_ready: true`, and `fiscal_dispatch: off`. Use an operator-verified isolated destination; these fields do not prove server identity. |
+| Intake only | `POST /api/connect/v1/invoices` with `X-Connect-Mode: intake-only`, sandbox bearer and JSON. `202` returns a saved reference. Stop if POST returns `409` because fiscal dispatch is not OFF. |
+| IMS preview | With the same POST and `X-Connect-Mode: ims-preview`, send `connect-ims-v1`. `200 plan_compatible` checks shape only and creates no invoice or dispatch. It does not prove tax mapping or provider acceptance. |
 | Lookup | `GET /api/connect/v1/invoices/{reference}`, same credential scope; `200` returns the saved status. A reference in another scope is not visible. |
 | Credentials | Existing SaaS admin issue/rotate/revoke flow creates credentials scoped to company, branch, sandbox and `fbr_pos`. Do not embed them in apps, browser bundles or logs. |
 | Retry | Preserve the original external invoice ID and unchanged normalized data. Same identity and data reuse the reference. Changed payload on the same identity returns `409`. |
+
+Capabilities list `legacy-service-v1`, `connect-generic-v1`, and `connect-ims-v1`. The linked JSON example is legacy service intake (no `schema_version`). The versioned goods/services schemas may currently be saved only in intake-only mode. See [the independent demo](https://github.com/jawadrao5555-alt/taxnest/pull/503), which verifies an existing synthetic reference after preflight before writing.
 
 Use `Accept: application/json`. Submit only documented fields: original invoice ID, ISO timestamp with offset, PKR, invoice lines, subtotal, discount, tax, invoice total, received amount, and payment method (cash, card, cheque). Use two-decimal strings for money and three-decimal strings for quantities, no floats. The draft checks every line and document total, allows 1–100 lines, and rejects POST bodies above 32 KiB. The synthetic example is not a tax mapping or a valid fiscal dispatch profile.
 
@@ -27,6 +31,6 @@ Typical errors: `401` for an unusable grant, `404` for disabled feature or invis
 
 ## Intake is not acceptance
 
-Unbridged intake returns `received` with null fiscal number/QR, `reported: false`, and unknown central verification. A separately guarded Lab-only IMS sandbox pilot reuses the existing reviewed Agent transport and approved mapping; it is not a universal provider dispatcher. Local IMS acknowledgement and central verification are distinct. Use only the saved accepted fiscal reference and the returned QR payload for the same invoice; a 202, queued status, or unknown result does not prove fiscal acceptance. Reprinting must not submit again.
+Unbridged intake returns `received` with null fiscal number/QR, `reported: false`, and unknown central verification. A separately guarded Lab-only IMS sandbox pilot reuses the existing reviewed Agent transport and approved mapping; it is not a universal provider dispatcher. Local IMS acknowledgement and central verification are distinct. `ims_local_accepted` can return a number and QR while `central_verification` is `unknown` and `reported` is false. Label that as local evidence, not central reporting or a commercial usage event. Use only the saved accepted fiscal reference and the returned QR payload for the same invoice; a 202, queued status, or unknown result does not prove fiscal acceptance. Reprinting must not submit again.
 
 Still to verify before external release: enabled-route, credential-lifecycle and tenant-isolation integration suites; real authorized Lab sandbox acknowledgement and exact receipt QR; provider-specific recovery; stable public contract, DI/PRA, external printing and production onboarding. Do not publish credentials or provider payloads in this guide.

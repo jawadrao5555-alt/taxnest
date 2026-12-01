@@ -1,0 +1,131 @@
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+const path = '/api/connect/v1/invoices';
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+export function invoice(id) {
+    return {
+        external_invoice_id: id, issued_at: '2026-12-01T09:00:00+05:00',
+        currency: 'PKR', lines: [{
+            service_code: 'DEMO_SERVICE', quantity: '1.000', unit_price: '100.00',
+            discount_amount: '0.00', tax_amount: '0.00', line_total: '100.00',
+        }], subtotal: '100.00', discount_amount: '0.00', tax_amount: '0.00',
+        invoice_total: '100.00', received_amount: '100.00', payment_method: 'cash',
+    };
+}
+
+function loopback(base) {
+    const url = new URL(base);
+    if (!['127.0.0.1', '[::1]'].includes(url.hostname) || url.protocol !== 'http:'
+        || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+        throw new Error('Use a plain HTTP numeric loopback origin, with no path or credentials.');
+    }
+    return url.origin;
+}
+
+export function mockServer() {
+    const byId = new Map();
+    const byReference = new Map();
+    return createServer(async (req, res) => {
+        const reply = (code, value) => {
+            res.writeHead(code, {'content-type': 'application/json', 'cache-control': 'no-store'});
+            res.end(JSON.stringify(value));
+        };
+        if (req.headers.authorization !== 'Bearer demo-only') return reply(401, {error: 'unauthorized'});
+        if (req.method === 'POST' && req.url === path) {
+            let body = '';
+            req.setEncoding('utf8');
+            for await (const part of req) {
+                body += part;
+                if (Buffer.byteLength(body) > 32768) return reply(413, {error: 'too large'});
+            }
+            let value;
+            try { value = JSON.parse(body); } catch { return reply(422, {error: 'invalid JSON'}); }
+            const id = value?.external_invoice_id;
+            if (typeof id !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(id)) {
+                return reply(422, {error: 'missing invoice ID'});
+            }
+            const existing = byId.get(id);
+            if (existing && existing.body !== body) return reply(409, {error: 'changed invoice'});
+            if (!existing && byId.size >= 100) return reply(503, {error: 'demo capacity reached'});
+            const record = existing ?? {body, result: {
+                reference: randomUUID(), environment: 'sandbox', service: 'fbr_pos', reported: false,
+                status: 'received', fiscal_number: null, qr_payload: null, central_verification: 'unknown',
+            }};
+            byId.set(id, record);
+            byReference.set(record.result.reference, record.result);
+            return reply(202, record.result);
+        }
+        if (req.method === 'GET' && req.url.startsWith(path + '/')) {
+            const result = byReference.get(req.url.slice(path.length + 1));
+            if (result) return reply(200, result);
+        }
+        return reply(404, {error: 'not found'});
+    });
+}
+
+export async function exchange(base, token, id) {
+    const origin = loopback(base);
+    const options = {redirect: 'error', headers: {authorization: 'Bearer ' + token, accept: 'application/json'}};
+    async function fetchSandbox(endpoint, expected, request = {}) {
+        const response = await fetch(origin + endpoint, {...options, ...request, signal: AbortSignal.timeout(5000)});
+        if (response.status !== expected) throw new Error('Unexpected HTTP status: ' + response.status);
+        const result = await response.json();
+        if (result?.environment !== 'sandbox' || result?.service !== 'fbr_pos' || !uuid.test(result.reference)) {
+            throw new Error('Refused unexpected sandbox response.');
+        }
+        if (result.status !== 'received' || result.reported !== false
+            || result.central_verification !== 'unknown' || result.fiscal_number !== null
+            || result.qr_payload !== null) {
+            throw new Error('Refused a response outside intake-only mode. Check local bridge settings.');
+        }
+        return result;
+    }
+    const body = JSON.stringify(invoice(id));
+    const submit = () => fetchSandbox(path, 202, {
+        method: 'POST', body, headers: {...options.headers, 'content-type': 'application/json'},
+    });
+    const first = await submit();
+    const retry = await submit();
+    const lookup = await fetchSandbox(path + '/' + first.reference, 200);
+    if (first.reference !== retry.reference || first.reference !== lookup.reference) {
+        throw new Error('The original, retry and status responses did not match.');
+    }
+    return {reference: first.reference, status: lookup.status, reported: lookup.reported === true,
+        central_verification: lookup.central_verification,
+        has_fiscal_number: Boolean(lookup.fiscal_number), has_qr_payload: Boolean(lookup.qr_payload)};
+}
+
+export async function runMock() {
+    const server = mockServer();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+        return await exchange('http://127.0.0.1:' + server.address().port, 'demo-only', 'DEMO-' + randomUUID());
+    } finally {
+        await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    try {
+        const args = process.argv.slice(2);
+        let result;
+        if (args.length === 0) {
+            result = await runMock();
+        } else {
+            const [flag, base, id] = args;
+            const token = process.env.CONNECT_DEMO_SANDBOX_TOKEN;
+            if (args.length !== 3 || flag !== '--local-sandbox' || !/^DEMO-[A-Za-z0-9_.-]{1,59}$/.test(id)
+                || !/^tn_sandbox_[a-f0-9]{64}$/.test(token ?? '')) {
+                throw new Error('Usage: --local-sandbox <loopback origin> <DEMO-invoice-id>; set CONNECT_DEMO_SANDBOX_TOKEN privately.');
+            }
+            result = await exchange(base, token, id);
+        }
+        console.log(JSON.stringify(result));
+    } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+    }
+}

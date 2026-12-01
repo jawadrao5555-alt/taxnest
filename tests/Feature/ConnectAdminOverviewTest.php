@@ -33,9 +33,11 @@ final class ConnectAdminOverviewTest extends TestCase
 
     public function test_overview_is_default_off_even_for_super_admin_and_cannot_mutate(): void
     {
-        $this->actingAs($this->admin('super_admin'), 'admin')->get(self::URL)->assertNotFound();
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        $this->get(self::URL)->assertRedirect('/admin/dashboard');
+        $this->getJson(self::URL)->assertNotFound();
         config(['taxnest-connect.enabled' => true]);
-        $this->post(self::URL)->assertStatus(405);
+        $this->postJson(self::URL)->assertStatus(405);
     }
 
     public function test_overview_handles_missing_foundation_without_leaking_data(): void

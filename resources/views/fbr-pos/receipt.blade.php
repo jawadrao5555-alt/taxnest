@@ -8,6 +8,7 @@
     @php
         $paperSize = $company->print_paper_size ?? 'thermal';
         $is58 = $paperSize === 'thermal58';
+        $receiptReturnUrl = $receiptReturnUrl ?? route('fbrpos.transactions');
         // Receipt Display toggles (owner, 22 Jul 2026) — business-profile Print Settings.
         $rd = $company->displayPrefs('fbrpos');
         $fiscalReceipt = $transaction->fbr_status === 'submitted' && !empty($transaction->fbr_invoice_number) && $transaction->invoice_mode !== 'local';
@@ -166,7 +167,7 @@
 <body>
     <div class="no-print" id="receiptActions">
         <button onclick="window.print()" style="padding: 10px 30px; background: #2563eb; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; margin-right: 10px;">{{ __('pos.receipt_print') }}</button>
-        <a href="{{ route('fbrpos.transactions') }}" target="_top" style="padding: 10px 30px; background: #6b7280; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block;">{{ __('pos.receipt_back') }}</a>
+        <a href="{{ $receiptReturnUrl }}" target="_top" style="padding: 10px 30px; background: #6b7280; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block;">{{ __('pos.receipt_back') }}</a>
     </div>
     <script>
         var isInIframe = (window.self !== window.top);
@@ -179,7 +180,7 @@
             if (window.opener) {
                 window.close();
             } else {
-                window.location.href = '{{ route('fbrpos.transactions') }}';
+                window.location.href = {{ Illuminate\Support\Js::from($receiptReturnUrl) }};
             }
         };
         // ----------------------------------------------------------------
@@ -351,7 +352,13 @@
     {{-- Owner (6 Aug 2026): POS/FBR invoice-numbers ka boxed table hata diya —
          FBR number neeche QR box mein hai, POS invoice number ab details mein. --}}
 
+    @if($labImsSandbox ?? false)
+        <p class="text-center bold" data-lab-ims-sandbox>{{ __('lab_ims_receipt.sandbox_receipt') }}</p>
+    @endif
     <table class="info-table">
+        @isset($labImsBillId)
+            <tr><td class="info-label">{{ __('lab_ims_receipt.bill_id') }}</td><td class="info-value">{{ $labImsBillId }}</td></tr>
+        @endisset
         @if(!$fbrRcptTopBadge)
         <tr><td class="info-label">{{ __('pos.receipt_pos_invoice') }}:</td><td class="info-value">{{ $transaction->invoice_number }}</td></tr>
         @endif

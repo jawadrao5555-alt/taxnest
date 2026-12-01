@@ -88,7 +88,7 @@ final class VendorFiscal
                 abort_unless(hash_equals($existing->payload_hash, $payloadHash), 409,
                     'External invoice ID already has a different payload.');
 
-                return [$this->projection($existing), false];
+                return [$this->statusForRecord($existing), false];
             }
 
             $map = $this->requireDispatchAndMapping($grant->company_id, $grant->branch_id, $grant->environment);
@@ -130,7 +130,7 @@ final class VendorFiscal
             DB::table(self::INVOICES)->insert($values);
             $this->audit($scope, $grant->id, $grant->generation, 'queued', invoiceReference: $reference);
 
-            return [$this->projection((object) $values), true];
+            return [$this->statusForRecord((object) $values), true];
         }, 3);
     }
 
@@ -140,10 +140,11 @@ final class VendorFiscal
         $record = DB::table(self::INVOICES)->where($this->scope($grant))->where('reference', $reference)->first();
         abort_unless($record, 404);
 
-        return $this->projection($record);
+        return $this->statusForRecord($record);
     }
 
-    private function projection(stdClass $record): array
+    /** Reads the acknowledgement for a stored invoice already scoped by the caller. */
+    public function statusForRecord(stdClass $record): array
     {
         $link = DB::table('lab_ims_dispatch_links')->where($this->scope($record))
             ->where('id', $record->dispatch_link_id)->where('source', 'vendor')

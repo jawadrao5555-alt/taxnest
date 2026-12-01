@@ -1,7 +1,7 @@
-title: "Laboratory software ke liye FBR IMS integration"
+title: "TaxNest se Lab IMS receipts print karein"
 audience: all
 type: feature
 points:
-  - "Authorized laboratory branches ke liye existing billing software ko TaxNest ke zariye FBR IMS se connect karne ki facility add ki gayi hai."
-  - "IMS acceptance milne par billing software apni receipt ke liye fiscal number aur applicable QR data hasil kar sakta hai."
-  - "Integration har branch ke liye setup aur authorization ke baad enable hoti hai."
+  - "Authorized Lab users vendor bill ID se TaxNest mein IMS receipt dhoond sakte hain."
+  - "Local IMS acceptance ke baad fiscal number aur QR ke saath receipt print ya reprint ho sakti hai."
+  - "Sandbox receipt par test ka label hota hai. Reprint se FBR ko koi nayi submission nahi jati."

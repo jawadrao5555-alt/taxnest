@@ -71,6 +71,9 @@
             'sm:grid-cols-3' => $layout === 'classic',
             'max-w-xl' => $layout === 'fast_reception',
         ])>
+            @if($imsReceiptsAvailable ?? false)
+                <a href="{{ route('health.lab.ims-receipts') }}" class="rounded-xl border border-gray-300 p-4 font-semibold dark:border-gray-700">{{ __('lab_ims_receipt.title') }}</a>
+            @endif
             @if($layout === 'fast_reception' && in_array('patients.view', $healthCapabilities ?? [], true) && in_array('patients.manage', $healthCapabilities ?? [], true))
                 <a href="{{ route('health.patients.create') }}" class="rounded-xl border border-teal-700 bg-teal-700 p-4 font-semibold text-white">{{ __('health.patient_register') }}</a>
             @endif

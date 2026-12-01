@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Health;
 
 use App\Models\HealthLabOrder;
 use App\Models\HealthLabSpecimen;
+use App\Services\LabImsOnboarding;
 use App\Support\HealthPanel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -48,7 +49,11 @@ class LabWorkspaceController extends HealthPanelController
                 ->latest('id')->paginate(20)->withQueryString();
         }
 
+        $company = $this->company();
         return response()->view('health.lab.index', [
+            'imsReceiptsAvailable' => $company && LabImsOnboarding::eligible($company)
+                && $this->can('billing.view') && Schema::hasTable('lab_ims_fiscal_vendor_invoices')
+                && Schema::hasTable('lab_ims_dispatch_links'),
             'layout' => in_array($layout, self::LAYOUTS, true) ? $layout : 'modern',
             'layouts' => self::LAYOUTS,
             'orders' => $orders,

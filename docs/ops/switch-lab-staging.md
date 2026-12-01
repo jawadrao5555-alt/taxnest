@@ -14,6 +14,8 @@ This is a local/testing **staging** command, not a way to switch a live lab or t
 4. Review the row-number/error-code manifest and the expected counts/totals. Apply only with the returned `--apply=<approval_digest>` after the responsible operator verifies the manifest. The digest binds source bytes, company, branch, source, ticket, schema, selected fields and independent totals. It is not proof that an outside approver verified the underlying authorization ticket. The command is intended for a privileged local QA operator, not vendor users.
 5. Run `php artisan switch:stage-lab 12 34 synthetic-old-lab --reconcile`. Compare all dataset counts against the independent source snapshot. Check invoices, payments and balances in paisa and require zero invoice balance mismatches. A financial arithmetic match is **not** cutover approval or proof of clinical equivalence.
 
+Patient previews show source row numbers for MRNs that already occur in the company's QA ERP records or exceed the ERP's 32-character limit. Review these rows manually before planning a native import. Archived records and other branches of the same company count toward MRN collisions.
+
 Every dataset requires `source_id`, original `source_date` (ISO YYYY-MM-DD) and a monotonically increasing positive integer `source_revision`.
 
 | Dataset | Additional required columns |

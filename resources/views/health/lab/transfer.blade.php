@@ -35,6 +35,18 @@
                         <p>{{ count($result['issues']) - 50 }} additional issues. Narrow the extract to review the rest.</p>
                     @endif
                 @endif
+                @if(!empty($result['patient_mrn_review']))
+                    <h3 class="font-semibold">Patient MRNs to review</h3>
+                    <p>Confirm patient identities and correct these source records before planning a native import.</p>
+                    <ul class="list-disc ps-5">
+                        @foreach(array_slice($result['patient_mrn_review'], 0, 50, true) as $record => $code)
+                            <li>Record {{ $record }}: {{ $code === 'existing_erp_mrn' ? 'MRN already used in this company' : 'MRN exceeds the ERP length limit' }}</li>
+                        @endforeach
+                    </ul>
+                    @if(count($result['patient_mrn_review']) > 50)
+                        <p>{{ count($result['patient_mrn_review']) - 50 }} additional patient records require review.</p>
+                    @endif
+                @endif
                 @isset($result['dataset_counts'])
                     <dl>
                         @foreach($result['dataset_counts'] as $name => $count)

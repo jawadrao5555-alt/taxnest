@@ -69,6 +69,43 @@ final class LabTransferBrowserAccessTest extends TestCase
         ])->assertForbidden();
     }
 
+    public function test_patient_preview_reports_company_mrn_collisions_without_linking_records(): void
+    {
+        [$owner, $branch] = $this->workspace('Synthetic Lab One');
+        [$other, $foreignBranch] = $this->workspace('Synthetic Lab Two');
+        $siblingBranch = DB::table('branches')->insertGetId([
+            'name' => 'QA sibling branch', 'company_id' => $owner->company_id, 'is_active' => true,
+        ]);
+        DB::table('health_patients')->insert([
+            ['company_id' => $owner->company_id, 'branch_id' => $siblingBranch, 'mrn' => 'QA-0007', 'name' => 'Fictional Archived Patient', 'is_active' => false],
+            ['company_id' => $other->company_id, 'branch_id' => $foreignBranch, 'mrn' => 'QA-7', 'name' => 'Fictional Foreign Patient', 'is_active' => true],
+        ]);
+        $oversizedMrn = str_repeat('Q', 33);
+        $fields = [
+            'branch' => $branch, 'source' => 'synthetic-legacy', 'authorization' => 'QA-1',
+            'dataset' => 'patients', 'expected_records' => 3, 'delimiter' => 'comma',
+            'paste' => "source_id,source_date,source_revision,mrn,name\n"
+                ."SYN-1,2026-11-29,1,qa-0007,Fictional Source Patient\n"
+                ."SYN-2,2026-11-29,1,QA-7,Fictional Source Patient\n"
+                ."SYN-3,2026-11-29,1,$oversizedMrn,Fictional Source Patient\n",
+        ];
+        config(['switch.lab_rehearsal_browser' => true]);
+        $this->actingAs($owner, 'health')->post(route('health.lab.transfer.submit'), $fields + ['action' => 'preview'])
+            ->assertOk()
+            ->assertSee('Record 2: MRN already used in this company')
+            ->assertDontSee('Record 3:')
+            ->assertSee('Record 4: MRN exceeds the ERP length limit')
+            ->assertDontSee('qa-0007')->assertDontSee('QA-7')->assertDontSee($oversizedMrn)
+            ->assertDontSee('Fictional Source Patient')->assertDontSee('Fictional Archived Patient')->assertDontSee('Fictional Foreign Patient');
+        $this->assertDatabaseCount('switch_lab_records', 0);
+
+        $this->post(route('health.lab.transfer.submit'), $fields + ['action' => 'apply', 'approved' => '1'])
+            ->assertOk()->assertSee('Batch staged in QA')->assertDontSee('Patient MRNs to review');
+        $this->assertDatabaseCount('switch_lab_records', 3);
+        $this->assertDatabaseCount('health_patients', 2);
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+    }
+
     private function workspace(string $name): array
     {
         $company = Company::create([

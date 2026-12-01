@@ -142,6 +142,9 @@ final class LabStagingImport
                 'native_records_written' => false,
                 'fiscal_dispatch' => false,
             ];
+            if ($approval === null && $dataset === 'patients' && $parsed['rows'] !== []) {
+                $summary['patient_mrn_review'] = $this->reviewPatientMrns($company, $parsed['rows']);
+            }
             if ($approval === null || $issues !== []) {
                 return $summary;
             }
@@ -167,6 +170,37 @@ final class LabStagingImport
 
             return $summary;
         }, 3);
+    }
+
+    private function reviewPatientMrns(int $company, array $rows): array
+    {
+        $review = [];
+        $candidates = [];
+        foreach ($rows as $line => $record) {
+            if (mb_strlen($record['mrn'], 'UTF-8') > 32) {
+                $review[$line] = 'exceeds_erp_mrn_length';
+
+                continue;
+            }
+            // MRNs are identifiers rather than numbers. Preserve leading zeroes.
+            $candidates[mb_strtolower($record['mrn'], 'UTF-8')] = $line;
+        }
+
+        if ($candidates !== []) {
+            // Native MRNs are company-unique. Occupied MRNs at other branches and
+            // on archived files still need manual review before any future import.
+            $patients = DB::table('health_patients')->where('company_id', $company)->select('id', 'mrn')->lazyById(500);
+            foreach ($patients as $patient) {
+                $line = $candidates[mb_strtolower($patient->mrn, 'UTF-8')] ?? null;
+                if ($line !== null) {
+                    $review[$line] = 'existing_erp_mrn';
+                }
+            }
+        }
+
+        ksort($review);
+
+        return $review;
     }
 
     public function reconcile(int $company, int $branch, string $source): array

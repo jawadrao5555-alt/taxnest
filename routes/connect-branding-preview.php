@@ -10,3 +10,5 @@ Route::put('/taxnest-connect/branding/{company}', [ConnectBrandingPreviewControl
     ->whereNumber('company')->middleware('throttle:20,1')->name('saas.admin.connect-branding.update');
 Route::get('/taxnest-connect/branding/{company}/sample-receipt', [ConnectBrandingPreviewController::class, 'sample'])
     ->whereNumber('company')->name('saas.admin.connect-branding.sample');
+Route::put('/taxnest-connect/branding/{company}/sample-receipt', [ConnectBrandingPreviewController::class, 'sampleDraft'])
+    ->whereNumber('company')->middleware('throttle:20,1')->name('saas.admin.connect-branding.sample-draft');

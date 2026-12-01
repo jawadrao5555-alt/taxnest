@@ -111,6 +111,30 @@ final class ConnectBrandingPreviewTest extends TestCase
         }
     }
 
+    public function test_draft_try_on_renders_validated_values_without_storing_branding_or_fiscal_data(): void
+    {
+        $company = $this->company('9990103');
+        $path = $this->path($company);
+        $sample = $path.'/sample-receipt';
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        $this->putJson($sample, $this->settings())->assertNotFound();
+        config(['taxnest-connect-branding.preview_enabled' => true]);
+        $this->put($path, $this->settings())->assertRedirect($path);
+        $this->get($path)->assertOk()->assertSee('Try on sample without saving');
+
+        $this->post($sample, $this->settings(['display_name' => 'Draft Identity', 'accent' => '#112233']) + ['_method' => 'PUT'])
+            ->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+            ->assertSee('Draft Identity')->assertSee('#112233')->assertSee('Unsaved branding preview')
+            ->assertSee('Not a fiscal receipt')->assertDontSee('Synthetic Partner Brand');
+        $this->get($sample)->assertOk()->assertSee('Synthetic Partner Brand')->assertDontSee('Draft Identity');
+        $this->putJson($sample, $this->settings(['display_name' => '<b>Invalid</b>', 'accent' => 'red']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['display_name', 'accent']);
+        $this->assertDatabaseHas('connect_brand_profiles', ['company_id' => $company->id, 'display_name' => 'Synthetic Partner Brand']);
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+        $this->assertSame(1, DB::table('admin_audit_logs')->where('action', 'connect_branding_preview_updated')->count());
+        $this->actingAs($this->admin('admin'), 'admin')->putJson($sample, $this->settings())->assertForbidden();
+    }
+
     private function company(string $ntn): Company
     {
         return Company::create([

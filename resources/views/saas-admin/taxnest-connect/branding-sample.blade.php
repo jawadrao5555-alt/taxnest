@@ -24,6 +24,9 @@
 <main>
     <h1 data-connect-brand style="color: {{ $preview['accent_text'] }}; background-color: {{ $preview['accent'] }}">{{ $preview['display_name'] }}</h1>
     <p class="status">SAMPLE ONLY<br>Not a fiscal receipt</p>
+    @if ($unsaved)
+        <p>Unsaved branding preview</p>
+    @endif
     <p>Reference: DEMO-BRAND-001</p>
     <table>
         <caption>Fictional test items</caption>

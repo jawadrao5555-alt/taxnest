@@ -27,7 +27,22 @@ final class ConnectBrandingPreviewController extends Controller
         $company = Company::query()->findOrFail($company);
         $preview = $branding->preview($branding->stored($company));
 
-        return response()->view('saas-admin.taxnest-connect.branding-sample', compact('preview'))
+        return $this->sampleResponse($preview, false);
+    }
+
+    public function sampleDraft(Request $request, int $company, BrandingPreview $branding)
+    {
+        $this->authorizePreview($request);
+        Company::query()->findOrFail($company);
+        $settings = $this->validatedSettings($request);
+        $settings['enabled'] = (bool) $settings['enabled'];
+
+        return $this->sampleResponse($branding->preview($settings), true);
+    }
+
+    private function sampleResponse(array $preview, bool $unsaved)
+    {
+        return response()->view('saas-admin.taxnest-connect.branding-sample', compact('preview', 'unsaved'))
             ->header('Cache-Control', 'private, no-store')
             ->header('Referrer-Policy', 'no-referrer')
             ->header('X-Robots-Tag', 'noindex, nofollow');
@@ -37,16 +52,20 @@ final class ConnectBrandingPreviewController extends Controller
     {
         $actor = $this->authorizePreview($request);
         $company = Company::query()->findOrFail($company);
-        $validated = $request->validate([
-            'enabled' => ['required', 'boolean'],
-            'display_name' => ['required', 'string', 'max:80', 'not_regex:/[<>[:cntrl:]]/u'],
-            'accent' => ['required', 'string', 'regex:/\\A#[0-9A-Fa-f]{6}\\z/'],
-        ]);
-        $branding->save($company, $actor, $validated);
+        $branding->save($company, $actor, $this->validatedSettings($request));
 
         return redirect()->route('saas.admin.connect-branding.preview', ['company' => $company->getKey()])
             ->with('status', 'Branding preview saved.')
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function validatedSettings(Request $request): array
+    {
+        return $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'display_name' => ['required', 'string', 'max:80', 'not_regex:/[<>[:cntrl:]]/u'],
+            'accent' => ['required', 'string', 'regex:/\\A#[0-9A-Fa-f]{6}\\z/'],
+        ]);
     }
 
     private function authorizePreview(Request $request): AdminUser

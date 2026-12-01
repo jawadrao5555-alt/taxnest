@@ -41,6 +41,7 @@
                    pattern="#[0-9a-fA-F]{6}" value="{{ old('accent', $settings['accent']) }}">
         </p>
         <button type="submit">Save preview</button>
+        <button type="submit" formaction="{{ route('saas.admin.connect-branding.sample-draft', ['company' => $company->getKey()]) }}">Try on sample without saving</button>
     </form>
     <section aria-label="Receipt identity preview">
         <h2 style="color: {{ $preview['accent_text'] }}; background-color: {{ $preview['accent'] }}">{{ $preview['display_name'] }}</h2>

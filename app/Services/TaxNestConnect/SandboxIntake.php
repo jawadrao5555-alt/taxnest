@@ -25,6 +25,9 @@ final class SandboxIntake
             } catch (DomainException $e) {
                 abort(409, $e->getMessage());
             }
+            if (config('taxnest-connect.lab_ims_pilot') === true) {
+                app(LabImsBridge::class)->enqueue($record);
+            }
             return $this->response($record);
         });
     }
@@ -65,8 +68,12 @@ final class SandboxIntake
 
     private function response(object $record): array
     {
+        $result = app(LabImsBridge::class)->status($record) ?? [
+            'status' => 'received', 'fiscal_number' => null, 'qr_payload' => null,
+            'central_verification' => 'unknown',
+        ];
         return ['reference' => $record->reference, 'environment' => $record->environment,
-            'service' => $record->service, 'status' => 'received',
-            'fiscal_number' => null, 'qr_payload' => null, 'reported' => false];
+            'service' => $record->service, 'reported' => ($result['central_verification'] ?? null) === 'verified'
+                && $result['status'] === 'ims_local_accepted'] + $result;
     }
 }

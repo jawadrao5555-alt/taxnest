@@ -15,7 +15,7 @@ final class ConnectOverviewController extends Controller
     public function __invoke(Request $request): Response
     {
         AdminUser::requireSuperAdministrator();
-        abort_if($request->session()->get('impersonation.readonly'), 403);
+        abort_if($request->session()->has('impersonation'), 403);
         abort_unless(config('taxnest-connect.enabled') === true, 404);
 
         $input = $request->validate([

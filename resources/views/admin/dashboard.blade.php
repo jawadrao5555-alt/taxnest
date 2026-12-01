@@ -6,7 +6,7 @@
     <div class="py-8">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
-            @if(config('taxnest-connect.enabled') === true && auth('admin')->user()?->isSuperAdmin() && !session('impersonation.readonly'))
+            @if(config('taxnest-connect.enabled') === true && auth('admin')->user()?->isSuperAdmin() && !session()->has('impersonation'))
                 <div class="mb-6">
                     <a href="{{ route('saas.admin.connect-overview') }}" class="text-indigo-700 underline dark:text-indigo-300">TaxNest Connect overview</a>
                 </div>

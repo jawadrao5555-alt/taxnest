@@ -26,7 +26,8 @@ final class ConnectAdminOverviewTest extends TestCase
         // ordinarily removes this deliberately synthetic impersonation session.
         $this->withoutMiddleware(ReadOnlyImpersonation::class);
         $this->actingAs($this->admin('super_admin'), 'admin')
-            ->withSession(['impersonation.readonly' => true])->get(self::URL)->assertForbidden();
+            ->withSession(['impersonation' => ['readonly' => true]])->get(self::URL)->assertForbidden();
+        $this->withSession(['impersonation' => ['readonly' => false]])->get(self::URL)->assertForbidden();
     }
 
     public function test_overview_is_default_off_even_for_super_admin_and_cannot_mutate(): void

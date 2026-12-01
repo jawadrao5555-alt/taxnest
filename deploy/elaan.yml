@@ -2,5 +2,5 @@ title: "PRA POS customer list aur Windows Agent update"
 audience: pos
 type: improvement
 points:
-  - "Dashboard se khamosh customers ki poori eligible list khol sakte hain. Us page par sab customers kholne ka link bhi wazeh hai."
+  - "Dashboard se seedha sab customers ki list khulti hai. Usi page par khamosh customers ka alag filter hai."
   - "Agar Windows Agent ke installation folder mein update ki permission na de to Agent chalta rehta hai aur official installer ka option dikhata hai."

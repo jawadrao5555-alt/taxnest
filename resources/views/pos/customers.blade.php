@@ -105,6 +105,8 @@
                 <a href="{{ route('pos.customers') }}" class="text-purple-700 dark:text-purple-300 underline" data-ic-all-customers>{{ __('pos.inactive_view_all_customers') }}</a>
             </div>
             <p class="mb-2 text-xs text-gray-600 dark:text-gray-300">{{ __('pos.inactive_list_scope', ['limit' => \App\Services\PosRepeatCustomerAlert::CARD_LIMIT]) }}</p>
+        @elseif(!empty($inactiveMap) && auth('pos')->user()?->isPosAdmin())
+            <a href="{{ route('pos.customers', ['group' => 'gone-quiet']) }}" class="mb-2 inline-block text-sm font-semibold text-purple-700 underline dark:text-purple-300" data-ic-filter-quiet>{{ __('pos.inactive_view_quiet') }}</a>
         @endif
         <form method="GET" action="{{ route('pos.customers') }}" class="flex items-center gap-2 max-w-xl">
             @foreach($customerListFilters as $name => $value)

@@ -200,13 +200,15 @@ class PosInactiveRegularDismissTest extends TestCase
 
         $this->actingAs($this->user($company), 'pos')
             ->get('/pos/dashboard')->assertOk()
-            ->assertSee('data-ic-view-quiet', false)
-            ->assertSee(route('pos.customers', ['group' => 'gone-quiet']));
+            ->assertSee('href="'.route('pos.customers').'" class="flex-shrink-0', false)
+            ->assertSee('data-ic-view-all', false);
         $this->get('/pos/customers?group=gone-quiet')
             ->assertOk()->assertSee('data-ic-all-customers', false)
             ->assertSee('Quiet regular '.$count)->assertDontSee('Recent customer');
         $this->getJson('/pos/customers?group=gone-quiet&rows=1')->assertOk()->assertJsonPath('total', $count);
-        $this->get('/pos/customers')->assertOk()->assertSee('Recent customer');
+        $this->get('/pos/customers')->assertOk()->assertSee('Recent customer')
+            ->assertSee('data-ic-filter-quiet', false)
+            ->assertSee(route('pos.customers', ['group' => 'gone-quiet']));
     }
 
     public function test_view_all_and_live_search_use_only_undismissed_quiet_regulars_from_this_company(): void
@@ -221,7 +223,7 @@ class PosInactiveRegularDismissTest extends TestCase
         PosRepeatCustomerAlert::dismiss($mine->id, $dismissed->id, $owner->id);
 
         $this->actingAs($owner, 'pos')->get('/pos/dashboard')
-            ->assertOk()->assertSee(route('pos.customers', ['group' => 'gone-quiet']));
+            ->assertOk()->assertSee('href="'.route('pos.customers').'" class="flex-shrink-0', false);
         $this->getJson('/pos/customers?group=gone-quiet&rows=1&q=Synthetic')
             ->assertOk()
             ->assertJsonPath('total', 1)

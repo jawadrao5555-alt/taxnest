@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -16,13 +17,25 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
     public function test_gate_and_existing_admin_permission_are_enforced(): void
     {
         $manager = $this->administrator('super_admin');
-        $this->actingAs($manager, 'admin')->getJson($this->routeFor(1))->assertNotFound();
+        $company = Company::create(['name' => 'Synthetic Quote Scope', 'ntn' => '9990514',
+            'product_type' => 'erps', 'health_org_type' => 'lab', 'erps_vertical' => 'health',
+            'status' => 'approved', 'company_status' => 'active']);
+        $path = $this->routeFor($company->id);
+        $this->actingAs($manager, 'admin')->getJson($path)->assertNotFound();
 
         config(['taxnest-connect-billing.enabled' => true]);
         $this->actingAs($this->administrator('support'), 'admin')
-            ->postJson($this->routeFor(1), $this->offer())->assertForbidden();
-        $this->actingAs($manager, 'admin')->withSession(['impersonation.readonly' => true])
-            ->getJson($this->routeFor(1))->assertForbidden();
+            ->postJson($path, $this->offer())->assertForbidden();
+        $this->actingAs($manager, 'admin')->getJson($path)->assertOk();
+
+        // The production middleware drops orphaned flags. Set up an actual
+        // active company identity bound to this administrator and tenant.
+        $operator = User::factory()->create(['company_id' => $company->id, 'is_active' => true]);
+        $this->actingAs($operator, 'web')->actingAs($manager, 'admin')->withSession(['impersonation' => [
+            'guard' => 'web', 'admin_id' => $manager->id, 'company_id' => $company->id, 'readonly' => true,
+        ]]);
+        $this->getJson($path)->assertForbidden();
+        $this->postJson($path, $this->offer())->assertForbidden();
         $this->assertDatabaseCount('connect_billing_quotes', 0);
     }
 
@@ -87,19 +100,22 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
         $path = $this->routeFor($company->id);
         $offer = $this->offer();
         $reference = $this->postJson($path, $offer)->assertCreated()->json('reference');
-        $quote = DB::table('connect_billing_quotes')->where('reference', $reference);
-        $originalHash = $quote->value('snapshot_hash');
-        $terms = json_decode($quote->value('snapshot'), true, flags: JSON_THROW_ON_ERROR);
-        $quote->update(['snapshot' => json_encode(array_reverse($terms, true), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)]);
+        $quote = fn () => DB::table('connect_billing_quotes')->where('reference', $reference);
+        $original = $quote()->first(['snapshot', 'snapshot_hash']);
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $original->snapshot_hash);
+        $terms = json_decode($original->snapshot, true, flags: JSON_THROW_ON_ERROR);
+        $quote()->update(['snapshot' => json_encode(array_reverse($terms, true), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)]);
         $this->getJson($path.'/'.$reference.'/preflight')->assertOk()->assertJsonPath('quote.terms.quoted_total_minor', 9000);
         $this->postJson($path, $offer)->assertOk()->assertJsonPath('reference', $reference);
 
         $terms['quoted_total_minor'] = 1;
-        $quote->update(['snapshot' => json_encode($terms, JSON_THROW_ON_ERROR)]);
+        $quote()->update(['snapshot' => json_encode($terms, JSON_THROW_ON_ERROR)]);
         $this->getJson($path)->assertStatus(503)->assertJsonMissingPath('quotes');
         $this->getJson($path.'/'.$reference.'/preflight')->assertStatus(503)->assertJsonMissingPath('quote');
         $this->postJson($path, $offer)->assertStatus(503)->assertJsonMissingPath('terms');
-        $this->assertSame($originalHash, $quote->value('snapshot_hash'));
+        $this->assertDatabaseHas('connect_billing_quotes', [
+            'reference' => $reference, 'snapshot_hash' => $original->snapshot_hash,
+        ]);
         $this->assertDatabaseCount('connect_billing_quotes', 1);
     }
 

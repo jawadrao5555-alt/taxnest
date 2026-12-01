@@ -67,6 +67,38 @@ final class ConnectBrandingPreviewTest extends TestCase
         $this->assertDatabaseCount('connect_brand_profiles', 0);
     }
 
+    public function test_printable_sample_uses_saved_brand_only_for_its_company_and_never_writes(): void
+    {
+        $a = $this->company('9990101');
+        $b = $this->company('9990102');
+        $path = $this->path($a);
+        $sample = $path.'/sample-receipt';
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        $this->get($sample)->assertNotFound();
+        config(['taxnest-connect-branding.preview_enabled' => true]);
+        $this->put($path, $this->settings())->assertRedirect($path);
+
+        $first = $this->get($sample)->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+            ->assertSee('Synthetic Partner Brand')->assertSee('DEMO-BRAND-001')
+            ->assertSee('100.00')->assertSee('Not a fiscal receipt')->assertDontSee('data:image');
+        $this->assertStringContainsString('no-store', (string) $first->headers->get('Cache-Control'));
+        $this->get($sample)->assertOk();
+        $this->get($this->path($b).'/sample-receipt')->assertOk()
+            ->assertSee('TaxNest Connect')->assertDontSee('Synthetic Partner Brand');
+        $this->assertDatabaseCount('connect_brand_profiles', 1);
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+        $this->assertSame(1, DB::table('admin_audit_logs')->where('action', 'connect_branding_preview_updated')->count());
+
+        $this->actingAs($this->admin('admin'), 'admin')->get($sample)->assertForbidden();
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        $this->app->instance('env', 'production');
+        try {
+            $this->get($sample)->assertNotFound();
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+    }
+
     private function company(string $ntn): Company
     {
         return Company::create([

@@ -45,6 +45,7 @@
     <section aria-label="Receipt identity preview">
         <h2 style="color: {{ $preview['accent_text'] }}; background-color: {{ $preview['accent'] }}">{{ $preview['display_name'] }}</h2>
         <p>TaxNest Connect · Preview only · Not a fiscal receipt</p>
+        <p><a href="{{ route('saas.admin.connect-branding.sample', ['company' => $company->getKey()]) }}">Open printable sample receipt</a></p>
     </section>
 </main>
 </body>

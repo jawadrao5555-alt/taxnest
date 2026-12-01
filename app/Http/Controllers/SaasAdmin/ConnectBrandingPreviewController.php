@@ -21,6 +21,18 @@ final class ConnectBrandingPreviewController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
+    public function sample(Request $request, int $company, BrandingPreview $branding)
+    {
+        $this->authorizePreview($request);
+        $company = Company::query()->findOrFail($company);
+        $preview = $branding->preview($branding->stored($company));
+
+        return response()->view('saas-admin.taxnest-connect.branding-sample', compact('preview'))
+            ->header('Cache-Control', 'private, no-store')
+            ->header('Referrer-Policy', 'no-referrer')
+            ->header('X-Robots-Tag', 'noindex, nofollow');
+    }
+
     public function update(Request $request, int $company, BrandingPreview $branding)
     {
         $actor = $this->authorizePreview($request);

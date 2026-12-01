@@ -9,6 +9,9 @@
             <div>
                 <h1 class="text-2xl font-bold">{{ __('lab_workflow.order') }} <bdi dir="ltr">{{ $order->order_no }}</bdi></h1>
                 <p>{{ $order->patient?->name }} · <bdi>{{ $order->patient?->mrn }}</bdi></p>
+                @if($order->panel_code)
+                    <p>{{ __('lab_panels.title') }}: <bdi>{{ $order->panel_code }}</bdi> · {{ $order->panel_name }}</p>
+                @endif
                 @if($canOpenVisit && $order->health_visit_id)
                     <p><a href="{{ route('health.clinical.visit', $order->health_visit_id) }}"
                           class="font-semibold text-teal-700 underline dark:text-teal-300">{{ __('lab_workflow.open_visit') }}</a></p>

@@ -1,0 +1,114 @@
+<?php
+
+namespace App\Http\Controllers\TaxNestConnect;
+
+use App\Models\AdminUser;
+use App\Models\Company;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+
+final class QuoteController
+{
+    public function index(int $company): JsonResponse
+    {
+        $this->authorize();
+        Company::query()->findOrFail($company);
+
+        return $this->privateResponse(['quotes' => DB::table('connect_billing_quotes')
+            ->where('company_id', $company)->orderByDesc('id')->limit(100)->get()
+            ->map(fn ($row) => $this->present($row))]);
+    }
+
+    public function store(Request $request, int $company): JsonResponse
+    {
+        $actor = $this->authorize();
+        $input = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'service' => ['required', Rule::in(['fbr_pos_ims', 'fbr_di', 'pra_eims'])],
+            'term_months' => ['required', 'integer', Rule::in([1, 3, 6, 12])],
+            'subtotal_minor' => ['required', 'integer', 'min:1', 'max:100000000000'],
+            'discount_minor' => ['required', 'integer', 'min:0', 'lte:subtotal_minor'],
+            'invoice_allowance' => ['required', 'integer', 'min:1', 'max:10000000'],
+            'overage_unit_minor' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'expires_on' => ['required', 'date_format:Y-m-d'],
+        ]);
+
+        $snapshot = [
+            'version' => 1,
+            'currency' => 'PKR',
+            'service' => $input['service'],
+            'term_months' => (int) $input['term_months'],
+            'subtotal_minor' => (int) $input['subtotal_minor'],
+            'discount_minor' => (int) $input['discount_minor'],
+            'quoted_total_minor' => (int) $input['subtotal_minor'] - (int) $input['discount_minor'],
+            'invoice_allowance' => (int) $input['invoice_allowance'],
+            'overage_unit_minor' => (int) $input['overage_unit_minor'],
+            'expires_on' => $input['expires_on'],
+        ];
+        $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
+        $requestId = strtolower($input['request_id']);
+
+        return DB::transaction(function () use ($company, $actor, $snapshot, $encoded, $requestId) {
+            // Lock the canonical tenant once to serialize quote creation. The unique
+            // constraint is an independent safeguard; no subscription rows are written.
+            Company::query()->whereKey($company)->lockForUpdate()->firstOrFail();
+            $query = DB::table('connect_billing_quotes')->where('company_id', $company);
+            $previous = (clone $query)->where('request_id', $requestId)->first();
+            if ($previous !== null) {
+                abort_unless(hash_equals($previous->snapshot_hash, hash('sha256', $encoded)), 409,
+                    'This request ID was already used for different quote terms.');
+
+                return $this->privateResponse($this->present($previous));
+            }
+
+            $today = today();
+            $expiry = \Carbon\CarbonImmutable::createFromFormat('!Y-m-d', $snapshot['expires_on']);
+            if ($expiry->lessThanOrEqualTo($today) || $expiry->greaterThan($today->copy()->addDays(365))) {
+                throw ValidationException::withMessages(['expires_on' => 'Choose an expiry within the next 365 days.']);
+            }
+
+            $reference = Str::uuid()->toString();
+            DB::table('connect_billing_quotes')->insert([
+                'company_id' => $company,
+                'created_by_admin_id' => $actor->getKey(),
+                'reference' => $reference,
+                'request_id' => $requestId,
+                'snapshot' => $encoded,
+                'snapshot_hash' => hash('sha256', $encoded),
+                'created_at' => now(),
+            ]);
+
+            return $this->privateResponse($this->present($query->where('reference', $reference)->first()), 201);
+        }, 3);
+    }
+
+    private function authorize(): AdminUser
+    {
+        abort_unless(config('taxnest-connect-billing.enabled') === true, 404);
+        abort_if(session('impersonation.readonly'), 403);
+        $actor = AdminUser::requireBillingAdministrator();
+        abort_unless(Schema::hasTable('connect_billing_quotes'), 503);
+
+        return $actor;
+    }
+
+    private function present(object $row): array
+    {
+        return [
+            'reference' => $row->reference,
+            'terms' => json_decode($row->snapshot, true, flags: JSON_THROW_ON_ERROR),
+            'created_at' => $row->created_at,
+            'activation' => 'not_available',
+        ];
+    }
+
+    private function privateResponse(array $payload, int $status = 200): JsonResponse
+    {
+        return response()->json($payload, $status)->header('Cache-Control', 'private, no-store');
+    }
+}

@@ -17,7 +17,9 @@ final class ConnectBrandingPreviewTest extends TestCase
         $company = $this->company('9990096');
         $path = $this->path($company);
         $this->get($path)->assertRedirect('/admin/login');
-        $this->actingAs($this->admin('super_admin'), 'admin')->get($path)->assertNotFound();
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        $this->get($path)->assertRedirect('/admin/dashboard');
+        $this->getJson($path)->assertNotFound();
 
         config(['taxnest-connect-branding.preview_enabled' => true]);
         $this->actingAs($this->admin('admin'), 'admin');
@@ -74,7 +76,8 @@ final class ConnectBrandingPreviewTest extends TestCase
         $path = $this->path($a);
         $sample = $path.'/sample-receipt';
         $this->actingAs($this->admin('super_admin'), 'admin');
-        $this->get($sample)->assertNotFound();
+        $this->get($sample)->assertRedirect('/admin/dashboard');
+        $this->getJson($sample)->assertNotFound();
         config(['taxnest-connect-branding.preview_enabled' => true]);
         $this->put($path, $this->settings())->assertRedirect($path);
 
@@ -93,7 +96,10 @@ final class ConnectBrandingPreviewTest extends TestCase
         $this->actingAs($this->admin('super_admin'), 'admin');
         $this->app->instance('env', 'production');
         try {
-            $this->get($sample)->assertNotFound();
+            $this->get($sample)->assertRedirect('/admin/dashboard');
+            $this->getJson($sample)->assertNotFound();
+            $this->assertDatabaseCount('connect_brand_profiles', 1);
+            $this->assertDatabaseCount('fbr_pos_transactions', 0);
         } finally {
             $this->app->instance('env', 'testing');
         }

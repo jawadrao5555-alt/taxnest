@@ -43,7 +43,7 @@ final class ConnectAdminOverviewTest extends TestCase
         $headers = $response->baseResponse->headers;
         $this->assertTrue($headers->hasCacheControlDirective('private'));
         $this->assertTrue($headers->hasCacheControlDirective('no-store'));
-        $this->getJson(self::URL.'?branch=7')->assertUnprocessable()->assertJsonValidationErrors('branch');
+        $this->getJson(self::URL.'?branch=7')->assertUnprocessable()->assertJsonValidationErrors('company');
     }
 
     private function admin(string $role): AdminUser

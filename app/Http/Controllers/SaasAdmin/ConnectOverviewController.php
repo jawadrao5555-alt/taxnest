@@ -19,8 +19,8 @@ final class ConnectOverviewController extends Controller
         abort_unless(config('taxnest-connect.enabled') === true, 404);
 
         $input = $request->validate([
-            'company' => ['nullable', 'integer', 'min:1'],
-            'branch' => ['nullable', 'integer', 'min:1', 'prohibited_without:company'],
+            'company' => ['nullable', 'required_with:branch', 'integer', 'min:1'],
+            'branch' => ['nullable', 'integer', 'min:1'],
         ]);
         $ready = Schema::hasTable('connect_api_grants') && Schema::hasTable('connect_invoice_inbox');
         $grantCounts = collect();

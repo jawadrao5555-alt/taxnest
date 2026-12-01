@@ -14,11 +14,13 @@ class SecurityHeaders
 
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-XSS-Protection', '1; mode=block');
-        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+        // The Connect overview can contain tenant selectors in its URL.
+        $privateOverview = $request->routeIs('saas.admin.connect-overview');
+        $response->headers->set('Referrer-Policy', $privateOverview ? 'no-referrer' : 'strict-origin-when-cross-origin');
 
         $contentType = $response->headers->get('Content-Type', '');
         if (str_contains($contentType, 'text/html')) {
-            $response->headers->set('Cache-Control', 'no-cache, no-store, must-revalidate');
+            $response->headers->set('Cache-Control', ($privateOverview ? 'private, ' : '').'no-cache, no-store, must-revalidate');
             $response->headers->set('Pragma', 'no-cache');
             $response->headers->set('Expires', '0');
         }

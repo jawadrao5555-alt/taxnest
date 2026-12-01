@@ -54,6 +54,8 @@ final class ConnectAdminOverviewTest extends TestCase
         $headers = $response->baseResponse->headers;
         $this->assertTrue($headers->hasCacheControlDirective('private'));
         $this->assertTrue($headers->hasCacheControlDirective('no-store'));
+        $this->assertTrue($headers->hasCacheControlDirective('no-cache'));
+        $this->assertTrue($headers->hasCacheControlDirective('must-revalidate'));
         $this->getJson(self::URL.'?branch=7')->assertUnprocessable()->assertJsonValidationErrors('company');
     }
 

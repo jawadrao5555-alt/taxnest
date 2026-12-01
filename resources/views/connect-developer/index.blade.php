@@ -27,7 +27,10 @@
     <h2>Retrieve the saved status</h2>
     <p><code>GET /api/connect/v1/invoices/{reference}</code> with the same scope. A 202 response is not a fiscal acknowledgement.</p>
     <pre>{{ json_encode($examples['intake_response'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) }}</pre>
-    <p>Never fabricate the fiscal number or QR, or print pending invoices as fiscal. After a timeout, check the original reference or retry the unchanged invoice identity; never create another one simply because a response was lost.</p>
+    <p>Never fabricate the fiscal number or QR, or print pending invoices as fiscal.</p>
+    <h3>Recover a reference after a lost response</h3>
+    <p>If capabilities includes <code>external_invoice_recovery_supported: true</code>, send <code>GET /api/connect/v1/invoices/recovery</code> with the same sandbox credential and the original ID in <code>X-Connect-External-Invoice-Id</code>. Do not put the ID in the URL. This only looks up the original result; it does not submit or retry an invoice.</p>
+    <p>Not found is not permission to create a new ID or to dispatch through another route. If advised to retry intake, use the original ID and unchanged invoice.</p>
 
     <h2>Not available in this preview</h2>
     <p><code>X-Connect-Mode: ims-preview</code> with <code>connect-ims-v1</code> checks IMS format without saving or dispatching. The guarded Lab IMS sandbox bridge is separate. A local IMS acknowledgement can include a number and QR before central verification; do not label it centrally reported. Real FBR acceptance, Digital Invoicing, PRA EIMS, Universal Agent Local API, and production onboarding are not verified by this page.</p>

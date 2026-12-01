@@ -1,6 +1,6 @@
 # TaxNest Connect developer preview
 
-Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `a183f69354dcac5a2f9bf8f0451da8c5b1202583`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
+Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `d67601cec2aa8b25e0573eefe4769d48ecc9cd56`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
 
 ## Local developer screen
 
@@ -20,6 +20,7 @@ External developer/team roles, non-Lab pilot access, approved onboarding and any
 | Intake only | `POST /api/connect/v1/invoices` with `X-Connect-Mode: intake-only`, sandbox bearer and JSON. `202` returns a saved reference. Stop if POST returns `409` because fiscal dispatch is not OFF. |
 | IMS preview | With the same POST and `X-Connect-Mode: ims-preview`, send `connect-ims-v1`. `200 plan_compatible` checks shape only and creates no invoice or dispatch. It does not prove tax mapping or provider acceptance. |
 | Lookup | `GET /api/connect/v1/invoices/{reference}`, same credential scope; `200` returns the saved status. A reference in another scope is not visible. |
+| Lost response | If capabilities returns `external_invoice_recovery_supported: true`, use `GET /api/connect/v1/invoices/recovery` and the original `X-Connect-External-Invoice-Id` header with the same sandbox bearer. The 200 representation matches reference lookup; absent and out-of-scope invoices are indistinguishable (404). This request does not write or dispatch. Keep identifiers and credentials out of request logs. |
 | Credentials | Existing SaaS admin issue/rotate/revoke flow creates credentials scoped to company, branch, sandbox and `fbr_pos`. Do not embed them in apps, browser bundles or logs. |
 | Retry | Preserve the original external invoice ID and unchanged normalized data. Same identity and data reuse the reference. Changed payload on the same identity returns `409`. |
 

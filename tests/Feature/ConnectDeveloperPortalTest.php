@@ -29,6 +29,10 @@ final class ConnectDeveloperPortalTest extends TestCase
             ->assertSee('X-Connect-Mode: ims-preview')
             ->assertSee('POST /api/connect/v1/invoices')
             ->assertSee('GET /api/connect/v1/invoices/{reference}')
+            ->assertSee('GET /api/connect/v1/invoices/recovery')
+            ->assertSee('X-Connect-External-Invoice-Id')
+            ->assertSee('external_invoice_recovery_supported: true')
+            ->assertSee('it does not submit or retry an invoice.')
             ->assertSee('DEMO-INV-0001')
             ->assertSee('"fiscal_number": null')
             ->assertDontSee('tn_sandbox_');

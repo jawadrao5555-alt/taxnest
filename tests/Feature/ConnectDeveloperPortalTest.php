@@ -3,13 +3,16 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 final class ConnectDeveloperPortalTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_preview_defaults_to_unavailable_even_for_signed_in_user(): void
     {
-        $this->actingAs(User::factory()->make())
+        $this->actingAs(User::factory()->create())
             ->getJson('/connect/developer')
             ->assertNotFound();
     }
@@ -20,7 +23,7 @@ final class ConnectDeveloperPortalTest extends TestCase
 
         $this->get('/connect/developer')->assertForbidden();
 
-        $response = $this->actingAs(User::factory()->make())
+        $response = $this->actingAs(User::factory()->create())
             ->get('/connect/developer')
             ->assertOk()
             ->assertSee('Sandbox contract preview only.')
@@ -45,7 +48,7 @@ final class ConnectDeveloperPortalTest extends TestCase
         $this->app->detectEnvironment(fn () => 'production');
 
         try {
-            $this->actingAs(User::factory()->make())
+            $this->actingAs(User::factory()->create())
                 ->getJson('/connect/developer')
                 ->assertNotFound();
         } finally {

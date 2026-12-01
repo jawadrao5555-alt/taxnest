@@ -4174,6 +4174,8 @@ return [
     'sec_tax_pricing_mode_sub' => 'ٹیکس مینیو پرائس کے اوپر لگے گا یا پہلے سے شامل ہے — اپنی دکان کا طریقہ منتخب کریں',
     'select' => 'سلیکٹ کریں',
     'select_customer' => 'کسٹمر سلیکٹ کریں',
+    'show_cart_customer_details' => 'کسٹمر کی تفصیل دکھائیں',
+    'hide_cart_customer_details' => 'کسٹمر کی تفصیل چھپائیں',
     'select_ingredient_opt' => 'انگریڈینٹ سلیکٹ کریں...',
     'select_items_to_return' => 'واپسی کے لیے آئٹمز سلیکٹ کریں',
     'select_product' => 'پروڈکٹ سلیکٹ کریں',
@@ -5915,6 +5917,9 @@ return [
     'rider_push_secure_note' => '"JSON" فائل چیٹ یا کسی اور جگہ پیسٹ نہ کریں — محفوظ رکھیں۔',
 
     // Task 1161 — Repeat-customer inactivity alert ("Purane Customer Khamosh Hain")
+    'inactive_view_quiet' => 'خاموش گاہکوں کی فہرست',
+    'inactive_view_all_customers' => 'تمام گاہک',
+    'inactive_list_scope' => 'اس فہرست میں تمام اہل خاموش گاہک ہیں۔ ڈیش بورڈ پر ایک وقت میں زیادہ سے زیادہ :limit دکھائی دیتے ہیں۔',
     'inactive_regulars_title' => 'پرانے گاہک خاموش ہیں',
     'inactive_regulars_hint' => 'ان پرانے گاہکوں (:min+ آرڈرز) نے :days+ دن سے کوئی آرڈر نہیں کیا — کال کر کے پوچھ لیں، شاید واپس آ جائیں۔',
     'inactive_orders_count' => ':count آرڈرز',

@@ -9,10 +9,24 @@ const recoveryHeader = 'x-connect-external-invoice-id';
 const demoId = /^DEMO-[A-Za-z0-9_.-]{1,59}$/;
 const sandboxToken = /^tn_sandbox_[a-f0-9]{64}$/;
 
+const mockReceiptStatusContract = {
+    local_acknowledgement: {
+        status: 'ims_local_accepted', may_expose_saved_fiscal_number_and_qr: true,
+        implies_central_reporting: false,
+    },
+    uncertain_result: {
+        status: 'verification_pending', recovery_method: 'GET',
+        recovery_path: recoveryPath, external_id_header: 'X-Connect-External-Invoice-Id',
+        automatic_resubmission: false,
+    },
+    sandbox_commercial_metering_eligible: false,
+};
+
 const mockCapabilities = {
     api_version: 'v1', environment: 'sandbox', service: 'fbr_pos',
     sandbox_authorized: true, fiscal_dispatch: 'off',
     intake_only_supported: true, intake_only_ready: true, external_invoice_recovery_supported: true,
+    receipt_status_contract: mockReceiptStatusContract,
     production_supported: false, invoice_schemas: ['legacy-service-v1'],
 };
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -125,6 +139,20 @@ async function sandboxClient(origin, token) {
         if (capabilities.external_invoice_recovery_supported !== true) {
             throw new Error('Sandbox capabilities did not confirm read-only invoice recovery.');
         }
+        const contract = capabilities.receipt_status_contract;
+        const uncertain = contract?.uncertain_result;
+        const local = contract?.local_acknowledgement;
+        if (contract?.sandbox_commercial_metering_eligible !== false
+            || uncertain?.status !== 'verification_pending' || uncertain.recovery_method !== 'GET'
+            || uncertain.recovery_path !== recoveryPath
+            || typeof uncertain.external_id_header !== 'string'
+            || uncertain.external_id_header.toLowerCase() !== recoveryHeader
+            || uncertain.automatic_resubmission !== false
+            || local?.status !== 'ims_local_accepted' || local.implies_central_reporting !== false
+            || local.may_expose_saved_fiscal_number_and_qr !== true) {
+            throw new Error('Sandbox receipt contract did not confirm read-only recovery without replay or commercial metering.');
+        }
+        // Do not use the advertised route or header as a request destination.
         const result = await fetchSandbox(recoveryPath, 200, {
             headers: {...options.headers, [recoveryHeader]: id},
         });

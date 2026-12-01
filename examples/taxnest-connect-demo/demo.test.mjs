@@ -221,7 +221,19 @@ test('recovery is two authenticated reads with the original ID in the recovery h
     const recovery = '/api/connect/v1/invoices/recovery';
     const safe = {reference, status: 'received', environment: 'sandbox', service: 'fbr_pos',
         reported: false, fiscal_number: null, qr_payload: null, central_verification: 'unknown'};
-    let flags = {...capabilities, external_invoice_recovery_supported: true};
+    const receiptContract = {
+        local_acknowledgement: {
+            status: 'ims_local_accepted', may_expose_saved_fiscal_number_and_qr: true,
+            implies_central_reporting: false,
+        },
+        uncertain_result: {
+            status: 'verification_pending', recovery_method: 'GET',
+            recovery_path: recovery, external_id_header: 'X-Connect-External-Invoice-Id',
+            automatic_resubmission: false,
+        },
+        sandbox_commercial_metering_eligible: false,
+    };
+    let flags = {...capabilities, external_invoice_recovery_supported: true, receipt_status_contract: receiptContract};
     let result = safe;
     let status = 200;
     const seen = [];
@@ -249,6 +261,21 @@ test('recovery is two authenticated reads with the original ID in the recovery h
             result = body;
             await assert.rejects(recoverOnly(origin, token, id, reference), error);
             assert.deepEqual(seen.splice(0), expected);
+        }
+        for (const contract of [
+            undefined, null,
+            {...receiptContract, sandbox_commercial_metering_eligible: true},
+            {...receiptContract, local_acknowledgement: {...receiptContract.local_acknowledgement,
+                implies_central_reporting: true}},
+            ...[
+                {recovery_method: 'POST'}, {recovery_path: '/wrong-path'},
+                {external_id_header: 'Authorization'}, {automatic_resubmission: true},
+            ].map(override => ({...receiptContract,
+                uncertain_result: {...receiptContract.uncertain_result, ...override}})),
+        ]) {
+            flags = {...capabilities, external_invoice_recovery_supported: true, receipt_status_contract: contract};
+            await assert.rejects(recoverOnly(origin, token, id, reference), /receipt contract/);
+            assert.deepEqual(seen.splice(0), [preflight]);
         }
         flags = capabilities;
         await assert.rejects(recoverOnly(origin, token, id, reference), /confirm read-only invoice recovery/);

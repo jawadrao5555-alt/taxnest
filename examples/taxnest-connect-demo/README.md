@@ -1,6 +1,6 @@
 # TaxNest Connect third-party demo
 
-An independent Node.js CLI for the sandbox invoice intake contract observed on TaxNest #501 at `d67601cec2aa8b25e0573eefe4769d48ecc9cd56`. No application routes, database migrations, dispatch code or runtime dependencies are installed.
+An independent Node.js CLI for the sandbox invoice intake contract observed on TaxNest #501 at `2ee561133f137146fc8e8fa5e45a984decdd7262`. No application routes, database migrations, dispatch code or runtime dependencies are installed.
 
 ```sh
 node examples/taxnest-connect-demo/demo.mjs
@@ -36,7 +36,7 @@ To rehearse recovery of an already seeded synthetic invoice by its original exte
 node examples/taxnest-connect-demo/demo.mjs --local-recover http://127.0.0.1:8000 DEMO-001 <known-synthetic-reference>
 ```
 
-This read-only command requires `external_invoice_recovery_supported: true` during the same intake-only preflight, then sends the original ID only in the `X-Connect-External-Invoice-Id` header on GET. It compares the returned reference with the known fixture. Missing support, a 404, mismatched status/reference, or unsafe fiscal data stops the command; it never falls through to a POST. This demonstration intentionally requires a known reference; it is not a production lost-reference recovery procedure. Avoid logging the ID header or bearer credential.
+This read-only command requires `external_invoice_recovery_supported: true` during the same intake-only preflight, and checks the authenticated `receipt_status_contract`: local acknowledgement does not imply central reporting, uncertain results use the fixed v1 recovery GET without resubmission, and sandbox has no commercial metering. It then sends the original ID only in the `X-Connect-External-Invoice-Id` header on GET. It compares the returned reference with the known fixture. Missing or inconsistent recovery capabilities, a 404, mismatched status/reference, or unsafe fiscal data stops the command; it never falls through to a POST. This demonstration intentionally requires a known reference; it is not a production lost-reference recovery procedure. Avoid logging the ID header or bearer credential.
 
 ## Remote destination hold
 

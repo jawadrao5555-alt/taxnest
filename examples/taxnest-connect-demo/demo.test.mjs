@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {createServer} from 'node:http';
 import { exchange, invoice, mockServer, runMock } from './demo.mjs';
+
+const capabilitiesPath = '/api/connect/v1/capabilities';
+const capabilities = {
+    api_version: 'v1', environment: 'sandbox', service: 'fbr_pos', sandbox_authorized: true,
+    fiscal_dispatch: 'off', intake_only_supported: true, intake_only_ready: true,
+    production_supported: false, invoice_schemas: ['legacy-service-v1'],
+};
+function reply(res, status, value) {
+    res.writeHead(status, {'content-type': 'application/json'});
+    res.end(JSON.stringify(value));
+}
 
 test('mock accepts initial request and preserves the reference on retry and lookup', async () => {
     const result = await runMock();
@@ -25,7 +37,7 @@ test('mock returns conflict for changed invoice and requires its local demo toke
         const url = 'http://127.0.0.1:' + server.address().port + '/api/connect/v1/invoices';
         const req = (body, token = 'demo-only') => fetch(url, {
             method: 'POST',
-            headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+            headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json', 'X-Connect-Mode': 'intake-only'},
             body: JSON.stringify(body),
         });
         assert.equal((await req(invoice('DEMO-1'), 'bad')).status, 401);
@@ -38,9 +50,9 @@ test('mock returns conflict for changed invoice and requires its local demo toke
 });
 
 test('client stops without retry after a response outside intake-only mode', async () => {
-    const {createServer} = await import('node:http');
     let hits = 0;
     const server = createServer((req, res) => {
+        if (req.url === capabilitiesPath) return reply(res, 200, capabilities);
         hits++;
         res.writeHead(202, {'content-type': 'application/json'});
         res.end(JSON.stringify({
@@ -60,13 +72,13 @@ test('client stops without retry after a response outside intake-only mode', asy
 });
 
 test('known synthetic reference is read before any POST, and a mismatch blocks POST', async () => {
-    const {createServer} = await import('node:http');
     const reference = '0b63c5d4-fa4c-4a89-93f5-120ecf315f02';
     const mismatch = 'e2d1cbbe-d358-4594-810f-9b70e058eda4';
     let expected = reference;
     const seen = [];
     const server = createServer((req, res) => {
-        seen.push([req.method, req.url]);
+        seen.push([req.method, req.url, req.headers['x-connect-mode']]);
+        if (req.url === capabilitiesPath) return reply(res, 200, capabilities);
         res.writeHead(req.method === 'GET' ? 200 : 202, {'content-type': 'application/json'});
         res.end(JSON.stringify({
             status: 'received', reference: expected,
@@ -78,19 +90,21 @@ test('known synthetic reference is read before any POST, and a mismatch blocks P
     const origin = 'http://127.0.0.1:' + server.address().port;
     try {
         await exchange(origin, 'demo-only', 'DEMO-1', {preflightReference: reference});
-        assert.deepEqual(seen.map(([method]) => method), ['GET', 'POST', 'POST', 'GET']);
-        assert.equal(seen[0][1], '/api/connect/v1/invoices/' + reference);
+        assert.deepEqual(seen.map(([method]) => method), ['GET', 'GET', 'POST', 'POST', 'GET']);
+        assert.equal(seen[0][1], capabilitiesPath);
+        assert.equal(seen[1][1], '/api/connect/v1/invoices/' + reference);
+        assert.deepEqual(seen.filter(([method]) => method === 'POST').map(([, , mode]) => mode),
+            ['intake-only', 'intake-only']);
         seen.length = 0;
         expected = mismatch;
         await assert.rejects(exchange(origin, 'demo-only', 'DEMO-1', {preflightReference: reference}), /did not match/);
-        assert.deepEqual(seen.map(([method]) => method), ['GET']);
+        assert.deepEqual(seen.map(([method]) => method), ['GET', 'GET']);
     } finally {
         await new Promise(resolve => server.close(resolve));
     }
 });
 
 test('redirect is refused before the redirected server receives a request', async () => {
-    const {createServer} = await import('node:http');
     let hits = 0;
     const target = createServer((req, res) => { hits++; res.end(); });
     await new Promise(resolve => target.listen(0, '127.0.0.1', resolve));
@@ -104,5 +118,63 @@ test('redirect is refused before the redirected server receives a request', asyn
         assert.equal(hits, 0);
     } finally {
         await Promise.all([source, target].map(server => new Promise(resolve => server.close(resolve))));
+    }
+});
+
+test('missing or unsafe capabilities block lookup and submission', async () => {
+    let response = capabilities;
+    let status = 200;
+    const seen = [];
+    const server = createServer((req, res) => {
+        seen.push([req.method, req.url]);
+        reply(res, status, response);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const options = {preflightReference: '0b63c5d4-fa4c-4a89-93f5-120ecf315f02'};
+    try {
+        for (const invalid of [{ fiscal_dispatch: 'potentially_enabled' }, { intake_only_ready: false },
+            { intake_only_supported: false }, { production_supported: true }, { sandbox_authorized: false },
+            { environment: 'production' }, { invoice_schemas: [] }]) {
+            response = {...capabilities, ...invalid};
+            seen.length = 0;
+            await assert.rejects(exchange(origin, 'demo-only', 'DEMO-1', options), /safe intake-only mode/);
+            assert.deepEqual(seen, [['GET', capabilitiesPath]]);
+        }
+        status = 404;
+        seen.length = 0;
+        await assert.rejects(exchange(origin, 'demo-only', 'DEMO-1', options), /HTTP status: 404/);
+        assert.deepEqual(seen, [['GET', capabilitiesPath]]);
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+});
+
+test('a sandbox credential cannot write without a known reference', async () => {
+    await assert.rejects(exchange('http://127.0.0.1:1', 'tn_sandbox_' + 'a'.repeat(64), 'DEMO-1'),
+        /credential and known synthetic reference/);
+});
+
+test('server rejecting intake-only at write time stops all retries', async () => {
+    const seen = [];
+    const reference = '0b63c5d4-fa4c-4a89-93f5-120ecf315f02';
+    const server = createServer((req, res) => {
+        seen.push([req.method, req.url]);
+        if (req.url === capabilitiesPath) return reply(res, 200, capabilities);
+        if (req.method === 'GET') return reply(res, 200, {
+            reference, status: 'received', environment: 'sandbox', service: 'fbr_pos',
+            reported: false, fiscal_number: null, qr_payload: null, central_verification: 'unknown',
+        });
+        assert.equal(req.headers['x-connect-mode'], 'intake-only');
+        reply(res, 409, {error: 'Intake-only mode requires fiscal dispatch OFF.'});
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+        const origin = 'http://127.0.0.1:' + server.address().port;
+        await assert.rejects(exchange(origin, 'demo-only', 'DEMO-1', {preflightReference: reference}),
+            /HTTP status: 409/);
+        assert.deepEqual(seen.map(([method]) => method), ['GET', 'GET', 'POST']);
+    } finally {
+        await new Promise(resolve => server.close(resolve));
     }
 });

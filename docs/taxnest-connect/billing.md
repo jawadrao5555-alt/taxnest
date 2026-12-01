@@ -1,0 +1,12 @@
+# Connect pricing and subscription contract
+
+The billing-first slice issues and lists versioned PKR quotes through a gated admin-only session endpoint scoped to the company. It does not sell an existing ERP subscription, enable fiscal submission, collect a payment, or grant any agent or API permission. All access is OFF in default configuration. Quotes are immutable; use a new request ID for a revised offer.
+
+The guarded admin-session endpoints are `GET` and `POST /admin/connect/billing/companies/{company}/quotes`. Mutations inherit web CSRF protections; support, franchise and tenant sessions cannot issue quotes. Amounts are integer paisa. The snapshot stores the fixed fee, discount, computed total, term, allowance, prospective overage price, validity date and selected service. An exact retry of the UUID returns the original quote; changed terms for the same company and UUID return a conflict. Audit attribution is stored but not returned in the quote payload. The test accounts use fictional data.
+
+## Remaining activation dependencies
+
+1. Establish the standalone Connect product discriminator and service entitlement contract with the core API (#501). Connect commercial entitlement checks must be separate from enrollment and authority approval; existing customer terms must remain enforceable as written.
+2. Convert an approved, unexpired quote via the existing subscription/payment approval path. Keep the existing immutable `purchase_snapshot` and `lifecycle_snapshot` in `App\Models\Subscription`; do not replace existing paid terms, expand quota retroactively or introduce a second payment ledger. `ProspectiveSubscriptionPolicy` remains authoritative for the existing product lifecycle. Design and verify the precise Connect lifecycle before activation.
+3. Define billable usage from the core engine's durable accepted invoice identity, with service/company/time bounds and a single charge per accepted fiscal invoice. Reject disputed, failed or duplicate fiscal events as billable usage. Define quota rejection behavior so invoice retry and authoritative recovery are never silently blocked or charged twice.
+4. Finish the customer subscription/usage screens, payment approval, discount policy, refund/renewal, limits and billing reconciliation against the established payment path. Verify legacy products, tenant isolation, concurrent approval and usage, and production fiscal acceptance separately. Nothing in this slice is commercially active or production-ready.

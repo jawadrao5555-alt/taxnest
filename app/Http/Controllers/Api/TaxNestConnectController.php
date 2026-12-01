@@ -9,6 +9,17 @@ use Illuminate\Http\Request;
 
 final class TaxNestConnectController extends Controller
 {
+    public function changeGrant(int $company, int $branch, string $action, \App\Services\TaxNestConnect\ApiGrant $grants): JsonResponse
+    {
+        try {
+            $token = $grants->change($company, $branch, 'sandbox', 'fbr_pos', $action);
+        } catch (\DomainException $e) {
+            abort(409, $e->getMessage());
+        }
+        return response()->json(['status' => $action === 'revoke' ? 'revoked' : 'issued', 'token' => $token])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function store(Request $request, SandboxIntake $intake): JsonResponse
     {
         abort_unless(config('taxnest-connect.enabled') === true, 404);

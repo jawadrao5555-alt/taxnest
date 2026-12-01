@@ -1,0 +1,47 @@
+<?php
+
+namespace App\Http\Controllers\SaasAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Models\AdminUser;
+use App\Models\Company;
+use App\Services\TaxNestConnect\BrandingPreview;
+use Illuminate\Http\Request;
+
+final class ConnectBrandingPreviewController extends Controller
+{
+    public function show(Request $request, int $company, BrandingPreview $branding)
+    {
+        $this->authorizePreview($request);
+        $company = Company::query()->findOrFail($company);
+        $settings = $branding->stored($company);
+        $preview = $branding->preview($settings);
+
+        return response()->view('saas-admin.taxnest-connect.branding-preview', compact('company', 'settings', 'preview'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function update(Request $request, int $company, BrandingPreview $branding)
+    {
+        $actor = $this->authorizePreview($request);
+        $company = Company::query()->findOrFail($company);
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'display_name' => ['required', 'string', 'max:80', 'not_regex:/[<>[:cntrl:]]/u'],
+            'accent' => ['required', 'string', 'regex:/\\A#[0-9A-Fa-f]{6}\\z/'],
+        ]);
+        $branding->save($company, $actor, $validated);
+
+        return redirect()->route('saas.admin.connect-branding.preview', ['company' => $company->getKey()])
+            ->with('status', 'Branding preview saved.')
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function authorizePreview(Request $request): AdminUser
+    {
+        abort_unless(BrandingPreview::available(), 404);
+        abort_if($request->session()->has('impersonation') || $request->session()->get('impersonation.readonly'), 403);
+
+        return AdminUser::requireSuperAdministrator();
+    }
+}

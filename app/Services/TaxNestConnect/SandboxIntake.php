@@ -10,13 +10,17 @@ use DomainException;
 
 /**
  * Initial sandbox contract reuses the existing normalized service-line format.
- * This is intake only; it never creates a fiscal transaction or dispatches IMS.
+ * Dispatch is limited to an independently gated Lab pilot.
  */
 final class SandboxIntake
 {
-    public function submit(?string $token, array $input): array
+    public function submit(?string $token, array $input, bool $intakeOnly = false): array
     {
-        return $this->authorized($token, function (object $grant) use ($input): array {
+        return $this->authorized($token, function (object $grant) use ($input, $intakeOnly): array {
+            // Clients using the dry-run contract must fail closed at POST time,
+            // not merely trust an earlier readiness response.
+            abort_if($intakeOnly && config('taxnest-connect.lab_ims_pilot') !== false, 409,
+                'Intake-only mode requires fiscal dispatch OFF.');
             $payload = VendorInvoice::normalize($input);
             $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id,
                 $grant->environment, $grant->service, $payload['external_invoice_id']);
@@ -25,10 +29,27 @@ final class SandboxIntake
             } catch (DomainException $e) {
                 abort(409, $e->getMessage());
             }
-            if (config('taxnest-connect.lab_ims_pilot') === true) {
+            if (! $intakeOnly && config('taxnest-connect.lab_ims_pilot') === true) {
                 app(LabImsBridge::class)->enqueue($record);
             }
             return $this->response($record);
+        });
+    }
+
+    public function capabilities(?string $token): array
+    {
+        return $this->authorized($token, function (object $grant): array {
+            $off = config('taxnest-connect.lab_ims_pilot') === false;
+            return [
+                'api_version' => 'v1',
+                'environment' => $grant->environment,
+                'service' => $grant->service,
+                'sandbox_authorized' => true,
+                'fiscal_dispatch' => $off ? 'off' : 'potentially_enabled',
+                'intake_only_supported' => true,
+                'intake_only_ready' => $off,
+                'production_supported' => false,
+            ];
         });
     }
 

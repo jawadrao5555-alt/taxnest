@@ -1,0 +1,51 @@
+<?php
+
+namespace App\Services\TaxNestConnect;
+
+use App\Models\Company;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use DomainException;
+
+/**
+ * Internal foundation only. Caller must authorize the grant and validate the
+ * complete payload inside the same transaction before calling this service.
+ * No fiscal dispatch or successful reporting is implied by intake.
+ */
+final class InvoiceInbox
+{
+    public function receive(InvoiceIdentity $identity, array $normalized): object
+    {
+        $digest = InvoiceIdentity::digest($normalized);
+        return DB::transaction(function () use ($identity, $normalized, $digest) {
+            $company = Company::whereKey($identity->companyId)->lockForUpdate()->firstOrFail();
+            if ($company->status !== 'approved' || ! $company->isActive()
+                || ! DB::table('branches')->where('company_id', $identity->companyId)
+                    ->where('id', $identity->branchId)->where('is_active', true)->exists()) {
+                throw new DomainException('Business or branch is unavailable.');
+            }
+            $existing = DB::table('connect_invoice_inbox')
+                ->where('identity_hash', $identity->key())->first();
+            if ($existing) {
+                InvoiceIdentity::assertReplay($existing->payload_hash, $digest);
+                return $existing;
+            }
+            $reference = (string) Str::uuid();
+            DB::table('connect_invoice_inbox')->insert([
+                'reference' => $reference,
+                'identity_hash' => $identity->key(),
+                'company_id' => $identity->companyId,
+                'branch_id' => $identity->branchId,
+                'environment' => $identity->environment,
+                'service' => $identity->service,
+                'payload_hash' => $digest,
+                'payload_encrypted' => Crypt::encryptString(json_encode($normalized, JSON_THROW_ON_ERROR)),
+                'status' => 'received',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return DB::table('connect_invoice_inbox')->where('reference', $reference)->first();
+        }, 3);
+    }
+}

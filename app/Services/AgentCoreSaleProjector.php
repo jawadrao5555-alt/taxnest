@@ -6,7 +6,6 @@ use App\Http\Controllers\PosController;
 use App\Models\AgentCoreEvent;
 use App\Models\Company;
 use App\Models\User;
-use App\Models\PosTransaction;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -62,18 +61,25 @@ class AgentCoreSaleProjector
             // before storeInvoice gets an opportunity to write anything.
             InventoryService::canonicalConsumptions((int) $company->id, $sale);
         }
-        $requestData = $sale + [
+        // The receipt carries sale facts, never authority to change the actor,
+        // branch, queue timestamp or finalization mode of its scoped event.
+        $requestData = array_replace($sale + ['order_type' => null], [
             'offline_queued_at' => $event['occurred_at'] ?? now()->toIso8601String(),
             'offline_queued_by' => $user->id,
             'offline_branch_id' => $branchId,
-            'order_type' => null,
             'save_as_provisional' => false,
-        ];
+        ]);
         if (($requestData['discount_type'] ?? null) === 'fixed') {
             $requestData['discount_type'] = 'amount';
         }
         $request = Request::create('/pos/invoice/store', 'POST', $requestData);
         $request->headers->set('Accept', 'application/json');
+        $request->attributes->set('agent_core_sale_branch_id', $branchId);
+        $saleFacts = array_diff_key($sale, array_flip([
+            'offline_queued_at', 'offline_queued_by', 'offline_branch_id', 'save_as_provisional',
+        ]));
+        $request->attributes->set('agent_core_sale_fingerprint',
+            hash('sha256', AgentCoreEventInboxService::canonicalJson($saleFacts)));
         if ($company->inventory_enabled) {
             // Request attributes are server-internal and cannot be supplied by
             // an HTTP client. They select the immutable snapshot stock path.
@@ -94,16 +100,8 @@ class AgentCoreSaleProjector
                 $response = app(PosController::class)->storeInvoice($request);
                 $decoded = method_exists($response, 'getData') ? (array) $response->getData(true) : [];
                 if (($response->getStatusCode() ?? 500) >= 400 || !($decoded['success'] ?? false)) {
-                    $winner = PosTransaction::withoutGlobalScope('hide_archived')
-                        ->where('company_id', app('currentCompanyId'))
-                        ->where('offline_uuid', (string) $request->input('offline_uuid'))->first();
-                    if ($winner) {
-                        return [
-                            'success' => true, 'replayed' => true, 'transaction_id' => $winner->id,
-                            'invoice_number' => $winner->invoice_number, 'total_amount' => (float) $winner->total_amount,
-                            'pra_status' => $winner->pra_status,
-                        ];
-                    }
+                    // storeInvoice owns duplicate recovery and validates replay
+                    // identity. A rejected request must not be recovered by UUID alone.
                     throw ValidationException::withMessages([
                         'projection' => [(string) ($decoded['message'] ?? $decoded['error'] ?? 'Sale projection rejected.')],
                     ]);
@@ -115,8 +113,13 @@ class AgentCoreSaleProjector
                 }
                 return $decoded;
             });
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            if (!in_array($e->getStatusCode(), [403, 409], true)) {
+                throw $e;
+            }
+            throw ValidationException::withMessages(['projection' => ['Receipt retry scope or sale details do not match.']]);
         } finally {
-            Auth::guard('pos')->setUser($priorUser);
+            if ($priorUser) Auth::guard('pos')->setUser($priorUser); else Auth::guard('pos')->forgetUser();
             if ($hadCompany) app()->instance('currentCompanyId', $priorCompany); else app()->forgetInstance('currentCompanyId');
             if ($hadBranch) app()->instance('currentBranchId', $priorBranch); else app()->forgetInstance('currentBranchId');
         }
@@ -128,6 +131,7 @@ class AgentCoreSaleProjector
             'invoice_number' => $data['invoice_number'],
             'pra_status' => $data['pra_status'] ?? null,
             'replayed' => (bool) ($data['replayed'] ?? false),
+            ...(!empty($data['receipt_unavailable']) ? ['receipt_unavailable' => true] : []),
         ];
     }
 

@@ -2629,6 +2629,7 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   const callerPhone='0300'+String(2000000+v.width);
   await page.evaluate(phone=>{
     const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    d.clearCustomerInput();
     d.callerBillFrom({phone});
   },callerPhone);
   await openMobileCart(page,v,['Current Order']);
@@ -2726,6 +2727,44 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   await addressPicker.selectOption(alternate);
   await page.waitForFunction(value => document.querySelector('p[x-text="selectedDeliveryAddress"]')?.innerText === value, alternate);
   await addressPicker.selectOption(address);
+  // Capture the cart a cashier actually reviews, with a real line present
+  // and the customer section scrolled into view on the narrow viewport.
+  const lineLabel = 'Synthetic address proof';
+  await page.evaluate(label => {
+    const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    state.cart = [{cart_uid:'qa-address',item_id:null,item_type:'manual',item_name:label,quantity:1,unit_price:100,is_tax_exempt:true,special_notes:''}];
+  }, lineLabel);
+  await page.waitForFunction(()=>!window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).toast.show);
+  const deliveryCard = page.locator('[data-delivery-customer]');
+  const cartLine = page.locator('[x-ref="cartList"]').getByText(lineLabel, {exact:true});
+  await cartLine.waitFor({state:'visible'});
+  await deliveryCard.getByText(correctedPhone, {exact:true}).waitFor({state:'visible'});
+  await deliveryCard.scrollIntoViewIfNeeded();
+  if (!await deliveryCard.getByText(correctedPhone, {exact:true}).evaluate(phone=>{
+    const rect=phone.getBoundingClientRect();
+    return phone.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  })) throw new Error('Selected Delivery phone is clipped or covered in the cart');
+  await saveEvidenceScreenshot(page, 'order-customer-delivery-' + v.width);
+  await page.evaluate(() => {
+    const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    state.setOrderType('takeaway');
+  });
+  await deliveryCard.waitFor({ state: 'hidden' });
+  await cartLine.scrollIntoViewIfNeeded();
+  await saveEvidenceScreenshot(page, 'order-customer-takeaway-' + v.width);
+  await page.locator('[data-order-customer-control]:visible').click();
+  await page.locator('[data-selected-customer-review]:visible').getByText(correctedPhone).waitFor();
+  await saveEvidenceScreenshot(page, 'order-customer-takeaway-review-' + v.width);
+  await page.evaluate(customer => {
+    const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    if (state.selectedCustomer.id !== customer.id || state.selectedCustomer.phone !== customer.phone) {
+      throw new Error('Takeaway switch changed the selected customer snapshot');
+    }
+    state.showCustomerPicker = false;
+    state.setOrderType('delivery');
+  }, data.customer);
+  await deliveryCard.waitFor({ state: 'visible' });
+  if (await addressPicker.inputValue() !== address) throw new Error('Returning to Delivery lost the selected address');
 
   let release;const gate=new Promise(resolve=>release=resolve);
   await page.route(bookUrl,async route=>{await gate;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({addresses:[{id:0,label:'Default',address}]})});});
@@ -2750,6 +2789,7 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   if(!savedResponse.ok()||!saved.success||!saved.transaction_id)throw new Error('Synthetic provisional delivery save failed: '+JSON.stringify(saved));
   const payload=savedResponse.request().postDataJSON();
   if(payload.delivery_address!==address)throw new Error('Selected delivery address missing from real bill payload');
+  if(payload.customer_id!==data.customer.id||payload.customer_phone!==correctedPhone)throw new Error('Selected customer snapshot missing from real bill payload');
   await page.unroute(bookUrl);
   await recentBillPreviewWorkflow(page,t,v,saved.transaction_id,address);
   await page.goto(baseUrl+'/pos/transaction/'+saved.transaction_id+'/receipt',{waitUntil:'domcontentloaded'});

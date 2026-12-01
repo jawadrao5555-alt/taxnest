@@ -3,10 +3,11 @@
 <html lang="{{ $urduScript ? 'ur' : 'en' }}">
 <head>
     <meta charset="UTF-8">
+    @include('pos.partials.print-paper', ['printPaper' => $company->receipt_printer_size === '58mm' ? '58mm' : '80mm'])
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Proof Bill - {{ $order->order_number }}</title>
     <style>
-        @page { size: 80mm auto; margin: 0; }
+        @page { margin: 0; }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             /* Owner (29 Jul 2026): typewriter font pasand nahi — same clean

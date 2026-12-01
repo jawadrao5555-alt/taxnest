@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Branch;
 use App\Models\Company;
 use App\Models\HealthBill;
 use App\Models\HealthCashierShift;
@@ -19,6 +20,7 @@ use App\Services\HealthBillingService;
 use App\Services\HealthScopeService;
 use App\Support\NestErps;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -108,6 +110,53 @@ final class LabReceptionBillingAcceptanceTest extends TestCase
         $this->assertSame(1, HealthPayment::where('company_id', $company->id)->where('kind', HealthPayment::KIND_REFUND)->count());
     }
 
+    public function test_registration_from_lab_returns_to_intake_with_the_new_patient_selected(): void
+    {
+        [$company, , $existing, $test] = $this->labReception();
+        $this->actingAs($this->staff($company, 'health_receptionist'), 'health');
+        $registration = route('health.patients.create', ['lab_intake' => 1]);
+
+        $this->get(route('health.lab.orders.create'))->assertOk()->assertSee($registration, false);
+        $this->get($registration)->assertOk()->assertSee('name="lab_intake" value="1"', false);
+        $response = $this->post(route('health.patients.store'), [
+            'name' => 'New Fictional Lab Patient', 'lab_intake' => '1',
+        ])->assertSessionHas('success');
+        $new = HealthPatient::where('company_id', $company->id)->whereKeyNot($existing->id)->sole();
+        $intake = route('health.lab.orders.create', ['patient_id' => $new->id]);
+        $response->assertRedirect($intake);
+
+        $form = $this->get($intake)->assertOk()->assertViewHas('selectedPatientId', $new->id)
+            ->assertSee('value="'.$new->id.'" selected', false)->assertDontSee($existing->mrn);
+        $this->post(route('health.lab.orders.store'), [
+            'patient_id' => $new->id, 'test_ids' => [$test->id], 'request_key' => $form->viewData('requestKey'),
+        ])->assertSessionHas('success');
+        $this->assertSame($new->id, HealthLabOrder::where('company_id', $company->id)->sole()->health_patient_id);
+    }
+
+    public function test_lab_intake_cannot_preselect_an_inaccessible_or_inactive_patient(): void
+    {
+        [$company, , $existing] = $this->labReception();
+        $frontDesk = $this->staff($company, 'health_receptionist');
+        $assigned = Branch::create(['company_id' => $company->id, 'name' => 'Reception', 'is_active' => true]);
+        $other = Branch::create(['company_id' => $company->id, 'name' => 'Other', 'is_active' => true]);
+        DB::table('branch_user')->insert(['branch_id' => $assigned->id, 'user_id' => $frontDesk->id]);
+        $foreign = Company::create(['name' => 'Other Fictional Company', 'ntn' => 'LAB-OTHER-TEST']);
+
+        $this->actingAs($frontDesk, 'health');
+        $this->get(route('health.lab.orders.create', ['patient_id' => $existing->id]))->assertOk();
+        foreach ([
+            ['company_id' => $foreign->id],
+            ['branch_id' => $other->id],
+            ['is_confidential' => true],
+            ['is_active' => false],
+        ] as $overrides) {
+            $patient = HealthPatient::create($overrides + [
+                'company_id' => $company->id, 'name' => 'Unavailable Fixture', 'mrn' => (string) Str::uuid(), 'is_active' => true,
+            ]);
+            $this->getJson(route('health.lab.orders.create', ['patient_id' => $patient->id]))->assertNotFound();
+        }
+    }
+
     private function labReception(): array
     {
         $modules = json_encode(['lab', 'accounts']);
@@ -128,8 +177,9 @@ final class LabReceptionBillingAcceptanceTest extends TestCase
         $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
         $this->actingAs($reception, 'health');
         $this->get(route('health.patients.create'))->assertOk();
-        $this->post(route('health.patients.store'), ['name' => 'Fictional Lab Patient'])->assertSessionHas('success');
+        $registration = $this->post(route('health.patients.store'), ['name' => 'Fictional Lab Patient'])->assertSessionHas('success');
         $patient = HealthPatient::where('company_id', $company->id)->sole();
+        $registration->assertRedirect(route('health.patients.show', $patient));
         $this->get(route('health.lab.orders.create', ['q' => $patient->mrn]))
             ->assertOk()->assertSee($patient->mrn);
         $this->actingAs($owner, 'health');

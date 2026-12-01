@@ -264,9 +264,18 @@ class HotelCategoryNativeUiTest extends TestCase
         ]);
         $this->actingAs($owner, 'pos');
         $url = route('pos.hotel.stays.statement', $stay->id);
-        $this->get($url)->assertOk()->assertSee('size: 80mm auto')->assertSee('Rs 4,200.00');
-        $this->get($url . '?paper=a4')->assertOk()->assertSee('size: A4')->assertDontSee('id="silent-print"', false);
-        $this->get($url . '?paper=58mm')->assertOk()->assertSee('size: 58mm auto');
+        foreach (['80mm' => $url, '58mm' => $url . '?paper=58mm'] as $paper => $statementUrl) {
+            $this->get($statementUrl)->assertOk()
+                ->assertSee('<meta name="taxnest-print-paper" content="' . $paper . '">', false)
+                ->assertSee('<script src="/js/thermal-print-page.js" defer></script>', false)
+                ->assertDontSee('size: ' . $paper . ' auto')
+                ->assertSee('Rs 4,200.00');
+        }
+        $this->get($url . '?paper=a4')->assertOk()
+            ->assertSee('<meta name="taxnest-print-paper" content="a4">', false)
+            ->assertSee('size: A4')
+            ->assertDontSee('/js/thermal-print-page.js', false)
+            ->assertDontSee('id="silent-print"', false);
 
         $endpoint = route('pos.hotel.stays.statement.silent-print', $stay->id);
         $uuid = 'd28830e3-f368-4df1-9739-778011028402';

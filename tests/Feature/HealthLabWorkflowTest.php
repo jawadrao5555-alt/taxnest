@@ -62,6 +62,12 @@ class HealthLabWorkflowTest extends TestCase
         $this->post(route('health.lab.orders.store'), $data)->assertRedirect($orderUrl);
         $this->assertDatabaseCount('health_lab_orders', 1);
         $this->assertDatabaseCount('health_lab_specimens', 1);
+        $collectionQueue = route('health.lab', ['stage' => 'collection']);
+        $resultQueue = route('health.lab', ['stage' => 'result']);
+        $verificationQueue = route('health.lab', ['stage' => 'verification']);
+        $this->get($collectionQueue)->assertOk()->assertSee('Awaiting collection')->assertSee($order->order_no);
+        $this->get($resultQueue)->assertOk()->assertDontSee($order->order_no);
+        $this->getJson(route('health.lab', ['stage' => 'unknown']))->assertUnprocessable()->assertJsonValidationErrors('stage');
 
         $otherPatient = $this->patient($company, 'DEMO-002');
         $this->postJson(route('health.lab.orders.store'), array_replace($data, ['patient_id' => $otherPatient->id]))
@@ -100,6 +106,8 @@ class HealthLabWorkflowTest extends TestCase
 
         $this->post(route('health.lab.orders.collect', $args), ['specimen_id' => $initial->id])->assertRedirect($orderUrl);
         $this->post(route('health.lab.orders.collect', $args), ['specimen_id' => $initial->id])->assertRedirect($orderUrl);
+        $this->get($collectionQueue)->assertOk()->assertDontSee($order->order_no);
+        $this->get($resultQueue)->assertOk()->assertSee($order->order_no);
         $this->post(route('health.lab.orders.reject', $args), [
             'specimen_id' => $initial->id, 'reason' => 'Fixture rejection',
         ])->assertRedirect($orderUrl);
@@ -108,6 +116,9 @@ class HealthLabWorkflowTest extends TestCase
         $this->assertSame('rejected', $initial->fresh()->status);
         $this->get(route('health.lab', ['q' => $initial->barcode]))->assertOk()->assertDontSee($order->order_no);
         $this->get(route('health.lab', ['q' => $replacement->barcode]))->assertOk()->assertSee($order->order_no);
+        $this->get(route('health.lab', ['stage' => 'collection', 'q' => $replacement->barcode]))
+            ->assertOk()->assertSee($order->order_no);
+        $this->get($resultQueue)->assertOk()->assertDontSee($order->order_no);
         $this->getJson(route('health.lab.orders.label', [...$args, $initial]))->assertNotFound();
         $this->postJson(route('health.lab.orders.collect', $args), ['specimen_id' => $initial->id])
             ->assertUnprocessable()->assertJsonValidationErrors('specimen');
@@ -116,6 +127,8 @@ class HealthLabWorkflowTest extends TestCase
         $result = ['specimen_id' => $replacement->id, 'expected_revision' => 0, 'expected_version' => 0, 'value' => 'First synthetic value'];
         $this->post(route('health.lab.orders.result', $args), $result)->assertRedirect($orderUrl);
         $draft = $item->results()->sole();
+        $this->get($resultQueue)->assertOk()->assertDontSee($order->order_no);
+        $this->get($verificationQueue)->assertOk()->assertSee($order->order_no)->assertDontSee('First synthetic value');
         $this->get($orderUrl)->assertOk()->assertSee('First synthetic value')->assertDontSee('Verify result');
         $this->postJson(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 1])->assertForbidden();
 
@@ -131,6 +144,7 @@ class HealthLabWorkflowTest extends TestCase
         $this->postJson(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 1])
             ->assertUnprocessable()->assertJsonValidationErrors('result');
         $this->post(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 2])->assertRedirect($orderUrl);
+        $this->get($verificationQueue)->assertOk()->assertDontSee($order->order_no);
         $original = $draft->fresh();
         $this->assertEquals($verifier->id, $original->verified_by);
         $pdf = $this->get($report)->assertOk()->assertHeader('Content-Type', 'application/pdf');
@@ -177,11 +191,14 @@ class HealthLabWorkflowTest extends TestCase
         $this->post(route('health.lab.orders.result', $args), $amend + ['amendment_reason' => 'Fixture amendment'])->assertRedirect($orderUrl);
         $amended = $item->results()->firstOrFail();
         $this->get($report)->assertOk();
+        $this->get($verificationQueue)->assertOk()->assertSee($order->order_no)->assertSee('1 of 1 verified')
+            ->assertDontSee('Amended synthetic value');
         $this->postJson(route('health.lab.orders.verify', $args), ['result_id' => $amended->id, 'result_version' => 1])
             ->assertUnprocessable()->assertJsonValidationErrors('result');
 
         $this->actingAs($verifier, 'health');
         $this->post(route('health.lab.orders.verify', $args), ['result_id' => $amended->id, 'result_version' => 1])->assertRedirect($orderUrl);
+        $this->get($verificationQueue)->assertOk()->assertDontSee($order->order_no);
         $this->assertSame('Edited synthetic value', $draft->fresh()->value);
         $this->assertSame('Amended synthetic value', $amended->fresh()->value);
         $this->assertEquals($verifier->id, $amended->fresh()->verified_by);
@@ -216,12 +233,16 @@ class HealthLabWorkflowTest extends TestCase
         ]))->assertRedirect();
         $private = HealthLabOrder::query()->where('health_patient_id', $confidential->id)->sole();
         $this->get(route('health.lab'))->assertOk()->assertSee($order->order_no)->assertSee($private->order_no);
+        $queue = route('health.lab', ['stage' => 'collection']);
+        $this->get($queue)->assertOk()->assertSee($order->order_no)->assertSee($private->order_no);
 
         $this->actingAs($outside, 'health');
+        $this->get($queue)->assertOk()->assertDontSee($order->order_no)->assertDontSee($private->order_no);
         $this->getJson(route('health.lab.orders.show', $order))->assertNotFound();
         $this->getJson(route('health.lab.catalogue.edit', $test))->assertNotFound();
 
         $this->actingAs($secondTech, 'health');
+        $this->get($queue)->assertOk()->assertDontSee($order->order_no);
         $this->get(route('health.lab'))->assertOk()->assertDontSee($order->order_no);
         $this->getJson(route('health.lab.orders.show', $order))->assertNotFound();
         $this->postJson(route('health.lab.orders.collect', [$order, $order->items()->firstOrFail()]), [
@@ -229,6 +250,7 @@ class HealthLabWorkflowTest extends TestCase
         ])->assertNotFound();
 
         $this->actingAs($frontDesk, 'health');
+        $this->get($queue)->assertOk()->assertSee($order->order_no)->assertDontSee($private->order_no);
         $this->get(route('health.lab'))->assertOk()->assertSee($order->order_no)->assertDontSee($private->order_no);
         $this->getJson(route('health.lab.orders.show', $private))->assertNotFound();
         $this->get(route('health.lab.orders.report', $order))->assertForbidden();
@@ -237,7 +259,80 @@ class HealthLabWorkflowTest extends TestCase
         $this->actingAs($owner, 'health');
         $company->update(['health_modules' => json_encode(['accounts'])]);
         HealthModuleService::forget();
+        $this->get($queue)->assertForbidden();
         $this->get(route('health.lab.orders.show', $order))->assertForbidden();
+    }
+
+    public function test_scanned_barcode_must_belong_to_the_item_at_the_worklist_stage(): void
+    {
+        $company = $this->makeWorkspace('lab', 'LAB-WORKLIST-BARCODE');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $patient = $this->patient($company, 'SCOPED-SCAN');
+        $testIds = [];
+        foreach (['SCAN-A', 'SCAN-B'] as $code) {
+            $testIds[] = HealthLabTest::create([
+                'company_id' => $company->id, 'code' => $code, 'name' => 'Synthetic '.$code,
+                'price_paisa' => 1000, 'is_active' => true,
+            ])->id;
+        }
+        $this->actingAs($owner, 'health');
+        $this->post(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id, 'test_ids' => $testIds, 'request_key' => (string) Str::uuid(),
+        ])->assertRedirect();
+        $order = HealthLabOrder::query()->sole();
+        [$first, $second] = $order->items()->oldest('id')->get()->all();
+        $collected = $first->specimens()->sole();
+        $pending = $second->specimens()->sole();
+        $this->post(route('health.lab.orders.collect', [$order, $first]), ['specimen_id' => $collected->id])
+            ->assertRedirect(route('health.lab.orders.show', $order));
+
+        $worklist = fn (string $stage, string $query) => $this->get(route('health.lab', [
+            'stage' => $stage, 'q' => $query,
+        ]))->assertOk();
+        $worklist('collection', $collected->barcode)->assertDontSee($order->order_no);
+        $worklist('collection', $pending->barcode)->assertSee($order->order_no);
+        $worklist('result', $pending->barcode)->assertDontSee($order->order_no);
+        $worklist('result', $collected->barcode)->assertSee($order->order_no);
+        $worklist('collection', $order->order_no)->assertSee($order->order_no);
+        $worklist('collection', $patient->mrn)->assertSee($order->order_no);
+    }
+
+    public function test_lab_worklist_pagination_keeps_search_stage_and_branch_scope(): void
+    {
+        $company = $this->makeWorkspace('hospital', 'LAB-WORKLIST-PAGES');
+        $main = Branch::create(['company_id' => $company->id, 'name' => 'Main', 'is_active' => true]);
+        $other = Branch::create(['company_id' => $company->id, 'name' => 'Other', 'is_active' => true]);
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $technician = $this->staff($company, 'health_lab_tech');
+        DB::table('branch_user')->insert(['branch_id' => $main->id, 'user_id' => $technician->id]);
+
+        $patient = $this->patient($company, 'PAGE-QA', $main);
+        $unmatched = $this->patient($company, 'PAGE-OTHER', $main);
+        $outsideBranch = $this->patient($company, 'PAGE-BRANCH', $other);
+        $created = now()->toDateTimeString();
+        for ($i = 0; $i < 21; $i++) {
+            $this->operationsOrder($owner, $patient, $created);
+        }
+        $eligibleIds = HealthLabOrder::query()->where('health_patient_id', $patient->id)->latest('id')->pluck('id')->all();
+        $this->operationsOrder($owner, $patient, $created, verified: true);
+        $this->operationsOrder($owner, $unmatched, $created);
+        $this->operationsOrder($owner, $outsideBranch, $created);
+
+        $this->actingAs($technician, 'health');
+        $filters = ['stage' => 'collection', 'q' => 'page-qa'];
+        $page = $this->get(route('health.lab', $filters))->assertOk()->viewData('orders');
+        $this->assertSame(21, $page->total());
+        $this->assertSame(array_slice($eligibleIds, 0, 20), $page->getCollection()->modelKeys());
+
+        $next = $page->nextPageUrl();
+        $this->assertNotNull($next);
+        parse_str((string) parse_url($next, PHP_URL_QUERY), $query);
+        $this->assertEquals($filters + ['page' => '2'], $query);
+        $lastPage = $this->get($next)->assertOk()->viewData('orders');
+        $this->assertSame(array_slice($eligibleIds, 20), $lastPage->getCollection()->modelKeys());
+
+        $unfiltered = $this->get(route('health.lab', ['stage' => 'collection']))->assertOk()->viewData('orders');
+        $this->assertSame(22, $unfiltered->total(), 'The technician must not see another branch in the queue count');
     }
 
     public function test_opd_visit_links_a_lab_order_with_the_scoped_encounter_context(): void

@@ -9,7 +9,12 @@
       label.textContent = name + (printers.some(p => p.name === name) ? '' : ' (abhi offline / unavailable)');
       const select = document.createElement('select');
       select.style.cssText = 'display:block;width:100%;padding:8px;margin:5px 0 12px;color:#111;';
-      for (const [value, text] of [['', 'Windows paper setting (pehle jaisa)'], ['58', '58mm roll — content ke mutabiq lambai'], ['80', '80mm roll — content ke mutabiq lambai']]) {
+      for (const [value, text] of [
+        ['', 'Receipt paper setting'],
+        ['driver', 'Windows paper setting'],
+        ['58', '58mm roll — content ke mutabiq lambai'],
+        ['80', '80mm roll — content ke mutabiq lambai'],
+      ]) {
         const option = document.createElement('option');
         option.value = value;
         option.textContent = text;
@@ -17,7 +22,7 @@
       }
       select.value = Object.hasOwn(profiles, name) ? String(profiles[name]) : '';
       select.addEventListener('change', () => {
-        if (select.value) Object.defineProperty(profiles, name, {value: Number(select.value), writable: true, enumerable: true, configurable: true});
+        if (select.value) Object.defineProperty(profiles, name, {value: select.value === 'driver' ? 'driver' : Number(select.value), writable: true, enumerable: true, configurable: true});
         else delete profiles[name];
       });
       label.appendChild(select);

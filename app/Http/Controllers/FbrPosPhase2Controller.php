@@ -259,66 +259,73 @@ class FbrPosPhase2Controller extends Controller
             return response()->json(['success' => false, 'message' => __('pos.draft_cart_empty')], 422);
         }
 
-        // Draft keeps the selected customer reference; company-scope the id so
-        // a crafted payload can't attach another shop's customer.
-        $customerId = null;
-        if ($r->filled('customer_id')) {
-            $customerId = PosCustomer::where('company_id', $companyId)
-                ->where('id', (int) $r->input('customer_id'))->value('id');
-        }
-
-        $payload = [
-            'customer_id'    => $customerId,
-            'customer_name'  => $r->input('customer_name'),
-            'customer_phone' => $r->input('customer_phone'),
-            'cart_data'      => $r->input('cart_data'),
-            'total_amount'   => (float) ($r->input('cart_data.total_amount') ?? 0),
-            'items_count'    => $itemsCount,
-            // Saving PARKS the draft (the UI clears the cart and drops
-            // activeDraftId) — release the lock so another cashier can pick
-            // it up immediately instead of waiting out the 5-min expiry.
-            'locked_by_user_id' => null,
-            'lock_time'         => null,
-        ];
-
-        if ($r->filled('draft_id')) {
-            $draftId = (int) $r->input('draft_id');
-            // Race-safe: the UPDATE itself carries the lock predicate — a
-            // competing lock acquired after any read still blocks this write.
-            // Bulk update bypasses Eloquent casts — encode the JSON column.
-            $updated = \App\Models\FbrPosDraft::where('company_id', $companyId)
-                ->where('id', $draftId)
-                ->lockFreeFor((int) $user->id)
-                ->update(array_merge($payload, [
-                    'cart_data'  => json_encode($payload['cart_data']),
-                    'updated_at' => now(),
-                ]));
-            if ($updated) {
-                return response()->json(['success' => true, 'id' => $draftId, 'updated' => true]);
+        return DB::transaction(function () use ($r, $companyId, $user, $itemsCount) {
+            $customerId = $r->filled('customer_id') ? (int) $r->input('customer_id') : null;
+            $saved = $r->filled('draft_id')
+                ? \App\Models\FbrPosDraft::where('company_id', $companyId)->whereKey((int) $r->input('draft_id'))->lockForUpdate()->first()
+                : null;
+            if ($saved && $saved->isLockedForUser((int) $user->id)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('pos.draft_locked_by_user', ['name' => $saved->lockedBy?->name ?? '—']),
+                ], 423);
             }
-            $draft = \App\Models\FbrPosDraft::where('company_id', $companyId)
-                ->with('lockedBy:id,name')->find($draftId);
-            if ($draft) {
-                // 0 affected + row exists: a live FOREIGN lock is a real block;
-                // otherwise the predicate matched but every value was already
-                // identical (same-second double-save) — that's a success.
-                if ($draft->isLockedForUser((int) $user->id)) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => __('pos.draft_locked_by_user', ['name' => $draft->lockedBy?->name ?? '—']),
-                    ], 423);
+            $savedContact = $customerId !== null && (int) ($saved->customer_id ?? 0) === $customerId ? $saved : null;
+            \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone($companyId, $customerId, $r->input('customer_phone'), $savedContact);
+
+            $payload = [
+                'customer_id'    => $customerId,
+                'customer_name'  => $r->input('customer_name'),
+                'customer_phone' => $savedContact ? $savedContact->customer_phone : $r->input('customer_phone'),
+                'cart_data'      => $r->input('cart_data'),
+                'total_amount'   => (float) ($r->input('cart_data.total_amount') ?? 0),
+                'items_count'    => $itemsCount,
+                // Saving PARKS the draft (the UI clears the cart and drops
+                // activeDraftId) — release the lock so another cashier can pick
+                // it up immediately instead of waiting out the 5-min expiry.
+                'locked_by_user_id' => null,
+                'lock_time'         => null,
+            ];
+
+            if ($r->filled('draft_id')) {
+                $draftId = (int) $r->input('draft_id');
+                // Race-safe: the UPDATE itself carries the lock predicate — a
+                // competing lock acquired after any read still blocks this write.
+                // Bulk update bypasses Eloquent casts — encode the JSON column.
+                $updated = \App\Models\FbrPosDraft::where('company_id', $companyId)
+                    ->where('id', $draftId)
+                    ->lockFreeFor((int) $user->id)
+                    ->update(array_merge($payload, [
+                        'cart_data'  => json_encode($payload['cart_data']),
+                        'updated_at' => now(),
+                    ]));
+                if ($updated) {
+                    return response()->json(['success' => true, 'id' => $draftId, 'updated' => true]);
                 }
-                return response()->json(['success' => true, 'id' => $draftId, 'updated' => true]);
+                $draft = \App\Models\FbrPosDraft::where('company_id', $companyId)
+                    ->with('lockedBy:id,name')->find($draftId);
+                if ($draft) {
+                    // 0 affected + row exists: a live FOREIGN lock is a real block;
+                    // otherwise the predicate matched but every value was already
+                    // identical (same-second double-save) — that's a success.
+                    if ($draft->isLockedForUser((int) $user->id)) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => __('pos.draft_locked_by_user', ['name' => $draft->lockedBy?->name ?? '—']),
+                        ], 423);
+                    }
+                    return response()->json(['success' => true, 'id' => $draftId, 'updated' => true]);
+                }
+                // Stale id (deleted elsewhere) → fall through to create.
             }
-            // Stale id (deleted elsewhere) → fall through to create.
-        }
 
-        $draft = \App\Models\FbrPosDraft::create(array_merge($payload, [
-            'company_id' => $companyId,
-            'user_id'    => $user->id,
-        ]));
+            $draft = \App\Models\FbrPosDraft::create(array_merge($payload, [
+                'company_id' => $companyId,
+                'user_id'    => $user->id,
+            ]));
 
-        return response()->json(['success' => true, 'id' => $draft->id]);
+            return response()->json(['success' => true, 'id' => $draft->id]);
+        });
     }
 
     public function listDrafts()

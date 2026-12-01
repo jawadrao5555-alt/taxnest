@@ -37,13 +37,29 @@ class PosLiveVideoIssueRegressionTest extends TestCase
 
     public function test_customer_search_keeps_selection_until_an_explicit_replacement_or_clear(): void
     {
-        $blade = file_get_contents(resource_path('views/pos/universal.blade.php'));
-        $start = strpos($blade, 'onCustomerPhoneInput()');
-        $end = strpos($blade, '// Item #2', $start);
-        $input = substr($blade, $start, $end - $start);
+        foreach (['pos', 'fbr-pos'] as $panel) {
+            $blade = file_get_contents(resource_path("views/{$panel}/universal.blade.php"));
+            $input = substr($blade, strpos($blade, '        onCustomerPhoneInput() {'));
+            $input = strstr($input, "\n        },", true);
+            $clear = substr($blade, strpos($blade, '        clearCustomerInput() {'));
+            $clear = strstr($clear, "\n        },", true);
 
-        $this->assertStringContainsString('this.selectedCustomer && q.length === 0', $input);
-        $this->assertSame(1, substr_count($input, 'this.selectedCustomer = null'));
-        $this->assertStringContainsString('Number(this.selectedCustomer?.id) !== selectedId', $blade);
+            // Search edit or a browser's native search-field reset is not a
+            // customer removal. The separate clear control is intentional.
+            $this->assertStringContainsString('this.searchCustomerByPhone(q)', $input);
+            $this->assertStringNotContainsString('this.selectedCustomer =', $input);
+            $this->assertStringNotContainsString('this.clearCustomerInput()', $input);
+            $this->assertStringContainsString('this.selectedCustomer = null', $clear);
+            $this->assertStringContainsString('this.customerAddresses = []', $clear);
+            $this->assertStringContainsString("this.selectedDeliveryAddress = ''", $clear);
+            $this->assertStringContainsString('@click="clearCustomerInput(); showCustomerPicker = false"', $blade);
+
+            $enrichment = substr($blade, strpos($blade, '        async selectCustomerWithStats(c) {'));
+            $enrichment = strstr($enrichment, "\n        },", true);
+            $guard = strpos($enrichment, 'if (this.selectedCustomer !== selected || Number(data.customer?.id) !== Number(c.id)) return;');
+            $this->assertNotFalse($guard);
+            $this->assertLessThan(strpos($enrichment, 'this.customerStats = data.stats'), $guard);
+            $this->assertLessThan(strpos($enrichment, 'this.selectedCustomer.address = data.customer.address'), $guard);
+        }
     }
 }

@@ -7,9 +7,10 @@
     if (!$lines) $lines = [['label' => $receipt->fee_head_label ?? __('pos.school_head_'.$receipt->fee_head), 'amount_paisa' => $receipt->amount_paisa]];
     $method = in_array($receipt->payment_method ?? 'cash', ['cash','card','bank'], true) ? ($receipt->payment_method ?? 'cash') : 'cash';
 @endphp
+@include('pos.partials.print-paper', ['printPaper' => $print['paper']])
 <style>
 .school-receipt{width:{{ $paperWidth }};max-width:100%;margin:18px auto;overflow-wrap:anywhere;color:#111}.school-receipt-logo{display:block;max-width:32mm;max-height:24mm;object-fit:contain;margin:0 auto 8px}.school-receipt h1,.school-receipt h2{font-size:19px}.school-receipt dl{font-size:13px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.school-receipt table{table-layout:fixed;font-size:13px}.school-receipt td,.school-receipt th{padding:6px 2px}.school-receipt .total{font-size:22px}.school-receipt .receipt-brand{text-align:{{ $print['center'] ? 'center' : 'start' }}}
-@media print{ @page{size:{{ $print['paper'] === 'a4' ? 'A4 portrait' : $print['paper'].' auto' }};margin:{{ $print['paper'] === 'a4' ? '15mm' : '0' }}} main{width:{{ $paperWidth }}!important;max-width:{{ $paperWidth }}!important;padding:{{ $print['margin_mm'] }}mm!important;margin:0 auto!important}main> :not(.school-receipt){display:none!important}.school-receipt{width:100%;margin:0;border:0;border-radius:0;box-shadow:none;padding:0}.school-receipt .notice{padding:5px;font-size:11px}.school-receipt h1,.school-receipt h2{font-size:16px}.school-receipt dl,.school-receipt table{font-size:11px}}
+@media print{ @page{@if($print['paper'] === 'a4') size:A4 portrait; @endif margin:{{ $print['paper'] === 'a4' ? '15mm' : '0' }}} main{width:{{ $paperWidth }}!important;max-width:{{ $paperWidth }}!important;padding:{{ $print['margin_mm'] }}mm!important;margin:0 auto!important}main> :not(.school-receipt){display:none!important}.school-receipt{width:100%;margin:0;border:0;border-radius:0;box-shadow:none;padding:0}.school-receipt .notice{padding:5px;font-size:11px}.school-receipt h1,.school-receipt h2{font-size:16px}.school-receipt dl,.school-receipt table{font-size:11px}}
 </style>
 @include('fbr-pos.partials.collection-receipt-design')
 @if($preview ?? false)<div id="school-print-preview-notice" class="notice no-print">{{ __('school_print.preview_notice') }}</div>@endif

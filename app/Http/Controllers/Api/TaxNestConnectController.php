@@ -20,12 +20,20 @@ final class TaxNestConnectController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
+    public function capabilities(Request $request, SandboxIntake $intake): JsonResponse
+    {
+        return response()->json($intake->capabilities($request->bearerToken()))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function store(Request $request, SandboxIntake $intake): JsonResponse
     {
         abort_unless(config('taxnest-connect.enabled') === true, 404);
         abort_unless($request->isJson(), 415);
         abort_unless(strlen($request->getContent()) <= 32768, 413);
-        return response()->json($intake->submit($request->bearerToken(), $request->json()->all()), 202)
+        abort_unless(in_array($request->header('X-Connect-Mode'), [null, 'intake-only'], true), 422);
+        return response()->json($intake->submit($request->bearerToken(), $request->json()->all(),
+            $request->header('X-Connect-Mode') === 'intake-only'), 202)
             ->header('Cache-Control', 'private, no-store');
     }
 

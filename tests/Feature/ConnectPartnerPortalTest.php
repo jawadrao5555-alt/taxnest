@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Branch;
 use App\Models\Company;
+use App\Models\User;
 use App\Models\Franchise;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -63,6 +65,88 @@ class ConnectPartnerPortalTest extends TestCase
             ->assertRedirect('/franchise/login');
     }
 
+    public function test_owner_shares_one_branch_and_revokes_without_duplicate_audit_events(): void
+    {
+        config(['taxnest-connect-partner.enabled' => true]);
+        $partner = $this->franchise('the-partner');
+        $company = $this->company($partner, 'Synthetic approved owner company', 'approved');
+        $branch = $this->branch($company, 'Opted-in branch', 'CN-A');
+        $unshared = $this->branch($company, 'Unshared branch', 'CN-B');
+        $owner = $this->user($company, 'company_admin', 'consenting-owner');
+        $share = route('fbrpos.connect-partner.share', $branch->id);
+        $revoke = route('fbrpos.connect-partner.revoke', $branch->id);
+        $partnerView = route('franchise.connect.customers.show', $company->id);
+        $consentScreen = route('fbrpos.connect-partner.consent');
+
+        $this->actingAs($partner, 'franchise')->get($partnerView)->assertOk()->assertDontSee($branch->name);
+        $this->actingAs($owner, 'fbrpos')->get($consentScreen)
+            ->assertOk()->assertSee($branch->name)->assertSee($partner->name)->assertSee('Record consent');
+        $this->post($share, ['partner_id' => $partner->id])->assertRedirect($consentScreen);
+        $this->post($share, ['partner_id' => $partner->id])->assertRedirect($consentScreen);
+        $this->assertDatabaseCount('connect_partner_branch_grants', 1);
+        $this->assertDatabaseHas('audit_logs', [
+            'company_id' => $company->id, 'user_id' => $owner->id, 'action' => 'connect_partner_branch_consent_recorded',
+        ]);
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('audit_logs')
+            ->where('action', 'connect_partner_branch_consent_recorded')->count());
+
+        $this->actingAs($partner, 'franchise')->get($partnerView)
+            ->assertOk()->assertDontSee($branch->name)->assertDontSee($unshared->name)
+            ->assertDontSee($branch->address)->assertDontSee($branch->code);
+        $this->actingAs($owner, 'fbrpos')->post($revoke)->assertRedirect($consentScreen);
+        $this->post($revoke)->assertRedirect($consentScreen);
+        $this->assertDatabaseHas('audit_logs', [
+            'company_id' => $company->id, 'user_id' => $owner->id, 'action' => 'connect_partner_branch_consent_revoked',
+        ]);
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('audit_logs')
+            ->where('action', 'connect_partner_branch_consent_revoked')->count());
+        $this->actingAs($partner, 'franchise')->get($partnerView)->assertOk()->assertDontSee($branch->name);
+    }
+
+    public function test_employee_cross_company_and_stale_partner_actions_do_not_grant_access(): void
+    {
+        config(['taxnest-connect-partner.enabled' => true]);
+        $partner = $this->franchise('old-assignment');
+        $replacement = $this->franchise('new-assignment');
+        $company = $this->company($partner, 'Synthetic owner company', 'approved');
+        $other = $this->company($replacement, 'Synthetic other owner company', 'approved');
+        $branch = $this->branch($company, 'Owned branch', 'CN-C');
+        $foreignBranch = $this->branch($other, 'Foreign branch', 'CN-D');
+        $owner = $this->user($company, 'company_admin', 'authorized-owner');
+        $employee = $this->user($company, 'employee', 'ordinary-employee');
+        $url = route('fbrpos.connect-partner.share', $branch->id);
+
+        $this->actingAs($employee, 'fbrpos')->postJson($url, ['partner_id' => $partner->id])->assertForbidden();
+        $this->actingAs($owner, 'fbrpos')->postJson(
+            route('fbrpos.connect-partner.share', $foreignBranch->id), ['partner_id' => $partner->id],
+        )->assertNotFound();
+
+        Company::query()->whereKey($company->id)->update(['franchise_id' => $replacement->id]);
+        $this->postJson($url, ['partner_id' => $partner->id])->assertConflict()->assertJsonFragment(['message' => 'The assigned partner changed. Reopen consent settings and review the current assignment.']);
+        $this->assertDatabaseCount('connect_partner_branch_grants', 0);
+    }
+
+    private function user(Company $company, string $role, string $label): User
+    {
+        return User::query()->create([
+            'company_id' => $company->id,
+            'name' => 'Fictional '.$label,
+            'email' => $label.'@example.test',
+            'password' => 'fictional-test-password',
+            'role' => $role,
+            'product_type' => 'fbrpos',
+            'is_active' => true,
+        ]);
+    }
+
+    private function branch(Company $company, string $name, string $code): Branch
+    {
+        return Branch::query()->create([
+            'company_id' => $company->id, 'name' => $name, 'code' => $code,
+            'is_active' => true, 'address' => 'Private synthetic address',
+        ]);
+    }
+
     private function franchise(string $label): Franchise
     {
         return Franchise::query()->create([
@@ -83,6 +167,8 @@ class ConnectPartnerPortalTest extends TestCase
             'franchise_id' => $franchise->id,
             'product_type' => 'fbrpos',
             'status' => $status,
+            'company_status' => $status === 'approved' ? 'active' : 'pending',
+            'fbr_pos_enabled' => true,
         ])->save();
 
         return $company;

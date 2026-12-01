@@ -1,7 +1,9 @@
-title: "PRA POS mein regular customer reminders ab asani se hatayein"
+title: "POS mein customer details aur thermal printing behtar"
 audience: pos
 type: improvement
 points:
-  - "Dashboard par Regular customers gone quiet mein ek reminder hatane ke liye us ke saamne × dabayein."
-  - "Saare maujooda reminders ek saath hatane ke liye Dismiss all dabayein. Customer aur order history mehfooz rahegi."
-  - "Hide this card se card chhupa dein. Dobara dikhane ke liye Customize POS mein Show this card dabayein."
+  - "Delivery cart mein selected customer ka naam, mobile aur address aik jagah nazar aata hai. Takeaway aur Dine-In mein yeh details chhupi rehti hain."
+  - "Order type badalne par selected customer apni jagah rehta hai. Receipt reprint par order mein saved customer details aati hain."
+  - "Day Close ke baad dobara sync honay wala order doosri sale create nahi karta."
+  - "VOID KOT par cancel ki gayi items ki quantity sahi nazar aati hai."
+  - "Supported 58mm aur 80mm thermal printers ke liye receipt ki lambai items, totals aur footer ke mutabiq tay hoti hai."

@@ -1166,7 +1166,7 @@ class PosCallerIdController extends Controller
                 $w->orWhere('customer_id', $customerId);
             }
             if ($variants) {
-                $w->orWhereIn('customer_phone', $variants);
+                $w->orWhere(fn ($legacy) => $legacy->whereNull('customer_id')->whereIn('customer_phone', $variants));
             }
         });
         $last = $q->orderByDesc('id')->first();
@@ -1281,15 +1281,11 @@ class PosCallerIdController extends Controller
             return null;
         }
 
-        $customer = PosCustomer::where('company_id', $companyId)
-            ->whereIn('phone', $variants)->orderByDesc('id')->first();
-        if (!$customer && strlen($phone) >= 9) {
-            $last7 = substr($phone, -7);
-            $candidates = PosCustomer::where('company_id', $companyId)
-                ->whereNotNull('phone')->where('phone', 'like', '%' . $last7 . '%')
-                ->limit(25)->get();
-            $customer = $candidates->first(fn ($c) => PkPhone::normalize($c->phone) === $phone);
+        $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches($companyId, $phone);
+        if ($matches->count() > 1) {
+            return null; // A shared number has no automatic customer or address.
         }
+        $customer = $matches->first();
 
         // Bill history: by customer_id when known, else by raw phone variants
         // (walk-in bills store the phone without a customer row).
@@ -1297,11 +1293,8 @@ class PosCallerIdController extends Controller
         $txn->where(function ($q) use ($customer, $variants) {
             if ($customer) {
                 $q->orWhere('customer_id', $customer->id);
-                if ($customer->phone) {
-                    $q->orWhere('customer_phone', $customer->phone);
-                }
             }
-            $q->orWhereIn('customer_phone', $variants);
+            $q->orWhere(fn ($legacy) => $legacy->whereNull('customer_id')->whereIn('customer_phone', $variants));
         });
 
         $typeReady = Schema::hasColumn('pos_transactions', 'transaction_type');

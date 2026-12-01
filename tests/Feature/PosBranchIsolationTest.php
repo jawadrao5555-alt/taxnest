@@ -1192,6 +1192,36 @@ class PosBranchIsolationTest extends TestCase
         $this->assertSame($cityId, $branch, 'a foreign branch id must fall back to the session branch');
     }
 
+    public function test_fresh_offline_bill_cannot_choose_an_unassigned_own_company_branch(): void
+    {
+        [$companyId, $mainId, $cityId] = $this->seedTwoBranchShop();
+        $cashier = $this->makeUser($companyId, [
+            'role' => 'user', 'pos_role' => 'pos_cashier', 'default_branch_id' => $cityId,
+        ]);
+        $uuid = 'uuid-unassigned-branch';
+        $this->actingAs($cashier, 'pos')->withSession([BranchContextService::SESSION_KEY => $cityId])
+            ->postJson('/pos/invoice/store', $this->storePayload([
+                'offline_uuid' => $uuid, 'offline_branch_id' => $mainId,
+            ]))->assertForbidden();
+        $this->assertDatabaseMissing('pos_transactions', ['company_id' => $companyId, 'offline_uuid' => $uuid]);
+    }
+
+    public function test_foreign_offline_branch_tag_never_reveals_existing_receipt_identity(): void
+    {
+        [$companyId, , $cityId] = $this->seedTwoBranchShop();
+        $owner = $this->makeUser($companyId);
+        $uuid = 'uuid-foreign-replay';
+        $this->sellFromBranch($owner, $cityId, ['offline_uuid' => $uuid, 'offline_branch_id' => $cityId]);
+        $foreignCompanyId = $this->makeCompany(['name' => 'Synthetic foreign shop']);
+        $foreignBranchId = $this->makeBranch($foreignCompanyId, 'Foreign branch', true);
+        $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $cityId])
+            ->postJson('/pos/invoice/store', $this->storePayload([
+                'offline_uuid' => $uuid, 'offline_branch_id' => $foreignBranchId,
+            ]))->assertForbidden()->assertJsonMissingPath('transaction_id')->assertJsonMissingPath('invoice_number');
+        $this->assertSame(1, DB::table('pos_transactions')->where('company_id', $companyId)
+            ->where('offline_uuid', $uuid)->count());
+    }
+
     // ════════════════════════════════════════════════════════════════════════
     // 4. CASHIER LOCK + PACKAGE QUOTA
     // ════════════════════════════════════════════════════════════════════════

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -26,7 +27,12 @@ final class ConnectBrandingPreviewTest extends TestCase
         $this->get($path)->assertForbidden();
         $this->put($path, $this->settings())->assertForbidden();
 
-        $this->actingAs($this->admin('super_admin'), 'admin')->withSession(['impersonation.readonly' => true]);
+        // A real impersonation grant is required; the web guard clears an orphaned flag.
+        $actor = $this->admin('super_admin');
+        $companyUser = User::factory()->create(['company_id' => $company->id, 'is_active' => true]);
+        $this->actingAs($companyUser, 'web')->actingAs($actor, 'admin')->withSession(['impersonation' => [
+            'guard' => 'web', 'admin_id' => $actor->id, 'company_id' => $company->id, 'readonly' => true,
+        ]]);
         $this->put($path, $this->settings())->assertForbidden();
         $this->assertDatabaseCount('connect_brand_profiles', 0);
     }

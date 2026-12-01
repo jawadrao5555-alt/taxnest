@@ -16,8 +16,11 @@
     <p><strong>Sandbox contract preview only.</strong> This page cannot submit invoices, create credentials, or operate an Agent.</p>
     <p>These examples describe the proposed Connect foundation in PR #501, not a production API guarantee.</p>
 
-    <h2>Submit a finalized invoice</h2>
-    <p><code>POST /api/connect/v1/invoices</code> with JSON and a branch-scoped sandbox bearer credential issued by a SaaS administrator.</p>
+    <h2>Check isolated sandbox capabilities</h2>
+    <p><code>GET /api/connect/v1/capabilities</code> with the same sandbox bearer. Confirm sandbox authorization, <code>fiscal_dispatch: off</code> and <code>intake_only_ready: true</code>. Use an operator-verified isolated instance; these fields do not prove server identity.</p>
+
+    <h2>Submit a finalized invoice to intake only</h2>
+    <p><code>POST /api/connect/v1/invoices</code> with JSON, <code>X-Connect-Mode: intake-only</code>, and a branch-scoped sandbox bearer credential issued by a SaaS administrator. Stop if the server returns a 409 from the intake-only guard.</p>
     <p>Use a stable <code>external_invoice_id</code>. Send the same normalized invoice on retry; a changed payload under the same ID is a conflict.</p>
     <pre>{{ json_encode($examples['invoice'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) }}</pre>
 
@@ -27,7 +30,7 @@
     <p>Never fabricate the fiscal number or QR, or print pending invoices as fiscal. After a timeout, check the original reference or retry the unchanged invoice identity; never create another one simply because a response was lost.</p>
 
     <h2>Not available in this preview</h2>
-    <p>The guarded Lab IMS sandbox bridge is separate. Real FBR acceptance, Digital Invoicing, PRA EIMS, Universal Agent Local API, and production onboarding are not verified by this page.</p>
+    <p><code>X-Connect-Mode: ims-preview</code> with <code>connect-ims-v1</code> checks IMS format without saving or dispatching. The guarded Lab IMS sandbox bridge is separate. A local IMS acknowledgement can include a number and QR before central verification; do not label it centrally reported. Real FBR acceptance, Digital Invoicing, PRA EIMS, Universal Agent Local API, and production onboarding are not verified by this page.</p>
 </main>
 </body>
 </html>

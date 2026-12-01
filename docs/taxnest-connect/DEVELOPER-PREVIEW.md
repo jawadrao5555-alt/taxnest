@@ -1,0 +1,26 @@
+# TaxNest Connect developer preview
+
+Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `033f4bfa874051e155936c6b2edbcba58d297dbf`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
+
+## Local developer screen
+
+In a disposable local or testing environment, set `connect-developer.preview` to true in local configuration and sign in to the existing site, then open `/connect/developer`. The switch is off by default and the screen returns 404 in production even if the setting is on. The screen has no invoice database access, API submissions, or credential entry. [Synthetic request and response](../../resources/connect-developer/examples.json).
+
+## Sandbox contract described by the draft
+
+| Operation | Contract |
+| --- | --- |
+| Submit | `POST /api/connect/v1/invoices`, bearer credential, `Content-Type: application/json`; `202` returns a reference and current status. |
+| Lookup | `GET /api/connect/v1/invoices/{reference}`, same credential scope; `200` returns the saved status. A reference in another scope is not visible. |
+| Credentials | Existing SaaS admin issue/rotate/revoke flow creates credentials scoped to company, branch, sandbox and `fbr_pos`. Do not embed them in apps, browser bundles or logs. |
+| Retry | Preserve the original external invoice ID and unchanged normalized data. Same identity and data reuse the reference. Changed payload on the same identity returns `409`. |
+
+Use `Accept: application/json`. Submit only documented fields: original invoice ID, ISO timestamp with offset, PKR, invoice lines, subtotal, discount, tax, invoice total, received amount, and payment method (cash, card, cheque). Use two-decimal strings for money and three-decimal strings for quantities, no floats. The draft checks every line and document total, allows 1–100 lines, and rejects POST bodies above 32 KiB. The synthetic example is not a tax mapping or a valid fiscal dispatch profile.
+
+Typical errors: `401` for an unusable grant, `404` for disabled feature or invisible reference, `409` for identity conflict or an unmet pilot prerequisite, `413` for oversized body, `415` for non-JSON POST, `422` for invalid fields or totals and `429` for throttling. Treat transient errors or uncertain responses as a status-recovery case, not permission to reissue the invoice under another ID.
+
+## Intake is not acceptance
+
+Unbridged intake returns `received` with null fiscal number/QR, `reported: false`, and unknown central verification. A separately guarded Lab-only IMS sandbox pilot reuses the existing reviewed Agent transport and approved mapping; it is not a universal provider dispatcher. Local IMS acknowledgement and central verification are distinct. Use only the saved accepted fiscal reference and the returned QR payload for the same invoice; a 202, queued status, or unknown result does not prove fiscal acceptance. Reprinting must not submit again.
+
+Still to verify before external release: enabled-route, credential-lifecycle and tenant-isolation integration suites; real authorized Lab sandbox acknowledgement and exact receipt QR; provider-specific recovery; stable public contract, DI/PRA, external printing and production onboarding. Do not publish credentials or provider payloads in this guide.

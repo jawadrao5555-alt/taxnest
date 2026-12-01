@@ -1,7 +1,7 @@
-title: "Lab IMS receipts aur patient registration"
-audience: all
-type: feature
+title: "Takeaway calls aur cart mein customer details"
+audience: pos
+category: restaurant
+type: improvement
 points:
-  - "Lab mein vendor bill ID se IMS receipt dhoond kar fiscal number aur QR ke saath print ya reprint kar sakte hain."
-  - "Reprint se FBR ko nayi submission nahi jati. Sandbox receipt par test ka label hota hai."
-  - "Lab order ke dauran patient register karein to order form usi patient ke saath dobara khulta hai."
+  - "Caller ID se Takeaway bill banayein to caller ka number cart mein dikhta hai aur order Takeaway hi rehta hai."
+  - "Takeaway aur Dine-in ke cart mein customer details zarurat par khol ya band kar sakte hain."

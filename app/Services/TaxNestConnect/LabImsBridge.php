@@ -33,6 +33,7 @@ final class LabImsBridge
             if ($existing) {
                 return $existing;
             }
+            abort_unless((bool) $stored->dispatch_intended, 409, 'Original invoice was not authorized for dispatch.');
             // Do not run two vendor intake surfaces for the same pilot scope.
             // This is an additional guard, not a replacement for rollout review.
             abort_unless(Schema::hasTable('lab_ims_fiscal_vendor_grants')

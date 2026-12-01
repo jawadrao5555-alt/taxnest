@@ -5,6 +5,7 @@ namespace App\Http\Controllers\SaasAdmin;
 use App\Http\Controllers\Controller;
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Services\LabImsOnboarding;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -40,8 +41,11 @@ final class ConnectOverviewController extends Controller
         }
 
         $credentialActions = $this->credentialActions($ready, $input);
+        $labPilotCheck = $ready ? $this->labPilotCheck($input) : null;
 
-        return response()->view('admin.connect-overview', compact('ready', 'grantCounts', 'inboxCounts', 'input', 'credentialActions'))
+        return response()->view('admin.connect-overview', compact(
+            'ready', 'grantCounts', 'inboxCounts', 'input', 'credentialActions', 'labPilotCheck',
+        ))
             ->header('Cache-Control', 'private, no-store')
             ->header('Referrer-Policy', 'no-referrer');
     }
@@ -67,6 +71,26 @@ final class ConnectOverviewController extends Controller
         }
 
         return $active ? ['rotate', 'revoke'] : ['issue'];
+    }
+
+    private function labPilotCheck(array $input): ?string
+    {
+        if (!isset($input['company'], $input['branch'])) {
+            return null;
+        }
+        $company = Company::query()->find($input['company']);
+        $branch = (int) $input['branch'];
+        if (!$company || !LabImsOnboarding::eligible($company) || !DB::table('branches')
+            ->where('company_id', $company->id)->where('id', $branch)->where('is_active', true)->exists()) {
+            return null;
+        }
+        if (config('taxnest-connect.lab_ims_pilot') !== true) {
+            return 'Connect Lab IMS pilot is OFF.';
+        }
+
+        return LabImsOnboarding::canDispatch((int) $company->id, $branch, 'sandbox')
+            ? 'Reviewed sandbox transport found. This does not authorize Connect dispatch.'
+            : 'No reviewed Lab IMS sandbox transport for this branch.';
     }
 
     private function scope(string $table, array $input): Builder

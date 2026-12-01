@@ -45,6 +45,14 @@
                 @endif
             </section>
 
+            @if ($labPilotCheck !== null)
+                <section aria-label="Lab IMS setup check">
+                    <h3 class="text-lg font-semibold">Lab IMS setup check</h3>
+                    <p role="status">{{ $labPilotCheck }}</p>
+                    <p>Read-only. An enrolled device does not prove exclusive routing, approved tax mapping, or fiscal acceptance.</p>
+                </section>
+            @endif
+
             <section>
                 <h3 class="text-lg font-semibold">Credential records</h3>
                 <ul class="list-disc ps-5">

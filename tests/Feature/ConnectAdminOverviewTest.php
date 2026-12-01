@@ -164,6 +164,34 @@ final class ConnectAdminOverviewTest extends TestCase
         }
     }
 
+    public function test_lab_pilot_check_is_read_only_and_requires_a_matching_branch(): void
+    {
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        config(['taxnest-connect.enabled' => true, 'taxnest-connect.lab_ims_pilot' => false]);
+        $this->fixtureTables();
+        $lab = Company::create([
+            'name' => 'Fictional Lab IMS', 'ntn' => '4000004', 'product_type' => 'erps',
+            'erps_vertical' => 'health', 'health_org_type' => 'lab',
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $other = Company::create(['name' => 'Fictional Other', 'ntn' => '4000005', 'product_type' => 'erps']);
+        $branch = DB::table('branches')->insertGetId([
+            'company_id' => $lab->id, 'name' => 'Sandbox Lab Branch', 'code' => 'QA-IMS', 'is_active' => true,
+        ]);
+        $foreignBranch = DB::table('branches')->insertGetId([
+            'company_id' => $other->id, 'name' => 'Foreign Branch', 'code' => 'QA-FGN', 'is_active' => true,
+        ]);
+        $scope = self::URL.'?company='.$lab->id.'&branch=';
+        $this->get($scope.$branch)->assertOk()->assertSee('Connect Lab IMS pilot is OFF.');
+        config(['taxnest-connect.lab_ims_pilot' => true]);
+        $this->get($scope.$branch)->assertOk()->assertSee('No reviewed Lab IMS sandbox transport for this branch.')
+            ->assertDontSee('Reviewed sandbox transport found.');
+        $this->get($scope.$foreignBranch)->assertOk()->assertDontSee('Lab IMS setup check')->assertDontSee('Foreign Branch');
+        $this->assertDatabaseCount('connect_api_grants', 0);
+        $this->assertDatabaseCount('connect_invoice_inbox', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+    }
+
     private function fixtureTables(): void
     {
         $scope = static function (Blueprint $table): void {

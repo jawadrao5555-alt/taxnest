@@ -3299,6 +3299,11 @@ Route::post('/admin/companies/{company}/branches/{branch}/lab-ims-vendor-credent
 
 // Real-capable path (disabled by default in both fiscal environments).
 // Connect sandbox intake only; fiscal dispatch remains disabled.
+Route::post('/admin/companies/{company}/branches/{branch}/connect/sandbox/credential/{action}', [
+    \App\Http\Controllers\Api\TaxNestConnectController::class, 'changeGrant',
+])->whereNumber(['company', 'branch'])->whereIn('action', ['issue', 'rotate', 'revoke'])
+    ->middleware(['admin.auth', 'throttle:12,1,connect-admin'])->name('connect.admin.credential');
+
 Route::prefix('api/connect/v1')->middleware(['throttle:60,1,connect-sandbox-api'])
     ->withoutMiddleware($statelessMachine)
     ->controller(\App\Http\Controllers\Api\TaxNestConnectController::class)

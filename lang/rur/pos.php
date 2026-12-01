@@ -4176,6 +4176,8 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'sec_tax_pricing_mode_sub' => 'Menu price mein tax upar se lage ya andar hi shamil ho — apni shop ka style chunein',
     'select' => 'Select karein',
     'select_customer' => 'Customer select karein',
+    'show_cart_customer_details' => 'Customer details dikhayein',
+    'hide_cart_customer_details' => 'Customer details chhupayein',
     'select_ingredient_opt' => 'Ingredient select karein...',
     'select_items_to_return' => 'Return karne ke liye items select karein',
     'select_product' => 'Product select karein',

@@ -4174,6 +4174,8 @@ return [
     'sec_tax_pricing_mode_sub' => 'ٹیکس مینیو پرائس کے اوپر لگے گا یا پہلے سے شامل ہے — اپنی دکان کا طریقہ منتخب کریں',
     'select' => 'سلیکٹ کریں',
     'select_customer' => 'کسٹمر سلیکٹ کریں',
+    'show_cart_customer_details' => 'کسٹمر کی تفصیل دکھائیں',
+    'hide_cart_customer_details' => 'کسٹمر کی تفصیل چھپائیں',
     'select_ingredient_opt' => 'انگریڈینٹ سلیکٹ کریں...',
     'select_items_to_return' => 'واپسی کے لیے آئٹمز سلیکٹ کریں',
     'select_product' => 'پروڈکٹ سلیکٹ کریں',

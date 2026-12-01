@@ -31,7 +31,12 @@ final class TaxNestConnectController extends Controller
         abort_unless(config('taxnest-connect.enabled') === true, 404);
         abort_unless($request->isJson(), 415);
         abort_unless(strlen($request->getContent()) <= 32768, 413);
-        abort_unless(in_array($request->header('X-Connect-Mode'), [null, 'intake-only'], true), 422);
+        abort_unless(in_array($request->header('X-Connect-Mode'), [null, 'intake-only', 'ims-preview'], true), 422);
+        if ($request->header('X-Connect-Mode') === 'ims-preview') {
+            return response()->json($intake->previewIms($request->bearerToken(), $request->json()->all()))
+                ->header('Cache-Control', 'private, no-store');
+        }
+
         return response()->json($intake->submit($request->bearerToken(), $request->json()->all(),
             $request->header('X-Connect-Mode') === 'intake-only'), 202)
             ->header('Cache-Control', 'private, no-store');

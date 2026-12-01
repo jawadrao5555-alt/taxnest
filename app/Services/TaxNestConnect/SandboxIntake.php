@@ -43,6 +43,25 @@ final class SandboxIntake
         });
     }
 
+    /** Inspect the existing IMS plan shape without creating an invoice or dispatch claim. */
+    public function previewIms(?string $token, array $input): array
+    {
+        return $this->authorized($token, function (object $grant) use ($input): array {
+            $plan = UniversalImsPlan::fromInvoice($input);
+
+            return [
+                'mode' => 'ims-preview',
+                'environment' => $grant->environment,
+                'service' => $grant->service,
+                'status' => 'plan_compatible',
+                'line_count' => count($plan['items']),
+                'reported' => false,
+                'fiscal_number' => null,
+                'qr_payload' => null,
+            ];
+        });
+    }
+
     public function capabilities(?string $token): array
     {
         return $this->authorized($token, function (object $grant): array {
@@ -54,6 +73,7 @@ final class SandboxIntake
                 'sandbox_authorized' => true,
                 'fiscal_dispatch' => $off ? 'off' : 'potentially_enabled',
                 'intake_only_supported' => true,
+                'ims_preview_supported' => true,
                 'intake_only_ready' => $off,
                 'production_supported' => false,
                 'invoice_schemas' => ['legacy-service-v1', 'connect-generic-v1', 'connect-ims-v1'],

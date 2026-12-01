@@ -31,7 +31,7 @@ final class ConnectDeveloperReadinessController extends Controller
             : null;
         abort_unless($branch, 403, 'Select an active branch for this lab.');
 
-        $ready = config('taxnest-connect.enabled') === true
+        $credentialActive = config('taxnest-connect.enabled') === true
             && Schema::hasTable('connect_api_grants')
             && Schema::hasTable('connect_invoice_inbox')
             && DB::table('connect_api_grants')->where('company_id', $company->id)
@@ -40,7 +40,8 @@ final class ConnectDeveloperReadinessController extends Controller
 
         return response()->view('connect-developer.readiness', [
             'branchName' => $branch->name,
-            'intakeReady' => $ready,
+            'credentialActive' => $credentialActive,
+            'intakeOnlyReady' => $credentialActive && config('taxnest-connect.lab_ims_pilot') === false,
         ])->header('Cache-Control', 'private, no-store');
     }
 }

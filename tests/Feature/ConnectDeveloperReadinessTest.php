@@ -26,7 +26,8 @@ final class ConnectDeveloperReadinessTest extends TestCase
 
     public function test_pilot_checks_existing_grant_for_only_the_active_branch_and_has_no_secret_output(): void
     {
-        config(['connect-developer.preview' => true, 'taxnest-connect.enabled' => true]);
+        config(['connect-developer.preview' => true, 'taxnest-connect.enabled' => true,
+            'taxnest-connect.lab_ims_pilot' => null]);
         $company = $this->lab('9990506');
         $foreignCompany = $this->lab('9991506');
         $branch = $this->branch($company, 'Synthetic current branch', 'CD1');
@@ -51,9 +52,20 @@ final class ConnectDeveloperReadinessTest extends TestCase
         $this->grant($company->id, $branch, 'sandbox', $secret);
         $response = $this->get(self::URL)->assertOk()
             ->assertSee('Sandbox API credential active for this branch.')
+            ->assertSee('Intake-only demo unavailable: fiscal dispatch is not confirmed OFF.')
             ->assertDontSee($secret)->assertDontSee('Synthetic foreign branch');
         $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
         $this->assertDatabaseCount('connect_api_grants', 4);
+        $this->assertDatabaseCount('connect_invoice_inbox', 0);
+
+        config(['taxnest-connect.lab_ims_pilot' => true]);
+        $this->get(self::URL)->assertOk()->assertSee('Do not send a demo invoice.')
+            ->assertDontSee('Fiscal dispatch is OFF.');
+
+        config(['taxnest-connect.lab_ims_pilot' => false]);
+        $this->get(self::URL)->assertOk()->assertSee('Fiscal dispatch is OFF.')
+            ->assertSee('Confirm the authenticated capabilities response')
+            ->assertDontSee('Do not send a demo invoice.');
         $this->assertDatabaseCount('connect_invoice_inbox', 0);
 
         DB::table('connect_api_grants')->where('token_hash', $secret)->update(['token_hash' => null]);

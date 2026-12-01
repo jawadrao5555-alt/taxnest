@@ -9,8 +9,13 @@
 <main>
     <h1>Connect Lab Sandbox Intake</h1>
     <p>Active branch: {{ $branchName }}</p>
-    @if ($intakeReady)
+    @if ($credentialActive)
         <p>Sandbox API credential active for this branch.</p>
+        @if ($intakeOnlyReady)
+            <p>Fiscal dispatch is OFF. Confirm the authenticated capabilities response before sending an intake-only request.</p>
+        @else
+            <p>Intake-only demo unavailable: fiscal dispatch is not confirmed OFF. Do not send a demo invoice.</p>
+        @endif
     @else
         <p>Sandbox intake not configured for this branch. Contact your TaxNest administrator.</p>
     @endif

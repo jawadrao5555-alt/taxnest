@@ -5,11 +5,11 @@
 <html lang="{{ $urduScript ? 'ur' : 'en' }}" dir="{{ $urduScript ? 'rtl' : 'ltr' }}">
 <head>
     <meta charset="UTF-8">
+    @include('pos.partials.print-paper', ['printPaper' => '58mm'])
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Receipt - {{ $transaction->invoice_number }}</title>
     <style>
         @page {
-            size: 58mm auto;
             margin: 0;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; font-style: normal !important; }
@@ -504,7 +504,7 @@
         @if($transaction->customer_name && $optionVisible('show_customer_name'))
         <tr><td class="info-label">{{ __('pos.receipt_customer') }}:</td><td class="info-value">{{ $transaction->customer_name }}</td></tr>
         @endif
-        @if($transaction->customer_phone && $optionVisible('show_customer_phone', $transaction->order_type === 'delivery' || (bool) $transaction->delivery_address))
+        @if($transaction->customer_phone && $optionVisible('show_customer_phone'))
         <tr><td class="info-label">{{ __('pos.receipt_phone') }}:</td><td class="info-value"><strong>{{ $transaction->customer_phone }}</strong></td></tr>
         @endif
         @if($transaction->delivery_address && $optionVisible('show_delivery_address'))

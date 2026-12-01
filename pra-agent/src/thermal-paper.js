@@ -4,7 +4,18 @@
 function normalizePaperProfiles(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(Object.entries(value).filter(([name, width]) =>
-    name.length > 0 && name.length <= 512 && (width === 58 || width === 80)));
+    name.length > 0 && name.length <= 512 && (width === 58 || width === 80 || width === 'driver')));
+}
+
+async function receiptPaperWidth(contents, deviceName, configuredWidth) {
+  if (!deviceName || configuredWidth === 'driver') return null;
+  const paper = await contents.executeJavaScript(
+    'document.querySelector(\'meta[name="taxnest-print-paper"]\')?.content ?? null',
+  );
+  if (paper === 'a4') return null;
+  // Only documents declaring their paper or queues with an explicit local
+  // profile use custom media. A receipt printer's name does not identify its roll.
+  return configuredWidth ?? (paper === '58mm' || paper === '80mm' ? Number.parseInt(paper, 10) : null);
 }
 
 function measuredPageSize(width, heightPx) {
@@ -71,4 +82,4 @@ async function prepareThermalPaper(contents, width) {
   return pageSize;
 }
 
-module.exports = { normalizePaperProfiles, measuredPageSize, prepareThermalPaper };
+module.exports = { normalizePaperProfiles, receiptPaperWidth, measuredPageSize, prepareThermalPaper };

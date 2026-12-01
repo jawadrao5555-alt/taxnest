@@ -1,8 +1,7 @@
-title: "PRA POS mein Caller ID, delivery address aur printing ki behtari"
-audience: pos
-type: improvement
+title: "Laboratory software ke liye FBR IMS integration"
+audience: all
+type: feature
 points:
-  - "Caller ID par saved customer us waqt khulta hai jab poora number match kare. Agar sirf naam aaye to number poochh kar customer search karein."
-  - "Current Order mein + New dabayen. Full Delivery Address ka box ab zyada khula hai. Optional Label neeche hai."
-  - "Naya Desktop Agent KOT aur receipt bhejne se pehle assigned printer check karta hai. Agar printer available na ho to Printer Settings mein us printer ko check karein."
-  - "Desktop Agent download ke baad files tayyar hone ka status alag dikhata hai."
+  - "Authorized laboratory branches ke liye existing billing software ko TaxNest ke zariye FBR IMS se connect karne ki facility add ki gayi hai."
+  - "IMS acceptance milne par billing software apni receipt ke liye fiscal number aur applicable QR data hasil kar sakta hai."
+  - "Integration har branch ke liye setup aur authorization ke baad enable hoti hai."

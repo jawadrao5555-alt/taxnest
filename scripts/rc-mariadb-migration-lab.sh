@@ -90,6 +90,18 @@ upgrade(){
     clean_php php artisan migrate --force --no-interaction
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     clean_php php "$ROOT/tests/native/rc_mariadb_schema.php"
+    # Rehearse rollback and reapplication of only this release's additive migrations.
+    # The upgrade fixture is fictional and must match before and after each DDL phase.
+    local entitlement=database/migrations/2027_01_01_000047_create_scoped_product_entitlements.php
+    local distribution=database/migrations/2027_01_01_000051_create_distribution_stock_ledger.php
+    local sale_replay=database/migrations/2027_01_01_000052_create_pos_sale_replays.php
+    clean_php php artisan migrate:rollback --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 0 ]] || fail bulk-additive-rollback-did-not-remove-tables
+    clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
+    clean_php php artisan migrate --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 8 ]] || fail bulk-additive-reapplication-missing-tables
+    clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
+    printf '%s\n' "PASS: native additive entitlement and Distribution rollback and reapply preserve legacy data"
     clean_php php artisan migrate --force --no-interaction | grep -q 'Nothing to migrate' || fail non-idempotent-upgrade-migration
 }
 reviewed_callback(){
@@ -100,6 +112,8 @@ reviewed_callback(){
 }
 concurrency(){
     export DB_DATABASE="$FULL_DB"
+    clean_php php "$ROOT/tests/native/rc_pos_offline_day_close_replay.php" | tee "$EVIDENCE_DIR/pos-offline-day-close-replay.log"
+    grep -Fqx "PASS: native POS simultaneous retries acknowledge the original deleted Local cash bill without sale payment close history inventory fiscal or print mutations" "$EVIDENCE_DIR/pos-offline-day-close-replay.log" || fail pos-offline-day-close-replay-missing-proof
     clean_php php "$ROOT/tests/native/rc_mariadb_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_notification_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_staff_discount_concurrency.php"
@@ -187,6 +201,8 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_elaan_scope.php"
     clean_php php "$ROOT/tests/native/rc_pra_incident_timeline.php"
     clean_php php "$ROOT/tests/native/rc_survey_company_response.php"
+    clean_php php "$ROOT/tests/native/rc_distribution_stock_concurrency.php" | tee "$EVIDENCE_DIR/distribution-stock-concurrency.log"
+    grep -Fqx "PASS: native Distribution competing transfers preserve exact stock and replay the original movement pair" "$EVIDENCE_DIR/distribution-stock-concurrency.log" || fail distribution-stock-missing-native-proof
     clean_php php "$ROOT/tests/native/rc_b03_customer_identity.php" | tee "$EVIDENCE_DIR/b03-customer-identity.log"
     grep -Fqx "PASS: six simultaneous actual customer-store controller workers share one canonical identity; native SQL phone variants, foreign country and second tenant preserved" "$EVIDENCE_DIR/b03-customer-identity.log" || fail b03-customer-identity-missing-success-proof
     clean_php php "$ROOT/tests/native/rc_b01_company_state.php" | tee "$EVIDENCE_DIR/b01-company-state.log"

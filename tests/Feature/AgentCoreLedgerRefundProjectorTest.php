@@ -243,6 +243,17 @@ class AgentCoreLedgerRefundProjectorTest extends TestCase
             'cloud_type' => 'pos_customer', 'cloud_id' => $upsert->result['customer_id'],
         ]);
 
+        $rename = $projector->project(Company::findOrFail(1), $this->event('node-customer-renamed'), $this->wire(
+            'customer.upsert',
+            ['name' => 'Ali', 'phone' => '03340000222'],
+            'customer-7f9a'
+        ));
+        $this->assertSame('projected', $rename->status);
+        $this->assertSame($upsert->result['customer_id'], $rename->result['customer_id']);
+        $this->assertDatabaseHas('pos_customers', [
+            'id' => $upsert->result['customer_id'], 'name' => 'Ali', 'phone' => '03001234567',
+        ]);
+
         $waiting = $projector->project(Company::findOrFail(1), $this->event('node-khata'), $this->wire(
             'khata.debit',
             ['amount_cents' => 500, 'reference' => 'sale-not-uploaded'],

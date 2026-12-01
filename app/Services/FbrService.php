@@ -2530,6 +2530,9 @@ class FbrService
 
     public function submitFbrPosTransaction(\App\Models\FbrPosTransaction $transaction): array
     {
+        if ($transaction->company && LabImsOnboarding::eligible($transaction->company)) {
+            return ['status' => 'blocked', 'errors' => ['Lab IMS uses the original authorized Desktop Agent only.']];
+        }
         // Category receipts use the shared transport only through their saved payment route.
         if ($transaction->company?->isLocalCollectionPilot()
             && !CollectionFbrSubmission::canSubmit($transaction)) {

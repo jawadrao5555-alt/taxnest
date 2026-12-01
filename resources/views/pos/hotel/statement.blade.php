@@ -2,6 +2,7 @@
 @php $urduScript = app()->getLocale() === \App\Support\PosLocale::URDU_SCRIPT; @endphp
 <html lang="{{ app()->getLocale() }}">
 <head>
+    @include('pos.partials.print-paper', ['printPaper' => $paper])
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ __('hotel_bill.statement') }} · {{ $stay->stay_number }}</title>
@@ -39,10 +40,8 @@
         .note { border-top: 1px dashed #777; padding-top: 10px; font-size: .85em; line-height: 1.4; }
         @if($paper === 'a4')
         @page { size: A4; margin: 14mm; }
-        @elseif($paper === '58mm')
-        @page { size: 58mm auto; margin: 0; }
         @else
-        @page { size: 80mm auto; margin: 0; }
+        @page { margin: 0; }
         @endif
         @media print {
             html, body { margin: 0; padding: 0; background: white; }

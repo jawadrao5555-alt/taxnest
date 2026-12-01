@@ -42,7 +42,11 @@ test('verified backup and recovery registration precede installation writes',()=
   assert.ok(s.indexOf('echo ready>')<s.indexOf(':copyloop'));
   assert.ok(s.indexOf('fc /b "C:\\Agent A\\resources\\app.asar" "C:\\User Data\\recovery\\backup\\resources\\app.asar"')<s.indexOf('echo ready>'));
   assert.ok(s.indexOf('echo installed>')<s.indexOf(reg.unregister));
-  assert.match(s, /app\.asar \/IS \/R:2 \/W:2/);
+  const copyIndex = s.indexOf('copy /b /y ');
+  const verifyIndex = s.indexOf('fc /b ', copyIndex);
+  assert.ok(copyIndex > s.indexOf('Recopying Agent archive after verification mismatch'));
+  assert.ok(verifyIndex > copyIndex);
+  assert.match(s.slice(copyIndex, verifyIndex), /resources\\app\.asar" ".*resources\\app\.asar"[^\r\n]*\r\nif errorlevel 1 goto restore/);
   assert.match(s,/if errorlevel 1 goto recovery_unavailable/);
   assert.doesNotMatch(s,/taskkill|uninstall/i);
   assert.throws(()=>buildUpdateHandoffScript({...paths,readyPath:undefined}),/paired/);

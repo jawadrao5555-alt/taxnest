@@ -36,5 +36,29 @@
                 <li class="px-4 py-3">No branches exist for this company.</li>
             @endforelse
         </ul>
+        <section aria-labelledby="connect-consent-activity" class="space-y-2">
+            <h2 id="connect-consent-activity" class="text-lg font-semibold">Recent consent activity</h2>
+            <p>The last 25 actions recorded for this company. These actions do not enable partner access.</p>
+            @php($branchNames = $branches->pluck('name', 'id'))
+            <ol class="divide-y rounded border">
+                @forelse($activity as $event)
+                    <li class="flex flex-wrap justify-between gap-2 px-4 py-3">
+                        <span>{{ $event['recorded'] ? 'Consent recorded' : 'Consent revoked' }}
+                            @if($event['branch_id'] > 0)
+                                · {{ $branchNames->get($event['branch_id']) ?? ('Branch #'.$event['branch_id']) }}
+                            @endif
+                            @if($event['partner_id'] > 0)
+                                · Partner #{{ $event['partner_id'] }}
+                            @endif
+                        </span>
+                        @if($event['at'])
+                            <time datetime="{{ $event['at']->toIso8601String() }}">{{ $event['at']->format('Y-m-d H:i T') }}</time>
+                        @endif
+                    </li>
+                @empty
+                    <li class="px-4 py-3">No consent activity has been recorded.</li>
+                @endforelse
+            </ol>
+        </section>
     </main>
 </x-fbr-pos-layout>

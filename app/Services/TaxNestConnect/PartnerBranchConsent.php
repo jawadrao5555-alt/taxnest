@@ -25,6 +25,24 @@ final class PartnerBranchConsent
             ->pluck('franchise_id', 'branch_id');
     }
 
+    /**
+     * Owner-only activity. Never pass raw audit rows or payloads to the view.
+     */
+    public function recentActivity(Company $company): Collection
+    {
+        return \App\Models\AuditLog::query()
+            ->where('company_id', $company->id)
+            ->where('entity_type', 'ConnectPartnerBranchGrant')
+            ->whereIn('action', ['connect_partner_branch_consent_recorded', 'connect_partner_branch_consent_revoked'])
+            ->orderByDesc('id')->limit(25)->get(['id', 'action', 'new_values', 'created_at'])
+            ->map(static fn ($event) => [
+                'recorded' => $event->action === 'connect_partner_branch_consent_recorded',
+                'branch_id' => (int) ($event->new_values['branch_id'] ?? 0),
+                'partner_id' => (int) ($event->new_values['franchise_id'] ?? 0),
+                'at' => $event->created_at,
+            ]);
+    }
+
     public function change(User $actor, int $branchId, ?int $expectedPartnerId): void
     {
         DB::transaction(function () use ($actor, $branchId, $expectedPartnerId): void {

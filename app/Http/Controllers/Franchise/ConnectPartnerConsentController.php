@@ -25,6 +25,7 @@ final class ConnectPartnerConsentController extends Controller
             'partner' => $partner,
             'branches' => $consent->branchesForOwner($company),
             'shares' => $consent->currentShares($company),
+            'activity' => $consent->recentActivity($company),
         ])->header('Cache-Control', 'private, no-store');
     }
 

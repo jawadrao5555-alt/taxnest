@@ -126,6 +126,40 @@ class ConnectPartnerPortalTest extends TestCase
         $this->assertDatabaseCount('connect_partner_branch_grants', 0);
     }
 
+    public function test_owner_consent_history_is_scoped_and_does_not_expose_raw_audit_data(): void
+    {
+        config(['taxnest-connect-partner.enabled' => true]);
+        $partner = $this->franchise('history-partner');
+        $company = $this->company($partner, 'Synthetic history company', 'approved');
+        $other = $this->company($partner, 'Unrelated history company', 'approved');
+        $branch = $this->branch($company, 'History branch', 'CN-E');
+        $foreign = $this->branch($other, 'Private other history branch', 'CN-F');
+        $owner = $this->user($company, 'company_admin', 'history-owner');
+        $otherOwner = $this->user($other, 'company_admin', 'other-history-owner');
+        $screen = route('fbrpos.connect-partner.consent');
+
+        $this->actingAs($owner, 'fbrpos')->get($screen)->assertOk()
+            ->assertSee('No consent activity has been recorded.');
+        $this->post(route('fbrpos.connect-partner.share', $branch->id), ['partner_id' => $partner->id])
+            ->assertRedirect($screen);
+        $this->post(route('fbrpos.connect-partner.revoke', $branch->id))->assertRedirect($screen);
+        $this->actingAs($otherOwner, 'fbrpos')
+            ->post(route('fbrpos.connect-partner.share', $foreign->id), ['partner_id' => $partner->id])
+            ->assertRedirect($screen);
+
+        \App\Services\AuditLogService::log('unrelated_event', 'ConnectPartnerBranchGrant', 1, null,
+            ['private_fixture' => 'private-audit-payload'], $company->id, $owner->id);
+
+        $this->actingAs($owner, 'fbrpos')->get($screen)->assertOk()
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSeeInOrder(['Recent consent activity', 'Consent revoked', 'Consent recorded'])
+            ->assertSee('Partner #'.$partner->id)
+            ->assertDontSee('Branch #'.$foreign->id)->assertDontSee($foreign->name)
+            ->assertDontSee('unrelated_event')->assertDontSee('private-audit-payload');
+        $this->actingAs($partner, 'franchise')->get(route('franchise.connect.customers.show', $company->id))
+            ->assertOk()->assertDontSee('Recent consent activity')->assertDontSee($branch->name);
+    }
+
     private function user(Company $company, string $role, string $label): User
     {
         return User::query()->create([

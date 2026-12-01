@@ -5915,6 +5915,9 @@ return [
     'rider_push_secure_note' => '"JSON" فائل چیٹ یا کسی اور جگہ پیسٹ نہ کریں — محفوظ رکھیں۔',
 
     // Task 1161 — Repeat-customer inactivity alert ("Purane Customer Khamosh Hain")
+    'inactive_view_quiet' => 'خاموش گاہکوں کی فہرست',
+    'inactive_view_all_customers' => 'تمام گاہک',
+    'inactive_list_scope' => 'اس فہرست میں تمام اہل خاموش گاہک ہیں۔ ڈیش بورڈ پر ایک وقت میں زیادہ سے زیادہ :limit دکھائی دیتے ہیں۔',
     'inactive_regulars_title' => 'پرانے گاہک خاموش ہیں',
     'inactive_regulars_hint' => 'ان پرانے گاہکوں (:min+ آرڈرز) نے :days+ دن سے کوئی آرڈر نہیں کیا — کال کر کے پوچھ لیں، شاید واپس آ جائیں۔',
     'inactive_orders_count' => ':count آرڈرز',

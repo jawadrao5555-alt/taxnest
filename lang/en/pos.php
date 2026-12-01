@@ -5925,6 +5925,9 @@ Once reported, the bill will be locked — no more edit or delete. Continue?',
     'rider_push_secure_note' => 'Never paste the JSON file into chat or anywhere else — keep it secure.',
 
     // Task 1161 — Repeat-customer inactivity alert ("Purane Customer Khamosh Hain")
+    'inactive_view_quiet' => 'View quiet list',
+    'inactive_view_all_customers' => 'All customers',
+    'inactive_list_scope' => 'This list shows every eligible quiet regular. The dashboard shows up to :limit at a time.',
     'inactive_regulars_title' => 'Regular customers gone quiet',
     'inactive_regulars_hint' => 'These repeat customers (:min+ orders) have not ordered in :days+ days — a quick call may bring them back.',
     'inactive_orders_count' => ':count orders',

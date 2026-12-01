@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Agent 1.13.44 changes only the two root release version fields.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
 // Agent 1.13.42 changes only the two root release version fields.
 // Reviewed 28 November: Agent 1.13.41 advances only the two root release version fields.
@@ -92,7 +93,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 294,
     resolved: 293,
-    graph: '4ea5e6caadae5d442e0f745307a4602813bf0ed4d68dd949179ca484da2065bd',
+    graph: '5eba2e9dc9000445192780bd2b9374810d0a8cb2374e422e45ffe3a65ead20d2',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

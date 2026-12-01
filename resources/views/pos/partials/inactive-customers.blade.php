@@ -49,7 +49,7 @@
                 {{ __('pos.inactive_regulars_hint', ['min' => \App\Services\PosRepeatCustomerAlert::MIN_ORDERS, 'days' => \App\Services\PosRepeatCustomerAlert::INACTIVE_DAYS]) }}
             </p>
         </div>
-        <a href="{{ route('pos.customers', ['group' => 'gone-quiet']) }}" class="flex-shrink-0 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline">{{ __('pos.view_all_caps') }}</a>
+        <a href="{{ route('pos.customers', ['group' => 'gone-quiet']) }}" class="flex-shrink-0 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline" data-ic-view-quiet>{{ __('pos.inactive_view_quiet') }}</a>
     </div>
     <div class="flex flex-wrap items-center gap-2 mb-2">
         <button type="button" data-ic-dismiss-all data-confirm="{{ __('pos.ic_dismiss_all_confirm') }}" class="px-3 py-2 rounded-lg border text-xs font-semibold text-gray-800 dark:text-gray-200">

@@ -5919,6 +5919,9 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'rider_push_secure_note' => 'JSON file chat ya kisi aur jagah paste na karein — secure rakhein.',
 
     // Task 1161 — Repeat-customer inactivity alert ("Purane Customer Khamosh Hain")
+    'inactive_view_quiet' => 'Khamosh customers ki list',
+    'inactive_view_all_customers' => 'Sab customers',
+    'inactive_list_scope' => 'Is list mein sab eligible khamosh customers hain. Dashboard par aik waqt mein :limit tak dikhte hain.',
     'inactive_regulars_title' => 'Purane Customer Khamosh Hain',
     'inactive_regulars_hint' => 'In purane customers (:min+ orders) ne :days+ din se koi order nahi kiya — call kar ke pooch lein, shayad wapas aa jayen.',
     'inactive_orders_count' => ':count orders',

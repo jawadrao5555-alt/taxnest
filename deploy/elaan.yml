@@ -1,7 +1,6 @@
-title: "Lab IMS receipts aur patient registration"
-audience: all
-type: feature
+title: "PRA POS customer list aur Windows Agent update"
+audience: pos
+type: improvement
 points:
-  - "Lab mein vendor bill ID se IMS receipt dhoond kar fiscal number aur QR ke saath print ya reprint kar sakte hain."
-  - "Reprint se FBR ko nayi submission nahi jati. Sandbox receipt par test ka label hota hai."
-  - "Lab order ke dauran patient register karein to order form usi patient ke saath dobara khulta hai."
+  - "Dashboard se khamosh customers ki poori eligible list khol sakte hain. Us page par sab customers kholne ka link bhi wazeh hai."
+  - "Agar Windows Agent ke installation folder mein update ki permission na de to Agent chalta rehta hai aur official installer ka option dikhata hai."

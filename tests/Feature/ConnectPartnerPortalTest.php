@@ -20,7 +20,7 @@ class ConnectPartnerPortalTest extends TestCase
         $this->get($url)->assertRedirect('/franchise/login');
 
         config(['taxnest-connect-partner.enabled' => false]);
-        $this->actingAs($this->franchise('first'), 'franchise')->get($url)->assertNotFound();
+        $this->actingAs($this->franchise('first'), 'franchise')->getJson($url)->assertNotFound();
     }
 
     public function test_assigned_companies_can_be_filtered_and_registration_metadata_is_private(): void
@@ -46,12 +46,12 @@ class ConnectPartnerPortalTest extends TestCase
 
         $this->get(route('franchise.connect.customers.show', $pending->id))
             ->assertOk()->assertSee($pending->name)->assertDontSee($pending->email);
-        $this->get(route('franchise.connect.customers.show', $unrelated->id))->assertNotFound();
-        $this->get(route('franchise.connect.customers.show', $archived->id))->assertNotFound();
-        $this->post(route('franchise.connect.customers.show', $pending->id))->assertMethodNotAllowed();
+        $this->getJson(route('franchise.connect.customers.show', $unrelated->id))->assertNotFound();
+        $this->getJson(route('franchise.connect.customers.show', $archived->id))->assertNotFound();
+        $this->postJson(route('franchise.connect.customers.show', $pending->id))->assertMethodNotAllowed();
 
         Company::query()->whereKey($pending->id)->update(['franchise_id' => $other->id]);
-        $this->get(route('franchise.connect.customers.show', $pending->id))->assertNotFound();
+        $this->getJson(route('franchise.connect.customers.show', $pending->id))->assertNotFound();
     }
 
     public function test_suspended_franchise_cannot_access_connect_portal(): void
@@ -198,6 +198,7 @@ class ConnectPartnerPortalTest extends TestCase
         $company->forceFill([
             'name' => $name,
             'email' => fake()->unique()->safeEmail(),
+            'ntn' => (string) (9000000 + Company::withTrashed()->count()),
             'franchise_id' => $franchise->id,
             'product_type' => 'fbrpos',
             'status' => $status,

@@ -2,7 +2,17 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
+const capabilitiesPath = '/api/connect/v1/capabilities';
 const path = '/api/connect/v1/invoices';
+const demoId = /^DEMO-[A-Za-z0-9_.-]{1,59}$/;
+const sandboxToken = /^tn_sandbox_[a-f0-9]{64}$/;
+
+const mockCapabilities = {
+    api_version: 'v1', environment: 'sandbox', service: 'fbr_pos',
+    sandbox_authorized: true, fiscal_dispatch: 'off',
+    intake_only_supported: true, intake_only_ready: true,
+    production_supported: false, invoice_schemas: ['legacy-service-v1'],
+};
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export function invoice(id) {
@@ -34,7 +44,9 @@ export function mockServer() {
             res.end(JSON.stringify(value));
         };
         if (req.headers.authorization !== 'Bearer demo-only') return reply(401, {error: 'unauthorized'});
+        if (req.method === 'GET' && req.url === capabilitiesPath) return reply(200, mockCapabilities);
         if (req.method === 'POST' && req.url === path) {
+            if (req.headers['x-connect-mode'] !== 'intake-only') return reply(422, {error: 'intake-only required'});
             let body = '';
             req.setEncoding('utf8');
             for await (const part of req) {
@@ -68,11 +80,22 @@ export function mockServer() {
 
 export async function exchange(base, token, id, {preflightReference} = {}) {
     const origin = loopback(base);
+    if (typeof id !== 'string' || !demoId.test(id)) throw new Error('A synthetic DEMO- invoice ID is required.');
+    if (token !== 'demo-only' && (typeof token !== 'string' || !sandboxToken.test(token) || preflightReference === undefined)) {
+        throw new Error('A scoped sandbox credential and known synthetic reference are required.');
+    }
+    if (preflightReference !== undefined
+        && (typeof preflightReference !== 'string' || !uuid.test(preflightReference))) {
+        throw new Error('A known synthetic sandbox reference is required.');
+    }
     const options = {redirect: 'error', headers: {authorization: 'Bearer ' + token, accept: 'application/json'}};
-    async function fetchSandbox(endpoint, expected, request = {}) {
+    async function fetchJson(endpoint, expected, request = {}) {
         const response = await fetch(origin + endpoint, {...options, ...request, signal: AbortSignal.timeout(5000)});
         if (response.status !== expected) throw new Error('Unexpected HTTP status: ' + response.status);
-        const result = await response.json();
+        return response.json();
+    }
+    async function fetchSandbox(endpoint, expected, request = {}) {
+        const result = await fetchJson(endpoint, expected, request);
         if (result?.environment !== 'sandbox' || result?.service !== 'fbr_pos' || !uuid.test(result.reference)) {
             throw new Error('Refused unexpected sandbox response.');
         }
@@ -83,10 +106,16 @@ export async function exchange(base, token, id, {preflightReference} = {}) {
         }
         return result;
     }
+    const capabilities = await fetchJson(capabilitiesPath, 200);
+    if (capabilities?.api_version !== 'v1' || capabilities.environment !== 'sandbox'
+        || capabilities.service !== 'fbr_pos' || capabilities.sandbox_authorized !== true
+        || capabilities.fiscal_dispatch !== 'off' || capabilities.intake_only_supported !== true
+        || capabilities.intake_only_ready !== true || capabilities.production_supported !== false
+        || !Array.isArray(capabilities.invoice_schemas)
+        || !capabilities.invoice_schemas.includes('legacy-service-v1')) {
+        throw new Error('Sandbox capabilities did not confirm safe intake-only mode.');
+    }
     if (preflightReference !== undefined) {
-        if (typeof preflightReference !== 'string' || !uuid.test(preflightReference)) {
-            throw new Error('A known synthetic sandbox reference is required.');
-        }
         const preflight = await fetchSandbox(path + '/' + preflightReference, 200);
         if (preflight.reference !== preflightReference) {
             throw new Error('The authenticated sandbox reference did not match.');
@@ -94,7 +123,7 @@ export async function exchange(base, token, id, {preflightReference} = {}) {
     }
     const body = JSON.stringify(invoice(id));
     const submit = () => fetchSandbox(path, 202, {
-        method: 'POST', body, headers: {...options.headers, 'content-type': 'application/json'},
+        method: 'POST', body, headers: {...options.headers, 'content-type': 'application/json', 'X-Connect-Mode': 'intake-only'},
     });
     const first = await submit();
     const retry = await submit();
@@ -126,8 +155,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         } else {
             const [flag, base, id, preflightReference] = args;
             const token = process.env.CONNECT_DEMO_SANDBOX_TOKEN;
-            if (args.length !== 4 || flag !== '--local-sandbox' || !/^DEMO-[A-Za-z0-9_.-]{1,59}$/.test(id)
-                || !uuid.test(preflightReference) || !/^tn_sandbox_[a-f0-9]{64}$/.test(token ?? '')) {
+            if (args.length !== 4 || flag !== '--local-sandbox' || !demoId.test(id)
+                || !uuid.test(preflightReference) || !sandboxToken.test(token ?? '')) {
                 throw new Error('Usage: --local-sandbox <loopback origin> <DEMO-invoice-id> <known-synthetic-reference>; set CONNECT_DEMO_SANDBOX_TOKEN privately.');
             }
             result = await exchange(base, token, id, {preflightReference});

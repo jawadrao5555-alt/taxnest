@@ -4,6 +4,8 @@ namespace App\Http\Controllers\TaxNestConnect;
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\Subscription;
+use App\Services\ProspectiveSubscriptionPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -85,6 +87,46 @@ final class QuoteController
 
             return $this->privateResponse($this->present($query->where('reference', $reference)->first()), 201);
         }, 3);
+    }
+
+    public function preflight(int $company, string $reference): JsonResponse
+    {
+        $this->authorize();
+        $tenant = Company::query()->findOrFail($company);
+        $quote = DB::table('connect_billing_quotes')->where('company_id', $company)
+            ->where('reference', strtolower($reference))->first();
+        abort_if($quote === null, 404);
+        $offer = $this->present($quote);
+
+        $existing = $tenant->activeSubscription()->first();
+        $policy = ProspectiveSubscriptionPolicy::display($existing);
+        // Reuse the existing product's lifecycle instead of treating the quote as
+        // its replacement or trying to infer a shared Connect entitlement.
+        $phase = match (true) {
+            $existing === null => null,
+            $existing->hasLifecycleSnapshot() && $policy === null => 'unverified',
+            $existing->hasActiveOverride() => 'override',
+            $policy !== null => $policy['phase'],
+            $existing->isExpired() => 'expired',
+            $existing->isTrialActive() => 'trial',
+            default => 'active',
+        };
+
+        $cycle = collect(['monthly', 'quarterly', 'semi_annual', 'annual'])
+            ->first(fn (string $cycle) => Subscription::getMonthsForCycle($cycle) === $offer['terms']['term_months']);
+        abort_if($cycle === null, 409, 'Quote term does not match a supported billing cycle.');
+
+        return $this->privateResponse([
+            'quote' => $offer,
+            'billing_cycle' => $cycle,
+            'billing_cycle_label' => Subscription::getCycleLabel($cycle),
+            'quote_state' => $offer['terms']['expires_on'] < today()->toDateString() ? 'expired' : 'valid',
+            'existing_product_subscription' => ['phase' => $phase, 'changed' => false],
+            'activation' => [
+                'status' => 'blocked',
+                'requires' => ['connect_product_entitlement_contract', 'durable_accepted_invoice_contract'],
+            ],
+        ]);
     }
 
     private function authorize(): AdminUser

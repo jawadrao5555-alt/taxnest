@@ -9,5 +9,7 @@ Route::prefix('admin/connect/billing/companies/{company}')
     ->where(['company' => '[0-9]+'])
     ->group(function () {
         Route::get('quotes', [QuoteController::class, 'index'])->name('quotes.index');
+        Route::get('quotes/{reference}/preflight', [QuoteController::class, 'preflight'])
+            ->whereUuid('reference')->name('quotes.preflight');
         Route::post('quotes', [QuoteController::class, 'store'])->name('quotes.store');
     });

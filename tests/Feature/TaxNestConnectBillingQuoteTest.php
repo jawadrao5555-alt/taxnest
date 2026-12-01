@@ -53,6 +53,19 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
             ->assertJsonPath('activation', 'not_available');
         $reference = $issued->json('reference');
         $this->postJson($path, $offer)->assertOk()->assertJsonPath('reference', $reference);
+        $this->getJson($path.'/'.$reference.'/preflight')->assertOk()
+            ->assertJsonPath('billing_cycle', 'quarterly')
+            ->assertJsonPath('existing_product_subscription.phase', 'active')
+            ->assertJsonPath('existing_product_subscription.changed', false)
+            ->assertJsonPath('quote_state', 'valid')
+            ->assertJsonPath('activation.status', 'blocked');
+        $this->getJson($this->routeFor($secondCompany).'/'.$reference.'/preflight')->assertNotFound();
+        $this->travel(31)->days();
+        $this->getJson($path.'/'.$reference.'/preflight')->assertOk()->assertJsonPath('quote_state', 'expired')
+            ->assertJsonPath('activation.status', 'blocked');
+        $this->postJson($path, $offer)->assertOk()->assertJsonPath('reference', $reference);
+        $this->travelBack();
+
         $this->postJson($path, array_replace($offer, ['discount_minor' => 999]))->assertConflict();
         $this->getJson($this->routeFor($secondCompany))->assertOk()->assertJsonCount(0, 'quotes');
         $second = $this->postJson($this->routeFor($secondCompany), $offer)->assertCreated();

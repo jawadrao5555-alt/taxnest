@@ -104,10 +104,39 @@ final class TaxNestConnectPilotTest extends TestCase
         $number = '9999992611301234564520';
         $this->postJson($callbackUrl, $callback + ['success' => true, 'pra_invoice_number' => $number,
             'response' => ['Code' => '100', 'InvoiceNumber' => $number]], $agent)->assertOk();
-        $this->getJson(self::API.'/'.$reference, $vendor)->assertOk()
-            ->assertJsonPath('fiscal_number', $number)->assertJsonPath('qr_payload', $number)
-            ->assertJsonPath('central_verification', 'unknown')->assertJsonPath('reported', false);
+        $receiptUrl = self::API.'/'.$reference;
+        $receipt = [
+            'reference' => $reference, 'environment' => 'sandbox', 'service' => 'fbr_pos',
+            'status' => 'ims_local_accepted', 'fiscal_number' => $number, 'qr_payload' => $number,
+            'central_verification' => 'unknown', 'reported' => false,
+        ];
+        // Repeated print lookups may return only the stable public receipt projection.
+        // They never queue the Agent or expose internal ids, source payload or device details.
+        foreach ([1, 2] as $read) {
+            $result = $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
+            self::assertStringContainsString('no-store', $result->headers->get('Cache-Control', ''));
+        }
+        $otherBranch = DB::table('branches')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Other synthetic branch', 'code' => 'QA452B', 'is_active' => true,
+        ]);
+        $otherToken = $this->postJson("/admin/companies/{$company->id}/branches/{$otherBranch}/connect/sandbox/credential/issue")
+            ->assertOk()->json('token');
+        $this->getJson($receiptUrl, ['Authorization' => 'Bearer '.$otherToken])->assertNotFound();
+
+        // A malformed correlation must never release otherwise valid fiscal evidence.
+        $correlation = DB::table('connect_ims_links')->where('reference', $reference);
+        $digest = $correlation->value('frozen_digest');
+        $correlation->update(['frozen_digest' => str_repeat('0', 64)]);
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson(array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]));
+        $correlation->update(['frozen_digest' => $digest]);
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        $this->assertDatabaseCount('connect_invoice_inbox', 1);
+        $this->assertDatabaseCount('connect_ims_links', 1);
+        $this->assertDatabaseCount('lab_ims_fiscal_vendor_invoices', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 1);
         $this->postJson($grantUrl.'revoke')->assertOk();
         $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
         Http::assertNothingSent();

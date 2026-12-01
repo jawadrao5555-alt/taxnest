@@ -1971,6 +1971,7 @@ Route::post('/franchise/login', [FranchiseAuthController::class, 'login']);
 Route::post('/franchise/logout', [FranchiseAuthController::class, 'logout'])->name('franchise.logout');
 
 Route::prefix('franchise')->middleware(['franchise.auth'])->group(function () {
+    require __DIR__.'/taxnest-connect-partner.php';
     Route::get('/dashboard', [FranchiseDashboardController::class, 'dashboard'])->name('franchise.dashboard');
     Route::get('/companies', [FranchiseDashboardController::class, 'companies'])->name('franchise.companies');
     Route::get('/revenue', [FranchiseDashboardController::class, 'revenue'])->name('franchise.revenue');

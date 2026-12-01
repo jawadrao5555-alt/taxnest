@@ -2,6 +2,10 @@
 <div class="p-6 max-w-7xl mx-auto">
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Franchise Dashboard</h1>
 
+    @if(config('taxnest-connect-partner.enabled') === true)
+        <p class="mb-6"><a class="font-semibold underline" href="{{ route('franchise.connect.customers') }}">TaxNest Connect partner workspace</a></p>
+    @endif
+
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 p-5">
             <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">My Companies</p>

@@ -65,6 +65,7 @@ class HealthPatientController extends HealthPanelController
 
         return view('health.patients.form', [
             'patient' => null,
+            'fromLabIntake' => $this->fromLabIntake($request),
             'branches' => $this->branches(),
             'defaultBranchId' => HealthPlatformService::activeBranchId() ?? HealthPlatformService::defaultBranchId($this->company()),
             'duplicates' => collect(),
@@ -113,8 +114,24 @@ class HealthPatientController extends HealthPanelController
 
         $patient = HealthPatientService::register((int) $company->id, $attributes);
 
+        if ($this->fromLabIntake($request) && (!$patient->is_confidential || HealthAccessService::isAdministrative($this->user()))) {
+            return redirect()->route('health.lab.orders.create', ['patient_id' => $patient->id])
+                ->with('success', __('health.patient_registered', ['mrn' => $patient->mrn]));
+        }
+
         return redirect()->route('health.patients.show', $patient->id)
             ->with('success', __('health.patient_registered', ['mrn' => $patient->mrn]));
+    }
+
+    private function fromLabIntake(Request $request): bool
+    {
+        if (!$request->boolean('lab_intake')) {
+            return false;
+        }
+
+        $capabilities = HealthAccessService::capabilitiesFor($this->user(), $this->company());
+
+        return in_array('lab.view', $capabilities, true) && in_array('lab.orders.manage', $capabilities, true);
     }
 
     public function edit($id)

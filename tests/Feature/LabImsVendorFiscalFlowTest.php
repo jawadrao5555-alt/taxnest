@@ -4,10 +4,16 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\PricingPlan;
+use App\Models\Subscription;
+use App\Models\User;
+use App\Services\HealthAccessService;
 use App\Services\LabImsTransport;
+use App\Support\QrImage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -27,6 +33,7 @@ class LabImsVendorFiscalFlowTest extends TestCase
     {
         // Production mode in this test is a local synthetic fixture, never an outbound request.
         Http::fake();
+        $this->withoutVite();
         $this->assertTrue(class_exists(LabImsTransport::class), 'Run this test on the combined #450 + #452 candidate.');
 
         $device = 'synthetic-device-452';
@@ -34,8 +41,18 @@ class LabImsVendorFiscalFlowTest extends TestCase
         $company = Company::create([
             'name' => 'Synthetic Vendor Lab', 'ntn' => '9990452', 'product_type' => 'erps',
             'health_org_type' => 'lab', 'erps_vertical' => 'health', 'status' => 'approved',
+            'health_modules' => json_encode(['lab', 'accounts']),
+            'print_paper_size' => $environment === 'sandbox' ? 'thermal58' : 'thermal',
             'company_status' => 'active', 'fbr_pos_enabled' => true, 'fbr_reporting_enabled' => true,
             'fbr_connection_mode' => 'fiscal_device', 'fbr_pos_environment' => $environment, 'agent_enabled' => true,
+        ]);
+        $plan = PricingPlan::create([
+            'name' => 'Synthetic Lab IMS plan', 'product_type' => 'erps', 'erps_vertical' => 'health',
+            'price' => 50000, 'invoice_limit' => -1, 'health_modules' => json_encode(['lab', 'accounts']),
+        ]);
+        Subscription::create([
+            'company_id' => $company->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
         ]);
         $branch = DB::table('branches')->insertGetId([
             'company_id' => $company->id, 'name' => 'Synthetic Branch', 'code' => 'QA452', 'is_active' => true,
@@ -103,6 +120,14 @@ class LabImsVendorFiscalFlowTest extends TestCase
             ->assertOk()->assertJsonPath('verification_pending', true);
         $this->getJson(self::API.'/'.$ref, $vendor)->assertOk()->assertJsonPath('status', 'verification_pending')->assertJsonPath('qr_payload', null);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+
+        $operator = $this->labUser($company, HealthAccessService::ROLE_OWNER);
+        $receiptUrl = route('health.lab.ims-receipts.show', $ref);
+        $searchUrl = route('health.lab.ims-receipts', ['bill' => 'QA-452-001']);
+        $this->actingAs($operator, 'health')->get($searchUrl)
+            ->assertOk()->assertSee($ref)->assertSee('IMS verification pending')->assertDontSee('Open receipt');
+        $this->get($receiptUrl)->assertConflict();
+
         $number = '9999992611301234564520';
         $this->postJson($callbackUrl, $callback + [
             'success' => true, 'pra_invoice_number' => $number, 'response' => ['Code' => '100', 'InvoiceNumber' => $number],
@@ -111,12 +136,63 @@ class LabImsVendorFiscalFlowTest extends TestCase
             ->assertJsonPath('qr_payload', $number)->assertJsonPath('central_verification', 'unknown');
 
         config(["lab-ims-vendor.fiscal.{$environment}_enabled" => false]);
+        $this->actingAs($operator, 'health')->get(route('health.lab'))->assertOk()->assertSee('Lab IMS receipts');
+        $this->get($searchUrl)->assertOk()->assertSee('Open receipt');
+        $qr = QrImage::dataUri($number, 4, 4);
+        $this->assertNotEmpty($qr);
+        $receipt = $this->get($receiptUrl)->assertOk()->assertSee('QA-452-001')
+            ->assertSee('FBR: '.$number)->assertSee('src="'.$qr.'" alt="FBR QR Code"', false);
+        if ($environment === 'sandbox') {
+            $receipt->assertSee('Sandbox test receipt')->assertSee('name="taxnest-print-paper" content="58mm"', false);
+        } else {
+            $receipt->assertDontSee('Sandbox test receipt')->assertSee('name="taxnest-print-paper" content="80mm"', false);
+        }
+        $this->get($receiptUrl)->assertOk()->assertSee('FBR: '.$number);
+        $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        $this->assertDatabaseCount('lab_ims_dispatch_links', 1);
+
+        $otherBranch = DB::table('branches')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Other Branch', 'code' => 'QA452-OTHER', 'is_active' => true,
+        ]);
+        $receptionist = $this->labUser($company, 'health_receptionist');
+        DB::table('branch_user')->insert(['branch_id' => $otherBranch, 'user_id' => $receptionist->id]);
+        $this->actingAs($receptionist, 'health')->get($searchUrl)->assertOk()->assertDontSee($ref);
+        $this->getJson($receiptUrl)->assertNotFound();
+        $this->actingAs($this->labUser($company, 'health_lab_tech'), 'health')->getJson($receiptUrl)->assertForbidden();
+
+        $foreignLab = Company::create([
+            'name' => 'Other Synthetic Lab', 'ntn' => '9990453', 'product_type' => 'erps',
+            'health_org_type' => 'lab', 'erps_vertical' => 'health', 'status' => 'approved',
+            'company_status' => 'active', 'health_modules' => json_encode(['lab', 'accounts']),
+        ]);
+        Subscription::create([
+            'company_id' => $foreignLab->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
+        ]);
+        $this->actingAs($this->labUser($foreignLab, HealthAccessService::ROLE_OWNER), 'health')
+            ->get($searchUrl)->assertOk()->assertDontSee($ref);
+        $this->getJson($receiptUrl)->assertNotFound();
+
+        $this->actingAs($owner, 'admin');
         $this->postJson(self::API, $this->invoice(), $vendor)->assertOk()->assertJsonPath('reference', $ref);
         $this->postJson(self::API, [...$this->invoice(), 'external_invoice_id' => 'QA-NEW'], $vendor)->assertConflict();
         $this->assertDatabaseCount('fbr_pos_transactions', 1);
         $this->postJson($grantUrl.'revoke')->assertOk();
         $this->getJson(self::API.'/'.$ref, $vendor)->assertUnauthorized();
         Http::assertNothingSent();
+    }
+
+    private function labUser(Company $company, string $role): User
+    {
+        return User::create([
+            'company_id' => $company->id,
+            'name' => 'Synthetic Lab operator',
+            'email' => Str::uuid().'@example.test',
+            'password' => 'local-only',
+            'language' => 'en',
+            'health_role' => $role,
+            'is_active' => true,
+        ]);
     }
 
     private function invoice(): array

@@ -32,6 +32,7 @@ Illuminate\Support\Facades\Schema::enableForeignKeyConstraints();
 (new Database\Seeders\ErpDemoHospitalSeeder)->run();
 $roles=['owner'=>App\Services\HealthAccessService::ROLE_OWNER]+Database\Seeders\ErpDemoHospitalSeeder::DEMO_ROLES;
 $company=App\Models\Company::sole();
+Illuminate\Support\Facades\DB::table('branches')->insert(['company_id'=>$company->id,'name'=>'Synthetic Transfer Branch','is_active'=>true]);
 foreach ($roles as $alias=>$role) {
     $user=App\Models\User::where('email','erp.'.$alias.'@example.test')->sole();
     if ($user->company_id !== $company->id || $user->health_role !== $role) $fail('role fixture mismatch');

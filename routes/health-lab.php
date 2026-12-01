@@ -3,6 +3,8 @@
 use App\Http\Controllers\Health\HealthLabCatalogueController;
 use App\Http\Controllers\Health\HealthLabOperationsController;
 use App\Http\Controllers\Health\HealthLabOrderController;
+use App\Http\Controllers\Health\LabImsReceiptController;
+use App\Http\Controllers\Health\LabTransferController;
 use App\Http\Controllers\Health\LabWorkspaceController;
 use App\Http\Middleware\HealthSubscriptionLock;
 use Illuminate\Support\Facades\Route;
@@ -15,6 +17,14 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
     Route::post('/lab/layout', [LabWorkspaceController::class, 'saveLayout'])->name('health.lab.layout');
 
     Route::prefix('lab')->name('health.lab.')->group(function () {
+        Route::middleware('health.can:billing.view')->group(function () {
+            Route::get('/ims-receipts', [LabImsReceiptController::class, 'index'])->name('ims-receipts');
+            Route::get('/ims-receipts/{reference}', [LabImsReceiptController::class, 'show'])
+                ->whereUuid('reference')->name('ims-receipts.show');
+        });
+        Route::get('/transfer', [LabTransferController::class, 'show'])->name('transfer');
+        Route::post('/transfer', [LabTransferController::class, 'submit'])->name('transfer.submit');
+
         Route::middleware('health.can:lab.operations.view')->group(function () {
             Route::get('/operations', [HealthLabOperationsController::class, 'index'])->name('operations');
             Route::get('/operations/export', [HealthLabOperationsController::class, 'export'])->name('operations.export');

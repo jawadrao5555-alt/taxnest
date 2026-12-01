@@ -66,7 +66,7 @@ export function mockServer() {
     });
 }
 
-export async function exchange(base, token, id) {
+export async function exchange(base, token, id, {preflightReference} = {}) {
     const origin = loopback(base);
     const options = {redirect: 'error', headers: {authorization: 'Bearer ' + token, accept: 'application/json'}};
     async function fetchSandbox(endpoint, expected, request = {}) {
@@ -82,6 +82,15 @@ export async function exchange(base, token, id) {
             throw new Error('Refused a response outside intake-only mode. Check local bridge settings.');
         }
         return result;
+    }
+    if (preflightReference !== undefined) {
+        if (typeof preflightReference !== 'string' || !uuid.test(preflightReference)) {
+            throw new Error('A known synthetic sandbox reference is required.');
+        }
+        const preflight = await fetchSandbox(path + '/' + preflightReference, 200);
+        if (preflight.reference !== preflightReference) {
+            throw new Error('The authenticated sandbox reference did not match.');
+        }
     }
     const body = JSON.stringify(invoice(id));
     const submit = () => fetchSandbox(path, 202, {
@@ -115,13 +124,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         if (args.length === 0) {
             result = await runMock();
         } else {
-            const [flag, base, id] = args;
+            const [flag, base, id, preflightReference] = args;
             const token = process.env.CONNECT_DEMO_SANDBOX_TOKEN;
-            if (args.length !== 3 || flag !== '--local-sandbox' || !/^DEMO-[A-Za-z0-9_.-]{1,59}$/.test(id)
-                || !/^tn_sandbox_[a-f0-9]{64}$/.test(token ?? '')) {
-                throw new Error('Usage: --local-sandbox <loopback origin> <DEMO-invoice-id>; set CONNECT_DEMO_SANDBOX_TOKEN privately.');
+            if (args.length !== 4 || flag !== '--local-sandbox' || !/^DEMO-[A-Za-z0-9_.-]{1,59}$/.test(id)
+                || !uuid.test(preflightReference) || !/^tn_sandbox_[a-f0-9]{64}$/.test(token ?? '')) {
+                throw new Error('Usage: --local-sandbox <loopback origin> <DEMO-invoice-id> <known-synthetic-reference>; set CONNECT_DEMO_SANDBOX_TOKEN privately.');
             }
-            result = await exchange(base, token, id);
+            result = await exchange(base, token, id, {preflightReference});
         }
         console.log(JSON.stringify(result));
     } catch (error) {

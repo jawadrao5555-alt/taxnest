@@ -132,6 +132,15 @@ final class TaxNestConnectPilotTest extends TestCase
         ]));
         $correlation->update(['frozen_digest' => $digest]);
         $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
+        // Correlation alone is not enough: the original intake must have authorized dispatch.
+        $inbox = DB::table('connect_invoice_inbox')->where('reference', $reference);
+        $inbox->update(['dispatch_intended' => false]);
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson(array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]));
+        $inbox->update(['dispatch_intended' => true]);
+        config(['taxnest-connect.lab_ims_pilot' => false]);
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
         $this->assertDatabaseCount('connect_invoice_inbox', 1);
         $this->assertDatabaseCount('connect_ims_links', 1);

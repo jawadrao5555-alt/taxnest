@@ -79,7 +79,8 @@ final class LabImsBridge
         $verified = DB::table('lab_ims_dispatch_links')->where($scope)->where('id', $link->dispatch_link_id)
             ->where('source', 'vendor')->where('source_hash', hash('sha256', $record->reference))
             ->where('transaction_id', $link->transaction_id)->where('payload_hash', $link->frozen_digest)->exists();
-        if (! $verified) {
+        if (! $verified || ! (bool) $record->dispatch_intended
+            || $record->environment !== 'sandbox' || $record->service !== 'fbr_pos') {
             return ['status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
                 'central_verification' => 'unknown'];
         }

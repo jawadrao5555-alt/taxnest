@@ -10,7 +10,7 @@ Commercially independent compliance gateway; reuse existing TaxNest services aft
 | 5 | Admin-controlled service entitlements, custom pricing, subscriptions, usage ledger and discounts |
 | 6 | Developer portal, OpenAPI, SDK examples, sandbox and test fixtures |
 | 7 | Customer monitoring, reconciliation, exports, signed webhooks |
-| 8 | Desktop Agent and bulk import using same ingestion contract |
+| 8 | Universal Desktop Agent: cloud relay and authenticated local API, durable journal, SDK and bulk import |
 | 9 | Security, load, retry and real authority verification |
 | 10 | Release review, website listing and controlled commercial rollout |
 
@@ -31,4 +31,8 @@ POST /api/connect/v1/invoices/validate — validation only; no fiscal submission
 Request must include stable source invoice identifier, invoice date, authorized service and authority-required invoice data. Exact payload schema and adapters subject to source and official contract verification.
 
 ## Current status
-Product roadmap approved by owner. Repository source inventory not completed; connector file lookup and code search did not yield source. This document does not claim implementation, testing or deployment.
+Product roadmap approved by owner. Initial source inspection recovered via merged PR #496: LabImsTransport, VendorFiscal and VendorImsFiscalController. Full inventory and runtime implementation remain pending.
+
+## Approved universal IMS flow (revision 2)
+Cloud mode: vendor ERP -> Connect Cloud -> existing outbound paired Desktop Agent -> local IMS -> Agent -> Cloud status/webhook -> vendor ERP prints. Local mode: vendor ERP -> authenticated loopback Agent API -> same durable dispatch ownership -> local IMS -> vendor ERP prints; synchronize cloud records and entitlements. Local mode must not race cloud dispatch; offline behavior is disabled until durable ownership and legal rules are verified. No inbound public ports. Existing POS remains unchanged.
+Existing LabImsTransport checks company eligibility, active branch, environment, registered POS identity and reviewed device proof, then queues a frozen transaction. VendorFiscal provides scoped hashed tokens and replay handling. These are lab-specific; do not bypass eligibility or widen existing endpoints. Extract shared transport only after regression tests; use PR #496 as reference. See UNIVERSAL-IMS.md.

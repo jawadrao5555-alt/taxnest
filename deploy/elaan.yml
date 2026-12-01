@@ -1,9 +1,7 @@
-title: "POS mein customer details aur thermal printing behtar"
-audience: pos
-type: improvement
+title: "Laboratory software ke liye FBR IMS integration"
+audience: all
+type: feature
 points:
-  - "Delivery cart mein selected customer ka naam, mobile aur address aik jagah nazar aata hai. Takeaway aur Dine-In mein yeh details chhupi rehti hain."
-  - "Order type badalne par selected customer apni jagah rehta hai. Receipt reprint par order mein saved customer details aati hain."
-  - "Day Close ke baad dobara sync honay wala order doosri sale create nahi karta."
-  - "VOID KOT par cancel ki gayi items ki quantity sahi nazar aati hai."
-  - "Supported 58mm aur 80mm thermal printers ke liye receipt ki lambai items, totals aur footer ke mutabiq tay hoti hai."
+  - "Authorized laboratory branches ke liye existing billing software ko TaxNest ke zariye FBR IMS se connect karne ki facility add ki gayi hai."
+  - "IMS acceptance milne par billing software apni receipt ke liye fiscal number aur applicable QR data hasil kar sakta hai."
+  - "Integration har branch ke liye setup aur authorization ke baad enable hoti hai."

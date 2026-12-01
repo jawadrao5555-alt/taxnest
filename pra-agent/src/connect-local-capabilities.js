@@ -33,21 +33,37 @@ async function startConnectLocalCapabilities({
             res.end(JSON.stringify(body));
         }
 
+        const headerCount = name => {
+            let count = 0;
+            for (let i = 0; i < req.rawHeaders.length; i += 2) {
+                if (req.rawHeaders[i].toLowerCase() === name) count++;
+            }
+            return count;
+        };
+
         // The socket probe does not trust forwarded headers, DNS aliases or browser origins.
         if (req.socket.remoteAddress !== '127.0.0.1'
             || req.headers.host !== '127.0.0.1:' + server.address()?.port
+            || headerCount('host') !== 1
             || req.headers.origin !== undefined
             || req.headers.forwarded !== undefined
-            || Object.keys(req.headers).some(key => key.startsWith('x-forwarded-'))) {
+            || Object.keys(req.headers).some(key => key.startsWith('x-forwarded-') || key.startsWith('sec-fetch-'))) {
             return reply(403, { error: 'local_connection_required' });
         }
         if (req.method !== 'GET' || req.url !== endpoint) {
             return reply(404, { error: 'not_found' });
         }
 
+        // Status/capability requests have no body or expectation handshake.
+        if (req.headers['transfer-encoding'] !== undefined
+            || (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0')
+            || req.headers.expect !== undefined) {
+            return reply(400, { error: 'body_not_allowed' });
+        }
+
         const auth = typeof req.headers.authorization === 'string'
             ? Buffer.from(req.headers.authorization) : Buffer.alloc(0);
-        if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
+        if (headerCount('authorization') !== 1 || auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
             return reply(401, { error: 'unauthorized' });
         }
 
@@ -67,6 +83,10 @@ async function startConnectLocalCapabilities({
 
     server.headersTimeout = 5000;
     server.requestTimeout = 5000;
+    server.on('checkContinue', (_request, response) => {
+        response.writeHead(417, { 'Cache-Control': 'no-store', Connection: 'close' });
+        response.end();
+    });
     server.on('upgrade', (_request, socket) => socket.destroy());
     await new Promise((resolve, reject) => {
         server.once('error', reject);

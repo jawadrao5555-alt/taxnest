@@ -21,7 +21,7 @@ function query(server, options = {}) {
             let body = '';
             res.setEncoding('utf8');
             res.on('data', chunk => { body += chunk; });
-            res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, payload: JSON.parse(body) }));
+            res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, payload: body ? JSON.parse(body) : null }));
         });
         req.on('error', reject);
         req.end();
@@ -57,6 +57,7 @@ test('authenticates only a Connect local credential and returns a minimal epheme
 test('rejects browser origin, forwarding, alternate Host, writes and query parameters', async t => {
     const server = await start(t);
     for (const headers of [
+        { 'sec-fetch-site': 'same-origin' },
         { origin: 'http://127.0.0.1:8000' },
         { forwarded: 'for=127.0.0.1' },
         { 'x-forwarded-for': '127.0.0.1' },
@@ -71,4 +72,29 @@ test('rejects browser origin, forwarding, alternate Host, writes and query param
 test('fails closed when the existing Agent state provider is unavailable', async t => {
     const server = await start(t, () => { throw new Error('sensitive detail'); });
     assert.deepEqual((await query(server)).payload, { error: 'agent_state_unavailable' });
+});
+
+test('rejects browser metadata and ambiguous credentials without reading state', async t => {
+    let reads = 0;
+    const server = await start(t, () => { reads++; return {}; });
+    assert.equal((await query(server, {
+        headers: { authorization: ['Bearer ' + token, 'Bearer invalid'] },
+    })).status, 401);
+    assert.equal((await query(server, {
+        headers: { authorization: 'Bearer ' + token, 'content-length': '1' },
+    })).status, 400);
+    assert.equal((await query(server, {
+        headers: { authorization: 'Bearer ' + token, 'transfer-encoding': 'chunked' },
+    })).status, 400);
+    assert.equal((await query(server, {
+        headers: { authorization: 'Bearer ' + token, 'sec-fetch-mode': 'navigate' },
+    })).status, 403);
+    assert.equal((await query(server, {
+        headers: { authorization: 'Bearer ' + token, expect: '100-continue' },
+    })).status, 417);
+    assert.equal(reads, 0);
+    assert.equal((await query(server, {
+        headers: { authorization: 'Bearer ' + token, 'content-length': '0' },
+    })).status, 200);
+    assert.equal(reads, 1);
 });

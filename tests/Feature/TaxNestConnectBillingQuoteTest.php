@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AdminUser;
 use App\Models\Company;
 use App\Models\User;
+use App\Services\ScopedProductEntitlementService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -70,6 +71,7 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
             ->assertJsonPath('billing_cycle', 'quarterly')
             ->assertJsonPath('existing_product_subscription.phase', 'active')
             ->assertJsonPath('existing_product_subscription.changed', false)
+            ->assertJsonPath('connect_entitlement.status', 'not_active')
             ->assertJsonPath('quote_state', 'valid')
             ->assertJsonPath('activation.status', 'blocked');
         $this->getJson($this->routeFor($secondCompany).'/'.$reference.'/preflight')->assertNotFound();
@@ -88,6 +90,52 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
             'company_id' => $firstCompany, 'created_by_admin_id' => $actor->id, 'reference' => $reference,
         ]);
         $this->assertEquals($existingSubscriptions, DB::table('subscriptions')->orderBy('id')->get()->toArray());
+    }
+
+    public function test_preflight_only_reports_current_connect_entitlements_for_the_quoted_company_and_service(): void
+    {
+        config(['taxnest-connect-billing.enabled' => true]);
+        $this->actingAs($this->administrator('super_admin'), 'admin');
+        $company = Company::create(['name' => 'Synthetic Connect Grant East', 'ntn' => '9990515',
+            'product_type' => 'erps', 'health_org_type' => 'lab', 'erps_vertical' => 'health',
+            'status' => 'approved', 'company_status' => 'active']);
+        $other = Company::create(['name' => 'Synthetic Connect Grant West', 'ntn' => '9990516',
+            'product_type' => 'erps', 'health_org_type' => 'lab', 'erps_vertical' => 'health',
+            'status' => 'approved', 'company_status' => 'active']);
+        $path = $this->routeFor($company->id);
+        $reference = $this->postJson($path, $this->offer())->assertCreated()->json('reference');
+        $preflight = $path.'/'.$reference.'/preflight';
+        $now = now()->toImmutable();
+        $start = $now->subDay();
+        $end = $now->addDay();
+        $entitlements = app(ScopedProductEntitlementService::class);
+        $entitlements->grant($other, 'taxnest_connect', 'fbr_pos_ims', 'fixture:other', $start, $end);
+        $entitlements->grant($company, 'taxnest_connect', 'fbr_di', 'fixture:di', $start, $end);
+        $entitlements->grant($company, 'existing_pos', 'fbr_pos_ims', 'fixture:legacy', $start, $end);
+        $entitlements->grant($company, 'taxnest_connect', 'fbr_pos_ims', 'fixture:expired', $start, $now);
+        $this->getJson($preflight)->assertOk()
+            ->assertJsonPath('connect_entitlement.status', 'not_active');
+        $this->getJson($this->routeFor($other->id).'/'.$reference.'/preflight')->assertNotFound();
+
+        $grant = $entitlements->grant($company, 'taxnest_connect', 'fbr_pos_ims', 'fixture:current', $start, $end);
+        $tables = ['connect_billing_quotes', 'scoped_product_entitlements', 'subscriptions', 'admin_audit_logs'];
+        $snapshot = fn () => array_map(fn ($table) => DB::table($table)->orderBy('id')->get()->all(), $tables);
+        $before = $snapshot();
+        $this->getJson($preflight)->assertOk()
+            ->assertJsonPath('connect_entitlement', ['service' => 'fbr_pos_ims', 'status' => 'active'])
+            ->assertJsonPath('existing_product_subscription.changed', false)
+            ->assertJsonPath('activation.status', 'blocked')
+            ->assertJsonPath('activation.requires', ['approved_connect_purchase_workflow', 'durable_accepted_invoice_contract']);
+        $this->assertEquals($before, $snapshot());
+
+        $entitlements->revoke($company, $grant->id);
+        $before = $snapshot();
+        $this->getJson($preflight)->assertOk()
+            ->assertJsonPath('connect_entitlement.status', 'not_active')
+            ->assertJsonPath('activation.status', 'blocked');
+        $this->assertEquals($before, $snapshot());
+        $this->actingAs($this->administrator('support'), 'admin')
+            ->getJson($preflight)->assertForbidden()->assertJsonMissingPath('connect_entitlement');
     }
 
     public function test_stored_quote_integrity_is_checked_after_database_json_normalization(): void

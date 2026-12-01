@@ -6,6 +6,7 @@ use App\Models\AdminUser;
 use App\Models\Company;
 use App\Models\Subscription;
 use App\Services\ProspectiveSubscriptionPolicy;
+use App\Services\ScopedProductEntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 final class QuoteController
 {
+    private const CONNECT_PRODUCT = 'taxnest_connect';
+
+    private const CONNECT_SERVICES = ['fbr_pos_ims', 'fbr_di', 'pra_eims'];
+
     public function index(int $company): JsonResponse
     {
         $this->authorize();
@@ -31,7 +36,7 @@ final class QuoteController
         $actor = $this->authorize();
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
-            'service' => ['required', Rule::in(['fbr_pos_ims', 'fbr_di', 'pra_eims'])],
+            'service' => ['required', Rule::in(self::CONNECT_SERVICES)],
             'term_months' => ['required', 'integer', Rule::in([1, 3, 6, 12])],
             'subtotal_minor' => ['required', 'integer', 'min:1', 'max:100000000000'],
             'discount_minor' => ['required', 'integer', 'min:0', 'lte:subtotal_minor'],
@@ -90,7 +95,7 @@ final class QuoteController
         }, 3);
     }
 
-    public function preflight(int $company, string $reference): JsonResponse
+    public function preflight(int $company, string $reference, ScopedProductEntitlementService $entitlements): JsonResponse
     {
         $this->authorize();
         $tenant = Company::query()->findOrFail($company);
@@ -101,8 +106,7 @@ final class QuoteController
 
         $existing = $tenant->activeSubscription()->first();
         $policy = ProspectiveSubscriptionPolicy::display($existing);
-        // Reuse the existing product's lifecycle instead of treating the quote as
-        // its replacement or trying to infer a shared Connect entitlement.
+        // Report the existing product's lifecycle separately from the purchased Connect right.
         $phase = match (true) {
             $existing === null => null,
             $existing->hasLifecycleSnapshot() && $policy === null => 'unverified',
@@ -117,15 +121,22 @@ final class QuoteController
             ->first(fn (string $cycle) => Subscription::getMonthsForCycle($cycle) === $offer['terms']['term_months']);
         abort_if($cycle === null, 409, 'Quote term does not match a supported billing cycle.');
 
+        $service = $offer['terms']['service'];
+        abort_unless(in_array($service, self::CONNECT_SERVICES, true), 503, 'Stored quote service could not be verified.');
+        $entitlementStatus = ! Schema::hasTable('scoped_product_entitlements')
+            ? 'unavailable'
+            : ($entitlements->allows($tenant, self::CONNECT_PRODUCT, $service) ? 'active' : 'not_active');
+
         return $this->privateResponse([
             'quote' => $offer,
             'billing_cycle' => $cycle,
             'billing_cycle_label' => Subscription::getCycleLabel($cycle),
             'quote_state' => $offer['terms']['expires_on'] < today()->toDateString() ? 'expired' : 'valid',
             'existing_product_subscription' => ['phase' => $phase, 'changed' => false],
+            'connect_entitlement' => ['service' => $service, 'status' => $entitlementStatus],
             'activation' => [
                 'status' => 'blocked',
-                'requires' => ['connect_product_entitlement_contract', 'durable_accepted_invoice_contract'],
+                'requires' => ['approved_connect_purchase_workflow', 'durable_accepted_invoice_contract'],
             ],
         ]);
     }

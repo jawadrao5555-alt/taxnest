@@ -15,7 +15,7 @@
                 </label>
                 <button class="rounded-lg border border-gray-300 px-4 py-2 font-semibold dark:border-gray-600">{{ __('lab_workflow.search') }}</button>
                 @if(in_array('patients.manage', $healthCapabilities ?? [], true))
-                    <a href="{{ route('health.patients.create') }}" class="rounded-lg border border-gray-300 px-4 py-2 font-semibold dark:border-gray-600">{{ __('health.patient_register') }}</a>
+                    <a href="{{ route('health.patients.create', ['lab_intake' => 1]) }}" class="rounded-lg border border-gray-300 px-4 py-2 font-semibold dark:border-gray-600">{{ __('health.patient_register') }}</a>
                 @endif
             </form>
         @endif
@@ -36,7 +36,7 @@
                         <select name="patient_id" class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800" required>
                             <option value="">{{ __('lab_workflow.choose') }}</option>
                             @foreach($patients as $patient)
-                                <option value="{{ $patient->id }}" @selected(old('patient_id') == $patient->id)>{{ $patient->mrn }} · {{ $patient->name }}</option>
+                                <option value="{{ $patient->id }}" @selected(old('patient_id', $selectedPatientId) == $patient->id)>{{ $patient->mrn }} · {{ $patient->name }}</option>
                             @endforeach
                         </select>
                     </label>

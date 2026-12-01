@@ -24,6 +24,7 @@ class HealthLabOrderController extends HealthPanelController
         $input = $request->validate([
             'q' => ['nullable', 'string', 'max:80'],
             'visit_id' => ['nullable', 'integer', 'min:1'],
+            'patient_id' => ['nullable', 'integer', 'min:1'],
         ]);
         $user = $this->user();
         $visit = isset($input['visit_id']) ? $workflow->visitForIntake($user, (int) $input['visit_id']) : null;
@@ -32,10 +33,15 @@ class HealthLabOrderController extends HealthPanelController
         if (!HealthAccessService::isAdministrative($user)) {
             $patients->where('is_confidential', false);
         }
+        $intakePatient = $visit?->patient;
+        if (!$visit && isset($input['patient_id'])) {
+            $intakePatient = $patients->findOrFail($input['patient_id'], ['id', 'name', 'mrn']);
+        }
         HealthPatientService::applySearch($patients, $input['q'] ?? null);
 
         return view('health.lab.create', [
-            'patients' => $visit ? collect([$visit->patient]) : $patients->latest('id')->limit(30)->get(['id', 'name', 'mrn']),
+            'patients' => $intakePatient ? collect([$intakePatient]) : $patients->latest('id')->limit(30)->get(['id', 'name', 'mrn']),
+            'selectedPatientId' => $intakePatient?->id,
             'visit' => $visit,
             'tests' => HealthLabTest::query()->where('company_id', $user->company_id)
                 ->where('is_active', true)->orderBy('name')->get(),

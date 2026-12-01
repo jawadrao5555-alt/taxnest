@@ -1,7 +1,7 @@
-title: "Laboratory software ke liye FBR IMS integration"
+title: "Lab IMS receipts aur patient registration"
 audience: all
 type: feature
 points:
-  - "Authorized laboratory branches ke liye existing billing software ko TaxNest ke zariye FBR IMS se connect karne ki facility add ki gayi hai."
-  - "IMS acceptance milne par billing software apni receipt ke liye fiscal number aur applicable QR data hasil kar sakta hai."
-  - "Integration har branch ke liye setup aur authorization ke baad enable hoti hai."
+  - "Lab mein vendor bill ID se IMS receipt dhoond kar fiscal number aur QR ke saath print ya reprint kar sakte hain."
+  - "Reprint se FBR ko nayi submission nahi jati. Sandbox receipt par test ka label hota hai."
+  - "Lab order ke dauran patient register karein to order form usi patient ke saath dobara khulta hai."

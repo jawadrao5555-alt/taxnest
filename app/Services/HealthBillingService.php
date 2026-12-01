@@ -535,14 +535,21 @@ class HealthBillingService
             return ['ok' => false, 'reason' => 'invalid_amount'];
         }
 
-        $refundable = round((float) $bill->paid_amount - (float) $bill->refunded_amount, 2);
-        if ($amount > $refundable) {
-            return ['ok' => false, 'reason' => 'exceeds_refundable'];
-        }
+        $result = DB::transaction(function () use ($bill, $amount, $data, $actor): array {
+            // The caller may have loaded this invoice before another drawer
+            // refunded it. Read and check the live paid/refunded amounts only
+            // after taking the invoice row lock.
+            $bill = HealthBill::withoutGlobalScopes()->where('company_id', $bill->company_id)
+                ->where('health_patient_id', $bill->health_patient_id)->lockForUpdate()->find($bill->id);
+            if (!$bill) {
+                return ['ok' => false, 'reason' => 'bill_not_found'];
+            }
 
-        $payment = null;
+            $refundable = round((float) $bill->paid_amount - (float) $bill->refunded_amount, 2);
+            if ($amount > $refundable) {
+                return ['ok' => false, 'reason' => 'exceeds_refundable'];
+            }
 
-        DB::transaction(function () use ($bill, $amount, $data, $actor, &$payment) {
             $payment = HealthPayment::withoutGlobalScopes()->create([
                 'company_id' => $bill->company_id,
                 'branch_id' => $bill->branch_id,
@@ -564,14 +571,16 @@ class HealthBillingService
                 'business_date' => now()->toDateString(),
             ]);
 
-            self::recomputeBill($bill->fresh());
-        });
+            self::recomputeBill($bill);
 
-        if ($payment) {
-            HealthPostingService::auto('postPayment', $payment->fresh(), $actor);
+            return ['ok' => true, 'payment' => $payment];
+        }, 3);
+
+        if (isset($result['payment'])) {
+            HealthPostingService::auto('postPayment', $result['payment']->fresh(), $actor);
         }
 
-        return ['ok' => true, 'payment' => $payment];
+        return $result;
     }
 
     /**

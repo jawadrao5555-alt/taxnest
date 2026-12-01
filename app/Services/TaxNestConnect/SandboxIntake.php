@@ -75,6 +75,21 @@ final class SandboxIntake
                 'intake_only_supported' => true,
                 'ims_preview_supported' => true,
                 'external_invoice_recovery_supported' => true,
+                'receipt_status_contract' => [
+                    'local_acknowledgement' => [
+                        'status' => 'ims_local_accepted',
+                        'may_expose_saved_fiscal_number_and_qr' => true,
+                        'implies_central_reporting' => false,
+                    ],
+                    'uncertain_result' => [
+                        'status' => 'verification_pending',
+                        'recovery_method' => 'GET',
+                        'recovery_path' => '/api/connect/v1/invoices/recovery',
+                        'external_id_header' => 'X-Connect-External-Invoice-Id',
+                        'automatic_resubmission' => false,
+                    ],
+                    'sandbox_commercial_metering_eligible' => false,
+                ],
                 'intake_only_ready' => $off,
                 'production_supported' => false,
                 'invoice_schemas' => ['legacy-service-v1', 'connect-generic-v1', 'connect-ims-v1'],

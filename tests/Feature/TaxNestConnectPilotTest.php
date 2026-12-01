@@ -125,8 +125,30 @@ final class TaxNestConnectPilotTest extends TestCase
             ->assertOk()->json('token');
         $this->getJson($receiptUrl, ['Authorization' => 'Bearer '.$otherToken])->assertNotFound();
 
-        $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()
-            ->assertJsonPath('external_invoice_recovery_supported', true);
+        $capabilitiesUrl = '/api/connect/v1/capabilities';
+        $expectedContract = [
+            'local_acknowledgement' => [
+                'status' => $receipt['status'],
+                'may_expose_saved_fiscal_number_and_qr' => true,
+                'implies_central_reporting' => false,
+            ],
+            'uncertain_result' => [
+                'status' => 'verification_pending',
+                'recovery_method' => 'GET',
+                'recovery_path' => $recoveryUrl,
+                'external_id_header' => array_key_first($recoveryHeader),
+                'automatic_resubmission' => false,
+            ],
+            'sandbox_commercial_metering_eligible' => false,
+        ];
+        $this->getJson($capabilitiesUrl)->assertUnauthorized()->assertJsonMissingPath('receipt_status_contract');
+        $beforeCapabilities = $this->fiscalState();
+        $capabilities = $this->getJson($capabilitiesUrl, $vendor)->assertOk()
+            ->assertJsonPath('external_invoice_recovery_supported', true)
+            ->assertJsonPath('fiscal_dispatch', 'potentially_enabled');
+        self::assertSame($expectedContract, $capabilities->json('receipt_status_contract'));
+        self::assertStringContainsString('no-store', $capabilities->headers->get('Cache-Control', ''));
+        $this->assertSame($beforeCapabilities, $this->fiscalState());
         $this->getJson($recoveryUrl)->assertUnauthorized();
         $this->getJson($recoveryUrl, $vendor)->assertUnprocessable();
         $this->getJson($recoveryUrl, $vendor + ['X-Connect-External-Invoice-Id' => 'QA-452-001, QA-452-002'])
@@ -160,6 +182,8 @@ final class TaxNestConnectPilotTest extends TestCase
         ]));
         $inbox->update(['dispatch_intended' => true]);
         config(['taxnest-connect.lab_ims_pilot' => false]);
+        $capabilities = $this->getJson($capabilitiesUrl, $vendor)->assertOk()->assertJsonPath('fiscal_dispatch', 'off');
+        self::assertSame($expectedContract, $capabilities->json('receipt_status_contract'));
         $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
         $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
@@ -170,6 +194,7 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->postJson($grantUrl.'revoke')->assertOk();
         $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
         $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertUnauthorized();
+        $this->getJson($capabilitiesUrl, $vendor)->assertUnauthorized()->assertJsonMissingPath('receipt_status_contract');
         Http::assertNothingSent();
     }
 

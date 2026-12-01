@@ -389,6 +389,28 @@ setPaperProfiles(store.get('printerPaperProfiles', {}));
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let connectLocalCapabilities = null;
+
+async function maybeStartConnectLocalCapabilities(scope) {
+  if (process.env.TAXNEST_CONNECT_LOCAL_API_ENABLED !== '1') return;
+  const token = process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
+  delete process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
+  const port = Number(process.env.TAXNEST_CONNECT_LOCAL_API_PORT);
+  if (!scope || !Number.isInteger(port) || port < 1024 || port > 65535) return;
+  try {
+    const { startConnectLocalCapabilities } = require('./src/connect-local-capabilities');
+    const { getLocalConnectState } = require('./src/agent');
+    const listener = await startConnectLocalCapabilities({
+      enabled: true, token, port, readState: () => getLocalConnectState(scope),
+    });
+    if (isQuitting) listener.close();
+    else connectLocalCapabilities = listener;
+  } catch {
+    // A disabled, invalid or occupied probe must not affect the regular Agent.
+    console.warn('[connect-local] capability listener unavailable');
+  }
+}
+
 
 // Live Ops SAFE_AGENT_RESTART — Electron's documented self-relaunch only.
 // No shell commands. Result POST is deferred by the command handler before this runs.
@@ -1320,9 +1342,12 @@ if (!gotInstanceLock) {
     }
 
     const config = getMigratedAgentConfig();
+    let connectScope = null;
     if (config && config.serverUrl && config.apiKey && config.companyId) {
-      startAgent(withAppMeta(config), sendStatusUpdate, handleAgentUpdate);
+      connectScope = withAppMeta(config);
+      startAgent(connectScope, sendStatusUpdate, handleAgentUpdate);
     }
+    void maybeStartConnectLocalCapabilities(connectScope);
 
     // NestPOS Desktop: open the POS screen when launched with --pos (desktop
     // icon) or when "open on startup" is ticked (shop PCs).
@@ -1393,6 +1418,7 @@ app.on('before-quit', () => {
   isQuitting = true;
   stopCoreRuntime(true);
   stopAgent();
+  if (connectLocalCapabilities) connectLocalCapabilities.close();
   // Free the LAN port so a restart (or an update swap) can bind it again.
   try { if (lanServer) lanServer.stop(); } catch (e) {}
 });

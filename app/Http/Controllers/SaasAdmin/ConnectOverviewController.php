@@ -4,10 +4,12 @@ namespace App\Http\Controllers\SaasAdmin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AdminUser;
+use App\Models\Company;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 
 final class ConnectOverviewController extends Controller
@@ -37,9 +39,34 @@ final class ConnectOverviewController extends Controller
                 ->orderBy('records.service')->orderBy('records.status')->get();
         }
 
-        return response()->view('admin.connect-overview', compact('ready', 'grantCounts', 'inboxCounts', 'input'))
+        $credentialActions = $this->credentialActions($ready, $input);
+
+        return response()->view('admin.connect-overview', compact('ready', 'grantCounts', 'inboxCounts', 'input', 'credentialActions'))
             ->header('Cache-Control', 'private, no-store')
             ->header('Referrer-Policy', 'no-referrer');
+    }
+
+    private function credentialActions(bool $ready, array $input): array
+    {
+        if (!$ready || !Route::has('connect.admin.credential') || !isset($input['company'], $input['branch'])) {
+            return [];
+        }
+
+        $company = Company::query()->find($input['company']);
+        $branch = DB::table('branches')->where('company_id', $input['company'])
+            ->where('id', $input['branch'])->first(['is_active']);
+        if (!$company || !$branch) {
+            return [];
+        }
+
+        // Read only; action permissions and key lifecycle belong to #501.
+        $active = $this->scope('connect_api_grants', $input)
+            ->where('records.service', 'fbr_pos')->whereNotNull('records.token_hash')->exists();
+        if ($company->status !== 'approved' || !$company->isActive() || !$branch->is_active) {
+            return $active ? ['revoke'] : [];
+        }
+
+        return $active ? ['rotate', 'revoke'] : ['issue'];
     }
 
     private function scope(string $table, array $input): Builder

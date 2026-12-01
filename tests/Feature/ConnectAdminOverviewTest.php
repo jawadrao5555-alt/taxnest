@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 final class ConnectAdminOverviewTest extends TestCase
@@ -96,6 +97,69 @@ final class ConnectAdminOverviewTest extends TestCase
             ->assertSee('No sandbox invoices in this scope.');
         $this->assertDatabaseCount('connect_invoice_inbox', 4);
         $this->assertDatabaseCount('connect_api_grants', 4);
+    }
+
+    public function test_key_controls_follow_canonical_route_and_branch_eligibility(): void
+    {
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        config(['taxnest-connect.enabled' => true]);
+        $this->fixtureTables();
+
+        $company = Company::create([
+            'name' => 'Synthetic Connect Lab', 'ntn' => '4000003', 'product_type' => 'erps',
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $branch = DB::table('branches')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Synthetic Key Branch', 'code' => 'QA-KEY', 'is_active' => true,
+        ]);
+        $scopeUrl = self::URL.'?company='.$company->id.'&branch='.$branch;
+        $canonical = Route::has('connect.admin.credential');
+        if (!$canonical) {
+            $this->get($scopeUrl)->assertOk()->assertDontSee('Issue sandbox key');
+            // Validate UI binding without implementing a second key engine.
+            Route::post('/fixture/connect/{company}/{branch}/{action}', fn () => abort(501))
+                ->name('connect.admin.credential');
+            Route::getRoutes()->refreshNameLookups();
+        }
+
+        $params = ['company' => $company->id, 'branch' => $branch];
+        $this->get($scopeUrl)->assertOk()->assertSee('Issue sandbox key')->assertDontSee('Rotate sandbox key')
+            ->assertSee(route('connect.admin.credential', $params + ['action' => 'issue']));
+        $this->assertDatabaseCount('connect_api_grants', 0);
+        if ($canonical) {
+            $issued = $this->postJson(route('connect.admin.credential', $params + ['action' => 'issue']))
+                ->assertOk()->assertJsonPath('status', 'issued');
+            $this->assertTrue($issued->baseResponse->headers->hasCacheControlDirective('no-store'));
+            $hash = hash('sha256', $issued->json('token'));
+            $this->assertDatabaseHas('connect_api_grants', ['token_hash' => $hash, 'generation' => 1]);
+        } else {
+            $hash = hash('sha256', 'synthetic-not-a-real-key');
+            DB::table('connect_api_grants')->insert([
+                'company_id' => $company->id, 'branch_id' => $branch, 'environment' => 'sandbox',
+                'service' => 'fbr_pos', 'token_hash' => $hash,
+            ]);
+        }
+        $this->get($scopeUrl)->assertOk()->assertSee('Rotate sandbox key')->assertSee('Revoke sandbox key')
+            ->assertDontSee('Issue sandbox key')->assertDontSee($hash)
+            ->assertSee(route('connect.admin.credential', $params + ['action' => 'rotate']))
+            ->assertSee(route('connect.admin.credential', $params + ['action' => 'revoke']));
+        if ($canonical) {
+            $rotated = $this->postJson(route('connect.admin.credential', $params + ['action' => 'rotate']))
+                ->assertOk()->assertJsonPath('status', 'issued');
+            $this->assertTrue($rotated->baseResponse->headers->hasCacheControlDirective('no-store'));
+            $this->assertDatabaseMissing('connect_api_grants', ['token_hash' => $hash]);
+            $hash = hash('sha256', $rotated->json('token'));
+            $this->assertDatabaseHas('connect_api_grants', ['token_hash' => $hash, 'generation' => 2]);
+        }
+        DB::table('branches')->where('id', $branch)->update(['is_active' => false]);
+        $this->get($scopeUrl)->assertOk()->assertSee('Revoke sandbox key')->assertDontSee('Rotate sandbox key');
+        $this->get(self::URL.'?company=99999999&branch='.$branch)->assertOk()->assertDontSee('Revoke sandbox key');
+        $this->assertDatabaseHas('connect_api_grants', ['token_hash' => $hash]);
+        if ($canonical) {
+            $this->postJson(route('connect.admin.credential', $params + ['action' => 'revoke']))
+                ->assertOk()->assertJson(['status' => 'revoked', 'token' => null]);
+            $this->assertDatabaseHas('connect_api_grants', ['token_hash' => null, 'generation' => 3]);
+        }
     }
 
     private function fixtureTables(): void

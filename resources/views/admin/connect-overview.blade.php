@@ -4,7 +4,7 @@
     </x-slot>
 
     <div class="mx-auto max-w-6xl space-y-6 px-4 py-6">
-        <p>Sandbox records only. Counts reflect the Connect inbox, not verified fiscal acceptance. This page cannot issue credentials, submit invoices, or change settings.</p>
+        <p>Sandbox records only. Counts reflect the Connect inbox, not verified fiscal acceptance. Credential controls apply only to FBR POS sandbox keys. This page cannot submit invoices, pair devices, or activate fiscal reporting.</p>
         @if (!$ready)
             <p role="status">Connect foundation migrations are not available.</p>
         @else
@@ -21,6 +21,29 @@
             @if ($errors->any())
                 <p role="alert">{{ $errors->first() }}</p>
             @endif
+
+            <section>
+                <h3 class="text-lg font-semibold">Sandbox FBR POS credential</h3>
+                @if ($credentialActions === [])
+                    <p>Select an eligible company and branch. Key controls also require the Connect foundation credential route.</p>
+                @else
+                    <p class="mb-2">Issue and rotation open a one-time key response. Copy the key directly into approved secure storage. Never send it in chat or save a screenshot. Rotation and revocation invalidate the previous key immediately.</p>
+                    <div class="flex flex-wrap gap-4">
+                        @foreach ($credentialActions as $action)
+                            <form method="post" autocomplete="off" action="{{ route('connect.admin.credential', ['company' => $input['company'], 'branch' => $input['branch'], 'action' => $action]) }}">
+                                @csrf
+                                @if ($action !== 'issue')
+                                    <label class="block">
+                                        <input type="checkbox" required>
+                                        Confirm invalidation of the previous key
+                                    </label>
+                                @endif
+                                <button type="submit" class="rounded bg-indigo-700 px-4 py-2 text-white">{{ ucfirst($action) }} sandbox key</button>
+                            </form>
+                        @endforeach
+                    </div>
+                @endif
+            </section>
 
             <section>
                 <h3 class="text-lg font-semibold">Credential records</h3>

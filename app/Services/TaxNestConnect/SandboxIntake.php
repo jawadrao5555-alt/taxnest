@@ -30,12 +30,13 @@ final class SandboxIntake
             };
             $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id,
                 $grant->environment, $grant->service, $payload['external_invoice_id']);
+            $dispatchIntended = ! $intakeOnly && config('taxnest-connect.lab_ims_pilot') === true;
             try {
-                $record = app(InvoiceInbox::class)->receive($identity, $payload);
+                $record = app(InvoiceInbox::class)->receive($identity, $payload, $dispatchIntended);
             } catch (DomainException $e) {
                 abort(409, $e->getMessage());
             }
-            if (! $intakeOnly && config('taxnest-connect.lab_ims_pilot') === true) {
+            if ($dispatchIntended) {
                 app(LabImsBridge::class)->enqueue($record);
             }
             return $this->response($record);

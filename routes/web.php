@@ -3310,6 +3310,7 @@ Route::prefix('api/connect/v1')->middleware(['throttle:60,1,connect-sandbox-api'
     ->group(function () {
         Route::get('/capabilities', 'capabilities')->name('connect.capabilities');
         Route::post('/invoices', 'store')->name('connect.invoices.store');
+        Route::get('/invoices/recovery', 'recover')->name('connect.invoices.recover');
         Route::get('/invoices/{reference}', 'show')->whereUuid('reference')->name('connect.invoices.show');
     });
 

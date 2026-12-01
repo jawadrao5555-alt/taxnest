@@ -105,6 +105,8 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->postJson($callbackUrl, $callback + ['success' => true, 'pra_invoice_number' => $number,
             'response' => ['Code' => '100', 'InvoiceNumber' => $number]], $agent)->assertOk();
         $receiptUrl = self::API.'/'.$reference;
+        $recoveryUrl = self::API.'/recovery';
+        $recoveryHeader = ['X-Connect-External-Invoice-Id' => $this->invoice()['external_invoice_id']];
         $receipt = [
             'reference' => $reference, 'environment' => 'sandbox', 'service' => 'fbr_pos',
             'status' => 'ims_local_accepted', 'fiscal_number' => $number, 'qr_payload' => $number,
@@ -122,6 +124,24 @@ final class TaxNestConnectPilotTest extends TestCase
         $otherToken = $this->postJson("/admin/companies/{$company->id}/branches/{$otherBranch}/connect/sandbox/credential/issue")
             ->assertOk()->json('token');
         $this->getJson($receiptUrl, ['Authorization' => 'Bearer '.$otherToken])->assertNotFound();
+
+        $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()
+            ->assertJsonPath('external_invoice_recovery_supported', true);
+        $this->getJson($recoveryUrl)->assertUnauthorized();
+        $this->getJson($recoveryUrl, $vendor)->assertUnprocessable();
+        $this->getJson($recoveryUrl, $vendor + ['X-Connect-External-Invoice-Id' => 'QA-452-001, QA-452-002'])
+            ->assertUnprocessable();
+        $unknown = $this->getJson($recoveryUrl, $vendor + ['X-Connect-External-Invoice-Id' => 'QA-452-UNKNOWN'])
+            ->assertNotFound();
+        $foreign = $this->getJson($recoveryUrl, ['Authorization' => 'Bearer '.$otherToken] + $recoveryHeader)
+            ->assertNotFound()->assertExactJson($unknown->json());
+        self::assertStringContainsString('no-store', $foreign->headers->get('Cache-Control', ''));
+        $beforeRecovery = $this->fiscalState();
+        for ($read = 0; $read < 2; $read++) {
+            $result = $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+            self::assertStringContainsString('no-store', $result->headers->get('Cache-Control', ''));
+        }
+        $this->assertSame($beforeRecovery, $this->fiscalState());
 
         // A malformed correlation must never release otherwise valid fiscal evidence.
         $correlation = DB::table('connect_ims_links')->where('reference', $reference);
@@ -141,6 +161,7 @@ final class TaxNestConnectPilotTest extends TestCase
         $inbox->update(['dispatch_intended' => true]);
         config(['taxnest-connect.lab_ims_pilot' => false]);
         $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
         $this->assertDatabaseCount('connect_invoice_inbox', 1);
         $this->assertDatabaseCount('connect_ims_links', 1);
@@ -148,7 +169,15 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->assertDatabaseCount('fbr_pos_transactions', 1);
         $this->postJson($grantUrl.'revoke')->assertOk();
         $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertUnauthorized();
         Http::assertNothingSent();
+    }
+
+    private function fiscalState(): array
+    {
+        return array_map(static fn (string $table): array => DB::table($table)->orderBy('id')->get()
+            ->map(static fn (object $row): array => (array) $row)->all(),
+            ['connect_invoice_inbox', 'connect_ims_links', 'lab_ims_dispatch_links', 'fbr_pos_transactions']);
     }
 
     private function invoice(): array

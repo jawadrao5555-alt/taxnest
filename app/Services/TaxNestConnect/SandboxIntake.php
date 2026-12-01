@@ -74,6 +74,7 @@ final class SandboxIntake
                 'fiscal_dispatch' => $off ? 'off' : 'potentially_enabled',
                 'intake_only_supported' => true,
                 'ims_preview_supported' => true,
+                'external_invoice_recovery_supported' => true,
                 'intake_only_ready' => $off,
                 'production_supported' => false,
                 'invoice_schemas' => ['legacy-service-v1', 'connect-generic-v1', 'connect-ims-v1'],
@@ -84,13 +85,31 @@ final class SandboxIntake
 
     public function lookup(?string $token, string $reference): array
     {
-        return $this->authorized($token, function (object $grant) use ($reference): array {
-            $record = DB::table('connect_invoice_inbox')->where('reference', $reference)
-                ->where('company_id', $grant->company_id)->where('branch_id', $grant->branch_id)
-                ->where('environment', $grant->environment)->where('service', $grant->service)->first();
-            abort_unless($record, 404);
-            return $this->response($record);
+        return $this->authorized($token, fn (object $grant): array => $this->scopedStatus($grant, 'reference', $reference));
+    }
+
+    /** Read the original scoped result after a lost response, without replaying intake. */
+    public function recover(?string $token, array $externalIds): array
+    {
+        return $this->authorized($token, function (object $grant) use ($externalIds): array {
+            $externalId = $externalIds[0] ?? null;
+            abort_unless(count($externalIds) === 1 && is_string($externalId)
+                && preg_match('/\\A[A-Za-z0-9_.:-]{1,128}\\z/', $externalId), 422);
+            $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id,
+                $grant->environment, $grant->service, $externalId);
+
+            return $this->scopedStatus($grant, 'identity_hash', $identity->key());
         });
+    }
+
+    private function scopedStatus(object $grant, string $column, string $key): array
+    {
+        $record = DB::table('connect_invoice_inbox')->where($column, $key)
+            ->where('company_id', $grant->company_id)->where('branch_id', $grant->branch_id)
+            ->where('environment', $grant->environment)->where('service', $grant->service)->first();
+        abort_unless($record, 404);
+
+        return $this->response($record);
     }
 
     private function authorized(?string $token, callable $operation): array

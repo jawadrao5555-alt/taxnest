@@ -10,7 +10,7 @@ final class ConnectDeveloperPortalTest extends TestCase
     public function test_preview_defaults_to_unavailable_even_for_signed_in_user(): void
     {
         $this->actingAs(User::factory()->make())
-            ->get('/connect/developer')
+            ->getJson('/connect/developer')
             ->assertNotFound();
     }
 
@@ -42,7 +42,7 @@ final class ConnectDeveloperPortalTest extends TestCase
 
         try {
             $this->actingAs(User::factory()->make())
-                ->get('/connect/developer')
+                ->getJson('/connect/developer')
                 ->assertNotFound();
         } finally {
             $this->app->detectEnvironment(fn () => 'testing');

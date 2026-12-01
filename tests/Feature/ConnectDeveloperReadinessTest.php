@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdminUser;
 use App\Models\Company;
 use App\Models\User;
 use App\Services\BranchContextService;
@@ -21,7 +22,7 @@ final class ConnectDeveloperReadinessTest extends TestCase
 
     public function test_default_off_before_health_login(): void
     {
-        $this->get(self::URL)->assertNotFound();
+        $this->getJson(self::URL)->assertNotFound();
     }
 
     public function test_pilot_checks_existing_grant_for_only_the_active_branch_and_has_no_secret_output(): void
@@ -80,9 +81,15 @@ final class ConnectDeveloperReadinessTest extends TestCase
 
         $this->actingAs($this->operator($company, 'health_lab_tech'), 'health')
             ->get(self::URL)->assertForbidden();
-        $this->actingAs($this->operator($company, HealthAccessService::ROLE_OWNER), 'health')
-            ->withSession(['impersonation' => ['guard' => 'health', 'readonly' => true]])
-            ->get(self::URL)->assertForbidden();
+        $actor = AdminUser::create([
+            'name' => 'Synthetic platform admin', 'email' => Str::uuid().'@example.test',
+            'password' => 'fictional-only', 'role' => 'super_admin',
+        ]);
+        $this->actingAs($actor, 'admin')
+            ->actingAs($this->operator($company, HealthAccessService::ROLE_OWNER), 'health')
+            ->withSession(['impersonation' => [
+                'guard' => 'health', 'admin_id' => $actor->id, 'company_id' => $company->id, 'readonly' => true,
+            ]])->get(self::URL)->assertForbidden();
     }
 
     private function lab(string $ntn): Company

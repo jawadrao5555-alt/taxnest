@@ -6,6 +6,7 @@ use App\Models\HealthLabOrder;
 use App\Models\HealthLabOrderItem;
 use App\Models\HealthLabSpecimen;
 use App\Models\HealthLabTest;
+use App\Models\HealthLabTestPanel;
 use App\Models\HealthPatient;
 use App\Services\HealthAccessService;
 use App\Services\HealthAudit\HealthAuditRecorder;
@@ -39,6 +40,12 @@ class HealthLabOrderController extends HealthPanelController
             'visit' => $visit,
             'tests' => HealthLabTest::query()->where('company_id', $user->company_id)
                 ->where('is_active', true)->orderBy('name')->get(),
+            'panels' => HealthLabTestPanel::query()->where('company_id', $user->company_id)
+                ->where('is_active', true)->withCount('tests')
+                ->with(['tests' => fn ($tests) => $tests->where('health_lab_tests.company_id', $user->company_id)
+                    ->where('health_lab_tests.is_active', true)])
+                ->orderBy('code')->get()
+                ->filter(fn ($panel) => $panel->tests_count > 0 && $panel->tests_count === $panel->tests->count()),
             'branches' => $this->branches(),
             'departments' => HealthScopeService::selectableDepartments($user),
             'defaultBranchId' => HealthPlatformService::activeBranchId() ?? HealthPlatformService::defaultBranchId($this->company()),
@@ -54,7 +61,8 @@ class HealthLabOrderController extends HealthPanelController
             'visit_id' => ['nullable', 'integer', 'min:1'],
             'branch_id' => ['nullable', 'integer', 'min:1'],
             'department_id' => ['nullable', 'integer', 'min:1'],
-            'test_ids' => ['required', 'array', 'list', 'min:1', 'max:30'],
+            'panel_id' => ['nullable', 'integer', 'min:1'],
+            'test_ids' => ['required_without:panel_id', 'array', 'list', 'min:1', 'max:30'],
             'test_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
             'request_key' => ['required', 'uuid'],
         ]);

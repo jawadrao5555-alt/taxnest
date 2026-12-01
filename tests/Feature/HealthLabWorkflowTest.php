@@ -585,6 +585,86 @@ class HealthLabWorkflowTest extends TestCase
         }
     }
 
+    public function test_test_panel_intake_deduplicates_and_freezes_group_and_rates_across_retries(): void
+    {
+        $company = $this->makeWorkspace('lab', 'PANEL-LAB');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $patient = $this->patient($company, 'SYN-PANEL');
+        $first = HealthLabTest::create(['company_id' => $company->id, 'code' => 'DEMO-A', 'name' => 'Fictional test A', 'price_paisa' => 10250, 'is_active' => true]);
+        $second = HealthLabTest::create(['company_id' => $company->id, 'code' => 'DEMO-B', 'name' => 'Fictional test B', 'price_paisa' => 21975, 'is_active' => true]);
+        $this->actingAs($owner, 'health');
+        $panelData = ['code' => 'demo-group', 'name' => 'Synthetic group', 'is_active' => true, 'test_ids' => [$first->id, $second->id]];
+        $this->get(route('health.lab.catalogue'))->assertOk()->assertSee(route('health.lab.panels'));
+        $this->get(route('health.lab.panels'))->assertOk()->assertSee('Create test panel');
+        $this->post(route('health.lab.panels.store'), $panelData)->assertRedirect(route('health.lab.panels'));
+        $panel = \App\Models\HealthLabTestPanel::query()->sole();
+        $this->assertSame('DEMO-GROUP', $panel->code);
+        $this->get(route('health.lab.orders.create'))->assertOk()->assertSee('Synthetic group')->assertSee('322.25');
+
+        $request = [
+            'patient_id' => $patient->id, 'panel_id' => $panel->id,
+            'test_ids' => [$first->id], 'request_key' => (string) Str::uuid(),
+        ];
+        $this->post(route('health.lab.orders.store'), $request)->assertRedirect();
+        $order = HealthLabOrder::query()->sole();
+        $show = route('health.lab.orders.show', $order);
+        $this->get($show)->assertOk()->assertSee('Synthetic group')->assertSee('322.25');
+        $this->assertSame(32225, (int) $order->items()->sum('price_paisa'));
+        $this->assertDatabaseCount('health_lab_order_items', 2);
+        $this->assertDatabaseCount('health_lab_specimens', 2);
+
+        $this->patch(route('health.lab.panels.update', $panel), array_replace($panelData, [
+            'code' => 'replacement', 'name' => 'Replacement name', 'test_ids' => [$second->id],
+        ]))->assertRedirect(route('health.lab.panels'));
+        $first->update(['price_paisa' => 50000]);
+        // Existing retries continue to resolve the frozen record even after a panel changes.
+        $this->post(route('health.lab.orders.store'), $request)->assertRedirect($show);
+        $this->postJson(route('health.lab.orders.store'), array_replace($request, ['panel_id' => null]))
+            ->assertUnprocessable()->assertJsonValidationErrors('request_key');
+        $this->assertDatabaseCount('health_lab_orders', 1);
+        $this->assertSame('DEMO-GROUP', $order->fresh()->panel_code);
+        $this->assertSame('Synthetic group', $order->fresh()->panel_name);
+        $this->post(route('health.lab.orders.billing', $order))->assertRedirect($show);
+        $this->post(route('health.lab.orders.billing', $order))->assertRedirect($show);
+        $this->assertSame(['102.50', '219.75'], HealthCharge::query()->orderBy('id')->get()->pluck('unit_price')->all());
+    }
+
+    public function test_test_panel_enforces_role_catalogue_tenant_and_inactive_test_boundaries(): void
+    {
+        $local = $this->makeWorkspace('hospital', 'PANEL-HOSPITAL');
+        $foreign = $this->makeWorkspace('lab', 'OTHER-PANEL-LAB');
+        $owner = $this->staff($local, HealthAccessService::ROLE_OWNER);
+        $reception = $this->staff($local, 'health_receptionist');
+        $patient = $this->patient($local, 'SYN-HOSPITAL-PANEL');
+        $test = HealthLabTest::create(['company_id' => $local->id, 'code' => 'OWN', 'name' => 'Hospital test', 'price_paisa' => 9900, 'is_active' => true]);
+        $other = HealthLabTest::create(['company_id' => $foreign->id, 'code' => 'OTHER', 'name' => 'Foreign test', 'price_paisa' => 1, 'is_active' => true]);
+        $foreignPanel = \App\Models\HealthLabTestPanel::create(['company_id' => $foreign->id, 'code' => 'OTHER', 'name' => 'Foreign panel', 'is_active' => true]);
+        $foreignPanel->tests()->attach($other);
+        $this->actingAs($owner, 'health');
+        $panelData = ['code' => 'hospital-group', 'name' => 'Hospital synthetic group', 'is_active' => true, 'test_ids' => [$test->id]];
+        $this->postJson(route('health.lab.panels.store'), array_replace($panelData, ['test_ids' => [$other->id]]))
+            ->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+        $this->getJson(route('health.lab.panels.edit', $foreignPanel))->assertNotFound();
+        $this->post(route('health.lab.panels.store'), $panelData)->assertRedirect();
+        $panel = \App\Models\HealthLabTestPanel::query()->where('company_id', $local->id)->sole();
+
+        $this->actingAs($reception, 'health');
+        $this->postJson(route('health.lab.panels.store'), $panelData)->assertForbidden();
+        $this->get(route('health.lab.orders.create'))->assertOk()->assertSee('Hospital synthetic group')->assertDontSee('Foreign panel');
+        $this->postJson(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id, 'panel_id' => $foreignPanel->id, 'request_key' => (string) Str::uuid(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('panel_id');
+
+        // An invalid member must fail safely, never bill a partial panel.
+        $test->update(['is_active' => false]);
+        $this->get(route('health.lab.orders.create'))->assertOk()->assertDontSee('Hospital synthetic group');
+        $this->postJson(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id, 'panel_id' => $panel->id, 'request_key' => (string) Str::uuid(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+        $this->assertDatabaseCount('health_lab_orders', 0);
+        $this->assertDatabaseCount('health_charges', 0);
+    }
+
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company
     {
         $company = Company::create([

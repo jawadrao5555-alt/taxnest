@@ -2,6 +2,7 @@
     <section class="mx-auto max-w-4xl space-y-5 px-4 py-6 sm:px-6">
         <a href="{{ route('health.lab') }}" class="text-sm font-semibold text-teal-700 underline dark:text-teal-300">{{ __('health.nav_lab') }}</a>
         <h1 class="text-2xl font-bold">{{ __('lab_workflow.catalogue') }}</h1>
+        <a href="{{ route('health.lab.panels') }}" class="font-semibold text-teal-700 underline dark:text-teal-300">{{ __('lab_panels.title') }}</a>
 
         <form method="POST" action="{{ $editTest ? route('health.lab.catalogue.update', $editTest) : route('health.lab.catalogue.store') }}" class="space-y-3 rounded-xl border border-gray-300 p-4 dark:border-gray-700">
             @csrf

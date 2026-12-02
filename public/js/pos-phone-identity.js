@@ -18,6 +18,18 @@
             const match = event?.match;
             return phone && match && match.matched_by !== 'name' && canonical(match.phone) === phone ? match : null;
         },
+        async lookupCaller(url, phone) {
+            const key = canonical(phone);
+            if (!key) return null;
+            try {
+                const response = await fetch(url + '?phone=' + encodeURIComponent(phone), { headers: { 'Accept': 'application/json' } });
+                if (!response.ok) return null;
+                const data = await response.json();
+                return data.found && !data.ambiguous && data.customer?.id && canonical(data.customer.phone) === key ? data : null;
+            } catch (_) {
+                return null;
+            }
+        },
         matches(value, query) {
             const term = String(query || '').trim();
             if (!/^[0-9+().\s-]+$/.test(term)) return false;

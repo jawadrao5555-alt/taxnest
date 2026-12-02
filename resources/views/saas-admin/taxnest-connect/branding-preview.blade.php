@@ -43,6 +43,13 @@
         <button type="submit">Save preview</button>
         <button type="submit" formaction="{{ route('saas.admin.connect-branding.sample-draft', ['company' => $company->getKey()]) }}">Try on sample without saving</button>
     </form>
+    <form method="post" action="{{ route('saas.admin.connect-branding.reset', ['company' => $company->getKey()]) }}">
+        @csrf
+        <p>
+            <label><input type="checkbox" name="confirm_reset" value="1" required> Restore this company's saved preview name and color to defaults</label>
+        </p>
+        <button type="submit">Reset saved preview</button>
+    </form>
     <section aria-label="Receipt identity preview">
         <h2 style="color: {{ $preview['accent_text'] }}; background-color: {{ $preview['accent'] }}">{{ $preview['display_name'] }}</h2>
         <p>TaxNest Connect · Preview only · Not a fiscal receipt</p>

@@ -13,6 +13,10 @@ final class BrandingPreview
 {
     private const TABLE = 'connect_brand_profiles';
 
+    private const DEFAULT_NAME = 'TaxNest Connect';
+
+    private const DEFAULT_ACCENT = '#1d4ed8';
+
     public static function available(): bool
     {
         return app()->environment(['local', 'testing', 'staging'])
@@ -27,17 +31,17 @@ final class BrandingPreview
 
         return [
             'enabled' => (bool) ($profile->enabled ?? false),
-            'display_name' => (string) ($profile->display_name ?? 'TaxNest Connect'),
-            'accent' => DiBrandingService::sanitizeAccent($profile->accent ?? null) ?? '#1D4ED8',
+            'display_name' => (string) ($profile->display_name ?? self::DEFAULT_NAME),
+            'accent' => DiBrandingService::sanitizeAccent($profile->accent ?? null) ?? self::DEFAULT_ACCENT,
         ];
     }
 
     public function preview(array $settings): array
     {
-        $accent = $settings['enabled'] ? $settings['accent'] : '#1D4ED8';
+        $accent = $settings['enabled'] ? $settings['accent'] : self::DEFAULT_ACCENT;
 
         return [
-            'display_name' => $settings['enabled'] ? $settings['display_name'] : 'TaxNest Connect',
+            'display_name' => $settings['enabled'] ? $settings['display_name'] : self::DEFAULT_NAME,
             'accent' => $accent,
             'accent_text' => DiBrandingService::contrastText($accent),
         ];
@@ -45,7 +49,22 @@ final class BrandingPreview
 
     public function save(Company $company, AdminUser $actor, array $validated): void
     {
-        DB::transaction(function () use ($company, $actor, $validated): void {
+        $this->persist($company, $actor, $validated, reset: false);
+    }
+
+    /** Restore default preview values without deleting the profile or its audit trail. */
+    public function reset(Company $company, AdminUser $actor): void
+    {
+        $this->persist($company, $actor, [
+            'enabled' => false,
+            'display_name' => self::DEFAULT_NAME,
+            'accent' => self::DEFAULT_ACCENT,
+        ], reset: true);
+    }
+
+    private function persist(Company $company, AdminUser $actor, array $validated, bool $reset): void
+    {
+        DB::transaction(function () use ($company, $actor, $validated, $reset): void {
             Company::query()->whereKey($company->getKey())->lockForUpdate()->firstOrFail();
             $current = DB::table(self::TABLE)->where('company_id', $company->getKey())->first();
             $settings = [
@@ -54,7 +73,7 @@ final class BrandingPreview
                 'accent' => strtolower($validated['accent']),
             ];
 
-            if ($current && $settings === $this->stored($company)) {
+            if ((!$current && $reset) || ($current && $settings === $this->stored($company))) {
                 return;
             }
 
@@ -63,7 +82,8 @@ final class BrandingPreview
                 'updated_at' => now(),
             ]);
 
-            AdminAuditLog::log($actor->id, 'connect_branding_preview_updated', 'company', $company->id, [
+            $action = $reset ? 'connect_branding_preview_reset' : 'connect_branding_preview_updated';
+            AdminAuditLog::log($actor->id, $action, 'company', $company->id, [
                 'enabled' => $settings['enabled'],
             ]);
         });

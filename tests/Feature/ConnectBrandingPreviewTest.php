@@ -135,6 +135,41 @@ final class ConnectBrandingPreviewTest extends TestCase
         $this->actingAs($this->admin('admin'), 'admin')->putJson($sample, $this->settings())->assertForbidden();
     }
 
+    public function test_reset_requires_confirmation_and_changes_only_the_selected_preview_once(): void
+    {
+        $a = $this->company('9990104');
+        $b = $this->company('9990105');
+        $actor = $this->admin('super_admin');
+        $path = $this->path($a);
+        $reset = $path.'/reset';
+        $this->actingAs($actor, 'admin');
+        config(['taxnest-connect-branding.preview_enabled' => true]);
+
+        $this->post($reset, ['confirm_reset' => '1'])->assertRedirect($path);
+        $this->assertDatabaseCount('connect_brand_profiles', 0);
+
+        $this->put($path, $this->settings())->assertRedirect($path);
+        $this->put($this->path($b), $this->settings(['display_name' => 'Other Tenant Brand']))->assertRedirect();
+        $this->get($path)->assertOk()->assertSee('Reset saved preview');
+        $this->postJson($reset)->assertUnprocessable()->assertJsonValidationErrors('confirm_reset');
+        $this->assertDatabaseHas('connect_brand_profiles', ['company_id' => $a->id, 'display_name' => 'Synthetic Partner Brand']);
+
+        $this->actingAs($this->admin('admin'), 'admin');
+        $this->postJson($reset, ['confirm_reset' => '1'])->assertForbidden();
+        $this->actingAs($actor, 'admin');
+        $this->post($reset, ['confirm_reset' => '1'])->assertRedirect($path);
+        $this->post($reset, ['confirm_reset' => '1'])->assertRedirect($path);
+        $this->get($path.'/sample-receipt')->assertOk()->assertSee('TaxNest Connect')->assertDontSee('Synthetic Partner Brand');
+        $this->get($this->path($b).'/sample-receipt')->assertOk()->assertSee('Other Tenant Brand');
+        $this->assertDatabaseHas('connect_brand_profiles', [
+            'company_id' => $a->id, 'display_name' => 'TaxNest Connect', 'accent' => '#1d4ed8', 'enabled' => false,
+        ]);
+        $this->assertDatabaseCount('connect_brand_profiles', 2);
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+        $this->assertSame(1, DB::table('admin_audit_logs')->where('admin_id', $actor->id)
+            ->where('action', 'connect_branding_preview_reset')->where('target_id', $a->id)->count());
+    }
+
     private function company(string $ntn): Company
     {
         return Company::create([

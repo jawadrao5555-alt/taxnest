@@ -59,6 +59,18 @@ final class ConnectBrandingPreviewController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
+    public function reset(Request $request, int $company, BrandingPreview $branding)
+    {
+        $actor = $this->authorizePreview($request);
+        $company = Company::query()->findOrFail($company);
+        $request->validate(['confirm_reset' => ['accepted']]);
+        $branding->reset($company, $actor);
+
+        return redirect()->route('saas.admin.connect-branding.preview', ['company' => $company->getKey()])
+            ->with('status', 'Branding preview restored to defaults.')
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     private function validatedSettings(Request $request): array
     {
         return $request->validate([

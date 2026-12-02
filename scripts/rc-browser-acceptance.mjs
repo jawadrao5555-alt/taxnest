@@ -120,6 +120,29 @@ async function waitForOperationalSurface(page) {
   ).catch(() => {});
   await page.waitForTimeout(300);
 }
+// The checkout tests may span a business-day cutoff or retain prior-day fixture
+// sales. Wait for the actual POS state and follow its ordinary "Later" action.
+async function openPraSale(page) {
+  const [pendingResponse] = await Promise.all([
+    page.waitForResponse(response => response.url() === baseUrl+'/pos/api/day-close-pending'
+      && response.request().method() === 'GET', {timeout:15000}),
+    page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'}),
+  ]);
+  if (!pendingResponse.ok()) throw Error('Day Close status could not be checked: '+pendingResponse.status());
+  const pending = await pendingResponse.json();
+  await waitForOperationalSurface(page);
+  await dismiss(page);
+  const overlay = page.locator('[x-data="dayClosePendingPopup()"]');
+  if (pending.pending && pending.can_close) {
+    await overlay.waitFor({state:'visible'});
+    const later = overlay.locator(`xpath=.//button[@*[name()="@click"]="laterDismiss()"]`);
+    if (!await dismissOverlay(overlay,later,'Prior business day reminder')) {
+      throw Error('Prior business day reminder disappeared without a cashier action');
+    }
+  } else {
+    await overlay.waitFor({state:'hidden'});
+  }
+}
 async function openMobileCart(page, v, markers = []) {
   if (v.width >= 768 || !markers.includes('Current Order')) return;
   const cart = page.getByRole('button', { name: /cart/i }).first();
@@ -1670,7 +1693,7 @@ async function workflow(page,t,v,diagnostics) {
     pass(`${t.name}/${v.width}: all 13 cards opened, returned, filtered, exported and isolated invoice PDFs previewed/downloaded`);
     return;
   }
-  if(t.b02Deal)return b02DealWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
+  if(t.b02Deal)return b02DealWorkflow(page,t,v,{baseUrl,openPraSale,dismiss,saveEvidenceScreenshot,pass});
   if(t.deliveryCredit)return deliveryCreditWorkflow(page,t,v,{baseUrl,login,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
   if(t.reviewedDeviceProof)return reviewedDeviceProofWorkflow(page,t,v,{baseUrl,login,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
   if(t.cashierPolicy)return cashierPolicyWorkflow(page,t,v,{baseUrl,login,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
@@ -1681,7 +1704,7 @@ async function workflow(page,t,v,diagnostics) {
   if(t.billingSelection)return billingSelectionWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.smartImport)return smartImportWorkflow(page,t,v);
   if(t.ingredientUnitAudit)return ingredientUnitAudit(page,t,v);
-  if (t.mixedFulfillment) return mixedFulfillmentWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,openMobileCart,saveEvidenceScreenshot,pass});
+  if (t.mixedFulfillment) return mixedFulfillmentWorkflow(page,t,v,{baseUrl,openPraSale,saveEvidenceScreenshot,pass});
   if (t.toastViewportWorkflow) return saleToastViewportWorkflow(page,t,v);
   if (t.tableOrderWorkflow) return tableOrderWorkflow(page,t,v);
   if (t.hotelSettingsWorkflow) return hotelSettingsWorkflow(page,t,v,diagnostics);

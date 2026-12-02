@@ -40,7 +40,7 @@ export async function capturePost(page, match, click) {
 
 // Single-type bills with ordinary per-item Parcel notes; historical mixed snapshots stay server-compatible.
 export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
-  const {baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass}=helpers;
+  const {baseUrl,openPraSale,saveEvidenceScreenshot,pass}=helpers;
   const config=t.mixedFulfillment,root=()=>page.locator('[data-tn-sale-root]');
   const popup=await page.request.get(baseUrl+'/pos/api/provisional-bills');
   if(!popup.ok())throw Error('Historical mixed popup failed: '+popup.status());
@@ -53,8 +53,7 @@ export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
   if(!board?.ok()||!await page.getByText('Synthetic historical delivery line',{exact:false}).count())
     throw Error('Historical mixed deliveries board failed to render');
   await saveEvidenceScreenshot(page,'historical-mixed-deliveries-'+v.width);
-  await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});
-  await waitForOperationalSurface(page);await dismiss(page);
+  await openPraSale(page);
   pass(t.name+'/'+v.width+': historical mixed Local/Final popup and actual Deliveries page render');
   const openCart=async()=>{ if(v.width<768) {const button=root().locator('[data-cart-menu-open]:visible');if(await button.count())await button.click();} };
   const checkCart=async()=>{
@@ -74,7 +73,7 @@ export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
       await page.locator('[data-video="counter-dine-in"]').click();
       await page.locator('[data-video="counter-table"]:visible').filter({hasText:'T-'+table.number}).click();
     };
-    await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
+    await openPraSale(page);
     if(type==='dine_in')await choose();
     else await root().locator('button').filter({hasText:/^Delivery$/}).first().click();
     const phone=root().locator('[x-ref="customerPhoneInput"]:visible').first();await phone.fill(config.phone);
@@ -89,7 +88,7 @@ export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
     const initial=await page.request.get(baseUrl+'/pos/restaurant/orders/'+first.id+'/kitchen-ticket?delta=1&auto_print=1');
     if(!initial.ok())throw Error('Initial KOT failed');
     // Recall through the real occupied-table UI, or the held-order recall for Delivery.
-    await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
+    await openPraSale(page);
     if(type==='dine_in')await choose();
     else {
       // Existing public held-order recall used by the UI (no fixture-only API).
@@ -108,7 +107,7 @@ export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
     if(delta.length!==1||Number(delta[0].quantity)!==1||delta[0].special_notes!=='Parcel'||delta[0].fulfillment||Number(second.total_amount)!==300)throw Error('Parcel note duplicated sent food or changed bill type: '+JSON.stringify(delta));
     const addon=await page.request.get(baseUrl+'/pos/restaurant/orders/'+second.id+'/kitchen-ticket?delta=1&auto_print=1');const html=await addon.text();
     if(!addon.ok()||!html.includes('Parcel')||html.includes('PACK / DELIVERY')||html.includes('PACK / TAKEAWAY'))throw Error('New KOT lost note or still contains portions');
-    await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
+    await openPraSale(page);
     if(type==='dine_in')await choose();
     else await page.evaluate(id=>{const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));d.recallOrder(d.heldOrders.find(o=>o.id===id));},second.id);
     await openCart();await root().locator('[data-video="open-payment"]').click();

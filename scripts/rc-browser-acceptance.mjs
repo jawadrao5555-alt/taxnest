@@ -103,10 +103,20 @@ async function dismiss(page) {
       await page.waitForTimeout(300);
       continue;
     }
-    const pra=page.locator('[data-pra-elaan-popup]:visible').first();
-    if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
+    // Dismiss higher modal layers before interacting with the overlays underneath.
     const survey=page.locator('[data-pos-survey]:visible').first();
     if (await dismissOverlay(survey,survey.locator(`xpath=.//button[contains(@*[name()="@click"], "svDismiss")]`).first(),'POS survey')) { await page.waitForTimeout(250); continue; }
+    const pra=page.locator('[data-pra-elaan-popup]:visible').first();
+    if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
+    // The pending-day check is asynchronous and may finish after Alpine mounts.
+    const dayClose = page.locator('[x-data="dayClosePendingPopup()"]').first();
+    if (await dayClose.count() && await page.evaluate(() => navigator.onLine)) {
+      await page.waitForFunction(() =>
+        performance.getEntriesByName(new URL('/pos/api/day-close-pending', location.href).href).length > 0,
+        null, { timeout: 5000 });
+      const later = dayClose.locator('button').first();
+      if (await dismissOverlay(dayClose, later, 'Pending Day Close')) continue;
+    }
     break;
   }
 }
@@ -2623,14 +2633,19 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
     d.orderType='takeaway';
     const originalCart=d.cart;
     d.callerBillFrom({phone:'03000000000'});
-    if(d.orderType!=='delivery'||d.selectedCustomer?.phone!=='03000000000'||d.cart!==originalCart)throw new Error('Unsaved caller Bill did not select Delivery without replacing cart');
+    if(d.orderType!=='takeaway'||d.selectedCustomer?.phone!=='03000000000'||d.cart!==originalCart)throw new Error('Unsaved caller Bill did not preserve Takeaway, caller phone and cart');
   });
-  await saveEvidenceScreenshot(page,'unsaved-caller-delivery-'+v.width+'.png');
+  await openMobileCart(page,v,['Current Order']);
+  const takeawayPhone = page.locator('[data-takeaway-customer-phone]');
+  await takeawayPhone.filter({hasText:/^03000000000$/}).waitFor({state:'visible'});
   const callerPhone='0300'+String(2000000+v.width);
   await page.evaluate(phone=>{
     const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
     d.clearCustomerInput();
+    d.setOrderType('delivery');
+    const originalCart=d.cart;
     d.callerBillFrom({phone});
+    if(d.orderType!=='delivery'||d.selectedCustomer?.phone!==phone||d.cart!==originalCart)throw new Error('Caller Bill did not preserve the selected Delivery order and cart');
   },callerPhone);
   await openMobileCart(page,v,['Current Order']);
   await openAddressEditor();
@@ -2750,17 +2765,22 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
     state.setOrderType('takeaway');
   });
   await deliveryCard.waitFor({ state: 'hidden' });
+  await takeawayPhone.filter({hasText:new RegExp('^'+correctedPhone+'$')}).waitFor({state:'visible'});
   await cartLine.scrollIntoViewIfNeeded();
   await saveEvidenceScreenshot(page, 'order-customer-takeaway-' + v.width);
-  await page.locator('[data-order-customer-control]:visible').click();
-  await page.locator('[data-selected-customer-review]:visible').getByText(correctedPhone).waitFor();
+  const toggleDetails = page.locator('[data-toggle-cart-customer-details]');
+  const takeawayDetails = page.locator('#pos-cart-customer-details');
+  await toggleDetails.click();
+  await takeawayDetails.getByText(correctedPhone, {exact:true}).waitFor({state:'visible'});
   await saveEvidenceScreenshot(page, 'order-customer-takeaway-review-' + v.width);
+  await toggleDetails.click();
+  await takeawayDetails.waitFor({state:'hidden'});
+  await takeawayPhone.waitFor({state:'visible'});
   await page.evaluate(customer => {
     const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
     if (state.selectedCustomer.id !== customer.id || state.selectedCustomer.phone !== customer.phone) {
       throw new Error('Takeaway switch changed the selected customer snapshot');
     }
-    state.showCustomerPicker = false;
     state.setOrderType('delivery');
   }, data.customer);
   await deliveryCard.waitFor({ state: 'visible' });

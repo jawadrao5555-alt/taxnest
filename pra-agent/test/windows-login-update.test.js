@@ -77,3 +77,33 @@ test('updater waits for graceful quit and retains rollback and relaunch', () => 
   assert.throws(() => buildUpdateHandoffScript({ exePath: '"bad"' }), /path/);
   assert.throws(() => buildUpdateHandoffScript({ exePath: 'C:\\Agent\\Agent.exe', sourcePid: '1 & erase C:' }), /PID/);
 });
+
+test('check install and resources write access without changing installed files', () => {
+  const { canWriteUpdateDestination } = require('../src/update-install-access');
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'taxnest-install-acl-'));
+  try {
+    const resources = path.join(folder, 'resources');
+    fs.mkdirSync(resources);
+    const archive = path.join(resources, 'app.asar');
+    fs.writeFileSync(archive, 'existing installation');
+    assert.equal(canWriteUpdateDestination(folder), true);
+    assert.deepEqual(fs.readdirSync(resources), ['app.asar']);
+
+    for (const deniedFolder of [folder, resources]) {
+      const restricted = {
+        mkdtempSync(prefix) {
+          if (path.dirname(prefix) === deniedFolder) {
+            throw Object.assign(new Error('Access is denied'), { code: 'EACCES' });
+          }
+          return fs.mkdtempSync(prefix);
+        },
+        rmdirSync: fs.rmdirSync,
+      };
+      assert.equal(canWriteUpdateDestination(folder, restricted), false);
+      assert.deepEqual(fs.readdirSync(folder), ['resources']);
+      assert.equal(fs.readFileSync(archive, 'utf8'), 'existing installation');
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

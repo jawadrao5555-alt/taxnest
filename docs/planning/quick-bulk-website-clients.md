@@ -4,7 +4,9 @@
 
 Existing #476 includes website and contrast scope. #486 subsequently changed the client reel. #475 has 15 conflicts with current main. The first baseline test run covered WebsiteClientsTest and WebsiteClientLogoSyncTest as part of 34 passing Website/DI tests (539 assertions total).
 
-This draft starts acceptance on main `81023d1eadda8d31a06d0c0a026e50659d8dea9a`. Add only demonstrated residual changes after comparing actual behavior on main against the source contract. No production action or external fiscal request is authorized by this draft.
+Acceptance started on main `81023d1eadda8d31a06d0c0a026e50659d8dea9a`. The branch now includes the deployed #509 squash `b0d5f14d3adae0f3451b64eb10a78428f7f23abf` and uses the Windows Agent and dependency files from that commit. This website workstream adds no Windows Agent build changes.
+
+[The #476 deployment](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46033484587) and [the #486 deployment](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46138762909) verified the exact releases carrying the website and client-reel baseline. Source acceptance also requires the workflow evidence below.
 
 ## Source refs
 
@@ -18,7 +20,9 @@ This draft starts acceptance on main `81023d1eadda8d31a06d0c0a026e50659d8dea9a`.
 | --- | --- | --- |
 | Homepage and comparison | #475 | Check desktop and mobile navigation, `/compare`, public signup links and deployed ERP cards. Preserve the current reel and keyboard controls. |
 | Approved clients and linked logos | #468 | #475 includes this source. Verify eligible approved cards, active paid term, expiry, renewed visibility and logo review with fictional records. |
-| Contrast and visible focus | #471 | Check relevant public pages, Admin controls and signed-in billing/checkout with desktop/mobile, light/dark and keyboard navigation. Retain existing pricing and availability rules. |
+| Contrast and visible focus | #471 | Check public and Admin controls and signed-in DI, PRA POS and FBR POS billing and checkout at 1366px and 390px in both themes. Verify keyboard focus, the saved quote amount and the unchanged current package. Check Healthcare dashboard, Settings and Billing descriptions in both themes at the same widths. |
+
+The browser fixture uses fictional sign-ins and a disposable local database. The new checkout contrast journeys save a pending quote for review and check that the existing subscription stays active.
 
 ## Release and closure
 

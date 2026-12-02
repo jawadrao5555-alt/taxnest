@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\User;
 use App\Models\Franchise;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class ConnectPartnerPortalTest extends TestCase
@@ -34,15 +35,15 @@ class ConnectPartnerPortalTest extends TestCase
         $archived = $this->company($mine, 'Archived customer', 'pending');
         Company::query()->whereKey($archived->id)->update(['deleted_at' => now()]);
 
-        $this->actingAs($mine, 'franchise')
+        $listing = $this->actingAs($mine, 'franchise')
             ->get(route('franchise.connect.customers', ['review' => 'pending', 'franchise_id' => $other->id]))
             ->assertOk()
-            ->assertHeader('Cache-Control', 'no-store, private')
             ->assertSee($pending->name)
             ->assertDontSee($approved->name)
             ->assertDontSee($unrelated->name)
             ->assertDontSee($archived->name)
             ->assertDontSee($pending->email);
+        $this->assertPrivateNoStore($listing);
 
         $this->get(route('franchise.connect.customers.show', $pending->id))
             ->assertOk()->assertSee($pending->name)->assertDontSee($pending->email);
@@ -150,14 +151,24 @@ class ConnectPartnerPortalTest extends TestCase
         \App\Services\AuditLogService::log('unrelated_event', 'ConnectPartnerBranchGrant', 1, null,
             ['private_fixture' => 'private-audit-payload'], $company->id, $owner->id);
 
-        $this->actingAs($owner, 'fbrpos')->get($screen)->assertOk()
-            ->assertHeader('Cache-Control', 'no-store, private')
+        $history = $this->actingAs($owner, 'fbrpos')->get($screen)->assertOk()
             ->assertSeeInOrder(['Recent consent activity', 'Consent revoked', 'Consent recorded'])
             ->assertSee('Partner #'.$partner->id)
             ->assertDontSee('Branch #'.$foreign->id)->assertDontSee($foreign->name)
             ->assertDontSee('unrelated_event')->assertDontSee('private-audit-payload');
+        $this->assertPrivateNoStore($history);
         $this->actingAs($partner, 'franchise')->get(route('franchise.connect.customers.show', $company->id))
             ->assertOk()->assertDontSee('Recent consent activity')->assertDontSee($branch->name);
+    }
+
+    private function assertPrivateNoStore(TestResponse $response): void
+    {
+        $value = $response->headers->get('Cache-Control');
+        $this->assertNotNull($value);
+        $directives = array_map('trim', explode(',', strtolower($value)));
+        sort($directives);
+
+        $this->assertSame(['must-revalidate', 'no-cache', 'no-store', 'private'], $directives);
     }
 
     private function user(Company $company, string $role, string $label): User

@@ -36,7 +36,9 @@ final class SandboxIntake
             } catch (DomainException $e) {
                 abort(409, $e->getMessage());
             }
-            if ($dispatchIntended) {
+            // Already queued records are status-only on replay, including if stored
+            // correlation later becomes unavailable. Do not reconstruct dispatch.
+            if ($dispatchIntended && $record->status === 'received') {
                 app(LabImsBridge::class)->enqueue($record);
             }
             return $this->response($record);
@@ -153,7 +155,10 @@ final class SandboxIntake
     private function response(object $record): array
     {
         $result = app(LabImsBridge::class)->status($record) ?? [
-            'status' => 'received', 'fiscal_number' => null, 'qr_payload' => null,
+            // Dispatch intent and its link are committed atomically. If that link
+            // cannot be read, the result is uncertain, not a fresh intake.
+            'status' => (bool) $record->dispatch_intended ? 'verification_pending' : 'received',
+            'fiscal_number' => null, 'qr_payload' => null,
             'central_verification' => 'unknown',
         ];
         return ['reference' => $record->reference, 'environment' => $record->environment,

@@ -167,6 +167,16 @@ final class TaxNestConnectPilotTest extends TestCase
 
         // A malformed correlation must never release otherwise valid fiscal evidence.
         $correlation = DB::table('connect_ims_links')->where('reference', $reference);
+        $savedLink = (array) $correlation->first();
+        $correlation->delete();
+        $uncertain = array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertain);
+        $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertExactJson($uncertain);
+        $this->assertDatabaseCount('connect_ims_links', 0);
+        $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        DB::table('connect_ims_links')->insert($savedLink);
         $digest = $correlation->value('frozen_digest');
         $correlation->update(['frozen_digest' => str_repeat('0', 64)]);
         $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson(array_replace($receipt, [

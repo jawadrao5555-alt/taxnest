@@ -1,0 +1,10 @@
+{
+  "name": "@taxnest/tar-compat",
+  "version": "8.0.2-taxnest.1",
+  "private": true,
+  "main": "index.cjs",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "tar-upstream": "npm:tar@8.0.2"
+  }
+}

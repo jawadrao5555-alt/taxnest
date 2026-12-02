@@ -105,6 +105,15 @@ async function dismiss(page) {
     }
     const pra=page.locator('[data-pra-elaan-popup]:visible').first();
     if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
+    // The pending-day check is asynchronous and may finish after Alpine mounts.
+    const dayClose = page.locator('[x-data="dayClosePendingPopup()"]').first();
+    if (await dayClose.count() && await page.evaluate(() => navigator.onLine)) {
+      await page.waitForFunction(() =>
+        performance.getEntriesByName(new URL('/pos/api/day-close-pending', location.href).href).length > 0,
+        null, { timeout: 5000 });
+      const later = dayClose.locator('button').first();
+      if (await dismissOverlay(dayClose, later, 'Pending Day Close')) continue;
+    }
     const survey=page.locator('[data-pos-survey]:visible').first();
     if (await dismissOverlay(survey,survey.locator(`xpath=.//button[contains(@*[name()="@click"], "svDismiss")]`).first(),'POS survey')) { await page.waitForTimeout(250); continue; }
     break;

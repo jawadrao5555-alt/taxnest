@@ -166,9 +166,11 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->assertSame($beforeRecovery, $this->fiscalState());
 
         // A malformed correlation must never release otherwise valid fiscal evidence.
-        $correlation = DB::table('connect_ims_links')->where('reference', $reference);
-        $savedLink = (array) $correlation->first();
-        $correlation->delete();
+        $correlation = static fn () => DB::table('connect_ims_links')->where('reference', $reference);
+        $savedLink = (array) $correlation()->first();
+        $digest = $savedLink['frozen_digest'];
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $digest);
+        self::assertSame(1, $correlation()->delete());
         $uncertain = array_replace($receipt, [
             'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
         ]);
@@ -177,12 +179,13 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->assertDatabaseCount('connect_ims_links', 0);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
         DB::table('connect_ims_links')->insert($savedLink);
-        $digest = $correlation->value('frozen_digest');
-        $correlation->update(['frozen_digest' => str_repeat('0', 64)]);
+        self::assertSame($digest, $correlation()->value('frozen_digest'));
+        self::assertSame(1, $correlation()->update(['frozen_digest' => str_repeat('0', 64)]));
         $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson(array_replace($receipt, [
             'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
         ]));
-        $correlation->update(['frozen_digest' => $digest]);
+        self::assertSame(1, $correlation()->update(['frozen_digest' => $digest]));
+        self::assertSame($digest, $correlation()->value('frozen_digest'));
         $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
         // Correlation alone is not enough: the original intake must have authorized dispatch.
         $inbox = DB::table('connect_invoice_inbox')->where('reference', $reference);

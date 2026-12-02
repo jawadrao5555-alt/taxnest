@@ -7,6 +7,7 @@ use App\Services\LabImsAcknowledgement;
 use App\Services\LabImsOnboarding;
 use App\Services\LabImsTransport;
 use App\Services\LabIms\VendorFbrMirrorPlan;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -84,7 +85,33 @@ final class LabImsBridge
             return ['status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
                 'central_verification' => 'unknown'];
         }
-        return app(LabImsAcknowledgement::class)->lookup((int) $record->company_id, (int) $record->branch_id,
+        $acknowledgement = app(LabImsAcknowledgement::class)->lookup((int) $record->company_id, (int) $record->branch_id,
             (int) $link->transaction_id, $link->mirror_invoice_number, $record->environment);
+
+        // Receipt proof must match the original stored source, in addition to
+        // the Agent acknowledgement and dispatch-link checks above.
+        if ($acknowledgement['status'] === 'ims_local_accepted' && ! $this->matchesOriginalInvoice($record)) {
+            return ['status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+                'central_verification' => 'unknown'];
+        }
+
+        return $acknowledgement;
+    }
+
+    private function matchesOriginalInvoice(object $record): bool
+    {
+        try {
+            $payload = json_decode(Crypt::decryptString($record->payload_encrypted), true, 512, JSON_THROW_ON_ERROR);
+            $externalId = $payload['external_invoice_id'] ?? null;
+            if (! is_string($externalId) || ! hash_equals($record->payload_hash, InvoiceIdentity::digest($payload))) {
+                return false;
+            }
+            $identity = new InvoiceIdentity((int) $record->company_id, (int) $record->branch_id,
+                $record->environment, $record->service, $externalId);
+
+            return hash_equals($record->identity_hash, $identity->key());
+        } catch (DecryptException | \JsonException | \InvalidArgumentException) {
+            return false;
+        }
     }
 }

@@ -194,6 +194,17 @@ final class TaxNestConnectPilotTest extends TestCase
             'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
         ]));
         $inbox->update(['dispatch_intended' => true]);
+        // Missing/tampered source proof must withhold receipt marks, even with
+        // intact Agent evidence. Restore the original and demonstrate read-only recovery.
+        $source = (array) (clone $inbox)->first();
+        foreach (['payload_hash', 'identity_hash', 'payload_encrypted'] as $field) {
+            $inbox->update([$field => str_repeat('0', 64)]);
+            $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($uncertain);
+            $inbox->update([$field => $source[$field]]);
+        }
+        $state = $this->fiscalState();
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+        self::assertSame($state, $this->fiscalState());
         config(['taxnest-connect.lab_ims_pilot' => false]);
         $capabilities = $this->getJson($capabilitiesUrl, $vendor)->assertOk()->assertJsonPath('fiscal_dispatch', 'off');
         self::assertSame($expectedContract, $capabilities->json('receipt_status_contract'));

@@ -40,17 +40,18 @@ async function verifyHealthcare(page, baseUrl, dark, dismiss, screenshot) {
 async function verifyBilling(page, baseUrl, product, dark, fixture, dismiss, screenshot) {
   const plansPath = billingPaths[product];
   const checkoutPath = product === 'di' ? '/billing/checkout' : plansPath + '/checkout';
-  const { planId, planName, original } = fixture;
+  const { planId, planName, originalPlanId } = fixture;
   await openPage(page, baseUrl, plansPath, dark, dismiss);
   const plans = page.locator('[data-company-billing]');
-  const currentPlan = () => plans.locator('.tn-billing-plan').filter({
-    has: page.getByRole('heading', { name: original, exact: true }),
+  const planCard = id => plans.locator('.tn-billing-plan').filter({
+    has: page.locator(product === 'di'
+      ? `input[name="plan_id"][value="${id}"]`
+      : `[data-configured-cycle-quote="${id}"]`),
   });
-  await currentPlan().getByText(product === 'di' ? 'Current Plan' : 'YOUR PLAN', { exact: true }).first()
-    .waitFor({ state: 'visible' });
-  const plan = plans.locator('.tn-billing-plan').filter({
-    has: page.getByRole('heading', { name: planName, exact: true }),
-  });
+  const currentBadge = planCard(originalPlanId).getByText(
+    product === 'di' ? 'Current Plan' : 'YOUR PLAN', { exact: true });
+  await currentBadge.waitFor({ state: 'visible' });
+  const plan = planCard(planId);
   await assertControlContrast(plan.getByRole('heading', { name: planName, exact: true }), 'Plan name');
   if (product === 'di') {
     await openPage(page, baseUrl, checkoutPath + '?plan_id=' + planId, dark, dismiss);
@@ -81,14 +82,24 @@ async function verifyBilling(page, baseUrl, product, dark, fixture, dismiss, scr
   await choice.selectOption(cycles[0]);
   const shownTotal = (await choice.locator('option:checked').innerText()).split('PKR ')[1]?.trim();
   assert(shownTotal, 'Checkout period did not display a payable total');
-  const [selection] = await Promise.all([
-    page.waitForResponse(response => new URL(response.url()).pathname === checkoutPath && response.request().method() === 'POST'),
+  const quote = page.locator('#selected-package-quote');
+  assert.equal(await quote.count(), 0, 'The new checkout session already has a saved quote');
+  const [submission, navigation] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === checkoutPath && request.method() === 'POST'),
     page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
     review.click(),
   ]);
-  assert.equal(selection.status(), 302, 'Quote selection did not redirect to the saved review');
-  await requireTheme(page, dark);
-  const quote = page.locator('#selected-package-quote');
+  const submitted = new URLSearchParams(submission.postData() ?? '');
+  assert.equal(submitted.get('plan_id'), String(planId));
+  assert.equal(submitted.get('billing_cycle'), cycles[0]);
+  const reviewUrl = new URL(page.url());
+  assert(navigation?.ok(), 'Checkout did not render a successful review');
+  assert.equal(reviewUrl.pathname, checkoutPath);
+  assert.equal(reviewUrl.searchParams.get('plan_id'), String(planId));
+  // Request the review again to check that the selected quote survived navigation.
+  await openPage(page, baseUrl, checkoutPath + '?plan_id=' + planId, dark, dismiss);
+  assert.equal(await quote.locator('input[name="billing_cycle"]').inputValue(), cycles[0]);
+  assert.equal(await quote.locator('input[name="pricing_plan_id"]').inputValue(), String(planId));
   const paid = quote.getByLabel('Amount you paid (PKR)', { exact: true });
   await assertControlContrast(paid, 'Checkout paid amount');
   assert((await quote.innerText()).includes('PKR ' + shownTotal), 'Saved quote changed the chosen total');
@@ -104,8 +115,7 @@ async function verifyBilling(page, baseUrl, product, dark, fixture, dismiss, scr
 
   // Quote selection writes only a fictional pending selection in the disposable DB.
   await openPage(page, baseUrl, plansPath, dark, dismiss);
-  await currentPlan().getByText(product === 'di' ? 'Current Plan' : 'YOUR PLAN', { exact: true }).first()
-    .waitFor({ state: 'visible' });
+  await currentBadge.waitFor({ state: 'visible' });
 }
 
 export async function websiteBillingContrastWorkflow(page, journey, viewport, { baseUrl, dismiss, saveEvidenceScreenshot, pass }) {

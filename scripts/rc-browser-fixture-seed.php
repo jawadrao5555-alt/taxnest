@@ -1310,7 +1310,7 @@ foreach (['di' => '/login', 'pos' => '/pos/login', 'fbrpos' => '/fbr-pos/login',
                 'start_date' => now()->subDay(), 'end_date' => now()->addMonths(6),
                 'billing_cycle' => 'annual', 'final_price' => 1000,
             ]);
-            $cases[$width] += ['planId' => $plan->id, 'planName' => $plan->name, 'original' => $original->name];
+            $cases[$width] += ['planId' => $plan->id, 'planName' => $plan->name, 'originalPlanId' => $original->id];
         }
         $websiteBillingContrastJourneys[] = [
             'name' => 'website-billing-contrast-'.$product.'-'.$theme, 'login' => $cases[1366]['login'],

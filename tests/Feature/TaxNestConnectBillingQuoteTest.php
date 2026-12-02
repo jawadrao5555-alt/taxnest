@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\PaymentProof;
 use App\Models\User;
 use App\Services\ScopedProductEntitlementService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -165,6 +166,59 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
             'reference' => $reference, 'snapshot_hash' => $original->snapshot_hash,
         ]);
         $this->assertDatabaseCount('connect_billing_quotes', 1);
+    }
+
+
+    public function test_reserved_connect_proof_never_enters_generic_renewal_or_changes_paid_terms(): void
+    {
+        config(['taxnest-connect-billing.enabled' => true]);
+        $this->actingAs($this->administrator('super_admin'), 'admin');
+        $company = Company::create(['name' => 'Synthetic Connect Billing Isolation', 'ntn' => '9990518',
+            'product_type' => 'erps', 'health_org_type' => 'lab', 'erps_vertical' => 'health',
+            'status' => 'approved', 'company_status' => 'active']);
+        $basePlan = \App\Models\PricingPlan::create([
+            'name' => 'Synthetic paid Lab base', 'product_type' => 'erps', 'price' => 500,
+            'invoice_limit' => 50, 'user_limit' => 1, 'branch_limit' => 1, 'is_trial' => false,
+        ]);
+        \App\Models\Subscription::create([
+            'company_id' => $company->id, 'pricing_plan_id' => $basePlan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
+            'purchase_snapshot' => ['version' => 'fixture', 'price' => 500],
+        ]);
+        $path = $this->routeFor($company->id);
+        $offer = $this->offer();
+        $reference = $this->postJson($path, $offer)->assertCreated()->json('reference');
+        $subscription = DB::table('subscriptions')->where('company_id', $company->id)->get()->toArray();
+        $quote = DB::table('connect_billing_quotes')->where('reference', $reference)->first();
+
+        $proof = fn (?string $kind) => PaymentProof::create([
+            'company_id' => $company->id, 'proof_path' => 'synthetic/connect-proof.png',
+            'status' => 'pending', 'request_type' => $kind,
+            'pricing_plan_id' => $basePlan->id, 'billing_cycle' => 'annual',
+        ]);
+
+        $connect = $proof(PaymentProof::CONNECT_PURCHASE);
+        $legacy = [$proof(null), $proof('subscription'), $proof('historic_legacy')];
+        $addon = $proof('extra_branch');
+        $this->assertSame(PaymentProof::CONNECT_PURCHASE, $connect->kind());
+        $this->assertSame('subscription', $legacy[2]->kind());
+        $this->assertSame('extra_branch', $addon->kind());
+        $this->assertSame(array_map(fn (PaymentProof $row) => $row->id, $legacy), PaymentProof::subscriptionKind()
+            ->where('company_id', $company->id)->orderBy('id')->pluck('id')->all());
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->postJson(route('saas.admin.payment-proofs.approve', ['id' => $connect->id]), [
+                'pricing_plan_id' => $basePlan->id, 'billing_cycle' => 'annual',
+                'verified_received_amount' => '500.00',
+            ])->assertNotFound();
+            $this->postJson(route('saas.admin.payment-proofs.reject', ['id' => $connect->id]))->assertNotFound();
+            $this->getJson(route('saas.admin.payment-proofs.download', ['id' => $connect->id]))->assertNotFound();
+        }
+
+        $this->assertSame('pending', $connect->fresh()->status);
+        $this->assertEquals($subscription, DB::table('subscriptions')->where('company_id', $company->id)->get()->toArray());
+        $this->assertEquals($quote, DB::table('connect_billing_quotes')->where('reference', $reference)->first());
+        $this->postJson($path, $offer)->assertOk()->assertJsonPath('reference', $reference);
     }
 
     private function administrator(string $role): AdminUser

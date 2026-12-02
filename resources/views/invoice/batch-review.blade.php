@@ -248,12 +248,12 @@
                                                         </select>
                                                     </template>
                                                     <template x-if="field.type !== 'select'">
-                                                        <input type="text" :disabled="!row.editable" x-model="item[field.key]" @input="markDirty(row)"
+                                                        <input type="text" :disabled="!row.editable || field.readOnly || (field.key === 'tax' && Number(item.discount) > 0)" x-model="item[field.key]" @input="markDirty(row)"
                                                             autocomplete="off" :name="field.key + '_nofill'" data-lpignore="true" data-form-type="other" data-1p-ignore
                                                             class="text-xs rounded-lg dark:bg-gray-800 dark:text-gray-100 disabled:opacity-60"
                                                             :class="[field.w, item.issues[field.key] ? 'border-red-400 dark:border-red-600' : 'border-gray-300 dark:border-gray-600']">
                                                     </template>
-                                                    <button type="button" x-show="row.editable" @click="openBulkFix(field, item[field.key])"
+                                                    <button type="button" x-show="row.editable && !field.readOnly && (field.key !== 'tax' || Number(item.discount) <= 0)" @click="openBulkFix(field, item[field.key])"
                                                         class="text-[10px] text-teal-700 dark:text-teal-400 hover:underline shrink-0" title="Fix this value everywhere in the batch">all</button>
                                                 </div>
                                                 <template x-if="item.issues[field.key]">
@@ -367,6 +367,7 @@
                     { key: 'description', label: 'Description', w: 'w-56' },
                     { key: 'quantity', label: 'Qty', w: 'w-20' },
                     { key: 'price', label: 'Price', w: 'w-24' },
+                    { key: 'discount', label: 'Trade discount (PKR)', readOnly: true, w: 'w-28' },
                     { key: 'tax', label: 'Tax', w: 'w-24' },
                     { key: 'tax_rate', label: 'Rate %', w: 'w-20' },
                     { key: 'schedule_type', label: 'Schedule', type: 'select', options: boot.scheduleTypes || [], w: 'w-36' },
@@ -563,6 +564,7 @@
                             return;
                         }
                         row.items.forEach(function (item) {
+                            if (key === 'tax' && Number(item.discount) > 0) return;
                             if (String(item[key] || '').trim().toLowerCase() === needle) count++;
                         });
                     });
@@ -588,7 +590,7 @@
                         this.summary = data.summary || this.summary;
                         this.bulkFix.open = false;
                         this.flash(data.changed_rows + ' row(s) updated across ' + data.changed_invoices + ' invoice(s)'
-                            + (data.skipped ? ' · ' + data.skipped + ' already-submitted invoice(s) left untouched' : '') + '.', 'ok');
+                            + (data.skipped ? ' · ' + data.skipped + ' invoice(s) skipped' : '') + '.', 'ok');
                     } catch (e) {
                         this.flash(e.message || 'Could not apply the fix.', 'error');
                     } finally {

@@ -11,6 +11,11 @@
     <div class="py-8" x-data="{ showValidation: {{ session('validation_result') ? 'true' : 'false' }} }">
         <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
 
+            @php $discountSubmissionHold = \App\Services\DiInvoiceMath::discountSubmissionError($invoice); @endphp
+            @if($discountSubmissionHold)
+                <p class="mb-4 p-4 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900">{{ $discountSubmissionHold }}</p>
+            @endif
+
             @if(session('validation_result'))
             @php $vr = session('validation_result'); @endphp
             @php $vrBadge = \App\Services\HybridComplianceScorer::getRiskBadge($vr['risk_level']); @endphp
@@ -41,7 +46,9 @@
                             <p class="text-sm font-medium {{ $vr['fbr_status'] === 'blocked' ? 'text-red-700' : 'text-emerald-700' }}">FBR Validation Status</p>
                             <p class="text-lg font-bold {{ $vr['fbr_status'] === 'blocked' ? 'text-red-800' : 'text-emerald-800' }}">{{ strtoupper($vr['fbr_status']) }}</p>
                         </div>
-                        @if($vr['fbr_status'] === 'blocked')
+                        @if(!empty($vr['discount_submission_hold']))
+                            <p class="max-w-xs text-sm text-red-800">{{ $vr['discount_submission_hold'] }}</p>
+                        @elseif($vr['fbr_status'] === 'blocked')
                         <a href="/invoice/{{ $invoice->id }}/edit" class="inline-flex items-center px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-medium hover:bg-red-700 transition">Fix Issues & Re-validate</a>
                         @else
                         <form method="POST" action="/invoice/{{ $invoice->id }}/submit" class="inline">
@@ -52,7 +59,7 @@
                         @endif
                     </div>
 
-                    @if($vr['fbr_status'] === 'blocked')
+                    @if($vr['fbr_status'] === 'blocked' && empty($vr['discount_submission_hold']))
                     <div class="bg-red-50 border border-red-200 rounded-lg p-4">
                         <p class="text-sm font-semibold text-red-800">CRITICAL Risk Level Detected</p>
                         <p class="text-sm text-red-700 mt-1">This invoice has been blocked from FBR/PRAL submission due to critical compliance issues. Please fix the flagged issues and re-validate.</p>
@@ -119,20 +126,21 @@
                         </thead>
                         <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                             @foreach($invoice->items as $index => $item)
+                            @php $discountedLine = (float) $item->discount > 0 ? \App\Services\DiInvoiceMath::line($item) : null; @endphp
                             @php
-                                $itemSubtotal = $item->price * $item->quantity;
-                                $effectiveRate = $itemSubtotal > 0 ? round(($item->tax / $itemSubtotal) * 100, 2) : 0;
+                                $itemSubtotal = $discountedLine['valueSalesExcludingST'] ?? ($item->price * $item->quantity);
+                                $effectiveRate = $discountedLine['taxRate'] ?? ($itemSubtotal > 0 ? round(($item->tax / $itemSubtotal) * 100, 2) : 0);
                             @endphp
                             <tr>
                                 <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ $index + 1 }}</td>
                                 <td class="px-6 py-4 text-sm font-mono text-gray-700 dark:text-gray-300">{{ $item->hs_code }}</td>
-                                <td class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">{{ $item->description }}</td>
+                                <td class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">{{ $item->description }}@include('invoice.partials.trade-discount-breakdown')</td>
                                 <td class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 text-right">{{ $item->quantity }}</td>
                                 <td class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 text-right">PKR {{ number_format($item->price, 2) }}</td>
                                 <td class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 text-right">PKR {{ number_format($itemSubtotal, 2) }}</td>
                                 <td class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 text-right">{{ $effectiveRate }}%</td>
                                 <td class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 text-right">PKR {{ number_format($item->tax, 2) }}</td>
-                                <td class="px-6 py-4 text-sm font-semibold text-gray-900 text-right">PKR {{ number_format($itemSubtotal + $item->tax, 2) }}</td>
+                                <td class="px-6 py-4 text-sm font-semibold text-gray-900 text-right">PKR {{ number_format($discountedLine['totalValues'] ?? ($itemSubtotal + $item->tax), 2) }}</td>
                             </tr>
                             @endforeach
                         </tbody>

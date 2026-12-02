@@ -1,4 +1,5 @@
 <x-app-layout>
+    @php $discountSubmissionHold = \App\Services\DiInvoiceMath::discountSubmissionError($invoice); @endphp
     <x-slot name="header">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0" aria-labelledby="invoice-heading">
             <div class="min-w-0">
@@ -31,6 +32,7 @@
                         Verify Integrity
                     </button>
                 </form>
+                @unless($discountSubmissionHold)
                 <div x-data="fbrSubmitEngine()" x-ref="submitRoot">
                     <button @click="showSubmitModal = true" class="inline-flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition">Submit to FBR</button>
                     <div x-show="showSubmitModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/50" @keydown.escape.window="if(showSubmitModal && !submitting) showSubmitModal = false">
@@ -105,6 +107,7 @@
                         </div>
                     </div>
                 </div>
+                @endunless
                 <script>
                 function fbrValidatorDraft() {
                     return {
@@ -537,6 +540,9 @@
             </div>
         </div>
     </x-slot>
+    @if($discountSubmissionHold)
+        <p class="max-w-7xl mx-auto my-4 p-4 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900">{{ $discountSubmissionHold }}</p>
+    @endif
     @if($invoice->inventory_posting_state === 'posted')
       <div id="di-inventory-posted" class="max-w-7xl mx-auto my-4 p-4 border rounded">Physical inventory posted using frozen base quantities.</div>
     @endif
@@ -815,12 +821,14 @@
                         </thead>
                         <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                             @foreach($invoice->items as $index => $item)
+                            @php $discountedLine = (float) $item->discount > 0 ? \App\Services\DiInvoiceMath::line($item) : null; @endphp
                             <tr>
                                 <td class="px-2 py-2 text-xs text-gray-500 dark:text-gray-400">{{ $index + 1 }}</td>
                                 <td class="px-2 py-2 text-xs font-mono text-gray-700 dark:text-gray-300">{{ $item->hs_code }}</td>
                                 <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 max-w-[200px]">
                                     <div class="truncate" title="{{ $item->description }}">{{ $item->description }}</div>
                                     @include('invoice.partials.packing-description')
+                                    @include('invoice.partials.trade-discount-breakdown')
                                 </td>
                                 <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 text-right">{{ $item->quantity }}</td>
                                 <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 text-right whitespace-nowrap">{{ number_format($item->price, $item->selling_snapshot ? 6 : 2) }}</td>
@@ -829,7 +837,7 @@
                                 @if($hasStWht)<td class="px-2 py-2 text-xs text-center">@if($item->st_withheld_at_source)<span class="text-emerald-600 font-medium">{{ $item->st_withheld_amount !== null ? number_format($item->st_withheld_amount, 2) : 'Amount required' }}</span>@else<span class="text-gray-400">—</span>@endif</td>@endif
                                 @if($hasPetLevy)<td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 text-right whitespace-nowrap">{{ $item->petroleum_levy ? number_format($item->petroleum_levy, 2) : '—' }}</td>@endif
                                 @if($hasFurtherTax)<td class="px-2 py-2 text-xs text-orange-600 text-right whitespace-nowrap">{{ ($item->further_tax ?? 0) > 0 ? number_format($item->further_tax, 2) : '—' }}</td>@endif
-                                <td class="px-2 py-2 text-xs font-bold text-gray-900 dark:text-white text-right whitespace-nowrap">{{ number_format(($item->price * $item->quantity) + $item->tax + $item->di_federal_excise + ($item->further_tax ?? 0), 2) }}</td>
+                                <td class="px-2 py-2 text-xs font-bold text-gray-900 dark:text-white text-right whitespace-nowrap">{{ number_format($discountedLine['totalValues'] ?? (($item->price * $item->quantity) + $item->tax + $item->di_federal_excise + ($item->further_tax ?? 0)), 2) }}</td>
                             </tr>
                             @endforeach
                         </tbody>

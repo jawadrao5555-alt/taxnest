@@ -108,6 +108,8 @@ class InvoiceBulkImportTest extends TestCase
             $t->decimal('quantity', 15, 4)->default(0);
             $t->decimal('price', 15, 2)->default(0);
             $t->decimal('tax', 15, 2)->default(0);
+            $t->decimal('discount', 15, 2)->default(0);
+            $t->decimal('further_tax', 15, 2)->default(0);
             $t->timestamps();
         });
 
@@ -848,6 +850,89 @@ class InvoiceBulkImportTest extends TestCase
         $this->assertSame(2, DB::table('audit_logs')->where('action', 'invoice_created')->count());
     }
 
+    public function test_csv_line_discount_is_applied_once_to_draft_and_fiscal_preview(): void
+    {
+        $header = implode(',', [...InvoiceImportService::REQUIRED_COLUMNS, 'discount']);
+        $line = 'Buyer X,,,Addr 9,Punjab,Sale Invoice,15179090,Item,2,1000,342,standard,18,100';
+        $path = tempnam(sys_get_temp_dir(), 'discount-csv');
+        file_put_contents($path, $header . "\n" . $line);
+        try {
+            $parsed = $this->service->parseFile($path, 'csv');
+        } finally {
+            unlink($path);
+        }
+
+        $this->assertArrayNotHasKey('error', $parsed);
+        $validated = $this->service->validateRows($parsed['rows'], $this->company);
+        $this->assertSame(1, $validated['valid_count'], json_encode($validated['rows']));
+        $outcome = $this->service->createDraftsFromRows($validated['rows'], $this->company, null, 'bulk_import');
+        $this->assertSame(1, $outcome['created_count'], json_encode($outcome['row_errors']));
+
+        $invoice = Invoice::withoutGlobalScopes()->with('items', 'company')->sole();
+        $this->assertSame(100.0, (float) $invoice->items->sole()->discount);
+        $this->assertSame(1900.0, (float) $invoice->total_value_excluding_st);
+        $this->assertSame(342.0, (float) $invoice->total_sales_tax);
+        $this->assertSame(2242.0, (float) $invoice->total_amount);
+        $this->assertSame('draft', $invoice->status);
+
+        $payload = (new \App\Services\FbrService())->buildPayload($invoice, true);
+        $this->assertSame(100.0, $payload['items'][0]['discount']);
+        $this->assertSame(2242.0, $payload['items'][0]['totalValues']);
+        $this->assertSame([], \App\Services\DiInvoiceMath::snapshotErrors($invoice, $payload));
+
+        $review = new \App\Services\BulkDraftReviewService();
+        $id = $invoice->items->sole()->id;
+        $undiscountedItem = $invoice->items->sole()->replicate();
+        $undiscountedItem->forceFill(['discount' => 0, 'quantity' => 1, 'price' => 200, 'tax' => 36, 'further_tax' => 8])->save();
+        $saved = $review->applyInvoiceEdits($invoice, $this->company, [], [['id' => $id, 'quantity' => '3']]);
+        $this->assertTrue($saved['ok']);
+        $this->assertSame('100', $saved['row']['items'][0]['discount']);
+        $this->assertSame('522', $saved['row']['items'][0]['tax']);
+        $this->assertSame('3666', $saved['row']['total_amount']);
+        $this->assertSame('error', $saved['row']['status']);
+        $this->assertStringContainsString('Keep it as a draft', implode(' ', $saved['row']['issues']));
+
+        $failed = $review->applyInvoiceEdits($invoice, $this->company, [], [['id' => $id, 'price' => '10']]);
+        $this->assertFalse($failed['ok']);
+        $this->assertStringContainsString('positive sale value', $failed['message']);
+        $this->assertSame(1000.0, (float) InvoiceItem::findOrFail($id)->price);
+        $this->assertSame(3666.0, (float) $invoice->fresh()->total_amount);
+    }
+
+    public function test_discounted_rows_require_valid_pkr_and_matching_tax_base(): void
+    {
+        foreach (['-1', '10%', '0.001', '1000', '1001'] as $invalid) {
+            $result = $this->service->validateRows($this->parsedRows([
+                $this->row(['discount' => $invalid]),
+            ]), $this->company);
+            $this->assertFalse($result['rows'][0]['valid'], $invalid);
+            $this->assertStringContainsString('discount', strtolower(implode(' ', $result['rows'][0]['errors'])));
+        }
+
+        $result = $this->service->validateRows($this->parsedRows([
+            $this->row(['discount' => '100', 'tax' => '180']),
+            $this->row(['discount' => '100', 'tax' => '162', 'document_type' => 'Credit Note']),
+        ]), $this->company);
+        $this->assertStringContainsString('less discount', implode(' ', $result['rows'][0]['errors']));
+        $this->assertStringContainsString('sale invoices', implode(' ', $result['rows'][1]['errors']));
+    }
+
+    public function test_discounted_third_schedule_import_uses_the_explicit_mrp_for_tax(): void
+    {
+        $row = $this->row(['schedule_type' => '3rd_schedule', 'hs_code' => '85171100',
+            'quantity' => '2', 'price' => '1000', 'tax' => '432', 'tax_rate' => '18', 'mrp' => '1200', 'discount' => '100']);
+        $validated = $this->service->validateRows($this->parsedRows([$row]), $this->company);
+        $this->assertSame(1, $validated['valid_count'], json_encode($validated['rows']));
+        $outcome = $this->service->createDraftsFromRows($validated['rows'], $this->company, null, 'bulk_import');
+        $this->assertSame(1, $outcome['created_count'], json_encode($outcome['row_errors']));
+        $this->assertSame(2332.0, (float) Invoice::withoutGlobalScopes()->sole()->total_amount);
+
+        $row['mrp'] = '';
+        $row['tax'] = '360';
+        $validated = $this->service->validateRows($this->parsedRows([$row]), $this->company);
+        $this->assertStringContainsString('explicit MRP', implode(' ', $validated['rows'][0]['errors']));
+    }
+
     public function test_create_drafts_respects_max_invoices_cap(): void
     {
         $result = $this->service->validateRows($this->parsedRows([
@@ -1198,7 +1283,8 @@ class InvoiceBulkImportTest extends TestCase
     public function test_smart_verified_conversion_preserves_source_vat_and_original_identity(): void
     {
         $this->smartTables(); $this->verifiedSmartMappings($this->company->id);
-        $review = $this->smartReview([$this->smartRow()]);
+        $sourceRow = $this->smartRow(['discount' => '100']);
+        $review = $this->smartReview([$sourceRow]);
         $this->assertSame([], $review['rows'][0]['errors']);
         $this->assertTrue($review['rows'][0]['valid']);
         $this->assertEquals(12, $review['rows'][0]['data']['quantity']);
@@ -1213,9 +1299,10 @@ class InvoiceBulkImportTest extends TestCase
         $this->assertNull($invoice->fbr_invoice_number);
         $this->assertSame('Unregistered', $invoice->buyer_registration_type);
         $this->assertEquals(1416, $invoice->total_amount);
+        $this->assertSame(0.0, (float) $invoice->items()->sole()->discount);
         $receipt = \App\Models\InvoiceImportSourceReceipt::firstOrFail();
         $this->assertSame('TEST-BILL-001', $receipt->source_invoice_number);
-        $this->assertSame($this->smartRow(), $receipt->audit[0]['original_data']);
+        $this->assertSame($sourceRow, $receipt->audit[0]['original_data']);
     }
 
     public function test_smart_unknown_sku_buyer_and_other_tenant_mapping_block_every_line_of_invoice(): void

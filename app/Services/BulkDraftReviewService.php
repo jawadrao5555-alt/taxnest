@@ -12,6 +12,7 @@ use App\Models\InvoiceItem;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
@@ -270,6 +271,7 @@ class BulkDraftReviewService
                 'description' => (string) ($item->description ?? ''),
                 'quantity' => $this->num($item->quantity),
                 'price' => $this->num($item->price),
+                'discount' => $this->num($item->discount),
                 'tax' => $this->num($item->tax),
                 'tax_rate' => $item->tax_rate === null ? '' : $this->num($item->tax_rate),
                 'schedule_type' => (string) ($item->schedule_type ?? 'standard'),
@@ -320,18 +322,23 @@ class BulkDraftReviewService
 
         $messages = [];
 
-        try {
-            $payload = $this->fbr()->buildPayload($invoice);
-            foreach ($this->fbr()->validatePayloadPreSubmission($payload, $company ?? $invoice->company) as $err) {
-                $code = trim((string) ($err['code'] ?? ''));
-                $msg = trim((string) ($err['message'] ?? ''));
-                if ($msg !== '') {
-                    $messages[] = ($code !== '' ? '[' . $code . '] ' : '') . $msg;
+        $discountHold = DiInvoiceMath::discountSubmissionError($invoice);
+        if ($discountHold !== null) {
+            $messages[] = $discountHold;
+        } else {
+            try {
+                $payload = $this->fbr()->buildPayload($invoice);
+                foreach ($this->fbr()->validatePayloadPreSubmission($payload, $company ?? $invoice->company) as $err) {
+                    $code = trim((string) ($err['code'] ?? ''));
+                    $msg = trim((string) ($err['message'] ?? ''));
+                    if ($msg !== '') {
+                        $messages[] = ($code !== '' ? '[' . $code . '] ' : '') . $msg;
+                    }
                 }
+            } catch (\Throwable $e) {
+                Log::warning('Batch review payload build failed for invoice ' . $invoice->id . ': ' . $e->getMessage());
+                $messages[] = 'This invoice could not be prepared for FBR: ' . $e->getMessage();
             }
-        } catch (\Throwable $e) {
-            Log::warning('Batch review payload build failed for invoice ' . $invoice->id . ': ' . $e->getMessage());
-            $messages[] = 'This invoice could not be prepared for FBR: ' . $e->getMessage();
         }
 
         try {
@@ -383,6 +390,7 @@ class BulkDraftReviewService
                 'price' => $item->price,
                 'quantity' => $item->quantity,
                 'tax' => $item->tax,
+                'discount' => $item->discount,
                 'sro_schedule_no' => $item->sro_schedule_no,
                 'serial_no' => $item->serial_no,
                 'mrp' => $item->mrp,
@@ -430,6 +438,7 @@ class BulkDraftReviewService
             'sale type' => 'schedule_type',
             'schedule' => 'schedule_type',
             'sales tax' => 'tax',
+            'discount' => 'discount',
             'tax amount' => 'tax',
             'zero' => 'price',
             'value' => 'price',
@@ -547,7 +556,7 @@ class BulkDraftReviewService
             'total_amount' => $invoice->total_amount,
         ];
 
-        DB::transaction(function () use ($invoice, $company, $header, $items, $standardTaxRate, $branchId) {
+        $save = function () use ($invoice, $company, $header, $items, $standardTaxRate, $branchId) {
             $existing = $invoice->items()->orderBy('id')->get()->keyBy('id');
 
             foreach ($items as $payload) {
@@ -594,7 +603,13 @@ class BulkDraftReviewService
             $invoice->save();
 
             $this->recalculateTotals($invoice);
-        });
+        };
+
+        try {
+            DB::transaction($save);
+        } catch (ValidationException $e) {
+            return ['ok' => false, 'message' => $e->getMessage()];
+        }
 
         $invoice->refresh()->load(['items' => fn ($q) => $q->orderBy('id'), 'company']);
 
@@ -671,7 +686,8 @@ class BulkDraftReviewService
 
                 $touched = false;
 
-                DB::transaction(function () use ($invoice, $company, $field, $needle, $value, $isHeader, $standardTaxRate, $bulkBranchId, &$touched, &$changedRows) {
+                $rowsBefore = $changedRows;
+                $save = function () use ($invoice, $company, $field, $needle, $value, $isHeader, $standardTaxRate, $bulkBranchId, &$touched, &$changedRows) {
                     if ($isHeader) {
                         if ($field === 'branch') {
                             if ($this->compareKey($this->branchName($invoice)) !== $needle) {
@@ -698,6 +714,9 @@ class BulkDraftReviewService
                             $updates['reference_invoice_number'] = null;
                         }
                         $invoice->fill($updates);
+                        if ($field === 'document_type') {
+                            $this->validateDiscounts($invoice, $invoice->items);
+                        }
                         $invoice->save();
                         $touched = true;
                         $changedRows++;
@@ -706,6 +725,9 @@ class BulkDraftReviewService
                     }
 
                     foreach ($invoice->items as $item) {
+                        if ($field === 'tax' && (float) $item->discount > 0) {
+                            continue;
+                        }
                         if ($this->compareKey((string) ($item->{$field} ?? '')) !== $needle) {
                             continue;
                         }
@@ -717,7 +739,15 @@ class BulkDraftReviewService
                     if ($touched) {
                         $this->recalculateTotals($invoice);
                     }
-                });
+                };
+
+                try {
+                    DB::transaction($save);
+                } catch (ValidationException) {
+                    $changedRows = $rowsBefore;
+                    $skipped++;
+                    continue;
+                }
 
                 if ($touched) {
                     $changedInvoices[] = (int) $invoice->id;
@@ -799,17 +829,41 @@ class BulkDraftReviewService
         $item->save();
     }
 
-    /** Same arithmetic InvoiceController::update() uses — one formula only. */
+    private function validateDiscounts(Invoice $invoice, iterable $items): void
+    {
+        foreach ($items as $item) {
+            $errors = DiInvoiceMath::discountErrors($item->getAttributes(), $invoice->document_type ?? 'Sale Invoice');
+            if ($errors !== []) {
+                throw ValidationException::withMessages(['discount' => $errors]);
+            }
+        }
+    }
+
+    /** Keep discounted rows in agreement with draft and fiscal arithmetic. */
     private function recalculateTotals(Invoice $invoice): void
     {
         $items = $invoice->items()->get();
+        $this->validateDiscounts($invoice, $items);
+        $hasDiscount = $items->contains(fn (InvoiceItem $item) => (float) $item->discount > 0);
         $valueExcludingST = 0.0;
         $salesTax = 0.0;
+        $additionalTaxes = 0.0;
         foreach ($items as $item) {
-            $valueExcludingST += (float) $item->price * (float) $item->quantity;
-            $salesTax += (float) $item->tax;
+            if ($hasDiscount) {
+                $line = DiInvoiceMath::line($item);
+                if ((float) $item->discount > 0) {
+                    $item->tax = $line['salesTaxApplicable'];
+                    $item->save();
+                }
+                $valueExcludingST += $line['valueSalesExcludingST'];
+                $salesTax += $line['salesTaxApplicable'];
+                $additionalTaxes += $line['totalValues'] - $line['valueSalesExcludingST'] - $line['salesTaxApplicable'];
+            } else {
+                $valueExcludingST += (float) $item->price * (float) $item->quantity;
+                $salesTax += (float) $item->tax;
+            }
         }
-        $total = round($valueExcludingST + $salesTax, 2);
+        $total = round($valueExcludingST + $salesTax + $additionalTaxes, 2);
 
         $updates = [
             'total_value_excluding_st' => round($valueExcludingST, 2),
@@ -947,7 +1001,7 @@ class BulkDraftReviewService
             'branch',
             'buyer_name', 'buyer_ntn', 'buyer_cnic', 'buyer_address', 'destination_province',
             'document_type', 'reference_invoice_number',
-            'hs_code', 'description', 'quantity', 'price', 'tax', 'tax_rate', 'schedule_type',
+            'hs_code', 'description', 'quantity', 'price', 'discount', 'tax', 'tax_rate', 'schedule_type',
             'mrp', 'sro_schedule_no', 'serial_no',
         ];
 
@@ -985,6 +1039,7 @@ class BulkDraftReviewService
                     'invoice_number' => $row['number'],
                     'status' => $idx === 0 ? $this->statusLabel($row['status']) : '',
                     'issues' => $idx === 0 ? implode(' | ', $row['issues']) : '',
+                    'discount' => (string) ($item['discount'] ?? ''),
                 ];
                 foreach (self::HEADER_FIELDS as $field) {
                     $values[$field] = (string) ($row['header'][$field] ?? '');

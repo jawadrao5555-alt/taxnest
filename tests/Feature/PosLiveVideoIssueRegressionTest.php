@@ -54,7 +54,9 @@ class PosLiveVideoIssueRegressionTest extends TestCase
             $this->assertStringContainsString("this.selectedDeliveryAddress = ''", $clear);
             $this->assertStringContainsString('@click="clearCustomerInput(); showCustomerPicker = false"', $blade);
 
-            $enrichment = substr($blade, strpos($blade, '        async selectCustomerWithStats(c) {'));
+            $method = strpos($blade, '        async selectCustomerWithStats(');
+            $this->assertNotFalse($method);
+            $enrichment = substr($blade, $method);
             $enrichment = strstr($enrichment, "\n        },", true);
             $guard = strpos($enrichment, 'if (this.selectedCustomer !== selected || Number(data.customer?.id) !== Number(c.id)) return;');
             $this->assertNotFalse($guard);

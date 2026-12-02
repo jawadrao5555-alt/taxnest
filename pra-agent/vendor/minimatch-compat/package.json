@@ -4,7 +4,5 @@
   "description": "Legacy callable CommonJS facade over the unmodified patched upstream minimatch 11.0.8",
   "main": "index.cjs",
   "license": "UNLICENSED",
-  "dependencies": {
-    "minimatch-upstream": "npm:minimatch@11.0.8"
-  }
+  "dependencies": { "minimatch-upstream": "npm:minimatch@11.0.8" }
 }

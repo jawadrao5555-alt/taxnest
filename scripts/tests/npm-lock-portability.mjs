@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Agent 1.13.45 is the #520 QA identity; changes are limited to the Agent
-// release identity, both ws pins, and the minimatch facade/upstream/matcher pins.
+// Reviewed 2 Dec 2026: use npm tar 8.0.5 behind the existing Agent build facade.
+// GHSA-p4w4-63wp-74wq, GHSA-844h-fxvq-x544 and GHSA-8282-h5g3-523j.
+// Agent 1.13.45 uses the same facade implementation and unchanged other dependencies.
+// Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
+// Agent 1.13.44 changes only the two root release version fields.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
 // Agent 1.13.42 changes only the two root release version fields.
 // Reviewed 28 November: Agent 1.13.41 advances only the two root release version fields.
@@ -92,9 +95,9 @@ const LOCKS = [
   },
   {
     lock: 'pra-agent/package-lock.json',
-    packages: 294,
-    resolved: 293,
-    graph: '461606084ec8cf5d82428a04d7fe9de459fc5eb0dcb4bdbd289aa616becd8022',
+    packages: 290,
+    resolved: 289,
+    graph: '35a1e744bc52395df332e8eb812f83ad47a62e12fc37312d48c5ffaa9679fb15',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -131,14 +134,22 @@ const FORK_FILES = {
   "package.json": "41ae524edddcd03b8289de9cfb73051115fc6830cb1042c69ee7e204caf9e542"
 };
 const MINIMATCH_FILES = {
-  "PATCH.md": "29c4ae512de964cf1b67a3a9116c60bf2591b92fd1bfd14f3b03af8b30f2817c",
+  "PATCH.md": "4ef166aa5d8d7efba9e45bf56f67c5726a2565ad79c58c41a71920b92d65575f",
   "index.cjs": "be7f390d0dc24f63701967225c9ac87d025882ea7dc07750f1f34547fab58545",
-  "package.json": "7758ddb8dc151df5f88b1b220eb0de829ae131fea4b9c77d8b17f12e10e10f5f"
+  "package.json": "05988c753946f51d0f2188e0318bd0299e16a889ef60bf435924d580a9f0cdbe"
+};
+const TAR_FILES = {
+  "index.cjs": "3c0a5bc20123c5828553fbaf3647964c816df483d8d33235781b6b37edec831b",
+  "package.json": "c8bb142501dfe00ec25a6d4f3a96d3dfda470504eaebb4caae0183741f654300"
 };
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
     return pkg.resolved === 'file:vendor/minimatch-compat' &&
       pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.8-taxnest.1';
+  }
+  if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/tar') {
+    return pkg.resolved === 'file:vendor/tar-compat' &&
+      pkg.name === '@taxnest/tar-compat' && pkg.version === '8.0.5-taxnest.1';
   }
 
   const expected = lockPath === 'package-lock.json'
@@ -170,16 +181,18 @@ for (const [file, expected] of Object.entries(FORK_FILES)) {
   } catch { errors.push(`reviewed fork source missing: ${file}`); }
 }
 
-const minimatchRoot = path.join(root, 'pra-agent/vendor/minimatch-compat');
-try {
-  if (JSON.stringify(forkInventory(minimatchRoot).sort()) !== JSON.stringify(Object.keys(MINIMATCH_FILES).sort())) {
-    errors.push('reviewed minimatch facade source inventory differs');
-  }
-  for (const [file, expected] of Object.entries(MINIMATCH_FILES)) {
-    const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(minimatchRoot, file))).digest('hex');
-    if (actual !== expected) errors.push(`reviewed minimatch facade source hash mismatch: ${file}`);
-  }
-} catch { errors.push('reviewed minimatch facade source unreadable'); }
+for (const [name, files] of [['minimatch', MINIMATCH_FILES], ['tar', TAR_FILES]]) {
+  const source = path.join(root, 'pra-agent/vendor', `${name}-compat`);
+  try {
+    if (JSON.stringify(forkInventory(source).sort()) !== JSON.stringify(Object.keys(files).sort())) {
+      errors.push(`reviewed ${name} facade source inventory differs`);
+    }
+    for (const [file, expected] of Object.entries(files)) {
+      const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(source, file))).digest('hex');
+      if (actual !== expected) errors.push(`reviewed ${name} facade source hash mismatch: ${file}`);
+    }
+  } catch { errors.push(`reviewed ${name} facade source unreadable`); }
+}
 
 function withoutResolved(value) {
   if (Array.isArray(value)) return value.map(withoutResolved);

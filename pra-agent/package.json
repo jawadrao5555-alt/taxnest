@@ -21,13 +21,14 @@
     "axios": "^1.7.7",
     "electron-store": "^8.2.0",
     "qrcode": "^1.5.4",
-    "ws": "8.23.1"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@electron/get": "5.1.0",
     "electron": "42.11.16",
     "electron-builder": "^26.15.3",
-    "minimatch": "file:vendor/minimatch-compat"
+    "@electron/get": "5.1.0",
+    "minimatch": "file:vendor/minimatch-compat",
+    "tar": "file:vendor/tar-compat"
   },
   "build": {
     "appId": "com.taxnest.pra-agent",
@@ -94,6 +95,7 @@
     "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
     "@electron/get": "$@electron/get",
     "follow-redirects": "1.16.2",
-    "minimatch": "$minimatch"
+    "minimatch": "$minimatch",
+    "tar": "$tar"
   }
 }

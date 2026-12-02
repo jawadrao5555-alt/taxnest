@@ -42,6 +42,40 @@ final class ConnectDeveloperPortalTest extends TestCase
         $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
     }
 
+    public function test_download_serves_only_fictional_fixtures_and_preserves_preview_boundaries(): void
+    {
+        $base = '/connect/developer/examples/';
+        $user = User::factory()->create();
+
+        config(['connect-developer.preview' => true]);
+        $this->get($base.'intake-request')->assertForbidden();
+        $this->actingAs($user)->get($base.'not-a-fixture')->assertNotFound();
+
+        $this->get($base.'intake-request')->assertOk()
+            ->assertHeader('Content-Type', 'application/json')
+            ->assertHeader('Content-Disposition', 'attachment; filename="connect-intake-request.json"')
+            ->assertJsonPath('external_invoice_id', 'DEMO-INV-0001')
+            ->assertJsonPath('lines.0.service_code', 'DEMO_SERVICE')
+            ->assertDontSee('tn_sandbox_');
+
+        $this->get($base.'intake-response')->assertOk()
+            ->assertJsonPath('status', 'received')
+            ->assertJsonPath('fiscal_number', null)
+            ->assertJsonPath('qr_payload', null);
+
+        $recovery = $this->get($base.'recovery-pending-response')->assertOk()
+            ->assertJsonPath('status', 'verification_pending')
+            ->assertJsonPath('reported', false)
+            ->assertJsonPath('central_verification', 'unknown')
+            ->assertJsonPath('fiscal_number', null)
+            ->assertJsonPath('qr_payload', null);
+        $this->assertTrue($recovery->headers->hasCacheControlDirective('private'));
+        $this->assertTrue($recovery->headers->hasCacheControlDirective('no-store'));
+
+        config(['connect-developer.preview' => false]);
+        $this->get($base.'intake-request')->assertNotFound();
+    }
+
     public function test_production_is_unavailable_even_if_preview_switch_is_on(): void
     {
         config(['connect-developer.preview' => true]);
@@ -51,6 +85,7 @@ final class ConnectDeveloperPortalTest extends TestCase
             $this->actingAs(User::factory()->create())
                 ->getJson('/connect/developer')
                 ->assertNotFound();
+            $this->getJson('/connect/developer/examples/intake-request')->assertNotFound();
         } finally {
             $this->app->detectEnvironment(fn () => 'testing');
         }

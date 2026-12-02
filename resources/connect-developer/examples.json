@@ -29,5 +29,15 @@
     "fiscal_number": null,
     "qr_payload": null,
     "central_verification": "unknown"
+  },
+  "recovery_pending_response": {
+    "reference": "00000000-0000-4000-8000-000000000001",
+    "environment": "sandbox",
+    "service": "fbr_pos",
+    "reported": false,
+    "status": "verification_pending",
+    "fiscal_number": null,
+    "qr_payload": null,
+    "central_verification": "unknown"
   }
 }

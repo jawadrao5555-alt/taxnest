@@ -24,12 +24,17 @@
     <p>Use a stable <code>external_invoice_id</code>. Send the same normalized invoice on retry; a changed payload under the same ID is a conflict.</p>
     <pre>{{ json_encode($examples['invoice'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) }}</pre>
 
+    <p><a href="{{ route('connect.developer.examples.download', 'intake-request') }}">Download fictional intake request JSON</a></p>
+
     <h2>Retrieve the saved status</h2>
     <p><code>GET /api/connect/v1/invoices/{reference}</code> with the same scope. A 202 response is not a fiscal acknowledgement.</p>
     <pre>{{ json_encode($examples['intake_response'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) }}</pre>
+    <p><a href="{{ route('connect.developer.examples.download', 'intake-response') }}">Download fictional intake response JSON</a></p>
     <p>Never fabricate the fiscal number or QR, or print pending invoices as fiscal.</p>
     <h3>Recover a reference after a lost response</h3>
     <p>If capabilities includes <code>external_invoice_recovery_supported: true</code>, send <code>GET /api/connect/v1/invoices/recovery</code> with the same sandbox credential and the original ID in <code>X-Connect-External-Invoice-Id</code>. Do not put the ID in the URL. This only looks up the original result; it does not submit or retry an invoice.</p>
+    <p>A recovery result of <code>verification_pending</code> has no fiscal number or QR. Wait for authorized verification; this result does not authorize a new dispatch.</p>
+    <p><a href="{{ route('connect.developer.examples.download', 'recovery-pending-response') }}">Download fictional pending recovery response JSON</a></p>
     <p>Not found is not permission to create a new ID or to dispatch through another route. If advised to retry intake, use the original ID and unchanged invoice.</p>
 
     <h2>Not available in this preview</h2>

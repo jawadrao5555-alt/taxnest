@@ -1,6 +1,8 @@
 #!/usr/bin/env node
+// Reviewed 2 Dec 2026: use npm tar 8.0.5 behind the existing Agent build facade.
+// GHSA-p4w4-63wp-74wq, GHSA-844h-fxvq-x544 and GHSA-8282-h5g3-523j.
+// Agent 1.13.46 integration candidate uses the same facade implementation and unchanged other dependencies.
 // Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
-// Agent 1.13.46 changes only the two root release version fields.
 // Agent 1.13.44 changes only the two root release version fields.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
 // Agent 1.13.42 changes only the two root release version fields.
@@ -95,7 +97,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 290,
     resolved: 289,
-    graph: '9bf62143e1b7b92a575e220ce428b115a4fffd587045d53a73484c1699d53ea2',
+    graph: '9b245a8683a739bc80d080be5ba6ea7eddd2296a2fa3c2df3b95b619b687ae26',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -138,7 +140,7 @@ const MINIMATCH_FILES = {
 };
 const TAR_FILES = {
   "index.cjs": "3c0a5bc20123c5828553fbaf3647964c816df483d8d33235781b6b37edec831b",
-  "package.json": "75549eeb448314b1adc1e9cb3e05a12c53b01e0f5ffbccabca428f191754da1a"
+  "package.json": "c8bb142501dfe00ec25a6d4f3a96d3dfda470504eaebb4caae0183741f654300"
 };
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
@@ -147,7 +149,7 @@ function reviewedFork(lockPath, entryPath, pkg) {
   }
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/tar') {
     return pkg.resolved === 'file:vendor/tar-compat' &&
-      pkg.name === '@taxnest/tar-compat' && pkg.version === '8.0.2-taxnest.1';
+      pkg.name === '@taxnest/tar-compat' && pkg.version === '8.0.5-taxnest.1';
   }
 
   const expected = lockPath === 'package-lock.json'

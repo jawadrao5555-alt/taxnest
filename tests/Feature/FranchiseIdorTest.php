@@ -17,8 +17,8 @@ use Tests\TestCase;
  * The portal exposes a dashboard, companies, commission statement and the
  * constrained review route. Every query is constrained
  * to `companies.franchise_id = auth('franchise')->id()` (directly, or through
- * the id list that constraint produces). The one company-id review route
- * must keep that constraint and must not activate a subscription.
+ * the id list that constraint produces). The review action remains the only
+ * record-scoped write. Connect's record-scoped read stays tenant-bound.
  *
  * Run:
  *   php vendor/bin/phpunit tests/Feature/FranchiseIdorTest.php --testdox
@@ -111,7 +111,7 @@ class FranchiseIdorTest extends TestCase
         $this->assertEquals([$this->companyX->id], Company::where('franchise_id', $this->x->id)->pluck('id')->all());
     }
 
-    public function test_company_id_route_is_limited_to_review_and_other_franchise_is_forbidden(): void
+    public function test_company_id_routes_are_limited_to_review_and_read_only_connect_detail(): void
     {
         $franchiseRoutes = collect(Route::getRoutes()->getRoutes())
             ->filter(fn ($r) => str_starts_with($r->uri(), 'franchise/'));
@@ -119,11 +119,22 @@ class FranchiseIdorTest extends TestCase
         $this->assertNotEmpty($franchiseRoutes);
 
         $withParams = $franchiseRoutes->filter(fn ($r) => !empty($r->parameterNames()));
-        $this->assertEquals(['franchise/companies/{companyId}/approve'], $withParams->map->uri()->values()->all());
+        $this->assertSame([
+            'franchise/companies/{companyId}/approve' => ['POST'],
+            'franchise/connect/customers/{companyId}' => ['GET', 'HEAD'],
+        ], $withParams->mapWithKeys(fn ($r) => [$r->uri() => $r->methods()])->sortKeys()->all());
+        $this->assertCount(2, $withParams);
 
         $foreign = $this->asX()->post("/franchise/companies/{$this->companyY->id}/approve");
         $this->assertContains($foreign->getStatusCode(), [302, 404]);
         $this->assertDatabaseMissing('franchise_company_approvals', ['company_id' => $this->companyY->id]);
+
+        config(['taxnest-connect-partner.enabled' => true]);
+        $this->asX()->getJson("/franchise/connect/customers/{$this->companyY->id}")
+            ->assertNotFound()->assertDontSee($this->companyY->name);
+        $this->asX()->postJson("/franchise/connect/customers/{$this->companyX->id}")
+            ->assertMethodNotAllowed();
+        $this->assertDatabaseMissing('franchise_company_approvals', ['company_id' => $this->companyX->id]);
 
         // Guessing a per-record URL for the other franchise's rows yields nothing.
         foreach ([

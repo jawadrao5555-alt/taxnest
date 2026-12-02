@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+// Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
 // Agent 1.13.46 changes only the two root release version fields.
+// Agent 1.13.44 changes only the two root release version fields.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
 // Agent 1.13.42 changes only the two root release version fields.
 // Reviewed 28 November: Agent 1.13.41 advances only the two root release version fields.
@@ -81,7 +83,7 @@ const LOCKS = [
     lock: 'agent-realtime-gateway/package-lock.json',
     packages: 2,
     resolved: 1,
-    graph: 'fef81cf1c08874de4284235fe0f366fcccf2ed0de14deb2586e31fdd0f0877c4',
+    graph: '2f4ce6b438c9985a49dd42d10c20c50dac76fc5e9aab0f5262f47e73f05fabb7',
   },
   {
     lock: 'artifacts/mockup-sandbox/package-lock.json',
@@ -91,9 +93,9 @@ const LOCKS = [
   },
   {
     lock: 'pra-agent/package-lock.json',
-    packages: 294,
-    resolved: 293,
-    graph: '84482a2856942fbc7d35cb23024949a2a85e4918c7b773e99fa37b0b8ade4ae1',
+    packages: 290,
+    resolved: 289,
+    graph: '9bf62143e1b7b92a575e220ce428b115a4fffd587045d53a73484c1699d53ea2',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -130,14 +132,22 @@ const FORK_FILES = {
   "package.json": "41ae524edddcd03b8289de9cfb73051115fc6830cb1042c69ee7e204caf9e542"
 };
 const MINIMATCH_FILES = {
-  "PATCH.md": "8529440e52ee351a989ffddf25d51866d2939a3741450ce1c4560f753972ab76",
+  "PATCH.md": "4ef166aa5d8d7efba9e45bf56f67c5726a2565ad79c58c41a71920b92d65575f",
   "index.cjs": "be7f390d0dc24f63701967225c9ac87d025882ea7dc07750f1f34547fab58545",
-  "package.json": "1efe89fb40dbc98a597241594aeacb7f07102259caaa06cc482fd705fd73a580"
+  "package.json": "05988c753946f51d0f2188e0318bd0299e16a889ef60bf435924d580a9f0cdbe"
+};
+const TAR_FILES = {
+  "index.cjs": "3c0a5bc20123c5828553fbaf3647964c816df483d8d33235781b6b37edec831b",
+  "package.json": "75549eeb448314b1adc1e9cb3e05a12c53b01e0f5ffbccabca428f191754da1a"
 };
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
     return pkg.resolved === 'file:vendor/minimatch-compat' &&
-      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.1-taxnest.1';
+      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.8-taxnest.1';
+  }
+  if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/tar') {
+    return pkg.resolved === 'file:vendor/tar-compat' &&
+      pkg.name === '@taxnest/tar-compat' && pkg.version === '8.0.2-taxnest.1';
   }
 
   const expected = lockPath === 'package-lock.json'
@@ -169,16 +179,18 @@ for (const [file, expected] of Object.entries(FORK_FILES)) {
   } catch { errors.push(`reviewed fork source missing: ${file}`); }
 }
 
-const minimatchRoot = path.join(root, 'pra-agent/vendor/minimatch-compat');
-try {
-  if (JSON.stringify(forkInventory(minimatchRoot).sort()) !== JSON.stringify(Object.keys(MINIMATCH_FILES).sort())) {
-    errors.push('reviewed minimatch facade source inventory differs');
-  }
-  for (const [file, expected] of Object.entries(MINIMATCH_FILES)) {
-    const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(minimatchRoot, file))).digest('hex');
-    if (actual !== expected) errors.push(`reviewed minimatch facade source hash mismatch: ${file}`);
-  }
-} catch { errors.push('reviewed minimatch facade source unreadable'); }
+for (const [name, files] of [['minimatch', MINIMATCH_FILES], ['tar', TAR_FILES]]) {
+  const source = path.join(root, 'pra-agent/vendor', `${name}-compat`);
+  try {
+    if (JSON.stringify(forkInventory(source).sort()) !== JSON.stringify(Object.keys(files).sort())) {
+      errors.push(`reviewed ${name} facade source inventory differs`);
+    }
+    for (const [file, expected] of Object.entries(files)) {
+      const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(source, file))).digest('hex');
+      if (actual !== expected) errors.push(`reviewed ${name} facade source hash mismatch: ${file}`);
+    }
+  } catch { errors.push(`reviewed ${name} facade source unreadable`); }
+}
 
 function withoutResolved(value) {
   if (Array.isArray(value)) return value.map(withoutResolved);

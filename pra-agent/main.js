@@ -18,6 +18,7 @@ const { startAgent, stopAgent, getStatus, setHeartbeatExtraProvider, setLanBridg
 const { validateUpdateInfo } = require('./src/release-manifest');
 const { registerPortableUninstall } = require('./src/windows-uninstall');
 const { buildUpdateHandoffScript } = require('./src/update-handoff');
+const { canWriteUpdateDestination } = require('./src/update-install-access');
 const { buildRecoveryScript, registerRecovery } = require('./src/update-recovery');
 const { pruneCompletedRecovery } = require('./src/update-recovery-retention');
 const { shouldStopHandoff, nextHandoff } = require('./src/update-retry');
@@ -175,6 +176,19 @@ async function handleAgentUpdate(info, manual = false) {
       return;
     }
     if (Date.now() < attemptState.nextAt) return;
+    const destDir = path.dirname(process.execPath);
+    updStage = 'install_access';
+    if (!canWriteUpdateDestination(destDir)) {
+      updateInfo = {
+        available: true, downloading: false, latestBuild: info.version,
+        currentBuild: app.getVersion(), downloadUrl: DOWNLOAD_URL,
+        manualRequired: true, installerPermissionRequired: true,
+        error: 'Windows does not allow this Agent to update its installation folder. Use the official Windows installer with an administrator.',
+      };
+      lastUpdateAttempt = { target: info.version, stage: updStage, error: updateInfo.error, at: new Date().toISOString() };
+      sendUpdateState();
+      return;
+    }
     const backoff = UPDATE_BACKOFF_MS[Math.min(attemptState.count, UPDATE_BACKOFF_MS.length - 1)];
     updateAttempts.set(info.version, { count: attemptState.count + 1, nextAt: Date.now() + backoff });
     updateInProgress = true;
@@ -294,7 +308,6 @@ async function handleAgentUpdate(info, manual = false) {
     if (!srcDir) throw new Error(`${exeName} not found inside the update zip`);
 
     updStage = 'handoff';
-    const destDir = path.dirname(process.execPath);
     // Do not put the only rollback copy in TEMP: Windows cleanup or the next
     // download's sweep may remove it after an interrupted installation.
     const installKey = crypto.createHash('sha256').update(destDir.toLowerCase()).digest('hex').slice(0, 20);

@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Agent 1.13.45 is the #520 QA identity; changes are limited to the Agent
+// release identity, both ws pins, and the minimatch facade/upstream/matcher pins.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
 // Agent 1.13.42 changes only the two root release version fields.
 // Reviewed 28 November: Agent 1.13.41 advances only the two root release version fields.
@@ -80,7 +82,7 @@ const LOCKS = [
     lock: 'agent-realtime-gateway/package-lock.json',
     packages: 2,
     resolved: 1,
-    graph: 'fef81cf1c08874de4284235fe0f366fcccf2ed0de14deb2586e31fdd0f0877c4',
+    graph: '2f4ce6b438c9985a49dd42d10c20c50dac76fc5e9aab0f5262f47e73f05fabb7',
   },
   {
     lock: 'artifacts/mockup-sandbox/package-lock.json',
@@ -92,7 +94,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 294,
     resolved: 293,
-    graph: '4ea5e6caadae5d442e0f745307a4602813bf0ed4d68dd949179ca484da2065bd',
+    graph: '461606084ec8cf5d82428a04d7fe9de459fc5eb0dcb4bdbd289aa616becd8022',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -129,14 +131,14 @@ const FORK_FILES = {
   "package.json": "41ae524edddcd03b8289de9cfb73051115fc6830cb1042c69ee7e204caf9e542"
 };
 const MINIMATCH_FILES = {
-  "PATCH.md": "8529440e52ee351a989ffddf25d51866d2939a3741450ce1c4560f753972ab76",
+  "PATCH.md": "29c4ae512de964cf1b67a3a9116c60bf2591b92fd1bfd14f3b03af8b30f2817c",
   "index.cjs": "be7f390d0dc24f63701967225c9ac87d025882ea7dc07750f1f34547fab58545",
-  "package.json": "1efe89fb40dbc98a597241594aeacb7f07102259caaa06cc482fd705fd73a580"
+  "package.json": "7758ddb8dc151df5f88b1b220eb0de829ae131fea4b9c77d8b17f12e10e10f5f"
 };
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
     return pkg.resolved === 'file:vendor/minimatch-compat' &&
-      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.1-taxnest.1';
+      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.8-taxnest.1';
   }
 
   const expected = lockPath === 'package-lock.json'

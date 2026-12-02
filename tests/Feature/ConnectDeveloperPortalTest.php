@@ -49,7 +49,8 @@ final class ConnectDeveloperPortalTest extends TestCase
 
         config(['connect-developer.preview' => true]);
         $this->get($base.'intake-request')->assertForbidden();
-        $this->actingAs($user)->get($base.'not-a-fixture')->assertNotFound();
+        $this->actingAs($user)->getJson($base.'not-a-fixture')->assertNotFound();
+        $this->get($base.'not-a-fixture')->assertRedirect('/dashboard');
 
         $this->get($base.'intake-request')->assertOk()
             ->assertHeader('Content-Type', 'application/json')
@@ -73,7 +74,8 @@ final class ConnectDeveloperPortalTest extends TestCase
         $this->assertTrue($recovery->headers->hasCacheControlDirective('no-store'));
 
         config(['connect-developer.preview' => false]);
-        $this->get($base.'intake-request')->assertNotFound();
+        $this->getJson($base.'intake-request')->assertNotFound();
+        $this->get($base.'intake-request')->assertRedirect('/dashboard');
     }
 
     public function test_production_is_unavailable_even_if_preview_switch_is_on(): void

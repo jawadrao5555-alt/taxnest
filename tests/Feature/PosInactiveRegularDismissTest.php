@@ -189,6 +189,28 @@ class PosInactiveRegularDismissTest extends TestCase
         $this->assertSame(2, substr_count($html, 'class="py-2 flex items-center gap-3" style="display:none"'),
             '…but only three are visible at a time.');
     }
+    public function test_quiet_list_includes_records_beyond_the_card_buffer_and_links_to_all_customers(): void
+    {
+        $company = $this->company();
+        $count = PosRepeatCustomerAlert::CARD_LIMIT + PosRepeatCustomerAlert::CARD_BUFFER + 2;
+        for ($i = 1; $i <= $count; $i++) {
+            $this->quietRegular($company, "Quiet regular {$i}", 20);
+        }
+        $this->quietRegular($company, 'Recent customer', 2);
+
+        $this->actingAs($this->user($company), 'pos')
+            ->get('/pos/dashboard')->assertOk()
+            ->assertSee('href="'.route('pos.customers').'" class="flex-shrink-0', false)
+            ->assertSee('data-ic-view-all', false);
+        $this->get('/pos/customers?group=gone-quiet')
+            ->assertOk()->assertSee('data-ic-all-customers', false)
+            ->assertSee('Quiet regular '.$count)->assertDontSee('Recent customer');
+        $this->getJson('/pos/customers?group=gone-quiet&rows=1')->assertOk()->assertJsonPath('total', $count);
+        $this->get('/pos/customers')->assertOk()->assertSee('Recent customer')
+            ->assertSee('data-ic-filter-quiet', false)
+            ->assertSee(route('pos.customers', ['group' => 'gone-quiet']));
+    }
+
     public function test_view_all_and_live_search_use_only_undismissed_quiet_regulars_from_this_company(): void
     {
         $mine = $this->company();
@@ -201,7 +223,7 @@ class PosInactiveRegularDismissTest extends TestCase
         PosRepeatCustomerAlert::dismiss($mine->id, $dismissed->id, $owner->id);
 
         $this->actingAs($owner, 'pos')->get('/pos/dashboard')
-            ->assertOk()->assertSee(route('pos.customers', ['group' => 'gone-quiet']));
+            ->assertOk()->assertSee('href="'.route('pos.customers').'" class="flex-shrink-0', false);
         $this->getJson('/pos/customers?group=gone-quiet&rows=1&q=Synthetic')
             ->assertOk()
             ->assertJsonPath('total', 1)

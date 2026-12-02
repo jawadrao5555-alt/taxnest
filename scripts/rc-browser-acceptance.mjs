@@ -103,6 +103,9 @@ async function dismiss(page) {
       await page.waitForTimeout(300);
       continue;
     }
+    // Dismiss higher modal layers before interacting with the overlays underneath.
+    const survey=page.locator('[data-pos-survey]:visible').first();
+    if (await dismissOverlay(survey,survey.locator(`xpath=.//button[contains(@*[name()="@click"], "svDismiss")]`).first(),'POS survey')) { await page.waitForTimeout(250); continue; }
     const pra=page.locator('[data-pra-elaan-popup]:visible').first();
     if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
     // The pending-day check is asynchronous and may finish after Alpine mounts.
@@ -114,8 +117,6 @@ async function dismiss(page) {
       const later = dayClose.locator('button').first();
       if (await dismissOverlay(dayClose, later, 'Pending Day Close')) continue;
     }
-    const survey=page.locator('[data-pos-survey]:visible').first();
-    if (await dismissOverlay(survey,survey.locator(`xpath=.//button[contains(@*[name()="@click"], "svDismiss")]`).first(),'POS survey')) { await page.waitForTimeout(250); continue; }
     break;
   }
 }

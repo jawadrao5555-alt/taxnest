@@ -1247,7 +1247,7 @@ foreach ([1366,390] as $width) {
         'start_date' => now()->subDay(), 'end_date' => now()->addMonths(6), 'billing_cycle' => 'annual', 'final_price' => 1000]);
     $nextPlan = \App\Models\PricingPlan::create(['name' => 'Synthetic Selected '.$width, 'product_type' => 'di',
         'price' => 200, 'invoice_limit' => 50, 'is_trial' => false, 'is_public' => true]);
-    $billingSelectionCases[$width] = ['login' => $billingOwner->email, 'planId' => $nextPlan->id, 'original' => $oldPlan->name];
+    $billingSelectionCases[$width] = ['login' => $billingOwner->email, 'planId' => $nextPlan->id, 'original' => $oldPlan->name, 'originalPlanId' => $oldPlan->id];
     $publicPlans=[];
     foreach(['di','pos','fbrpos','erps'] as $signupProduct){
         // POS/FBR deliberately expose only their canonical sellable packages.
@@ -1269,6 +1269,55 @@ foreach ([1366,390] as $width) {
     }
     $billingSelectionCases[$width]['publicPlans']=$publicPlans;
 
+}
+$websiteBillingContrastJourneys = [];
+$posBillingPlans = [
+    'pos' => \App\Services\PosPlanComparisonService::plans(),
+    'fbrpos' => \App\Services\FbrPosPlanComparisonService::plans(),
+];
+foreach (['di' => '/login', 'pos' => '/pos/login', 'fbrpos' => '/fbr-pos/login', 'health' => '/health/login'] as $product => $loginPath) {
+    foreach (['light' => false, 'dark' => true] as $theme => $dark) {
+        $cases = [];
+        foreach ([1366, 390] as $width) {
+            $key = 'billing-contrast-'.$product.'-'.$theme.'-'.$width;
+            $posProduct = in_array($product, ['pos', 'fbrpos'], true);
+            // Quotes belong to a company, so keep each billable case isolated.
+            $tenant = $product === 'health' ? $health : $company(
+                'Synthetic Billing Contrast '.$product.' '.$theme.' '.$width,
+                $key.'@rc-browser.invalid',
+                'RCBC'.strtoupper($product).($dark ? 'D' : 'L').$width,
+                $product,
+                $posProduct ? [
+                    'is_internal_account' => false,
+                    'business_category' => 'retail', 'pos_type' => 'retail',
+                    'pos_setup_completed' => true, 'fbr_pos_enabled' => $product === 'fbrpos',
+                    'feature_flags' => PosFeatureService::defaultsForCategory('retail'),
+                ] : ['is_internal_account' => false, 'onboarding_completed' => true],
+            );
+            $account = $user($tenant, 'Synthetic Billing Contrast Owner', $key.'-owner@rc-browser.invalid',
+                'company_admin', $posProduct ? 'pos_admin' : '', null, $product === 'health' ? 'health_owner' : null);
+            $account->forceFill(['dark_mode' => $dark, 'pra_elaan_seen_at' => $now])->save();
+            $cases[$width] = ['login' => $account->email];
+            if ($product === 'health') {
+                continue;
+            }
+            $plan = PricingPlan::findOrFail($billingSelectionCases[$width]['publicPlans'][$product]['id']);
+            $original = $product === 'di'
+                ? PricingPlan::findOrFail($billingSelectionCases[$width]['originalPlanId'])
+                : ($posBillingPlans[$product]->firstWhere('id', '!=', $plan->id) ?? $plan);
+            Subscription::create([
+                'company_id' => $tenant->id, 'pricing_plan_id' => $original->id, 'active' => true,
+                'start_date' => now()->subDay(), 'end_date' => now()->addMonths(6),
+                'billing_cycle' => 'annual', 'final_price' => 1000,
+            ]);
+            $cases[$width] += ['planId' => $plan->id, 'planName' => $plan->name, 'originalPlanId' => $original->id];
+        }
+        $websiteBillingContrastJourneys[] = [
+            'name' => 'website-billing-contrast-'.$product.'-'.$theme, 'login' => $cases[1366]['login'],
+            'password' => $password, 'loginPath' => $loginPath, 'paths' => [],
+            'websiteBillingContrast' => ['product' => $product, 'dark' => $dark, 'cases' => $cases],
+        ];
+    }
 }
 \App\Models\GlobalHsMaster::updateOrCreate(['hs_code' => '99010000'], ['description' => 'Synthetic unreported packing fixture',
     'schedule_type' => 'standard', 'tax_rate' => 18, 'default_uom' => 'KG']);
@@ -1384,6 +1433,7 @@ $fixture = [
             'paths'=>[], 'manualOnly'=>true, 'fbrDiBulk'=>$diBulkCases],
         ['name'=>'billing-package-selection','login'=>$billingSelectionCases[1366]['login'],'password'=>$password,'loginPath'=>'/login',
             'paths'=>[], 'billingSelection'=>$billingSelectionCases],
+        ...$websiteBillingContrastJourneys,
         ['name'=>'kot-note-visibility','login'=>$kotNoteOwner->email,'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>['Current Order'],'kotNoteVisibility'=>['orderId'=>$kotNoteOrder->id]],
         ['name'=>'reviewed-device-proof','manualOnly'=>true,'login'=>$reviewedDeviceProofCases[1366]['login'],'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies'],'markers'=>[],'reviewedDeviceProof'=>$reviewedDeviceProofCases],
         ['name'=>'cashier-online-payment-policy','manualOnly'=>true,'login'=>$cashierPolicyCases[1366]['cashier'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>[],'cashierPolicy'=>$cashierPolicyCases],

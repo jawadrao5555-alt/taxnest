@@ -191,17 +191,17 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
         $subscription = DB::table('subscriptions')->where('company_id', $company->id)->get()->toArray();
         $quote = DB::table('connect_billing_quotes')->where('reference', $reference)->first();
 
-        $proof = fn (?string $kind) => PaymentProof::create([
+        $proof = fn (string $kind) => PaymentProof::create([
             'company_id' => $company->id, 'proof_path' => 'synthetic/connect-proof.png',
             'status' => 'pending', 'request_type' => $kind,
             'pricing_plan_id' => $basePlan->id, 'billing_cycle' => 'annual',
         ]);
 
         $connect = $proof(PaymentProof::CONNECT_PURCHASE);
-        $legacy = [$proof(null), $proof('subscription'), $proof('historic_legacy')];
+        $legacy = [$proof('subscription'), $proof('historic_legacy')];
         $addon = $proof('extra_branch');
         $this->assertSame(PaymentProof::CONNECT_PURCHASE, $connect->kind());
-        $this->assertSame('subscription', $legacy[2]->kind());
+        $this->assertSame('subscription', $legacy[1]->kind());
         $this->assertSame('extra_branch', $addon->kind());
         $this->assertSame(array_map(fn (PaymentProof $row) => $row->id, $legacy), PaymentProof::subscriptionKind()
             ->where('company_id', $company->id)->orderBy('id')->pluck('id')->all());
@@ -219,6 +219,42 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
         $this->assertEquals($subscription, DB::table('subscriptions')->where('company_id', $company->id)->get()->toArray());
         $this->assertEquals($quote, DB::table('connect_billing_quotes')->where('reference', $reference)->first());
         $this->postJson($path, $offer)->assertOk()->assertJsonPath('reference', $reference);
+    }
+
+    public function test_review_filter_reads_the_query_schema_before_and_after_migration(): void
+    {
+        // An in-memory connection lets the same application thread see both
+        // schemas even when the main test suite uses a fully migrated database.
+        $connection = 'connect_proof_schema_probe';
+        config(["database.connections.$connection" => [
+            'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
+        ]]);
+
+        try {
+            $db = DB::connection($connection);
+            $schema = $db->getSchemaBuilder();
+            $schema->create('payment_proofs', function (\Illuminate\Database\Schema\Blueprint $table) {
+                $table->id();
+            });
+            $legacyId = $db->table('payment_proofs')->insertGetId(['id' => 1]);
+            $legacy = PaymentProof::on($connection)->withoutConnectPurchase()->firstOrFail();
+            $this->assertSame($legacyId, $legacy->id);
+            $this->assertSame('subscription', $legacy->kind());
+
+            $schema->table('payment_proofs', function (\Illuminate\Database\Schema\Blueprint $table) {
+                $table->string('request_type')->nullable();
+            });
+            $connectId = $db->table('payment_proofs')->insertGetId(['request_type' => PaymentProof::CONNECT_PURCHASE]);
+            $this->assertSame([$legacyId], PaymentProof::on($connection)->withoutConnectPurchase()
+                ->orderBy('id')->pluck('id')->all());
+            $legacy = PaymentProof::on($connection)->findOrFail($legacyId);
+            $this->assertNull($legacy->request_type);
+            $this->assertSame('subscription', $legacy->kind());
+            $this->assertSame(PaymentProof::CONNECT_PURCHASE, PaymentProof::on($connection)->findOrFail($connectId)->kind());
+        } finally {
+            DB::purge($connection);
+            config(["database.connections.$connection" => null]);
+        }
     }
 
     private function administrator(string $role): AdminUser

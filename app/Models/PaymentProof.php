@@ -246,8 +246,15 @@ class PaymentProof extends Model
 
     public function scopeWithoutConnectPurchase(Builder $q): Builder
     {
-        return self::kindColumnExists() ? $q->where(fn (Builder $w) => $w
-            ->whereNull('request_type')->orWhere('request_type', '<>', self::CONNECT_PURCHASE)) : $q;
+        // The review query may run against a legacy or freshly migrated
+        // connection. Do not seed the process-wide add-on schema memo here.
+        $model = $q->getModel();
+        if (! $model->getConnection()->getSchemaBuilder()->hasColumn($model->getTable(), 'request_type')) {
+            return $q;
+        }
+
+        return $q->where(fn (Builder $w) => $w
+            ->whereNull('request_type')->orWhere('request_type', '<>', self::CONNECT_PURCHASE));
     }
 
     public function scopeExtraBranchKind(Builder $q): Builder

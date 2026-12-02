@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {createServer} from 'node:http';
 import { exchange, invoice, lookupOnly, mockServer, recoverOnly, runMock } from './demo.mjs';
@@ -307,5 +309,69 @@ test('mock recovers only a fixture that already exists; a miss does not create o
         assert.equal((await found.json()).reference, created.reference);
     } finally {
         await new Promise(resolve => server.close(resolve));
+    }
+});
+
+test('standalone CLI recovers only the original fixture and never falls back to POST', async (t) => {
+    const reference = '0b63c5d4-fa4c-4a89-93f5-120ecf315f02';
+    const id = 'DEMO-cli-original';
+    const token = 'tn_sandbox_' + 'a'.repeat(64);
+    const recovery = '/api/connect/v1/invoices/recovery';
+    const safe = {reference, status: 'received', environment: 'sandbox', service: 'fbr_pos',
+        reported: false, fiscal_number: null, qr_payload: null, central_verification: 'unknown'};
+    const receiptContract = {
+        local_acknowledgement: {
+            status: 'ims_local_accepted', may_expose_saved_fiscal_number_and_qr: true,
+            implies_central_reporting: false,
+        },
+        uncertain_result: {
+            status: 'verification_pending', recovery_method: 'GET', recovery_path: recovery,
+            external_id_header: 'X-Connect-External-Invoice-Id', automatic_resubmission: false,
+        },
+        sandbox_commercial_metering_eligible: false,
+    };
+    const seen = [];
+    let phase = 'present';
+    const server = createServer((req, res) => {
+        seen.push([req.method, req.url, req.headers.authorization, req.headers['x-connect-external-invoice-id']]);
+        if (req.method === 'GET' && req.url === capabilitiesPath) {
+            return reply(res, 200, {...capabilities, external_invoice_recovery_supported: true,
+                receipt_status_contract: receiptContract});
+        }
+        if (req.method !== 'GET' || req.url !== recovery) return reply(res, 405, {error: 'reads only'});
+        if (phase === 'missing') return reply(res, 404, {error: 'not found'});
+        if (phase === 'uncertain') return reply(res, 200, {...safe, status: 'verification_pending'});
+        return reply(res, 200, safe);
+    });
+    await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const run = () => new Promise((resolve, reject) => {
+        execFile(process.execPath, [fileURLToPath(new URL('./demo.mjs', import.meta.url)),
+            '--local-recover', origin, id, reference],
+        {env: {...process.env, CONNECT_DEMO_SANDBOX_TOKEN: token}, timeout: 10000},
+        (error, stdout, stderr) => {
+            if (error && !Number.isInteger(error.code)) return reject(error);
+            resolve({code: error?.code ?? 0, stdout, stderr});
+        });
+    });
+    const requests = [['GET', capabilitiesPath, 'Bearer ' + token, undefined],
+        ['GET', recovery, 'Bearer ' + token, id]];
+    const ok = await run();
+    assert.equal(ok.code, 0);
+    assert.equal(ok.stderr, '');
+    assert.deepEqual(JSON.parse(ok.stdout), {
+        reference, status: 'received', reported: false, central_verification: 'unknown',
+        has_fiscal_number: false, has_qr_payload: false,
+    });
+    assert.deepEqual(seen.splice(0), requests);
+    for (const [state, error] of [['missing', /HTTP status: 404/], ['uncertain', /outside intake-only mode/]]) {
+        phase = state;
+        const refused = await run();
+        assert.equal(refused.code, 1);
+        assert.equal(refused.stdout, '');
+        assert.match(refused.stderr, error);
+        assert.ok(!refused.stderr.includes(token), 'CLI diagnostics must not include the sandbox token');
+        assert.deepEqual(seen.splice(0), requests);
     }
 });

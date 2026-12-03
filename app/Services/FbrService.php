@@ -2128,8 +2128,14 @@ class FbrService
      */
     public function buildFbrPosPayload(\App\Models\FbrPosTransaction $transaction): array
     {
-        $company = $transaction->company;
         $identity = app(\App\Services\FbrPosIdentity::class)->capture($transaction);
+
+        return $this->serializeFbrPosPayload($transaction, (string) $identity['pos_id']);
+    }
+
+    /** Serialize a fiscal plan against an already authorized POS identity. */
+    public function serializeFbrPosPayload(\App\Models\FbrPosTransaction $transaction, string $posId): array
+    {
 
         // ── RETURN / CREDIT NOTE (Aug 2026 — Retail Core) ────────────────────────
         // FBR IMS spec (SRO 1279/2021): a refund invoice carries InvoiceType=3 and
@@ -2227,7 +2233,7 @@ class FbrService
 
         return [
             'InvoiceNumber'    => '',
-            'POSID'            => (int) $identity['pos_id'],
+            'POSID'            => (int) $posId,
             'USIN'             => (string) $transaction->invoice_number,
             'DateTime'         => $transaction->created_at->format('Y-m-d H:i:s'),
             'BuyerNTN'         => $buyerNtn,
@@ -2530,6 +2536,9 @@ class FbrService
 
     public function submitFbrPosTransaction(\App\Models\FbrPosTransaction $transaction): array
     {
+        if ($transaction->invoice_mode === \App\Services\TaxNestConnect\ImsSaleProfile::MODE) {
+            return ['status' => 'blocked', 'errors' => ['Connect IMS uses its original paired Desktop Agent.']];
+        }
         if ($transaction->company && LabImsOnboarding::eligible($transaction->company)) {
             return ['status' => 'blocked', 'errors' => ['Lab IMS uses the original authorized Desktop Agent only.']];
         }

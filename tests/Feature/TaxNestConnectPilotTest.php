@@ -99,6 +99,11 @@ final class TaxNestConnectPilotTest extends TestCase
 
         if ($universal) {
             $invoice = $this->invoice();
+            $explicit = $vendor + ['X-Connect-Mode' => 'ims-submit', 'X-Connect-Device-Uid' => $device, 'X-Connect-Company-Id' => (string) $company->id];
+            $this->postJson(self::API, $invoice, $vendor + ['X-Connect-Mode' => 'ims-submit'])->assertConflict();
+            $this->postJson(self::API, $invoice, array_replace($explicit, ['X-Connect-Device-Uid' => 'other-counter']))->assertConflict();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', true);
+            $this->postJson(self::API, ['external_invoice_id' => 'NO-SCHEMA'], $explicit)->assertUnprocessable();
             foreach ([
                 ['item_type' => 'goods'],
                 ['item_code' => 'QA-UNAPPROVED'],
@@ -111,13 +116,15 @@ final class TaxNestConnectPilotTest extends TestCase
             $this->postJson(self::API, [...$invoice, 'received_amount' => '100.00'], $vendor)->assertUnprocessable();
             config(['taxnest-connect.lab_ims_pilot' => false]);
             $this->postJson(self::API, $invoice, $vendor)->assertUnprocessable();
+            $this->postJson(self::API, $invoice, $explicit)->assertConflict();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', false);
             config(['taxnest-connect.lab_ims_pilot' => true]);
             $this->assertDatabaseCount('connect_invoice_inbox', 0);
             $this->assertDatabaseCount('connect_ims_links', 0);
             $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
         }
 
-        $reference = $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)
+        $reference = $this->postJson(self::API, $this->invoice(), $universal ? $explicit : $vendor)->assertStatus(202)
             ->assertJsonPath('status', 'pending')->assertJsonPath('reported', false)
             ->assertJsonPath('fiscal_number', null)->json('reference');
         $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertJsonPath('reference', $reference);

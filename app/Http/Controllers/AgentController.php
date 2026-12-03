@@ -12,6 +12,7 @@ use App\Models\FbrPosTransaction;
 use App\Models\FbrPosCallbackDiagnostic;
 use App\Services\PraIntegrationService;
 use App\Services\FbrService;
+use App\Services\TaxNestConnect\ImsSaleProfile;
 use App\Services\FbrPosSubmissionEvidenceService;
 use App\Support\PrinterIdentity;
 
@@ -878,8 +879,8 @@ class AgentController extends Controller
         $labIms = \App\Services\LabImsOnboarding::eligible($company);
         $noLabQueue = $labIms && (!$deviceUid || !$company->fbr_reporting_enabled
             || !Schema::hasTable('lab_ims_dispatch_links'));
-        $pending = $noLabQueue || ($company->isLocalCollectionPilot() && !$company->fbr_reporting_enabled)
-            ? collect()
+        $query = $noLabQueue || ($company->isLocalCollectionPilot() && !$company->fbr_reporting_enabled)
+            ? null
             : $identity->route(FbrPosTransaction::where('company_id', $company->id), (int) $company->id, $deviceUid)
             ->whereIn('fbr_status', ['offline', 'pending', 'failed'])
             ->when($labIms, fn ($query) => $query->whereIn('fbr_status', ['pending', 'offline'])->whereExists(function ($linked) use ($company, $deviceUid) {
@@ -896,14 +897,32 @@ class AgentController extends Controller
                 // Never hand the agent a deliberate 'local' provisional bill.
                 $q->whereNull('invoice_mode')->orWhere('invoice_mode', '!=', 'local');
             })
-            ->orderBy('id', 'asc')
-            ->limit(20)
-            ->get();
+            ->orderBy('id', 'asc');
+        $pending = collect();
+        if ($query) {
+            // Preserve a full batch for ordinary POS work even when a Connect
+            // invoice is held for review. Never release more than 20 actual claims.
+            $pending = (clone $query)->where(fn ($q) => $q->whereNull('invoice_mode')
+                ->orWhere('invoice_mode', '!=', ImsSaleProfile::MODE))->limit(20)->get();
+            $branches = [];
+            foreach (ImsSaleProfile::branches((int) $company->id) as $branch => $entry) {
+                if ($deviceUid && is_array($entry) && ($entry['device_uid'] ?? null) === $deviceUid
+                    && ImsSaleProfile::reviewed($company, (int) $branch)) {
+                    $branches[] = (int) $branch;
+                }
+            }
+            if ($branches) {
+                $sales = $query->where('invoice_mode', ImsSaleProfile::MODE)->where('fbr_status', 'pending')
+                    ->whereIn('branch_id', $branches)->limit(20)->get();
+                $pending = $pending->concat($sales)->sortBy('id');
+            }
+        }
 
         $fbrService = new FbrService();
 
         $invoices = [];
         foreach ($pending as $txn) {
+            if (count($invoices) >= 20) break;
             try {
                 // Never infer a historical queued bill's environment from mutable company settings.
                 if (\Illuminate\Support\Facades\Schema::hasColumn('fbr_pos_transactions','fbr_requested_environment_snapshot')
@@ -915,9 +934,14 @@ class AgentController extends Controller
                 if ($company->isLocalCollectionPilot() && !\App\Services\CollectionFbrSubmission::canSubmit($txn)) {
                     continue;
                 }
-                if ($labIms) {
+                $linkedIms = $labIms || $txn->invoice_mode === ImsSaleProfile::MODE;
+                if ($linkedIms) {
                     $dispatch = DB::transaction(function () use ($company, $txn, $deviceUid, $fbrService, $request) {
                         $current = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+                        if ($txn->invoice_mode === ImsSaleProfile::MODE) {
+                            $txn = FbrPosTransaction::where('company_id', $current->id)->lockForUpdate()->findOrFail($txn->id);
+                            $txn->setRelation('items', $txn->items()->orderBy('id')->lockForUpdate()->get());
+                        }
                         if (! \App\Services\LabImsTransport::allowedAgentBill($current, $txn, $deviceUid)) {
                             return null;
                         }
@@ -946,7 +970,7 @@ class AgentController extends Controller
                     $claim = \App\Services\FbrPosAgentClaim::acquire($txn, $deviceUid);
                     if ($claim === null) continue;
                 }
-                if (!$labIms) {
+                if (!$linkedIms) {
                     app(FbrPosSubmissionEvidenceService::class)->recordDispatch(
                         $company,
                         $txn,
@@ -1237,7 +1261,7 @@ class AgentController extends Controller
         if (!$txn) {
             return response()->json(['error' => 'Transaction not found'], 404);
         }
-        $labIms = \App\Services\LabImsOnboarding::eligible($company);
+        $labIms = \App\Services\LabImsOnboarding::eligible($company) || $txn->invoice_mode === ImsSaleProfile::MODE;
         if ($labIms) {
             $link = \App\Services\LabImsTransport::link($company, $txn);
             $deviceUid = $this->requestDeviceUid($request);
@@ -1364,7 +1388,8 @@ class AgentController extends Controller
                 && $fbrInvoiceNumber !== ''
                 && !$treatAsSuccess;
 
-            $unknownOutcome = $request->boolean('outcome_unknown')
+            $unknownOutcome = ($txn->invoice_mode === ImsSaleProfile::MODE && $code === null)
+                || $request->boolean('outcome_unknown')
                 || ($explicitCode100 && !$treatAsSuccess)
                 || ($code === null && $response !== null)
                 || preg_match('/timed?\s*out|timeout|ECONNABORTED|ECONNRESET|socket hang up/i', $errMsg);

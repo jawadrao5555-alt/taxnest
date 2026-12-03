@@ -49,6 +49,7 @@ final class FbrPosAgentClaim
 
     public static function prepareRetry(FbrPosTransaction $transaction): bool
     {
+        if ($transaction->invoice_mode === \App\Services\TaxNestConnect\ImsSaleProfile::MODE) return false;
         // Re-check on the UPDATE, not only on a stale controller/job instance.
         // A concurrently delivered agent claim must never be cleared by retry.
         $query = FbrPosTransaction::where('id', $transaction->id)->where('company_id', $transaction->company_id)

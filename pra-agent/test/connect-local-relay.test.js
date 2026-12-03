@@ -135,3 +135,113 @@ test('does not follow redirects or return fiscal data and credentials from upstr
     }
     assert.equal(requests, 2);
 });
+
+const localCapabilities = '/connect/local/v1/capabilities';
+const cloudCapabilities = {
+    api_version: 'v1',
+    environment: 'sandbox',
+    service: 'fbr_pos',
+    sandbox_authorized: true,
+    fiscal_dispatch: 'off',
+    intake_only_supported: true,
+    intake_only_ready: true,
+    external_invoice_recovery_supported: true,
+    production_supported: false,
+};
+
+test('probes current scoped intake readiness, never uses a revoked or unsafe response, and forwards no credentials', async t => {
+    let calls = 0;
+    let cloud = cloudCapabilities;
+    let upstreamStatus = 200;
+    let paired = true;
+    const server = await fixtureServer(t, (req, res) => {
+        calls++;
+        assert.equal(req.method, 'GET');
+        assert.equal(req.url, '/api/connect/v1/capabilities');
+        assert.equal(req.headers.authorization, 'Bearer ' + qaToken);
+        assert.equal(req.headers['x-connect-mode'], undefined);
+        assert.equal(req.headers['content-length'], undefined);
+        return res.writeHead(upstreamStatus, { location: 'http://127.0.0.1:1/' })
+            .end(JSON.stringify({ ...cloud, extra_secret: qaToken }));
+    }, () => ({ paired, running: true, deviceUid: localToken }));
+
+    const probe = headers => call(server, { method: 'GET', path: localCapabilities, headers });
+    assert.equal((await probe({ authorization: 'Bearer ' + qaToken })).status, 401);
+    assert.equal((await probe({ origin: 'http://127.0.0.1' })).status, 403);
+    assert.equal(calls, 0);
+    const ready = await probe();
+    assert.equal(ready.status, 200);
+    assert.equal(ready.headers['cache-control'], 'no-store');
+    assert.deepEqual(ready.body, { version: 1, agent_paired: true, agent_running: true,
+        fiscal_dispatch_supported: false, sandbox_intake_supported: true,
+        sandbox_recovery_supported: true, sandbox_intake_ready: true });
+
+    for (const invalid of [{ fiscal_dispatch: 'potentially_enabled' }, { environment: 'production' },
+        { sandbox_authorized: false }, { external_invoice_recovery_supported: false }, { api_version: 'v2' }]) {
+        cloud = { ...cloudCapabilities, ...invalid };
+        const notReady = await probe();
+        assert.equal(notReady.status, 200);
+        assert.deepEqual(notReady.body, { ...ready.body, sandbox_intake_ready: false });
+    }
+    cloud = cloudCapabilities;
+    for (const status of [401, 404, 307]) {
+        upstreamStatus = status;
+        assert.deepEqual((await probe()).body, { ...ready.body, sandbox_intake_ready: false });
+    }
+
+    paired = false;
+    assert.deepEqual((await probe()).body, { ...ready.body, agent_paired: false, sandbox_intake_ready: false });
+    assert.equal(calls, 9);
+});
+
+test('rechecks device scope after a cloud readiness response and does not cache it', async t => {
+    let paired = true, reads = 0;
+    const server = await fixtureServer(t, (_req, res) => {
+        paired = false;
+        return res.writeHead(200).end(JSON.stringify(cloudCapabilities));
+    }, () => { reads++; return { paired, running: true }; });
+    const result = await call(server, { method: 'GET', path: localCapabilities });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.agent_paired, false);
+    assert.equal(result.body.sandbox_intake_ready, false);
+    assert.equal(reads, 2);
+});
+
+test('treats a definite intake size rejection as 413 and independently keeps transport failure uncertain', async t => {
+    let calls = 0;
+    const maximum = 32 * 1024;
+    const padded = extra => {
+        const body = { ...fixture, padding: '' };
+        body.padding = 'x'.repeat(maximum - Buffer.byteLength(JSON.stringify(body)) + extra);
+        return body;
+    };
+    const server = await fixtureServer(t, (req, res) => {
+        calls++;
+        assert.equal(req.headers['content-length'], String(maximum));
+        if (calls === 1) return res.writeHead(413).end(qaToken);
+        return req.socket.destroy();
+    });
+    const rejected = { error: 'invalid_body_size' };
+    const oversized = await call(server, { body: padded(1) });
+    assert.equal(oversized.status, 413);
+    assert.deepEqual(oversized.body, rejected);
+    assert.equal(calls, 0);
+
+    // Canonical serialization can increase the submitted byte count; guard both forms.
+    const withExponent = { ...fixture, factor: 0, padding: '' };
+    withExponent.padding = 'x'.repeat(maximum - Buffer.byteLength(JSON.stringify(withExponent)) - 3);
+    const expanded = JSON.stringify(withExponent).replace('"factor":0', '"factor":1e20');
+    assert.equal(Buffer.byteLength(expanded), maximum);
+    const rejectedExpansion = await call(server, { body: expanded });
+    assert.equal(rejectedExpansion.status, 413);
+    assert.deepEqual(rejectedExpansion.body, rejected);
+    assert.equal(calls, 0);
+
+    const explicit = await call(server, { body: padded(0) });
+    assert.equal(explicit.status, 413);
+    assert.deepEqual(explicit.body, rejected);
+    const unknown = await call(server, { body: padded(0) });
+    assert.equal(unknown.status, 502);
+    assert.deepEqual(unknown.body, { error: 'submission_outcome_unknown' });
+    assert.equal(calls, 2);
+});

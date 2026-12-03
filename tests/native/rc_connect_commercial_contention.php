@@ -1,0 +1,172 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Models\AdminUser;
+use App\Models\Company;
+use App\Models\FbrLog;
+use App\Models\Invoice;
+use App\Models\PaymentProof;
+use App\Services\DiFiscalSubmissionState;
+use App\Services\FbrService;
+use App\Services\IntegrityHashService;
+use App\Services\TaxNestConnect\ActivatePaidTerm;
+use App\Services\TaxNestConnect\InvoiceIdentity;
+use App\Services\TaxNestConnect\NativeDiSandboxBinding;
+use App\Services\TaxNestConnect\PaidInvoiceUsage;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\Process\Process;
+
+$db = getenv('DB_DATABASE') ?: '';
+$socket = getenv('DB_SOCKET') ?: '';
+$matched = preg_match('/^taxnest_rc_([a-z0-9_]+)_full$/D', $db, $match);
+$barrierDir = $matched ? '/tmp/taxnest-rc-mariadb-'.$match[1].'/run' : '';
+$unix = $matched && $socket === $barrierDir.'/mariadb.sock';
+$tcp = $matched && getenv('RC_PRA_LOOPBACK_TCP') === '1' && getenv('TAXNEST_RC_NO_EXTERNAL_FISCAL') === '1'
+    && $socket === '' && getenv('DB_HOST') === '127.0.0.1' && getenv('DB_PORT') === '33141';
+if (getenv('APP_ENV') !== 'rc-mariadb' || ! getenv('LD_PRELOAD') || (! $unix && ! $tcp)
+    || ! is_dir($barrierDir) || realpath($barrierDir) !== $barrierDir) {
+    fwrite(STDERR, "Refusing non-disposable database.\n");
+    exit(2);
+}
+require dirname(__DIR__, 2).'/vendor/autoload.php';
+$app = require dirname(__DIR__, 2).'/bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+if (config('database.default') !== 'mysql' || config('database.connections.mysql.database') !== $db
+    || config('database.connections.mysql.unix_socket') !== $socket
+    || ($tcp && (config('database.connections.mysql.host') !== '127.0.0.1' || (string)config('database.connections.mysql.port') !== '33141'))) {
+    throw new RuntimeException('Refusing effective DB configuration.');
+}
+Http::preventStrayRequests();
+config(['taxnest-connect-billing.enabled' => true, 'taxnest-connect-billing.purchase_enabled' => true,
+    'taxnest-connect-billing.activation_enabled' => true, 'taxnest-connect-billing.admission_enabled' => true,
+    'taxnest-connect-billing.di_metering_enabled' => true]);
+function prove(bool $ok, string $msg): void {
+    if (! $ok) { throw new RuntimeException($msg); }
+}
+function awaitFile(string $file): void {
+    for ($i=0; $i<1500; $i++) {
+        if (is_file($file)) { return; }
+        usleep(20000);
+    }
+    throw new RuntimeException('Concurrent finance worker timed out.');
+}
+function identity(int $c, int $b, string $run, string $index): InvoiceIdentity {
+    return new InvoiceIdentity($c,$b,'production','fbr_di','QA-DI-'.$run.'-'.$index);
+}
+if (($argv[1] ?? null) === 'worker') {
+    [, , $run, $kind, $name, $cid, $other, $bid, $pid] = $argv;
+    prove((bool)preg_match('/^[a-f0-9]{16}$/D',$run) && in_array($kind,['bank','usage'],true)
+        && in_array($name,['a','b'],true) && ctype_digit($cid) && ctype_digit($bid) && ctype_digit($pid) && ctype_digit($other), 'Invalid worker.');
+    $dir = $barrierDir.'/finance-'.$run;
+    touch($dir.'/'.$kind.'-ready-'.$name);
+    awaitFile($dir.'/'.$kind.'-go');
+    if ($kind === 'bank') {
+        try {
+            DB::transaction(function () use ($name,$pid,$cid,$other,$run): void {
+                // The two reviewers hold different tenant locks.
+                Company::whereKey($name === 'a' ? $cid : $other)->lockForUpdate()->firstOrFail();
+                if ($name === 'a') {
+                    $p = PaymentProof::whereKey($pid)->lockForUpdate()->firstOrFail();
+                    $p->update(['status'=>'verified','verified_at'=>now()]);
+                } else {
+                    PaymentProof::create(['company_id'=>$other, 'request_type'=>'subscription','status'=>'verified',
+                        'amount'=>'10.00','payment_method'=>'bank','reference'=>' rc-bank-'.$run.' ', 'proof_path'=>'fixture']);
+                }
+            }, 3);
+            $result = 'allocated';
+        } catch (HttpException $e) {
+            prove($e->getStatusCode() === 409,'Unexpected review denial.');
+            $result = 'conflict';
+        }
+    } else {
+        $svc = app(PaidInvoiceUsage::class);
+        foreach (($name === 'a' ? ['a','b'] : ['b','a']) as $index) {
+            $posted = $svc->recordAcceptedDi(identity((int)$cid,(int)$bid,$run,$index));
+            prove($posted !== null,'Persisted central proof was not recorded.');
+        }
+        $result = 'recovered';
+    }
+    file_put_contents($dir.'/'.$kind.'-result-'.$name,$result);
+    exit(0);
+}
+$run = bin2hex(random_bytes(8));
+$newCompany = fn ($s) => Company::create(['name'=>'Synthetic finance '.$s, 'ntn'=>substr($run,0,10).$s,
+    'product_type'=>'di','company_status'=>'active','status'=>'approved']);
+$c = $newCompany('a'); $c->forceFill(['fbr_environment'=>'production'])->save();
+$other = $newCompany('b');
+$b = (int)DB::table('branches')->insertGetId(['company_id'=>$c->id, 'name'=>'Synthetic branch','code'=>'B'.substr($run,0,7),'is_active'=>true]);
+$actor = AdminUser::create(['name'=>'Finance QA','email'=>'qa-'.$run.'@example.test','password'=>'local-only','role'=>'admin']);
+auth('admin')->setUser($actor);
+$newProof = function (string $ref) use ($actor,$c): PaymentProof {
+    $terms=['version'=>1,'currency'=>'PKR','service'=>'fbr_di','term_months'=>1,'subtotal_minor'=>1000,
+        'discount_minor'=>0,'quoted_total_minor'=>1000,'invoice_allowance'=>1,'overage_unit_minor'=>250,'expires_on'=>today()->addDay()->toDateString()];
+    $snapshot=json_encode($terms,JSON_THROW_ON_ERROR);
+    $qid=DB::table('connect_billing_quotes')->insertGetId(['company_id'=>$c->id,'created_by_admin_id'=>$actor->id,
+        'reference'=>(string)Str::uuid(),'request_id'=>(string)Str::uuid(),'snapshot'=>$snapshot,'snapshot_hash'=>hash('sha256',$snapshot),'created_at'=>now()]);
+    $proof = new PaymentProof(['company_id'=>$c->id,'request_type'=>PaymentProof::CONNECT_PURCHASE,'status'=>'pending',
+        'verified_by'=>$actor->id,'amount'=>'10.00','reference'=>$ref,'payment_method'=>'bank','proof_path'=>'fixture']);
+    $proof->forceFill(['connect_quote_id'=>$qid])->save();
+    return $proof;
+};
+$bankProof=$newProof('RC-BANK-'.$run);
+$purchase=$newProof('RC-SUB-'.$run);
+$term=DB::transaction(function () use ($purchase,$c) {
+    Company::whereKey($c->id)->lockForUpdate()->firstOrFail();
+    $purchase->update(['status'=>'verified','verified_at'=>now()]);
+    return app(ActivatePaidTerm::class)->activate($c->id,$purchase->id);
+});
+$grant=(int)DB::table('connect_api_grants')->insertGetId(['company_id'=>$c->id,'branch_id'=>$b,'environment'=>'production',
+    'service'=>'fbr_di','generation'=>1,'token_hash'=>hash('sha256','synthetic-'.$run)]);
+foreach (['a','b'] as $index) {
+    $id=identity($c->id,$b,$run,$index);
+    $inbox=app(PaidInvoiceUsage::class)->admit($id,['external_invoice_id'=>$id->sourceInvoiceId,'amount'=>'100.00'],$grant,1);
+    $native=Invoice::withoutGlobalScopes()->create(['company_id'=>$c->id,'branch_id'=>$b,'invoice_number'=>$id->sourceInvoiceId,
+        'buyer_name'=>'Fixture','total_amount'=>100,'source'=>NativeDiSandboxBinding::SOURCE,'client_reference'=>NativeDiSandboxBinding::nativeReference($id),
+        'di_api_request_hash'=>$inbox->payload_hash,'submitted_at'=>now(),'fiscal_submission_environment'=>'production']);
+    $native->items()->create(['hs_code'=>'1234.5678','schedule_type'=>'standard','description'=>'Synthetic',
+        'quantity'=>1,'price'=>100,'tax'=>0,'tax_rate'=>0,'default_uom'=>'Numbers, pieces, units']);
+    DB::table('connect_di_links')->insert(['inbox_id'=>$inbox->id,'native_invoice_id'=>$native->id,'created_at'=>now()]);
+    $native->refresh();
+    $number='QA-SYNTH-'.$run.$index;
+    DiFiscalSubmissionState::accepted($native,$number,'production','fbr_authoritative_acknowledgement');
+    $wire=app(FbrService::class)->buildPayload($native,true);
+    $flags=JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR;
+    $native->fiscal_payload_hash=hash('sha256',json_encode($wire,$flags|JSON_PRESERVE_ZERO_FRACTION));
+    $native->integrity_hash=IntegrityHashService::generate($native); $native->save();
+    FbrLog::create(['invoice_id'=>$native->id,'status'=>'success','environment_used'=>'production',
+        'request_payload'=>json_encode(['redacted'=>true,'payload_sha256'=>hash('sha256',json_encode($wire,$flags))]),
+        'response_payload'=>json_encode(['redacted'=>true,'invoiceNumber'=>$number,'response_sha256'=>hash('sha256','synthetic-'.$number)])]);
+}
+$dir=$barrierDir.'/finance-'.$run;
+prove(mkdir($dir,0700),'Could not initialize guard directory.');
+$workers=[];
+try {
+    foreach (['bank','usage'] as $kind) {
+        $workers=[];
+        foreach (['a','b'] as $name) {
+            $p=new Process([PHP_BINARY,__FILE__,'worker',$run,$kind,$name,(string)$c->id,(string)$other->id,(string)$b,(string)$bankProof->id]);
+            $p->setTimeout(75); $p->start(); $workers[]=$p;
+        }
+        awaitFile($dir.'/'.$kind.'-ready-a'); awaitFile($dir.'/'.$kind.'-ready-b'); touch($dir.'/'.$kind.'-go');
+        foreach ($workers as $p) { $p->wait(); prove($p->isSuccessful(),'Worker failed: '.$p->getErrorOutput()); }
+        $results=[file_get_contents($dir.'/'.$kind.'-result-a'),file_get_contents($dir.'/'.$kind.'-result-b')];
+        sort($results);
+        prove($results===($kind==='bank'?['allocated','conflict']:['recovered','recovered']),'Unexpected allocation outcome.');
+    }
+    $ref=strtolower('RC-BANK-'.$run);
+    prove(PaymentProof::where('status','verified')->whereRaw('LOWER(TRIM(reference)) = ?',[$ref])->count()===1,
+        'An original transfer was verified twice.');
+    $usage=DB::table('connect_accepted_usage')->where('entitlement_id',$term->id)->orderBy('ordinal')->get();
+    prove($usage->count()===2 && (int)$usage[0]->ordinal===1 && (int)$usage[0]->charge_minor===0
+        && (int)$usage[1]->ordinal===2 && (int)$usage[1]->charge_minor===250,'Usage allocation changed on replay.');
+    echo "PASS: concurrent cross-product bank allocation, two original DI acceptance accruals, two replays, one included and one overage, no provider contact.\n";
+} finally {
+    foreach ($workers as $p) { if ($p->isRunning()) $p->stop(); }
+    foreach (glob($dir.'/*') ?: [] as $f) { unlink($f); }
+    rmdir($dir);
+}

@@ -1,5 +1,6 @@
 'use strict';
 
+const { imsReceipt } = require('./connect-ims-receipt');
 const { request } = require('node:http');
 
 // Match the Cloud intake maximum, separately from bounded response buffering.
@@ -9,7 +10,7 @@ const RECOVERY_HEADER = 'x-connect-external-invoice-id';
 const externalId = /^[A-Za-z0-9_.:-]{1,128}$/;
 const referencePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
-function makeSandboxIntakeRelay({ agentUrl, sandboxToken }) {
+function makeSandboxIntakeRelay({ agentUrl, sandboxToken, imsDeviceUid, imsCompanyId, imsSubmit = false }) {
     // Derive the destination from the paired isolated Agent installation.
     // No production hosts, proxies, alternate IP spellings or caller-supplied destinations.
     const target = typeof agentUrl === 'string'
@@ -18,6 +19,10 @@ function makeSandboxIntakeRelay({ agentUrl, sandboxToken }) {
         || !/^tn_sandbox_[a-f0-9]{64}$/.test(sandboxToken)) {
         throw new TypeError('Connect intake requires a paired numeric-loopback QA server and sandbox credential');
     }
+
+    if (imsDeviceUid !== undefined && (typeof imsDeviceUid !== 'string'
+        || !/^dev-[a-f0-9]{24}$/.test(imsDeviceUid)
+        || typeof imsCompanyId !== 'string' || !/^[1-9][0-9]{0,18}$/.test(imsCompanyId))) throw new TypeError('Invalid paired device');
 
     function readSandbox({ path, method, headers, payload, success }) {
         return new Promise(resolve => {
@@ -66,22 +71,23 @@ function makeSandboxIntakeRelay({ agentUrl, sandboxToken }) {
         });
     }
 
-    async function ready() {
-        const probe = await readSandbox({ path: 'capabilities', method: 'GET', success: 200 });
+    async function readiness() {
+        const headers = imsDeviceUid ? { 'x-connect-device-uid': imsDeviceUid, 'x-connect-company-id': imsCompanyId } : {};
+        const probe = await readSandbox({ path: 'capabilities', method: 'GET', success: 200, headers });
         const caps = probe?.json;
-        return caps?.api_version === 'v1'
-            && caps.environment === 'sandbox'
-            && caps.service === 'fbr_pos'
-            && caps.sandbox_authorized === true
-            && caps.fiscal_dispatch === 'off'
-            && caps.intake_only_supported === true
-            && caps.intake_only_ready === true
-            && caps.external_invoice_recovery_supported === true
+        const scoped = caps?.api_version === 'v1' && caps.environment === 'sandbox' && caps.service === 'fbr_pos'
+            && caps.sandbox_authorized === true && caps.external_invoice_recovery_supported === true
             && caps.production_supported === false;
+        return {
+            intake: scoped && caps.fiscal_dispatch === 'off' && caps.intake_only_supported === true && caps.intake_only_ready === true,
+            ims: scoped && !!imsDeviceUid && imsSubmit === true && caps.ims_submission_supported === true,
+        };
     }
 
-    async function send(method, { invoice, recoveryId }) {
+    async function send(method, { invoice, recoveryId, ims = false }) {
         const submitting = method === 'POST';
+        if (ims && (!imsDeviceUid || (submitting && (imsSubmit !== true || invoice?.schema_version !== 'connect-ims-v1'))))
+            return { status: 422, body: { error: 'ims_invoice_required' } };
         const payload = submitting ? JSON.stringify(invoice) : undefined;
         if (submitting && Buffer.byteLength(payload) > MAX_BYTES) {
             return { status: 413, body: { error: 'invalid_body_size' } };
@@ -94,8 +100,9 @@ function makeSandboxIntakeRelay({ agentUrl, sandboxToken }) {
             headers: submitting ? {
                 'content-type': 'application/json',
                 'content-length': Buffer.byteLength(payload),
-                'x-connect-mode': 'intake-only',
-            } : { [RECOVERY_HEADER]: recoveryId },
+                'x-connect-mode': ims ? 'ims-submit' : 'intake-only',
+                ...(ims ? { 'x-connect-device-uid': imsDeviceUid, 'x-connect-company-id': imsCompanyId } : {}),
+            } : { [RECOVERY_HEADER]: recoveryId, ...(ims ? { 'x-connect-device-uid': imsDeviceUid, 'x-connect-company-id': imsCompanyId } : {}) },
         });
         const errors = { 401: 'sandbox_scope_unavailable', 403: 'sandbox_scope_unavailable',
             404: 'invoice_or_sandbox_unavailable', 409: 'intake_conflict_or_dispatch_enabled',
@@ -104,6 +111,11 @@ function makeSandboxIntakeRelay({ agentUrl, sandboxToken }) {
             return { status: result.status, body: { error: errors[result.status] } };
         }
         const json = result?.json;
+        if (ims) {
+            const receipt = imsReceipt(json);
+            return receipt ? { status: result.status, body: receipt }
+                : { status: 502, body: { error: submitting ? 'submission_outcome_unknown' : 'recovery_unavailable' } };
+        }
         // Never echo raw upstream bodies or transport fiscal marks.
         if (json?.environment !== 'sandbox' || json.service !== 'fbr_pos'
             || json.status !== 'received' || json.reported !== false
@@ -124,7 +136,7 @@ function makeSandboxIntakeRelay({ agentUrl, sandboxToken }) {
         } };
     }
 
-    return { ready, send };
+    return { readiness, send, imsEnabled: !!imsDeviceUid, imsSubmit: !!imsDeviceUid && imsSubmit === true };
 }
 
 module.exports = { makeSandboxIntakeRelay, MAX_BYTES, RECOVERY_HEADER, externalId };

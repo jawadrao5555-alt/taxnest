@@ -9,6 +9,8 @@ use App\Services\ConsultantService;
 use App\Services\HealthAccessService;
 use App\Services\LabImsOnboarding;
 use App\Support\HealthPanel;
+use App\Services\ReviewedDeviceProof;
+use Ramsey\Uuid\Uuid;
 use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -24,11 +26,18 @@ final class LabSandboxEnrollment
 {
     private const TABLE = 'connect_lab_pairings';
 
+    public function reviewedDevice(): array
+    {
+        return $this->withOwnerScope(fn (User $owner, Company $company, int $branch) =>
+            $this->requireReviewedDevice($company, $branch, null, 409));
+    }
+
     public function begin(string $deviceUid): string
     {
         $deviceUid = $this->device($deviceUid);
 
         return $this->withOwnerScope(function (User $owner, Company $company, int $branch) use ($deviceUid): string {
+            $this->requireReviewedDevice($company, $branch, $deviceUid, 409);
             $scope = ['company_id' => $company->id, 'branch_id' => $branch, 'device_uid' => $deviceUid];
             $query = DB::table(self::TABLE)->where($scope);
             $existing = (clone $query)->lockForUpdate()->first();
@@ -65,6 +74,7 @@ final class LabSandboxEnrollment
         abort_unless(preg_match('/\A[a-f0-9]{64}\z/', $nonce), 409);
 
         return $this->withOwnerScope(function (User $owner, Company $company, int $branch) use ($deviceUid, $nonce): string {
+            $this->requireReviewedDevice($company, $branch, $deviceUid, 409);
             $query = $this->scopedDevice($company, $branch, $deviceUid);
             $setup = (clone $query)->lockForUpdate()->first();
             $now = now()->timestamp;
@@ -108,6 +118,7 @@ final class LabSandboxEnrollment
             $company = Company::query()->whereKey($initial->company_id)->lockForUpdate()->first();
             $branch = (int) $initial->branch_id;
             $this->requireOff($company, $branch, 401);
+            $this->requireReviewedDevice($company, $branch, $deviceUid, 401);
             $owner = User::query()->whereKey($initial->owner_id)->lockForUpdate()->first();
             abort_unless($this->ownerOf($owner, $company), 401);
 
@@ -163,14 +174,37 @@ final class LabSandboxEnrollment
             ->where('branch_id', $branch)->whereNull('authorized_environment')->lockForUpdate()->first(), $status);
     }
 
-    private function enabled(): void
+    private function requireReviewedDevice(Company $company, int $branch, ?string $setupUid, int $status): array
     {
-        abort_unless(app()->environment('local', 'testing')
+        // Resolve the independently reviewed native identity on the server. Never create or bind a
+        // device from the setup form, and never mistake a hostname or UUID alone for pairing.
+        $identity = DB::table('fbr_pos_identities')->where('company_id', $company->id)
+            ->where('branch_id', $branch)->where('terminal_id', 0)->lockForUpdate()->first();
+        $native = $identity?->device_uid;
+        abort_unless($company->agent_enabled && is_string($native) && preg_match('/\Adev-[a-f0-9]{24}\z/', $native), $status);
+        $expected = Uuid::uuid5(Uuid::NAMESPACE_URL, 'urn:taxnest:lab-setup:'.$native)->toString();
+        $device = DB::table('pos_agent_devices')->where('company_id', $company->id)
+            ->where('device_uid', $native)->lockForUpdate()->first();
+        abort_unless(($setupUid === null || hash_equals($expected, $setupUid)) && $device?->device_uid === $native
+            && ReviewedDeviceProof::reviewedProof($company->id, $native, $identity->pos_id, 'sandbox'), $status);
+
+        return ['id' => $expected, 'name' => $device->name ?: ($device->hostname ?: $native)];
+    }
+
+    public static function available(): bool
+    {
+        return app()->environment('local', 'testing')
             && config('taxnest-connect.enabled') === true
             && config('taxnest-connect.lab_enrollment', false) === true
             && config('taxnest-connect.lab_ims_pilot') === false
-            && ! config('lab-ims.production_enabled'), 404);
-        abort_unless(Schema::hasTable(self::TABLE)
+            && ! config('lab-ims.production_enabled');
+    }
+
+    private function enabled(): void
+    {
+        abort_unless(self::available(), 404);
+        abort_unless(Schema::hasTable(self::TABLE) && Schema::hasTable('pos_agent_devices')
+            && Schema::hasTable('fbr_pos_identities') && Schema::hasTable('reviewed_device_proofs')
             && Schema::hasColumn('lab_ims_onboarding_requests', 'authorized_environment'), 503);
     }
 

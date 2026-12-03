@@ -19,7 +19,10 @@
     @else
         <p>Sandbox intake not configured for this branch. Contact your TaxNest administrator.</p>
     @endif
-    <p>This read-only check cannot issue credentials or submit invoices. An active credential does not prove Agent pairing, tax mapping, provider availability, or real FBR acceptance.</p>
+    <p>The intake readiness check does not issue credentials or submit invoices. An active credential does not prove Agent pairing, tax mapping, provider availability, or real FBR acceptance.</p>
+    @if (\App\Services\TaxNestConnect\LabSandboxEnrollment::available() && Route::has('connect.lab-setup.index'))
+        <p><a href="{{ route('connect.lab-setup.index') }}">Review the branch's sandbox setup device</a></p>
+    @endif
 </main>
 </body>
 </html>

@@ -154,6 +154,7 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_fbr_quota_retention.php" | tee "$EVIDENCE_DIR/fbr-quota-retention.log"
     grep -Fqx "PASS: native FBR prospective concurrent capture delete retry retains paid quota; mixed day-close excludes trial renewal no reset changed source denied rollback and legacy preserved no fiscal calls" "$EVIDENCE_DIR/fbr-quota-retention.log" || fail fbr-quota-missing-native-proof
     clean_php php "$ROOT/tests/native/rc_fbr_quota_admission.php" | tee "$EVIDENCE_DIR/fbr-quota-admission.log"
+    grep -Fqx "PASS: native Connect stale-snapshot replay returns original and rejects changed payload without dispatch" "$EVIDENCE_DIR/fbr-quota-admission.log" || fail connect-inbox-missing-replay-proof
     grep -Fqx "PASS: native FBR actual store old-snapshot distinct UUID last-slot race admits one; identical UUID race and full-quota replay return same bill without fiscal calls" "$EVIDENCE_DIR/fbr-quota-admission.log" || fail fbr-quota-missing-admission-proof
     grep -Fqx "PASS: native FBR stale-snapshot counter race preserves one ordinary slot with a Connect sandbox mirror and no fiscal calls" "$EVIDENCE_DIR/fbr-quota-admission.log" || fail fbr-quota-missing-connect-sandbox-proof
     clean_php php "$ROOT/tests/native/rc_di_pra_quota_admission.php" | tee "$EVIDENCE_DIR/di-pra-quota-admission.log"

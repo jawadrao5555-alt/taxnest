@@ -10,4 +10,6 @@ return [
     // Separate from intake; app and device checks still gate every claim.
     'lab_ims_pilot' => env('TAXNEST_CONNECT_LAB_IMS_SANDBOX_PILOT', false) === true,
     'lab_service_maps' => is_array($serviceMaps) ? $serviceMaps : [],
+    // Internal localhost/test rehearsal only. No public enrollment route.
+    'lab_enrollment' => false,
 ];

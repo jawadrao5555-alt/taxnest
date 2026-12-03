@@ -63,6 +63,47 @@ try{
   if($scenario==='same')quotaProof(count(array_unique(array_column($results,'id')))===1,'Same UUID produced distinct bills');
   quotaProof($bill->fbr_status==='local'&&$bill->invoice_mode==='local'&&!$bill->fbr_invoice_number,'Synthetic admission attempted fiscal output');
  }
+  // The original API transaction already has a consistent read when an
+  // independent connection commits the original exact external identity.
+  $company = Company::create(['name' => 'Synthetic Connect Inbox', 'ntn' => 'CI-'.$suffix,
+    'product_type' => 'erps', 'status' => 'approved', 'company_status' => 'active']);
+  $branch = DB::table('branches')->insertGetId(['company_id' => $company->id,
+    'name' => 'Synthetic Connect branch', 'code' => 'QAINBOX', 'is_active' => true]);
+  $identity = new \App\Services\TaxNestConnect\InvoiceIdentity($company->id, $branch, 'sandbox', 'fbr_pos', 'QA-'.$suffix);
+  $invoice = ['external_invoice_id' => $identity->sourceInvoiceId, 'received_amount' => '100.00'];
+  $inbox = app(\App\Services\TaxNestConnect\InvoiceInbox::class);
+  $primary = DB::getDefaultConnection();
+  config(['database.connections.connect_inbox_peer' => config('database.connections.'.$primary)]);
+  DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+  DB::beginTransaction();
+  try {
+    quotaProof(DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())->count() === 0,
+      'Connect replay did not establish a pre-insert snapshot');
+    try {
+      DB::setDefaultConnection('connect_inbox_peer');
+      $original = $inbox->receive($identity, $invoice);
+    } finally {
+      DB::setDefaultConnection($primary);
+    }
+    quotaProof(DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())->count() === 0,
+      'Connect replay did not remain on an old consistent-read snapshot');
+    $replayed = $inbox->receive($identity, $invoice);
+    quotaProof($replayed->id === $original->id && $replayed->reference === $original->reference,
+      'Connect did not replay the independent committed original from a stale snapshot');
+    try {
+      $inbox->receive($identity, array_replace($invoice, ['received_amount' => '101.00']));
+      throw new RuntimeException('Connect accepted changed replay content');
+    } catch (DomainException $e) {
+      quotaProof($e->getMessage() === 'Invoice identity already exists with different content.', 'Wrong Connect conflict');
+    }
+  } finally {
+    DB::rollBack();
+    DB::purge('connect_inbox_peer');
+  }
+  quotaProof(DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())->count() === 1
+    && ! DB::table('connect_ims_links')->where('reference', $original->reference)->exists(),
+    'Connect replay must retain one inbox row without dispatch');
+  echo "PASS: native Connect stale-snapshot replay returns original and rejects changed payload without dispatch\n";
  Http::assertNothingSent();echo "PASS: native FBR actual store old-snapshot distinct UUID last-slot race admits one; identical UUID race and full-quota replay return same bill without fiscal calls\n";
  echo "PASS: native FBR stale-snapshot counter race preserves one ordinary slot with a Connect sandbox mirror and no fiscal calls\n";
 }finally{foreach($workers as$worker)if($worker->isRunning())$worker->stop();foreach($barriers as$barrier)foreach(glob($barrier.'*')?:[]as$file)unlink($file);Carbon::setTestNow();CarbonImmutable::setTestNow();}

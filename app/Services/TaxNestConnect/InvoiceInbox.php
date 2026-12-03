@@ -22,11 +22,13 @@ final class InvoiceInbox
             $company = Company::whereKey($identity->companyId)->lockForUpdate()->firstOrFail();
             if ($company->status !== 'approved' || ! $company->isActive()
                 || ! DB::table('branches')->where('company_id', $identity->companyId)
-                    ->where('id', $identity->branchId)->where('is_active', true)->exists()) {
+                    ->where('id', $identity->branchId)->where('is_active', true)->lockForUpdate()->first(['id'])) {
                 throw new DomainException('Business or branch is unavailable.');
             }
+            // A prior read can pin a stale MariaDB snapshot even after taking
+            // the company lock. Read the winning row instead of trying another insert.
             $existing = DB::table('connect_invoice_inbox')
-                ->where('identity_hash', $identity->key())->first();
+                ->where('identity_hash', $identity->key())->lockForUpdate()->first();
             if ($existing) {
                 InvoiceIdentity::assertReplay($existing->payload_hash, $digest);
                 if ($dispatchIntended && ! (bool) $existing->dispatch_intended) {

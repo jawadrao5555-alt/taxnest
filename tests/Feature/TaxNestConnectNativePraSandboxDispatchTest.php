@@ -58,7 +58,7 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
             self::assertSame(116, $request['TotalBillAmount']);
             $sends++;
             return match ($reply) {
-                'accept' => Http::response(['Code' => '100', 'InvoiceNumber' => 'QA-PRA-998877']),
+                'accept' => Http::response('{"Code":"100","InvoiceNumber":98765432100987654321}', 200, ['Content-Type' => 'application/json']),
                 'reject' => Http::response(['Code' => '112']),
                 'conflict' => Http::response(['Code' => '100', 'InvoiceNumber' => 'QA-PRA-222333', 'USIN' => 'OTHER']),
                 'failure' => Http::response(['Code' => '100', 'InvoiceNumber' => 'QA-PRA-222333'], 503),
@@ -96,18 +96,18 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
         self::assertSame('Reviewed Brand', NativePraSandboxReceipt::brand($company, $branch)['name']);
         $receipt = $service->submit($token, $invoice);
         self::assertSame('pra_accepted', $receipt['status']);
-        self::assertSame('QA-PRA-998877', $receipt['fiscal_number']);
+        self::assertSame('98765432100987654321', $receipt['fiscal_number']);
         self::assertSame($receipt['fiscal_number'], $receipt['qr_payload']);
         $print = fn ($external) => app(NativePraSandboxAttempt::class)->receiptHtml($token, $external);
         $html = $print('EXT-1');
         self::assertStringContainsString('PRA sandbox receipt', $html);
         self::assertStringContainsString('Reviewed Brand', $html);
         self::assertStringContainsString('116.00', $html);
-        self::assertStringContainsString('QA-PRA-998877', $html);
+        self::assertStringContainsString('98765432100987654321', $html);
         self::assertSame(1, preg_match('/src="data:image\/png;base64,([A-Za-z0-9+\/=]+)"/', $html, $matches));
         $bytes = base64_decode($matches[1], true);
         self::assertIsString($bytes);
-        self::assertSame('QA-PRA-998877', (string) (new QRCode)->readFromBlob($bytes));
+        self::assertSame('98765432100987654321', (string) (new QRCode)->readFromBlob($bytes));
         self::assertStringNotContainsString('Guest description', $html);
         self::assertStringNotContainsString($token, $html);
         $profile['receipt_brand'] = ['name' => 'Changed Brand', 'accent' => '#123456'];
@@ -162,6 +162,12 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
     public function test_ambiguous_code_reference_or_identity_never_mints_a_receipt(): void
     {
         $payload = ['USIN' => 'TC-abc123', 'POSID' => 123];
+        foreach (['9876543210123', '98765432100987654321'] as $digits) {
+            self::assertSame($digits, NativePraSandboxOutcome::fromBody('{"Code":"100","InvoiceNumber":'.$digits.'}', $payload)['number']);
+        }
+        foreach (['1.23456e15', '9876543.0', '0', '-9876543', '9876543210123456789012345678901'] as $invalid) {
+            self::assertNull(NativePraSandboxOutcome::fromBody('{"Code":"100","InvoiceNumber":'.$invalid.'}', $payload));
+        }
         foreach ([
             null, [], ['Code' => 100], ['InvoiceNumber' => 'QA-PRA-123456'],
             ['Code' => 100, 'InvoiceNumber' => 'Error-000'], ['Code' => 500],

@@ -9,6 +9,21 @@ use JsonException;
 
 final class NativePraSandboxOutcome
 {
+    /** PRA's POS Component and eIMS manual illustrates both JSON strings and long integer identifiers. */
+    public static function fromBody(string $body, array $payload): ?array
+    {
+        if (strlen($body) > 65536) {
+            return null;
+        }
+        // Preserve every digit of an unquoted identifier. Never cast a floating point or exponent.
+        $response = json_decode($body, true, 32, JSON_BIGINT_AS_STRING);
+        if (is_array($response) && is_int($response['InvoiceNumber'] ?? null) && $response['InvoiceNumber'] > 0) {
+            $response['InvoiceNumber'] = (string) $response['InvoiceNumber'];
+        }
+
+        return self::interpret($response, $payload);
+    }
+
     /** Only the direct, synchronous HTTPS PostData response can establish this result. */
     public static function interpret(mixed $response, array $payload): ?array
     {
@@ -22,7 +37,7 @@ final class NativePraSandboxOutcome
         $code = FbrPosFiscalResult::code($response);
         $number = FbrPosFiscalResult::fromResponse($response);
         if ($code === '100' && empty($response['Errors']) && empty($response['error']) && $number !== null && ($response['InvoiceNumber'] ?? null) === $number
-            && $number !== $payload['USIN'] && ! preg_match('/(?:PENDING|FAILED|ERROR|INVALID|UNKNOWN|NOT-?AVAILABLE)/i', $number)) {
+            && strlen($number) <= 30 && $number !== $payload['USIN'] && ! preg_match('/(?:PENDING|FAILED|ERROR|INVALID|UNKNOWN|NOT-?AVAILABLE)/i', $number)) {
             return ['status' => 'pra_accepted', 'number' => $number, 'code' => $code];
         }
         // Known native model-validation / retired-cloud-registration errors.

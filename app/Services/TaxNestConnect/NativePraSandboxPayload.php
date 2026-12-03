@@ -35,7 +35,7 @@ final class NativePraSandboxPayload
         $maps = $profile['services'] ?? null;
         foreach ($invoice['lines'] as $i => $line) {
             $map = is_array($maps) ? ($maps[$line['item_code']] ?? null) : null;
-            abort_unless($line['item_type'] === 'service' && is_array($map) && ($map['rate'] ?? null) === $line['tax_rate']
+            abort_unless($line['item_type'] === 'service' && strlen($line['item_code']) <= 50 && is_array($map) && ($map['rate'] ?? null) === $line['tax_rate']
                 && is_string($map['name'] ?? null) && preg_match('/\A[A-Za-z0-9][A-Za-z0-9 ]{0,149}\z/', $map['name'])
                 && is_string($map['pct'] ?? null) && preg_match('/\A[0-9]{8}\z/', $map['pct'])
                 && ($line['pct_code'] === null || $line['pct_code'] === $map['pct']), 422,

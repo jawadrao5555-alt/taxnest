@@ -60,7 +60,7 @@ final class NativePraSandboxDispatch
             try {
                 $response = Http::withToken($bearer)->acceptJson()->connectTimeout(3)->timeout(8)
                     ->withoutRedirecting()->withBody($original, 'application/json')->post($url);
-                $outcome = $response->successful() ? NativePraSandboxOutcome::interpret($response->json(), $payload) : null;
+                $outcome = $response->successful() ? NativePraSandboxOutcome::fromBody($response->body(), $payload) : null;
             } catch (ConnectionException) {
                 $outcome = null;
             }

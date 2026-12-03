@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -23,6 +24,9 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (Schema::hasTable('connect_pra_attempts') && DB::table('connect_pra_attempts')->exists()) {
+            throw new RuntimeException('PRA reservations exist. Retain the original holds and disable new dispatch.');
+        }
         Schema::dropIfExists('connect_pra_attempts');
     }
 };

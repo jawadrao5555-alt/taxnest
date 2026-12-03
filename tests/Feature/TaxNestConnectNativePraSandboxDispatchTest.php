@@ -13,6 +13,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
@@ -23,6 +24,15 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
         // A real commit is the contract under test. RefreshDatabase's wrapping
         // transaction would mask a send before the hold became durable.
         $this->artisan('migrate:fresh')->assertSuccessful();
+        $holdMigration = require database_path('migrations/2027_01_01_000144_create_connect_pra_attempts.php');
+        $outcomeMigration = require database_path('migrations/2027_01_01_000146_add_connect_pra_outcomes.php');
+        $outcomeMigration->down();
+        self::assertFalse(Schema::hasColumn('connect_pra_attempts', 'outcome_encrypted'));
+        $holdMigration->down();
+        self::assertFalse(Schema::hasTable('connect_pra_attempts'));
+        $holdMigration->up();
+        $outcomeMigration->up();
+        self::assertTrue(Schema::hasColumns('connect_pra_attempts', ['request_encrypted', 'outcome_encrypted', 'fiscal_key']));
         $company = Company::create(['ntn' => '9990989', 'name' => 'Synthetic PRA', 'product_type' => 'pos',
             'status' => 'approved', 'company_status' => 'active', 'pra_environment' => 'sandbox',
             'pra_pos_id' => '123', 'pra_reporting_enabled' => true, 'agent_enabled' => false,
@@ -154,6 +164,15 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
         DB::table('connect_api_grants')->where('id', $grant)->update(['token_hash' => null]);
         $this->denied(401, fn () => $recover('EXT-1'));
         $this->denied(401, fn () => $print('EXT-1'));
+        foreach ([$outcomeMigration, $holdMigration] as $migration) {
+            try {
+                $migration->down();
+                self::fail('Cannot erase the saved PRA evidence on rollback.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('exist', $e->getMessage());
+            }
+        }
+        self::assertSame($first->outcome_encrypted, DB::table('connect_pra_attempts')->where('id', $first->id)->value('outcome_encrypted'));
         $this->assertDatabaseCount('pos_transactions', 0);
         $this->assertDatabaseCount('pra_logs', 0);
         self::assertSame(6, $sends);

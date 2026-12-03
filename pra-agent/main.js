@@ -415,6 +415,7 @@ let tray = null;
 let isQuitting = false;
 let connectLocalCapabilities = null;
 let connectPrintScope = null;
+let connectLocalStartup = Promise.resolve();
 let connectPrinterBusy = false;
 
 function connectSetupWindow(event) {
@@ -423,7 +424,10 @@ function connectSetupWindow(event) {
     && event.senderFrame.url === require('node:url').pathToFileURL(path.join(__dirname, 'index.html')).href;
 }
 
-ipcMain.handle('connect-lab-options', event => {
+ipcMain.handle('connect-lab-options', async event => {
+  if (!connectSetupWindow(event)) return null;
+  // The listener binds asynchronously. One read after startup returns its final capability.
+  await connectLocalStartup;
   if (!connectSetupWindow(event)) return null;
   const setup = require('./src/connect-lab-setup');
   const id = setup.setupPort(connectLabSetupUrl) ? setup.setupDeviceId(getDeviceUid()) : null;
@@ -1418,7 +1422,7 @@ if (!gotInstanceLock) {
       connectScope = withAppMeta(config);
       startAgent(connectScope, sendStatusUpdate, handleAgentUpdate);
     }
-    void maybeStartConnectLocalCapabilities(connectScope);
+    connectLocalStartup = maybeStartConnectLocalCapabilities(connectScope);
 
     // NestPOS Desktop: open the POS screen when launched with --pos (desktop
     // icon) or when "open on startup" is ticked (shop PCs).

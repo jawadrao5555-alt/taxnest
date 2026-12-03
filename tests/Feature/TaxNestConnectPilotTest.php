@@ -34,7 +34,7 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->universal = $universal;
         Http::fake();
         $this->withoutVite();
-        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-30T19:00:00+05:00'));
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-30T00:05:00+05:00'));
         $environment = 'sandbox';
 
         $device = 'synthetic-device-452';
@@ -167,6 +167,15 @@ final class TaxNestConnectPilotTest extends TestCase
         }
         $dispatchLink->update(['source' => 'connect']);
         $poll = $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 1);
+        $mirror = FbrPosTransaction::findOrFail($connectLink->transaction_id);
+        $this->assertSame('2026-11-29 23:55:00', $mirror->created_at->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-29', (string) $mirror->business_date);
+        $this->assertSame('2026-11-29 23:55:00', $poll->json('invoices.0.payload.DateTime'));
+        $this->assertSame($connectLink->mirror_invoice_number, $poll->json('invoices.0.payload.USIN'));
+        $this->assertNotSame($this->invoice()['external_invoice_id'], $poll->json('invoices.0.payload.USIN'));
+        $this->assertEquals(100, $poll->json('invoices.0.payload.TotalSaleValue'));
+        $this->assertEquals(10, $poll->json('invoices.0.payload.Items.0.Discount'));
+        $this->assertEquals(0, $poll->json('invoices.0.payload.Discount'));
         config(['taxnest-connect.lab_ims_pilot' => false]);
 
         if ($universal) {
@@ -331,11 +340,11 @@ final class TaxNestConnectPilotTest extends TestCase
     {
         $invoice = [
             'external_invoice_id' => 'QA-452-001',
-            'issued_at' => '2026-11-30T18:00:00+05:00',
+            'issued_at' => '2026-11-29T18:55:00+00:00',
             'currency' => 'PKR',
-            'lines' => [['service_code' => 'QA-SVC', 'quantity' => '1.000', 'unit_price' => '100.00',
-                'discount_amount' => '0.00', 'tax_amount' => '16.00', 'line_total' => '116.00']],
-            'subtotal' => '100.00', 'discount_amount' => '0.00', 'tax_amount' => '16.00',
+            'lines' => [['service_code' => 'QA-SVC', 'quantity' => '1.000', 'unit_price' => '110.00',
+                'discount_amount' => '10.00', 'tax_amount' => '16.00', 'line_total' => '116.00']],
+            'subtotal' => '110.00', 'discount_amount' => '10.00', 'tax_amount' => '16.00',
             'invoice_total' => '116.00', 'received_amount' => '116.00', 'payment_method' => 'cash',
         ];
         if ($this->universal) {

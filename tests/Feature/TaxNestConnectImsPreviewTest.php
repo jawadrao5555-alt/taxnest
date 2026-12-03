@@ -65,7 +65,7 @@ final class TaxNestConnectImsPreviewTest extends TestCase
 
         $bill = new FbrPosTransaction;
         $bill->forceFill($plan['transaction'] + [
-            'invoice_number' => 'SYNTHETIC-IMS-PREVIEW', 'created_at' => '2026-11-30 18:00:00',
+            'invoice_number' => 'SYNTHETIC-IMS-PREVIEW',
         ]);
         $bill->setRelation('company', new Company);
         $bill->setRelation('items', collect(array_map(
@@ -76,6 +76,7 @@ final class TaxNestConnectImsPreviewTest extends TestCase
 
         $payload = app(FbrService::class)->buildFbrPosPayload($bill);
         self::assertSame(999999, $payload['POSID']);
+        self::assertSame('2026-11-29 23:55:00', $payload['DateTime']);
         self::assertSame('00000000', $payload['Items'][0]['PCTCode']);
         self::assertSame('12345678', $payload['Items'][1]['PCTCode']);
         self::assertSame(140.0, $payload['TotalSaleValue']);
@@ -89,7 +90,7 @@ final class TaxNestConnectImsPreviewTest extends TestCase
     {
         return [
             'schema_version' => 'connect-ims-v1', 'external_invoice_id' => 'SYNTHETIC-PREVIEW-1',
-            'issued_at' => '2026-11-30T18:00:00+05:00', 'currency' => 'PKR',
+            'issued_at' => '2026-11-29T18:55:00+00:00', 'currency' => 'PKR',
             'lines' => [
                 ['item_code' => 'SYN-GOOD', 'item_type' => 'goods', 'item_name' => 'Synthetic good',
                     'quantity' => '2.000', 'unit_price' => '50.00', 'discount_amount' => '10.00',

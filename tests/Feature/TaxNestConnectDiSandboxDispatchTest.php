@@ -29,6 +29,21 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
 
     private DiSandboxIntake $api;
 
+    /** Give each test a pristine private in-memory copy so the worker can really commit its claim. */
+    public function beginDatabaseTransaction(): void
+    {
+        $db = DB::connection();
+        self::assertSame('sqlite', $db->getDriverName());
+        self::assertSame(':memory:', $db->getDatabaseName());
+        $uri = 'file:connect-di-'.bin2hex(random_bytes(10)).'?mode=memory&cache=shared';
+        $fresh = new \PDO('sqlite:'.$uri);
+        $original = $db->getPdo();
+        $original->exec('VACUUM INTO '.$original->quote($uri));
+        $fresh->exec('PRAGMA foreign_keys = ON');
+        $db->setPdo($fresh);
+        $this->beforeApplicationDestroyed(fn () => $db->setPdo($original));
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -63,7 +78,7 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
 
     private function accept(): array
     {
-        return ['invoiceNumber' => 'DI-TEST-100', 'validationResponse' => ['statusCode' => '00', 'status' => 'Valid',
+        return ['invoiceNumber' => '9990017DI947005371', 'validationResponse' => ['statusCode' => '00', 'status' => 'Valid',
             'invoiceStatuses' => [['statusCode' => '00', 'status' => 'Valid', 'itemSNo' => '1']]]];
     }
 
@@ -100,7 +115,7 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
         });
         config(['taxnest-connect.enabled' => false, 'taxnest-connect.di_sandbox_intake' => false, 'taxnest-connect.di_sandbox_dispatch' => false]);
         $saved = $this->api->recover($this->grant, 'TEST-001');
-        self::assertSame(['accepted', true, 'DI-TEST-100', 'DI-TEST-100'], [$saved['status'], $saved['reported'], $saved['fiscal_number'], $saved['qr_payload']]);
+        self::assertSame(['accepted', true, '9990017DI947005371', '9990017DI947005371'], [$saved['status'], $saved['reported'], $saved['fiscal_number'], $saved['qr_payload']]);
         self::assertSame($saved, $this->api->lookup($this->grant, $ack['reference']));
         $this->assertDatabaseHas('invoices', ['id' => $row->native_invoice_id, 'source' => 'connect_di', 'status' => 'locked', 'fbr_status' => 'sandbox']);
         $this->assertDatabaseCount('di_invoice_inventory_postings', 0);
@@ -241,10 +256,104 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
         app(DiSandboxDispatch::class)->send($id);
         app(DiSandboxDispatch::class)->send($id);
         Http::assertSentCount(1);
-        $this->assertDatabaseHas('connect_di_sandbox_dispatches', ['inbox_id' => $id, 'state' => 'reconcile_accepted', 'fiscal_reference' => 'DI-TEST-100']);
+        $this->assertDatabaseHas('connect_di_sandbox_dispatches', ['inbox_id' => $id, 'state' => 'reconcile_accepted', 'fiscal_reference' => '9990017DI947005371']);
         $saved = $this->api->recover($this->grant, 'TEST-001');
         self::assertSame('verification_pending', $saved['status']);
         self::assertNull($saved['fiscal_number']);
+    }
+
+    public function test_ambient_transaction_cannot_erase_a_send_boundary(): void
+    {
+        Http::fake();
+        $this->api->submit($this->grant, $this->payload());
+        $id = DB::table('connect_di_sandbox_dispatches')->value('inbox_id');
+        DB::beginTransaction();
+        try {
+            app(DiSandboxDispatch::class)->send($id);
+            self::fail('Expected ambient transaction to block send');
+        } catch (\LogicException $e) {
+            self::assertStringContainsString('after commit', $e->getMessage());
+        } finally {
+            DB::rollBack();
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('connect_di_sandbox_dispatches', ['inbox_id' => $id, 'state' => 'queued', 'claimed_at' => null]);
+    }
+
+    public function test_echo_placeholder_and_inconsistent_header_do_not_authorize_receipts(): void
+    {
+        $index = 0;
+        Http::fake(function ($request) use (&$index) {
+            $data = $this->accept();
+            $data['invoiceNumber'] = match (++$index) {
+                1 => 'ECHO-1', 2 => $request['invoiceRefNo'], 3 => '00000000', 4 => 'PENDING-42',
+                5 => '9990017DI947005371', default => 'MOCK-1234',
+            };
+            if ($index === 5) {
+                $data['InvoiceNumber'] = '9990017DI947005372';
+            }
+
+            return Http::response($data);
+        });
+        foreach (range(1, 6) as $i) {
+            $p = $this->payload();
+            $p['external_invoice_id'] = 'ECHO-'.$i;
+            $ack = $this->api->submit($this->grant, $p);
+            $id = DB::table('connect_invoice_inbox')->where('reference', $ack['reference'])->value('id');
+            app(DiSandboxDispatch::class)->send($id);
+            $saved = $this->api->recover($this->grant, $p['external_invoice_id']);
+            self::assertSame('verification_pending', $saved['status']);
+            self::assertNull($saved['fiscal_number']);
+        }
+        Http::assertSentCount(6);
+    }
+
+    public function test_same_provider_number_claimed_for_two_originals_suppresses_both_receipts(): void
+    {
+        Http::fake(['*' => Http::response($this->accept())]);
+        foreach (['ORIGINAL-A', 'ORIGINAL-B'] as $source) {
+            $p = $this->payload();
+            $p['external_invoice_id'] = $source;
+            $ack = $this->api->submit($this->grant, $p);
+            $id = DB::table('connect_invoice_inbox')->where('reference', $ack['reference'])->value('id');
+            app(DiSandboxDispatch::class)->send($id);
+        }
+        foreach (['ORIGINAL-A', 'ORIGINAL-B'] as $source) {
+            $saved = $this->api->recover($this->grant, $source);
+            self::assertSame('verification_pending', $saved['status']);
+            self::assertNull($saved['qr_payload']);
+        }
+        $this->assertDatabaseCount('connect_di_sandbox_acknowledgements', 1);
+        $this->assertDatabaseHas('connect_di_sandbox_acknowledgements', ['conflicted' => true]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_receipt_already_owned_by_an_ordinary_native_sandbox_invoice_stays_pending(): void
+    {
+        Http::fake(['*' => Http::response($this->accept())]);
+        DB::table('invoices')->insert(['company_id' => $this->company->id, 'invoice_number' => 'D0001',
+            'buyer_name' => 'Native receiver', 'fbr_status' => 'sandbox', 'status' => 'locked',
+            'fbr_invoice_number' => '9990017DI947005371', 'fbr_invoice_id' => '9990017DI947005371']);
+        $this->api->submit($this->grant, $this->payload());
+        $id = DB::table('connect_di_sandbox_dispatches')->value('inbox_id');
+        app(DiSandboxDispatch::class)->send($id);
+        $saved = $this->api->recover($this->grant, 'TEST-001');
+        self::assertSame('verification_pending', $saved['status']);
+        self::assertNull($saved['qr_payload']);
+        $this->assertDatabaseHas('connect_di_sandbox_dispatches', ['state' => 'reconcile_accepted']);
+        $this->assertDatabaseHas('invoices', ['invoice_number' => 'D0001', 'status' => 'locked']);
+    }
+
+    public function test_native_panel_public_share_and_pdf_cannot_bypass_connect_receipt_proof(): void
+    {
+        Http::fake();
+        $this->api->submit($this->grant, $this->payload());
+        $invoice = \App\Models\Invoice::withoutGlobalScopes()->firstOrFail();
+        self::assertNull((new \App\Models\Invoice)->resolveRouteBinding($invoice->id));
+        $this->get('/share/invoice/'.$invoice->share_uuid)->assertNotFound();
+        $this->get('/share/invoice/'.$invoice->share_uuid.'/pdf')->assertNotFound();
+        $this->denied(fn () => \App\Services\InvoicePdfService::buildData($invoice), 404);
+        Http::assertNothingSent();
     }
 
     private function denied(callable $fn, int $status): void
@@ -253,7 +362,7 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
             $fn();
             self::fail('Expected admission to be rejected');
         } catch (HttpExceptionInterface $e) {
-            self::assertSame($status,$e->getStatusCode());
+            self::assertSame($status, $e->getStatusCode());
         }
     }
 }

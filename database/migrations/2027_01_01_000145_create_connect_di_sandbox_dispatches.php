@@ -21,10 +21,16 @@ return new class extends Migration
             $table->timestamp('claimed_at')->nullable();
             $table->timestamp('finished_at')->nullable();
         });
+        Schema::create('connect_di_sandbox_acknowledgements', function (Blueprint $table): void {
+            $table->char('reference_hash', 64)->primary();
+            $table->unsignedBigInteger('inbox_id');
+            $table->boolean('conflicted')->default(false);
+        });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('connect_di_sandbox_acknowledgements');
         Schema::dropIfExists('connect_di_sandbox_dispatches');
     }
 };

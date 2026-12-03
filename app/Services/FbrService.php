@@ -99,6 +99,10 @@ class FbrService
             }
             // Header invoice number only: an item number is not a whole-invoice acknowledgement.
             $reference = $data['invoiceNumber'] ?? $data['InvoiceNumber'] ?? null;
+            if ($wire !== null && array_key_exists('invoiceNumber', $data) && array_key_exists('InvoiceNumber', $data)
+                && $data['invoiceNumber'] !== $data['InvoiceNumber']) {
+                return $unknown;
+            }
             if ($parsed['valid'] && $allValid && is_string($reference) && trim($reference) !== '' && strlen($reference) <= 100) {
                 return ['state' => 'accepted', 'reference' => $reference, 'error_codes' => []];
             }

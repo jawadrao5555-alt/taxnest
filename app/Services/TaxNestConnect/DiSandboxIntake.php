@@ -63,7 +63,7 @@ final class DiSandboxIntake
     public static function canDispatch(): bool
     {
         return config('taxnest-connect.enabled') === true && config('taxnest-connect.di_sandbox_dispatch') === true
-            && app()->environment(['local', 'testing', 'staging']) && Schema::hasTable('connect_di_sandbox_dispatches');
+            && app()->environment(['local', 'testing', 'staging']) && Schema::hasTable('connect_di_sandbox_dispatches') && Schema::hasTable('connect_di_sandbox_acknowledgements');
     }
 
     public function recover(object $grant, string $externalId): array
@@ -218,7 +218,11 @@ final class DiSandboxIntake
         if (! $row) {
             return $base;
         }
-        if ($native['status'] === 'accepted' && $row->state === 'accepted' && $row->fiscal_reference === $native['fiscal_number']) {
+        if ($native['status'] === 'accepted' && $row->state === 'accepted' && $row->fiscal_reference === $native['fiscal_number']
+            && Schema::hasTable('connect_di_sandbox_acknowledgements') && DB::table('connect_di_sandbox_acknowledgements')
+                ->where('reference_hash', DiSandboxDispatch::referenceHash($row->fiscal_reference))
+                ->where('inbox_id', $inbox->id)->where('conflicted', false)->exists()
+            && ! DiSandboxDispatch::anotherSandboxInvoiceHas($row->fiscal_reference, $row->native_invoice_id)) {
             return array_replace($base, $native, ['reported' => true]);
         }
         // The native binding deliberately suppresses uncertainty. Only return a definitive rejection

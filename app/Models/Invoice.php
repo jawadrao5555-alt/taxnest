@@ -114,6 +114,13 @@ class Invoice extends Model
         });
     }
 
+    /** Native panel routes are not a substitute for the branch-scoped Connect receipt lookup. */
+    public function resolveRouteBinding($value, $field = null)
+    {
+        $invoice = parent::resolveRouteBinding($value, $field);
+        return $invoice?->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE ? null : $invoice;
+    }
+
     public function getQrImageUrlAttribute()
     {
         // Same rule as the PDF: the QR carries the FBR invoice number alone,

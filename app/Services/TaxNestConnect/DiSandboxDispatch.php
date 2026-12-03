@@ -18,6 +18,9 @@ final class DiSandboxDispatch
 
     public function send(int $id): void
     {
+        if (DB::transactionLevel() !== 0) {
+            throw new \LogicException('The DI sandbox worker must start after commit.');
+        }
         if (! DiSandboxIntake::canDispatch()) {
             return;
         }
@@ -48,24 +51,39 @@ final class DiSandboxDispatch
             }
             DB::table('connect_di_sandbox_dispatches')->where('inbox_id', $id)->update(['state' => 'claimed', 'claimed_at' => now()]);
 
-            return [$wire, $token];
+            $source = json_decode(Crypt::decryptString($inbox->payload_encrypted), true, flags: JSON_THROW_ON_ERROR);
+
+            return [$wire, $token, [$source['external_invoice_id'], $inbox->reference, $invoice->client_reference,
+                $invoice->invoice_number, $payload['invoiceRefNo'], $payload['sellerNTNCNIC'], $payload['buyerNTNCNIC']]];
         }, 3);
         if (! $attempt) {
             return;
         }
-        [$wire, $token] = $attempt;
+        [$wire, $token, $nonFiscal] = $attempt;
         $result = $this->fbr->submitConnectDiSandbox($wire, $token);
-        DB::transaction(function () use ($id, $result, $wire) {
+        DB::transaction(function () use ($id, $result, $wire, $nonFiscal) {
             $rows = $this->locked($id);
             $row = $rows ? $rows[4] : DB::table('connect_di_sandbox_dispatches')->where('inbox_id', $id)->lockForUpdate()->first();
             if (! $row || $row->state !== 'claimed' || $row->wire_digest !== hash('sha256', $wire)) {
                 return;
             }
             $number = $result['reference'] ?? null;
-            $accepted = $result['state'] === 'accepted' && is_string($number) && preg_match('/\A[A-Za-z0-9_.:-]{1,100}\z/', $number);
+            $accepted = $result['state'] === 'accepted' && self::issuedReference($number, $nonFiscal);
             $number = $accepted ? $number : null;
             $state = $accepted ? 'accepted' : ($result['state'] === 'rejected' ? 'rejected' : 'verification_pending');
-            if (! $rows || ! $this->verify($rows[3], $row, $rows[5])) {
+            $unique = true;
+            if ($accepted) {
+                $hash = self::referenceHash($number);
+                $table = DB::table('connect_di_sandbox_acknowledgements');
+                $table->insertOrIgnore(['reference_hash' => $hash, 'inbox_id' => $id, 'conflicted' => false]);
+                $owner = $table->where('reference_hash', $hash)->lockForUpdate()->first();
+                $unique = $owner && (int) $owner->inbox_id === $id && ! $owner->conflicted
+                    && ! self::anotherSandboxInvoiceHas($number, (int) $row->native_invoice_id);
+                if (! $unique) {
+                    $table->update(['conflicted' => true]);
+                }
+            }
+            if (! $unique || ! $rows || ! $this->verify($rows[3], $row, $rows[5])) {
                 // Keep the provider evidence even if a native record or sender changed in flight.
                 // Never attach that reference to a changed invoice or POST again.
                 DB::table('connect_di_sandbox_dispatches')->where('inbox_id', $id)->update([
@@ -88,6 +106,37 @@ final class DiSandboxDispatch
                 'state' => $state, 'fiscal_reference' => $number, 'finished_at' => now(),
             ]);
         }, 3);
+    }
+
+    public static function anotherSandboxInvoiceHas(string $number, int $nativeId): bool
+    {
+        // Existing native invoices predate Connect's unique claims. Never reinterpret their acknowledgement.
+        return DB::table('invoices')->where('id', '!=', $nativeId)
+            ->where(fn ($q) => $q->where('fiscal_submission_environment', 'sandbox')->orWhere('fbr_status', 'sandbox'))
+            ->where(fn ($q) => $q->where('fbr_invoice_number', $number)->orWhere('fbr_invoice_id', $number))->exists();
+    }
+
+    public static function referenceHash(string $number): string
+    {
+        return hash('sha256', 'fbr_di|sandbox|'.strtoupper($number));
+    }
+
+    /** A nonempty transport field can still be an echo, a mock or a placeholder. */
+    private static function issuedReference(mixed $value, array $nonFiscal): bool
+    {
+        if (! is_string($value) || ! preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.:-]{5,99}\z/', $value)
+            || ! preg_match('/[1-9]/', $value)
+            || preg_match('/(?:^|[_.:-])(?:mock|demo|test|pending|unknown|placeholder|invalid|rejected|failed|none|null|sample)(?:[_.:-]|[0-9]|$)/i', $value)) {
+            return false;
+        }
+        $normalized = strtoupper(preg_replace('/[^a-z0-9]/i', '', $value));
+        foreach ($nonFiscal as $echo) {
+            if (is_string($echo) && $normalized === strtoupper(preg_replace('/[^a-z0-9]/i', '', $echo))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function block(int $id): void

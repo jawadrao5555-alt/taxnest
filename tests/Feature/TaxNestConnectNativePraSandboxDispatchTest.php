@@ -6,6 +6,8 @@ use App\Models\Company;
 use App\Services\TaxNestConnect\NativePraSandboxAttempt;
 use App\Services\TaxNestConnect\NativePraSandboxDispatch;
 use App\Services\TaxNestConnect\NativePraSandboxOutcome;
+use App\Services\TaxNestConnect\NativePraSandboxReceipt;
+use chillerlan\QRCode\QRCode;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -49,11 +51,11 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
             self::assertSame(123, $request['POSID']);
             self::assertStringStartsWith('TC-', $request['USIN']);
             $hold = DB::table('connect_pra_attempts')->where('merchant_reference', $request['USIN'])->first();
-            self::assertEquals($request->data(), json_decode(Crypt::decryptString($hold->request_encrypted), true));
+            self::assertSame(Crypt::decryptString($hold->request_encrypted), $request->body());
             self::assertSame('2026-12-03T14:00:00', $request['DateTime']);
             self::assertSame('Approved service', $request['Items'][0]['ItemName']);
             self::assertSame('01234567', $request['Items'][0]['PCTCode']);
-            self::assertSame(116.0, $request['TotalBillAmount']);
+            self::assertSame(116, $request['TotalBillAmount']);
             $sends++;
             return match ($reply) {
                 'accept' => Http::response(['Code' => '100', 'InvoiceNumber' => 'QA-PRA-998877']),
@@ -85,10 +87,33 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
         $this->assertDatabaseCount('connect_invoice_inbox', 0);
         Http::assertNothingSent();
 
+        $profile['receipt_brand'] = ['name' => 'Reviewed Brand', 'accent' => '#5b247a'];
+        config(['taxnest-connect.pra_sandbox_profiles' => [$company->id.':'.$branch => $profile]]);
+        self::assertSame('TaxNest Connect', NativePraSandboxReceipt::brand($company, $branch)['name']);
+        DB::table('scoped_product_entitlements')->insert(['scope_type' => 'company_installation', 'scope_id' => $company->id,
+            'product_key' => 'taxnest_connect', 'module_key' => 'white_label', 'source_reference' => 'qa-render-1',
+            'starts_at_epoch' => now()->subDay()->timestamp, 'ends_at_epoch' => now()->addDay()->timestamp]);
+        self::assertSame('Reviewed Brand', NativePraSandboxReceipt::brand($company, $branch)['name']);
         $receipt = $service->submit($token, $invoice);
         self::assertSame('pra_accepted', $receipt['status']);
         self::assertSame('QA-PRA-998877', $receipt['fiscal_number']);
         self::assertSame($receipt['fiscal_number'], $receipt['qr_payload']);
+        $print = fn ($external) => app(NativePraSandboxAttempt::class)->receiptHtml($token, $external);
+        $html = $print('EXT-1');
+        self::assertStringContainsString('PRA sandbox receipt', $html);
+        self::assertStringContainsString('Reviewed Brand', $html);
+        self::assertStringContainsString('116.00', $html);
+        self::assertStringContainsString('QA-PRA-998877', $html);
+        self::assertSame(1, preg_match('/src="data:image\/png;base64,([A-Za-z0-9+\/=]+)"/', $html, $matches));
+        $bytes = base64_decode($matches[1], true);
+        self::assertIsString($bytes);
+        self::assertSame('QA-PRA-998877', (string) (new QRCode)->readFromBlob($bytes));
+        self::assertStringNotContainsString('Guest description', $html);
+        self::assertStringNotContainsString($token, $html);
+        $profile['receipt_brand'] = ['name' => 'Changed Brand', 'accent' => '#123456'];
+        config(['taxnest-connect.pra_sandbox_profiles' => [$company->id.':'.$branch => $profile]]);
+        DB::table('scoped_product_entitlements')->where('source_reference', 'qa-render-1')->update(['revoked_at_epoch' => now()->timestamp]);
+        self::assertSame($html, $print('EXT-1'));
         self::assertSame($receipt, $recover('EXT-1'));
         self::assertSame($receipt, $service->submit($token, $invoice));
         $this->denied(409, fn () => $service->submit($token, array_replace($invoice, ['payment_method' => 'cash'])));
@@ -102,6 +127,7 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
             self::assertNull($state['fiscal_number']);
             self::assertNull($state['qr_payload']);
             self::assertSame($state, $recover($next['external_invoice_id']));
+            $this->denied(409, fn () => $print($next['external_invoice_id']));
             self::assertSame($state, $service->submit($token, $next));
             self::assertSame($before + 1, $sends);
         }
@@ -115,11 +141,19 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
         $this->denied(404, fn () => $service->submit($token, $invoice));
         $company->update(['pra_environment' => 'production']);
         self::assertSame($receipt, $recover('EXT-1'));
-        $envelope = DB::table('connect_pra_attempts')->orderBy('id')->value('outcome_encrypted');
+        self::assertSame($html, $print('EXT-1'));
+        $holds = DB::table('connect_pra_attempts');
+        $first = (clone $holds)->orderBy('id')->first();
+        $other = (clone $holds)->where('id', '!=', $first->id)->first();
+        (clone $holds)->where('id', $first->id)->update(['request_encrypted' => $other->request_encrypted]);
+        $this->denied(409, fn () => $print('EXT-1'));
+        (clone $holds)->where('id', $first->id)->update(['request_encrypted' => $first->request_encrypted]);
+        $envelope = $first->outcome_encrypted;
         DB::table('connect_pra_attempts')->where('outcome_encrypted', null)->update(['outcome_encrypted' => $envelope]);
         self::assertSame('verification_pending', $recover('OTHER-timeout')['status']);
         DB::table('connect_api_grants')->where('id', $grant)->update(['token_hash' => null]);
         $this->denied(401, fn () => $recover('EXT-1'));
+        $this->denied(401, fn () => $print('EXT-1'));
         $this->assertDatabaseCount('pos_transactions', 0);
         $this->assertDatabaseCount('pra_logs', 0);
         self::assertSame(6, $sends);

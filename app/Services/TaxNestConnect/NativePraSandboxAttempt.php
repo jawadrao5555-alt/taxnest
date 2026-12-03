@@ -78,6 +78,19 @@ final class NativePraSandboxAttempt
         }, requireCurrentSandboxConfiguration: false);
     }
 
+    public function receiptHtml(?string $token, string $externalInvoiceId): string
+    {
+        [$inbox, $attempt] = $this->withOriginal($token, $externalInvoiceId, function (Company $_company, object $inbox): array {
+            $attempt = DB::table('connect_pra_attempts')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
+            abort_unless($attempt !== null, 404);
+
+            return [$inbox, $attempt];
+        }, requireCurrentSandboxConfiguration: false);
+
+        // Authorization and frozen data were read together. Rendering/QR work holds no database lock.
+        return NativePraSandboxReceipt::render($inbox, $attempt);
+    }
+
     private function withOriginal(?string $token, string $externalInvoiceId, callable $operation, bool $requireCurrentSandboxConfiguration = true): mixed
     {
         return $this->scoped($token, function (Company $company, object $grant) use ($externalInvoiceId, $operation) {

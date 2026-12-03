@@ -46,18 +46,20 @@ final class NativePraSandboxDispatch
             abort_unless(PraIntegrationService::trustedCloudApiUrl($url) && parse_url($url, PHP_URL_PATH) === '/ims/sandbox/api/Live/PostData', 409);
             abort_unless($this->attempts->reserve($token, $identity->sourceInvoiceId, $payload['POSID'], $payload['USIN']), 409);
             $row = DB::table('connect_pra_attempts')->where('inbox_id', $record->id)->lockForUpdate()->first();
+            $original = json_encode($payload, JSON_THROW_ON_ERROR);
             DB::table('connect_pra_attempts')->where('id', $row->id)->update([
-                'request_encrypted' => Crypt::encryptString(json_encode($payload, JSON_THROW_ON_ERROR)),
+                'request_encrypted' => Crypt::encryptString($original),
             ]);
 
-            return [$url, $native->getToken(), $payload, $row->id, NativePraSandboxOutcome::binding($record, $row)];
+            return [$url, $native->getToken(), $payload, $row->id, NativePraSandboxOutcome::binding($record, $row),
+                $original, NativePraSandboxReceipt::brand($company, $identity->branchId)];
         });
 
         if ($send !== null) {
-            [$url, $bearer, $payload, $id, $binding] = $send;
+            [$url, $bearer, $payload, $id, $binding, $original, $brand] = $send;
             try {
                 $response = Http::withToken($bearer)->acceptJson()->connectTimeout(3)->timeout(8)
-                    ->withoutRedirecting()->post($url, $payload);
+                    ->withoutRedirecting()->withBody($original, 'application/json')->post($url);
                 $outcome = $response->successful() ? NativePraSandboxOutcome::interpret($response->json(), $payload) : null;
             } catch (ConnectionException) {
                 $outcome = null;
@@ -65,7 +67,8 @@ final class NativePraSandboxDispatch
             if ($outcome !== null) {
                 try {
                     DB::table('connect_pra_attempts')->where('id', $id)->whereNull('outcome_encrypted')->update([
-                        'outcome_encrypted' => Crypt::encryptString(json_encode($outcome + ['binding' => $binding], JSON_THROW_ON_ERROR)),
+                        'outcome_encrypted' => Crypt::encryptString(json_encode($outcome + ['binding' => $binding,
+                            'request_digest' => hash('sha256', $original), 'brand' => $brand], JSON_THROW_ON_ERROR)),
                         'fiscal_key' => $outcome['number'] === null ? null : hash('sha256', strtoupper($outcome['number'])),
                     ]);
                 } catch (UniqueConstraintViolationException) {

@@ -58,7 +58,8 @@ final class NativePraSandboxOutcome
         if (($result['status'] ?? null) === 'pra_accepted' && ($result['code'] ?? null) === '100'
             && ($number = FbrPosFiscalResult::number($result['number'] ?? null)) !== null
             && ($attempt->fiscal_key ?? null) === hash('sha256', strtoupper($number))) {
-            return ['status' => 'pra_accepted', 'number' => $number];
+            return ['status' => 'pra_accepted', 'number' => $number,
+                'request_digest' => $result['request_digest'] ?? null, 'brand' => $result['brand'] ?? null];
         }
 
         return ($result['status'] ?? null) === 'provider_rejected' && in_array($result['code'] ?? null, ['102', '112'], true)

@@ -595,6 +595,16 @@ jobs:
         run: bash scripts/rc-safe-run -- bash scripts/tests/agent-release-chain-check.sh
       - name: Verify canonical manifest server-side rejection rules
         run: bash scripts/rc-safe-run -- vendor/bin/phpunit tests/Unit/AgentReleaseManifestTest.php
+      - name: Verify Connect demo against disposable Laravel over loopback
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch .env.testing >/dev/null
+          git diff --exit-code HEAD -- .env.testing
+          test -f .env.testing && test ! -L .env.testing
+          held="$(mktemp "$RUNNER_TEMP/connect-contract-env.XXXXXX")"
+          mv .env.testing "$held"
+          trap 'mv "$held" .env.testing' EXIT
+          bash scripts/rc-safe-run --runtime "$RUNNER_TEMP/connect-contract-runtime" -- php scripts/rc-connect-cli-laravel.php
       - name: Sanitize CI evidence
         id: sanitize_evidence
         if: always()

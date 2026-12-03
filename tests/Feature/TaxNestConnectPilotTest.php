@@ -4,11 +4,15 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\FbrPosTransaction;
 use App\Models\PricingPlan;
 use App\Models\Subscription;
+use App\Services\FbrProspectiveQuotaRetention;
+use App\Services\PlanLimitService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 final class TaxNestConnectPilotTest extends TestCase
@@ -21,6 +25,7 @@ final class TaxNestConnectPilotTest extends TestCase
     {
         Http::fake();
         $this->withoutVite();
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-30T19:00:00+05:00'));
         $environment = 'sandbox';
 
         $device = 'synthetic-device-452';
@@ -45,6 +50,7 @@ final class TaxNestConnectPilotTest extends TestCase
             'company_id' => $company->id, 'name' => 'Synthetic Branch', 'code' => 'QA452', 'is_active' => true,
         ]);
         DB::table('companies')->where('id', $company->id)->update([
+            'invoice_limit_override' => 2,
             'agent_api_key' => $agentSecret, 'agent_api_key_hash' => hash('sha256', $agentSecret),
         ]);
         DB::table('lab_ims_onboarding_requests')->insert(['company_id' => $company->id, 'branch_id' => $branch, 'setup_case' => 'SYNTHETIC-TRACKER', 'authorized_environment' => $environment]);
@@ -59,6 +65,13 @@ final class TaxNestConnectPilotTest extends TestCase
             'evidence_sha256' => str_repeat('a', 64), 'review_note' => 'Synthetic route test only.', 'created_at' => now(),
         ]);
         $this->actingAs($owner, 'admin');
+        $regularSale = FbrPosTransaction::create([
+            'company_id' => $company->id, 'branch_id' => $branch, 'invoice_number' => 'QA-REGULAR-452',
+            'invoice_mode' => 'local', 'status' => 'completed', 'transaction_type' => 'sale',
+            'fbr_status' => 'local', 'payment_method' => 'cash', 'subtotal' => 100, 'tax_amount' => 0,
+            'total_amount' => 100, 'cash_received' => 100,
+        ]);
+        $this->assertOrdinaryPosQuotaLeavesOneSlot($company);
 
         config([
             'taxnest-connect.enabled' => true,
@@ -82,7 +95,23 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->postJson(self::API, [...$this->invoice(), 'payment_method' => 'card'], $vendor)->assertConflict();
         $this->assertDatabaseCount('connect_invoice_inbox', 1);
         $this->assertDatabaseCount('connect_ims_links', 1);
-        $this->assertDatabaseCount('fbr_pos_transactions', 1);
+        $this->assertDatabaseCount('fbr_pos_transactions', 2);
+
+        $this->assertOrdinaryPosQuotaLeavesOneSlot($company);
+
+        $from = now()->startOfMonth();
+        $this->assertSame(2, DB::table('fbr_pos_transactions')->where('company_id', $company->id)
+            ->where('status', 'completed')->where('transaction_type', 'sale')
+            ->whereBetween('created_at', [$from, now()->endOfMonth()])->count());
+        try {
+            DB::transaction(function () use ($company, $from): void {
+                Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+                FbrProspectiveQuotaRetention::assertCapacity($company->id, ['from' => $from, 'limit' => 1]);
+            });
+            $this->fail('The ordinary POS sale must still consume its quota slot.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('subscription', $error->errors());
+        }
 
         $rotated = $this->postJson($grantUrl.'rotate')->assertOk()->json('token');
         $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
@@ -104,6 +133,8 @@ final class TaxNestConnectPilotTest extends TestCase
         $number = '9999992611301234564520';
         $this->postJson($callbackUrl, $callback + ['success' => true, 'pra_invoice_number' => $number,
             'response' => ['Code' => '100', 'InvoiceNumber' => $number]], $agent)->assertOk();
+        $this->assertOrdinaryPosQuotaLeavesOneSlot($company);
+        $this->assertDatabaseHas('fbr_pos_transactions', ['id' => $regularSale->id, 'fbr_status' => 'local']);
         $receiptUrl = self::API.'/'.$reference;
         $recoveryUrl = self::API.'/recovery';
         $recoveryHeader = ['X-Connect-External-Invoice-Id' => $this->invoice()['external_invoice_id']];
@@ -214,12 +245,21 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->assertDatabaseCount('connect_invoice_inbox', 1);
         $this->assertDatabaseCount('connect_ims_links', 1);
         $this->assertDatabaseCount('lab_ims_fiscal_vendor_invoices', 0);
-        $this->assertDatabaseCount('fbr_pos_transactions', 1);
+        $this->assertDatabaseCount('fbr_pos_transactions', 2);
         $this->postJson($grantUrl.'revoke')->assertOk();
         $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
         $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertUnauthorized();
         $this->getJson($capabilitiesUrl, $vendor)->assertUnauthorized()->assertJsonMissingPath('receipt_status_contract');
         Http::assertNothingSent();
+    }
+
+    private function assertOrdinaryPosQuotaLeavesOneSlot(Company $company): void
+    {
+        $this->assertSame(['allowed' => true, 'remaining' => 1], PlanLimitService::canCreateFbrPosBill($company->id));
+        DB::transaction(function () use ($company): void {
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            FbrProspectiveQuotaRetention::assertCapacity($company->id, ['from' => now()->startOfMonth(), 'limit' => 2]);
+        });
     }
 
     private function fiscalState(): array

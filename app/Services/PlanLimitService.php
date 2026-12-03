@@ -314,11 +314,7 @@ class PlanLimitService
                     ->where('company_id', $companyId)
                     ->whereBetween('created_at', [ProspectiveQuotaRetention::monthStart($companyId), now()->endOfMonth()])->count();
             }
-            $live = \App\Models\FbrPosTransaction::where('company_id', $companyId)
-                ->where('status', 'completed')
-                ->where('transaction_type', 'sale')
-                ->whereBetween('created_at', [ProspectiveQuotaRetention::monthStart($companyId), now()->endOfMonth()])
-                ->count();
+            $live = FbrProspectiveQuotaRetention::liveSales($companyId, ProspectiveQuotaRetention::monthStart($companyId))->count();
             return $live + FbrProspectiveQuotaRetention::deletedCount($companyId);
         };
 

@@ -12,9 +12,13 @@ use Symfony\Component\Process\Process;
 
 $db = getenv('DB_DATABASE') ?: '';
 $socket = getenv('DB_SOCKET') ?: '';
-if (getenv('APP_ENV') !== 'rc-mariadb' || ! getenv('LD_PRELOAD')
-    || ! preg_match('/^taxnest_rc_[a-z0-9_]+_full$/D', $db)
-    || ! preg_match('#^/tmp/taxnest-rc-mariadb-[a-z0-9_]+/run/mariadb.sock$#D', $socket)) {
+$matched = preg_match('/^taxnest_rc_([a-z0-9_]+)_full$/D', $db, $match);
+$barrierDir = $matched ? '/tmp/taxnest-rc-mariadb-'.$match[1].'/run' : '';
+$unix = $matched && $socket === $barrierDir.'/mariadb.sock';
+$tcp = $matched && getenv('RC_PRA_LOOPBACK_TCP') === '1' && getenv('TAXNEST_RC_NO_EXTERNAL_FISCAL') === '1'
+    && $socket === '' && getenv('DB_HOST') === '127.0.0.1' && getenv('DB_PORT') === '33141';
+if (getenv('APP_ENV') !== 'rc-mariadb' || ! getenv('LD_PRELOAD') || (! $unix && ! $tcp)
+    || ! is_dir($barrierDir) || realpath($barrierDir) !== $barrierDir) {
     fwrite(STDERR, "Refusing non-disposable database.\n");
     exit(2);
 }
@@ -22,7 +26,8 @@ require dirname(__DIR__, 2).'/vendor/autoload.php';
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 if (config('database.default') !== 'mysql' || config('database.connections.mysql.database') !== $db
-    || config('database.connections.mysql.unix_socket') !== $socket) {
+    || config('database.connections.mysql.unix_socket') !== $socket
+    || ($tcp && (config('database.connections.mysql.host') !== '127.0.0.1' || (string) config('database.connections.mysql.port') !== '33141'))) {
     throw new RuntimeException('Refusing effective DB configuration.');
 }
 Http::preventStrayRequests();
@@ -44,7 +49,7 @@ if (($argv[1] ?? null) === 'worker') {
     [, , $cid, $bid, $run, $which] = $argv;
     check(ctype_digit($cid) && ctype_digit($bid) && preg_match('/^[a-f0-9]{16}$/D', $run) === 1
         && in_array($which, ['a', 'b'], true), 'Invalid worker args.');
-    $dir = dirname($socket).'/pra-connect-'.$run;
+    $dir = $barrierDir.'/pra-connect-'.$run;
     $token = 'tn_sandbox_'.hash('sha256', $run);
     $external = 'PRA-RACE-'.$run;
     config(['taxnest-connect.enabled' => true, 'taxnest-connect.pra_cloud_sandbox' => true,
@@ -86,7 +91,7 @@ $branch = DB::table('branches')->insertGetId(['company_id' => $company->id, 'nam
 $token = 'tn_sandbox_'.hash('sha256', $run);
 DB::table('connect_api_grants')->insert(['company_id' => $company->id, 'branch_id' => $branch,
     'service' => 'pra_eims', 'environment' => 'sandbox', 'token_hash' => hash('sha256', $token)]);
-$dir = dirname($socket).'/pra-connect-'.$run;
+$dir = $barrierDir.'/pra-connect-'.$run;
 check(mkdir($dir, 0700), 'Failed to create barrier directory.');
 $workers = [];
 try {

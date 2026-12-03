@@ -3298,6 +3298,22 @@ Route::post('/admin/companies/{company}/branches/{branch}/lab-ims-vendor-credent
     ->middleware(['admin.auth', 'throttle:12,1'])->name('saas.admin.lab-ims.vendor-credential');
 
 // Real-capable path (disabled by default in both fiscal environments).
+// Connect sandbox intake only; fiscal dispatch remains disabled.
+Route::post('/admin/companies/{company}/branches/{branch}/connect/sandbox/credential/{action}', [
+    \App\Http\Controllers\Api\TaxNestConnectController::class, 'changeGrant',
+])->whereNumber(['company', 'branch'])->whereIn('action', ['issue', 'rotate', 'revoke'])
+    ->middleware(['admin.auth', 'throttle:12,1,connect-admin'])->name('connect.admin.credential');
+
+Route::prefix('api/connect/v1')->middleware(['throttle:60,1,connect-sandbox-api'])
+    ->withoutMiddleware($statelessMachine)
+    ->controller(\App\Http\Controllers\Api\TaxNestConnectController::class)
+    ->group(function () {
+        Route::get('/capabilities', 'capabilities')->name('connect.capabilities');
+        Route::post('/invoices', 'store')->name('connect.invoices.store');
+        Route::get('/invoices/recovery', 'recover')->name('connect.invoices.recover');
+        Route::get('/invoices/{reference}', 'show')->whereUuid('reference')->name('connect.invoices.show');
+    });
+
 Route::prefix('api/lab-ims/fiscal/v1')->middleware(['throttle:60,1,lab-ims-fiscal-api'])
     ->withoutMiddleware($statelessMachine)
     ->controller(\App\Http\Controllers\Api\Lab\VendorImsFiscalController::class)

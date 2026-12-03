@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
+// Agent 1.13.46 changes only the two root release version fields.
 // Agent 1.13.44 changes only the two root release version fields.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
 // Agent 1.13.42 changes only the two root release version fields.
@@ -94,7 +95,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 290,
     resolved: 289,
-    graph: '6bcf593e9d3c09dfff62f433c9a9f4064e55e1a9408c73fd56e25057af7d1a01',
+    graph: '9bf62143e1b7b92a575e220ce428b115a4fffd587045d53a73484c1699d53ea2',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

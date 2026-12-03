@@ -1,0 +1,244 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AdminUser;
+use App\Models\Company;
+use App\Models\PricingPlan;
+use App\Models\Subscription;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+final class TaxNestConnectPilotTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const API = '/api/connect/v1/invoices';
+
+    public function test_synthetic_pilot_replay_claim_timeout_and_acknowledgement(): void
+    {
+        Http::fake();
+        $this->withoutVite();
+        $environment = 'sandbox';
+
+        $device = 'synthetic-device-452';
+        $agentSecret = 'synthetic-agent-key-452-not-live';
+        $company = Company::create([
+            'name' => 'Synthetic Vendor Lab', 'ntn' => '9990452', 'product_type' => 'erps',
+            'health_org_type' => 'lab', 'erps_vertical' => 'health', 'status' => 'approved',
+            'health_modules' => json_encode(['lab', 'accounts']),
+            'print_paper_size' => $environment === 'sandbox' ? 'thermal58' : 'thermal',
+            'company_status' => 'active', 'fbr_pos_enabled' => true, 'fbr_reporting_enabled' => true,
+            'fbr_connection_mode' => 'fiscal_device', 'fbr_pos_environment' => $environment, 'agent_enabled' => true,
+        ]);
+        $plan = PricingPlan::create([
+            'name' => 'Synthetic Lab IMS plan', 'product_type' => 'erps', 'erps_vertical' => 'health',
+            'price' => 50000, 'invoice_limit' => -1, 'health_modules' => json_encode(['lab', 'accounts']),
+        ]);
+        Subscription::create([
+            'company_id' => $company->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
+        ]);
+        $branch = DB::table('branches')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Synthetic Branch', 'code' => 'QA452', 'is_active' => true,
+        ]);
+        DB::table('companies')->where('id', $company->id)->update([
+            'agent_api_key' => $agentSecret, 'agent_api_key_hash' => hash('sha256', $agentSecret),
+        ]);
+        DB::table('lab_ims_onboarding_requests')->insert(['company_id' => $company->id, 'branch_id' => $branch, 'setup_case' => 'SYNTHETIC-TRACKER', 'authorized_environment' => $environment]);
+        DB::table('fbr_pos_identities')->insert([
+            'company_id' => $company->id, 'branch_id' => $branch, 'terminal_id' => 0, 'pos_id' => '999999', 'device_uid' => $device,
+        ]);
+        $owner = AdminUser::create(['name' => 'Test Owner', 'email' => 'qa-fiscal-452@example.test', 'password' => 'synthetic-only', 'role' => 'super_admin']);
+        DB::table('pos_agent_devices')->insert(['company_id' => $company->id, 'device_uid' => $device]);
+        DB::table('reviewed_device_proofs')->insert([
+            'company_id' => $company->id, 'device_uid' => $device, 'pos_id' => '999999', 'environment' => $environment,
+            'action' => 'approve', 'actor_id' => $owner->id, 'evidence_reference' => 'QA ONLY',
+            'evidence_sha256' => str_repeat('a', 64), 'review_note' => 'Synthetic route test only.', 'created_at' => now(),
+        ]);
+        $this->actingAs($owner, 'admin');
+
+        config([
+            'taxnest-connect.enabled' => true,
+            'taxnest-connect.lab_ims_pilot' => true,
+            'lab-ims.sandbox_enabled' => true,
+            'lab-ims-vendor.fiscal.sandbox_enabled' => false,
+            'taxnest-connect.lab_service_maps' => [$company->id => [$branch => [
+                'QA-SVC' => ['pct' => '12345678', 'rate' => '16.00', 'name' => 'Test Service'],
+            ]]],
+        ]);
+        $grantUrl = "/admin/companies/{$company->id}/branches/{$branch}/connect/sandbox/credential/";
+        $token = $this->postJson($grantUrl.'issue')->assertOk()->json('token');
+        $vendor = ['Authorization' => 'Bearer '.$token];
+        $agent = ['Authorization' => 'Bearer '.$agentSecret];
+        $this->postJson(self::API, $this->invoice(), ['Authorization' => 'Bearer invalid'])->assertUnauthorized();
+
+        $reference = $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)
+            ->assertJsonPath('status', 'pending')->assertJsonPath('reported', false)
+            ->assertJsonPath('fiscal_number', null)->json('reference');
+        $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertJsonPath('reference', $reference);
+        $this->postJson(self::API, [...$this->invoice(), 'payment_method' => 'card'], $vendor)->assertConflict();
+        $this->assertDatabaseCount('connect_invoice_inbox', 1);
+        $this->assertDatabaseCount('connect_ims_links', 1);
+        $this->assertDatabaseCount('fbr_pos_transactions', 1);
+
+        $rotated = $this->postJson($grantUrl.'rotate')->assertOk()->json('token');
+        $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
+        $vendor = ['Authorization' => 'Bearer '.$rotated];
+        $this->getJson(self::API.'/'.$reference, $vendor)->assertOk();
+        $pollUrl = '/api/agent/pending-invoices?device_uid='.$device;
+        $poll = $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 1);
+        $callback = [
+            'transaction_id' => $poll->json('invoices.0.transaction_id'),
+            'device_uid' => $device,
+            'submission_claim' => $poll->json('invoices.0.submission_claim'),
+        ];
+        $callbackUrl = '/api/agent/submit-result';
+        $this->postJson($callbackUrl, $callback + ['success' => false, 'outcome_unknown' => true, 'error' => 'Synthetic timeout'], $agent)
+            ->assertOk()->assertJsonPath('verification_pending', true);
+        $this->getJson(self::API.'/'.$reference, $vendor)->assertOk()->assertJsonPath('status', 'verification_pending')
+            ->assertJsonPath('qr_payload', null);
+        $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        $number = '9999992611301234564520';
+        $this->postJson($callbackUrl, $callback + ['success' => true, 'pra_invoice_number' => $number,
+            'response' => ['Code' => '100', 'InvoiceNumber' => $number]], $agent)->assertOk();
+        $receiptUrl = self::API.'/'.$reference;
+        $recoveryUrl = self::API.'/recovery';
+        $recoveryHeader = ['X-Connect-External-Invoice-Id' => $this->invoice()['external_invoice_id']];
+        $receipt = [
+            'reference' => $reference, 'environment' => 'sandbox', 'service' => 'fbr_pos',
+            'status' => 'ims_local_accepted', 'fiscal_number' => $number, 'qr_payload' => $number,
+            'central_verification' => 'unknown', 'reported' => false,
+        ];
+        // Repeated print lookups may return only the stable public receipt projection.
+        // They never queue the Agent or expose internal ids, source payload or device details.
+        foreach ([1, 2] as $read) {
+            $result = $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
+            self::assertStringContainsString('no-store', $result->headers->get('Cache-Control', ''));
+        }
+        $otherBranch = DB::table('branches')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Other synthetic branch', 'code' => 'QA452B', 'is_active' => true,
+        ]);
+        $otherToken = $this->postJson("/admin/companies/{$company->id}/branches/{$otherBranch}/connect/sandbox/credential/issue")
+            ->assertOk()->json('token');
+        $this->getJson($receiptUrl, ['Authorization' => 'Bearer '.$otherToken])->assertNotFound();
+
+        $capabilitiesUrl = '/api/connect/v1/capabilities';
+        $expectedContract = [
+            'local_acknowledgement' => [
+                'status' => $receipt['status'],
+                'may_expose_saved_fiscal_number_and_qr' => true,
+                'implies_central_reporting' => false,
+            ],
+            'uncertain_result' => [
+                'status' => 'verification_pending',
+                'recovery_method' => 'GET',
+                'recovery_path' => $recoveryUrl,
+                'external_id_header' => array_key_first($recoveryHeader),
+                'automatic_resubmission' => false,
+            ],
+            'sandbox_commercial_metering_eligible' => false,
+        ];
+        $this->getJson($capabilitiesUrl)->assertUnauthorized()->assertJsonMissingPath('receipt_status_contract');
+        $beforeCapabilities = $this->fiscalState();
+        $capabilities = $this->getJson($capabilitiesUrl, $vendor)->assertOk()
+            ->assertJsonPath('external_invoice_recovery_supported', true)
+            ->assertJsonPath('fiscal_dispatch', 'potentially_enabled');
+        self::assertSame($expectedContract, $capabilities->json('receipt_status_contract'));
+        self::assertStringContainsString('no-store', $capabilities->headers->get('Cache-Control', ''));
+        $this->assertSame($beforeCapabilities, $this->fiscalState());
+        $this->getJson($recoveryUrl)->assertUnauthorized();
+        $this->getJson($recoveryUrl, $vendor)->assertUnprocessable();
+        $this->getJson($recoveryUrl, $vendor + ['X-Connect-External-Invoice-Id' => 'QA-452-001, QA-452-002'])
+            ->assertUnprocessable();
+        $unknown = $this->getJson($recoveryUrl, $vendor + ['X-Connect-External-Invoice-Id' => 'QA-452-UNKNOWN'])
+            ->assertNotFound();
+        $foreign = $this->getJson($recoveryUrl, ['Authorization' => 'Bearer '.$otherToken] + $recoveryHeader)
+            ->assertNotFound()->assertExactJson($unknown->json());
+        self::assertStringContainsString('no-store', $foreign->headers->get('Cache-Control', ''));
+        $beforeRecovery = $this->fiscalState();
+        for ($read = 0; $read < 2; $read++) {
+            $result = $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+            self::assertStringContainsString('no-store', $result->headers->get('Cache-Control', ''));
+        }
+        $this->assertSame($beforeRecovery, $this->fiscalState());
+
+        // A malformed correlation must never release otherwise valid fiscal evidence.
+        $correlation = static fn () => DB::table('connect_ims_links')->where('reference', $reference);
+        $savedLink = (array) $correlation()->first();
+        $digest = $savedLink['frozen_digest'];
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $digest);
+        self::assertSame(1, $correlation()->delete());
+        $uncertain = array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertain);
+        $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertExactJson($uncertain);
+        $this->assertDatabaseCount('connect_ims_links', 0);
+        $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        DB::table('connect_ims_links')->insert($savedLink);
+        self::assertSame($digest, $correlation()->value('frozen_digest'));
+        self::assertSame(1, $correlation()->update(['frozen_digest' => str_repeat('0', 64)]));
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson(array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]));
+        self::assertSame(1, $correlation()->update(['frozen_digest' => $digest]));
+        self::assertSame($digest, $correlation()->value('frozen_digest'));
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
+        // Correlation alone is not enough: the original intake must have authorized dispatch.
+        $inbox = DB::table('connect_invoice_inbox')->where('reference', $reference);
+        $inbox->update(['dispatch_intended' => false]);
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson(array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]));
+        $inbox->update(['dispatch_intended' => true]);
+        // Missing/tampered source proof must withhold receipt marks, even with
+        // intact Agent evidence. Restore the original and demonstrate read-only recovery.
+        $source = (array) (clone $inbox)->first();
+        foreach (['payload_hash', 'identity_hash', 'payload_encrypted'] as $field) {
+            $inbox->update([$field => str_repeat('0', 64)]);
+            $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($uncertain);
+            $inbox->update([$field => $source[$field]]);
+        }
+        $state = $this->fiscalState();
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+        self::assertSame($state, $this->fiscalState());
+        config(['taxnest-connect.lab_ims_pilot' => false]);
+        $capabilities = $this->getJson($capabilitiesUrl, $vendor)->assertOk()->assertJsonPath('fiscal_dispatch', 'off');
+        self::assertSame($expectedContract, $capabilities->json('receipt_status_contract'));
+        $this->getJson($receiptUrl, $vendor)->assertOk()->assertExactJson($receipt);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+        $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        $this->assertDatabaseCount('connect_invoice_inbox', 1);
+        $this->assertDatabaseCount('connect_ims_links', 1);
+        $this->assertDatabaseCount('lab_ims_fiscal_vendor_invoices', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 1);
+        $this->postJson($grantUrl.'revoke')->assertOk();
+        $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertUnauthorized();
+        $this->getJson($capabilitiesUrl, $vendor)->assertUnauthorized()->assertJsonMissingPath('receipt_status_contract');
+        Http::assertNothingSent();
+    }
+
+    private function fiscalState(): array
+    {
+        return array_map(static fn (string $table): array => DB::table($table)->orderBy('id')->get()
+            ->map(static fn (object $row): array => (array) $row)->all(),
+            ['connect_invoice_inbox', 'connect_ims_links', 'lab_ims_dispatch_links', 'fbr_pos_transactions']);
+    }
+
+    private function invoice(): array
+    {
+        return [
+            'external_invoice_id' => 'QA-452-001',
+            'issued_at' => '2026-11-30T18:00:00+05:00',
+            'currency' => 'PKR',
+            'lines' => [['service_code' => 'QA-SVC', 'quantity' => '1.000', 'unit_price' => '100.00',
+                'discount_amount' => '0.00', 'tax_amount' => '16.00', 'line_total' => '116.00']],
+            'subtotal' => '100.00', 'discount_amount' => '0.00', 'tax_amount' => '16.00',
+            'invoice_total' => '116.00', 'received_amount' => '116.00', 'payment_method' => 'cash',
+        ];
+    }
+}

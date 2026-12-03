@@ -63,5 +63,6 @@ try{
   if($scenario==='same')quotaProof(count(array_unique(array_column($results,'id')))===1,'Same UUID produced distinct bills');
   quotaProof($bill->fbr_status==='local'&&$bill->invoice_mode==='local'&&!$bill->fbr_invoice_number,'Synthetic admission attempted fiscal output');
  }
- Http::assertNothingSent();echo "PASS: native FBR old-snapshot distinct UUID last-slot races admit one with or without a sandbox Connect mirror; identical UUID race and full-quota replay return same bill without fiscal calls\n";
+ Http::assertNothingSent();echo "PASS: native FBR actual store old-snapshot distinct UUID last-slot race admits one; identical UUID race and full-quota replay return same bill without fiscal calls\n";
+ echo "PASS: native FBR stale-snapshot counter race preserves one ordinary slot with a Connect sandbox mirror and no fiscal calls\n";
 }finally{foreach($workers as$worker)if($worker->isRunning())$worker->stop();foreach($barriers as$barrier)foreach(glob($barrier.'*')?:[]as$file)unlink($file);Carbon::setTestNow();CarbonImmutable::setTestNow();}

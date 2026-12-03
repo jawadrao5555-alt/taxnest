@@ -2,6 +2,7 @@
 
 namespace App\Services\TaxNestConnect;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -100,6 +101,7 @@ final class UniversalImsPlan
         }
         return [
             'transaction' => [
+                'created_at' => CarbonImmutable::parse($invoice['issued_at'])->setTimezone('Asia/Karachi'),
                 'subtotal' => $money($scaled($invoice['subtotal']) - $scaled($invoice['discount_amount'])),
                 'discount_amount' => '0.00',
                 'tax_amount' => $invoice['tax_amount'],

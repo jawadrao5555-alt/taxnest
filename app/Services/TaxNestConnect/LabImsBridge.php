@@ -7,8 +7,6 @@ use App\Services\LabImsAcknowledgement;
 use App\Services\LabImsOnboarding;
 use App\Services\LabImsTransport;
 use App\Services\LabIms\VendorFbrMirrorPlan;
-use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -29,6 +27,8 @@ final class LabImsBridge
                 ->where('company_id', $company->id)->where('branch_id', $record->branch_id)
                 ->where('environment', 'sandbox')->where('service', 'fbr_pos')->lockForUpdate()->first();
             abort_unless($stored && LabImsOnboarding::eligible($company), 409);
+            $payload = FrozenInvoiceSource::read($stored);
+            abort_unless($payload !== null, 409, 'Original invoice could not be verified.');
             $scope = ['company_id' => $company->id, 'branch_id' => $stored->branch_id, 'environment' => 'sandbox'];
             $existing = DB::table('connect_ims_links')->where($scope)->where('reference', $stored->reference)->first();
             if ($existing) {
@@ -42,8 +42,6 @@ final class LabImsBridge
                 'Pilot requires an exclusive vendor route and reviewed IMS setup.');
             $map = self::serviceMap((int) $company->id, (int) $stored->branch_id);
             abort_unless($map !== [], 409, 'Approved pilot tax mapping required.');
-            $payload = json_decode(Crypt::decryptString($stored->payload_encrypted), true, 512, JSON_THROW_ON_ERROR);
-            abort_unless(hash_equals($stored->payload_hash, InvoiceIdentity::digest($payload)), 409);
             $plan = ($payload['schema_version'] ?? null) === 'connect-ims-v1'
                 ? UniversalImsPlan::forLabDispatch($stored->reference, $payload, $map)
                 : app(VendorFbrMirrorPlan::class)->fromInvoice($stored->reference, $payload, $map);
@@ -107,28 +105,11 @@ final class LabImsBridge
 
         // Receipt proof must match the original stored source, in addition to
         // the Agent acknowledgement and dispatch-link checks above.
-        if ($acknowledgement['status'] === 'ims_local_accepted' && ! $this->matchesOriginalInvoice($record)) {
+        if ($acknowledgement['status'] === 'ims_local_accepted' && FrozenInvoiceSource::read($record) === null) {
             return ['status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
                 'central_verification' => 'unknown'];
         }
 
         return $acknowledgement;
-    }
-
-    private function matchesOriginalInvoice(object $record): bool
-    {
-        try {
-            $payload = json_decode(Crypt::decryptString($record->payload_encrypted), true, 512, JSON_THROW_ON_ERROR);
-            $externalId = $payload['external_invoice_id'] ?? null;
-            if (! is_string($externalId) || ! hash_equals($record->payload_hash, InvoiceIdentity::digest($payload))) {
-                return false;
-            }
-            $identity = new InvoiceIdentity((int) $record->company_id, (int) $record->branch_id,
-                $record->environment, $record->service, $externalId);
-
-            return hash_equals($record->identity_hash, $identity->key());
-        } catch (DecryptException | \JsonException | \InvalidArgumentException) {
-            return false;
-        }
     }
 }

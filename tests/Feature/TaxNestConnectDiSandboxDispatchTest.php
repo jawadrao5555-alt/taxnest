@@ -350,8 +350,9 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
         $this->api->submit($this->grant, $this->payload());
         $invoice = \App\Models\Invoice::withoutGlobalScopes()->firstOrFail();
         self::assertNull((new \App\Models\Invoice)->resolveRouteBinding($invoice->id));
-        $this->get('/share/invoice/'.$invoice->share_uuid)->assertNotFound();
-        $this->get('/share/invoice/'.$invoice->share_uuid.'/pdf')->assertNotFound();
+        $this->get('/share/invoice/'.$invoice->share_uuid)->assertRedirect();
+        $this->getJson('/share/invoice/'.$invoice->share_uuid)->assertNotFound();
+        $this->getJson('/share/invoice/'.$invoice->share_uuid.'/pdf')->assertNotFound();
         $this->denied(fn () => \App\Services\InvoicePdfService::buildData($invoice), 404);
         Http::assertNothingSent();
     }

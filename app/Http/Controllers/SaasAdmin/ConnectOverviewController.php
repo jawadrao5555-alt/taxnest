@@ -5,7 +5,9 @@ namespace App\Http\Controllers\SaasAdmin;
 use App\Http\Controllers\Controller;
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Services\LabIms\VendorFbrMirrorPlan;
 use App\Services\LabImsOnboarding;
+use App\Services\TaxNestConnect\LabImsBridge;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -88,9 +90,31 @@ final class ConnectOverviewController extends Controller
             return 'Connect Lab IMS pilot is OFF.';
         }
 
-        return LabImsOnboarding::canDispatch((int) $company->id, $branch, 'sandbox')
-            ? 'Reviewed sandbox transport found. This does not authorize Connect dispatch.'
-            : 'No reviewed Lab IMS sandbox transport for this branch.';
+        if (! config('lab-ims.sandbox_enabled')) {
+            return 'No reviewed Lab IMS sandbox transport for this branch. Lab sandbox transport is OFF.';
+        }
+        if ($company->status !== 'approved' || ! $company->isActive()) {
+            return 'The Lab company must be approved and active.';
+        }
+        if (! $company->agent_enabled || ! $company->agent_api_key) {
+            return 'No enabled Desktop Agent is paired for this Lab company. Standard POS pairing does not onboard a Lab ERP company.';
+        }
+        if (! LabImsOnboarding::canDispatch((int) $company->id, $branch, 'sandbox')) {
+            return 'No reviewed Lab IMS sandbox transport for this branch. Check the sandbox POS ID, branch route and reviewed device proof.';
+        }
+        if (! LabImsBridge::exclusiveSandboxRoute((int) $company->id, $branch)) {
+            return 'The Connect pilot needs an exclusive Lab vendor sandbox route. Check existing vendor setup and migration state.';
+        }
+        $map = LabImsBridge::serviceMap((int) $company->id, $branch);
+        if ($map === [] || ! collect($map)->every(fn ($mapping) => VendorFbrMirrorPlan::hasApprovedMappingShape($mapping))) {
+            return 'No approved service mapping is configured for this Lab branch.';
+        }
+        if (! DB::table('connect_api_grants')->where('company_id', $company->id)->where('branch_id', $branch)
+            ->where('environment', 'sandbox')->where('service', 'fbr_pos')->whereNotNull('token_hash')->exists()) {
+            return 'The Lab route is set up. Issue a scoped Connect sandbox key before testing.';
+        }
+
+        return 'Reviewed sandbox transport found. This does not authorize Connect dispatch or prove fiscal acceptance.';
     }
 
     private function scope(string $table, array $input): Builder

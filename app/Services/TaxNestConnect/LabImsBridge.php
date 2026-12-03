@@ -37,16 +37,11 @@ final class LabImsBridge
             abort_unless((bool) $stored->dispatch_intended, 409, 'Original invoice was not authorized for dispatch.');
             // Do not run two vendor intake surfaces for the same pilot scope.
             // This is an additional guard, not a replacement for rollout review.
-            abort_unless(Schema::hasTable('lab_ims_fiscal_vendor_grants')
-                && Schema::hasTable('lab_ims_fiscal_vendor_invoices')
-                && ! DB::table('lab_ims_fiscal_vendor_grants')->where($scope)->exists()
-                && ! DB::table('lab_ims_fiscal_vendor_invoices')->where($scope)->exists()
-                && config('lab-ims-vendor.fiscal.sandbox_enabled') !== true
+            abort_unless(self::exclusiveSandboxRoute((int) $company->id, (int) $stored->branch_id)
                 && LabImsOnboarding::canDispatch($company->id, $stored->branch_id, 'sandbox'), 409,
                 'Pilot requires an exclusive vendor route and reviewed IMS setup.');
-            $map = config('taxnest-connect.lab_service_maps');
-            $map = is_array($map) ? ($map[$company->id][$stored->branch_id] ?? null) : null;
-            abort_unless(is_array($map) && $map !== [], 409, 'Approved pilot tax mapping required.');
+            $map = self::serviceMap((int) $company->id, (int) $stored->branch_id);
+            abort_unless($map !== [], 409, 'Approved pilot tax mapping required.');
             $payload = json_decode(Crypt::decryptString($stored->payload_encrypted), true, 512, JSON_THROW_ON_ERROR);
             abort_unless(hash_equals($stored->payload_hash, InvoiceIdentity::digest($payload)), 409);
             $plan = ($payload['schema_version'] ?? null) === 'connect-ims-v1'
@@ -66,6 +61,25 @@ final class LabImsBridge
             DB::table('connect_invoice_inbox')->where('id', $stored->id)->update(['status' => 'queued', 'updated_at' => now()]);
             return DB::table('connect_ims_links')->where('reference', $stored->reference)->first();
         }, 3);
+    }
+
+    public static function exclusiveSandboxRoute(int $companyId, int $branchId): bool
+    {
+        $scope = ['company_id' => $companyId, 'branch_id' => $branchId, 'environment' => 'sandbox'];
+
+        return config('lab-ims-vendor.fiscal.sandbox_enabled') !== true
+            && Schema::hasTable('lab_ims_fiscal_vendor_grants')
+            && Schema::hasTable('lab_ims_fiscal_vendor_invoices')
+            && ! DB::table('lab_ims_fiscal_vendor_grants')->where($scope)->exists()
+            && ! DB::table('lab_ims_fiscal_vendor_invoices')->where($scope)->exists();
+    }
+
+    public static function serviceMap(int $companyId, int $branchId): array
+    {
+        $maps = config('taxnest-connect.lab_service_maps');
+        $map = is_array($maps) ? ($maps[$companyId][$branchId] ?? null) : null;
+
+        return is_array($map) ? $map : [];
     }
 
     public function status(object $record): ?array

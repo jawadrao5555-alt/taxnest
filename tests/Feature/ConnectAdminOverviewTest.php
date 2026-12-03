@@ -188,8 +188,47 @@ final class ConnectAdminOverviewTest extends TestCase
         config(['taxnest-connect.lab_ims_pilot' => true]);
         $this->get($scope.$branch)->assertOk()->assertSee('No reviewed Lab IMS sandbox transport for this branch.')
             ->assertDontSee('Reviewed sandbox transport found.');
+        config(['lab-ims.sandbox_enabled' => true]);
+        $this->get($scope.$branch)->assertOk()->assertSee('No enabled Desktop Agent is paired for this Lab company.');
+        $lab->forceFill(['agent_enabled' => true, 'agent_api_key' => 'fictional-lab-key'])->save();
+        $this->get($scope.$branch)->assertOk()
+            ->assertSee('Check the sandbox POS ID, branch route and reviewed device proof.')
+            ->assertDontSee('fictional-lab-key');
         $this->get($scope.$foreignBranch)->assertOk()->assertDontSee('Lab IMS setup check')->assertDontSee('Foreign Branch');
         $this->assertDatabaseCount('connect_api_grants', 0);
+        $device = 'synthetic-reviewed-lab-agent';
+        $lab->forceFill([
+            'fbr_pos_enabled' => true, 'fbr_reporting_enabled' => true,
+            'fbr_connection_mode' => 'fiscal_device', 'fbr_pos_environment' => 'sandbox',
+        ])->save();
+        DB::table('lab_ims_onboarding_requests')->insert([
+            'company_id' => $lab->id, 'branch_id' => $branch, 'setup_case' => 'SYNTHETIC-PREFLIGHT',
+            'authorized_environment' => 'sandbox',
+        ]);
+        DB::table('pos_agent_devices')->insert(['company_id' => $lab->id, 'device_uid' => $device]);
+        DB::table('fbr_pos_identities')->insert([
+            'company_id' => $lab->id, 'branch_id' => $branch, 'terminal_id' => 0,
+            'pos_id' => '991729', 'device_uid' => $device,
+        ]);
+        DB::table('reviewed_device_proofs')->insert([
+            'company_id' => $lab->id, 'device_uid' => $device, 'pos_id' => '991729',
+            'environment' => 'sandbox', 'action' => 'approve', 'actor_id' => auth('admin')->id(),
+            'evidence_reference' => 'Synthetic review only', 'evidence_sha256' => str_repeat('a', 64),
+            'review_note' => 'Fictional setup', 'created_at' => now(),
+        ]);
+        config(['lab-ims-vendor.fiscal.sandbox_enabled' => true]);
+        $this->get($scope.$branch)->assertOk()->assertSee('needs an exclusive Lab vendor sandbox route');
+        config(['lab-ims-vendor.fiscal.sandbox_enabled' => false]);
+        $this->get($scope.$branch)->assertOk()->assertSee('No approved service mapping');
+        config(['taxnest-connect.lab_service_maps' => [$lab->id => [$branch => [
+            'QA-SVC' => ['pct' => '99172901', 'rate' => '0.00', 'name' => 'Fictional test service'],
+        ]]]]);
+        $this->get($scope.$branch)->assertOk()->assertSee('Issue a scoped Connect sandbox key');
+        $secret = $this->postJson(route('connect.admin.credential', [
+            'company' => $lab->id, 'branch' => $branch, 'action' => 'issue',
+        ]))->assertOk()->json('token');
+        $this->get($scope.$branch)->assertOk()->assertSee('This does not authorize Connect dispatch or prove fiscal acceptance.')
+            ->assertDontSee($device)->assertDontSee($secret)->assertDontSee('99172901');
         $this->assertDatabaseCount('connect_invoice_inbox', 0);
         $this->assertDatabaseCount('fbr_pos_transactions', 0);
     }

@@ -118,7 +118,7 @@ async function startConnectLocalCapabilities({
                 if (state?.paired !== true || state.running !== true) {
                     return reply(503, { error: 'agent_scope_unavailable' });
                 }
-                const result = await relay(req.method, { invoice, recoveryId });
+                const result = await relay.send(req.method, { invoice, recoveryId });
                 return reply(result.status, result.body);
             } catch {
                 return reply(503, { error: 'agent_scope_unavailable' });
@@ -128,14 +128,29 @@ async function startConnectLocalCapabilities({
         }
 
         try {
-            const state = readState();
+            let state = readState();
+            let ready = false;
+            if (relay && state?.paired === true && state?.running === true && activeRelays < 4) {
+                activeRelays++;
+                try {
+                    ready = await relay.ready();
+                    // A delayed readiness response does not preserve obsolete device scope.
+                    state = readState();
+                } finally {
+                    activeRelays--;
+                }
+            }
             // Whitelist scalar state only. Never return the Agent's full configuration or diagnostics.
             return reply(200, {
                 version: 1,
                 agent_paired: state?.paired === true,
                 agent_running: state?.running === true,
                 fiscal_dispatch_supported: false,
-                ...(relay ? { sandbox_intake_supported: true, sandbox_recovery_supported: true } : {}),
+                ...(relay ? {
+                    sandbox_intake_supported: true,
+                    sandbox_recovery_supported: true,
+                    sandbox_intake_ready: ready && state?.paired === true && state?.running === true,
+                } : {}),
             });
         } catch {
             return reply(503, { error: 'agent_state_unavailable' });

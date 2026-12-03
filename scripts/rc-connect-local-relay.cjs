@@ -30,8 +30,15 @@ function socketFetch(url, options) {
         intake: { agentUrl: origin + '/api/agent', sandboxToken },
     });
     try {
-        const api = 'http://127.0.0.1:' + listener.address().port + '/connect/local/v1/invoices';
+        const local = 'http://127.0.0.1:' + listener.address().port + '/connect/local/v1';
+        const api = local + '/invoices';
         const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+        const readiness = await socketFetch(local + '/capabilities', { headers });
+        assert.equal(readiness.status, 200);
+        assert.deepEqual(await readiness.json(), {
+            version: 1, agent_paired: true, agent_running: true, fiscal_dispatch_supported: false,
+            sandbox_intake_supported: true, sandbox_recovery_supported: true, sandbox_intake_ready: true,
+        });
         const invoice = {
             external_invoice_id: 'LOCAL-AGENT-SOCKET-QA', issued_at: '2026-12-01T09:00:00+05:00', currency: 'PKR',
             lines: [{ service_code: 'SYNTHETIC-QA', quantity: '1.000', unit_price: '100.00',

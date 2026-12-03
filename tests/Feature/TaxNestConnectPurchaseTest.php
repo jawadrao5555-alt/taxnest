@@ -239,6 +239,34 @@ final class TaxNestConnectPurchaseTest extends TestCase
         self::assertSame(1, (int) $usage->recordAcceptedDi($id('one'))->ordinal);
     }
 
+    public static function panels(): array
+    {
+        return [
+            'standalone hospital' => ['fbrpos', 'fbr-pos', 'fbrpos', ['pos_type' => 'clinic', 'business_category' => 'clinic', 'fbr_pos_enabled' => true]],
+            'standalone school' => ['fbrpos', 'fbr-pos', 'fbrpos', ['pos_type' => 'education', 'business_category' => 'education', 'fbr_pos_enabled' => true]],
+            'PRA POS' => ['pos', 'pos', 'pos', []],
+            'health ERP' => ['health', 'health', 'erps', ['erps_vertical' => 'health', 'health_org_type' => 'lab']],
+            'school ERP' => ['schoolerp', 'school-erp', 'erps', ['erps_vertical' => 'school']],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('panels')]
+    public function test_company_panel_can_review_only_its_own_quote_and_submit_proof(string $guard, string $prefix, string $product, array $fields): void
+    {
+        [$owner, , $adminUrl, , $company] = $this->start();
+        $company->forceFill(['product_type' => $product] + $fields)->save();
+        $quote = basename($adminUrl);
+        $index = '/'.$prefix.'/connect/billing/quotes';
+        $this->actingAs($owner->fresh(), $guard)->getJson($index)->assertOk()->assertJsonPath('quotes.0.reference', $quote);
+        $this->getJson($index.'/'.$quote)->assertOk()->assertJsonPath('quote', $quote);
+        $this->post($index.'/'.$quote.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
+        $this->assertDatabaseCount('scoped_product_entitlements', 0);
+        $this->assertDatabaseCount('subscription_payments', 0);
+        if ($guard === 'fbrpos') {
+            $this->postJson('/fbr-pos/fail-queue/retry-all')->assertUnprocessable();
+        }
+    }
+
     public function test_default_off_and_expiry_do_not_collect_evidence(): void
     {
         [$owner, , , $url] = $this->start();

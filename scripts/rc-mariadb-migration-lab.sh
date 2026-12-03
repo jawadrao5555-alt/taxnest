@@ -117,6 +117,8 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_mariadb_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_connect_pra_dispatch.php" | tee "$EVIDENCE_DIR/connect-pra-concurrency.log"
     grep -Fqx 'PASS: two concurrent MariaDB/PRA workers, one committed reservation and sandbox HTTP fake, one pending read, one saved original receipt.' "$EVIDENCE_DIR/connect-pra-concurrency.log" || fail connect-pra-missing-concurrency-proof
+    clean_php php "$ROOT/tests/native/rc_connect_di_dispatch.php" | tee "$EVIDENCE_DIR/connect-di-concurrency.log"
+    grep -Fq 'PASS CONNECT-DI-SANDBOX-CONCURRENCY' "$EVIDENCE_DIR/connect-di-concurrency.log" || fail connect-di-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_connect_commercial_contention.php" | tee "$EVIDENCE_DIR/connect-commercial-concurrency.log"
     grep -Fqx 'PASS: concurrent cross-product bank allocation, two original DI acceptance accruals, two replays, one included and one overage, no provider contact.' "$EVIDENCE_DIR/connect-commercial-concurrency.log" || fail connect-commercial-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_notification_concurrency.php"

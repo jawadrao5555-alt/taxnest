@@ -99,6 +99,11 @@ final class TaxNestConnectPilotTest extends TestCase
 
         if ($universal) {
             $invoice = $this->invoice();
+            $explicit = $vendor + ['X-Connect-Mode' => 'ims-submit', 'X-Connect-Device-Uid' => $device, 'X-Connect-Company-Id' => (string) $company->id];
+            $this->postJson(self::API, $invoice, $vendor + ['X-Connect-Mode' => 'ims-submit'])->assertConflict();
+            $this->postJson(self::API, $invoice, array_replace($explicit, ['X-Connect-Device-Uid' => 'other-counter']))->assertConflict();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', true);
+            $this->postJson(self::API, ['external_invoice_id' => 'NO-SCHEMA'], $explicit)->assertUnprocessable();
             foreach ([
                 ['item_type' => 'goods'],
                 ['item_code' => 'QA-UNAPPROVED'],
@@ -111,13 +116,15 @@ final class TaxNestConnectPilotTest extends TestCase
             $this->postJson(self::API, [...$invoice, 'received_amount' => '100.00'], $vendor)->assertUnprocessable();
             config(['taxnest-connect.lab_ims_pilot' => false]);
             $this->postJson(self::API, $invoice, $vendor)->assertUnprocessable();
+            $this->postJson(self::API, $invoice, $explicit)->assertConflict();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', false);
             config(['taxnest-connect.lab_ims_pilot' => true]);
             $this->assertDatabaseCount('connect_invoice_inbox', 0);
             $this->assertDatabaseCount('connect_ims_links', 0);
             $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
         }
 
-        $reference = $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)
+        $reference = $this->postJson(self::API, $this->invoice(), $universal ? $explicit : $vendor)->assertStatus(202)
             ->assertJsonPath('status', 'pending')->assertJsonPath('reported', false)
             ->assertJsonPath('fiscal_number', null)->json('reference');
         $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertJsonPath('reference', $reference);
@@ -276,6 +283,21 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertExactJson($uncertain);
         $this->assertDatabaseCount('connect_ims_links', 0);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        // Restoring a stale inbox snapshot and losing BOTH correlations must
+        // never authorize a second native mirror or provider attempt.
+        $nativeRow = (array) DB::table('lab_ims_dispatch_links')->find($savedLink['dispatch_link_id']);
+        self::assertArrayHasKey('company_id', $nativeRow);
+        DB::table('lab_ims_dispatch_links')->where('id', $nativeRow['id'])->delete();
+        $stale = DB::table('connect_invoice_inbox')->where('reference', $reference);
+        $stale->update(['status' => 'received']);
+        $this->postJson(self::API, $this->invoice(), $universal ? array_replace($explicit, $vendor) : $vendor)
+            ->assertStatus(202)->assertExactJson($uncertain);
+        $this->assertDatabaseCount('connect_ims_links', 0);
+        $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 2);
+        $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 0);
+        $stale->update(['status' => 'queued']);
+        DB::table('lab_ims_dispatch_links')->insert($nativeRow);
         DB::table('connect_ims_links')->insert($savedLink);
         self::assertSame($digest, $correlation()->value('frozen_digest'));
         self::assertSame(1, $correlation()->update(['frozen_digest' => str_repeat('0', 64)]));
@@ -313,6 +335,26 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->assertDatabaseCount('connect_ims_links', 1);
         $this->assertDatabaseCount('lab_ims_fiscal_vendor_invoices', 0);
         $this->assertDatabaseCount('fbr_pos_transactions', 2);
+        // The Lab owner can read the same original through the protected
+        // portal, even while dispatch is paused, without a vendor credential.
+        if ($universal) {
+            config(['connect-developer.preview' => true, 'taxnest-connect.enabled' => false]);
+            $ownerUser = \App\Models\User::create(['name' => 'Synthetic Lab owner', 'email' => 'qa-portal-525@example.test',
+                'password' => 'fictional', 'company_id' => $company->id, 'health_role' => 'health_owner', 'is_active' => true]);
+            $this->actingAs($ownerUser, 'health')->withSession([\App\Services\BranchContextService::SESSION_KEY => $branch]);
+            \App\Support\QrImage::fake();
+            try {
+                $this->post('/connect/developer/lab-sandbox/original', [
+                    'selected_branch' => (string)$branch, 'external_invoice_id' => $this->invoice()['external_invoice_id'],
+                ])->assertOk()->assertSee($number)->assertSee('Central verification unconfirmed')->assertDontSee($rotated)
+                    ->assertSee('Saved sandbox fiscal QR');
+                self::assertSame([$number], \App\Support\QrImage::recorded());
+            } finally {
+                \App\Support\QrImage::resetFake();
+            }
+            config(['taxnest-connect.enabled' => true]);
+            $this->actingAs($owner, 'admin');
+        }
         $this->postJson($grantUrl.'revoke')->assertOk();
         $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
         $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertUnauthorized();

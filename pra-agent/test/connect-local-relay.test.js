@@ -20,7 +20,7 @@ function listen(server) {
     return new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 }
 
-async function fixtureServer(t, handle, readState = () => ({ paired: true, running: true })) {
+async function fixtureServer(t, handle, readState = () => ({ paired: true, running: true }), ims = {}) {
     const upstream = createServer(handle);
     await listen(upstream);
     t.after(() => new Promise(resolve => upstream.close(resolve)));
@@ -28,7 +28,7 @@ async function fixtureServer(t, handle, readState = () => ({ paired: true, runni
         enabled: true,
         token: localToken,
         readState,
-        intake: { agentUrl: 'http://127.0.0.1:' + upstream.address().port + '/api/agent', sandboxToken: qaToken },
+        intake: { agentUrl: 'http://127.0.0.1:' + upstream.address().port + '/api/agent', sandboxToken: qaToken, ...ims },
     });
     t.after(() => new Promise(resolve => server.close(resolve)));
     return server;
@@ -244,4 +244,71 @@ test('treats a definite intake size rejection as 413 and independently keeps tra
     assert.equal(unknown.status, 502);
     assert.deepEqual(unknown.body, { error: 'submission_outcome_unknown' });
     assert.equal(calls, 2);
+});
+
+const device = 'dev-' + 'ab'.repeat(12);
+const ims = { imsDeviceUid: device, imsCompanyId: '17', imsSubmit: true };
+const fiscalEndpoint = endpoint + '/ims';
+const accepted = { ...receipt, status: 'ims_local_accepted', central_verification: 'unknown', fiscal_number: 'QA-123456',
+    qr_payload: 'QA-123456', reported: false };
+
+test('explicit reviewed IMS submission posts once after preflight; timeout recovers by original ID with no POST', async t => {
+    const seen = [];
+    const server = await fixtureServer(t, (req, res) => {
+        seen.push([req.method, req.url]);
+        assert.equal(req.headers.authorization, 'Bearer ' + qaToken);
+        assert.equal(req.headers['x-connect-device-uid'], device);
+        assert.equal(req.headers['x-connect-company-id'], '17');
+        if (req.url.endsWith('/capabilities')) return res.end(JSON.stringify({ ...cloudCapabilities, ims_submission_supported: true }));
+        if (req.method === 'POST') {
+            assert.equal(req.headers['x-connect-mode'], 'ims-submit');
+            return req.socket.destroy();
+        }
+        assert.equal(req.headers['x-connect-external-invoice-id'], fixture.external_invoice_id);
+        res.end(JSON.stringify({ ...accepted, private_token: qaToken }));
+    }, undefined, ims);
+    const lost = await call(server, { path: fiscalEndpoint, headers: { 'x-connect-device-uid': 'attacker-input' } });
+    assert.deepEqual(lost.body, { error: 'submission_outcome_unknown' });
+    const found = await call(server, { path: fiscalEndpoint + '/recovery', method: 'GET',
+        headers: { 'x-connect-external-invoice-id': fixture.external_invoice_id } });
+    assert.deepEqual(found.body, accepted);
+    assert.deepEqual(seen, [['GET', '/api/connect/v1/capabilities'], ['POST', '/api/connect/v1/invoices'],
+        ['GET', '/api/connect/v1/invoices/recovery']]);
+});
+
+test('forbids silent intake downgrade, stale pairing after preflight and cross-scope receipts after submission', async t => {
+    let supported = false, paired = true, invalidate = '', writes = 0;
+    const server = await fixtureServer(t, (req, res) => {
+        if (req.method === 'GET') {
+            if (invalidate === 'probe') paired = false;
+            return res.end(JSON.stringify({ ...cloudCapabilities, ims_submission_supported: supported }));
+        }
+        writes++;
+        if (invalidate === 'write') paired = false;
+        res.writeHead(202).end(JSON.stringify(accepted));
+    }, () => ({ paired, running: true }), ims);
+    assert.equal((await call(server, { path: fiscalEndpoint })).status, 409);
+    supported = true;
+    invalidate = 'probe';
+    assert.equal((await call(server, { path: fiscalEndpoint })).status, 503);
+    assert.equal(writes, 0);
+    invalidate = 'write'; paired = true;
+    assert.deepEqual((await call(server, { path: fiscalEndpoint })).body, { error: 'submission_outcome_unknown' });
+    assert.equal(writes, 1);
+});
+
+test('recovery-only installer can fetch persisted results with submission disabled', async t => {
+    const server = await fixtureServer(t, (req, res) => {
+        assert.equal(req.method, 'GET');
+        assert.equal(req.url, '/api/connect/v1/invoices/recovery');
+        res.end(JSON.stringify({ ...accepted, status: 'ims_rejected', fiscal_number: null, qr_payload: null,
+            response_code: '104', message: qaToken }));
+    }, undefined, { imsDeviceUid: device, imsCompanyId: '17' });
+    assert.equal((await call(server, { path: fiscalEndpoint })).status, 404);
+    const response = await call(server, { method: 'GET', path: fiscalEndpoint + '/recovery',
+        headers: { 'x-connect-external-invoice-id': fixture.external_invoice_id } });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.response_code, '104');
+    assert.equal(response.body.message, undefined);
+    assert.equal(response.body.fiscal_number, null);
 });

@@ -16,6 +16,8 @@
     <p><strong>Sandbox contract preview only.</strong> This page cannot submit invoices, create credentials, or operate an Agent.</p>
     <p>These examples describe the proposed Connect foundation in PR #501, not a production API guarantee.</p>
 
+    <p><a href="{{ route('connect.developer.lab-sandbox') }}">Lab owner sandbox receipt lookup</a>. Sign in through the Health panel and select the original branch.</p>
+
     <h2>Check isolated sandbox capabilities</h2>
     <p><code>GET /api/connect/v1/capabilities</code> with the same sandbox bearer. Confirm sandbox authorization, <code>fiscal_dispatch: off</code> and <code>intake_only_ready: true</code>. Use an operator-verified isolated instance; these fields do not prove server identity.</p>
 

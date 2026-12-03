@@ -3,11 +3,15 @@
 /**
  * Test-only cross-process smoke. Run from a disposable checkout:
  *   bash scripts/rc-safe-run -- php scripts/rc-connect-cli-laravel.php
+ * Add --ims to test the integrated Local API, scoped native claim and callback, then
+ * original-ID receipt recovery and QR rendering with a simulated printer (requires pra-agent dependencies).
  * Do not expose this script as a web-root entry point.
  */
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\PricingPlan;
+use App\Models\Subscription;
 use App\Services\TaxNestConnect\ApiGrant;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
@@ -60,6 +64,14 @@ function fixtureApp(string $root, string $directory, bool $server): Illuminate\F
         'lab-ims.sandbox_enabled' => false,
         'lab-ims-vendor.fiscal.sandbox_enabled' => false,
     ]);
+    if ($server && is_file($directory.'/reviewed-ims-scope.json')) {
+        [$company, $branch] = json_decode(file_get_contents($directory.'/reviewed-ims-scope.json'), true, flags: JSON_THROW_ON_ERROR);
+        config(['taxnest-connect.lab_ims_pilot' => ! is_file($directory.'/ims-submissions-off'),
+            'lab-ims.sandbox_enabled' => true,
+            'taxnest-connect.lab_service_maps' => [$company => [$branch => [
+                'QA-SVC' => ['pct' => '12345678', 'rate' => '16.00', 'name' => 'Synthetic service'],
+            ]]]]);
+    }
     DB::purge('sqlite');
     if ($server) {
         Http::preventStrayRequests();
@@ -77,6 +89,9 @@ if (PHP_SAPI === 'cli-server') {
             '~\A/api/connect/v1/(capabilities|invoices/(recovery|[0-9a-f-]{36}))\z~',
             $uri,
         ) === 1);
+    $allowedRoute = $allowedRoute || (is_file($directory.'/reviewed-ims-scope.json') && (
+        ($method === 'GET' && preg_match('~\A/api/agent/pending-invoices\?device_uid=dev-[0-9a-f]{24}\z~', $uri) === 1)
+        || ($method === 'POST' && $uri === '/api/agent/submit-result')));
     if (($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1'
         || realpath($directory) !== $directory
         || ! str_starts_with($directory, sys_get_temp_dir().'/connect-cli-')
@@ -227,6 +242,59 @@ try {
     }
 
     fwrite(STDOUT, "Connect CLI to isolated Laravel: intake replay, rotate, original recovery, revoke; no dispatch.\n");
+    if (($argv[1] ?? '') === '--ims') {
+        $step = 'configure a synthetic reviewed sandbox branch';
+        $device = 'dev-'.bin2hex(random_bytes(12));
+        $native = bin2hex(random_bytes(32));
+        $company->forceFill(['fbr_pos_enabled' => true, 'fbr_reporting_enabled' => true, 'agent_enabled' => true,
+            'fbr_connection_mode' => 'fiscal_device', 'fbr_pos_environment' => 'sandbox'])->save();
+        DB::table('companies')->where('id', $company->id)->update(['agent_api_key' => $native, 'agent_api_key_hash' => hash('sha256', $native)]);
+        $plan = PricingPlan::create(['name' => 'Synthetic test', 'product_type' => 'erps', 'erps_vertical' => 'health',
+            'price' => 50000, 'invoice_limit' => -1, 'health_modules' => json_encode(['lab', 'accounts'])]);
+        Subscription::create(['company_id' => $company->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth()]);
+        DB::table('lab_ims_onboarding_requests')->insert(['company_id' => $company->id, 'branch_id' => $branch,
+            'setup_case' => 'SOCKET-ONLY', 'authorized_environment' => 'sandbox']);
+        DB::table('fbr_pos_identities')->insert(['company_id' => $company->id, 'branch_id' => $branch, 'terminal_id' => 0,
+            'pos_id' => '999999', 'device_uid' => $device]);
+        DB::table('pos_agent_devices')->insert(['company_id' => $company->id, 'device_uid' => $device]);
+        DB::table('reviewed_device_proofs')->insert(['company_id' => $company->id, 'device_uid' => $device,
+            'pos_id' => '999999', 'environment' => 'sandbox', 'action' => 'approve', 'actor_id' => Auth::guard('admin')->id(),
+            'evidence_reference' => 'Synthetic socket fixture', 'evidence_sha256' => str_repeat('c', 64),
+            'review_note' => 'Synthetic fixture only.', 'created_at' => now()]);
+        $sandbox = $change('issue');
+        file_put_contents($directory.'/reviewed-ims-scope.json', json_encode([$company->id, $branch], JSON_THROW_ON_ERROR));
+        $local = function (string $phase) use ($root, $origin, $company, $device, $sandbox, &$step): void {
+            $step = 'local IMS phase '.$phase;
+            $process = new Process(['node', $root.'/scripts/rc-connect-local-ims.cjs', $origin, $phase, (string) $company->id, $device],
+                $root, ['CONNECT_LOCAL_QA_TOKEN' => $sandbox], timeout: 20);
+            $process->run();
+            insist($process->isSuccessful() && trim($process->getOutput()) === "IMS $phase PASS", $step);
+        };
+        $local('submit');
+        $step = 'claim one existing Agent invoice over loopback';
+        $pollUrl = $origin.'/api/agent/pending-invoices?device_uid='.$device;
+        $poll = $http($native)->get($pollUrl);
+        insist($poll->ok() && $poll->json('count') === 1, $step);
+        $callback = ['device_uid' => $device, 'transaction_id' => $poll->json('invoices.0.transaction_id'),
+            'submission_claim' => $poll->json('invoices.0.submission_claim')];
+        touch($directory.'/ims-submissions-off');
+        $url = $origin.'/api/agent/submit-result';
+        $step = 'simulate uncertain IMS result';
+        insist($http($native)->post($url, $callback + ['success' => false, 'outcome_unknown' => true, 'error' => 'Synthetic timeout'])
+            ->json('verification_pending') === true, $step);
+        $local('uncertain');
+        $step = 'simulate original Agent acknowledgement without another claim';
+        $number = '9999992611301234564520';
+        insist($http($native)->get($pollUrl)->json('count') === 0 && $http($native)->post($url, $callback + [
+            'success' => true, 'pra_invoice_number' => $number, 'response' => ['Code' => '100', 'InvoiceNumber' => $number],
+        ])->ok(), $step);
+        $local('accepted');
+        $step = 'verify only one fiscal mirror and one dispatch after manual print and reprint';
+        insist(DB::table('fbr_pos_transactions')->count() === 1 && DB::table('connect_ims_links')->count() === 1
+            && DB::table('lab_ims_dispatch_links')->count() === 1 && DB::table('fbr_pos_submission_evidence')->value('dispatch_count') == 1, $step);
+        fwrite(STDOUT, "Scoped Local IMS HTTP submit, single native claim, synthetic timeout and acceptance, original-ID recovery, QR print and reprint passed. No provider or physical printer.\n");
+    }
     $exit = 0;
 } catch (Throwable) {
     // Never emit HTTP bodies, subprocess stderr, token-bearing headers, or credential values.

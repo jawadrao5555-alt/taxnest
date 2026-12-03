@@ -11,16 +11,15 @@ use InvalidArgumentException;
 use JsonException;
 
 /**
- * Private sandbox reservation only. No transport, provider reconciliation,
- * fiscal evidence, or legacy transaction writes are performed here.
+ * Permanent sandbox reservation and read-only recovery. A receipt belongs
+ * to the original inbox, provider POS and USIN. Recovery has no transport.
  */
 final class NativePraSandboxAttempt
 {
     /**
      * The first committed reservation owns this attempt. A lost response, a
      * process restart, or an identical retry never grants a second attempt.
-     * Do not wire transport until the provider's original-status contract has
-     * been verified. Nothing here can release a reservation.
+     * Nothing here can release a reservation or authorize a retry.
      *
      * $merchantReference is the already planned native payload USIN, not an
      * arbitrary request field or the vendor-supplied external invoice ID.
@@ -58,47 +57,43 @@ final class NativePraSandboxAttempt
         });
     }
 
-    /** A status read never authorizes a send or emits fiscal evidence. */
+    /** Only the immutable saved outcome may supply receipt evidence. */
     public function recover(?string $token, string $externalInvoiceId): array
     {
         return $this->withOriginal($token, $externalInvoiceId, function (Company $_company, object $inbox): array {
             $attempt = DB::table('connect_pra_attempts')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
 
+            abort_unless(config('taxnest-connect.enabled') === true || $attempt !== null, 404);
+            $outcome = $attempt ? NativePraSandboxOutcome::read($inbox, $attempt) : null;
+
             return [
                 'reference' => $inbox->reference,
                 'environment' => 'sandbox',
                 'service' => 'pra_eims',
-                'status' => $attempt === null && $inbox->status === 'received' && ! $inbox->dispatch_intended
-                    ? 'received' : 'verification_pending',
-                'fiscal_number' => null,
-                'qr_payload' => null,
+                'status' => $outcome['status'] ?? ($attempt === null && $inbox->status === 'received' && ! $inbox->dispatch_intended
+                    ? 'received' : 'verification_pending'),
+                'fiscal_number' => $outcome['number'] ?? null,
+                'qr_payload' => $outcome['number'] ?? null,
             ];
         }, requireCurrentSandboxConfiguration: false);
     }
 
+    public function receiptHtml(?string $token, string $externalInvoiceId): string
+    {
+        [$inbox, $attempt] = $this->withOriginal($token, $externalInvoiceId, function (Company $_company, object $inbox): array {
+            $attempt = DB::table('connect_pra_attempts')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
+            abort_unless($attempt !== null, 404);
+
+            return [$inbox, $attempt];
+        }, requireCurrentSandboxConfiguration: false);
+
+        // Authorization and frozen data were read together. Rendering/QR work holds no database lock.
+        return NativePraSandboxReceipt::render($inbox, $attempt);
+    }
+
     private function withOriginal(?string $token, string $externalInvoiceId, callable $operation, bool $requireCurrentSandboxConfiguration = true): mixed
     {
-        abort_unless(config('taxnest-connect.enabled') === true, 404);
-        abort_unless(Schema::hasTable('connect_pra_attempts') && Schema::hasTable('connect_api_grants'), 503);
-        abort_unless(is_string($token) && preg_match('/\Atn_sandbox_[a-f0-9]{64}\z/', $token), 401);
-
-        $hash = hash('sha256', $token);
-        $initial = DB::table('connect_api_grants')->where('token_hash', $hash)
-            ->where('environment', 'sandbox')->where('service', 'pra_eims')->first();
-        abort_unless($initial, 401);
-
-        return DB::transaction(function () use ($initial, $hash, $externalInvoiceId, $operation, $requireCurrentSandboxConfiguration): mixed {
-            $company = Company::query()->whereKey($initial->company_id)->lockForUpdate()->first();
-            $grant = DB::table('connect_api_grants')->where('id', $initial->id)
-                ->where('company_id', $initial->company_id)->where('branch_id', $initial->branch_id)
-                ->where('token_hash', $hash)->where('service', 'pra_eims')
-                ->where('environment', 'sandbox')->lockForUpdate()->first();
-            abort_unless($company && $company->status === 'approved' && $company->isActive()
-                && $company->product_type === 'pos' && $grant, 401);
-            abort_unless(DB::table('branches')->where('id', $grant->branch_id)
-                ->where('company_id', $company->id)->where('is_active', true)->lockForUpdate()->first(), 401);
-            abort_if($requireCurrentSandboxConfiguration && $company->pra_environment !== 'sandbox', 409);
-
+        return $this->scoped($token, function (Company $company, object $grant) use ($externalInvoiceId, $operation) {
             try {
                 $identity = new InvoiceIdentity((int) $company->id, (int) $grant->branch_id, 'sandbox', 'pra_eims', $externalInvoiceId);
             } catch (InvalidArgumentException) {
@@ -111,6 +106,39 @@ final class NativePraSandboxAttempt
             abort_unless($inbox && $this->matchesOriginal($identity, $inbox), 404);
 
             return $operation($company, $inbox);
+        }, $requireCurrentSandboxConfiguration, allowRecoveryDuringShutdown: ! $requireCurrentSandboxConfiguration);
+    }
+
+    /** Internal capability check. The closure owns no transport. */
+    public function withGrant(?string $token, callable $operation): mixed
+    {
+        return $this->scoped($token, $operation, true, false);
+    }
+
+    private function scoped(?string $token, callable $operation, bool $requireCurrentSandboxConfiguration, bool $allowRecoveryDuringShutdown): mixed
+    {
+        abort_unless(config('taxnest-connect.enabled') === true || $allowRecoveryDuringShutdown, 404);
+        abort_unless(Schema::hasTable('connect_pra_attempts') && Schema::hasTable('connect_api_grants'), 503);
+        abort_unless(is_string($token) && preg_match('/\Atn_sandbox_[a-f0-9]{64}\z/', $token), 401);
+
+        $hash = hash('sha256', $token);
+        $initial = DB::table('connect_api_grants')->where('token_hash', $hash)
+            ->where('environment', 'sandbox')->where('service', 'pra_eims')->first();
+        abort_unless($initial, 401);
+
+        return DB::transaction(function () use ($initial, $hash, $operation, $requireCurrentSandboxConfiguration): mixed {
+            $company = Company::query()->whereKey($initial->company_id)->lockForUpdate()->first();
+            $grant = DB::table('connect_api_grants')->where('id', $initial->id)
+                ->where('company_id', $initial->company_id)->where('branch_id', $initial->branch_id)
+                ->where('token_hash', $hash)->where('service', 'pra_eims')
+                ->where('environment', 'sandbox')->lockForUpdate()->first();
+            abort_unless($company && $company->status === 'approved' && $company->isActive()
+                && $company->product_type === 'pos' && $grant, 401);
+            abort_unless(DB::table('branches')->where('id', $grant->branch_id)
+                ->where('company_id', $company->id)->where('is_active', true)->lockForUpdate()->first(), 401);
+            abort_if($requireCurrentSandboxConfiguration && $company->pra_environment !== 'sandbox', 409);
+
+            return $operation($company, $grant);
         }, 3);
     }
 

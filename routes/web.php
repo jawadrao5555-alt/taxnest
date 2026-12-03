@@ -3316,6 +3316,8 @@ Route::post('/admin/companies/{company}/branches/{branch}/connect/sandbox/creden
 ])->whereNumber(['company', 'branch'])->whereIn('action', ['issue', 'rotate', 'revoke'])
     ->middleware(['admin.auth', 'throttle:12,1,connect-admin'])->name('connect.admin.credential');
 
+require __DIR__.'/taxnest-connect-sandbox.php';
+
 Route::prefix('api/connect/v1')->middleware(['throttle:60,1,connect-sandbox-api'])
     ->withoutMiddleware($statelessMachine)
     ->controller(\App\Http\Controllers\Api\TaxNestConnectController::class)

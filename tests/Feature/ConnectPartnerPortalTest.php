@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\Franchise;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class ConnectPartnerPortalTest extends TestCase
@@ -159,6 +160,29 @@ class ConnectPartnerPortalTest extends TestCase
         $this->assertPrivateNoStore($history);
         $this->actingAs($partner, 'franchise')->get(route('franchise.connect.customers.show', $company->id))
             ->assertOk()->assertDontSee('Recent consent activity')->assertDontSee($branch->name);
+    }
+
+    public function test_transfer_and_return_do_not_revive_the_previous_consent_even_if_portal_is_disabled(): void
+    {
+        config(['taxnest-connect-partner.enabled' => true]);
+        $old = $this->franchise('transfer-old');
+        $new = $this->franchise('transfer-new');
+        $company = $this->company($old, 'Transferred company', 'approved');
+        $branch = $this->branch($company, 'Consent branch', 'TR-C');
+        $owner = $this->user($company, 'company_admin', 'transfer-owner');
+        $share = route('fbrpos.connect-partner.share', $branch->id);
+        $this->actingAs($owner, 'fbrpos')->post($share, ['partner_id' => $old->id])->assertRedirect();
+        $actor = \App\Models\AdminUser::create(['name'=>'QA', 'email'=>'transfer@example.test', 'password'=>'fixture', 'role'=>'admin']);
+        $url = route('saas.admin.companies.update', $company->id);
+        config(['taxnest-connect-partner.enabled' => false]);
+        foreach ([$new, $old] as $partner) {
+            $this->actingAs($actor, 'admin')->put($url, ['name'=>$company->name, 'franchise_id'=>$partner->id])->assertRedirect();
+            $this->assertDatabaseHas('companies', ['id'=>$company->id, 'franchise_id'=>$partner->id]);
+            self::assertFalse(DB::table('connect_partner_branch_grants')->where('company_id', $company->id)->whereNull('revoked_at')->exists());
+        }
+        config(['taxnest-connect-partner.enabled'=>true]);
+        $this->actingAs($owner, 'fbrpos')->post($share, ['partner_id'=>$old->id])->assertRedirect();
+        $this->assertDatabaseHas('connect_partner_branch_grants', ['company_id'=>$company->id, 'franchise_id'=>$old->id, 'revoked_at'=>null]);
     }
 
     private function assertPrivateNoStore(TestResponse $response): void

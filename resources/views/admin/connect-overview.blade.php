@@ -4,7 +4,7 @@
     </x-slot>
 
     <div class="mx-auto max-w-6xl space-y-6 px-4 py-6">
-        <p>Sandbox records only. Counts reflect the Connect inbox, not verified fiscal acceptance. Credential controls apply only to FBR POS sandbox keys. This page cannot submit invoices, pair devices, or activate fiscal reporting.</p>
+        <p>Sandbox records only. Counts reflect the Connect inbox, not verified fiscal acceptance. Each sandbox key is restricted to one company, branch and service. This page cannot submit invoices, pair devices, or activate fiscal reporting.</p>
         @if (!$ready)
             <p role="status">Connect foundation migrations are not available.</p>
         @else
@@ -44,6 +44,24 @@
                     </div>
                 @endif
             </section>
+
+            @foreach ($fiscalActions as $service => $actions)
+                <section>
+                    <h3 class="text-lg font-semibold">{{ $service === 'fbr_di' ? 'FBR Digital Invoicing' : 'PRA EIMS' }} sandbox credential</h3>
+                    <p>Issuing or rotating a key shows it once. Store it securely. The scope cannot be changed after issue.</p>
+                    <div class="flex flex-wrap gap-4">
+                    @foreach ($actions as $action)
+                        <form method="post" autocomplete="off" action="{{ route('connect.admin.service-credential', ['company' => $input['company'], 'branch' => $input['branch'], 'service' => $service, 'action' => $action]) }}">
+                            @csrf
+                            @if ($action !== 'issue')
+                                <label><input type="checkbox" required> Confirm invalidation of the current {{ $service }} key</label>
+                            @endif
+                            <button type="submit" class="rounded bg-indigo-700 px-4 py-2 text-white">{{ ucfirst($action) }} {{ $service }} sandbox key</button>
+                        </form>
+                    @endforeach
+                    </div>
+                </section>
+            @endforeach
 
             @if ($labPilotCheck !== null)
                 <section aria-label="Lab IMS setup check">

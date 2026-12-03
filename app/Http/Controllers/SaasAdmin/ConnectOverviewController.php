@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Services\LabIms\VendorFbrMirrorPlan;
 use App\Services\LabImsOnboarding;
 use App\Services\TaxNestConnect\LabImsBridge;
+use App\Services\TaxNestConnect\ApiGrant;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -43,16 +44,25 @@ final class ConnectOverviewController extends Controller
         }
 
         $credentialActions = $this->credentialActions($ready, $input);
+        $fiscalActions = [];
+        if (Route::has('connect.admin.service-credential')) {
+            foreach (['fbr_di', 'pra_eims'] as $service) {
+                $actions = $this->credentialActions($ready, $input, $service);
+                if ($actions !== []) {
+                    $fiscalActions[$service] = $actions;
+                }
+            }
+        }
         $labPilotCheck = $ready ? $this->labPilotCheck($input) : null;
 
         return response()->view('admin.connect-overview', compact(
-            'ready', 'grantCounts', 'inboxCounts', 'input', 'credentialActions', 'labPilotCheck',
+            'ready', 'grantCounts', 'inboxCounts', 'input', 'credentialActions', 'fiscalActions', 'labPilotCheck',
         ))
             ->header('Cache-Control', 'private, no-store')
             ->header('Referrer-Policy', 'no-referrer');
     }
 
-    private function credentialActions(bool $ready, array $input): array
+    private function credentialActions(bool $ready, array $input, string $service = 'fbr_pos'): array
     {
         if (!$ready || !Route::has('connect.admin.credential') || !isset($input['company'], $input['branch'])) {
             return [];
@@ -67,8 +77,8 @@ final class ConnectOverviewController extends Controller
 
         // Read only; action permissions and key lifecycle belong to #501.
         $active = $this->scope('connect_api_grants', $input)
-            ->where('records.service', 'fbr_pos')->whereNotNull('records.token_hash')->exists();
-        if ($company->status !== 'approved' || !$company->isActive() || !$branch->is_active) {
+            ->where('records.service', $service)->whereNotNull('records.token_hash')->exists();
+        if ($company->status !== 'approved' || !$company->isActive() || !$branch->is_active || !ApiGrant::serviceEnabled($company, $service)) {
             return $active ? ['revoke'] : [];
         }
 

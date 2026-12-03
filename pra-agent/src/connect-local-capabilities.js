@@ -56,8 +56,10 @@ async function startConnectLocalCapabilities({
             return reply(403, { error: 'local_connection_required' });
         }
         const capabilities = req.method === 'GET' && req.url === endpoint;
-        const submit = relay && req.method === 'POST' && req.url === invoices;
-        const recover = relay && req.method === 'GET' && req.url === invoices + '/recovery';
+        const ims = relay?.imsEnabled === true && (req.url === invoices + '/ims' || req.url === invoices + '/ims/recovery');
+        const base = ims ? invoices + '/ims' : invoices;
+        const submit = relay && (!ims || relay.imsSubmit) && req.method === 'POST' && req.url === base;
+        const recover = relay && req.method === 'GET' && req.url === base + '/recovery';
         if (!capabilities && !submit && !recover) {
             return reply(404, { error: 'not_found' });
         }
@@ -118,7 +120,19 @@ async function startConnectLocalCapabilities({
                 if (state?.paired !== true || state.running !== true) {
                     return reply(503, { error: 'agent_scope_unavailable' });
                 }
-                const result = await relay.send(req.method, { invoice, recoveryId });
+                if (ims && submit) {
+                    if (invoice.schema_version !== 'connect-ims-v1') return reply(422, { error: 'ims_invoice_required' });
+                    if (!(await relay.readiness()).ims) return reply(409, { error: 'ims_submission_unavailable' });
+                    const current = readState();
+                    if (current?.paired !== true || current.running !== true) return reply(503, { error: 'agent_scope_unavailable' });
+                }
+                const result = await relay.send(req.method, { invoice, recoveryId, ims });
+                if (ims) {
+                    let current;
+                    try { current = readState(); } catch { /* lost scope */ }
+                    if (current?.paired !== true || current.running !== true) return reply(502, { error:
+                        submit ? 'submission_outcome_unknown' : 'recovery_unavailable' });
+                }
                 return reply(result.status, result.body);
             } catch {
                 return reply(503, { error: 'agent_scope_unavailable' });
@@ -129,11 +143,11 @@ async function startConnectLocalCapabilities({
 
         try {
             let state = readState();
-            let ready = false;
+            let readiness = { intake: false, ims: false };
             if (relay && state?.paired === true && state?.running === true && activeRelays < 4) {
                 activeRelays++;
                 try {
-                    ready = await relay.ready();
+                    readiness = await relay.readiness();
                     // A delayed readiness response does not preserve obsolete device scope.
                     state = readState();
                 } finally {
@@ -145,11 +159,13 @@ async function startConnectLocalCapabilities({
                 version: 1,
                 agent_paired: state?.paired === true,
                 agent_running: state?.running === true,
-                fiscal_dispatch_supported: false,
+                fiscal_dispatch_supported: relay?.imsSubmit === true,
+                ...(relay?.imsEnabled ? { sandbox_ims_submission_supported: relay.imsSubmit, sandbox_ims_recovery_supported: true,
+                    sandbox_ims_submission_ready: readiness.ims && state?.paired === true && state.running === true } : {}),
                 ...(relay ? {
                     sandbox_intake_supported: true,
                     sandbox_recovery_supported: true,
-                    sandbox_intake_ready: ready && state?.paired === true && state?.running === true,
+                    sandbox_intake_ready: readiness.intake && state?.paired === true && state?.running === true,
                 } : {}),
             });
         } catch {

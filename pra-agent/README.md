@@ -102,3 +102,11 @@ All endpoints require `Authorization: Bearer <agent_api_key>`.
 ---
 
 **This agent is exclusively for the NestPOS PRA module.** It has no relationship with the Digital Invoice (DI) or FBR submission flows — those use server-side FBR API directly and are not IP-restricted.
+
+### Connect Local API in an isolated sandbox
+
+A reviewed Lab owner can open **Lab sandbox device setup** on the Health Lab page. The selected branch must already have a matched native Agent device, IMS POS identity and independent sandbox review. Keep reporting OFF. On the same PC, start the Agent with `TAXNEST_CONNECT_LAB_SETUP_AGENT_URL` set to the numeric-loopback QA Agent URL (`http://127.0.0.1:<port>/api/agent`). Compare the device setup ID shown in both windows, confirm within five minutes, then enter the one-hour setup key in the Agent setup panel. It sends one reporting-OFF heartbeat. The key is never stored by the Agent. Revoke the setup before issuing a replacement.
+
+For a separately authorized sandbox fiscal test, retain the existing scoped local API token, sandbox intake token and paired local QA Agent configuration. Enable `TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_ENABLED=1` at Agent startup. The Local API adds `POST /connect/local/v1/invoices/ims` for the reviewed `connect-ims-v1` schema. It checks current Cloud authorization and sends the paired device and company for server-side matching. Recovery uses `GET /connect/local/v1/invoices/ims/recovery` with `X-Connect-External-Invoice-Id`. After a timeout, recover using the original ID without repeating the POST. To retain recovery while disabling new fiscal submissions, turn off the IMS submission switch and set `TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_RECOVERY_ENABLED=1`.
+
+For an accepted test invoice, the Agent's **Sandbox IMS acknowledgement** panel recovers the saved result, asks for confirmation, and sends one copy with the saved number and QR to the configured receipt printer. Check paper output separately. A local IMS acknowledgement alone does not establish central reporting. Installation, pairing, and setup never enable fiscal submission.

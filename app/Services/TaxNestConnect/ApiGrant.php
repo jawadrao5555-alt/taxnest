@@ -9,10 +9,22 @@ use DomainException;
 
 final class ApiGrant
 {
+    public static function serviceEnabled(Company $company, string $service): bool
+    {
+        return match ($service) {
+            'fbr_di' => config('taxnest-connect.di_sandbox_intake') === true
+                && $company->product_type === 'di' && $company->fbr_environment === 'sandbox',
+            'pra_eims' => config('taxnest-connect.pra_cloud_sandbox') === true
+                && $company->product_type === 'pos' && $company->pra_environment === 'sandbox',
+            'fbr_pos' => true,
+            default => false,
+        };
+    }
+
     public function change(int $companyId, int $branchId, string $environment, string $service, string $action): ?string
     {
         AdminUser::requireSuperAdministrator();
-        abort_if(session('impersonation.readonly'), 403);
+        abort_if(session()->has('impersonation') || session()->has(\App\Services\ConsultantService::SESSION_KEY), 403);
         new InvoiceIdentity($companyId, $branchId, $environment, $service, 'scope-validation');
         abort_unless(in_array($action, ['issue', 'rotate', 'revoke'], true), 422);
         return DB::transaction(function () use ($companyId, $branchId, $environment, $service, $action) {
@@ -26,6 +38,7 @@ final class ApiGrant
                 throw new DomainException('Credential state conflict.');
             }
             if ($action !== 'revoke') {
+                abort_unless(self::serviceEnabled($company, $service), 403);
                 abort_unless(config('taxnest-connect.enabled') === true
                     && $environment === 'sandbox'
                     && $company->status === 'approved' && $company->isActive()

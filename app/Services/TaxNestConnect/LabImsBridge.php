@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Internal lab-only pilot. Never use for retail or other industries.
+ * Queues reviewed sandbox Lab and third-party sale plans into the native IMS transport.
  * Caller must hold an authenticated grant inside the same transaction.
  * The existing paired Agent remains the sole fiscal dispatch owner.
  */
@@ -19,14 +19,13 @@ final class LabImsBridge
 {
     public function enqueue(object $record): object
     {
-        abort_unless(config('taxnest-connect.lab_ims_pilot') === true
-            && $record->environment === 'sandbox' && $record->service === 'fbr_pos', 409);
+        abort_unless(config('taxnest-connect.enabled') === true && $record->environment === 'sandbox' && $record->service === 'fbr_pos', 409);
         return DB::transaction(function () use ($record) {
             $company = Company::whereKey($record->company_id)->lockForUpdate()->firstOrFail();
             $stored = DB::table('connect_invoice_inbox')->where('reference', $record->reference)
                 ->where('company_id', $company->id)->where('branch_id', $record->branch_id)
                 ->where('environment', 'sandbox')->where('service', 'fbr_pos')->lockForUpdate()->first();
-            abort_unless($stored && LabImsOnboarding::eligible($company), 409);
+            abort_unless($stored, 409);
             $payload = FrozenInvoiceSource::read($stored);
             abort_unless($payload !== null, 409, 'Original invoice could not be verified.');
             $scope = ['company_id' => $company->id, 'branch_id' => $stored->branch_id, 'environment' => 'sandbox'];
@@ -35,19 +34,26 @@ final class LabImsBridge
                 return $existing;
             }
             abort_unless((bool) $stored->dispatch_intended, 409, 'Original invoice was not authorized for dispatch.');
-            // Do not run two vendor intake surfaces for the same pilot scope.
-            // This is an additional guard, not a replacement for rollout review.
-            abort_unless(self::exclusiveSandboxRoute((int) $company->id, (int) $stored->branch_id)
-                && LabImsOnboarding::canDispatch($company->id, $stored->branch_id, 'sandbox'), 409,
-                'Pilot requires an exclusive vendor route and reviewed IMS setup.');
-            $map = self::serviceMap((int) $company->id, (int) $stored->branch_id);
-            abort_unless($map !== [], 409, 'Approved pilot tax mapping required.');
-            $plan = ($payload['schema_version'] ?? null) === 'connect-ims-v1'
-                ? UniversalImsPlan::forLabDispatch($stored->reference, $payload, $map)
-                : app(VendorFbrMirrorPlan::class)->fromInvoice($stored->reference, $payload, $map);
-            $digest = InvoiceIdentity::digest(['invoice' => $payload, 'mapping' => $map]);
+            $sale = ImsSaleProfile::reviewed($company, (int) $stored->branch_id);
+            if ($sale !== null) {
+                $plan = UniversalImsPlan::forSettledSale($stored->reference, $payload, $sale['items']);
+                $source = ImsSaleProfile::SOURCE;
+                $digest = InvoiceIdentity::digest(['invoice' => $payload, 'profile' => $sale]);
+            } else {
+                abort_unless(config('taxnest-connect.lab_ims_pilot') === true && LabImsOnboarding::eligible($company)
+                    && self::exclusiveSandboxRoute((int) $company->id, (int) $stored->branch_id)
+                    && LabImsOnboarding::canDispatch($company->id, $stored->branch_id, 'sandbox'), 409,
+                    'Pilot requires an exclusive vendor route and reviewed IMS setup.');
+                $map = self::serviceMap((int) $company->id, (int) $stored->branch_id);
+                abort_unless($map !== [], 409, 'Approved pilot tax mapping required.');
+                $plan = ($payload['schema_version'] ?? null) === 'connect-ims-v1'
+                    ? UniversalImsPlan::forLabDispatch($stored->reference, $payload, $map)
+                    : app(VendorFbrMirrorPlan::class)->fromInvoice($stored->reference, $payload, $map);
+                $source = LabImsTransport::SOURCE_CONNECT;
+                $digest = InvoiceIdentity::digest(['invoice' => $payload, 'mapping' => $map]);
+            }
             $link = app(LabImsTransport::class)->queue((int) $company->id, (int) $stored->branch_id,
-                'sandbox', LabImsTransport::SOURCE_CONNECT, $stored->reference, $digest, $plan['transaction'], $plan['items']);
+                'sandbox', $source, $stored->reference, $digest, $plan['transaction'], $plan['items']);
             $mirror = DB::table('fbr_pos_transactions')->where('company_id', $company->id)
                 ->where('branch_id', $stored->branch_id)->where('id', $link->transaction_id)->first();
             abort_unless($mirror && $link->environment === 'sandbox', 409);
@@ -92,7 +98,7 @@ final class LabImsBridge
             return null;
         }
         $verified = DB::table('lab_ims_dispatch_links')->where($scope)->where('id', $link->dispatch_link_id)
-            ->whereIn('source', [LabImsTransport::SOURCE_CONNECT, 'vendor'])
+            ->whereIn('source', [LabImsTransport::SOURCE_CONNECT, ImsSaleProfile::SOURCE, 'vendor'])
             ->where('source_hash', hash('sha256', $record->reference))
             ->where('transaction_id', $link->transaction_id)->where('payload_hash', $link->frozen_digest)->exists();
         if (! $verified || ! (bool) $record->dispatch_intended

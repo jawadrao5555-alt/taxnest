@@ -2,6 +2,9 @@
 const connectLocalMode = process.env.TAXNEST_CONNECT_LOCAL_API_ENABLED === '1';
 const connectLocalToken = connectLocalMode ? process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN : undefined;
 const connectSandboxIntake = connectLocalMode && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_INTAKE_ENABLED === '1';
+const connectSandboxIms = connectSandboxIntake && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_ENABLED === '1';
+const connectSandboxImsRecovery = connectSandboxIms || (connectSandboxIntake && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_RECOVERY_ENABLED === '1');
+const connectLabSetupUrl = process.env.TAXNEST_CONNECT_LAB_SETUP_AGENT_URL;
 const connectSandboxToken = connectSandboxIntake ? process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN : undefined;
 delete process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
 delete process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN;
@@ -411,6 +414,50 @@ let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let connectLocalCapabilities = null;
+let connectPrintScope = null;
+let connectPrinterBusy = false;
+
+function connectSetupWindow(event) {
+  const web = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+  return web && event.sender === web && event.senderFrame === web.mainFrame
+    && event.senderFrame.url === require('node:url').pathToFileURL(path.join(__dirname, 'index.html')).href;
+}
+
+ipcMain.handle('connect-lab-options', event => {
+  if (!connectSetupWindow(event)) return null;
+  const setup = require('./src/connect-lab-setup');
+  const id = setup.setupPort(connectLabSetupUrl) ? setup.setupDeviceId(getDeviceUid()) : null;
+  return { id, pc: id ? os.hostname() : null, canPrint: !!connectPrintScope };
+});
+
+ipcMain.handle('connect-lab-heartbeat', async (event, credential) => {
+  if (!connectSetupWindow(event)) return false;
+  return require('./src/connect-lab-setup').sendSetupHeartbeat(connectLabSetupUrl, getDeviceUid(), credential);
+});
+
+ipcMain.handle('connect-ims-print', async (event, id) => {
+  if (!connectSetupWindow(event) || connectPrinterBusy || !connectPrintScope) return 'unavailable';
+  connectPrinterBusy = true;
+  try {
+    const scope = connectPrintScope;
+    const printer = getMigratedAgentConfig()?.receiptPrinter;
+    const active = () => {
+      const state = require('./src/agent').getLocalConnectState(scope);
+      return state.paired && state.running && getMigratedAgentConfig()?.receiptPrinter === printer;
+    };
+    const relay = require('./src/connect-local-relay').makeSandboxIntakeRelay({
+      agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken, imsDeviceUid: scope.deviceUid, imsCompanyId: String(scope.companyId), imsSubmit: false });
+    return await require('./src/connect-receipt-print').printSandboxAcknowledgement({
+      id, recover: recoveryId => relay.send('GET', { recoveryId, ims: true }), scopeActive: active,
+      printer, printers: getLocalPrinters, qr: value => require('qrcode').toDataURL(value),
+      confirm: async (name, invoice) => (await dialog.showMessageBox(mainWindow, {
+        type: 'question', buttons: ['Cancel', 'Print one copy'], defaultId: 0, cancelId: 0,
+        message: 'Print sandbox acknowledgement for ' + invoice + ' on ' + name + '?',
+        detail: 'Checking status never prints. This action can produce another copy if you already printed it.' })).response === 1,
+      print: printHtmlSilent,
+    });
+  } catch { return 'unavailable'; } finally { connectPrinterBusy = false; }
+});
 
 async function maybeStartConnectLocalCapabilities(scope) {
   if (!connectLocalMode) return;
@@ -421,10 +468,14 @@ async function maybeStartConnectLocalCapabilities(scope) {
     const { getLocalConnectState } = require('./src/agent');
     const listener = await startConnectLocalCapabilities({
       enabled: true, token: connectLocalToken, port, readState: () => getLocalConnectState(scope),
-      ...(connectSandboxIntake ? { intake: { agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken } } : {}),
+      ...(connectSandboxIntake ? { intake: { agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken,
+        ...(connectSandboxImsRecovery ? { imsDeviceUid: scope.deviceUid, imsCompanyId: String(scope.companyId), imsSubmit: connectSandboxIms } : {}) } } : {}),
     });
     if (isQuitting) listener.close();
-    else connectLocalCapabilities = listener;
+    else {
+      connectLocalCapabilities = listener;
+      if (connectSandboxImsRecovery) connectPrintScope = scope;
+    }
   } catch {
     // A disabled, invalid or occupied probe must not affect the regular Agent.
     console.warn('[connect-local] capability listener unavailable');

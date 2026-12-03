@@ -45,7 +45,7 @@ class SyncFbrPosOfflineInvoicesJob implements ShouldQueue
         $transactions = FbrPosTransaction::whereIn('fbr_status', ['offline', 'pending', 'failed'])
             ->whereNull('fbr_invoice_number')
             ->where(function ($q) {
-                $q->whereNull('invoice_mode')->orWhere('invoice_mode', '!=', 'local');
+                $q->whereNull('invoice_mode')->orWhereNotIn('invoice_mode', ['local', \App\Services\TaxNestConnect\ImsSaleProfile::MODE]);
             })
             // Persistent cap: skip bills that have exhausted their automated retry budget.
             // They stay in the Fail Queue and are recoverable via manual retry.

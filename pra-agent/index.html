@@ -185,6 +185,21 @@
     <div id="errorBox" class="error-text" style="display:none;"></div>
   </div>
 
+  <div class="card" id="connectLabCard" hidden>
+    <h3>Lab sandbox setup</h3>
+    <p id="connectLabDevice"></p>
+    <label>Setup key from the signed-in Health owner
+      <input type="password" autocomplete="off" id="connectLabKey" maxlength="77">
+    </label>
+    <button type="button" class="btn" id="connectLabSend">Check this device with reporting OFF</button>
+    <p id="connectLabResult" role="status"></p>
+  </div>
+  <div class="card" id="connectPrintCard" hidden>
+    <h3>Sandbox IMS acknowledgement</h3>
+    <label>Original external invoice ID <input type="text" id="connectPrintId" maxlength="128"></label>
+    <button type="button" class="btn" id="connectPrint">Recover and print one copy</button>
+    <p id="connectPrintResult" role="status"></p>
+  </div>
   <div class="card">
     <h3>Configuration</h3>
     <label>Server URL</label>
@@ -458,7 +473,37 @@
     });
   }
 
+  async function refreshConnectOptions() {
+    const options = await window.agentAPI.connectLabOptions();
+    $('connectLabCard').hidden = !options?.id;
+    $('connectPrintCard').hidden = !options?.canPrint;
+    if (options?.id) $('connectLabDevice').textContent = 'PC ' + options.pc + ' · Device setup ID ' + options.id;
+  }
+  void refreshConnectOptions().catch(() => {});
+  $('connectLabSend').onclick = async () => {
+    const key = $('connectLabKey').value;
+    $('connectLabKey').value = '';
+    $('connectLabSend').disabled = true;
+    try {
+      const ok = await window.agentAPI.connectLabHeartbeat(key);
+      $('connectLabResult').textContent = ok ? 'Device seen in sandbox. Fiscal reporting remains OFF.'
+        : 'Setup unavailable. Check the reviewed device, branch and key expiry.';
+    } finally { $('connectLabSend').disabled = false; }
+  };
+  $('connectPrint').onclick = async () => {
+    $('connectPrint').disabled = true;
+    try {
+      const status = await window.agentAPI.printConnectAcknowledgement($('connectPrintId').value);
+      $('connectPrintResult').textContent = ({
+        sent_to_printer: 'Sent to the selected printer. Check the paper copy.',
+        print_outcome_unknown: 'Print outcome unknown. Check the printer before requesting another copy.',
+        cancelled: 'Print cancelled.', no_acknowledgement: 'No verified local acknowledgement is available.',
+        printer_unavailable: 'The configured receipt printer is unavailable.',
+      })[status] || 'Printing is unavailable for this device.';
+    } finally { $('connectPrint').disabled = false; }
+  };
   function renderStatus(s) {
+    void refreshConnectOptions().catch(() => {});
     const mode = window.TaxNestImsVisibility.imsMode(s);
     $('imsDeviceInfo').textContent = 'This PC: ' + (s.deviceUid || 'Not paired') + ' · ' + (s.localIms || []).map(x=>x.url).join(' · ');
     $('imsRoutingNote').textContent = s.serverInfo?.product_type === 'pos'

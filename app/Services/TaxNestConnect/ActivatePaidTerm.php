@@ -13,8 +13,8 @@ use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
- * Internal activation for an already reviewed first-term purchase. Not a
- * payment approval, renewal, fiscal grant or public billing endpoint.
+ * Activation for an already reviewed purchase. An explicitly approved early
+ * renewal starts when the original active paid term ends.
  */
 final class ActivatePaidTerm
 {
@@ -58,6 +58,9 @@ final class ActivatePaidTerm
                 throw new LogicException('Connect purchase review time no longer matches the original proof.');
             }
             $startsAt = CarbonImmutable::parse($reviewedAt);
+            if ($proof->connect_renews_term_id) {
+                $startsAt = PaidRenewal::startsAt($proof, $service, $startsAt);
+            }
             $endsAt = $startsAt->addMonthsNoOverflow($months);
             $now = now();
             $source = 'connect-purchase:'.$reference;
@@ -72,7 +75,7 @@ final class ActivatePaidTerm
                 // A revoked or expired term may be recovered, but never revived.
                 return $existing;
             }
-            if ($startsAt->isAfter($now) || ! $endsAt->isAfter($now)) {
+            if ((! $proof->connect_renews_term_id && $startsAt->isAfter($now)) || ! $endsAt->isAfter($now)) {
                 throw new LogicException('A new Connect term must be within its reviewed paid period.');
             }
             $overlap = (clone $scope)->where('starts_at_epoch', '<', $endsAt->timestamp)

@@ -75,6 +75,9 @@
             'sm:grid-cols-3' => $layout === 'classic',
             'max-w-xl' => $layout === 'fast_reception',
         ])>
+            @if (\App\Services\TaxNestConnect\LabSandboxEnrollment::available() && ($healthRole ?? '') === \App\Services\HealthAccessService::ROLE_OWNER && Route::has('connect.lab-setup.index'))
+                <a href="{{ route('connect.lab-setup.index') }}" class="rounded-xl border border-gray-300 p-4 font-semibold dark:border-gray-700">Lab sandbox device setup</a>
+            @endif
             @if($imsReceiptsAvailable ?? false)
                 <a href="{{ route('health.lab.ims-receipts') }}" class="rounded-xl border border-gray-300 p-4 font-semibold dark:border-gray-700">{{ __('lab_ims_receipt.title') }}</a>
             @endif

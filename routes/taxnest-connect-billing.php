@@ -27,7 +27,7 @@ foreach ([
     'web' => ['di', ['auth', 'company', 'company.approval']],
     'pos' => ['pos', ['pos.auth', 'company.approval']],
     'fbrpos' => ['fbr-pos', ['fbrpos.auth', 'company.approval', \App\Http\Middleware\SchoolWorkspace::class]],
-    'health' => ['health', ['health.auth', 'company.approval']],
+    'health' => ['health', ['health.auth', 'company.approval', 'health.can:billing.manage']],
     'schoolerp' => [\App\Support\SchoolErpPanel::PREFIX, [\App\Http\Middleware\SchoolErpAccess::class]],
 ] as $guard => [$prefix, $middleware]) {
     Route::prefix($prefix.'/connect/billing/quotes')->name($guard.'.connect.purchase.')

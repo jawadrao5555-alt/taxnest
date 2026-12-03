@@ -267,6 +267,24 @@ final class TaxNestConnectPurchaseTest extends TestCase
         }
     }
 
+    public function test_health_staff_cannot_access_owner_billing_even_with_delegated_billing_permission(): void
+    {
+        [, , $adminUrl, , $company] = $this->start();
+        $company->forceFill(['product_type' => 'erps', 'erps_vertical' => 'health', 'health_org_type' => 'lab'])->save();
+        $index = '/health/connect/billing/quotes';
+        $url = $index.'/'.basename($adminUrl);
+        foreach (['health_nurse', 'health_admin'] as $role) {
+            $staff = User::factory()->create(['company_id' => $company->id, 'role' => 'staff', 'is_active' => true]);
+            $staff->forceFill(['health_role' => $role, 'health_permissions' => json_encode(['billing.manage'])])->save();
+            $this->actingAs($staff->fresh(), 'health')->getJson($index)->assertForbidden();
+            $this->getJson($url)->assertForbidden();
+            $this->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertForbidden();
+        }
+        $this->assertDatabaseCount('payment_proofs', 0);
+        $this->assertDatabaseCount('scoped_product_entitlements', 0);
+        self::assertSame([], Storage::disk('local')->allFiles());
+    }
+
     public function test_default_off_and_expiry_do_not_collect_evidence(): void
     {
         [$owner, , , $url] = $this->start();

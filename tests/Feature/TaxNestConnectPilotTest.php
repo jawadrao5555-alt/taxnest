@@ -118,7 +118,28 @@ final class TaxNestConnectPilotTest extends TestCase
         $vendor = ['Authorization' => 'Bearer '.$rotated];
         $this->getJson(self::API.'/'.$reference, $vendor)->assertOk();
         $pollUrl = '/api/agent/pending-invoices?device_uid='.$device;
+        $connectLink = DB::table('connect_ims_links')->where('reference', $reference)->first();
+        $dispatchLink = DB::table('lab_ims_dispatch_links')->where('id', $connectLink->dispatch_link_id);
+        $this->assertSame('connect', $dispatchLink->value('source'));
+        // Both the current origin and earlier correlated draft mirrors must pause.
+        // The Lab branch itself stays authorized and the Agent has not claimed yet.
+        foreach (['connect', 'vendor'] as $origin) {
+            (clone $dispatchLink)->update(['source' => $origin]);
+            foreach (['taxnest-connect.lab_ims_pilot', 'taxnest-connect.enabled'] as $switch) {
+                config([$switch => false]);
+                $beforePause = $this->fiscalState();
+                $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 0);
+                $this->assertSame($beforePause, $this->fiscalState());
+                $this->assertDatabaseMissing('fbr_pos_submission_evidence', [
+                    'transaction_id' => $connectLink->transaction_id,
+                ]);
+                config([$switch => true]);
+            }
+        }
+        $dispatchLink->update(['source' => 'connect']);
         $poll = $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 1);
+        config(['taxnest-connect.lab_ims_pilot' => false]);
+
         $callback = [
             'transaction_id' => $poll->json('invoices.0.transaction_id'),
             'device_uid' => $device,
@@ -133,6 +154,7 @@ final class TaxNestConnectPilotTest extends TestCase
         $number = '9999992611301234564520';
         $this->postJson($callbackUrl, $callback + ['success' => true, 'pra_invoice_number' => $number,
             'response' => ['Code' => '100', 'InvoiceNumber' => $number]], $agent)->assertOk();
+        config(['taxnest-connect.lab_ims_pilot' => true]);
         $this->assertOrdinaryPosQuotaLeavesOneSlot($company);
         $this->assertDatabaseHas('fbr_pos_transactions', ['id' => $regularSale->id, 'fbr_status' => 'local']);
         $receiptUrl = self::API.'/'.$reference;

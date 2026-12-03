@@ -52,7 +52,7 @@ final class LabImsBridge
             $plan = app(VendorFbrMirrorPlan::class)->fromInvoice($stored->reference, $payload, $map);
             $digest = InvoiceIdentity::digest(['invoice' => $payload, 'mapping' => $map]);
             $link = app(LabImsTransport::class)->queue((int) $company->id, (int) $stored->branch_id,
-                'sandbox', 'vendor', $stored->reference, $digest, $plan['transaction'], $plan['items']);
+                'sandbox', LabImsTransport::SOURCE_CONNECT, $stored->reference, $digest, $plan['transaction'], $plan['items']);
             $mirror = DB::table('fbr_pos_transactions')->where('company_id', $company->id)
                 ->where('branch_id', $stored->branch_id)->where('id', $link->transaction_id)->first();
             abort_unless($mirror && $link->environment === 'sandbox', 409);
@@ -78,7 +78,8 @@ final class LabImsBridge
             return null;
         }
         $verified = DB::table('lab_ims_dispatch_links')->where($scope)->where('id', $link->dispatch_link_id)
-            ->where('source', 'vendor')->where('source_hash', hash('sha256', $record->reference))
+            ->whereIn('source', [LabImsTransport::SOURCE_CONNECT, 'vendor'])
+            ->where('source_hash', hash('sha256', $record->reference))
             ->where('transaction_id', $link->transaction_id)->where('payload_hash', $link->frozen_digest)->exists();
         if (! $verified || ! (bool) $record->dispatch_intended
             || $record->environment !== 'sandbox' || $record->service !== 'fbr_pos') {

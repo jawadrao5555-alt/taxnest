@@ -888,6 +888,7 @@ class AgentController extends Controller
                     ->whereColumn('lab_ims_dispatch_links.branch_id', 'fbr_pos_transactions.branch_id')
                     ->where('lab_ims_dispatch_links.company_id', $company->id)
                     ->where('lab_ims_dispatch_links.device_uid', $deviceUid);
+                \App\Services\LabImsTransport::restrictAgentDispatch($linked);
             }))
             ->whereNull('fbr_invoice_number')
             ->whereNull('fbr_submission_hash')

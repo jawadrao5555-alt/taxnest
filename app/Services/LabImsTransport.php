@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Company;
 use App\Models\FbrPosTransaction;
 use App\Models\FbrPosTransactionItem;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -16,6 +17,8 @@ use Illuminate\Validation\ValidationException;
  */
 final class LabImsTransport
 {
+    public const SOURCE_CONNECT = 'connect';
+
     public static function profile(Company $company, int $branch, string $environment): ?object
     {
         if (! in_array($environment, ['sandbox', 'production'], true)
@@ -48,7 +51,7 @@ final class LabImsTransport
         int $companyId, int $branch, string $environment, string $source, string $sourceId,
         string $frozenDigest, array $header, array $items,
     ): object {
-        if (! in_array($source, ['vendor', 'native'], true) || $sourceId === '' || strlen($sourceId) > 128
+        if (! in_array($source, ['vendor', 'native', self::SOURCE_CONNECT], true) || $sourceId === '' || strlen($sourceId) > 128
             || ! preg_match('/\A[a-f0-9]{64}\z/', $frozenDigest) || empty($items)) {
             throw ValidationException::withMessages(['invoice' => 'A finalized source invoice and its validated lines are required.']);
         }
@@ -97,10 +100,30 @@ final class LabImsTransport
         }, 3);
     }
 
+    /** Exclude paused Connect work before the Agent poll limit and recheck at claim. */
+    public static function restrictAgentDispatch(Builder $links): Builder
+    {
+        if (config('taxnest-connect.enabled') === true && config('taxnest-connect.lab_ims_pilot') === true) {
+            return $links;
+        }
+
+        $links->where('lab_ims_dispatch_links.source', '!=', self::SOURCE_CONNECT);
+        if (Schema::hasTable('connect_ims_links')) {
+            // Earlier draft mirrors used the shared vendor source. Keep these paused too.
+            $links->whereNotExists(fn (Builder $connect) => $connect->selectRaw('1')->from('connect_ims_links')
+                ->whereColumn('connect_ims_links.company_id', 'lab_ims_dispatch_links.company_id')
+                ->whereColumn('connect_ims_links.branch_id', 'lab_ims_dispatch_links.branch_id')
+                ->whereColumn('connect_ims_links.transaction_id', 'lab_ims_dispatch_links.transaction_id'));
+        }
+
+        return $links;
+    }
+
     public static function allowedAgentBill(Company $company, FbrPosTransaction $bill, ?string $deviceUid): bool
     {
         $link = self::link($company, $bill);
         $profile = $link && $deviceUid && $link->device_uid === $deviceUid
+            && self::restrictAgentDispatch(DB::table('lab_ims_dispatch_links')->where('id', $link->id))->exists()
             ? self::profile($company, (int) $bill->branch_id, $link->environment) : null;
 
         return $profile && $profile->pos_id === $link->pos_id && $profile->device_uid === $link->device_uid;

@@ -14,3 +14,10 @@ The guarded admin-session endpoints are `GET` and `POST /admin/connect/billing/c
 ### Reserved payment proof purpose
 
 `connect_purchase` is reserved in the existing payment-proof model. The legacy proof upload, review, download, rejection, and base-renewal list do not accept or process it. Legacy NULL and unclassified historical types retain their base-renewal classification; existing add-ons retain their fulfilment paths. No Connect proof creation or approval route exists yet. The independent approval path must atomically bind the reviewed proof to the same tenant and exact immutable quote, keep replay idempotent and reserve base subscription assignment exclusively for the base product; only a supported scoped grant can satisfy Connect entitlement.
+
+
+### Internal Connect purchase documents
+
+The shared verified-document writer now has a separate Connect-only entry point for an already-reviewed proof bound to an immutable same-company quote. This entry point is default OFF and is not exposed by any route. It requires the original authorized billing reviewer, a transaction and an exact positive quoted paisa amount. It reuses the existing immutable subscription invoice/payment tables without assigning a base subscription. Both snapshots retain the original quote reference/digest; replay returns the same documents and fails if their attribution no longer matches. Package-only billing continues to include legacy null-kind charges but excludes independent Connect documents.
+
+This foundation does not create or approve a payment proof, activate service, or meter invoices. Before wiring an approval flow, implement proof intake, reviewed cross-product transfer reconciliation, and atomic quote/proof/document/entitlement processing with a separate access policy. Keep provider acceptance distinct from local acknowledgement and do not bill sandbox, replay, recovery, or printing.

@@ -21,8 +21,17 @@ final class TaxNestConnectPilotTest extends TestCase
 
     private const API = '/api/connect/v1/invoices';
 
-    public function test_synthetic_pilot_replay_claim_timeout_and_acknowledgement(): void
+    private bool $universal = false;
+
+    public static function invoiceSchemas(): array
     {
+        return ['legacy Lab vendor' => [false], 'universal IMS' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invoiceSchemas')]
+    public function test_synthetic_pilot_replay_claim_timeout_and_acknowledgement(bool $universal): void
+    {
+        $this->universal = $universal;
         Http::fake();
         $this->withoutVite();
         $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-30T19:00:00+05:00'));
@@ -88,6 +97,26 @@ final class TaxNestConnectPilotTest extends TestCase
         $agent = ['Authorization' => 'Bearer '.$agentSecret];
         $this->postJson(self::API, $this->invoice(), ['Authorization' => 'Bearer invalid'])->assertUnauthorized();
 
+        if ($universal) {
+            $invoice = $this->invoice();
+            foreach ([
+                ['item_type' => 'goods'],
+                ['item_code' => 'QA-UNAPPROVED'],
+                ['pct_code' => '11111111'],
+            ] as $badLine) {
+                $invalid = $invoice;
+                $invalid['lines'][0] = array_replace($invalid['lines'][0], $badLine);
+                $this->postJson(self::API, $invalid, $vendor)->assertUnprocessable();
+            }
+            $this->postJson(self::API, [...$invoice, 'received_amount' => '100.00'], $vendor)->assertUnprocessable();
+            config(['taxnest-connect.lab_ims_pilot' => false]);
+            $this->postJson(self::API, $invoice, $vendor)->assertUnprocessable();
+            config(['taxnest-connect.lab_ims_pilot' => true]);
+            $this->assertDatabaseCount('connect_invoice_inbox', 0);
+            $this->assertDatabaseCount('connect_ims_links', 0);
+            $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
+        }
+
         $reference = $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)
             ->assertJsonPath('status', 'pending')->assertJsonPath('reported', false)
             ->assertJsonPath('fiscal_number', null)->json('reference');
@@ -140,6 +169,13 @@ final class TaxNestConnectPilotTest extends TestCase
         $poll = $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 1);
         config(['taxnest-connect.lab_ims_pilot' => false]);
 
+        if ($universal) {
+            $payload = $poll->json('invoices.0.payload');
+            $this->assertEquals(116, $payload['TotalBillAmount']);
+            $this->assertEquals(16, $payload['Items'][0]['TaxCharged']);
+            $this->assertSame('12345678', $payload['Items'][0]['PCTCode']);
+            $this->assertSame('Test Service', $payload['Items'][0]['ItemName']);
+        }
         $callback = [
             'transaction_id' => $poll->json('invoices.0.transaction_id'),
             'device_uid' => $device,
@@ -293,7 +329,7 @@ final class TaxNestConnectPilotTest extends TestCase
 
     private function invoice(): array
     {
-        return [
+        $invoice = [
             'external_invoice_id' => 'QA-452-001',
             'issued_at' => '2026-11-30T18:00:00+05:00',
             'currency' => 'PKR',
@@ -302,5 +338,13 @@ final class TaxNestConnectPilotTest extends TestCase
             'subtotal' => '100.00', 'discount_amount' => '0.00', 'tax_amount' => '16.00',
             'invoice_total' => '116.00', 'received_amount' => '116.00', 'payment_method' => 'cash',
         ];
+        if ($this->universal) {
+            $invoice['schema_version'] = 'connect-ims-v1';
+            unset($invoice['lines'][0]['service_code']);
+            $invoice['lines'][0] += ['item_code' => 'QA-SVC', 'item_type' => 'service',
+                'item_name' => 'Vendor label not a fiscal classification', 'tax_rate' => '16.00'];
+        }
+
+        return $invoice;
     }
 }

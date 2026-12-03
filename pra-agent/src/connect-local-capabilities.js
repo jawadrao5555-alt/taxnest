@@ -2,8 +2,10 @@
 
 const { timingSafeEqual } = require('node:crypto');
 const { createServer } = require('node:http');
+const { makeSandboxIntakeRelay, MAX_BYTES, RECOVERY_HEADER, externalId } = require('./connect-local-relay');
 
 const endpoint = '/connect/local/v1/capabilities';
+const invoices = '/connect/local/v1/invoices';
 const tokenPattern = /^tn_local_[a-f0-9]{64}$/;
 
 async function startConnectLocalCapabilities({
@@ -11,6 +13,7 @@ async function startConnectLocalCapabilities({
     token,
     port = 0,
     readState,
+    intake,
 } = {}) {
     if (enabled !== true) {
         return null;
@@ -21,6 +24,8 @@ async function startConnectLocalCapabilities({
         throw new TypeError('Connect Local API requires a scoped credential, port and state provider');
     }
 
+    const relay = intake === undefined ? null : makeSandboxIntakeRelay(intake);
+    let activeRelays = 0;
     const expected = Buffer.from('Bearer ' + token);
     const server = createServer(async (req, res) => {
         function reply(code, body) {
@@ -50,13 +55,16 @@ async function startConnectLocalCapabilities({
             || Object.keys(req.headers).some(key => key.startsWith('x-forwarded-') || key.startsWith('sec-fetch-'))) {
             return reply(403, { error: 'local_connection_required' });
         }
-        if (req.method !== 'GET' || req.url !== endpoint) {
+        const capabilities = req.method === 'GET' && req.url === endpoint;
+        const submit = relay && req.method === 'POST' && req.url === invoices;
+        const recover = relay && req.method === 'GET' && req.url === invoices + '/recovery';
+        if (!capabilities && !submit && !recover) {
             return reply(404, { error: 'not_found' });
         }
 
         // Status/capability requests have no body or expectation handshake.
         if (req.headers['transfer-encoding'] !== undefined
-            || (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0')
+            || (!submit && req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0')
             || req.headers.expect !== undefined) {
             return reply(400, { error: 'body_not_allowed' });
         }
@@ -67,6 +75,58 @@ async function startConnectLocalCapabilities({
             return reply(401, { error: 'unauthorized' });
         }
 
+        if (!capabilities) {
+            if (activeRelays >= 4) return reply(503, { error: 'sandbox_intake_busy' });
+            activeRelays++;
+            try {
+                let invoice, recoveryId;
+                if (submit) {
+                    const length = req.headers['content-length'];
+                    if (headerCount('content-length') !== 1 || !/^[1-9][0-9]{0,5}$/.test(length ?? '')
+                        || Number(length) > MAX_BYTES) return reply(413, { error: 'invalid_body_size' });
+                    if (headerCount('content-type') !== 1
+                        || !/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? '')
+                        || req.headers['content-encoding'] !== undefined) return reply(415, { error: 'json_required' });
+                    const chunks = [];
+                    let size = 0;
+                    const timer = setTimeout(() => req.destroy(), 5000);
+                    try {
+                        for await (const chunk of req) {
+                            size += chunk.length;
+                            if (size > Number(length)) return reply(400, { error: 'invalid_invoice' });
+                            chunks.push(chunk);
+                        }
+                        invoice = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+                    } catch {
+                        if (!res.destroyed) return reply(400, { error: 'invalid_invoice' });
+                        return;
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                    if (size !== Number(length) || !invoice || Array.isArray(invoice) || typeof invoice !== 'object'
+                        || typeof invoice.external_invoice_id !== 'string' || !externalId.test(invoice.external_invoice_id)) {
+                        return reply(422, { error: 'invalid_invoice' });
+                    }
+                } else {
+                    recoveryId = req.headers[RECOVERY_HEADER];
+                    if (headerCount(RECOVERY_HEADER) !== 1 || typeof recoveryId !== 'string' || !externalId.test(recoveryId)) {
+                        return reply(422, { error: 'invalid_external_invoice_id' });
+                    }
+                }
+                // Re-evaluate after reading the request: pairing may have changed while its body arrived.
+                const state = readState();
+                if (state?.paired !== true || state.running !== true) {
+                    return reply(503, { error: 'agent_scope_unavailable' });
+                }
+                const result = await relay(req.method, { invoice, recoveryId });
+                return reply(result.status, result.body);
+            } catch {
+                return reply(503, { error: 'agent_scope_unavailable' });
+            } finally {
+                activeRelays--;
+            }
+        }
+
         try {
             const state = readState();
             // Whitelist scalar state only. Never return the Agent's full configuration or diagnostics.
@@ -75,6 +135,7 @@ async function startConnectLocalCapabilities({
                 agent_paired: state?.paired === true,
                 agent_running: state?.running === true,
                 fiscal_dispatch_supported: false,
+                ...(relay ? { sandbox_intake_supported: true, sandbox_recovery_supported: true } : {}),
             });
         } catch {
             return reply(503, { error: 'agent_state_unavailable' });

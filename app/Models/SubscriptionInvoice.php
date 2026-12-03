@@ -30,11 +30,11 @@ class SubscriptionInvoice extends Model
         });
     }
 
-    /** Retain ambiguous legacy charges while excluding positively identified add-on sales. */
+    /** Retain ambiguous legacy charges while excluding positively identified independent sales. */
     public function scopePackageCharge(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
     {
         return $query->where(function ($q) {
-            $q->whereNull('document_snapshot->kind')->orWhereNotIn('document_snapshot->kind', PaymentProof::ADDON_KINDS);
+            $q->whereNull('document_snapshot->kind')->orWhereNotIn('document_snapshot->kind', [...PaymentProof::ADDON_KINDS, PaymentProof::CONNECT_PURCHASE]);
         });
     }
 

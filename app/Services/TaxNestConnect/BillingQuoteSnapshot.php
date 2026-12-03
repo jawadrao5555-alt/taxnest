@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Services\TaxNestConnect;
+
+final class BillingQuoteSnapshot
+{
+    public const SERVICES = ['fbr_pos_ims', 'fbr_di', 'pra_eims'];
+
+    /** JSON engines may normalize ordering and whitespace. Verify v1 logical bytes. */
+    public static function verified(object $quote): ?array
+    {
+        try {
+            $decoded = json_decode($quote->snapshot, true, flags: JSON_THROW_ON_ERROR);
+            $keys = ['version', 'currency', 'service', 'term_months', 'subtotal_minor', 'discount_minor',
+                'quoted_total_minor', 'invoice_allowance', 'overage_unit_minor', 'expires_on'];
+            if (! is_array($decoded) || count($decoded) !== count($keys)) {
+                return null;
+            }
+            $terms = [];
+            foreach ($keys as $key) {
+                if (! array_key_exists($key, $decoded)) {
+                    return null;
+                }
+                $terms[$key] = $decoded[$key];
+            }
+
+            return $terms['version'] === 1 && is_string($quote->snapshot_hash)
+                && hash_equals($quote->snapshot_hash, hash('sha256', json_encode($terms, JSON_THROW_ON_ERROR)))
+                ? $terms : null;
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+}

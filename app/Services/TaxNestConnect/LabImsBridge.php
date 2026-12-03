@@ -49,7 +49,9 @@ final class LabImsBridge
             abort_unless(is_array($map) && $map !== [], 409, 'Approved pilot tax mapping required.');
             $payload = json_decode(Crypt::decryptString($stored->payload_encrypted), true, 512, JSON_THROW_ON_ERROR);
             abort_unless(hash_equals($stored->payload_hash, InvoiceIdentity::digest($payload)), 409);
-            $plan = app(VendorFbrMirrorPlan::class)->fromInvoice($stored->reference, $payload, $map);
+            $plan = ($payload['schema_version'] ?? null) === 'connect-ims-v1'
+                ? UniversalImsPlan::forLabDispatch($stored->reference, $payload, $map)
+                : app(VendorFbrMirrorPlan::class)->fromInvoice($stored->reference, $payload, $map);
             $digest = InvoiceIdentity::digest(['invoice' => $payload, 'mapping' => $map]);
             $link = app(LabImsTransport::class)->queue((int) $company->id, (int) $stored->branch_id,
                 'sandbox', LabImsTransport::SOURCE_CONNECT, $stored->reference, $digest, $plan['transaction'], $plan['items']);

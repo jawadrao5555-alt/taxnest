@@ -1,3 +1,11 @@
+// Keep process-scoped QA credentials out of spawned renderer/utility environments.
+const connectLocalMode = process.env.TAXNEST_CONNECT_LOCAL_API_ENABLED === '1';
+const connectLocalToken = connectLocalMode ? process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN : undefined;
+const connectSandboxIntake = connectLocalMode && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_INTAKE_ENABLED === '1';
+const connectSandboxToken = connectSandboxIntake ? process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN : undefined;
+delete process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
+delete process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN;
+
 const { app, BrowserWindow, Tray, Menu, ipcMain, Notification, nativeImage, shell, dialog, safeStorage } = require('electron');
 
 // Silent printing from a hidden window renders BLANK pages on some Windows
@@ -405,16 +413,15 @@ let isQuitting = false;
 let connectLocalCapabilities = null;
 
 async function maybeStartConnectLocalCapabilities(scope) {
-  if (process.env.TAXNEST_CONNECT_LOCAL_API_ENABLED !== '1') return;
-  const token = process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
-  delete process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
+  if (!connectLocalMode) return;
   const port = Number(process.env.TAXNEST_CONNECT_LOCAL_API_PORT);
   if (!scope || !Number.isInteger(port) || port < 1024 || port > 65535) return;
   try {
     const { startConnectLocalCapabilities } = require('./src/connect-local-capabilities');
     const { getLocalConnectState } = require('./src/agent');
     const listener = await startConnectLocalCapabilities({
-      enabled: true, token, port, readState: () => getLocalConnectState(scope),
+      enabled: true, token: connectLocalToken, port, readState: () => getLocalConnectState(scope),
+      ...(connectSandboxIntake ? { intake: { agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken } } : {}),
     });
     if (isQuitting) listener.close();
     else connectLocalCapabilities = listener;

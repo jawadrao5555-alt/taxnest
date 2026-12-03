@@ -39,3 +39,19 @@ Still to verify before external release: enabled-route, credential-lifecycle and
 ### Lab IMS pilot shutdown
 
 Turning off the Connect fiscal pilot stops new Connect enqueues and pauses unclaimed Connect Agent work without stopping the separate Lab IMS queue. The global Connect switch also pauses unclaimed Connect work, but disables Connect API lookups. Neither switch recalls a claim already handed to the Agent. For an attempted invoice, reconcile its original reference; do not resend it. To stop new claims for the whole Lab sandbox branch, also disable its Lab IMS route. Before re-enabling the pilot, review unclaimed queued work: those same saved invoices may become eligible again, not new copies.
+
+### Reviewed Lab IMS sandbox submission
+
+On the explicitly authorized Lab pilot branch only, POST a finalized, positive, fully settled `connect-ims-v1` invoice without the preview or intake-only mode. Use the approved service code and declared rate per line; vendor PCT is optional and must match the approved branch mapping if supplied. The existing Lab IMS plan uses the approved service labels and fiscal PCT, and the paired Desktop Agent sends the frozen original invoice. Goods and unmapped services cannot dispatch on this Lab pilot. Other tenants are not enabled by the schema change.
+
+Do not use an invoice ID previously saved in intake-only mode. Keep the first dispatch reference and use the read-only recovery lookup on timeout; even a fiscal number from a paired local acknowledgement is not independent central verification. Do not use production credentials or treat a synthetic result as FBR acceptance.
+
+### Authorized Lab sandbox preflight
+
+The Cloud API and Lab IMS pilot default OFF. In an isolated sandbox instance, the operator can explicitly set `TAXNEST_CONNECT_SANDBOX_ENABLED=true` for sandbox intake. Keep `TAXNEST_CONNECT_LAB_IMS_SANDBOX_PILOT=false` until a Lab sandbox POS ID, exact reviewed paired device, enabled Lab sandbox route and approved service classification/rate are all verified. The company/branch/service map comes from `TAXNEST_CONNECT_LAB_SERVICE_MAPS` as a JSON object keyed by company ID, branch ID, then service code; each entry has string fields `pct`, `rate` and `name`. Missing or malformed JSON leaves no approved map. The existing independent Lab vendor fiscal route must remain off for this pilot scope. These controls do not add production access.
+
+Windows CI currently provides native build evidence, not a downloadable installer. Use a privately built exact-SHA installer in a clean Windows QA instance. Verify the Agent is paired to the sandbox Lab branch before any invoice; the standard School/Hospital/retail pairing path is not documented as Lab onboarding. Do not change an ERP company's product to force pairing.
+
+### Desktop Local API intake rehearsal
+
+In the isolated QA setup only, the existing Agent pairing must point to `http://127.0.0.1:<port>/api/agent`. The optional Local API binds only to numeric loopback and requires a separate local bearer, not the native Agent pairing credential. An additional sandbox-scoped Connect bearer is required to relay invoices to the fixed loopback Cloud API. Both listeners and relay are opt-in; keep fiscal dispatch OFF. Set `TAXNEST_CONNECT_LOCAL_API_ENABLED=1`, `TAXNEST_CONNECT_LOCAL_API_PORT`, and the private `TAXNEST_CONNECT_LOCAL_API_TOKEN`. For relay also set `TAXNEST_CONNECT_LOCAL_SANDBOX_INTAKE_ENABLED=1` and the separate private `TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN`; use only ephemeral QA credentials. The native client can POST `/connect/local/v1/invoices` or GET `/connect/local/v1/invoices/recovery` with the original `X-Connect-External-Invoice-Id` header. After an unclear response, check recovery before replaying the unchanged invoice. This rehearsal cannot print, dispatch fiscally, use a remote Cloud destination, or issue a production credential.

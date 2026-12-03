@@ -180,6 +180,14 @@ try {
         'central_verification' => 'unknown', 'has_fiscal_number' => false, 'has_qr_payload' => false,
     ];
 
+    $step = 'run Agent Local API relay against isolated Laravel';
+    $agent = new Process(['node', $root.'/scripts/rc-connect-local-relay.cjs', $origin], $root,
+        ['CONNECT_LOCAL_QA_TOKEN' => $token], timeout: 15);
+    $agent->run();
+    insist($agent->isSuccessful() && trim($agent->getOutput()) === 'LOCAL RELAY PASS', $step);
+    insist(DB::table('connect_invoice_inbox')->where('dispatch_intended', false)->count() === 2
+        && DB::table('connect_ims_links')->count() === 0 && DB::table('fbr_pos_transactions')->count() === 0, $step);
+    fwrite(STDOUT, "Agent Local API to isolated Laravel passed: exact replay, changed conflict, original recovery, zero fiscal dispatch.\n");
     $step = 'run one CLI submission with built-in exact-payload replay';
     $id = 'DEMO-SOCKET-CLI';
     $submit = $cli($token, ['--local-sandbox', $origin, $id, $known]);
@@ -211,7 +219,7 @@ try {
     insist($revoked->getExitCode() === 1 && trim($revoked->getOutput()) === ''
         && ! str_contains($revoked->getErrorOutput(), $rotated)
         && $http($rotated)->get($api.'/capabilities')->status() === 401, $step);
-    insist(DB::table('connect_invoice_inbox')->count() === 2
+    insist(DB::table('connect_invoice_inbox')->count() === 3
         && DB::table('connect_invoice_inbox')->where('reference', $reference)->count() === 1
         && ! DB::table('connect_invoice_inbox')->where('dispatch_intended', true)->exists(), $step);
     foreach (['connect_ims_links', 'lab_ims_dispatch_links', 'fbr_pos_transactions'] as $table) {

@@ -50,6 +50,31 @@ final class UniversalImsPlan
         return $normalized;
     }
 
+    /**
+     * The reviewed Lab pilot is the first dispatch adapter for the universal
+     * contract. Other goods/services remain preview-only until their own
+     * authorized tax and enrollment contract is available.
+     */
+    public static function forLabDispatch(string $reference, array $input, array $approvedServiceMap): array
+    {
+        $invoice = self::normalize($input);
+        unset($invoice['schema_version']);
+        foreach ($invoice['lines'] as &$line) {
+            $mapping = $approvedServiceMap[$line['item_code']] ?? null;
+            abort_unless($line['item_type'] === 'service' && is_array($mapping)
+                && $line['tax_rate'] === ($mapping['rate'] ?? null)
+                && ($line['pct_code'] === null || $line['pct_code'] === ($mapping['pct'] ?? null)), 422,
+                'A Lab service must match its approved branch classification and tax rate.');
+            // Reuse the Lab planner's canonical name, PCT, receipt timestamp
+            // and settlement checks. The caller cannot substitute item text.
+            $line['service_code'] = $line['item_code'];
+            unset($line['item_code'], $line['item_type'], $line['item_name'], $line['pct_code'], $line['tax_rate']);
+        }
+        unset($line);
+
+        return app(\App\Services\LabIms\VendorFbrMirrorPlan::class)->fromInvoice($reference, $invoice, $approvedServiceMap);
+    }
+
     public static function fromInvoice(array $input): array
     {
         $invoice = self::normalize($input);

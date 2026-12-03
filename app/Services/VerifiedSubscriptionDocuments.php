@@ -2,7 +2,8 @@
 
 namespace App\Services;
 
-use App\Models\{Company, PaymentProof, Subscription, SubscriptionInvoice, SubscriptionPayment};
+use App\Models\{AdminUser, Company, PaymentProof, Subscription, SubscriptionInvoice, SubscriptionPayment};
+use App\Services\TaxNestConnect\BillingQuoteSnapshot;
 use Illuminate\Support\Facades\{DB, Schema};
 
 /** Documents the existing reviewed assignment; does not grant access or move money. */
@@ -69,6 +70,57 @@ final class VerifiedSubscriptionDocuments
         return self::recordDocument($proof, $subscription, $received, $expected, $kind, $purchase, null, $paidOn);
     }
 
+    /** Internal documentary seam for an already-reviewed Connect proof. No approval or access grant. */
+    public static function recordConnectPurchase(int $companyId, int $proofId): SubscriptionInvoice
+    {
+        if (config('taxnest-connect-billing.enabled') !== true || DB::transactionLevel() < 1
+            || session('impersonation.readonly')
+            || ! Schema::hasTable('connect_billing_quotes')
+            || ! Schema::hasColumn('payment_proofs', 'connect_quote_id')
+            || ! Schema::hasColumn('subscription_invoices', 'payment_proof_id')) {
+            throw new \LogicException('Connect documents require enabled billing, full schema and an approval transaction.');
+        }
+        $actor = AdminUser::requireBillingAdministrator();
+        $company = Company::query()->whereKey($companyId)->lockForUpdate()->firstOrFail();
+        $proof = PaymentProof::where('company_id', $company->id)->lockForUpdate()->findOrFail($proofId);
+        if (! $proof->isConnectPurchase() || $proof->status !== 'verified'
+            || $proof->subscription_id !== null || $proof->pricing_plan_id !== null
+            || (int) $proof->verified_by !== (int) $actor->id || ! $proof->verified_at || ! $proof->connect_quote_id) {
+            throw new \LogicException('Connect documents require an exact reviewed quote payment.');
+        }
+        $quote = DB::table('connect_billing_quotes')->where('company_id', $company->id)
+            ->where('id', $proof->connect_quote_id)->lockForUpdate()->first();
+        $terms = $quote ? BillingQuoteSnapshot::verified($quote) : null;
+        $minor = $terms['quoted_total_minor'] ?? null;
+        // Native documents take decimals but proof comparison uses its exact DECIMAL value.
+        if (! is_int($minor) || $minor <= 0 || $minor > 100000000000
+            || ($terms['currency'] ?? null) !== 'PKR'
+            || ! in_array($terms['service'] ?? null, BillingQuoteSnapshot::SERVICES, true)
+            || ! is_string($terms['expires_on'] ?? null)
+            || $proof->verified_at->toDateString() > $terms['expires_on']
+            || $proof->amount !== sprintf('%d.%02d', intdiv($minor, 100), $minor % 100)) {
+            throw new \LogicException('Connect proof does not match the authorized quote and amount.');
+        }
+        $binding = ['reference' => $quote->reference, 'snapshot_hash' => $quote->snapshot_hash];
+        $document = self::recordDocument($proof, null, $minor / 100, $minor / 100,
+            PaymentProof::CONNECT_PURCHASE, $terms, null, connectBinding: $binding);
+        $receipt = $document->payments()->lockForUpdate()->sole();
+        $matches = static fn (array $snapshot) => ($snapshot['kind'] ?? null) === PaymentProof::CONNECT_PURCHASE
+            && ($snapshot['connect_quote']['reference'] ?? null) === $binding['reference']
+            && ($snapshot['connect_quote']['snapshot_hash'] ?? null) === $binding['snapshot_hash']
+            && ($snapshot['payment_proof_id'] ?? null) === (int) $proof->id
+            && ($snapshot['review']['admin_id'] ?? null) === (int) $actor->id
+            && ($snapshot['verified_received'] ?? null) === $proof->amount;
+        if (! $matches($document->document_snapshot ?? []) || ! $matches($receipt->receipt_snapshot ?? [])
+            || ($receipt->receipt_snapshot['invoice_number'] ?? null) !== $document->document_number
+            || ! $document->isPaid() || (int) round($document->amount * 100) !== $minor
+            || (int) round($receipt->amount * 100) !== $minor) {
+            throw new \LogicException('Existing Connect documents do not match the reviewed payment.');
+        }
+
+        return $document;
+    }
+
     private static function recordDocument(
         PaymentProof $proof,
         ?Subscription $subscription,
@@ -79,7 +131,8 @@ final class VerifiedSubscriptionDocuments
         ?array $quote,
         ?\Carbon\CarbonInterface $paidOn = null,
         ?SubscriptionInvoice $legacy = null,
-        ?array $historicalDiscount = null
+        ?array $historicalDiscount = null,
+        ?array $connectBinding = null
     ): SubscriptionInvoice {
         $existing = SubscriptionInvoice::where('payment_proof_id', $proof->id)->lockForUpdate()->first();
         if ($existing) {
@@ -121,7 +174,14 @@ final class VerifiedSubscriptionDocuments
                 'start' => $subscription?->start_date?->toDateString(), 'end' => $subscription?->end_date?->toDateString(),
             ];
         }
-        $prefix = $kind === 'subscription' ? 'SUB-' : 'ADD-';
+        if ($connectBinding !== null) {
+            $common['connect_quote'] = $connectBinding;
+        }
+        $prefix = match ($kind) {
+            'subscription' => 'SUB-',
+            PaymentProof::CONNECT_PURCHASE => 'CON-',
+            default => 'ADD-',
+        };
         if ($legacy) {
             if ((int) $legacy->company_id !== (int) $company->id || (int) $legacy->subscription_id !== (int) $subscription?->id
                 || $legacy->document_snapshot !== null || $legacy->payment_proof_id || $legacy->paid_at

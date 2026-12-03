@@ -22,7 +22,10 @@ final class SandboxIntake
             abort_if($intakeOnly && config('taxnest-connect.lab_ims_pilot') !== false, 409,
                 'Intake-only mode requires fiscal dispatch OFF.');
             $generic = array_key_exists('schema_version', $input);
-            abort_if($generic && ! $intakeOnly, 422, 'Generic invoices currently require intake-only mode.');
+            $labImsDispatch = ($input['schema_version'] ?? null) === 'connect-ims-v1'
+                && config('taxnest-connect.lab_ims_pilot') === true;
+            abort_if($generic && ! $intakeOnly && ! $labImsDispatch, 422,
+                'This invoice schema requires intake-only mode outside the reviewed IMS pilot.');
             $payload = match ($input['schema_version'] ?? null) {
                 'connect-ims-v1' => UniversalImsPlan::normalize($input),
                 'connect-generic-v1' => UniversalInvoice::normalize($input),

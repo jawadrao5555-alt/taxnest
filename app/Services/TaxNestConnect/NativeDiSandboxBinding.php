@@ -86,6 +86,96 @@ final class NativeDiSandboxBinding
         }, 3);
     }
 
+    /**
+     * Read status by the original authorized identity only. An unbound or
+     * damaged claim never falls back to a legacy invoice or a new submission.
+     */
+    public function recover(InvoiceIdentity $identity): ?array
+    {
+        if ($identity->service !== 'fbr_di' || $identity->environment !== 'sandbox') {
+            return null;
+        }
+
+        $inbox = DB::table('connect_invoice_inbox as inbox')
+            ->join('companies', 'companies.id', '=', 'inbox.company_id')
+            ->join('branches', fn ($join) => $join->on('branches.id', '=', 'inbox.branch_id')
+                ->on('branches.company_id', '=', 'inbox.company_id'))
+            ->leftJoin('connect_di_links as link', 'link.inbox_id', '=', 'inbox.id')
+            ->leftJoin('invoices as native', fn ($join) => $join
+                ->on('native.id', '=', 'link.native_invoice_id')
+                ->on('native.company_id', '=', 'inbox.company_id')
+                ->on('native.branch_id', '=', 'inbox.branch_id'))
+            ->where('inbox.company_id', $identity->companyId)
+            ->where('inbox.branch_id', $identity->branchId)
+            ->where('inbox.service', 'fbr_di')
+            ->where('inbox.environment', 'sandbox')
+            ->where('inbox.identity_hash', $identity->key())
+            ->whereNull('companies.deleted_at')
+            ->where('companies.status', 'approved')
+            ->where('companies.company_status', 'active')
+            ->where('branches.is_active', true)
+            ->first([
+                'inbox.reference', 'inbox.payload_hash', 'inbox.payload_encrypted', 'inbox.dispatch_intended',
+                'link.native_invoice_id as bound_invoice_id', 'native.source', 'native.client_reference',
+                'native.di_api_request_hash', 'native.fiscal_submission_state', 'native.fiscal_submission_environment',
+                'native.fiscal_submission_provenance', 'native.fiscal_acknowledged_at', 'native.fbr_invoice_number',
+                'native.fbr_invoice_id', 'native.fbr_status', 'native.status as native_status', 'native.is_fbr_processing',
+            ]);
+
+        if ($inbox === null) {
+            return null;
+        }
+
+        $result = [
+            'reference' => $inbox->reference,
+            'environment' => 'sandbox',
+            'service' => 'fbr_di',
+            'status' => 'verification_pending',
+            'fiscal_number' => null,
+            'qr_payload' => null,
+        ];
+        if (! $this->matchesOriginalPayload($identity, $inbox)) {
+            return $result;
+        }
+        if ($inbox->bound_invoice_id === null && ! $inbox->dispatch_intended) {
+            return array_replace($result, ['status' => 'received']);
+        }
+
+        if ($inbox->source !== self::SOURCE
+            || $inbox->client_reference !== self::nativeReference($identity)
+            || $inbox->fiscal_submission_environment !== 'sandbox'
+            || ! is_string($inbox->di_api_request_hash)
+            || ! hash_equals($inbox->payload_hash, $inbox->di_api_request_hash)) {
+            return $result;
+        }
+
+        if (! $inbox->dispatch_intended) {
+            return $inbox->native_status === 'draft' && ! $inbox->is_fbr_processing
+                && in_array($inbox->fiscal_submission_state, [null, DiFiscalSubmissionState::DRAFT], true)
+                && $inbox->fbr_invoice_number === null && $inbox->fbr_invoice_id === null
+                ? array_replace($result, ['status' => 'draft'])
+                : $result;
+        }
+
+        // Narrowly trust only the native engine's direct authoritative
+        // acknowledgement, not a sandbox simulator, manual mark, or override.
+        $number = $inbox->fbr_invoice_number;
+        if ($inbox->fiscal_submission_state !== DiFiscalSubmissionState::ACCEPTED
+            || $inbox->fiscal_submission_provenance !== 'fbr_authoritative_acknowledgement'
+            || $inbox->fiscal_acknowledged_at === null
+            || $inbox->native_status !== 'locked'
+            || $inbox->fbr_status !== 'sandbox'
+            || $inbox->is_fbr_processing
+            || ! is_string($number)
+            || trim($number) === ''
+            || $number !== $inbox->fbr_invoice_id) {
+            return $result;
+        }
+
+        // The native invoice renderer encodes the fiscal number alone.
+        return array_replace($result, ['status' => 'accepted', 'fiscal_number' => $number, 'qr_payload' => $number]);
+    }
+
     private function matchesOriginalPayload(InvoiceIdentity $identity, object $inbox): bool
     {
         try {

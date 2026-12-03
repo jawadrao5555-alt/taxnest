@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\Invoice;
+use App\Services\DiFiscalSubmissionState;
 use App\Services\TaxNestConnect\InvoiceIdentity;
 use App\Services\TaxNestConnect\InvoiceInbox;
 use App\Services\TaxNestConnect\NativeDiSandboxBinding;
@@ -90,6 +91,80 @@ final class TaxNestConnectNativeDiSandboxBindingTest extends TestCase
         $this->assertDatabaseCount('connect_di_links', 0);
         $binding->bind($identity, $invoice->id);
         $this->assertDatabaseCount('connect_di_links', 1);
+        Http::assertNothingSent();
+    }
+
+    public function test_recovery_reuses_original_native_state_without_dispatch_or_leaking_another_scope(): void
+    {
+        Http::fake();
+        [$company, $identity, $inbox] = $this->fixture();
+        $service = app(NativeDiSandboxBinding::class);
+        $this->assertSame('received', $service->recover($identity)['status']);
+        $invoice = $this->draft($identity, $inbox);
+        $service->bind($identity, $invoice->id);
+        $this->assertSame('draft', $service->recover($identity)['status']);
+
+        [, $foreign] = $this->fixture('9990852');
+        $this->assertSame('received', $service->recover($foreign)['status']);
+        $this->assertNull($service->recover(new InvoiceIdentity($company->id, $this->branch($company),
+            'sandbox', 'fbr_di', $identity->sourceInvoiceId)));
+        $this->assertNull($service->recover(new InvoiceIdentity($company->id, $identity->branchId,
+            'production', 'fbr_di', $identity->sourceInvoiceId)));
+
+        // Synthetic frozen acknowledgement, not a provider submission.
+        $pending = [
+            'reference' => $inbox->reference, 'environment' => 'sandbox', 'service' => 'fbr_di',
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ];
+        $number = 'QA-SYNTHETIC-INVOICE';
+        DiFiscalSubmissionState::accepted($invoice, $number, 'sandbox', 'fbr_authoritative_acknowledgement');
+        $invoice->save();
+        $this->assertSame($pending, $service->recover($identity));
+        DB::table('connect_invoice_inbox')->where('id', $inbox->id)->update(['dispatch_intended' => true]);
+        $expected = array_replace($pending, ['status' => 'accepted', 'fiscal_number' => $number, 'qr_payload' => $number]);
+        $this->assertSame($expected, $service->recover($identity));
+
+        foreach ([
+            'fiscal_submission_provenance' => 'manual_portal_confirmation',
+            'fiscal_submission_environment' => 'production',
+            'fiscal_acknowledged_at' => null,
+            'fbr_invoice_id' => 'QA-WRONG-FISCAL-NUMBER',
+            'di_api_request_hash' => str_repeat('0', 64),
+            'branch_id' => $this->branch($company),
+        ] as $column => $wrong) {
+            $old = $invoice->getRawOriginal($column);
+            $invoice->forceFill([$column => $wrong])->save();
+            $this->assertSame($pending, $service->recover($identity));
+            $invoice->forceFill([$column => $old])->save();
+        }
+
+        DiFiscalSubmissionState::verificationRequired($invoice, 'sandbox', 'synthetic_timeout');
+        $invoice->save();
+        $before = $invoice->fresh()->getRawOriginal();
+        $this->assertSame($pending, $service->recover($identity));
+        $this->assertSame($pending, $service->recover($identity));
+        $this->assertSame($before, $invoice->fresh()->getRawOriginal());
+        $this->assertDatabaseCount('connect_di_links', 1);
+        Http::assertNothingSent();
+    }
+
+    public function test_connect_draft_is_not_claimable_through_native_submission_reservation(): void
+    {
+        Http::fake();
+        [$company, $identity, $inbox] = $this->fixture();
+        $invoice = $this->draft($identity, $inbox);
+        app(NativeDiSandboxBinding::class)->bind($identity, $invoice->id);
+        $company->forceFill(['fbr_environment' => 'production'])->save();
+        foreach (['sandbox', 'production', null] as $environment) {
+            $this->assertNull(DiFiscalSubmissionState::reserve($invoice->id, 'direct_mis', $environment));
+        }
+        $this->assertDatabaseHas('invoices', [
+            'id' => $invoice->id,
+            'status' => 'draft',
+            'fiscal_submission_environment' => 'sandbox',
+            'fbr_submission_hash' => null,
+            'submitted_at' => null,
+        ]);
         Http::assertNothingSent();
     }
 

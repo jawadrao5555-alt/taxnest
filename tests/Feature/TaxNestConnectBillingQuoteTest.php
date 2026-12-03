@@ -16,6 +16,73 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_reviewed_connect_documents_replay_without_joining_package_billing(): void
+    {
+        config(['taxnest-connect-billing.enabled' => true]);
+        $admin = $this->administrator('super_admin');
+        $this->actingAs($admin, 'admin');
+        $company = Company::create(['name' => 'Synthetic Document Lab', 'ntn' => '9990610',
+            'product_type' => 'erps', 'status' => 'approved', 'company_status' => 'active']);
+        $reference = $this->postJson($this->routeFor($company->id), $this->offer())->assertCreated()->json('reference');
+        $quote = DB::table('connect_billing_quotes')->where('reference', $reference)->first();
+
+        $proof = new PaymentProof(['company_id' => $company->id, 'amount' => '90.00',
+            'payment_method' => 'bank', 'reference' => 'SYNTHETIC-001', 'proof_path' => 'qa-only.txt',
+            'status' => 'verified', 'request_type' => PaymentProof::CONNECT_PURCHASE,
+            'verified_by' => $admin->id, 'verified_at' => now()]);
+        $proof->forceFill(['connect_quote_id' => $quote->id])->save();
+        $create = fn () => DB::transaction(fn () => \App\Services\VerifiedSubscriptionDocuments::recordConnectPurchase(
+            $company->id, $proof->id));
+        $document = $create();
+        $receipt = $document->payments()->sole();
+        $binding = ['reference' => $reference, 'snapshot_hash' => $quote->snapshot_hash];
+
+        $this->assertNull($document->subscription_id);
+        $this->assertStringStartsWith('CON-', $document->document_number);
+        $this->assertSame($binding, $document->document_snapshot['connect_quote']);
+        $this->assertSame($binding, $receipt->receipt_snapshot['connect_quote']);
+        $this->assertSame($document->id, $create()->id);
+        $this->assertSame($receipt->id, $document->payments()->sole()->id);
+        $this->assertSame(0, DB::table('scoped_product_entitlements')->count());
+        $this->assertSame(0, DB::table('subscriptions')->where('company_id', $company->id)->count());
+
+        $makeCharge = fn ($kind) => \App\Models\SubscriptionInvoice::create([
+            'company_id' => $company->id, 'amount' => 20, 'status' => 'unpaid', 'due_date' => today(),
+            'document_snapshot' => $kind === null ? null : ['kind' => $kind],
+        ]);
+        $past = $makeCharge(null);
+        $package = $makeCharge('subscription');
+        foreach (PaymentProof::ADDON_KINDS as $kind) {
+            $makeCharge($kind);
+        }
+        $this->assertSame([$past->id, $package->id], \App\Models\SubscriptionInvoice::packageCharge()
+            ->where('company_id', $company->id)->orderBy('id')->pluck('id')->all());
+
+        // A transaction that cannot finish must not leave an extra invoice or receipt.
+        $badReference = $this->postJson($this->routeFor($company->id), $this->offer())->assertCreated()->json('reference');
+        $badId = DB::table('connect_billing_quotes')->where('reference', $badReference)->value('id');
+        try {
+            DB::transaction(function () use ($proof, $company, $badId) {
+                $candidate = $proof->replicate();
+                $candidate->forceFill(['connect_quote_id' => $badId])->save();
+                \App\Services\VerifiedSubscriptionDocuments::recordConnectPurchase($company->id, $candidate->id);
+                throw new \RuntimeException('fixture abort');
+            });
+            $this->fail('Expected transaction abort.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('fixture abort', $error->getMessage());
+        }
+        $this->assertDatabaseMissing('payment_proofs', ['connect_quote_id' => $badId]);
+        $this->assertSame(1, \App\Models\SubscriptionInvoice::where('company_id', $company->id)
+            ->where('document_snapshot->kind', PaymentProof::CONNECT_PURCHASE)->count());
+
+        // A mutated persisted proof does not get an apparently successful replay.
+        DB::table('payment_proofs')->where('id', $proof->id)->update(['amount' => '89.99']);
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('does not match the authorized quote and amount');
+        $create();
+    }
+
     public function test_gate_and_existing_admin_permission_are_enforced(): void
     {
         $manager = $this->administrator('super_admin');

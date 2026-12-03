@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Subscription;
 use App\Services\ProspectiveSubscriptionPolicy;
 use App\Services\ScopedProductEntitlementService;
+use App\Services\TaxNestConnect\BillingQuoteSnapshot;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,8 +19,6 @@ use Illuminate\Validation\ValidationException;
 final class QuoteController
 {
     private const CONNECT_PRODUCT = 'taxnest_connect';
-
-    private const CONNECT_SERVICES = ['fbr_pos_ims', 'fbr_di', 'pra_eims'];
 
     public function index(int $company): JsonResponse
     {
@@ -36,7 +35,7 @@ final class QuoteController
         $actor = $this->authorize();
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
-            'service' => ['required', Rule::in(self::CONNECT_SERVICES)],
+            'service' => ['required', Rule::in(BillingQuoteSnapshot::SERVICES)],
             'term_months' => ['required', 'integer', Rule::in([1, 3, 6, 12])],
             'subtotal_minor' => ['required', 'integer', 'min:1', 'max:100000000000'],
             'discount_minor' => ['required', 'integer', 'min:0', 'lte:subtotal_minor'],
@@ -122,7 +121,7 @@ final class QuoteController
         abort_if($cycle === null, 409, 'Quote term does not match a supported billing cycle.');
 
         $service = $offer['terms']['service'];
-        abort_unless(in_array($service, self::CONNECT_SERVICES, true), 503, 'Stored quote service could not be verified.');
+        abort_unless(in_array($service, BillingQuoteSnapshot::SERVICES, true), 503, 'Stored quote service could not be verified.');
         $entitlementStatus = ! Schema::hasTable('scoped_product_entitlements')
             ? 'unavailable'
             : ($entitlements->allows($tenant, self::CONNECT_PRODUCT, $service) ? 'active' : 'not_active');
@@ -153,26 +152,8 @@ final class QuoteController
 
     private function present(object $row): array
     {
-        try {
-            $decoded = json_decode($row->snapshot, true, flags: JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            abort(503, 'Stored quote terms could not be verified.');
-        }
-
-        // Some JSON engines normalize key order and whitespace. Rebuild the
-        // original version 1 encoding before comparing its immutable digest.
-        $keys = ['version', 'currency', 'service', 'term_months', 'subtotal_minor', 'discount_minor',
-            'quoted_total_minor', 'invoice_allowance', 'overage_unit_minor', 'expires_on'];
-        abort_unless(is_array($decoded) && count($decoded) === count($keys), 503,
-            'Stored quote terms could not be verified.');
-        $terms = [];
-        foreach ($keys as $key) {
-            abort_unless(array_key_exists($key, $decoded), 503, 'Stored quote terms could not be verified.');
-            $terms[$key] = $decoded[$key];
-        }
-        abort_unless($terms['version'] === 1 && hash_equals($row->snapshot_hash,
-            hash('sha256', json_encode($terms, JSON_THROW_ON_ERROR))), 503,
-            'Stored quote terms could not be verified.');
+        $terms = BillingQuoteSnapshot::verified($row);
+        abort_if($terms === null, 503, 'Stored quote terms could not be verified.');
 
         return [
             'reference' => $row->reference,

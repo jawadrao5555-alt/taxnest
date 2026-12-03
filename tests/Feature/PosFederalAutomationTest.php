@@ -430,4 +430,141 @@ class PosFederalAutomationTest extends TestCase
             }
         }
     }
+
+    public function test_live_report_preview_requires_review_and_binds_the_exact_evidence(): void
+    {
+        [$record] = $this->portalFixture('A', '012345TEST101');
+        $base = route('pos.tax-integrations.ims.report');
+        $csrf = ['_token' => 'portal-review-token'];
+        $this->withSession($csrf)->get($base)->assertOk()->assertSee('012345TEST101');
+        $report = "FBR Inv. No.,Buyer CNIC,USIN,POS ID,Date Time,Sale Value,Quantity,Tax Charged,Discount,Further Tax,Total Balance,Invoice Type\n"
+            ."012345TEST101,discard-buyer,A,12345,2026-01-05,100,2,16,0,0,116,SALE";
+        $preview = $this->post($base.'/preview', $csrf + [
+            'report' => '', 'report_file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('live.csv', $report),
+        ])->assertOk()->assertSee('1 of 1 invoices match')->assertDontSee('discard-buyer');
+        $ticket = $preview->viewData('ticket');
+        $sale = PosTransaction::findOrFail($record->source_transaction_id);
+        $receipt = function () use ($sale) {
+            return view('pos.receipts._dual-fiscal', [
+                'transaction'=>$sale, 'fiscalQrSize'=>80, 'federalFiscal'=>app(PosFiscalReceipt::class)->federal($sale),
+            ])->render();
+        };
+        $this->assertStringContainsString('IMS accepted · central check pending', $receipt());
+        $this->assertStringContainsString('012345TEST101', $receipt());
+        $this->assertSame('local_accepted', $record->fresh()->state);
+        $this->post($base.'/apply', $csrf + ['ticket'=>$ticket])->assertUnprocessable();
+        $this->post($base.'/apply', $csrf + ['ticket'=>'invalid','confirm_live'=>1])->assertUnprocessable();
+        $this->assertSame('local_accepted', $record->fresh()->state);
+        $this->post($base.'/apply', $csrf + ['ticket'=>$ticket,'confirm_live'=>1])->assertRedirect($base);
+        $this->assertSame('accepted', $record->fresh()->state);
+        $this->assertStringNotContainsString('central check pending', $receipt());
+        $this->assertStringContainsString('012345TEST101', $receipt());
+        $this->assertStringNotContainsString('discard-buyer', json_encode($record->fresh()->attempts));
+        $this->post($base.'/apply', $csrf + ['ticket'=>$ticket,'confirm_live'=>1])->assertSessionHas('error');
+        $this->assertCount(2, $record->fresh()->attempts);
+        Http::assertNothingSent();
+    }
+
+    public function test_pasted_live_report_expires_and_cannot_be_used_in_another_session(): void
+    {
+        [$record] = $this->portalFixture('A', '012345TEST101');
+        $base = route('pos.tax-integrations.ims.report');
+        $csrf = ['_token'=>'first-review-session'];
+        $report = "FBR Inv. No.,USIN,POS ID,Date Time,Sale Value,Quantity,Tax Charged,Discount,Further Tax,Total Balance,Invoice Type\n"
+            ."012345TEST101,A,12345,2026-01-05,100,2,16,0,0,116,SALE";
+        $ticket = $this->withSession($csrf)->post($base.'/preview', $csrf + ['report'=>$report])
+            ->assertOk()->viewData('ticket');
+        $apply = ['ticket'=>$ticket,'confirm_live'=>1];
+        $other = ['_token'=>'different-review-session'];
+        $this->withSession($other)->post($base.'/apply', $other + $apply)->assertForbidden();
+        $this->travel(16)->minutes();
+        $this->withSession($csrf)->post($base.'/apply', $csrf + $apply)->assertStatus(409);
+        $this->travelBack();
+        $this->assertSame('local_accepted', $record->fresh()->state);
+        Http::assertNothingSent();
+    }
+
+    private function portalFixture(string $usin, string $number): array
+    {
+        $record = \App\Models\PosImsSubmission::create([
+            'company_id' => $this->company->id, 'source_transaction_id' => $this->bill(override: [
+                'invoice_number' => $usin, 'total_amount' => 117,
+            ]),
+            'environment' => 'production', 'connection_mode' => 'fiscal_device',
+            'state' => 'local_accepted', 'fiscal_number' => $number, 'created_by' => $this->owner->id,
+            'snapshot' => [], 'attempts' => [['state' => 'local_accepted']],
+            'payload' => [
+                'POSID' => 12345, 'USIN' => $usin, 'DateTime' => '2026-01-05 14:00:00',
+                'InvoiceType' => 1, 'TotalSaleValue' => 100, 'TotalTaxCharged' => 16,
+                'TotalBillAmount' => 116, 'TotalQuantity' => 2, 'Discount' => 0, 'FurtherTax' => 0,
+            ],
+        ]);
+        $row = [
+            'environment' => 'production', 'pos_id' => '012345', 'usin' => $usin, 'invoice_date' => '2026-01-05',
+            'invoice_type' => 1, 'sale_value' => '100.00', 'tax_charged' => '16.00', 'total_amount' => '116.00',
+            'quantity' => '2.000', 'discount' => '0.00', 'further_tax' => '0.00', 'fiscal_number' => $number,
+        ];
+
+        return [$record, $row];
+    }
+
+    public function test_live_report_only_promotes_exact_local_matches_and_preserves_audit_without_dispatch(): void
+    {
+        [$a, $one] = $this->portalFixture('A', '012345TEST101');
+        [$b, $two] = $this->portalFixture('B', '012345TEST102');
+        [$c, $three] = $this->portalFixture('C', '012345TEST103');
+        $three['total_amount'] = '117'; // Receipt including fee, not the frozen amount.
+        $rows = [$one, $two, $three];
+        $batch = app(\App\Services\PosImsPortalBatch::class);
+        $company = $this->company->id;
+        $this->assertSame(['match', 'match', 'conflict'], array_column($batch->preview($company, $rows), 'status'));
+        $this->assertSame('local_accepted', $a->fresh()->state);
+        $digest = hash('sha256', 'synthetic reviewed report');
+        $this->assertSame(2, $batch->apply($company, $this->owner->id, $rows, $digest, [$a->id, $b->id]));
+        $this->assertSame(['already', 'already', 'conflict'], array_column($batch->preview($company, $rows), 'status'));
+        $this->assertSame('local_accepted', $c->fresh()->state);
+        $attempts = $a->fresh()->attempts;
+        $this->assertCount(2, $attempts);
+        $this->assertSame('local_accepted', $attempts[0]['state']);
+        $this->assertSame('owner_verified_fbr_portal', $attempts[1]['source']);
+        $this->assertSame('live_report_import', $attempts[1]['method']);
+        $this->assertSame($digest, $attempts[1]['report_sha256']);
+        $this->assertSame($this->owner->id, $attempts[1]['actor_id']);
+        $this->assertSame('0.00', $attempts[1]['evidence']['further_tax']);
+        $this->assertSame($a->payload, $a->fresh()->payload);
+        $this->assertSame(0, PosFederalOutbox::count());
+        Http::assertNothingSent();
+    }
+
+    public function test_live_report_rejects_cross_tenant_ambiguous_inexact_and_stale_matches(): void
+    {
+        [$a, $one] = $this->portalFixture('A', '012345TEST101');
+        [$b, $two] = $this->portalFixture('B', '012345TEST102');
+        $batch = app(\App\Services\PosImsPortalBatch::class);
+        $company = $this->company->id;
+        $this->assertSame('unmatched', $batch->preview($company + 1, [$one])[0]['status']);
+        $this->assertSame(['conflict', 'conflict'], array_column($batch->preview($company, [$one, $one]), 'status'));
+        foreach (['environment' => 'sandbox', 'pos_id' => '12344', 'usin' => 'a', 'invoice_date' => '2026-01-06',
+            'invoice_type' => 3, 'discount' => '1', 'further_tax' => '1', 'quantity' => '2.001',
+            'sale_value' => '100.01', 'tax_charged' => '15.99'] as $field => $value) {
+            $this->assertSame('conflict', $batch->preview($company, [[$field => $value] + $one])[0]['status'], $field);
+        }
+        $ids = array_column($batch->preview($company, [$one, $two]), 'id');
+        $b->update(['state' => 'verification_required']);
+        try {
+            $batch->apply($company, $this->owner->id, [$one, $two], hash('sha256', 'synthetic'), $ids);
+            $this->fail('Stale approval must be rejected.');
+        } catch (HttpException $e) {
+            $this->assertSame(409, $e->getStatusCode());
+        }
+        $this->assertSame('local_accepted', $a->fresh()->state);
+        $this->assertSame('verification_required', $b->fresh()->state);
+        $b->update(['state' => 'local_accepted', 'fiscal_number' => $one['fiscal_number']]);
+        $this->assertSame('conflict', $batch->preview($company, [$one])[0]['status']);
+        $b->update(['environment' => 'sandbox']);
+        $this->assertSame('match', $batch->preview($company, [$one])[0]['status']);
+        $a->update(['payload' => ['Discount' => null] + $a->payload]);
+        $this->assertSame('conflict', $batch->preview($company, [$one])[0]['status']);
+        Http::assertNothingSent();
+    }
 }

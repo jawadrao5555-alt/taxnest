@@ -882,6 +882,9 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
     Route::prefix('tax-integrations/fbr-pos')->name('pos.tax-integrations.ims')->controller(\App\Http\Controllers\PosTaxIntegrationController::class)->group(function(){
         Route::get('/', 'ims');
+        Route::get('/portal-report', 'portalReport')->name('.report');
+        Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
+        Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
         Route::post('/capture', 'capture')->name('.capture');
         Route::get('/{id}', 'show')->whereNumber('id')->name('.show');

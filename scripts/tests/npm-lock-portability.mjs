@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Reviewed 2 Dec 2026: use npm tar 8.0.5 behind the existing Agent build facade.
 // GHSA-p4w4-63wp-74wq, GHSA-844h-fxvq-x544 and GHSA-8282-h5g3-523j.
-// Agent 1.13.46 integration candidate uses the same facade implementation and unchanged other dependencies.
+// Agent 1.13.49 reserves a new source version above released 1.13.48, with the identical dependency graph.
 // Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
-// Agent 1.13.44 changes only the two root release version fields.
+// Agent 1.13.48 retains the Windows compatibility facade and updates upstream tar to 8.0.5.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
 // Agent 1.13.42 changes only the two root release version fields.
 // Reviewed 28 November: Agent 1.13.41 advances only the two root release version fields.
@@ -97,7 +97,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 290,
     resolved: 289,
-    graph: '9b245a8683a739bc80d080be5ba6ea7eddd2296a2fa3c2df3b95b619b687ae26',
+    graph: '4c2ba2338abce61504fac64739230c0957367452db0916dd05689ad91506c2da',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

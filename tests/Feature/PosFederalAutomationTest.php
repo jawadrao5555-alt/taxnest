@@ -441,7 +441,7 @@ class PosFederalAutomationTest extends TestCase
             ."012345TEST101,discard-buyer,A,12345,2026-01-05,100,2,16,0,0,116,SALE";
         $preview = $this->post($base.'/preview', $csrf + [
             'report' => '', 'report_file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('live.csv', $report),
-        ])->assertOk()->assertSee('1 of 1 invoices match')->assertDontSee('discard-buyer');
+        ])->assertOk()->assertSee('Exact matches (1 of 1)')->assertDontSee('discard-buyer');
         $ticket = $preview->viewData('ticket');
         $sale = PosTransaction::findOrFail($record->source_transaction_id);
         $receipt = function () use ($sale) {
@@ -481,6 +481,23 @@ class PosFederalAutomationTest extends TestCase
         $this->withSession($csrf)->post($base.'/apply', $csrf + $apply)->assertStatus(409);
         $this->travelBack();
         $this->assertSame('local_accepted', $record->fresh()->state);
+        Http::assertNothingSent();
+    }
+
+    public function test_live_report_accepts_a_full_batch_without_fiscal_traffic(): void
+    {
+        $base = route('pos.tax-integrations.ims.report');
+        $csrf = ['_token'=>'volume-token'];
+        $lines = ['FBR Inv. No.,USIN,POS ID,Date Time,Sale Value,Quantity,Tax Charged,Discount,Further Tax,Total Balance,Invoice Type'];
+        for ($i=1; $i<=250; $i++) {
+            $this->portalFixture("S$i", "012345TEST$i");
+            $lines[] = "012345TEST$i,S$i,12345,2026-01-05,100,2,16,0,0,116,SALE";
+        }
+        $preview = $this->withSession($csrf)->post($base.'/preview', $csrf+['report'=>implode("\n", $lines)])
+            ->assertOk()->assertSee('250 of 250');
+        $this->post($base.'/apply', $csrf+['ticket'=>$preview->viewData('ticket'), 'confirm_live'=>1])
+            ->assertRedirect($base)->assertSessionHas('success');
+        $this->assertSame(250, \App\Models\PosImsSubmission::where('state','accepted')->count());
         Http::assertNothingSent();
     }
 

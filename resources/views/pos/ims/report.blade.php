@@ -4,7 +4,7 @@
 <p><a href="{{ route('pos.tax-integrations.ims') }}">Back to IMS</a> · {{ $company->name }} · Production</p>
 @isset($results)
 <section class="card">
-    <h2>{{ count($ids) }} of {{ count($results) }} invoices match</h2>
+    <h2>Exact matches ({{ count($ids) }} of {{ count($results) }})</h2>
     <p>Nothing has changed yet. Check the invoice numbers and amounts against the Live report. The balance uses the amount sent to IMS, excluding the separate POS fee.</p>
     <div class="scroll"><table>
         <thead><tr><th>Invoice / USIN</th><th>POS / Date</th><th>IMS balance</th><th>Result</th></tr></thead>
@@ -36,7 +36,7 @@
             <label><input type="checkbox" name="confirm_live" value="1" required>
                 I checked these matches against this company's original eFBR Live report. Record my confirmation as portal evidence.</label>
             <p>The preview expires in 15 minutes. No invoice will be sent or printed.</p>
-            <button type="submit">Confirm {{ count($ids) }} exact matches</button>
+            <button type="submit">Confirm matching invoices ({{ count($ids) }})</button>
         </form>
     @endif
     <p><a href="{{ route('pos.tax-integrations.ims.report') }}">Discard preview and start again</a></p>

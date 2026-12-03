@@ -8,6 +8,7 @@ use App\Models\Subscription;
 use App\Services\ProspectiveSubscriptionPolicy;
 use App\Services\ScopedProductEntitlementService;
 use App\Services\TaxNestConnect\BillingQuoteSnapshot;
+use App\Services\TaxNestConnect\BankTransferClaim;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -133,7 +134,9 @@ final class QuoteController
             'quote_state' => $offer['terms']['expires_on'] < today()->toDateString() ? 'expired' : 'valid',
             'existing_product_subscription' => ['phase' => $phase, 'changed' => false],
             'connect_entitlement' => ['service' => $service, 'status' => $entitlementStatus],
-            'activation' => [
+            'activation' => BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true
+                ? ['status' => 'review_required', 'review_url' => route('admin.connect.billing.proof.show', [$company, $reference])]
+                : [
                 'status' => 'blocked',
                 'requires' => ['approved_connect_purchase_workflow', 'durable_accepted_invoice_contract'],
             ],
@@ -159,7 +162,8 @@ final class QuoteController
             'reference' => $row->reference,
             'terms' => $terms,
             'created_at' => $row->created_at,
-            'activation' => 'not_available',
+            'activation' => BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true
+                ? 'review_required' : 'not_available',
         ];
     }
 

@@ -86,9 +86,19 @@ final class PaidAdmission
         if (! $proof || ! $proof->isConnectPurchase() || $proof->status !== 'verified'
             || $proof->subscription_id !== null || $proof->pricing_plan_id !== null
             || ! $reviewed || (int) $proof->verified_by < 1 || $proof->amount !== $amount
-            || ! is_string($purchase['expires_on']) || $reviewed->toDateString() > $purchase['expires_on']
-            || $reviewed->timestamp !== $term->starts_at_epoch
-            || CarbonImmutable::instance($reviewed)->addMonthsNoOverflow($purchase['term_months'])->timestamp !== $term->ends_at_epoch) {
+            || ! is_string($purchase['expires_on']) || $reviewed->toDateString() > $purchase['expires_on']) {
+            throw new DomainException('Invalid Connect purchase evidence.');
+        }
+
+        $starts = CarbonImmutable::instance($reviewed);
+        if ($proof->connect_renews_term_id) {
+            try {
+                $starts = PaidRenewal::startsAt($proof, $module, $starts);
+            } catch (LogicException) {
+                throw new DomainException('Invalid Connect purchase evidence.');
+            }
+        }
+        if ($starts->timestamp !== $term->starts_at_epoch || $starts->addMonthsNoOverflow($purchase['term_months'])->timestamp !== $term->ends_at_epoch) {
             throw new DomainException('Invalid Connect purchase evidence.');
         }
 
@@ -96,24 +106,7 @@ final class PaidAdmission
             ->where('payment_proof_id', $proof->id)->lockForUpdate()->first();
         $receipts = $document?->payments()->orderBy('id')->limit(2)->lockForUpdate()->get();
         $receipt = $receipts?->count() === 1 ? $receipts->first() : null;
-        $matches = static fn (?array $snapshot): bool => ($snapshot['kind'] ?? null) === PaymentProof::CONNECT_PURCHASE
-            && ($snapshot['company']['id'] ?? null) === $identity->companyId
-            && ($snapshot['payment_proof_id'] ?? null) === (int) $proof->id
-            && array_key_exists('subscription_id', $snapshot) && $snapshot['subscription_id'] === null
-            && ($snapshot['review']['admin_id'] ?? null) === (int) $proof->verified_by
-            && ($snapshot['review']['at'] ?? null) === $reviewed->toIso8601String()
-            && ($snapshot['verified_received'] ?? null) === $amount
-            && ($snapshot['connect_quote']['reference'] ?? null) === $quote->reference
-            && ($snapshot['connect_quote']['snapshot_hash'] ?? null) === $quote->snapshot_hash;
-        $savedPurchase = $document?->document_snapshot['purchase'] ?? null;
-        if (! $document || ! $document->isPaid() || $document->subscription_id !== null
-            || ! $receipt || ! $matches($document->document_snapshot) || ! $matches($receipt->receipt_snapshot)
-            || ($receipt->receipt_snapshot['invoice_number'] ?? null) !== $document->document_number
-            || ! is_array($savedPurchase)
-            || BillingQuoteSnapshot::verified((object) [
-                'snapshot' => json_encode($savedPurchase, JSON_THROW_ON_ERROR), 'snapshot_hash' => $quote->snapshot_hash,
-            ]) !== $purchase
-            || (int) round($document->amount * 100) !== $minor || (int) round($receipt->amount * 100) !== $minor) {
+        if (! PaidPurchaseEvidence::matches($identity->companyId, $quote, $purchase, $proof, $document, $receipt)) {
             throw new DomainException('Invalid Connect purchase evidence.');
         }
 

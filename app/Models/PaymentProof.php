@@ -8,6 +8,11 @@ use Illuminate\Support\Facades\Schema;
 
 class PaymentProof extends Model
 {
+    protected static function booted(): void
+    {
+        static::saving([\App\Services\TaxNestConnect\BankTransferClaim::class, 'proof']);
+    }
+
     protected $fillable = [
         'company_id',
         'amount',

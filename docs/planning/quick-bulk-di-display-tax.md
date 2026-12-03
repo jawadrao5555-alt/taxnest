@@ -1,23 +1,24 @@
-# Prepare DI environment display and special tax acceptance
+# DI environment display and special tax acceptance
 
-## Scope and starting evidence
+## Release baseline
 
-The current main dashboard, navigation and impersonation-banner files match #458. Its three differing files also carry subsequent layout and #456 tax changes. At the verified #476 squash, #456 matched all runtime and test paths; only its planning document differed. DiSellingPackingTest passed on current main as part of 34 passing Website/DI tests (539 assertions total).
-
-This draft starts acceptance on main `81023d1eadda8d31a06d0c0a026e50659d8dea9a`. Add only demonstrated residual changes after comparing actual behavior on main against the source contract. No production action or external fiscal request is authorized by this draft.
-
-## Source refs
+This branch keeps the deployed #524 tree at `c9c1941b2aaca993b612ec51f662ca051aa1e516` and adds regression coverage and this record only. No invoice submission, rate change, customer configuration change or Windows Agent update is part of this release.
 
 - [#458](https://github.com/jawadrao5555-alt/taxnest/pull/458) at `20aa5d8c40fb8903f1d153a0ddaa3f1e20f09fa9`
 - [#456](https://github.com/jawadrao5555-alt/taxnest/pull/456) at `475904fb6e0c5d9fa7e545fddf452fbc58489eb1`
 
-## Acceptance
+## Evidence and acceptance boundaries
 
-| Workflow | Source | Evidence needed |
-| --- | --- | --- |
-| Dashboard environment | #458 | Verify active company Sandbox/Production and management-access labels, mobile navigation and acknowledgement environment from the persisted response. Preserve newer header layout. |
-| Special DI rates | #456 | Check direct and packed quantity, mixed-rate and per-kg FED, draft payload, persisted totals and PDF. Authorized sandbox SN021/SN022 real responses remain outstanding; the deterministic local fixtures cannot satisfy this gate. |
+- #458 shipped through [#461 live verification](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45772501176/job/139748482401#step:6:1). Preserve the newer header, mobile sidebar and tax changes. The active company determines the dashboard label. Admin access mode is separate. The acknowledgement title uses the response environment and falls back to a neutral title when absent.
+- #456 shipped through [#476 live verification](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46033484587/job/140623527644#step:6:1). The current baseline retains the special-rate implementation, subsequent Lab guard and expanded Sandbox checklist. Do not replace these files with older source copies.
 
-## Release and closure
+## Checks required on the release head
 
-Record passing current-head required CI, relevant local regression and open acceptance items before owner review. Keep each source open while any part of its scope remains unverified. Once the exact release carrying its complete scope has successful deployment and live verification, record that evidence and close the corresponding source. If production already carries the complete source, use that exact deployment and acceptance evidence when deciding closure. Check whether source heads moved before closing them.
+- PR checks: dashboard tests for two signed-in tenants, view-only and management sessions, and the existing DI packing suite for direct/packed quantities, mixed tax, per-kg FED, saved totals, PDF and payload. Require dependency audit, MariaDB, hosted browser and final validate.
+- Hosted DI bounded reads: check both exact company labels at 1366 and 390 px, then navigate to Madadgar with the existing owner checks.
+- DI financial browser: save and reopen synthetic drafts including retail cement. Exercise the real modal with synthetic Sandbox, Production and missing environment responses at both widths. This tests presentation only. Also check the separate withholding browser run when triggered.
+- Record results on the PR. The checks above describe coverage and do not imply a pass.
+
+## After deployment
+
+Verify exact landed SHA and live verification before any closure. Recheck source heads and all requirements independently. Keep #456 open until authorized actual Sandbox SN021 (bulk and retail-packed cement) and SN022 (potassium chlorate) validation and acknowledgement results are reviewed per [the scenario checklist](di-special-tax-rates.md). No real fiscal acceptance is claimed here. Keep #458 open if any display or persisted-response evidence is missing.

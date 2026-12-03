@@ -503,7 +503,6 @@
     } finally { $('connectPrint').disabled = false; }
   };
   function renderStatus(s) {
-    void refreshConnectOptions().catch(() => {});
     const mode = window.TaxNestImsVisibility.imsMode(s);
     $('imsDeviceInfo').textContent = 'This PC: ' + (s.deviceUid || 'Not paired') + ' · ' + (s.localIms || []).map(x=>x.url).join(' · ');
     $('imsRoutingNote').textContent = s.serverInfo?.product_type === 'pos'

@@ -84,7 +84,7 @@ async function dismissOverlay(overlay, action, label, hiddenTimeout=5000) {
   await overlay.waitFor({state:'hidden',timeout:hiddenTimeout});
   return true;
 }
-async function dismiss(page) {
+async function dismiss(page, { handleDayClose = true } = {}) {
   // Announcement and survey components are mounted after the initial Alpine tick.
   await page.waitForTimeout(350);
   for (let i=0;i<8;i++) {
@@ -111,7 +111,7 @@ async function dismiss(page) {
     if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
     // The pending-day check is asynchronous and may finish after Alpine mounts.
     const dayClose = page.locator('[x-data="dayClosePendingPopup()"]').first();
-    if (await dayClose.count() && await page.evaluate(() => navigator.onLine)) {
+    if (handleDayClose && await dayClose.count() && await page.evaluate(() => navigator.onLine)) {
       await page.waitForFunction(() =>
         performance.getEntriesByName(new URL('/pos/api/day-close-pending', location.href).href).length > 0,
         null, { timeout: 5000 });
@@ -142,7 +142,8 @@ async function openPraSale(page) {
   if (!pendingResponse.ok()) throw Error('Day Close status could not be checked: '+pendingResponse.status());
   const pending = await pendingResponse.json();
   await waitForOperationalSurface(page);
-  await dismiss(page);
+  // The response below owns the Day Close assertion and its single Later click.
+  await dismiss(page, { handleDayClose: false });
   const overlay = page.locator('[x-data="dayClosePendingPopup()"]');
   if (pending.pending && pending.can_close) {
     await overlay.waitFor({state:'visible'});

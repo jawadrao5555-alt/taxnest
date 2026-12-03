@@ -12,4 +12,6 @@ Route::middleware(ConnectDeveloperPreview::class)->group(function (): void {
         ->name('connect.developer.examples.download');
     Route::get('/connect/developer/lab-sandbox', ConnectDeveloperReadinessController::class)
         ->middleware('health.auth')->name('connect.developer.lab-sandbox');
+    Route::post('/connect/developer/lab-sandbox/original', [ConnectDeveloperReadinessController::class, 'lookup'])
+        ->middleware(['health.auth', 'throttle:30,1,connect-owner-original'])->name('connect.developer.lab-sandbox.original');
 });

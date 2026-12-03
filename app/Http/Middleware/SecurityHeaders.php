@@ -15,7 +15,7 @@ class SecurityHeaders
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-XSS-Protection', '1; mode=block');
         // The Connect overview can contain tenant selectors in its URL.
-        $privateOverview = $request->routeIs('saas.admin.connect-overview');
+        $privateOverview = $request->routeIs('saas.admin.connect-overview', 'connect.developer.lab-sandbox', 'connect.developer.lab-sandbox.original');
         $response->headers->set('Referrer-Policy', $privateOverview ? 'no-referrer' : 'strict-origin-when-cross-origin');
 
         $contentType = $response->headers->get('Content-Type', '');

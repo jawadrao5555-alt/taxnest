@@ -41,6 +41,10 @@ final class SandboxIntake
             $dispatchIntended = ! $intakeOnly && ($imsSubmit || config('taxnest-connect.lab_ims_pilot') === true);
             // Third-party sale scopes have no legacy implicit dispatch mode.
             abort_if(! $imsSubmit && $dispatchIntended && $this->saleConfigured($grant), 409, 'Explicit IMS submission required.');
+            // The caller already holds the company lock. A restored/missing
+            // correlation can never turn an existing inbox row into a new sale.
+            $originalExists = $dispatchIntended && DB::table('connect_invoice_inbox')
+                ->where('identity_hash', $identity->key())->lockForUpdate()->first(['id']) !== null;
             try {
                 $record = app(InvoiceInbox::class)->receive($identity, $payload, $dispatchIntended);
             } catch (DomainException $e) {
@@ -48,10 +52,10 @@ final class SandboxIntake
             }
             // Already queued records are status-only on replay, including if stored
             // correlation later becomes unavailable. Do not reconstruct dispatch.
-            if ($dispatchIntended && $record->status === 'received') {
+            if ($dispatchIntended && ! $originalExists && $record->status === 'received') {
                 app(LabImsBridge::class)->enqueue($record);
             }
-            return $this->response($record);
+            return ImsReceipt::forRecord($record);
         });
     }
 
@@ -177,7 +181,7 @@ final class SandboxIntake
             abort_unless($original && $original->device_uid === $originalDevice, 404);
         }
 
-        return $this->response($record);
+        return ImsReceipt::forRecord($record);
     }
 
     private function authorized(?string $token, callable $operation, bool $readOnly = false): array
@@ -203,19 +207,5 @@ final class SandboxIntake
                     ->where('id', $grant->branch_id)->where('is_active', true)->exists(), $denied);
             return $operation($grant);
         }, 3);
-    }
-
-    private function response(object $record): array
-    {
-        $result = app(LabImsBridge::class)->status($record) ?? [
-            // Dispatch intent and its link are committed atomically. If that link
-            // cannot be read, the result is uncertain, not a fresh intake.
-            'status' => (bool) $record->dispatch_intended ? 'verification_pending' : 'received',
-            'fiscal_number' => null, 'qr_payload' => null,
-            'central_verification' => 'unknown',
-        ];
-        return ['reference' => $record->reference, 'environment' => $record->environment,
-            'service' => $record->service, 'reported' => ($result['central_verification'] ?? null) === 'verified'
-                && $result['status'] === 'ims_local_accepted'] + $result;
     }
 }

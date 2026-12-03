@@ -366,7 +366,7 @@ class DiInvoiceApiController extends Controller
         }
 
         $invoice = $query->orderByDesc('id')->first();
-        if (!$invoice) {
+        if (!$invoice || $invoice->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE) {
             return response()->json([
                 'status' => 'error',
                 'error' => 'not_found',
@@ -414,7 +414,8 @@ class DiInvoiceApiController extends Controller
 
     private function duplicateResponse(Invoice $invoice, Request $request)
     {
-        if (!\App\Services\DiApiRequestIdentity::matches($invoice, $request->attributes->get('di_original_input', $request->all()))) {
+        if ($invoice->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE
+            || !\App\Services\DiApiRequestIdentity::matches($invoice, $request->attributes->get('di_original_input', $request->all()))) {
             return response()->json([
                 'status' => 'error', 'error' => 'client_reference_conflict',
                 'message' => 'This reference belongs to a different invoice request. Retrieve its status; use a new reference for a new bill.',

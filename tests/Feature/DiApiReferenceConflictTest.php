@@ -108,6 +108,16 @@ class DiApiReferenceConflictTest extends TestCase
         $this->assertSame(1, Invoice::withoutGlobalScopes()->count());
     }
 
+    public function test_ordinary_di_key_cannot_recover_or_replay_a_connect_source_even_with_the_same_reference(): void
+    {
+        $this->subscription();
+        $payload = $this->payload('connect-scope-check');
+        $created = $this->api()->postJson('/api/di/v1/invoices', $payload)->assertStatus(201);
+        Invoice::withoutGlobalScopes()->whereKey($created->json('invoice.id'))->update(['source' => 'connect_di']);
+        $this->api()->getJson('/api/di/v1/invoices/status?client_reference=connect-scope-check')->assertNotFound();
+        $this->api()->postJson('/api/di/v1/invoices', $payload)->assertConflict()->assertJsonPath('error', 'client_reference_conflict');
+    }
+
     public function test_pre_upgrade_reference_compares_actual_saved_fields(): void
     {
         $this->subscription(); $payload = $this->payload('old-ref');

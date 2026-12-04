@@ -122,8 +122,9 @@ class FranchiseIdorTest extends TestCase
         $this->assertSame([
             'franchise/companies/{companyId}/approve' => ['POST'],
             'franchise/connect/customers/{companyId}' => ['GET', 'HEAD'],
+            'franchise/connect/reseller/companies/{company}' => ['GET', 'HEAD'],
         ], $withParams->mapWithKeys(fn ($r) => [$r->uri() => $r->methods()])->sortKeys()->all());
-        $this->assertCount(2, $withParams);
+        $this->assertCount(3, $withParams);
 
         $foreign = $this->asX()->post("/franchise/companies/{$this->companyY->id}/approve");
         $this->assertContains($foreign->getStatusCode(), [302, 404]);

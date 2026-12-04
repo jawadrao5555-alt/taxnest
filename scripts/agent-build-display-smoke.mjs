@@ -40,7 +40,13 @@ const server = createServer((request, response) => {
     window.agentAPI=new Proxy({
       getVersion:async()=>{if(${JSON.stringify(mode)}==='ipc-error')throw new Error('Synthetic identity IPC unavailable');return ${JSON.stringify(info)};},
       getConfig:async()=>({serverUrl:location.origin+'/api/agent',companyId:'Fictional company',apiKey:''}),
-      connectLabOptions:async()=>{window.__connectOptionsReads++;return {id:null,pc:null,canPrint:false};},
+      connectLabOptions:async()=>{window.__connectOptionsReads++;return ${JSON.stringify(mode)}==='private-staging'
+        ? {id:'00000000-0000-4000-8000-000000000001',pc:'QA counter',setupOrigin:'https://review.lab.internal',canPrint:false}
+        : {id:null,pc:null,canPrint:false};},
+      ...(${JSON.stringify(mode)}==='private-staging'?{connectLabHeartbeat:async(value)=>{
+        window.__qaHeartbeatCalls=(window.__qaHeartbeatCalls||0)+1;
+        return value==='synthetic-setup-input';
+      }}:{}),
       getPrinters:async()=>({printers:[]}),getStatus:async()=>({running:false,connected:false}),
       onStatusUpdate:fn=>{window.__emitStatus=fn;},
       checkImsService:async()=>({running:window.__imsRunning,pra_reachable:window.__imsRunning,services:window.__imsRunning?[{protocol:'soap',url:'http://127.0.0.1:8524/TcpService/IMSHttp'}]:[]}),
@@ -160,6 +166,18 @@ try {
     assert.equal(await page.locator('#connectPrintCard').isHidden(), true);
     assert.deepEqual(errors, []);
   }
+  await page.goto(origin + '/?mode=private-staging', { waitUntil: 'load' });
+  await page.waitForFunction(() => !document.getElementById('connectLabCard').hidden);
+  assert.match(await page.locator('#connectLabDevice').textContent(), /QA counter.*00000000-0000-4000-8000-000000000001.*https:\/\/review\.lab\.internal/);
+  assert.equal(await page.locator('#connectPrintCard').isHidden(), true);
+  assert.equal(await page.locator('#connectLabKey').getAttribute('type'), 'password');
+  await page.locator('#connectLabKey').fill('synthetic-setup-input');
+  await page.locator('#connectLabSend').click();
+  await page.waitForFunction(() => document.getElementById('connectLabResult').textContent.includes('Fiscal reporting remains OFF'));
+  assert.equal(await page.locator('#connectLabKey').inputValue(), '');
+  assert.equal(await page.evaluate(() => window.__qaHeartbeatCalls), 1);
+  assert.deepEqual(await page.evaluate(() => window.__unexpectedAgentCalls), []);
+  assert.deepEqual(errors, []);
   console.log('PASS at ' + width + 'px: actual Agent version/build date and FBR cloud/fiscal/unknown-mode IMS; explicit fictional install, running service, PRA fiscal/cloud, unknown/disconnected; no settings writes or pageerrors');
 } finally {
   if (browser) await browser.close();

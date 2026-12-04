@@ -4,7 +4,8 @@ namespace App\Services\TaxNestConnect;
 
 final class BillingQuoteSnapshot
 {
-    public const SERVICES = ['fbr_pos_ims', 'fbr_di', 'pra_eims'];
+    public const WHITE_LABEL = 'white_label';
+    public const SERVICES = ['fbr_pos_ims', 'fbr_di', 'pra_eims', self::WHITE_LABEL];
 
     /** JSON engines may normalize ordering and whitespace. Verify v1 logical bytes. */
     public static function verified(object $quote): ?array
@@ -22,6 +23,10 @@ final class BillingQuoteSnapshot
                     return null;
                 }
                 $terms[$key] = $decoded[$key];
+            }
+
+            if ($terms['service'] === self::WHITE_LABEL && ($terms['invoice_allowance'] !== 0 || $terms['overage_unit_minor'] !== 0)) {
+                return null;
             }
 
             return $terms['version'] === 1 && is_string($quote->snapshot_hash)

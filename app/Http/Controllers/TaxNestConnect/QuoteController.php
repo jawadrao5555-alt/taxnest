@@ -9,6 +9,7 @@ use App\Services\ProspectiveSubscriptionPolicy;
 use App\Services\ScopedProductEntitlementService;
 use App\Services\TaxNestConnect\BillingQuoteSnapshot;
 use App\Services\TaxNestConnect\BankTransferClaim;
+use App\Services\TaxNestConnect\CommercialRehearsal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -34,14 +35,15 @@ final class QuoteController
     public function store(Request $request, int $company): JsonResponse
     {
         $actor = $this->authorize();
+        $branding = $request->input('service') === BillingQuoteSnapshot::WHITE_LABEL;
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
             'service' => ['required', Rule::in(BillingQuoteSnapshot::SERVICES)],
             'term_months' => ['required', 'integer', Rule::in([1, 3, 6, 12])],
             'subtotal_minor' => ['required', 'integer', 'min:1', 'max:100000000000'],
             'discount_minor' => ['required', 'integer', 'min:0', 'lte:subtotal_minor'],
-            'invoice_allowance' => ['required', 'integer', 'min:1', 'max:10000000'],
-            'overage_unit_minor' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'invoice_allowance' => $branding ? ['sometimes', 'integer', 'size:0'] : ['required', 'integer', 'min:1', 'max:10000000'],
+            'overage_unit_minor' => $branding ? ['sometimes', 'integer', 'size:0'] : ['required', 'integer', 'min:0', 'max:1000000'],
             'expires_on' => ['required', 'date_format:Y-m-d'],
         ]);
 
@@ -53,8 +55,8 @@ final class QuoteController
             'subtotal_minor' => (int) $input['subtotal_minor'],
             'discount_minor' => (int) $input['discount_minor'],
             'quoted_total_minor' => (int) $input['subtotal_minor'] - (int) $input['discount_minor'],
-            'invoice_allowance' => (int) $input['invoice_allowance'],
-            'overage_unit_minor' => (int) $input['overage_unit_minor'],
+            'invoice_allowance' => (int) ($input['invoice_allowance'] ?? 0),
+            'overage_unit_minor' => (int) ($input['overage_unit_minor'] ?? 0),
             'expires_on' => $input['expires_on'],
         ];
         $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
@@ -145,8 +147,8 @@ final class QuoteController
 
     private function authorize(): AdminUser
     {
-        abort_unless(config('taxnest-connect-billing.enabled') === true, 404);
-        abort_if(session('impersonation.readonly'), 403);
+        abort_unless(CommercialRehearsal::enabled(), 404);
+        abort_if(session()->has('impersonation') || session('impersonation.readonly'), 403);
         $actor = AdminUser::requireBillingAdministrator();
         abort_unless(Schema::hasTable('connect_billing_quotes'), 503);
 

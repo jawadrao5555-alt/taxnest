@@ -2,7 +2,7 @@
 
 ## Source snapshot
 
-Baseline main: `2bcf74ba5a964359b522b6d8ecadcc0c2b85278d`, the deployed #511 commit. The source heads below are unchanged.
+Baseline main: `f7cde2ea6d2e64d7d84a020a991ac9f3b7341169` (#518). The source heads below are unchanged.
 
 - [#430](https://github.com/jawadrao5555-alt/taxnest/pull/430) at `a5f4c043f83d846da48b32192bc4ee982d3c286c`
 - [#429](https://github.com/jawadrao5555-alt/taxnest/pull/429) at `6ce9a3a2d1e9f24df213c9cf4a476a0238722ce7`
@@ -35,6 +35,14 @@ With the current main controller, toggling the same cashier's policy again one m
 - Physical 58 mm and 80 mm receipt and KOT printers. Verify separate PRA/Local layouts and that each configured printer receives its own job through reconnect.
 - Signed Rider APK on a real phone. Verify install-over, push-driven assign/reassign/unassign refresh, offline/reconnect, permission denial, account switch and polling fallback.
 - Wider Restaurant POS, customer, receipt and onboarding acceptance continues against the pinned source contracts above.
+
+## Public QR Menu continuity
+
+An overlapping first enable could replace the URL already issued by an earlier save. The real owner settings POST reproduced this with a first save applied immediately before the second request's company lock. The second request now chooses the slug on the locked company record. The original public URL returned HTTP 200 with the newly submitted menu-card link, and a setting written by the earlier save persisted. Existing stale-form, link validation, tenant and product-selection guards passed.
+
+On this baseline the guarded PHP checkout, receipt, menu, delivery and customer suites passed 120 tests with 1,342 assertions. The guarded Node suites passed 72 cases across table quotes and refresh, saved delivery addresses, embedded delivery clearing, Rider map and settlement, POS window isolation and Reprint date/phone filtering.
+
+Historical #433 checks on `7542c242b49405a4a34c142346d528754a857708` passed [hosted Chromium recovery](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45658779452), [Windows packaging](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45658779433) and [Windows update recovery](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45658779577). These runs cover disposable profiles and Windows CI. The field hardware and signed phone cases above require their own evidence against the installed artifact.
 
 ## Final release
 

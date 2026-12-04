@@ -11,6 +11,7 @@ use App\Models\LiveOpsAuditEvent;
 use App\Models\LiveOpsDiagnosticReport;
 use App\Models\LiveOpsRemediationRequest;
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
+use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
 use App\Services\LiveOps\LiveOpsRemediationService;
 use App\Services\FbrPosReconciliationService;
 use App\Services\CompanyProductId;
@@ -109,8 +110,11 @@ class AdminLiveOpsController extends Controller
         ]);
     }
 
-    public function diagnose(Request $request, LiveOpsDiagnosticsService $diagnostics)
-    {
+    public function diagnose(
+        Request $request,
+        LiveOpsDiagnosticsService $diagnostics,
+        LiveOpsOwnerReportFormatter $formatter,
+    ) {
         $this->gate();
         $validated = $request->validate([
             'operation' => 'required|string|max:64',
@@ -135,8 +139,13 @@ class AdminLiveOpsController extends Controller
             return back()->with('error', $e->getMessage());
         }
 
+        $agentHealthReport = $report['operation'] === 'AGENT_HEALTH' && $report['scope']['company_id'] !== null
+            ? $formatter->format($report)
+            : null;
+
         return view('saas-admin.live-ops.report', [
             'report' => $report,
+            'agentHealthReport' => $agentHealthReport,
         ]);
     }
 

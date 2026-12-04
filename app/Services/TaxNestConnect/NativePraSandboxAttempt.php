@@ -41,6 +41,7 @@ final class NativePraSandboxAttempt
                 return false;
             }
 
+            abort_unless(SandboxRuntime::permitsNewWork(), 404);
             // Uniqueness also rejects concurrent claims from different
             // branches/companies sharing a configured sandbox POS ID. Require
             // a new pair, never drop or reassign a conflicting reservation.
@@ -149,7 +150,7 @@ final class NativePraSandboxAttempt
                 ->where('token_hash', $hash)->where('service', 'pra_eims')
                 ->where('environment', 'sandbox')->lockForUpdate()->first();
             abort_unless($company && $company->status === 'approved' && $company->isActive()
-                && $company->product_type === 'pos' && $grant, 401);
+                && $company->product_type === 'pos' && $grant && (int) $grant->generation > 0, 401);
             abort_unless(DB::table('branches')->where('id', $grant->branch_id)
                 ->where('company_id', $company->id)->where('is_active', true)->lockForUpdate()->first(), 401);
             abort_if($requireCurrentSandboxConfiguration && $company->pra_environment !== 'sandbox', 409);

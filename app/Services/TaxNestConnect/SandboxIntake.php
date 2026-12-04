@@ -63,6 +63,7 @@ final class SandboxIntake
     /** Inspect the existing IMS plan shape without creating an invoice or dispatch claim. */
     public function previewIms(?string $token, array $input): array
     {
+        abort_unless(SandboxRuntime::permitsNewWork(), 404);
         return $this->authorized($token, function (object $grant) use ($input): array {
             $plan = UniversalImsPlan::fromInvoice($input);
 
@@ -91,7 +92,7 @@ final class SandboxIntake
                 'sandbox_authorized' => true,
                 'fiscal_dispatch' => $off ? 'off' : 'potentially_enabled',
                 'intake_only_supported' => $available,
-                'ims_preview_supported' => true,
+                'ims_preview_supported' => $available,
                 'ims_submission_supported' => $available && $this->imsSubmissionDevice($grant) !== null,
                 'external_invoice_recovery_supported' => true,
                 'receipt_status_contract' => [
@@ -109,7 +110,7 @@ final class SandboxIntake
                     ],
                     'sandbox_commercial_metering_eligible' => false,
                 ],
-                'intake_only_ready' => $off,
+                'intake_only_ready' => $available && $off,
                 'production_supported' => false,
                 'invoice_schemas' => ['legacy-service-v1', 'connect-generic-v1', 'connect-ims-v1'],
                 'generic_invoice_mode' => 'intake-only',
@@ -228,7 +229,7 @@ final class SandboxIntake
             $company = Company::whereKey($initial->company_id)->lockForUpdate()->first();
             $grant = DB::table('connect_api_grants')->where('id', $initial->id)
                 ->where('token_hash', $hash)->lockForUpdate()->first();
-            abort_unless($grant && $company && (int) $grant->company_id === (int) $company->id
+            abort_unless($grant && (int) $grant->generation > 0 && $company && (int) $grant->company_id === (int) $company->id
                 && $grant->environment === 'sandbox' && $grant->service === 'fbr_pos'
                 && $company->status === 'approved' && $company->isActive()
                 && DB::table('branches')->where('company_id', $company->id)

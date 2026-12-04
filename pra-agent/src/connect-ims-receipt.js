@@ -17,7 +17,8 @@ function imsReceipt(json) {
         || json.qr_payload !== json.fiscal_number) : (json.fiscal_number !== null || json.qr_payload !== null)) return null;
     const brand = accepted && reviewedBrand(json.receipt_brand);
     return { ...(brand ? { receipt_brand: brand } : {}), reference: json.reference, service: 'fbr_pos', environment: 'sandbox',
-        status: json.status, central_verification: json.central_verification, reported: json.reported,
+        // v1 can recover a local acknowledgement only. A legacy central status label is not original-bound proof.
+        status: json.status, central_verification: 'unknown', reported: false,
         fiscal_number: json.fiscal_number, qr_payload: json.qr_payload,
         ...(json.status === 'ims_rejected' && typeof json.response_code === 'string'
             && /^[0-9]{2,6}$/.test(json.response_code) ? { response_code: json.response_code } : {}) };

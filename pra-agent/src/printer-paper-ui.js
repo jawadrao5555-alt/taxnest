@@ -10,8 +10,8 @@
       const select = document.createElement('select');
       select.style.cssText = 'display:block;width:100%;padding:8px;margin:5px 0 12px;color:#111;';
       for (const [value, text] of [
-        ['', 'Receipt paper setting'],
-        ['driver', 'Windows paper setting'],
+        ['driver', 'Windows paper setting (default)'],
+        ['receipt', 'Receipt paper setting'],
         ['58', '58mm roll — content ke mutabiq lambai'],
         ['80', '80mm roll — content ke mutabiq lambai'],
       ]) {
@@ -20,10 +20,10 @@
         option.textContent = text;
         select.appendChild(option);
       }
-      select.value = Object.hasOwn(profiles, name) ? String(profiles[name]) : '';
+      select.value = Object.hasOwn(profiles, name) ? String(profiles[name]) : 'driver';
       select.addEventListener('change', () => {
-        if (select.value) Object.defineProperty(profiles, name, {value: select.value === 'driver' ? 'driver' : Number(select.value), writable: true, enumerable: true, configurable: true});
-        else delete profiles[name];
+        const value = select.value === '58' || select.value === '80' ? Number(select.value) : select.value;
+        Object.defineProperty(profiles, name, {value, writable: true, enumerable: true, configurable: true});
       });
       label.appendChild(select);
       container.appendChild(label);

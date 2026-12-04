@@ -16,6 +16,18 @@ Baseline main: `81023d1eadda8d31a06d0c0a026e50659d8dea9a`. These are the source 
 | #485 | Prove native Distribution order/stock/recovery and migration import or cutover with transactional rollback, scoped authorization and reconciliation. Preserve prior preview-only semantics until import is independently approved. |
 | #481 | Use the existing scoped financial projection as the Monitor baseline. Add only authorized connectors and verify exact totals, duplicate events, coverage and freshness per tenant. |
 
+## Verification on the #511 baseline
+
+The module was reconciled with main at `2bcf74ba5a964359b522b6d8ecadcc0c2b85278d`. Local PHP 8.4.28 passed 53 tests and 463 assertions with network egress blocked. The checks exercised Monitor projection and CLI access, Distribution stock movements and transfers, CSV preview, and the owner-only Lab staging rehearsal.
+
+The Monitor command returned one fresh and one unknown installation. It reported a fresh subtotal of 82,500 paisa and withheld the group total because coverage was partial.
+
+| Workstream | Remaining release evidence |
+| --- | --- |
+| Enterprise 360 Monitor | Verify native owner grants, link and revocation, and reconciled totals from authorized installations. Then verify the scoped owner dashboard, stale and missing data, and duplicate fiscal evidence in the real workflow. |
+| Distribution | Prove a complete purchase-to-order-to-day-close flow, concurrent reservations, partial and failed deliveries, and recovery on MariaDB. Fiscal acceptance needs the applicable tax rules and authorized Sandbox evidence. |
+| TaxNest Switch | Obtain an authorized source extract, vendor schema, clinically reviewed field mapping and independently calculated totals. Prove native import, final-delta reconciliation and restore before an approved cutover. The current Lab workflow is a staging rehearsal. |
+
 ## Final release
 
 This draft stages the scope and acceptance ledger. Resolve demonstrated gaps against current main and record tests and acceptance against the exact module head. The module branch is reviewed before it is integrated into the final consolidated release. Its CI does not substitute for fresh combined CI on that release. Keep the source and module PRs open until the approved final squash SHA is deployed and live verification passes for the covered requirements. Keep any partially covered source open until its outstanding work is accepted.

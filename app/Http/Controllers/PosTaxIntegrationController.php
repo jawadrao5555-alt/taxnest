@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 use App\Models\{Company, PosImsProfile, PosImsSubmission, PosDiSandboxProfile, PosTransaction};
-use App\Services\{PosFederalAddonAccess, PosImsReportingService, PosTaxIntegrationEndpoints};
+use App\Services\{PosImsPortalReport, PosImsPortalBatch, PosFederalAddonAccess, PosImsReportingService, PosTaxIntegrationEndpoints};
 use App\Support\PraDiSandboxGate;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB, Validator};
@@ -123,6 +123,72 @@ class PosTaxIntegrationController extends Controller
         $svc->refreshConnection($c->id,$id,auth('pos')->id());
         return redirect()->route('pos.tax-integrations.ims.show',$id)->with('success','Current IMS connection selected for this undispatched/rejected bill. Original financial amounts are preserved. Review and save the mapping again.');
     }
+    public function portalReport(Request $request)
+    {
+        $company=$this->company($request);
+        $pending=PosImsSubmission::where('company_id',$company->id)
+            ->where('environment','production')->where('state','local_accepted')
+            ->orderBy('id')->paginate(25,['id','fiscal_number','attempted_at']);
+
+        return response()->view('pos.ims.report',compact('company','pending'))
+            ->header('Cache-Control','no-store, private');
+    }
+
+    public function previewReport(Request $request, PosImsPortalReport $parser, PosImsPortalBatch $batch)
+    {
+        $company=$this->company($request);
+        $text=$request->post('report') ?? '';
+        // Never flash pasted report data, which can include buyer identifiers.
+        $request->request->remove('report');
+        $file=$request->file('report_file');
+        if (!is_string($text) || ($file && ($text!=='' || !$file instanceof \Illuminate\Http\UploadedFile
+            || !$file->isValid() || $file->getSize()>PosImsPortalReport::MAX_BYTES))) {
+            return redirect()->route('pos.tax-integrations.ims.report')->with('error','Paste the table or choose one CSV/TSV file up to 512 KiB.');
+        }
+        if ($file) $text=(string) $file->get();
+        try {
+            $rows=$parser->parse($text);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return redirect()->route('pos.tax-integrations.ims.report')->withErrors($e->errors());
+        }
+        $results=$batch->preview($company->id,$rows);
+        $ids=array_values(array_column(array_filter($results,fn($r)=>$r['status']==='match'),'id'));
+        // Bind only normalized evidence to this admin, tenant, session and short preview window.
+        $ticket=\Illuminate\Support\Facades\Crypt::encryptString(json_encode([
+            'purpose'=>'ims-live-report-v1','company'=>$company->id,'actor'=>auth('pos')->id(),
+            'session'=>hash('sha256',$request->session()->token()),'expires'=>now()->addMinutes(15)->timestamp,
+            'digest'=>hash('sha256',$text),'rows'=>$rows,'ids'=>$ids,
+        ],JSON_THROW_ON_ERROR));
+
+        return response()->view('pos.ims.report',compact('company','rows','results','ids','ticket'))
+            ->header('Cache-Control','no-store, private');
+    }
+
+    public function applyReport(Request $request, PosImsPortalBatch $batch)
+    {
+        $company=$this->company($request);
+        abort_unless($request->boolean('confirm_live') && is_string($request->post('ticket')),422);
+        try {
+            $data=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($request->post('ticket')),true,32,JSON_THROW_ON_ERROR);
+        } catch (\Illuminate\Contracts\Encryption\DecryptException|\JsonException $e) {
+            abort(422,'Invalid report preview. Preview the report again.');
+        }
+        abort_unless(($data['purpose'] ?? null)==='ims-live-report-v1' && $data['company']===$company->id
+            && $data['actor']===auth('pos')->id() && $data['session']===hash('sha256',$request->session()->token()),403);
+        abort_if($data['expires']<=now()->timestamp,409,'Preview expired. Check the report again.');
+        try {
+            $count=$batch->apply($company->id,auth('pos')->id(),$data['rows'],$data['digest'],$data['ids']);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return redirect()->route('pos.tax-integrations.ims.report')->withErrors($e->errors());
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            if ($e->getStatusCode()!==409) throw $e;
+            return redirect()->route('pos.tax-integrations.ims.report')->with('error','Matches changed or conflict with another record. Nothing was applied. Preview again.');
+        }
+
+        return redirect()->route('pos.tax-integrations.ims.report')
+            ->with('success',"Recorded FBR Live portal evidence for {$count} invoices. No invoices were sent. Reopen receipts to see updated status.");
+    }
+
     public function reconcilePortal(Request $request,int $id,PosImsReportingService $svc)
     {
         $c=$this->company($request);$this->record($c,$id);

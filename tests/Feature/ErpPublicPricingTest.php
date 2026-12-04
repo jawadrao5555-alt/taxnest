@@ -125,6 +125,41 @@ final class ErpPublicPricingTest extends TestCase
         $this->assertTrue($plan->fresh()->is_public);
     }
 
+    public function test_legacy_website_prices_follow_the_approved_rate_card_until_explicitly_set(): void
+    {
+        $this->withoutVite();
+        config(['health.registration_open' => false, 'school-erp.registration_open' => false]);
+        $legacy = PricingPlan::create(array_replace($this->planFields(), [
+            'name' => 'Clinic', 'price' => '31427.53', 'erp_website_price_visible' => null,
+        ]));
+        PricingPlan::create(array_replace($this->planFields(), [
+            'name' => 'Hospital', 'price' => '51831.58', 'erp_website_price_visible' => false,
+        ]));
+        PricingPlan::create(array_replace($this->planFields(), [
+            'name' => 'Synthetic published ERP rate', 'erp_website_price_visible' => true,
+        ]));
+        PricingPlan::create(array_replace($this->planFields(), [
+            'name' => 'Synthetic legacy rate outside the rate card',
+            'price' => '74522.18', 'erp_website_price_visible' => null,
+        ]));
+
+        SystemSetting::set(SystemSetting::APPROVED_BILLING_RATE_CARD_APPLIED, '0');
+        $this->get('/nest-erps')->assertOk()
+            ->assertDontSee('31,427.53')
+            ->assertSee('Synthetic published ERP rate');
+
+        SystemSetting::set(SystemSetting::APPROVED_BILLING_RATE_CARD_APPLIED, '1');
+        $this->get('/nest-erps')->assertOk()
+            ->assertSee('31,427.53')
+            ->assertDontSee('51,831.58')
+            ->assertDontSee('74,522.18')
+            ->assertSee('id="hospital-erp" data-erp-signup="closed"', false)
+            ->assertSee('id="school-erp" data-erp-signup="closed"', false);
+
+        $legacy->update(['erp_website_price_visible' => false]);
+        $this->get('/nest-erps')->assertOk()->assertDontSee('31,427.53');
+    }
+
     public function test_public_package_selection_stores_the_exact_plan_and_period_in_the_signup_quote(): void
     {
         $this->withoutVite();

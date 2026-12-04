@@ -1119,6 +1119,16 @@ class PosPaidAddonFlowTest extends TestCase
             ->assertSee(__('pos_federal_addons.price_pending'));
         $this->assertSame(12000, PosAddonPricingService::price('federal_di'));
         $this->assertSame(0, PosAddonPricingService::price('federal_ims'));
+
+        unset($rates['federal_di']);
+        $rates['federal_ims']['annual'] = 21000;
+        $this->post('/admin/plans/addons', ['addons' => $rates])
+            ->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(12000, PosAddonPricingService::price('federal_di'));
+        $this->assertSame(21000, PosAddonPricingService::price('federal_ims'));
+        $this->get('/pos/billing')->assertOk()
+            ->assertSee(__('pos_federal_addons.annual', ['amount' => '12,000']))
+            ->assertSee(__('pos_federal_addons.annual', ['amount' => '21,000']));
     }
 
     public static function federalAddonChannels(): iterable

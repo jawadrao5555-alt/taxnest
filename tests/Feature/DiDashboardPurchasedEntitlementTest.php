@@ -10,6 +10,35 @@ class DiDashboardPurchasedEntitlementTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_dashboard_labels_the_signed_in_company_fbr_environment(): void
+    {
+        $this->withoutVite();
+
+        foreach (['sandbox' => 'FBR Sandbox', 'production' => 'FBR Production'] as $environment => $label) {
+            $company = Company::create([
+                'name' => 'Synthetic DI '.$environment,
+                'ntn' => 'DI-ENV-'.$environment,
+                'product_type' => 'di',
+                'status' => 'approved',
+                'company_status' => 'active',
+                'onboarding_completed' => true,
+                'fbr_environment' => $environment,
+            ]);
+            $user = User::factory()->create([
+                'company_id' => $company->id,
+                'role' => 'company_admin',
+                'is_active' => true,
+                'email_verified_at' => now(),
+            ]);
+
+            $response = $this->actingAs($user, 'web')->get('/dashboard')->assertOk();
+            $this->assertMatchesRegularExpression(
+                '/data-di-fbr-environment[^>]*>\s*'.preg_quote($label, '/').'\s*<\/div>/',
+                $response->getContent()
+            );
+        }
+    }
+
     public function test_dashboard_quota_and_tier_use_frozen_purchased_entitlement_after_catalogue_edit(): void
     {
         $company = Company::create([

@@ -1,8 +1,7 @@
-title: "PRA POS customer list, Takeaway calls aur Windows Agent update"
+title: "Windows Agent mein receipt printer ka paper size"
 audience: pos
 type: improvement
 points:
-  - "Dashboard se seedha sab customers ki list khulti hai. Usi page par khamosh customers ka alag filter hai."
-  - "Caller ID se Takeaway bill banayein to caller ka number cart mein dikhta hai aur order Takeaway hi rehta hai."
-  - "Takeaway aur Dine-in ke cart mein customer details zarurat par khol ya band kar sakte hain."
-  - "Agar Windows update ki permission na de to Agent chalta rehta hai aur official installer ka option dikhata hai."
+  - "Agent update ke baad, jis printer ke liye aap ne alag paper size nahin chuna, us par bill aur reprint Windows mein saved paper size se niklenge."
+  - "Agar aap ne 58mm ya 80mm roll khud chuna tha, Agent usi setting se print karega."
+  - "Agar aap Receipt paper setting istemal karna chahte hain, Agent mein apne printer ke liye yeh option ek baar chun kar Save & Connect dabayein."

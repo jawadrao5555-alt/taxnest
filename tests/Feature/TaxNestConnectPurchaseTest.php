@@ -20,7 +20,7 @@ final class TaxNestConnectPurchaseTest extends TestCase
 
     private const FILE = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
 
-    private function start(int $allowance = 10): array
+    private function start(int $allowance = 10, string $service = 'fbr_di'): array
     {
         Storage::fake('local');
         config(['taxnest-connect-billing.enabled' => true, 'taxnest-connect-billing.activation_enabled' => true,
@@ -31,8 +31,8 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $owner = User::factory()->create(['role' => 'company_admin', 'company_id' => $tenant->id, 'is_active' => true]);
         $url = '/admin/connect/billing/companies/'.$tenant->id.'/quotes';
         $quote = $this->actingAs($staff, 'admin')->postJson($url, ['request_id' => (string) Str::uuid(),
-            'service' => 'fbr_di', 'term_months' => 1, 'subtotal_minor' => 12345, 'discount_minor' => 0,
-            'invoice_allowance' => $allowance, 'overage_unit_minor' => 250, 'expires_on' => today()->addDays(4)->toDateString(),
+            'service' => $service, 'term_months' => 1, 'subtotal_minor' => 12345, 'discount_minor' => 0,
+            'invoice_allowance' => $allowance, 'overage_unit_minor' => $service === 'white_label' ? 0 : 250, 'expires_on' => today()->addDays(4)->toDateString(),
         ])->assertCreated()->json('reference');
 
         return [$owner, $staff, $url.'/'.$quote, '/di/connect/billing/quotes/'.$quote, $tenant];
@@ -226,6 +226,7 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $this->assertDatabaseCount('subscription_payments', 1);
         $this->assertDatabaseCount('subscriptions', 0);
         $this->actingAs($owner, 'web')->getJson($url)->assertOk()->assertJsonPath('usage.accepted_count', 2)->assertJsonPath('usage.accrued_minor', 250);
+        $this->exerciseOverageReview($owner, $admin, $adminUrl, $url, $company);
         $this->travel(2)->months();
         try {
             $usage->admit($id('expired'), $payload('expired'), $grant, 1);
@@ -237,6 +238,229 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $this->assertDatabaseCount('connect_invoice_admissions', 2);
         // Reconciliation of earlier acceptance does not depend on entitlement being active today.
         self::assertSame(1, (int) $usage->recordAcceptedDi($id('one'))->ordinal);
+    }
+
+    private function exerciseOverageReview($owner, $admin, $adminUrl, $url, $company): void
+    {
+        $input = ['request_id' => (string) Str::uuid(), 'through_ordinal' => 2, 'due_on' => today()->addDays(7)->toDateString(),
+            'amount_minor' => 1, 'subscription_invoice_id' => 999];
+        $this->actingAs($admin, 'admin')->postJson($adminUrl.'/usage-invoices', $input)->assertNotFound();
+        config(['taxnest-connect-billing.finance_enabled' => true, 'taxnest-connect-billing.di_metering_enabled' => false]);
+        $this->get($adminUrl.'/review')->assertOk()->assertSee('Issue an overage invoice');
+        $this->postJson($adminUrl.'/usage-invoices', array_replace($input, ['through_ordinal' => 3]))->assertConflict();
+        $accrual = DB::table('connect_accepted_usage')->where('ordinal', 2);
+        $accrual->update(['charge_minor' => 1]);
+        $this->postJson($adminUrl.'/usage-invoices', $input)->assertConflict();
+        $accrual->update(['charge_minor' => 250]);
+        $nativeId = $accrual->value('native_invoice_id');
+        $log = DB::table('fbr_logs')->where('invoice_id', $nativeId);
+        $log->update(['environment_used' => 'sandbox']);
+        $this->postJson($adminUrl.'/usage-invoices', $input)->assertConflict();
+        $log->update(['environment_used' => 'production']);
+        $number = $this->postJson($adminUrl.'/usage-invoices', $input)->assertOk()->assertJsonPath('total_minor', 250)->json('number');
+        $this->postJson($adminUrl.'/usage-invoices', $input)->assertOk()->assertJsonPath('number', $number);
+        $this->postJson($adminUrl.'/usage-invoices', array_replace($input, ['request_id' => (string) Str::uuid()]))->assertConflict();
+        $doc = \App\Models\SubscriptionInvoice::where('document_number', $number)->sole();
+        self::assertSame(2, $doc->document_snapshot['lines'][0]['ordinal']);
+        self::assertCount(1, $doc->document_snapshot['lines']);
+        self::assertSame(0, \App\Models\SubscriptionInvoice::packageCharge()->count());
+        $this->assertDatabaseCount('connect_usage_statements', 1);
+        $this->assertDatabaseCount('subscription_payments', 1);
+        $this->travel(2)->minutes();
+        $this->actingAs($owner, 'web')->get($url)->assertOk()->assertSee($number)->assertDontSee('Record completed external transfer');
+        $this->getJson($url)->assertOk()->assertJsonPath('finance.documents.1.number', $number);
+        $this->actingAs($admin, 'admin')->get($adminUrl.'/review')->assertOk()->assertSee('Record completed external transfer');
+        $adjust = ['request_id' => (string) Str::uuid(), 'document_number' => $number, 'kind' => 'refund_record', 'amount_minor' => 251,
+            'external_reference' => 'FAKE-REFUND', 'reason' => 'fictional bank reconciliation'];
+        $this->postJson($adminUrl.'/adjustments', $adjust)->assertConflict();
+        $transfer = ['request_id' => (string) Str::uuid(), 'document_number' => $number, 'amount_minor' => 249,
+            'transfer_on' => today()->toDateString(), 'bank_reference' => 'QA-TR-001'];
+        $upload = fn ($params, $bytes = self::FILE) => $this->post($adminUrl.'/usage-settlements', $params + [
+            'proof' => UploadedFile::fake()->createWithContent('transfer.pdf', $bytes)], ['Accept' => 'application/json']);
+        $upload($transfer)->assertConflict();
+        $transfer['amount_minor'] = 250;
+        $upload($transfer)->assertConflict(); // original purchase already used this transfer
+        $transfer['bank_reference'] = 'QA-USAGE-002';
+        $receipt = $upload($transfer)->assertOk()->json('receipt_number');
+        $upload($transfer)->assertOk()->assertJsonPath('receipt_number', $receipt);
+        $upload($transfer, self::FILE.'x')->assertConflict();
+        $bytes = $this->get($adminUrl.'/usage-settlements/'.$number)->assertOk()->getContent();
+        self::assertSame(self::FILE, $bytes);
+        self::assertStringNotContainsString('%PDF', DB::table('connect_usage_settlements')->value('evidence_encrypted'));
+        $this->assertDatabaseCount('subscription_payments', 2);
+        $this->postJson($adminUrl.'/adjustments', $adjust)->assertConflict(); // beyond the exact receipt
+        $adjust['amount_minor'] = 250;
+        $id = $this->postJson($adminUrl.'/adjustments', $adjust)->assertOk()->assertJsonPath('effect', 'evidence_only')->json('adjustment_id');
+        $this->postJson($adminUrl.'/adjustments', $adjust)->assertOk()->assertJsonPath('adjustment_id', $id);
+        $this->postJson($adminUrl.'/adjustments', array_replace($adjust, ['request_id' => (string) Str::uuid(), 'kind' => 'reversal',
+            'reverses_adjustment_id' => $id]))->assertOk();
+        $this->postJson($adminUrl.'/adjustments', array_replace($adjust, ['request_id' => (string) Str::uuid(), 'kind' => 'credit_note']))->assertOk();
+        $this->assertDatabaseCount('subscription_financial_adjustments', 3);
+        $this->assertDatabaseCount('scoped_product_entitlements', 1);
+        $this->assertDatabaseCount('subscriptions', 0);
+        // The original frozen unpaid issue remains unchanged; receipt is separate.
+        self::assertSame('pending', $doc->fresh()->status);
+        $this->travel(2)->minutes();
+        $this->actingAs($owner, 'web')->get($url)->assertOk()->assertSee($receipt)->assertDontSee('FAKE-REFUND')
+            ->assertDontSee('QA-USAGE-002')->assertDontSee('reviewed bank evidence');
+        $this->assertDatabaseCount('connect_accepted_usage', 2);
+        $pdf = $this->actingAs($admin, 'admin')->get(route('saas.admin.billing.documents.invoice', [$company->id, $doc->id]))
+            ->assertOk()->getContent();
+        self::assertStringStartsWith('%PDF-', $pdf);
+        $support = AdminUser::create(['name' => 'QA Support', 'email' => 'pdf-support@qa.test', 'role' => 'support', 'password' => 'fixture']);
+        $this->actingAs($support, 'admin')->get(route('saas.admin.billing.documents.invoice', [$company->id, $doc->id]))->assertForbidden();
+        $rollback = require database_path('migrations/2027_01_01_000150_create_connect_usage_statements.php');
+        try {
+            $rollback->down();
+            self::fail('Must retain issued financial evidence.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Retain issued', $e->getMessage());
+        }
+        $this->assertDatabaseCount('connect_usage_settlements', 1);
+        config(['taxnest-connect-billing.di_metering_enabled' => true, 'taxnest-connect-billing.finance_enabled' => false]);
+    }
+
+    public function test_finance_and_activation_remain_closed_in_production_even_if_cached_rehearsal_settings_are_copied(): void
+    {
+        [$owner, $admin, $adminUrl, $url] = $this->start();
+        config(['taxnest-connect-billing.finance_enabled' => true, 'taxnest-connect-billing.di_metering_enabled' => true,
+            'taxnest-connect-billing.admission_enabled' => true]);
+        $csrf = Str::random(40);
+        $this->withSession(['_token' => $csrf])->withHeader('X-CSRF-TOKEN', $csrf);
+        $this->app->detectEnvironment(fn () => 'production');
+        try {
+            $this->actingAs($owner, 'web')->getJson($url)->assertNotFound();
+            $this->actingAs($admin, 'admin')->postJson($adminUrl.'/review', $this->approve())->assertNotFound();
+            $this->postJson($adminUrl.'/usage-invoices', [])->assertNotFound();
+            $this->postJson($adminUrl.'/usage-settlements', [])->assertNotFound();
+            $this->postJson($adminUrl.'/adjustments', [])->assertNotFound();
+            self::assertFalse(\App\Services\TaxNestConnect\CommercialRehearsal::enabled());
+            $this->assertDatabaseCount('subscription_payments', 0);
+            $this->assertDatabaseCount('connect_accepted_usage', 0);
+        } finally {
+            $this->app->detectEnvironment(fn () => 'testing');
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('nonBillableServices')]
+    public function test_services_without_retained_central_connect_evidence_cannot_be_invoiced(string $service): void
+    {
+        [$owner, $admin, $adminUrl, $url] = $this->start(1, $service);
+        $this->actingAs($owner, 'web')->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
+        $this->actingAs($admin, 'admin')->postJson($adminUrl.'/review', $this->approve())->assertOk();
+        config(['taxnest-connect-billing.finance_enabled' => true]);
+        $this->postJson($adminUrl.'/usage-invoices', ['request_id' => (string) Str::uuid(), 'through_ordinal' => 2,
+            'due_on' => today()->toDateString(), 'accepted' => true, 'central_verified' => true, 'provider_invoice' => 'fictional'])->assertConflict();
+        $this->assertDatabaseCount('connect_accepted_usage', 0);
+        $this->assertDatabaseCount('connect_usage_statements', 0);
+        $this->assertDatabaseCount('subscription_invoices', 1);
+        $this->actingAs($owner, 'web')->getJson($url)->assertOk()->assertJsonPath('finance.through_ordinal', null);
+    }
+
+    public function test_paid_white_label_activates_only_branding_and_renews_at_original_expiry(): void
+    {
+        [$owner, $admin, $adminUrl, $url, $company] = $this->start(0, 'white_label');
+        $catalog = app(\App\Services\ScopedProductEntitlementService::class);
+        $allowed = fn ($at = null) => $catalog->allows($company, 'taxnest_connect', 'white_label', $at);
+        self::assertFalse($allowed());
+        $this->actingAs($owner, 'web')->get($url)->assertOk()->assertSee('branding only');
+        $this->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
+        self::assertFalse($allowed());
+        $this->actingAs($admin, 'admin')->get($adminUrl.'/review')->assertOk()->assertSee('no fiscal service');
+        $this->postJson($adminUrl.'/review', $this->approve())->assertOk();
+        $first = DB::table('scoped_product_entitlements')->sole();
+        $purchaseInvoice = \App\Models\SubscriptionInvoice::query()->sole();
+        $receipt = $purchaseInvoice->payments()->sole();
+        $invoiceUrl = route('saas.admin.billing.documents.invoice', [$company->id, $purchaseInvoice->id]);
+        $receiptUrl = route('saas.admin.billing.documents.receipt', [$company->id, $receipt->id]);
+        $this->get($invoiceUrl)->assertOk()->assertHeader('content-type', 'application/pdf');
+        $this->get($receiptUrl)->assertOk()->assertHeader('content-type', 'application/pdf');
+        $support = AdminUser::create(['name' => 'QA Support', 'email' => 'brand-docs@qa.test', 'role' => 'support', 'password' => 'fixture']);
+        $this->actingAs($support, 'admin')->get($invoiceUrl)->assertForbidden();
+        $this->get($receiptUrl)->assertForbidden();
+        config(['taxnest-connect-billing.finance_enabled' => true]);
+        $this->actingAs($owner, 'web')->getJson($url)->assertOk()->assertJsonPath('term_status', 'active');
+        $ownerPdf = route('web.connect.purchase.document', ['invoice', $purchaseInvoice->id]);
+        $ownerReceiptPdf = route('web.connect.purchase.document', ['receipt', $receipt->id]);
+        $this->get($url)->assertOk()->assertSee($ownerPdf)->assertSee($ownerReceiptPdf);
+        $this->get($ownerPdf)->assertOk()->assertHeader('content-type', 'application/pdf');
+        $this->get($ownerReceiptPdf)->assertOk()->assertHeader('content-type', 'application/pdf');
+        $otherOwner = User::factory()->create(['role' => 'company_admin', 'is_active' => true, 'company_id' => $this->tenant()->id]);
+        $this->actingAs($otherOwner, 'web')->get($ownerPdf)->assertNotFound();
+        $this->get($ownerReceiptPdf)->assertNotFound();
+        $this->actingAs($admin, 'admin');
+        self::assertTrue($allowed());
+        foreach (['fbr_pos_ims', 'fbr_di', 'pra_eims'] as $service) {
+            self::assertFalse($catalog->allows($company, 'taxnest_connect', $service));
+        }
+        $branch = DB::table('branches')->insertGetId(['name' => 'Main', 'code' => 'WLAB', 'company_id' => $company->id, 'is_active' => true]);
+        $grant = DB::table('connect_api_grants')->insertGetId(['company_id' => $company->id, 'branch_id' => $branch, 'service' => 'fbr_di',
+            'environment' => 'production', 'generation' => 1, 'token_hash' => hash('sha256', 'fixture')]);
+        config(['taxnest-connect-billing.admission_enabled' => true, 'taxnest-connect-billing.finance_enabled' => true]);
+        try {
+            $id = new \App\Services\TaxNestConnect\InvoiceIdentity($company->id, $branch, 'production', 'fbr_di', 'not-a-branding-right');
+            app(\App\Services\TaxNestConnect\PaidInvoiceUsage::class)->admit($id, ['external_invoice_id' => $id->sourceInvoiceId], $grant, 1);
+            self::fail('A branding purchase cannot admit a fiscal invoice.');
+        } catch (\DomainException $e) {
+            self::assertStringContainsString('active Connect paid term', $e->getMessage());
+        }
+        $this->assertDatabaseCount('connect_invoice_admissions', 0);
+        $this->postJson($adminUrl.'/usage-invoices', ['request_id' => (string) Str::uuid(), 'through_ordinal' => 1,
+            'due_on' => today()->toDateString()])->assertConflict();
+        $quotes = dirname($adminUrl);
+        $offer = ['request_id' => (string) Str::uuid(), 'service' => 'white_label', 'term_months' => 3, 'subtotal_minor' => 12345,
+            'discount_minor' => 0, 'expires_on' => today()->addDays(4)->toDateString()];
+        $this->postJson($quotes, $offer + ['invoice_allowance' => 1])->assertUnprocessable();
+        $this->postJson($quotes, $offer + ['overage_unit_minor' => 2])->assertUnprocessable();
+        $next = $this->postJson($quotes, $offer)->assertCreated()->assertJsonPath('terms.invoice_allowance', 0)
+            ->assertJsonPath('terms.overage_unit_minor', 0)->json('reference');
+        $this->travel(2)->minutes();
+        $this->actingAs($owner, 'web')->post(dirname($url).'/'.$next.'/proof', array_replace($this->transfer(), ['bank_reference' => 'QA-WL-002']),
+            ['Accept' => 'application/json'])->assertCreated();
+        $approval = array_replace($this->approve(), ['verified_bank_reference' => 'QA-WL-002']);
+        $end = \Carbon\CarbonImmutable::createFromTimestamp($first->ends_at_epoch);
+        self::assertFalse($allowed($end));
+        $this->actingAs($admin, 'admin')->postJson($quotes.'/'.$next.'/review', $approval)->assertConflict();
+        $renewed = $this->postJson($quotes.'/'.$next.'/review', $approval + ['renew_from_term' => $first->id])->assertOk()
+            ->assertJsonPath('starts_at_epoch', (int) $first->ends_at_epoch)->json();
+        self::assertTrue($allowed($end));
+        self::assertFalse($allowed(\Carbon\CarbonImmutable::createFromTimestamp($renewed['ends_at_epoch'])));
+        $this->assertDatabaseCount('subscription_invoices', 2);
+        $this->assertDatabaseCount('subscription_payments', 2);
+        $this->assertDatabaseCount('subscriptions', 0);
+        $this->assertDatabaseCount('connect_accepted_usage', 0);
+        $renewalUrl = dirname($url).'/'.$next;
+        $this->actingAs($owner, 'web')->getJson($renewalUrl)->assertOk()->assertJsonPath('term_status', 'scheduled');
+        $this->travelTo($end);
+        $this->getJson($renewalUrl)->assertOk()->assertJsonPath('term_status', 'active');
+        $this->getJson($url)->assertOk()->assertJsonPath('term_status', 'expired');
+    }
+
+    public static function nonBillableServices(): array
+    {
+        return [['fbr_pos_ims'], ['pra_eims']];
+    }
+
+    public function test_adjustment_requires_original_purchase_document_tenant_and_financial_reviewer(): void
+    {
+        [$owner, $admin, $adminUrl, $url, $company] = $this->start();
+        $this->actingAs($owner, 'web')->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
+        $number = $this->actingAs($admin, 'admin')->postJson($adminUrl.'/review', $this->approve())->assertOk()->json('invoice_number');
+        config(['taxnest-connect-billing.finance_enabled' => true]);
+        $input = ['request_id' => (string) Str::uuid(), 'kind' => 'credit_note', 'document_number' => $number, 'amount_minor' => 100,
+            'reason' => 'fictional reviewed adjustment', 'subscription_invoice_id' => 9999, 'subscription_payment_id' => 9999];
+        $other = $this->tenant();
+        $this->postJson(str_replace('/companies/'.$company->id.'/', '/companies/'.$other->id.'/', $adminUrl).'/adjustments', $input)->assertNotFound();
+        $this->postJson($adminUrl.'/adjustments', array_replace($input, ['document_number' => 'not-this-purchase']))->assertNotFound();
+        $support = AdminUser::create(['name' => 'QA Support', 'role' => 'support', 'email' => 'support@qa.test', 'password' => 'fixture']);
+        $this->actingAs($support, 'admin')->postJson($adminUrl.'/adjustments', $input)->assertForbidden();
+        $super = AdminUser::create(['name' => 'QA Supervisor', 'role' => 'super_admin', 'email' => 'super@qa.test', 'password' => 'fixture']);
+        $this->actingAs($owner, 'web')->actingAs($super, 'admin')->withSession(['impersonation' =>
+            ['admin_id' => $super->id, 'guard' => 'web', 'readonly' => false, 'company_id' => $company->id]])->postJson($adminUrl.'/adjustments', $input)->assertForbidden();
+        session()->forget('impersonation');
+        $this->postJson($adminUrl.'/adjustments', $input)->assertOk();
+        $this->assertDatabaseHas('subscription_financial_adjustments', ['company_id' => $company->id, 'subscription_payment_id' => null]);
+        $this->assertDatabaseCount('subscription_payments', 1);
     }
 
     public static function panels(): array
@@ -283,6 +507,64 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $this->assertDatabaseCount('payment_proofs', 0);
         $this->assertDatabaseCount('scoped_product_entitlements', 0);
         self::assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public static function ownerDocumentPanels(): array
+    {
+        return [
+            'DI' => ['web', ['product_type' => 'di']],
+            'PRA POS' => ['pos', ['product_type' => 'pos']],
+            'FBR POS' => ['fbrpos', ['product_type' => 'fbrpos', 'fbr_pos_enabled' => true]],
+            'School collection' => ['fbrpos', ['product_type' => 'fbrpos', 'fbr_pos_enabled' => true, 'pos_type' => 'education']],
+            'Hospital collection' => ['fbrpos', ['product_type' => 'fbrpos', 'fbr_pos_enabled' => true, 'pos_type' => 'hospital']],
+            'Health' => ['health', ['product_type' => 'erps', 'erps_vertical' => 'health', 'health_org_type' => 'lab']],
+            'School ERP' => ['schoolerp', ['product_type' => 'erps', 'erps_vertical' => 'school']],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ownerDocumentPanels')]
+    public function test_panel_owner_can_download_reviewed_purchase_and_receipt_without_opening_erp_billing(string $guard, array $installation): void
+    {
+        [$owner, $admin, $adminUrl, , $company] = $this->start(0, 'white_label');
+        $company->forceFill($installation)->save();
+        config(['taxnest-connect-billing.finance_enabled' => true]);
+        $url = route($guard.'.connect.purchase.show', basename($adminUrl));
+        $purchasePage = $this->actingAs($owner, $guard)->get($url)->assertOk()->assertSee('Submit proof');
+        $this->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
+        $reviewPage = $this->actingAs($admin, 'admin')->get($adminUrl.'/review')->assertOk()->assertSee('Approve verified payment');
+        $this->postJson($adminUrl.'/review', $this->approve())->assertOk();
+        $invoice = \App\Models\SubscriptionInvoice::query()->sole();
+        $payment = $invoice->payments()->sole();
+        $invoiceUrl = route($guard.'.connect.purchase.document', ['invoice', $invoice->id]);
+        $receiptUrl = route($guard.'.connect.purchase.document', ['receipt', $payment->id]);
+        $paidPage = $this->actingAs($owner, $guard)->get($url)->assertOk()->assertSee($invoiceUrl)->assertSee($receiptUrl);
+        foreach ([$invoiceUrl, $receiptUrl] as $download) {
+            $response = $this->get($download)->assertOk()->assertHeader('content-type', 'application/pdf')
+                ->assertHeader('cache-control', 'no-store, private');
+            self::assertStringStartsWith('%PDF-', $response->getContent());
+        }
+        $legacy = \App\Models\SubscriptionInvoice::create(['company_id' => $company->id, 'amount' => 1,
+            'due_date' => today(), 'status' => 'pending', 'document_number' => 'ERP-SYNTHETIC',
+            'document_snapshot' => ['kind' => 'subscription', 'version' => 1]]);
+        $this->get(route($guard.'.connect.purchase.document', ['invoice', $legacy->id]))->assertNotFound();
+        config(['taxnest-connect-billing.purchase_enabled' => false]);
+        $this->get($receiptUrl)->assertNotFound();
+
+        // Optional, disposable browser input. Only the three fictional DI responses
+        // from this feature test are exported with their CSRF inputs removed.
+        if ($guard === 'web' && ($dir = getenv('CONNECT_FINANCE_BROWSER_VIEWS'))) {
+            self::assertMatchesRegularExpression('~^/tmp/tn-connect-finance-[A-Za-z0-9]+$~D', $dir);
+            self::assertSame($dir, realpath($dir));
+            self::assertSame(':memory:', config('database.connections.sqlite.database'));
+            foreach (['purchase' => $purchasePage, 'review' => $reviewPage, 'paid' => $paidPage] as $name => $page) {
+                $html = preg_replace('~<input\b[^>]*\bname="_token"[^>]*>~i', '', $page->getContent());
+                self::assertStringNotContainsString('name="_token"', $html);
+                $file = fopen($dir.'/'.$name.'.html', 'xb');
+                self::assertIsResource($file);
+                fwrite($file, $html);
+                fclose($file);
+            }
+        }
     }
 
     public function test_default_off_and_expiry_do_not_collect_evidence(): void

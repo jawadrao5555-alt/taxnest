@@ -339,6 +339,26 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
         return '/admin/connect/billing/companies/'.$company.'/quotes';
     }
 
+    public function test_admin_can_prepare_a_negotiated_pkr_quote_in_browser_without_charging_or_activating(): void
+    {
+        config(['taxnest-connect-billing.enabled' => true]);
+        $company = Company::create(['name' => 'Synthetic Quote Console', 'ntn' => '9990630', 'product_type' => 'di']);
+        $this->actingAs($this->administrator('super_admin'), 'admin');
+        $url = route('admin.connect.billing.quotes.manage', [$company->id]);
+        $save = route('admin.connect.billing.quotes.save-form', [$company->id]);
+        $p = $this->offer() + ['subtotal_pkr' => '123.45', 'discount_pkr' => '1.26', 'overage_unit_pkr' => '0.05'];
+        $this->get($url)->assertOk()->assertSee('Negotiated quotes')->assertSee('Save reviewed quote');
+        $this->post($save, $p)->assertRedirect($url);
+        $this->post($save, $p)->assertRedirect($url);
+        $this->get($url)->assertOk()->assertSee('122.19');
+        $this->postJson($save, array_replace($p, ['subtotal_pkr' => '1e5']))->assertUnprocessable();
+        $this->postJson($save, array_replace($p, ['subtotal_pkr' => '123.456']))->assertUnprocessable();
+        $this->postJson($save, array_replace($p, ['subtotal_pkr' => '123.46']))->assertConflict();
+        $this->assertDatabaseCount('connect_billing_quotes', 1);
+        $this->assertDatabaseCount('connect_invoice_admissions', 0);
+        $this->assertDatabaseCount('payment_proofs', 0);
+    }
+
     private function offer(): array
     {
         return [

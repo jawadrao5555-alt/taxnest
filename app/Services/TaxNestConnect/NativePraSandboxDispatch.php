@@ -18,7 +18,7 @@ final class NativePraSandboxDispatch
 
     public function submit(?string $token, array $input): array
     {
-        abort_unless(config('taxnest-connect.enabled') === true && config('taxnest-connect.pra_cloud_sandbox') === true, 404);
+        abort_unless(SandboxRuntime::permitsNewWork() && config('taxnest-connect.enabled') === true && config('taxnest-connect.pra_cloud_sandbox') === true, 404);
         // A surrounding rollback could erase the only hold after bytes have left the process.
         abort_unless(DB::transactionLevel() === 0, 503, 'PRA dispatch needs an independent commit.');
         abort_unless(Schema::hasColumns('connect_pra_attempts', ['request_encrypted', 'outcome_encrypted', 'fiscal_key']), 503);

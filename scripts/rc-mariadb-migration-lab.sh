@@ -102,6 +102,25 @@ upgrade(){
     [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 8 ]] || fail bulk-additive-reapplication-missing-tables
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     printf '%s\n' "PASS: native additive entitlement and Distribution rollback and reapply preserve legacy data"
+    # The commercial and portal migrations have no real records on this disposable
+    # upgrade. Use their actual batch because the legacy rollback rehearsal just ran.
+    local connect_files=(database/migrations/2027_01_01_000{148,149,150,151,152}_*.php)
+    local connect_paths=() path initial_batch tables columns trigger
+    [[ ${#connect_files[@]} == 5 ]] || fail connect-migration-file-count
+    for path in "${connect_files[@]}"; do [[ -f "$path" ]] || fail missing-connect-migration; connect_paths+=(--path="$path"); done
+    initial_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='2027_01_01_000148_create_connect_developer_access'")"
+    [[ "$initial_batch" =~ ^[1-9][0-9]*$ ]] || fail connect-upgrade-batch
+    tables="SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('connect_developer_access','connect_developer_vendors','connect_developer_requests','connect_reseller_profiles','connect_reseller_assignments','connect_reseller_events','connect_usage_statements','connect_usage_settlements','connect_receipt_brand_versions','connect_custom_domains')"
+    columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME,COLUMN_NAME) IN (('connect_invoice_inbox','receipt_brand_snapshot'),('connect_bank_claims','usage_invoice_id'),('connect_partner_branch_grants','reseller_assignment_key'))"
+    trigger="SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='connect_reseller_reassign'"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-upgrade-incomplete
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" "${connect_paths[@]}"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 0 ]] || fail connect-additive-rollback-incomplete
+    clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
+    clean_php php artisan migrate --force --no-interaction "${connect_paths[@]}"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-additive-reapplication-incomplete
+    clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
+    printf '%s\n' 'PASS: empty Connect portal, finance and white-label tables roll back and reapply with their columns and trigger while preserving legacy fixtures'
     clean_php php artisan migrate --force --no-interaction | grep -q 'Nothing to migrate' || fail non-idempotent-upgrade-migration
 }
 reviewed_callback(){
@@ -121,6 +140,11 @@ concurrency(){
     grep -Fq 'PASS CONNECT-DI-SANDBOX-CONCURRENCY' "$EVIDENCE_DIR/connect-di-concurrency.log" || fail connect-di-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_connect_commercial_contention.php" | tee "$EVIDENCE_DIR/connect-commercial-concurrency.log"
     grep -Fqx 'PASS: concurrent cross-product bank allocation, two original DI acceptance accruals, two replays, one included and one overage, no provider contact.' "$EVIDENCE_DIR/connect-commercial-concurrency.log" || fail connect-commercial-missing-concurrency-proof
+    grep -Fqx 'PASS: single reviewed overage invoice and single settlement under concurrent Connect billing workers.' "$EVIDENCE_DIR/connect-commercial-concurrency.log" || fail connect-commercial-overage-settlement-missing-proof
+    clean_php php "$ROOT/tests/native/rc_connect_reseller_transfer.php" | tee "$EVIDENCE_DIR/connect-reseller-transfer.log"
+    grep -Fqx 'PASS CONNECT-RESELLER-TRANSFER MariaDB trigger invalidated assignment and fresh consent on A-to-B-to-A, preserved legacy consent, and rolled back atomically.' "$EVIDENCE_DIR/connect-reseller-transfer.log" || fail connect-reseller-transfer-missing-proof
+    clean_php php "$ROOT/tests/native/rc_connect_custom_domain_race.php" | tee "$EVIDENCE_DIR/connect-domain-race.log"
+    grep -Fqx 'PASS: two competing tenant DNS proof snapshots in MariaDB yielded exactly one verified hostname. No external DNS.' "$EVIDENCE_DIR/connect-domain-race.log" || fail connect-domain-ownership-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_notification_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_staff_discount_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_school_fee_concurrency.php" | tee "$EVIDENCE_DIR/school-fee-concurrency.log"

@@ -21,7 +21,7 @@ const mandatoryCommands={
   fullphpunit:['rc-safe-run -- bash scripts/rc-phpunit-opcache','rc-safe-run -- python3 scripts/tests/elaan-native-sql-check.py'],
   'native-mariadb-di':['ci-mariadb-provision.sh install','ci-mariadb-provision.sh verify','rc-mariadb-migration-lab.sh --all','rc-safe-run -- python3 scripts/tests/elaan-native-sql-check.py --mariadb'],
   browserdesktopmobile:['ci-mariadb-provision.sh install','ci-mariadb-provision.sh verify','rc-browser-fixture.sh run','rc-playwright-install.sh','local-browser-discovery-check.mjs'],
-  jsagentrealtime:['rc-safe-run -- node --test'],
+  jsagentrealtime:['rc-safe-run -- node --test','rc-safe-run -- python3 scripts/tests/connect-field-evidence-test.py','rc-safe-run -- node --test scripts/tests/connect-field-windows-bundle.test.cjs'],
   'manifest-provenance':['AgentReleaseManifestTest.php']
 };
 function contract(doc,label){

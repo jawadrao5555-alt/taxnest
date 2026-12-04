@@ -34,7 +34,7 @@ final class PaidAdmission
             throw new LogicException('Connect admission requires the invoice transaction.');
         }
         if ($identity->environment !== 'production'
-            || config('taxnest-connect-billing.enabled') !== true
+            || ! CommercialRehearsal::enabled()
             || config('taxnest-connect-billing.admission_enabled', false) !== true
             || session('impersonation.readonly')) {
             throw new DomainException('Connect commercial admission is disabled.');

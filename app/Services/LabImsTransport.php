@@ -108,7 +108,7 @@ final class LabImsTransport
     /** Exclude paused Connect work before the Agent poll limit and recheck at claim. */
     public static function restrictAgentDispatch(Builder $links): Builder
     {
-        if (config('taxnest-connect.enabled') === true && config('taxnest-connect.lab_ims_pilot') === true) {
+        if (\App\Services\TaxNestConnect\SandboxRuntime::permitsNewWork() && config('taxnest-connect.enabled') === true && config('taxnest-connect.lab_ims_pilot') === true) {
             return $links;
         }
 

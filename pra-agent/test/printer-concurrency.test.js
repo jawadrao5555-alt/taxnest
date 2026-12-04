@@ -297,3 +297,26 @@ test('timeout before fonts settle cannot submit a late print or contaminate the 
   assert.equal(pendingPrints.length,0);
   assert.equal(win.isDestroyed(),true);
 });
+
+test('Connect uses exact queue and checks scope at driver handoff after waiting behind a previous bill', async () => {
+  reportedQueues = ['Counter 80mm'];
+  const holding = printer.printHtml('<html>earlier bill</html>', 'Counter 80mm', 'bill');
+  await waitForPending(1);
+  let active = true, checks = 0;
+  const next = printer.printHtml('<html>Connect receipt</html>', 'Counter 80mm', 'bill', async target => {
+    checks++; assert.equal(target, 'Counter 80mm'); return active;
+  });
+  active = false;
+  assert.equal(checks, 0);
+  pendingPrints.shift().callback(true);
+  assert.equal((await holding).success, true);
+  assert.equal((await next).preSpool, true);
+  assert.equal(checks, 1);
+  const renamed = await printer.printHtml('<html>Connect receipt</html>', 'counter 80mm', 'bill', () => assert.fail('renamed queue'));
+  assert.equal(renamed.preSpool, true);
+  assert.equal(pendingPrints.length, 0);
+  const authorized = printer.printHtml('<html>Connect receipt</html>', 'Counter 80mm', 'bill', async target => target === 'Counter 80mm');
+  await waitForPending(1);
+  const job = pendingPrints.shift(); assert.equal(job.deviceName, 'Counter 80mm');
+  job.callback(true); assert.equal((await authorized).success, true);
+});

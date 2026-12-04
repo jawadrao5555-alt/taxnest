@@ -9,6 +9,7 @@ use App\Services\ProspectiveSubscriptionPolicy;
 use App\Services\ScopedProductEntitlementService;
 use App\Services\TaxNestConnect\BillingQuoteSnapshot;
 use App\Services\TaxNestConnect\BankTransferClaim;
+use App\Services\TaxNestConnect\CommercialRehearsal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,37 @@ use Illuminate\Validation\ValidationException;
 final class QuoteController
 {
     private const CONNECT_PRODUCT = 'taxnest_connect';
+
+    public function manage(int $company): \Illuminate\Http\Response
+    {
+        $this->authorize();
+        $tenant = Company::query()->findOrFail($company);
+        // Render the same verified snapshots that the machine contract exposes.
+        $quotes = $this->index($company)->getData(true)['quotes'];
+
+        return response()->view('admin.connect-quotes', [
+            'tenant' => $tenant, 'quotes' => $quotes, 'requestId' => (string) Str::uuid(),
+            'services' => BillingQuoteSnapshot::SERVICES,
+        ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function saveFromForm(Request $request, int $company): \Illuminate\Http\RedirectResponse
+    {
+        $this->authorize();
+        $amounts = [];
+        foreach (['subtotal', 'discount', 'overage_unit'] as $field) {
+            $amount = $request->input($field.'_pkr');
+            if (! is_string($amount) || ! preg_match('/\A(0|[1-9][0-9]{0,9})(?:\.([0-9]{1,2}))?\z/', $amount, $m)) {
+                throw ValidationException::withMessages([$field.'_pkr' => 'Enter a PKR amount with at most two decimal places.']);
+            }
+            $amounts[$field.'_minor'] = (int) $m[1] * 100 + (int) str_pad($m[2] ?? '', 2, '0');
+        }
+        $request->merge($amounts);
+        $saved = $this->store($request, $company)->getData(true);
+
+        return redirect()->route('admin.connect.billing.quotes.manage', [$company])
+            ->with('connect_saved_quote', $saved['reference']);
+    }
 
     public function index(int $company): JsonResponse
     {
@@ -34,14 +66,15 @@ final class QuoteController
     public function store(Request $request, int $company): JsonResponse
     {
         $actor = $this->authorize();
+        $branding = $request->input('service') === BillingQuoteSnapshot::WHITE_LABEL;
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
             'service' => ['required', Rule::in(BillingQuoteSnapshot::SERVICES)],
             'term_months' => ['required', 'integer', Rule::in([1, 3, 6, 12])],
             'subtotal_minor' => ['required', 'integer', 'min:1', 'max:100000000000'],
             'discount_minor' => ['required', 'integer', 'min:0', 'lte:subtotal_minor'],
-            'invoice_allowance' => ['required', 'integer', 'min:1', 'max:10000000'],
-            'overage_unit_minor' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'invoice_allowance' => $branding ? ['sometimes', 'integer', 'size:0'] : ['required', 'integer', 'min:1', 'max:10000000'],
+            'overage_unit_minor' => $branding ? ['sometimes', 'integer', 'size:0'] : ['required', 'integer', 'min:0', 'max:1000000'],
             'expires_on' => ['required', 'date_format:Y-m-d'],
         ]);
 
@@ -53,8 +86,8 @@ final class QuoteController
             'subtotal_minor' => (int) $input['subtotal_minor'],
             'discount_minor' => (int) $input['discount_minor'],
             'quoted_total_minor' => (int) $input['subtotal_minor'] - (int) $input['discount_minor'],
-            'invoice_allowance' => (int) $input['invoice_allowance'],
-            'overage_unit_minor' => (int) $input['overage_unit_minor'],
+            'invoice_allowance' => (int) ($input['invoice_allowance'] ?? 0),
+            'overage_unit_minor' => (int) ($input['overage_unit_minor'] ?? 0),
             'expires_on' => $input['expires_on'],
         ];
         $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
@@ -145,8 +178,8 @@ final class QuoteController
 
     private function authorize(): AdminUser
     {
-        abort_unless(config('taxnest-connect-billing.enabled') === true, 404);
-        abort_if(session('impersonation.readonly'), 403);
+        abort_unless(CommercialRehearsal::enabled(), 404);
+        abort_if(session()->has('impersonation') || session('impersonation.readonly'), 403);
         $actor = AdminUser::requireBillingAdministrator();
         abort_unless(Schema::hasTable('connect_billing_quotes'), 503);
 

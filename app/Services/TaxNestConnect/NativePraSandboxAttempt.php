@@ -80,33 +80,49 @@ final class NativePraSandboxAttempt
 
     public function receiptHtml(?string $token, string $externalInvoiceId): string
     {
-        [$inbox, $attempt] = $this->withOriginal($token, $externalInvoiceId, function (Company $_company, object $inbox): array {
-            $attempt = DB::table('connect_pra_attempts')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
-            abort_unless($attempt !== null, 404);
+        [$inbox, $attempt] = $this->scoped($token, fn (Company $_, object $grant) => $this->receiptRecords($grant, $externalInvoiceId),
+            requireCurrentSandboxConfiguration: false, allowRecoveryDuringShutdown: true);
 
-            return [$inbox, $attempt];
-        }, requireCurrentSandboxConfiguration: false);
-
-        // Authorization and frozen data were read together. Rendering/QR work holds no database lock.
         return NativePraSandboxReceipt::render($inbox, $attempt);
+    }
+
+    /** Internal to an already company/branch-locked, authenticated sandbox read. */
+    public function receiptHtmlForGrant(object $grant, string $externalInvoiceId): string
+    {
+        abort_unless($grant->service === 'pra_eims' && $grant->environment === 'sandbox', 401);
+
+        return NativePraSandboxReceipt::render(...$this->receiptRecords($grant, $externalInvoiceId));
+    }
+
+    private function receiptRecords(object $grant, string $externalInvoiceId): array
+    {
+        $inbox = $this->original($grant, $externalInvoiceId);
+        $attempt = DB::table('connect_pra_attempts')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
+        abort_unless($attempt !== null, 404);
+
+        return [$inbox, $attempt];
+    }
+
+    private function original(object $grant, string $externalInvoiceId): object
+    {
+        try {
+            $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id, 'sandbox', 'pra_eims', $externalInvoiceId);
+        } catch (InvalidArgumentException) {
+            abort(422, 'Invalid invoice reference.');
+        }
+
+        $inbox = DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())
+            ->where('company_id', $identity->companyId)->where('branch_id', $identity->branchId)
+            ->where('environment', 'sandbox')->where('service', 'pra_eims')->lockForUpdate()->first();
+        abort_unless($inbox && $this->matchesOriginal($identity, $inbox), 404);
+
+        return $inbox;
     }
 
     private function withOriginal(?string $token, string $externalInvoiceId, callable $operation, bool $requireCurrentSandboxConfiguration = true): mixed
     {
-        return $this->scoped($token, function (Company $company, object $grant) use ($externalInvoiceId, $operation) {
-            try {
-                $identity = new InvoiceIdentity((int) $company->id, (int) $grant->branch_id, 'sandbox', 'pra_eims', $externalInvoiceId);
-            } catch (InvalidArgumentException) {
-                abort(422, 'Invalid invoice reference.');
-            }
-
-            $inbox = DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())
-                ->where('company_id', $identity->companyId)->where('branch_id', $identity->branchId)
-                ->where('environment', 'sandbox')->where('service', 'pra_eims')->lockForUpdate()->first();
-            abort_unless($inbox && $this->matchesOriginal($identity, $inbox), 404);
-
-            return $operation($company, $inbox);
-        }, $requireCurrentSandboxConfiguration, allowRecoveryDuringShutdown: ! $requireCurrentSandboxConfiguration);
+        return $this->scoped($token, fn (Company $company, object $grant) => $operation($company, $this->original($grant, $externalInvoiceId)),
+            $requireCurrentSandboxConfiguration, allowRecoveryDuringShutdown: ! $requireCurrentSandboxConfiguration);
     }
 
     /** Internal capability check. The closure owns no transport. */

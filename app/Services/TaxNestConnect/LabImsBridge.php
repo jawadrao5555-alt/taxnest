@@ -19,7 +19,7 @@ final class LabImsBridge
 {
     public function enqueue(object $record): object
     {
-        abort_unless(config('taxnest-connect.enabled') === true && $record->environment === 'sandbox' && $record->service === 'fbr_pos', 409);
+        abort_unless(SandboxRuntime::permitsNewWork() && config('taxnest-connect.enabled') === true && $record->environment === 'sandbox' && $record->service === 'fbr_pos', 409);
         return DB::transaction(function () use ($record) {
             $company = Company::whereKey($record->company_id)->lockForUpdate()->firstOrFail();
             $stored = DB::table('connect_invoice_inbox')->where('reference', $record->reference)

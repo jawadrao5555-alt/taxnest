@@ -53,12 +53,26 @@ final class PaidInvoiceUsage
     /** Reconcile a single original from existing provider evidence. No dispatch or payment collection. */
     public function recordAcceptedDi(InvoiceIdentity $identity): ?object
     {
-        if (config('taxnest-connect-billing.enabled') !== true || config('taxnest-connect-billing.di_metering_enabled') !== true
-            || $identity->environment !== 'production' || $identity->service !== 'fbr_di') {
+        if (! CommercialRehearsal::enabled() || config('taxnest-connect-billing.di_metering_enabled') !== true) {
             return null;
         }
 
-        return DB::transaction(function () use ($identity) {
+        return $this->reconcile($identity, true);
+    }
+
+    /** Re-check evidence for an existing accrual. This path cannot insert usage. */
+    public function verifyRecordedDi(InvoiceIdentity $identity): ?object
+    {
+        return $this->reconcile($identity, false);
+    }
+
+    private function reconcile(InvoiceIdentity $identity, bool $post): ?object
+    {
+        if ($identity->environment !== 'production' || $identity->service !== 'fbr_di') {
+            return null;
+        }
+
+        return DB::transaction(function () use ($identity, $post) {
             if (! Company::withoutGlobalScopes()->whereKey($identity->companyId)->lockForUpdate()->first(['id'])) {
                 return null;
             }
@@ -133,11 +147,16 @@ final class PaidInvoiceUsage
             $existing = (clone $rows)->where('inbox_id', $inbox->id)->lockForUpdate()->first();
             if ($existing) {
                 if ($existing->fiscal_hash !== $fiscal || (int) $existing->native_invoice_id !== (int) $native->id
+                    || (int) $existing->ordinal < 1
+                    || (int) $existing->charge_minor !== ((int) $existing->ordinal > $terms['invoice_allowance'] ? $terms['overage_unit_minor'] : 0)
                     || (int) $existing->entitlement_id !== (int) $term->id || (int) $existing->accepted_epoch !== $accepted) {
                     throw new DomainException('Existing usage conflicts with provider evidence.');
                 }
 
                 return $existing;
+            }
+            if (! $post) {
+                return null;
             }
             if ((clone $rows)->where('fiscal_hash', $fiscal)->orWhere('native_invoice_id', $native->id)->lockForUpdate()->first()) {
                 throw new DomainException('Provider acceptance is already attributed to a different invoice.');

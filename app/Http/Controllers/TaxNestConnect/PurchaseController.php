@@ -9,6 +9,8 @@ use App\Models\ScopedProductEntitlement;
 use App\Models\SubscriptionInvoice;
 use App\Models\User;
 use App\Services\TaxNestConnect\ActivatePaidTerm;
+use App\Services\TaxNestConnect\CommercialFinance;
+use App\Models\SubscriptionFinancialAdjustment as Adjustment;
 use App\Services\TaxNestConnect\BankTransferClaim;
 use App\Services\TaxNestConnect\BillingQuoteSnapshot;
 use Illuminate\Http\JsonResponse;
@@ -54,7 +56,15 @@ final class PurchaseController
                 ->selectRaw('COUNT(*) AS accepted_count, COALESCE(SUM(charge_minor), 0) AS accrued_minor')->first();
             $usage = ['accepted_count' => (int) $total->accepted_count, 'accrued_minor' => (int) $total->accrued_minor];
         }
-        $data = ['usage' => $usage, 'quote' => $quote->reference, 'terms' => $terms, 'payment_status' => $proof?->status,
+        $epoch = now()->timestamp;
+        $termStatus = match (true) {
+            $grant === null => null,
+            $grant->revoked_at_epoch !== null && $epoch >= $grant->revoked_at_epoch => 'revoked',
+            $epoch < $grant->starts_at_epoch => 'scheduled',
+            $epoch >= $grant->ends_at_epoch => 'expired',
+            default => 'active',
+        };
+        $data = ['term_status' => $termStatus, 'finance' => app(CommercialFinance::class)->history($company->id, $quote, $proof, $grant), 'usage' => $usage, 'quote' => $quote->reference, 'terms' => $terms, 'payment_status' => $proof?->status,
             'starts_at_epoch' => $grant?->starts_at_epoch, 'ends_at_epoch' => $grant?->ends_at_epoch,
             'revoked_at_epoch' => $grant?->revoked_at_epoch];
         if ($request->expectsJson()) {
@@ -129,7 +139,12 @@ final class PurchaseController
             ->where('starts_at_epoch', '<=', now()->timestamp)->where('ends_at_epoch', '>', now()->timestamp)
             ->whereNull('revoked_at_epoch')->get();
 
-        return response()->view('connect-billing.review', compact('company', 'reference', 'terms', 'proof', 'active'))
+        $term = ScopedProductEntitlement::where('scope_type', 'company_installation')->where('scope_id', $company)
+            ->where('product_key', 'taxnest_connect')->where('module_key', $terms['service'])
+            ->where('source_reference', 'connect-purchase:'.$reference)->first();
+        $finance = app(CommercialFinance::class)->history($company, $quote, $proof, $term);
+
+        return response()->view('connect-billing.review', compact('company', 'reference', 'terms', 'proof', 'active', 'finance'))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -198,6 +213,56 @@ final class PurchaseController
         }, 3);
 
         return $request->expectsJson() ? $response : redirect()->route('admin.connect.billing.proof.show', [$company, $reference]);
+    }
+
+    public function issueUsage(Request $request, int $company, string $reference, CommercialFinance $finance): JsonResponse|RedirectResponse
+    {
+        $this->reviewer();
+        $input = $request->validate(['request_id' => ['required', 'uuid'], 'through_ordinal' => ['required', 'integer', 'min:1', 'max:4294967295'],
+            'due_on' => ['required', 'date_format:Y-m-d']]);
+        $doc = $finance->issue($company, $reference, $input['request_id'], (int) $input['through_ordinal'], $input['due_on']);
+
+        return $request->expectsJson() ? $this->json(['number' => $doc->document_number, 'total_minor' => $doc->document_snapshot['total_minor']])
+            : redirect()->route('admin.connect.billing.proof.show', [$company, $reference]);
+    }
+
+    public function settle(Request $request, int $company, string $reference, CommercialFinance $finance): JsonResponse|RedirectResponse
+    {
+        $this->reviewer();
+        $input = $request->validate(['request_id' => ['required', 'uuid'], 'document_number' => ['required', 'string', 'max:64'],
+            'amount_minor' => ['required', 'integer', 'min:1', 'max:999999999999'], 'transfer_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'bank_reference' => ['required', 'string', 'regex:/\A[A-Za-z0-9][A-Za-z0-9\/-]{3,79}\z/'],
+            'proof' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:2048']]);
+        $bytes = $request->file('proof')->get();
+        abort_unless(is_string($bytes), 409);
+        $receipt = $finance->settle($company, $reference, $input, $bytes);
+
+        return $request->expectsJson() ? $this->json(['receipt_number' => $receipt->receipt_number, 'effect' => 'recorded_external_transfer'])
+            : redirect()->route('admin.connect.billing.proof.show', [$company, $reference]);
+    }
+
+    public function settlementEvidence(int $company, string $reference, string $document, CommercialFinance $finance): Response
+    {
+        $this->reviewer();
+        $bytes = $finance->settlementEvidence($company, $reference, $document);
+
+        return response($bytes, 200, ['Content-Type' => 'application/octet-stream',
+            'Content-Disposition' => 'attachment; filename="reviewed-transfer"', 'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff']);
+    }
+
+    public function adjust(Request $request, int $company, string $reference, CommercialFinance $finance): JsonResponse|RedirectResponse
+    {
+        $this->reviewer();
+        $input = $request->validate(['document_number' => ['required', 'string', 'max:64'], 'kind' => ['required',
+            Rule::in([Adjustment::CREDIT, Adjustment::REFUND, Adjustment::REVERSAL])], 'amount_minor' => ['required', 'integer', 'min:1', 'max:999999999999'],
+            'reason' => ['required', 'string', 'max:500'], 'request_id' => ['required', 'uuid'],
+            'external_reference' => ['nullable', 'required_if:kind,refund_record', 'string', 'max:120'],
+            'reverses_adjustment_id' => ['nullable', 'required_if:kind,reversal', 'prohibited_unless:kind,reversal', 'integer', 'min:1']]);
+        $row = $finance->adjust($company, $reference, $input);
+
+        return $request->expectsJson() ? $this->json(['adjustment_id' => $row->id, 'effect' => 'evidence_only'])
+            : redirect()->route('admin.connect.billing.proof.show', [$company, $reference]);
     }
 
     private function evidenceBytes(PaymentProof $proof): string

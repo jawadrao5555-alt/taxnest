@@ -1621,6 +1621,8 @@ Route::post('/admin/login', [AdminAuthController::class, 'login']);
 Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
 
 require __DIR__.'/connect-admin.php';
+require __DIR__.'/connect-resellers.php';
+require __DIR__.'/taxnest-connect-receipt-branding.php';
 
 Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'show'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding');
@@ -3317,6 +3319,8 @@ Route::post('/admin/companies/{company}/branches/{branch}/connect/sandbox/creden
     ->middleware(['admin.auth', 'throttle:12,1,connect-admin'])->name('connect.admin.credential');
 
 require __DIR__.'/taxnest-connect-sandbox.php';
+require __DIR__.'/taxnest-connect-ims-receipt.php';
+require __DIR__.'/taxnest-connect-domains.php';
 
 Route::prefix('api/connect/v1')->middleware(['throttle:60,1,connect-sandbox-api'])
     ->withoutMiddleware($statelessMachine)

@@ -9,6 +9,7 @@ return [
     'enabled' => $rehearsal,
     'activation_enabled' => $rehearsal && env('TAXNEST_CONNECT_TERM_REHEARSAL', false) === true,
     'purchase_enabled' => $rehearsal && env('TAXNEST_CONNECT_PURCHASE_REHEARSAL', false) === true,
+    'finance_enabled' => $rehearsal && env('TAXNEST_CONNECT_FINANCE_REHEARSAL', false) === true,
     'admission_enabled' => false,
     'di_metering_enabled' => false,
 ];

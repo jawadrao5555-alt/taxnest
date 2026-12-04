@@ -11,6 +11,10 @@ final class ApiGrant
 {
     public static function serviceEnabled(Company $company, string $service): bool
     {
+        if (! SandboxRuntime::permitsNewWork()) {
+            return false;
+        }
+
         return match ($service) {
             'fbr_di' => config('taxnest-connect.di_sandbox_intake') === true
                 && $company->product_type === 'di' && $company->fbr_environment === 'sandbox',

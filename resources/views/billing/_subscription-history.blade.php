@@ -13,12 +13,16 @@
                     $purchase = $snapshot['purchase'] ?? $document->subscription?->purchase_snapshot ?? [];
                     $plan = $purchase['plan']['name'] ?? $purchase['label'] ?? $document->subscription?->pricingPlan?->name ?? 'Purchase record';
                     $period = $purchase['period'] ?? [];
+                    $usage = ($snapshot['kind'] ?? null) === \App\Models\SubscriptionInvoice::CONNECT_USAGE;
+                    $received = $snapshot['verified_received'] ?? $document->payments->sum('amount');
+                    $remaining = $usage ? max(0, $document->amount - $received) : ($snapshot['remaining_balance'] ?? 0);
+                    $status = $usage && $remaining == 0 ? 'paid' : $document->status;
                 @endphp
                 <tr class="border-b border-gray-100 dark:border-gray-800 align-top">
-                    <td class="p-2"><span class="font-semibold">{{ $issued ? $document->document_number : 'Charge #'.$document->id }}</span><br><span class="text-xs text-gray-500">{{ $plan }} · {{ str_replace('_', ' ', $document->status) }}</span></td>
+                    <td class="p-2"><span class="font-semibold">{{ $issued ? $document->document_number : 'Charge #'.$document->id }}</span><br><span class="text-xs text-gray-500">{{ $plan }} · {{ str_replace('_', ' ', $status) }}</span></td>
                     <td class="p-2 whitespace-nowrap">{{ $period['start'] ?? 'Not recorded' }}<br>{{ $period['end'] ?? 'Not recorded' }}</td>
-                    <td class="p-2">PKR {{ number_format((float) ($snapshot['amount_due'] ?? $document->amount), 2) }}<br><span class="text-xs text-gray-500">PKR {{ number_format((float) ($snapshot['verified_received'] ?? $document->payments->sum('amount')), 2) }}</span></td>
-                    <td class="p-2">@if($issued)PKR {{ number_format((float) ($snapshot['remaining_balance'] ?? 0), 2) }}<br><span class="text-xs text-gray-500">Excess PKR {{ number_format((float) ($snapshot['unallocated_excess'] ?? 0), 2) }}</span>@else Not recorded @endif</td>
+                    <td class="p-2">PKR {{ number_format((float) ($snapshot['amount_due'] ?? $document->amount), 2) }}<br><span class="text-xs text-gray-500">PKR {{ number_format((float) $received, 2) }}</span></td>
+                    <td class="p-2">@if($issued)PKR {{ number_format((float) $remaining, 2) }}<br><span class="text-xs text-gray-500">Excess PKR {{ number_format((float) ($snapshot['unallocated_excess'] ?? 0), 2) }}</span>@else Not recorded @endif</td>
                     <td class="p-2 whitespace-nowrap">
                         @if($issued)<a class="font-semibold underline" href="{{ route($billingDocumentRoutes['invoice'], ['invoice' => $document->id]) }}">Invoice PDF</a>@endif
                         @foreach($document->payments as $recordedPayment)

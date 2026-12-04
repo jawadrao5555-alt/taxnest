@@ -33,6 +33,8 @@ class SchoolWorkspace
             || (\App\Services\TaxNestConnect\BankTransferClaim::enabled()
                 && config('taxnest-connect-billing.activation_enabled') === true
                 && $request->routeIs('fbrpos.connect.purchase.index', 'fbrpos.connect.purchase.show', 'fbrpos.connect.purchase.proof'))
+            // This read-only route enforces its own feature, role and document checks and returns a private 404 when off.
+            || $request->routeIs('fbrpos.connect.purchase.document')
             || $request->routeIs('fbrpos.reconcile', 'fbrpos.reconcile.store')
             || $request->is('fbr-pos/team/*', 'fbr-pos/billing/documents/*')
             // Read-only freshness probes remain available; integration decisions may rewrite legacy invoices.

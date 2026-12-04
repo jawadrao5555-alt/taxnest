@@ -1,13 +1,14 @@
-'use strict';
+import assert from 'node:assert/strict';
+import { createReadStream } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { test } from 'node:test';
 
-const assert = require('node:assert/strict');
-const { createReadStream } = require('node:fs');
-const { mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const path = require('node:path');
-const { pipeline } = require('node:stream/promises');
-const { test } = require('node:test');
-const tar = require('tar');
+const requireFromAgent = createRequire(new URL('../../pra-agent/package.json', import.meta.url));
+const tar = requireFromAgent('tar');
 
 test('Agent build tar facade extracts a normal archive from a file and as a writable stream', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'taxnest-build-tar-'));

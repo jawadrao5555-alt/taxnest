@@ -7,7 +7,19 @@
         </div>
         <a href="{{ route('saas.admin.live-ops') }}" class="text-sm text-indigo-400 hover:underline">Back</a>
     </div>
-    <p class="text-sm text-emerald-300 mb-4">{{ $report['summary_text'] ?? '' }}</p>
+    @isset($agentHealthReport)
+        <p class="text-sm mb-2">
+            Overall:
+            <span class="font-semibold {{ match ($agentHealthReport['overall']) {
+                'GREEN' => 'text-emerald-300',
+                'ATTENTION' => 'text-amber-300',
+                default => 'text-gray-300',
+            } }}">{{ $agentHealthReport['overall'] }}</span>
+        </p>
+        <p class="whitespace-pre-line text-sm text-gray-300 mb-4">{{ $agentHealthReport['text'] }}</p>
+    @else
+        <p class="text-sm text-emerald-300 mb-4">{{ $report['summary_text'] ?? '' }}</p>
+    @endisset
     @if(!empty($report['data']['overall']['status']))
         <p class="text-sm mb-4">
             Overall:

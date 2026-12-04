@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "candidate": "2a747c7b93746c1cd97ed472aef9c4197eb0203c",
+  "lane": "lab_ims",
+  "origin": "not_run",
+  "owner_scope": "unconfirmed",
+  "approved_mapping": "unconfirmed",
+  "target_isolation": "unconfirmed",
+  "outbound_attempts": "unobserved",
+  "original_recovery": "unobserved",
+  "qr_comparison": "unobserved",
+  "physical_receipt": "unobserved",
+  "restricted_evidence_review": "unreviewed",
+  "response": "unobserved",
+  "ims_central": "unknown"
+}

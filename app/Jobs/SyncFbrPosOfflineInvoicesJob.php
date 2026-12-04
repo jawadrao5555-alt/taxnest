@@ -43,6 +43,7 @@ class SyncFbrPosOfflineInvoicesJob implements ShouldQueue
     public function handle(): void
     {
         $transactions = FbrPosTransaction::whereIn('fbr_status', ['offline', 'pending', 'failed'])
+            ->where(fn ($q) => \App\Services\TaxNestConnect\NativeCollectionBinding::excludeBound($q))
             ->whereNull('fbr_invoice_number')
             ->where(function ($q) {
                 $q->whereNull('invoice_mode')->orWhereNotIn('invoice_mode', ['local', \App\Services\TaxNestConnect\ImsSaleProfile::MODE]);
@@ -80,6 +81,7 @@ class SyncFbrPosOfflineInvoicesJob implements ShouldQueue
             // Atomic claim — flip from failed/offline → pending so concurrent
             // job/manual-retry doesn't double-submit. Only proceed if we won.
             $claimed = FbrPosTransaction::where('id', $transaction->id)
+                ->where(fn ($q) => \App\Services\TaxNestConnect\NativeCollectionBinding::excludeBound($q))
                 ->whereNull('fbr_invoice_number')
                 ->whereNull('fbr_submission_hash')
                 ->whereIn('fbr_status', ['offline', 'pending', 'failed'])

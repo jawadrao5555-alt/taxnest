@@ -27,3 +27,7 @@ Route::get('api/connect/v1/pra_eims/invoices/receipt', [ConnectFiscalSandboxCont
 Route::get('api/connect/v1/fbr_di/invoices/receipt', [ConnectFiscalSandboxController::class, 'diReceipt'])
     ->middleware('throttle:60,1,connect-sandbox-api')->withoutMiddleware($statelessMachine)
     ->name('connect.fiscal.di-receipt');
+
+Route::post('api/connect/v1/native-payment-bindings', \App\Http\Controllers\Api\ConnectNativePaymentBindingController::class)
+    ->middleware('throttle:12,1,connect-native-payment-bindings')->withoutMiddleware($statelessMachine)
+    ->name('connect.fiscal.native-payment-binding');

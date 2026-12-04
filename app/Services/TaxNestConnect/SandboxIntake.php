@@ -39,6 +39,7 @@ final class SandboxIntake
             };
             $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id,
                 $grant->environment, $grant->service, $payload['external_invoice_id']);
+            abort_if(NativeCollectionBinding::reserved($identity), 409, 'Identity reserved for an original native payment.');
             $dispatchIntended = ! $intakeOnly && ($imsSubmit || config('taxnest-connect.lab_ims_pilot') === true);
             // Third-party sale scopes have no legacy implicit dispatch mode.
             abort_if(! $imsSubmit && $dispatchIntended && $this->saleConfigured($grant), 409, 'Explicit IMS submission required.');
@@ -142,6 +143,12 @@ final class SandboxIntake
         return \App\Services\LabImsTransport::profile($tenant, $branch, 'sandbox')?->device_uid;
     }
 
+    public function reserveNativePayment(?string $token, array $input): array
+    {
+        abort_unless(NativeCollectionBinding::enabled(), 404);
+        return $this->authorized($token, fn (object $grant) => NativeCollectionBinding::reserve($grant, $input));
+    }
+
     public function lookup(?string $token, string $reference): array
     {
         return $this->authorized($token, fn (object $grant): array => $this->scopedStatus($grant, 'reference', $reference), readOnly: true);
@@ -201,6 +208,11 @@ final class SandboxIntake
         abort_unless($record && (config('taxnest-connect.enabled') === true || (bool) $record->dispatch_intended), 404);
 
         if ($originalDevice !== null) {
+            $source = FrozenInvoiceSource::read($record);
+            if ($source && NativeCollectionBinding::isPayload($source)) {
+                abort_unless(NativeCollectionBinding::deviceFor($record) === $originalDevice, 404);
+                return $record;
+            }
             $scope = ['company_id' => $record->company_id, 'branch_id' => $record->branch_id, 'environment' => $record->environment];
             abort_unless($record->dispatch_intended && Schema::hasTable('connect_ims_links') && Schema::hasTable('lab_ims_dispatch_links'), 404);
             $link = DB::table('connect_ims_links')->where($scope)->where('reference', $record->reference)->first();

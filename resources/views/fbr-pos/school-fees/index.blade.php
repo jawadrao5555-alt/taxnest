@@ -13,6 +13,7 @@
     <form method="post" action="/fbr-pos/school-fees" id="school-collection" data-closed="{{ $collectionClosed ? '1' : '0' }}">
         @csrf
         <input type="hidden" name="request_key" value="{{ old('request_key', $requestKey) }}">
+@include('connect-developer.native-collection-confirm')
         <input type="hidden" name="account_id" id="school-account-id" value="">
         <input type="hidden" name="expected_branch_key" value="{{ $schoolCampusId ?? 0 }}">
         <div class="grid">

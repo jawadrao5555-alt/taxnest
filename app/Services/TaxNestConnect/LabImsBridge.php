@@ -89,6 +89,10 @@ final class LabImsBridge
 
     public function status(object $record): ?array
     {
+        $source = FrozenInvoiceSource::read($record);
+        if ($source && NativeCollectionBinding::isPayload($source)) {
+            return NativeCollectionBinding::status($record);
+        }
         if (! Schema::hasTable('connect_ims_links') || ! Schema::hasTable('lab_ims_dispatch_links')) {
             return null;
         }

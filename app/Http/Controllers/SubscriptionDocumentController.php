@@ -43,7 +43,9 @@ final class SubscriptionDocumentController extends Controller
     /** All five native panels use the same owner-scoped Connect billing PDF renderer. */
     public function companyConnectDocument(string $kind, int $record)
     {
-        abort_unless(BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true, 404);
+        if (! BankTransferClaim::enabled() || config('taxnest-connect-billing.activation_enabled') !== true) {
+            return $this->notFound();
+        }
         $company = (int) app('currentCompanyId');
         abort_unless(CommercialDocumentAccess::mayRead($company), 403);
         $invoices = SubscriptionInvoice::where('company_id', $company)

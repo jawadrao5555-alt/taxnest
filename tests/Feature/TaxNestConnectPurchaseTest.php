@@ -509,6 +509,64 @@ final class TaxNestConnectPurchaseTest extends TestCase
         self::assertSame([], Storage::disk('local')->allFiles());
     }
 
+    public static function ownerDocumentPanels(): array
+    {
+        return [
+            'DI' => ['web', ['product_type' => 'di']],
+            'PRA POS' => ['pos', ['product_type' => 'pos']],
+            'FBR POS' => ['fbrpos', ['product_type' => 'fbrpos', 'fbr_pos_enabled' => true]],
+            'School collection' => ['fbrpos', ['product_type' => 'fbrpos', 'fbr_pos_enabled' => true, 'pos_type' => 'education']],
+            'Hospital collection' => ['fbrpos', ['product_type' => 'fbrpos', 'fbr_pos_enabled' => true, 'pos_type' => 'hospital']],
+            'Health' => ['health', ['product_type' => 'erps', 'erps_vertical' => 'health', 'health_org_type' => 'lab']],
+            'School ERP' => ['schoolerp', ['product_type' => 'erps', 'erps_vertical' => 'school']],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ownerDocumentPanels')]
+    public function test_panel_owner_can_download_reviewed_purchase_and_receipt_without_opening_erp_billing(string $guard, array $installation): void
+    {
+        [$owner, $admin, $adminUrl, , $company] = $this->start(0, 'white_label');
+        $company->forceFill($installation)->save();
+        config(['taxnest-connect-billing.finance_enabled' => true]);
+        $url = route($guard.'.connect.purchase.show', basename($adminUrl));
+        $purchasePage = $this->actingAs($owner, $guard)->get($url)->assertOk()->assertSee('Submit proof');
+        $this->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
+        $reviewPage = $this->actingAs($admin, 'admin')->get($adminUrl.'/review')->assertOk()->assertSee('Approve verified payment');
+        $this->postJson($adminUrl.'/review', $this->approve())->assertOk();
+        $invoice = \App\Models\SubscriptionInvoice::query()->sole();
+        $payment = $invoice->payments()->sole();
+        $invoiceUrl = route($guard.'.connect.purchase.document', ['invoice', $invoice->id]);
+        $receiptUrl = route($guard.'.connect.purchase.document', ['receipt', $payment->id]);
+        $paidPage = $this->actingAs($owner, $guard)->get($url)->assertOk()->assertSee($invoiceUrl)->assertSee($receiptUrl);
+        foreach ([$invoiceUrl, $receiptUrl] as $download) {
+            $response = $this->get($download)->assertOk()->assertHeader('content-type', 'application/pdf')
+                ->assertHeader('cache-control', 'no-store, private');
+            self::assertStringStartsWith('%PDF-', $response->getContent());
+        }
+        $legacy = \App\Models\SubscriptionInvoice::create(['company_id' => $company->id, 'amount' => 1,
+            'due_date' => today(), 'status' => 'pending', 'document_number' => 'ERP-SYNTHETIC',
+            'document_snapshot' => ['kind' => 'subscription', 'version' => 1]]);
+        $this->get(route($guard.'.connect.purchase.document', ['invoice', $legacy->id]))->assertNotFound();
+        config(['taxnest-connect-billing.purchase_enabled' => false]);
+        $this->get($receiptUrl)->assertNotFound();
+
+        // Optional, disposable browser input. Only the three fictional DI responses
+        // from this feature test are exported with their CSRF inputs removed.
+        if ($guard === 'web' && ($dir = getenv('CONNECT_FINANCE_BROWSER_VIEWS'))) {
+            self::assertMatchesRegularExpression('~^/tmp/tn-connect-finance-[A-Za-z0-9]+$~D', $dir);
+            self::assertSame($dir, realpath($dir));
+            self::assertSame(':memory:', config('database.connections.sqlite.database'));
+            foreach (['purchase' => $purchasePage, 'review' => $reviewPage, 'paid' => $paidPage] as $name => $page) {
+                $html = preg_replace('~<input\b[^>]*\bname="_token"[^>]*>~i', '', $page->getContent());
+                self::assertStringNotContainsString('name="_token"', $html);
+                $file = fopen($dir.'/'.$name.'.html', 'xb');
+                self::assertIsResource($file);
+                fwrite($file, $html);
+                fclose($file);
+            }
+        }
+    }
+
     public function test_default_off_and_expiry_do_not_collect_evidence(): void
     {
         [$owner, , , $url] = $this->start();

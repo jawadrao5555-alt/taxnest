@@ -1386,7 +1386,7 @@ async function liveOpsProductDiagnostics(page, t, v) {
     await root.getByLabel('Company search', {exact:true}).fill(fixture.name);
     await root.getByLabel('Product', {exact:true}).selectOption(fixture.product);
     await root.getByRole('button', {name:'Search', exact:true}).click();
-    const row = root.getByRole('listitem').filter({has:root.getByText(fixture.name, {exact:true})});
+    const row = root.getByRole('listitem').filter({has:page.getByText(fixture.name, {exact:true})});
     await row.getByRole('link', {name:'Product diagnostics', exact:true}).click();
     await root.getByRole('heading', {name:fixture.name, exact:true}).waitFor();
     await root.getByRole('heading', {name:fixture.check, exact:true}).waitFor();

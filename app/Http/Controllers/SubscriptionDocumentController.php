@@ -6,6 +6,8 @@ use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
 use App\Models\PaymentProof;
 use App\Services\HealthAccessService;
+use App\Services\TaxNestConnect\BankTransferClaim;
+use App\Services\TaxNestConnect\CommercialDocumentAccess;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -36,6 +38,26 @@ final class SubscriptionDocumentController extends Controller
         }
 
         return $this->download('receipt', $record->invoice, $record);
+    }
+
+    /** All five native panels use the same owner-scoped Connect billing PDF renderer. */
+    public function companyConnectDocument(string $kind, int $record)
+    {
+        abort_unless(BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true, 404);
+        $company = (int) app('currentCompanyId');
+        abort_unless(CommercialDocumentAccess::mayRead($company), 403);
+        $invoices = SubscriptionInvoice::where('company_id', $company)
+            ->whereIn('document_snapshot->kind', [PaymentProof::CONNECT_PURCHASE, SubscriptionInvoice::CONNECT_USAGE])
+            ->whereNotNull('document_number');
+        if ($kind === 'invoice') {
+            $invoice = $invoices->find($record);
+
+            return $invoice ? $this->download('invoice', $invoice, null) : $this->notFound();
+        }
+        abort_unless($kind === 'receipt', 404);
+        $payment = SubscriptionPayment::downloadableReceipt()->whereIn('subscription_invoice_id', $invoices->select('id'))->find($record);
+
+        return $payment ? $this->download('receipt', $payment->invoice, $payment) : $this->notFound();
     }
 
     public function adminInvoice(int $company, int $invoice)
@@ -78,6 +100,9 @@ final class SubscriptionDocumentController extends Controller
 
     private function download(string $kind, SubscriptionInvoice $invoice, ?SubscriptionPayment $payment)
     {
+        if (in_array($invoice->document_snapshot['kind'] ?? null, [PaymentProof::CONNECT_PURCHASE, SubscriptionInvoice::CONNECT_USAGE], true)) {
+            abort_unless(CommercialDocumentAccess::mayRead((int) $invoice->company_id), 403);
+        }
         $invoice->loadMissing(['company', 'subscription' => fn ($query) => $query->where('company_id', $invoice->company_id)->with('pricingPlan')]);
         $historical = $payment && $payment->receipt_snapshot === null;
         if ($payment && ! $payment->hasDownloadableReceipt()) {

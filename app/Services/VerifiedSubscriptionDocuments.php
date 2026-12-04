@@ -73,7 +73,7 @@ final class VerifiedSubscriptionDocuments
     /** Internal documentary seam for an already-reviewed Connect proof. No approval or access grant. */
     public static function recordConnectPurchase(int $companyId, int $proofId): SubscriptionInvoice
     {
-        if (config('taxnest-connect-billing.enabled') !== true || DB::transactionLevel() < 1
+        if (! \App\Services\TaxNestConnect\CommercialRehearsal::enabled() || DB::transactionLevel() < 1
             || session('impersonation.readonly')
             || ! Schema::hasTable('connect_billing_quotes')
             || ! Schema::hasColumn('payment_proofs', 'connect_quote_id')

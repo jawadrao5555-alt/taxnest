@@ -22,7 +22,7 @@ final class ActivatePaidTerm
 
     public function activate(int $companyId, int $proofId): ScopedProductEntitlement
     {
-        if (config('taxnest-connect-billing.enabled') !== true
+        if (! CommercialRehearsal::enabled()
             || config('taxnest-connect-billing.activation_enabled', false) !== true
             || session('impersonation.readonly')) {
             throw new LogicException('Connect paid term activation is unavailable.');

@@ -11,6 +11,7 @@ use App\Services\DiFiscalSubmissionState;
 use App\Services\FbrService;
 use App\Services\IntegrityHashService;
 use App\Services\TaxNestConnect\ActivatePaidTerm;
+use App\Services\TaxNestConnect\CommercialFinance;
 use App\Services\TaxNestConnect\InvoiceIdentity;
 use App\Services\TaxNestConnect\NativeDiSandboxBinding;
 use App\Services\TaxNestConnect\PaidInvoiceUsage;
@@ -42,9 +43,11 @@ if (config('database.default') !== 'mysql' || config('database.connections.mysql
     throw new RuntimeException('Refusing effective DB configuration.');
 }
 Http::preventStrayRequests();
+// Only after the disposable database/transport guard: exercise fictional rehearsal finance.
+$app->detectEnvironment(fn () => 'testing');
 config(['taxnest-connect-billing.enabled' => true, 'taxnest-connect-billing.purchase_enabled' => true,
     'taxnest-connect-billing.activation_enabled' => true, 'taxnest-connect-billing.admission_enabled' => true,
-    'taxnest-connect-billing.di_metering_enabled' => true]);
+    'taxnest-connect-billing.di_metering_enabled' => true, 'taxnest-connect-billing.finance_enabled' => true]);
 function prove(bool $ok, string $msg): void {
     if (! $ok) { throw new RuntimeException($msg); }
 }
@@ -60,7 +63,7 @@ function identity(int $c, int $b, string $run, string $index): InvoiceIdentity {
 }
 if (($argv[1] ?? null) === 'worker') {
     [, , $run, $kind, $name, $cid, $other, $bid, $pid] = $argv;
-    prove((bool)preg_match('/^[a-f0-9]{16}$/D',$run) && in_array($kind,['bank','usage'],true)
+    prove((bool)preg_match('/^[a-f0-9]{16}$/D',$run) && in_array($kind,['bank','usage','issue','settle'],true)
         && in_array($name,['a','b'],true) && ctype_digit($cid) && ctype_digit($bid) && ctype_digit($pid) && ctype_digit($other), 'Invalid worker.');
     $dir = $barrierDir.'/finance-'.$run;
     touch($dir.'/'.$kind.'-ready-'.$name);
@@ -83,13 +86,32 @@ if (($argv[1] ?? null) === 'worker') {
             prove($e->getStatusCode() === 409,'Unexpected review denial.');
             $result = 'conflict';
         }
-    } else {
+    } elseif ($kind === 'usage') {
         $svc = app(PaidInvoiceUsage::class);
         foreach (($name === 'a' ? ['a','b'] : ['b','a']) as $index) {
             $posted = $svc->recordAcceptedDi(identity((int)$cid,(int)$bid,$run,$index));
             prove($posted !== null,'Persisted central proof was not recorded.');
         }
         $result = 'recovered';
+    } else {
+        auth('admin')->setUser(AdminUser::where('email','qa-'.$run.'@example.test')->firstOrFail());
+        $term=DB::table('connect_invoice_admissions as a')->join('connect_invoice_inbox as i','i.id','=','a.inbox_id')
+            ->where('i.company_id',$cid)->first(['a.quote_reference','a.entitlement_id']);
+        $finance=app(CommercialFinance::class);
+        try {
+            if ($kind === 'issue') {
+                $finance->issue((int)$cid,$term->quote_reference,(string)Str::uuid(),2,today()->addDay()->toDateString());
+            } else {
+                $doc=DB::table('connect_usage_statements as s')->join('subscription_invoices as d','d.id','=','s.subscription_invoice_id')
+                    ->where('s.entitlement_id',$term->entitlement_id)->value('d.document_number');
+                $finance->settle((int)$cid,$term->quote_reference,['request_id'=>(string)Str::uuid(),'document_number'=>$doc,'amount_minor'=>250,
+                    'transfer_on'=>today()->toDateString(),'bank_reference'=>'RC-OVER-'.$run],'%PDF-SYNTHETIC');
+            }
+            $result='allocated';
+        } catch (HttpException $e) {
+            prove($e->getStatusCode() === 409,'Unexpected invoice or receipt denial.');
+            $result='conflict';
+        }
     }
     file_put_contents($dir.'/'.$kind.'-result-'.$name,$result);
     exit(0);
@@ -146,7 +168,7 @@ $dir=$barrierDir.'/finance-'.$run;
 prove(mkdir($dir,0700),'Could not initialize guard directory.');
 $workers=[];
 try {
-    foreach (['bank','usage'] as $kind) {
+    foreach (['bank','usage','issue','settle'] as $kind) {
         $workers=[];
         foreach (['a','b'] as $name) {
             $p=new Process([PHP_BINARY,__FILE__,'worker',$run,$kind,$name,(string)$c->id,(string)$other->id,(string)$b,(string)$bankProof->id]);
@@ -156,7 +178,7 @@ try {
         foreach ($workers as $p) { $p->wait(); prove($p->isSuccessful(),'Worker failed: '.$p->getErrorOutput()); }
         $results=[file_get_contents($dir.'/'.$kind.'-result-a'),file_get_contents($dir.'/'.$kind.'-result-b')];
         sort($results);
-        prove($results===($kind==='bank'?['allocated','conflict']:['recovered','recovered']),'Unexpected allocation outcome.');
+        prove($results===($kind==='usage'?['recovered','recovered']:['allocated','conflict']),'Unexpected allocation outcome.');
     }
     $ref=strtolower('RC-BANK-'.$run);
     prove(PaymentProof::where('status','verified')->whereRaw('LOWER(TRIM(reference)) = ?',[$ref])->count()===1,
@@ -164,7 +186,13 @@ try {
     $usage=DB::table('connect_accepted_usage')->where('entitlement_id',$term->id)->orderBy('ordinal')->get();
     prove($usage->count()===2 && (int)$usage[0]->ordinal===1 && (int)$usage[0]->charge_minor===0
         && (int)$usage[1]->ordinal===2 && (int)$usage[1]->charge_minor===250,'Usage allocation changed on replay.');
+    $statements=DB::table('connect_usage_statements')->where('entitlement_id',$term->id)->get();
+    prove($statements->count()===1 && (int)$statements[0]->first_ordinal===2 && (int)$statements[0]->last_ordinal===2,'Duplicate overage issuance.');
+    $docId=$statements[0]->subscription_invoice_id;
+    prove(DB::table('connect_usage_settlements')->where('subscription_invoice_id',$docId)->count()===1
+        && DB::table('subscription_payments')->where('subscription_invoice_id',$docId)->count()===1,'Concurrent settlement duplicated receipt.');
     echo "PASS: concurrent cross-product bank allocation, two original DI acceptance accruals, two replays, one included and one overage, no provider contact.\n";
+    echo "PASS: single reviewed overage invoice and single settlement under concurrent Connect billing workers.\n";
 } finally {
     foreach ($workers as $p) { if ($p->isRunning()) $p->stop(); }
     foreach (glob($dir.'/*') ?: [] as $f) { unlink($f); }

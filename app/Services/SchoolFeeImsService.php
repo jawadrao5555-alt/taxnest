@@ -108,7 +108,9 @@ final class SchoolFeeImsService
                 'is_tax_exempt' => $rate <= 0,
             ]);
 
-            DB::table('school_fee_receipts')->where('id', $receiptId)->update([
+            // MariaDB may auto-update its first TIMESTAMP; preserve a bound original's collection instant.
+            $originalTime = !empty($receipt->connect_collection_intent_id) ? ['collected_at' => $receipt->collected_at] : [];
+            DB::table('school_fee_receipts')->where('id', $receiptId)->update($originalTime + [
                 'fbr_pos_transaction_id' => $mirror->id,
                 'fbr_status' => 'pending',
                 'fbr_error_message' => null,

@@ -46,6 +46,10 @@ final class ConnectNativeCollectionAgentTest extends TestCase
     public function test_one_dispatch_recovers_only_an_explicit_original_callback_after_flags_off(string $purpose): void
     {
         [$f, $bill, $record, $binding] = $this->payment($purpose);
+        $nativeTable = $purpose === NativeCollectionBinding::SCHOOL ? 'school_fee_receipts' : 'hospital_payments';
+        $sourceDate = DB::table($nativeTable)->where('fbr_pos_transaction_id', $bill->id)->value('collected_at');
+        $this->assertNotNull($sourceDate);
+        $this->travel(5)->seconds();
         $poll = '/api/agent/pending-invoices?device_uid='.$f['device'];
         $resultPath = '/api/agent/submit-result';
         $read = '/api/connect/v1/invoices/recovery';
@@ -106,6 +110,8 @@ final class ConnectNativeCollectionAgentTest extends TestCase
         $this->assertSame('unknown', (clone $evidence)->value('central_verification_state'));
         $this->getJson($read, $f['headers'])->assertOk()->assertJsonPath('status', 'ims_local_accepted')
             ->assertJsonPath('fiscal_number', $number)->assertJsonPath('qr_payload', $number)->assertJsonPath('reported', false);
+        // Business time remains the original receipt time across Agent state changes.
+        $this->assertSame($sourceDate, DB::table($nativeTable)->where('fbr_pos_transaction_id', $bill->id)->value('collected_at'));
         DB::table(NativeCollectionBinding::TABLE)->where('id', $binding)->update(['fiscal_identity_hash' => null]);
         $this->postJson($resultPath, $cb + $ack, $f['agent'])->assertConflict();
         $this->getJson($read, $f['headers'])->assertOk()->assertJsonPath('qr_payload', null);

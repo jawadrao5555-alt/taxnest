@@ -31,6 +31,15 @@ final class NativeCollectionBinding
             && config('taxnest-connect-native-collection.enabled') === true && Schema::hasTable(self::TABLE);
     }
 
+    /** Display the optional original-payment field only inside a reviewed native owner workspace. */
+    public static function offerOnForm(Company $company, int $branch, string $purpose): bool
+    {
+        $owner = auth('fbrpos')->user();
+        return $branch > 0 && self::enabled() && ConnectOwner::account($owner, 'fbrpos')
+            && (int) $owner->company_id === (int) $company->id && ! ConnectOwner::delegatedSession()
+            && self::profile($company, $branch, $purpose) !== null;
+    }
+
     private static function category(Company $company, string $purpose): bool
     {
         return match ($purpose) {
@@ -153,7 +162,7 @@ final class NativeCollectionBinding
             'lines' => [['item_code' => $item, 'quantity' => '1.000', 'pct_code' => $mapping['pct'], 'tax_rate' => $mapping['rate'], 'line_total' => self::money($gross)]],
             'subtotal' => self::money($net), 'tax_amount' => self::money($gross - $net), 'invoice_total' => self::money($gross), 'payment_method' => $row->payment_method];
         $inbox = app(InvoiceInbox::class)->receive($identity, $payload, true);
-        DB::table(self::table($purpose))->where('id', $source)->update(['connect_collection_intent_id' => $intent]);
+        DB::table(self::table($purpose))->where('id', $source)->update(['connect_collection_intent_id' => $intent, 'collected_at' => $row->collected_at]);
         DB::table(self::TABLE)->where('id', $intent)->update(['state' => 'confirmed', 'source_id' => $source, 'inbox_id' => $inbox->id,
             'native_digest' => InvoiceIdentity::digest($native), 'updated_at' => now()]);
     }
@@ -451,13 +460,13 @@ final class NativeCollectionBinding
             $original = DB::table('connect_invoice_inbox')->where('id', $b->inbox_id)->lockForUpdate()->first();
             $out = $original ? self::status($original) : null;
             if (($out['status'] ?? null) === 'ims_local_accepted') {
-                $source->update(['fbr_status' => 'submitted', 'fbr_invoice_number' => $out['fiscal_number'], 'fbr_qr_payload' => $out['qr_payload'],
+                $source->update(['collected_at' => $r->collected_at, 'fbr_status' => 'submitted', 'fbr_invoice_number' => $out['fiscal_number'], 'fbr_qr_payload' => $out['qr_payload'],
                     'fbr_response_code' => '100', 'fbr_error_message' => null, 'updated_at' => now()]);
             } elseif ($r->fbr_invoice_number === null && $r->fbr_qr_payload === null) {
                 if (($out['status'] ?? null) === 'ims_rejected') {
-                    $source->update(['fbr_status' => 'failed', 'fbr_response_code' => $out['response_code'], 'fbr_error_message' => null, 'updated_at' => now()]);
+                    $source->update(['collected_at' => $r->collected_at, 'fbr_status' => 'failed', 'fbr_response_code' => $out['response_code'], 'fbr_error_message' => null, 'updated_at' => now()]);
                 } elseif (in_array($current->fbr_status, ['queued', 'pending', 'processing', 'verification_pending'], true)) {
-                    $source->update(['fbr_status' => $current->fbr_status, 'fbr_response_code' => null, 'fbr_error_message' => null, 'updated_at' => now()]);
+                    $source->update(['collected_at' => $r->collected_at, 'fbr_status' => $current->fbr_status, 'fbr_response_code' => null, 'fbr_error_message' => null, 'updated_at' => now()]);
                 }
             }
             return true;

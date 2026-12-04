@@ -22,6 +22,22 @@ final class ConnectNativeCollectionBindingTest extends TestCase
     }
 
     #[DataProvider('purposes')]
+    public function test_optional_field_is_limited_to_the_reviewed_branch_owner_and_purpose(string $purpose): void
+    {
+        $f = $this->fixture($purpose);
+        $this->actingAs($f['owner'], 'fbrpos');
+        $render = fn (int $branch) => view('connect-developer.native-collection-confirm', ['company' => $f['company'],
+            'connectBranch' => $branch, 'connectPurpose' => $purpose, 'connectRequestKey' => 'synthetic-request-key'])->render();
+        $this->assertStringContainsString('synthetic-request-key', $render($f['branch']));
+        $this->assertStringNotContainsString('connect_binding_reference', $render($f['branch'] + 1));
+        $f['owner']->forceFill(['pos_role' => 'cashier'])->save();
+        $this->assertStringNotContainsString('connect_binding_reference', $render($f['branch']));
+        $f['owner']->forceFill(['pos_role' => 'pos_admin'])->save();
+        config(['taxnest-connect-native-collection.enabled' => false]);
+        $this->assertStringNotContainsString('connect_binding_reference', $render($f['branch']));
+    }
+
+    #[DataProvider('purposes')]
     public function test_original_full_owner_payment_binds_one_native_mirror_and_one_private_external_reference(string $purpose): void
     {
         $f = $this->fixture($purpose);

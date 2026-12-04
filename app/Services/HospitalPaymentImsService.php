@@ -45,7 +45,8 @@ final class HospitalPaymentImsService
             FbrPosTransactionItem::create(['transaction_id'=>$mirror->id,'item_name'=>'Hospital payment','hs_code'=>$pct?:null,
                 'uom'=>'U','quantity'=>1,'unit_price'=>$subtotal,'discount'=>0,'item_discount'=>0,
                 'tax_rate'=>$rate,'tax_amount'=>$tax,'subtotal'=>$subtotal,'total'=>$gross,'is_tax_exempt'=>$rate<=0]);
-            DB::table('hospital_payments')->where('id',$paymentId)->update(['fbr_pos_transaction_id'=>$mirror->id,
+            $originalTime = !empty($payment->connect_collection_intent_id) ? ['collected_at' => $payment->collected_at] : [];
+            DB::table('hospital_payments')->where('id',$paymentId)->update($originalTime + ['fbr_pos_transaction_id'=>$mirror->id,
                 'fbr_status'=>'pending','fbr_error_message'=>null,'updated_at'=>now()]);
             \App\Services\TaxNestConnect\NativeCollectionBinding::linkMirror($payment, $mirror);
             CollectionFbrSubmission::dispatch($mirror);

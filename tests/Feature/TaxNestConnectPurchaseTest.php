@@ -176,7 +176,7 @@ final class TaxNestConnectPurchaseTest extends TestCase
         foreach (['one', 'two'] as $i => $key) {
             $identity = $id($key);
             $inbox = $usage->admit($identity, $payload($key), $grant, 1);
-            $number = 'QA-FICTIONAL-'.$key;
+            $number = 'QA-99101-'.$key;
             $invoice = \App\Models\Invoice::withoutGlobalScopes()->create(['company_id' => $company->id, 'branch_id' => $branch,
                 'invoice_number' => 'QA-'.$key, 'buyer_name' => 'QA fixture', 'total_amount' => 100,
                 'source' => 'connect_di', 'client_reference' => \App\Services\TaxNestConnect\NativeDiSandboxBinding::nativeReference($identity),
@@ -189,16 +189,35 @@ final class TaxNestConnectPurchaseTest extends TestCase
             config(['taxnest-connect-billing.di_metering_enabled' => true]);
             self::assertNull($usage->recordAcceptedDi($identity)); // neither intake nor draft can charge
             $invoice->refresh();
-            \App\Services\DiFiscalSubmissionState::accepted($invoice, $number, 'production', 'fbr_authoritative_acknowledgement');
             $wire = app(\App\Services\FbrService::class)->buildPayload($invoice, true);
             $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
             $invoice->fiscal_payload_hash = hash('sha256', json_encode($wire, $flags | JSON_PRESERVE_ZERO_FRACTION));
-            $invoice->integrity_hash = \App\Services\IntegrityHashService::generate($invoice);
+            \App\Services\DiFiscalSubmissionState::verificationRequired($invoice, 'production', 'original_connect_dispatch');
             $invoice->save();
-            self::assertNull($usage->recordAcceptedDi($identity)); // a status marker alone is insufficient
+            $complete = function () use ($invoice, $number, $inbox) {
+                DB::transaction(function () use ($invoice, $number, $inbox) {
+                    $native = $invoice->fresh();
+                    \App\Services\DiFiscalSubmissionState::accepted($native, $number, 'production', 'fbr_authoritative_acknowledgement');
+                    app(\App\Services\TaxNestConnect\OriginalDiAcceptance::class)->persist($inbox->id, $native);
+                });
+            };
+            try {
+                $complete();
+                self::fail('A missing provider response cannot be treated as accepted.');
+            } catch (\DomainException $e) {
+                self::assertStringContainsString('regulator acknowledgement', $e->getMessage());
+            }
+            self::assertSame('verification_required', $invoice->fresh()->fiscal_submission_state);
+            self::assertNull($usage->recordAcceptedDi($identity));
             $log = \App\Models\FbrLog::create(['invoice_id' => $invoice->id, 'status' => 'success', 'environment_used' => 'production',
                 'request_payload' => json_encode(['redacted' => true, 'payload_sha256' => hash('sha256', json_encode($wire, $flags))]),
                 'response_payload' => json_encode(['redacted' => true, 'invoiceNumber' => $number, 'response_sha256' => hash('sha256', 'synthetic receipt '.$key)])]);
+            $complete();
+            $invoice->refresh();
+            $this->assertDatabaseHas('connect_invoice_admissions', ['inbox_id' => $inbox->id, 'di_usage_completion_state' => 'recorded']);
+            $before = $invoice->fiscal_acknowledged_at->timestamp;
+            $complete();
+            self::assertSame($before, $invoice->fresh()->fiscal_acknowledged_at->timestamp);
             if ($i === 0) {
                 $otherBranch = DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'Other', 'code' => 'C', 'is_active' => true]);
                 foreach (['fiscal_submission_environment' => 'sandbox', 'fiscal_submission_provenance' => 'manual_portal_confirmation',
@@ -238,6 +257,85 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $this->assertDatabaseCount('connect_invoice_admissions', 2);
         // Reconciliation of earlier acceptance does not depend on entitlement being active today.
         self::assertSame(1, (int) $usage->recordAcceptedDi($id('one'))->ordinal);
+    }
+
+    public function test_financial_failure_keeps_original_acknowledgement_and_no_read_or_duplicate_can_charge_it_later(): void
+    {
+        [$owner, $admin, $adminUrl, $url, $company] = $this->start(1);
+        $this->actingAs($owner, 'web')->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
+        $this->actingAs($admin, 'admin')->postJson($adminUrl.'/review', $this->approve())->assertOk();
+        $company->forceFill(['fbr_environment' => 'production'])->save();
+        $branch = DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'Branch', 'code' => 'A', 'is_active' => true]);
+        $grant = DB::table('connect_api_grants')->insertGetId(['company_id' => $company->id, 'branch_id' => $branch,
+            'generation' => 1, 'environment' => 'production', 'service' => 'fbr_di', 'token_hash' => hash('sha256', 'synthetic')]);
+        config(['taxnest-connect-billing.admission_enabled' => true, 'taxnest-connect-billing.di_metering_enabled' => true]);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake();
+        $usage = app(\App\Services\TaxNestConnect\PaidInvoiceUsage::class);
+        foreach (['held', 'historical', 'copied-production', 'ordinary-erp'] as $n => $case) {
+            $identity = new \App\Services\TaxNestConnect\InvoiceIdentity($company->id, $branch, 'production', 'fbr_di', $case);
+            $inbox = $usage->admit($identity, ['external_invoice_id' => $case, 'amount' => '100.00'], $grant, 1);
+            $native = \App\Models\Invoice::withoutGlobalScopes()->create(['company_id' => $company->id, 'branch_id' => $branch,
+                'invoice_number' => 'NATIVE-'.$case, 'buyer_name' => 'Synthetic', 'total_amount' => 100,
+                'source' => $case === 'ordinary-erp' ? 'manual' : 'connect_di',
+                'client_reference' => \App\Services\TaxNestConnect\NativeDiSandboxBinding::nativeReference($identity),
+                'di_api_request_hash' => $inbox->payload_hash, 'submitted_at' => now(), 'fiscal_submission_environment' => 'production']);
+            $native->items()->create(['hs_code' => '1234.5678', 'schedule_type' => 'standard', 'description' => 'Synthetic',
+                'quantity' => 1, 'price' => 100, 'tax' => 0, 'tax_rate' => 0, 'default_uom' => 'Numbers, pieces, units']);
+            DB::table('connect_di_links')->insert(['inbox_id' => $inbox->id, 'native_invoice_id' => $native->id, 'created_at' => now()]);
+            $native->refresh();
+            $wire = app(\App\Services\FbrService::class)->buildPayload($native, true);
+            $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
+            $native->fiscal_payload_hash = hash('sha256', json_encode($wire, $flags | JSON_PRESERVE_ZERO_FRACTION));
+            \App\Services\DiFiscalSubmissionState::verificationRequired($native, 'production', 'original_connect_dispatch');
+            $native->save();
+            $number = 'QA-147200-'.$n;
+            \App\Models\FbrLog::create(['invoice_id' => $native->id, 'status' => 'success', 'environment_used' => 'production',
+                'request_payload' => json_encode(['redacted' => true, 'payload_sha256' => hash('sha256', json_encode($wire, $flags))]),
+                'response_payload' => json_encode(['redacted' => true, 'invoiceNumber' => $number, 'response_sha256' => hash('sha256', 'fixture'.$n)])]);
+            \App\Services\DiFiscalSubmissionState::accepted($native, $number, 'production', 'fbr_authoritative_acknowledgement');
+            $complete = fn () => DB::transaction(fn () => app(\App\Services\TaxNestConnect\OriginalDiAcceptance::class)->persist($inbox->id, $native));
+            if ($case === 'held') {
+                // Fail only the projection in the disposable SQLite fixture. No write to the regulator is possible.
+                DB::statement("CREATE TEMP TRIGGER connect_usage_fault BEFORE INSERT ON connect_accepted_usage BEGIN SELECT RAISE(ABORT, 'fictional ledger unavailable'); END");
+                try { $complete(); } finally { DB::statement('DROP TRIGGER connect_usage_fault'); }
+                $this->assertDatabaseHas('connect_invoice_admissions', ['inbox_id' => $inbox->id, 'di_usage_completion_state' => 'held']);
+                self::assertSame($number, $native->fresh()->fbr_invoice_number);
+                $complete(); // Original acknowledgement replay after the ledger has recovered.
+            } elseif ($case === 'historical') {
+                $native->integrity_hash = \App\Services\IntegrityHashService::generate($native);
+                $native->saveQuietly(); // A historical row with real matching local evidence, prior to any completion event.
+                $complete();
+            } else {
+                if ($case === 'copied-production') { $this->app->detectEnvironment(fn () => 'production'); }
+                try {
+                    $complete();
+                    self::fail('A live runtime or ordinary ERP document cannot initiate this completion.');
+                } catch (\LogicException $e) {
+                    self::assertNotSame('', $e->getMessage());
+                } finally {
+                    $this->app->detectEnvironment(fn () => 'testing');
+                }
+                self::assertSame('verification_required', $native->fresh()->fiscal_submission_state);
+            }
+            if ($case !== 'held') {
+                $this->assertDatabaseHas('connect_invoice_admissions', ['inbox_id' => $inbox->id,
+                    'di_usage_completion_state' => null, 'di_usage_completion_hash' => null]);
+            }
+            self::assertNull($usage->recordAcceptedDi($identity));
+            self::assertNull($usage->verifyRecordedDi($identity));
+            $this->assertDatabaseCount('connect_accepted_usage', 0);
+        }
+        $this->actingAs($owner, 'web')->getJson($url)->assertOk()->assertJsonPath('usage.accepted_count', 0);
+        $this->getJson($url)->assertOk()->assertJsonPath('usage.accrued_minor', 0);
+        $this->assertDatabaseCount('subscription_invoices', 1);
+        $this->assertDatabaseCount('subscription_payments', 1);
+        $this->assertDatabaseCount('connect_accepted_usage', 0);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $migration = require database_path('migrations/2027_01_01_000154_add_connect_di_usage_completions.php');
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Retain original Connect DI completion evidence');
+        $migration->down();
     }
 
     private function exerciseOverageReview($owner, $admin, $adminUrl, $url, $company): void
@@ -539,8 +637,12 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $receiptUrl = route($guard.'.connect.purchase.document', ['receipt', $payment->id]);
         $paidPage = $this->actingAs($owner, $guard)->get($url)->assertOk()->assertSee($invoiceUrl)->assertSee($receiptUrl);
         foreach ([$invoiceUrl, $receiptUrl] as $download) {
-            $response = $this->get($download)->assertOk()->assertHeader('content-type', 'application/pdf')
-                ->assertHeader('cache-control', 'no-store, private');
+            $response = $this->get($download)->assertOk()->assertHeader('content-type', 'application/pdf');
+            $headers = $response->baseResponse->headers;
+            foreach (['private', 'no-store', 'no-cache', 'must-revalidate'] as $directive) {
+                self::assertTrue($headers->hasCacheControlDirective($directive), $directive);
+            }
+            self::assertFalse($headers->hasCacheControlDirective('public'));
             self::assertStringStartsWith('%PDF-', $response->getContent());
         }
         $legacy = \App\Models\SubscriptionInvoice::create(['company_id' => $company->id, 'amount' => 1,

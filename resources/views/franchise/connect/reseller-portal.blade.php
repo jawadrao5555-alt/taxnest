@@ -10,6 +10,7 @@
     @elseif($profile->state==='accepted')
         <p>Your acceptance is recorded. Company access becomes available after approval and a separate assignment.</p>
     @elseif($profile->state==='approved')
+        @if(\App\Services\TaxNestConnect\PartnerArt::enabled())<p><a href="{{ route('connect.reseller.art.index') }}">Branch artwork permissions</a></p>@endif
         <h2 class="text-lg font-semibold">Authorized companies</h2>
         <ul>@forelse($companies as $c)<li><a class="underline" href="{{ route('connect.reseller.customer',$c->id) }}">{{ $c->name }}</a></li>
             @empty<li>No companies have been authorized.</li>@endforelse</ul>

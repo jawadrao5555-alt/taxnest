@@ -43,6 +43,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // host's remoteip layer already restored it — spoof-safe either way).
         // Must run BEFORE TrustProxies / everything else.
         $middleware->prepend(\App\Http\Middleware\TrustCloudflare::class);
+        $middleware->prepend(\App\Http\Middleware\ConnectPrivateReceiptIngress::class);
         // Trust proxies for PROTO only — deliberately NOT X-Forwarded-For/
         // Host/Port/Prefix. Client IP must come from REMOTE_ADDR alone
         // (TrustCloudflare sets it for Cloudflare traffic), and host/port/

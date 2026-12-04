@@ -89,7 +89,16 @@ if (($argv[1] ?? null) === 'worker') {
     } elseif ($kind === 'usage') {
         $svc = app(PaidInvoiceUsage::class);
         foreach (($name === 'a' ? ['a','b'] : ['b','a']) as $index) {
-            $posted = $svc->recordAcceptedDi(identity((int)$cid,(int)$bid,$run,$index));
+            $identity = identity((int)$cid,(int)$bid,$run,$index);
+            DB::transaction(function () use ($identity,$cid,$run,$index): void {
+                Company::whereKey($cid)->lockForUpdate()->firstOrFail();
+                $original = DB::table('connect_invoice_inbox')->where('identity_hash',$identity->key())->lockForUpdate()->first();
+                $link = DB::table('connect_di_links')->where('inbox_id',$original->id)->lockForUpdate()->first();
+                $native = Invoice::withoutGlobalScopes()->whereKey($link->native_invoice_id)->lockForUpdate()->firstOrFail();
+                DiFiscalSubmissionState::accepted($native,'QA-991-'.$run.$index,'production','fbr_authoritative_acknowledgement');
+                app(\App\Services\TaxNestConnect\OriginalDiAcceptance::class)->persist((int)$original->id,$native);
+            }, 3);
+            $posted = $svc->recordAcceptedDi($identity);
             prove($posted !== null,'Persisted central proof was not recorded.');
         }
         $result = 'recovered';
@@ -154,12 +163,12 @@ foreach (['a','b'] as $index) {
         'quantity'=>1,'price'=>100,'tax'=>0,'tax_rate'=>0,'default_uom'=>'Numbers, pieces, units']);
     DB::table('connect_di_links')->insert(['inbox_id'=>$inbox->id,'native_invoice_id'=>$native->id,'created_at'=>now()]);
     $native->refresh();
-    $number='QA-SYNTH-'.$run.$index;
-    DiFiscalSubmissionState::accepted($native,$number,'production','fbr_authoritative_acknowledgement');
+    $number='QA-991-'.$run.$index;
+    DiFiscalSubmissionState::verificationRequired($native,'production','original_connect_dispatch');
     $wire=app(FbrService::class)->buildPayload($native,true);
     $flags=JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR;
     $native->fiscal_payload_hash=hash('sha256',json_encode($wire,$flags|JSON_PRESERVE_ZERO_FRACTION));
-    $native->integrity_hash=IntegrityHashService::generate($native); $native->save();
+    $native->save();
     FbrLog::create(['invoice_id'=>$native->id,'status'=>'success','environment_used'=>'production',
         'request_payload'=>json_encode(['redacted'=>true,'payload_sha256'=>hash('sha256',json_encode($wire,$flags))]),
         'response_payload'=>json_encode(['redacted'=>true,'invoiceNumber'=>$number,'response_sha256'=>hash('sha256','synthetic-'.$number)])]);

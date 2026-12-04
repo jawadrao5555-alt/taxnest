@@ -22,6 +22,7 @@ use Tests\TestCase;
 final class ConnectSandboxCustomDomainTest extends TestCase
 {
     use RefreshDatabase;
+    use \Tests\Concerns\AssertsPrivateReceiptIngress;
 
     private const HOST = 'receipts.transit-labs.co.uk';
 
@@ -274,6 +275,7 @@ final class ConnectSandboxCustomDomainTest extends TestCase
         $this->get($url, $pass + ['Cookie' => 'tenant=some-cookie'])->assertBadRequest();
         $this->get($url, ['Authorization' => 'Bearer '.substr($proof, 0, -8).'12345678'])->assertUnauthorized();
         $this->get('http://'.self::HOST.$path, $pass)->assertNotFound();
+        $this->get('http://'.self::HOST.$path, $pass + ['X-Forwarded-Proto' => 'https'])->assertNotFound();
         $this->get('https://unknown.transit-labs.co.uk'.$path, $pass + ['X-Forwarded-Host' => self::HOST,
             'Forwarded' => 'host='.self::HOST])->assertNotFound()->assertDontSee($number);
         $this->get('https://'.self::HOST.':8443'.$path, $pass)->assertNotFound();
@@ -281,6 +283,7 @@ final class ConnectSandboxCustomDomainTest extends TestCase
         $response = $this->get($url, $pass + ['X-Forwarded-Host' => 'unrelated.invalid'])->assertOk()
             ->assertSee($number)->assertSee('Original receipt brand')->assertSee('data:image/png;base64,')->assertDontSee(self::HOST)
             ->assertHeader('Cross-Origin-Resource-Policy', 'same-origin')->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->assertPrivateReceiptIngress($issue, $issueHeaders, $url, $canonical->getContent());
         self::assertSame($canonical->getContent(), $response->getContent());
         self::assertSame([], $response->headers->getCookies());
         self::assertStringContainsString("default-src 'none'", $response->headers->get('Content-Security-Policy'));

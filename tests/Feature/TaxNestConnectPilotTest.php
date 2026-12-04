@@ -270,6 +270,35 @@ final class TaxNestConnectPilotTest extends TestCase
         }
         $this->assertSame($beforeRecovery, $this->fiscalState());
 
+        // A stored Code 100 and matching hash still cannot turn an echoed nonfiscal ID into a QR.
+        $uncertainOriginal = array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]);
+        $mirrorRow = DB::table('fbr_pos_transactions')->where('id', $connectLink->transaction_id);
+        $nativeEvidence = DB::table('fbr_pos_submission_evidence')->where('transaction_id', $connectLink->transaction_id);
+        foreach ([$this->invoice()['external_invoice_id'], $connectLink->mirror_invoice_number, $reference,
+            (string) $mirror->fbr_pos_id_snapshot] as $echo) {
+            $mirrorRow->update(['fbr_invoice_number' => $echo]);
+            $nativeEvidence->update(['fiscal_number_fingerprint' => hash('sha256', $echo)]);
+            $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertainOriginal);
+        }
+        $mirrorRow->update(['fbr_invoice_number' => $number]);
+        $nativeEvidence->update(['fiscal_number_fingerprint' => hash('sha256', $number)]);
+        $otherTransaction = DB::table('fbr_pos_transactions')->where('id', $regularSale->id);
+        $otherBefore = (array) $otherTransaction->first(['fbr_invoice_number', 'fbr_pos_id_snapshot', 'fbr_requested_environment_snapshot']);
+        $otherTransaction->update(['fbr_invoice_number' => $number, 'fbr_pos_id_snapshot' => $mirror->fbr_pos_id_snapshot,
+            'fbr_requested_environment_snapshot' => 'sandbox']);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertainOriginal);
+        $otherTransaction->update(['fbr_requested_environment_snapshot' => 'production']);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+        $otherTransaction->update($otherBefore);
+        $originalRoute = DB::table('lab_ims_dispatch_links')->where('id', $connectLink->dispatch_link_id);
+        $originalRoute->update(['device_uid' => 'synthetic-reassigned-device']);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertainOriginal);
+        $originalRoute->update(['device_uid' => $device]);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+        $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+
         // A malformed correlation must never release otherwise valid fiscal evidence.
         $correlation = static fn () => DB::table('connect_ims_links')->where('reference', $reference);
         $savedLink = (array) $correlation()->first();

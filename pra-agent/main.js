@@ -6,6 +6,11 @@ const connectSandboxIms = connectSandboxIntake && process.env.TAXNEST_CONNECT_LO
 const connectSandboxImsRecovery = connectSandboxIms || (connectSandboxIntake && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_RECOVERY_ENABLED === '1');
 const connectSandboxPrint = connectSandboxImsRecovery && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_PRINT_ENABLED === '1';
 const connectLabSetupUrl = process.env.TAXNEST_CONNECT_LAB_SETUP_AGENT_URL;
+const connectLabStaging = Object.freeze({
+  enabled: process.env.TAXNEST_CONNECT_LAB_STAGING_SETUP === '1',
+  origin: process.env.TAXNEST_CONNECT_LAB_STAGING_ORIGIN,
+  ip: process.env.TAXNEST_CONNECT_LAB_STAGING_IPV4,
+});
 const connectSandboxToken = connectSandboxIntake ? process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN : undefined;
 delete process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
 delete process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN;
@@ -431,13 +436,14 @@ ipcMain.handle('connect-lab-options', async event => {
   await connectLocalStartup;
   if (!connectSetupWindow(event)) return null;
   const setup = require('./src/connect-lab-setup');
-  const id = setup.setupPort(connectLabSetupUrl) ? setup.setupDeviceId(getDeviceUid()) : null;
-  return { id, pc: id ? os.hostname() : null, canPrint: !!connectPrintScope };
+  const id = setup.setupTarget(connectLabSetupUrl, connectLabStaging) ? setup.setupDeviceId(getDeviceUid()) : null;
+  return { id, pc: id ? os.hostname() : null, canPrint: !!connectPrintScope,
+    ...(id && connectLabStaging.enabled ? { setupOrigin: connectLabStaging.origin } : {}) };
 });
 
 ipcMain.handle('connect-lab-heartbeat', async (event, credential) => {
   if (!connectSetupWindow(event)) return false;
-  return require('./src/connect-lab-setup').sendSetupHeartbeat(connectLabSetupUrl, getDeviceUid(), credential);
+  return require('./src/connect-lab-setup').sendSetupHeartbeat(connectLabSetupUrl, getDeviceUid(), credential, connectLabStaging);
 });
 
 const printConnectReceipt = require('./src/connect-print-controller').createConnectReceiptPrinter({

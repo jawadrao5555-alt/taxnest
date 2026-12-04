@@ -3,14 +3,11 @@
 namespace App\Services\TaxNestConnect;
 
 use App\Models\Company;
-use App\Models\FbrLog;
 use App\Models\Invoice;
 use App\Models\PaymentProof;
 use App\Models\ScopedProductEntitlement;
 use App\Models\SubscriptionInvoice;
 use App\Services\DiFiscalSubmissionState;
-use App\Services\FbrService;
-use App\Services\IntegrityHashService;
 use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -51,28 +48,28 @@ final class PaidInvoiceUsage
     }
 
     /** Reconcile a single original from existing provider evidence. No dispatch or payment collection. */
-    public function recordAcceptedDi(InvoiceIdentity $identity): ?object
+    public function recordAcceptedDi(InvoiceIdentity $identity, ?string $completion = null): ?object
     {
         if (! CommercialRehearsal::enabled() || config('taxnest-connect-billing.di_metering_enabled') !== true) {
             return null;
         }
 
-        return $this->reconcile($identity, true);
+        return $this->reconcile($identity, DB::transactionLevel() > 0 ? $completion : null);
     }
 
     /** Re-check evidence for an existing accrual. This path cannot insert usage. */
     public function verifyRecordedDi(InvoiceIdentity $identity): ?object
     {
-        return $this->reconcile($identity, false);
+        return $this->reconcile($identity, null);
     }
 
-    private function reconcile(InvoiceIdentity $identity, bool $post): ?object
+    private function reconcile(InvoiceIdentity $identity, ?string $completion): ?object
     {
         if ($identity->environment !== 'production' || $identity->service !== 'fbr_di') {
             return null;
         }
 
-        return DB::transaction(function () use ($identity, $post) {
+        return DB::transaction(function () use ($identity, $completion) {
             if (! Company::withoutGlobalScopes()->whereKey($identity->companyId)->lockForUpdate()->first(['id'])) {
                 return null;
             }
@@ -110,7 +107,7 @@ final class PaidInvoiceUsage
             } catch (\Carbon\Exceptions\InvalidFormatException) {
                 return null;
             }
-            if (! $this->providerEvidence($native)) {
+            if (! OriginalDiProviderEvidence::matches($native)) {
                 return null;
             }
             if ($submitted < $admitted || $accepted < $submitted || $accepted > now()->timestamp) {
@@ -155,7 +152,9 @@ final class PaidInvoiceUsage
 
                 return $existing;
             }
-            if (! $post) {
+            if ($completion === null || ($admission->di_usage_completion_state ?? null) !== 'pending'
+                || ($admission->di_usage_completion_hash ?? null) !== $completion
+                || ! hash_equals(OriginalDiAcceptance::digest($identity, (int) $inbox->id, $native), $completion)) {
                 return null;
             }
             if ((clone $rows)->where('fiscal_hash', $fiscal)->orWhere('native_invoice_id', $native->id)->lockForUpdate()->first()) {
@@ -169,43 +168,6 @@ final class PaidInvoiceUsage
 
             return (clone $rows)->where('inbox_id', $inbox->id)->first();
         }, 3);
-    }
-
-    private function providerEvidence(Invoice $native): bool
-    {
-        // The local status alone cannot post a charge. Require the retained
-        // success from the native client for this exact production invoice.
-        $logs = FbrLog::where('invoice_id', $native->id)->where('status', 'success')
-            ->where('environment_used', 'production')->lockForUpdate()->limit(2)->get();
-        if ($logs->count() !== 1 || $logs[0]->failure_type || $logs[0]->failure_category
-            || ! is_string($native->fiscal_payload_hash) || ! is_string($native->integrity_hash)) {
-            return false;
-        }
-        $native->setRelation('items', $native->items()->orderBy('id')->lockForUpdate()->get());
-        if (! hash_equals($native->integrity_hash, IntegrityHashService::generate($native))) {
-            return false;
-        }
-        $native->load('company');
-        if (! $native->company) {
-            return false;
-        }
-        $native->company->setAttribute('fbr_environment', 'production');
-        try {
-            $payload = app(FbrService::class)->buildPayload($native, true);
-            $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
-            $request = json_decode($logs[0]->request_payload, true, flags: JSON_THROW_ON_ERROR);
-            $response = json_decode($logs[0]->response_payload, true, flags: JSON_THROW_ON_ERROR);
-
-            return ! empty($payload['items'])
-                && hash_equals($native->fiscal_payload_hash, hash('sha256', json_encode($payload, $flags | JSON_PRESERVE_ZERO_FRACTION)))
-                && ($request['redacted'] ?? null) === true
-                && ($request['payload_sha256'] ?? null) === hash('sha256', json_encode($payload, $flags))
-                && ($response['redacted'] ?? null) === true && is_string($response['response_sha256'] ?? null)
-                && preg_match('/\A[a-f0-9]{64}\z/', $response['response_sha256']) === 1
-                && ($response['invoiceNumber'] ?? null) === $native->fbr_invoice_number;
-        } catch (\JsonException|\TypeError) {
-            return false;
-        }
     }
 
     private function original(object $record, InvoiceIdentity $identity): bool

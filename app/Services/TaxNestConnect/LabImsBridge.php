@@ -3,6 +3,7 @@
 namespace App\Services\TaxNestConnect;
 
 use App\Models\Company;
+use App\Services\FbrPosFiscalResult;
 use App\Services\LabImsAcknowledgement;
 use App\Services\LabImsOnboarding;
 use App\Services\LabImsTransport;
@@ -97,11 +98,11 @@ final class LabImsBridge
         if (! $link) {
             return null;
         }
-        $verified = DB::table('lab_ims_dispatch_links')->where($scope)->where('id', $link->dispatch_link_id)
+        $dispatch = DB::table('lab_ims_dispatch_links')->where($scope)->where('id', $link->dispatch_link_id)
             ->whereIn('source', [LabImsTransport::SOURCE_CONNECT, ImsSaleProfile::SOURCE, 'vendor'])
             ->where('source_hash', hash('sha256', $record->reference))
-            ->where('transaction_id', $link->transaction_id)->where('payload_hash', $link->frozen_digest)->exists();
-        if (! $verified || ! (bool) $record->dispatch_intended
+            ->where('transaction_id', $link->transaction_id)->where('payload_hash', $link->frozen_digest)->first(['pos_id', 'device_uid']);
+        if (! $dispatch || ! (bool) $record->dispatch_intended
             || $record->environment !== 'sandbox' || $record->service !== 'fbr_pos') {
             return ['status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
                 'central_verification' => 'unknown'];
@@ -111,11 +112,43 @@ final class LabImsBridge
 
         // Receipt proof must match the original stored source, in addition to
         // the Agent acknowledgement and dispatch-link checks above.
-        if ($acknowledgement['status'] === 'ims_local_accepted' && FrozenInvoiceSource::read($record) === null) {
+        if ($acknowledgement['status'] === 'ims_local_accepted'
+            && ! $this->confirmedOriginal($record, $link, $dispatch, $acknowledgement['fiscal_number'])) {
             return ['status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
                 'central_verification' => 'unknown'];
         }
 
         return $acknowledgement;
+    }
+
+    private function confirmedOriginal(object $record, object $link, object $dispatch, mixed $number): bool
+    {
+        $source = FrozenInvoiceSource::read($record);
+        if (! $source || ! is_string($number) || FbrPosFiscalResult::number($number) !== $number) {
+            return false;
+        }
+
+        // The vendor, merchant, Connect and authority each own a separate identifier.
+        $fold = static fn (string $id): string => strtoupper(preg_replace('/[^a-z0-9]/i', '', $id));
+        $issued = $fold($number);
+        foreach ([$source['external_invoice_id'], $link->mirror_invoice_number, $record->reference, $dispatch->pos_id] as $originalId) {
+            if ($issued === $fold($originalId)) {
+                return false;
+            }
+        }
+
+        // Read the exact bill and any competing native claim in one DB snapshot.
+        // The existing fiscal-number index covers both reads, including legacy bills.
+        return DB::table('fbr_pos_transactions as original')->where('original.id', $link->transaction_id)
+            ->where('original.company_id', $record->company_id)->where('original.branch_id', $record->branch_id)
+            ->where('original.fbr_invoice_number', $number)->where('original.fbr_pos_id_snapshot', $dispatch->pos_id)
+            ->where('original.fbr_requested_environment_snapshot', $record->environment)
+            ->where('original.fbr_device_uid_snapshot', $dispatch->device_uid)
+            ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('fbr_pos_transactions as other')
+                ->whereColumn('other.id', '!=', 'original.id')
+                ->whereColumn('other.fbr_invoice_number', 'original.fbr_invoice_number')
+                ->whereColumn('other.fbr_pos_id_snapshot', 'original.fbr_pos_id_snapshot')
+                ->whereColumn('other.fbr_requested_environment_snapshot', 'original.fbr_requested_environment_snapshot'))
+            ->exists();
     }
 }

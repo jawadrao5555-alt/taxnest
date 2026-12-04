@@ -20,6 +20,7 @@ use Tests\TestCase;
 final class TaxNestConnectDiSandboxDispatchTest extends TestCase
 {
     use RefreshDatabase;
+    use \Tests\Concerns\AssertsPrivateReceiptIngress;
 
     private Company $company;
 
@@ -121,6 +122,41 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
         $this->assertDatabaseCount('di_invoice_inventory_postings', 0);
     }
 
+    public function test_reviewed_di_logo_is_frozen_on_the_first_dispatch_and_prints_after_retirement(): void
+    {
+        config(['taxnest-connect-branding.receipts_enabled' => true]);
+        DB::table('scoped_product_entitlements')->insert(['scope_type' => 'company_installation', 'scope_id' => $this->company->id,
+            'product_key' => 'taxnest_connect', 'module_key' => 'white_label', 'source_reference' => 'di-art-fixture',
+            'starts_at_epoch' => now()->subDay()->timestamp, 'ends_at_epoch' => now()->addDay()->timestamp]);
+        $logo = base64_decode('iVBORw0KGgoAAAANSUhEUgAAABQAAAAKAQMAAACOm+ylAAAAA1BMVEU4esm6amKaAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQI12NgIA4AAAAoAAHkd23bAAAAAElFTkSuQmCC');
+        $admin = \App\Models\AdminUser::create(['name' => 'QA review', 'role' => 'super_admin', 'email' => 'di-art@example.test', 'password' => 'synthetic']);
+        \App\Services\TaxNestConnect\ReceiptBrand::stage($this->company->id, $this->branch, 17, 'Frozen DI receipt', '#465769', $logo);
+        $version = DB::table(\App\Services\TaxNestConnect\ReceiptBrand::TABLE)->sole()->id;
+        \App\Services\TaxNestConnect\ReceiptBrand::review($this->company->id, $this->branch, $admin->id, $version, 'approve');
+        Http::fake(['https://gw.fbr.gov.pk/di_data/v1/di/postinvoicedata_sb' => Http::response($this->accept())]);
+        $ack = $this->api->submit($this->grant, $this->payload());
+        $this->denied(fn () => $this->api->receiptHtml($this->grant, 'TEST-001'), 409);
+        $row = DB::table('connect_di_sandbox_dispatches')->sole();
+        app(DiSandboxDispatch::class)->send($row->inbox_id);
+        $html = $this->api->receiptHtml($this->grant, 'TEST-001');
+        $dir = getenv('CONNECT_BRAND_BROWSER_FIXTURES');
+        if ($dir !== false) {
+            self::assertMatchesRegularExpression('~\A/tmp/tn-connect-brand-[a-zA-Z0-9]{6}\z~', $dir);
+            self::assertSame($dir, realpath($dir));
+            file_put_contents($dir.'/di.html', $html);
+        }
+        self::assertStringContainsString('Frozen DI receipt', $html);
+        self::assertStringContainsString(base64_encode($logo), $html);
+        self::assertStringContainsString($ack['reference'], $html);
+        self::assertSame(1, preg_match('/alt="FBR sandbox number QR" src="data:image\/png;base64,([^"]+)"/', $html, $m));
+        self::assertSame('9990017DI947005371', (string) (new \chillerlan\QRCode\QRCode)->readFromBlob(base64_decode($m[1])));
+        \App\Services\TaxNestConnect\ReceiptBrand::review($this->company->id, $this->branch, $admin->id, $version, 'retire');
+        DB::table('scoped_product_entitlements')->update(['revoked_at_epoch' => now()->timestamp]);
+        config(['taxnest-connect.enabled' => false, 'taxnest-connect-branding.receipts_enabled' => false]);
+        self::assertSame($html, $this->api->receiptHtml($this->grant, 'TEST-001'));
+        Http::assertSentCount(1);
+    }
+
     public function test_print_is_private_requires_an_accepted_original_and_never_dispatches(): void
     {
         $token = 'tn_sandbox_'.bin2hex(random_bytes(32));
@@ -159,6 +195,7 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
         $reader = ['Authorization' => 'Bearer '.$proof];
         $domainReceipt = $this->get($domainUrl, $reader)->assertOk()->assertSee('9990017DI947005371');
         self::assertSame($receipt->getContent(), $domainReceipt->getContent());
+        $this->assertPrivateReceiptIngress($issuer, $mintHeaders, $domainUrl, $receipt->getContent());
         self::assertSame([], $domainReceipt->headers->getCookies());
         DB::table('connect_di_sandbox_acknowledgements')->where('inbox_id', $row->inbox_id)->update(['conflicted' => true]);
         $this->get($url, $headers)->assertConflict()->assertDontSee('9990017DI947005371');

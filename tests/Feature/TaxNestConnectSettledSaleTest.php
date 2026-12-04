@@ -17,6 +17,7 @@ use Tests\TestCase;
 final class TaxNestConnectSettledSaleTest extends TestCase
 {
     use RefreshDatabase;
+    use \Tests\Concerns\AssertsPrivateReceiptIngress;
 
     public function test_reviewed_external_sale_uses_scoped_native_agent_and_read_only_recovery(): void
     {
@@ -179,6 +180,7 @@ final class TaxNestConnectSettledSaleTest extends TestCase
         $this->get($redeem, $vendor)->assertUnauthorized();
         self::assertSame($html, $this->get($redeem, $readOnly)->assertOk()->getContent());
         self::assertSame($html, $this->get($redeem, $readOnly)->assertOk()->getContent());
+        $this->assertPrivateReceiptIngress($mint, $original + ['X-Connect-Receipt-Host' => $domain], $redeem, $html);
         DB::table('connect_custom_domains')->where('hostname', $domain)->increment('generation');
         $this->get($redeem, $readOnly)->assertNotFound()->assertDontSee($number);
         config(['taxnest-connect.enabled' => false]);

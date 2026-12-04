@@ -477,7 +477,8 @@
     const options = await window.agentAPI.connectLabOptions();
     $('connectLabCard').hidden = !options?.id;
     $('connectPrintCard').hidden = !options?.canPrint;
-    if (options?.id) $('connectLabDevice').textContent = 'PC ' + options.pc + ' · Device setup ID ' + options.id;
+    if (options?.id) $('connectLabDevice').textContent = 'PC ' + options.pc + ' · Device setup ID ' + options.id
+      + (options.setupOrigin ? ' · Private sandbox ' + options.setupOrigin : '');
   }
   void refreshConnectOptions().catch(() => {});
   $('connectLabSend').onclick = async () => {

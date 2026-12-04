@@ -103,8 +103,11 @@ final class CustomDomainReceiptController
 
     private function machine(Request $request, string $method): void
     {
-        abort_unless(CustomDomainEnrollment::available() && config('taxnest-connect-domains.receipts_enabled') === true
-            && $request->isSecure() && $request->getRealMethod() === $method, 404);
+        // On a field staging deployment the persistent host restriction must survive any pause of receipt reads.
+        abort_unless((! app()->environment('staging') || config('taxnest-connect-private-ingress.enabled') === true)
+            && config('taxnest-connect-domains.receipts_enabled') === true && CustomDomainEnrollment::available()
+            && in_array(strtolower((string) $request->server->get('HTTPS')), ['on', '1'], true)
+            && $request->getRealMethod() === $method, 404);
         abort_if($request->headers->has('cookie') || $request->cookies->count() > 0
             || (string) $request->server->get('QUERY_STRING') !== '' || $request->getContent() !== '', 400);
     }

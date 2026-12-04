@@ -13,7 +13,7 @@ final class ConnectLabSetupController extends Controller
     {
         $device = $setup->reviewedDevice();
 
-        return $this->page($device['id'], ['name' => $device['name']]);
+        return $this->page($device['id'], ['name' => $device['name'], 'seenAt' => $device['setup_seen_at'] ?? null]);
     }
 
     public function begin(Request $request, LabSandboxEnrollment $setup): Response
@@ -41,6 +41,10 @@ final class ConnectLabSetupController extends Controller
     public function heartbeat(Request $request, LabSandboxEnrollment $setup): JsonResponse
     {
         abort_unless($request->isJson() && strlen($request->getContent()) <= 512 && ! $request->getQueryString(), 400);
+        if (app()->environment('staging')) {
+            abort_unless(array_keys($request->json()->all()) === ['device_uid'] && !$request->headers->has('origin')
+                && !$request->headers->has('cookie') && !$request->cookies->count(), 400);
+        }
         $device = $request->json('device_uid');
         abort_unless(is_string($device), 401);
 

@@ -8,11 +8,11 @@ import { launchLocalBrowser } from './lib/local-browser.mjs';
 const dir = mkdtempSync('/tmp/tn-connect-brand-');
 let browser, server;
 try {
-    const result = spawnSync('php', ['vendor/bin/phpunit', 'tests/Feature/ConnectReceiptBrandTest.php', 'tests/Feature/TaxNestConnectSettledSaleTest.php', '--filter', 'upload_review_and_replacement|reviewed_external_sale'],
+    const result = spawnSync('php', ['vendor/bin/phpunit', 'tests/Feature/ConnectReceiptBrandTest.php', 'tests/Feature/TaxNestConnectSettledSaleTest.php', 'tests/Feature/TaxNestConnectDiSandboxDispatchTest.php', '--filter', 'upload_review_and_replacement|reviewed_external_sale|reviewed_di_logo'],
         { env: { ...process.env, CONNECT_BRAND_BROWSER_FIXTURES: dir }, stdio: 'inherit' });
     assert.equal(result.status, 0, 'HTTP fixtures must pass');
     server = createServer((req, res) => {
-        if (req.method !== 'GET' || !['/owner', '/review', '/receipt', '/ims'].includes(req.url)) return res.writeHead(404).end();
+        if (req.method !== 'GET' || !['/owner', '/review', '/receipt', '/ims', '/di'].includes(req.url)) return res.writeHead(404).end();
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'" });
         res.end(readFileSync(dir + req.url + '.html'));
     });
@@ -49,9 +49,16 @@ try {
         const imsQr = await page.getByAltText('Sandbox fiscal number QR code').boundingBox();
         assert.ok(imsQr.width >= 120 && imsQr.height >= 120 && imsQr.y > imsLogo.y + imsLogo.height);
         await fits();
+        await page.goto(base + '/di');
+        assert.ok(await page.getByText('Frozen DI receipt', { exact: true }).isVisible());
+        assert.ok(await page.getByText('9990017DI947005371', { exact: true }).first().isVisible());
+        const diLogo = await page.locator('img.logo').boundingBox();
+        const diQr = await page.getByAltText('FBR sandbox number QR').boundingBox();
+        assert.ok(diQr.width >= 120 && diQr.height >= 120 && diQr.y > diLogo.y + diLogo.height);
+        await fits();
         assert.deepEqual(unexpected, []);
         await page.close();
-        console.log('PASS private owner, review and accepted PRA/IMS prints at '+width+'px; fiscal QR unobscured; zero external requests.');
+        console.log('PASS private owner, review and accepted PRA/IMS/DI prints at '+width+'px; fiscal QR unobscured; zero external requests.');
     }
 } finally {
     if (browser) await browser.close();

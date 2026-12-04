@@ -148,6 +148,131 @@ final class ConnectLabSandboxEnrollmentTest extends TestCase
         $this->assertDatabaseCount('connect_api_grants', 0);
     }
 
+    public function test_private_staging_binds_one_operator_reviewed_target_and_consumes_heartbeat_once(): void
+    {
+        [$company, $branch, $owner] = $this->lab();
+        [$otherCompany, $otherBranch, $otherOwner] = $this->lab();
+        $uid = $this->paired($company, $branch);
+        $this->paired($otherCompany, $otherBranch);
+        $this->enable();
+        $service = app(LabSandboxEnrollment::class);
+        $this->signedIn($owner, $branch);
+        $localCredential = $service->confirm($uid, $service->begin($uid));
+        $service->revoke($uid); // Below, also restore the pre-staging hash to exercise isolation.
+        $origin = 'https://lab.qa.internal:8443';
+        $proof = (int) DB::table('reviewed_device_proofs')->where('company_id', $company->id)->value('id');
+        $scope = ['company_id' => (int) $company->id, 'branch_id' => $branch, 'proof_id' => $proof];
+        $this->app->instance('env', 'staging');
+        config(['app.env' => 'staging', 'app.debug' => false, 'app.url' => $origin,
+            'taxnest-connect.lab_staging_origin' => $origin, 'taxnest-connect.lab_staging_ipv4' => '10.4.5.6', 'taxnest-connect.lab_staging_scope' => $scope]);
+        $requestAt = function (string $site, array $server = []) {
+            $request = \Illuminate\Http\Request::create($site.'/api/connect/v1/lab-setup/heartbeat',
+                'POST', [], [], [], $server + ['REMOTE_ADDR' => '192.168.2.10', 'SERVER_ADDR' => '10.4.5.6']);
+            // Symfony derives SERVER_PORT from the synthetic URI. Model a misrouted socket independently.
+            if (isset($server['SERVER_PORT'])) $request->server->set('SERVER_PORT', $server['SERVER_PORT']);
+            $this->app->instance('request', $request);
+        };
+        $requestAt($origin);
+        $this->reject(404, fn () => $service->begin($uid)); // Explicit opt-in required even on a dedicated origin.
+        config(['taxnest-connect.lab_staging_setup' => true]);
+        foreach (['https://taxnest.pk', 'https://shared.example.com', 'https://10.4.5.6', 'http://lab.qa.internal:8443',
+            'https://lab.qa.internal:8444', 'https://other.internal:8443'] as $url) {
+            $requestAt($url);
+            $this->reject(404, fn () => $service->begin($uid));
+        }
+        foreach ([['REMOTE_ADDR' => '203.0.113.5'], ['SERVER_ADDR' => '198.51.100.2'], ['SERVER_ADDR' => '10.3.2.1'], ['SERVER_PORT' => '8444'], ['HTTP_X_FORWARDED_PROTO' => 'https'], ['HTTP_FORWARDED' => 'for=10.0.0.5']] as $bad) {
+            $requestAt($origin, $bad);
+            $this->reject(404, fn () => $service->begin($uid));
+        }
+        foreach (['https://taxnest.pk', 'https://qa.taxnest.pk', 'https://taxnest.com.pk', 'https://alt.taxnest.com.pk', 'https://<invalid>.internal', 'https://qa.internal/stage', 'https://8.8.8.8'] as $url) {
+            config(['app.url' => $url, 'taxnest-connect.lab_staging_origin' => $url]);
+            $requestAt($url === 'https://<invalid>.internal' ? $origin : $url);
+            $this->reject(404, fn () => $service->begin($uid));
+        }
+        config(['app.url' => $origin, 'taxnest-connect.lab_staging_origin' => $origin]);
+        $requestAt($origin);
+        foreach (['production', 'preview', 'unknown'] as $badEnvironment) {
+            $this->app->instance('env', $badEnvironment);
+            $this->reject(404, fn () => $service->begin($uid));
+        }
+        $this->app->instance('env', 'staging');
+        config(['app.debug' => true]); $this->reject(404, fn () => $service->begin($uid));
+        config(['app.debug' => false, 'app.env' => 'production']); $this->reject(404, fn () => $service->begin($uid));
+        config(['app.env' => 'staging']);
+        $this->signedIn($otherOwner, $otherBranch);
+        $this->reject(403, fn () => $service->begin($uid));
+        $this->signedIn($owner, $branch);
+        $requestAt($origin);
+        $pair = DB::table('connect_lab_pairings')->where('company_id', $company->id);
+        $pair->update(['revoked_at' => null, 'credential_hash' => hash('sha256', $localCredential), 'credential_expires_at' => now()->addMinute()->timestamp]);
+        $this->reject(401, fn () => $service->heartbeat($uid, $localCredential));
+        $service->revoke($uid);
+        $nonce = $service->begin($uid);
+        config(['taxnest-connect.lab_staging_scope' => array_replace($scope, ['proof_id' => $proof + 1])]);
+        $this->reject(409, fn () => $service->confirm($uid, $nonce));
+        config(['taxnest-connect.lab_staging_scope' => $scope]);
+        $token = $service->confirm($uid, $nonce);
+        $this->reject(409, fn () => $service->confirm($uid, $nonce));
+        $this->assertNotSame(hash('sha256', $token), $pair->value('credential_hash'));
+        $this->assertNotSame($token, $pair->value('credential_hash'));
+        $activeHash = $pair->value('credential_hash');
+        $this->assertNull($service->reviewedDevice()['setup_seen_at']);
+        $this->assertSame('setup_seen', $service->heartbeat($uid, $token)['status']);
+        $this->assertNotSame($activeHash, $pair->value('credential_hash'));
+        $this->assertStringEndsWith('UTC', $service->reviewedDevice()['setup_seen_at']);
+        $this->reject(401, fn () => $service->heartbeat($uid, $token));
+        $this->assertDatabaseHas('connect_lab_pairings', ['device_uid' => $uid, 'company_id' => $company->id,
+            'credential_expires_at' => null]);
+        $expired = $service->confirm($uid, $service->begin($uid));
+        $this->travel(5)->minutes();
+        $this->reject(401, fn () => $service->heartbeat($uid, $expired));
+        $this->assertDatabaseCount('connect_api_grants', 0);
+        $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
+        $this->assertDatabaseCount('connect_invoice_inbox', 0);
+        $this->assertFalse((bool) $company->fresh()->fbr_reporting_enabled);
+    }
+
+    public function test_private_staging_owner_and_agent_http_routes_recover_a_lost_setup_response_without_resend(): void
+    {
+        [$company, $branch, $owner] = $this->lab();
+        $uid = $this->paired($company, $branch);
+        $this->enable();
+        $this->signedIn($owner, $branch);
+        $origin = 'https://qa.lab.example.com';
+        $this->withServerVariables(['SERVER_ADDR' => '10.4.5.6']);
+        $proof = (int) DB::table('reviewed_device_proofs')->where('company_id', $company->id)->value('id');
+        $this->app->instance('env', 'staging');
+        config(['app.env' => 'staging', 'app.debug' => false, 'app.url' => $origin,
+            'taxnest-connect.lab_staging_setup' => true, 'taxnest-connect.lab_staging_origin' => $origin,
+            'taxnest-connect.lab_staging_ipv4' => '10.4.5.6',
+            'taxnest-connect.lab_staging_scope' => ['company_id' => (int) $company->id, 'branch_id' => $branch, 'proof_id' => $proof]]);
+        $setup = $origin.'/connect/developer/lab-sandbox/setup';
+        $beat = $origin.'/api/connect/v1/lab-setup/heartbeat';
+        $page = $this->get($setup)->assertOk()->assertSee($origin)->assertSee($uid);
+        $this->assertStringContainsString('no-store', $page->headers->get('Cache-Control'));
+        $cookie = session()->getId();
+        $this->withCookie(config('session.cookie'), $cookie);
+        $this->post($setup.'/begin', ['device_uid' => $uid], ['Accept' => 'application/json'])->assertStatus(419);
+        $form = ['device_uid' => $uid, '_token' => session()->token()];
+        $nonce = $this->post($setup.'/begin', $form)->assertOk()->viewData('nonce');
+        $response = $this->post($setup.'/confirm', $form + ['nonce' => $nonce])->assertOk()
+            ->assertHeader('Referrer-Policy', 'no-referrer')->assertSee('once within five minutes');
+        $token = $response->viewData('credential');
+        $this->assertStringContainsString("form-action 'self'", $response->headers->get('Content-Security-Policy'));
+        $auth = ['Authorization' => 'Bearer '.$token];
+        $this->postJson($beat, ['device_uid' => $uid, 'company_id' => $company->id], $auth)->assertBadRequest();
+        $this->postJson($beat, ['device_uid' => $uid], $auth + ['Origin' => $origin])->assertBadRequest();
+        $this->postJson($beat, ['device_uid' => $uid], $auth)->assertOk()
+            ->assertExactJson(['environment' => 'sandbox', 'status' => 'setup_seen', 'fiscal_dispatch' => 'off']);
+        $this->postJson($beat, ['device_uid' => $uid], $auth)->assertUnauthorized()->assertDontSee($token);
+        $this->get($setup)->assertOk()->assertSee('Reporting-OFF heartbeat received')->assertDontSee($token)->assertDontSee($nonce);
+        $this->post($setup.'/revoke', $form)->assertOk();
+        $this->get($setup)->assertOk()->assertDontSee('Reporting-OFF heartbeat received');
+        $this->assertDatabaseCount('connect_api_grants', 0);
+        $this->assertDatabaseCount('connect_invoice_inbox', 0);
+        $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
+    }
+
     private function paired(Company $company, int $branch): string
     {
         $native = 'dev-'.str_repeat('ab', 12);

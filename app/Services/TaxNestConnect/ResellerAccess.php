@@ -152,7 +152,22 @@ final class ResellerAccess
             return null;
         }
 
-        return $this->active((int) $company->franchise_id)->where('a.company_id', $company->id)->value('a.assignment_key');
+        return $this->currentAssignment($company)?->assignment_key;
+    }
+
+    public function currentAssignment(Company $company, bool $lock = false): ?object
+    {
+        if (! self::enabled() || ! $company->franchise_id) {
+            return null;
+        }
+
+        return $this->active((int) $company->franchise_id)->where('a.company_id', $company->id)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->first(['a.assignment_key', 'f.name as partner_name']);
+    }
+
+    public function currentActorAssignments()
+    {
+        return $this->active((int) $this->franchise()->id);
     }
 
     public function profileHistory(): Collection

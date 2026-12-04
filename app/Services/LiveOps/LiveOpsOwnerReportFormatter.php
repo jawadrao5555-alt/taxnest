@@ -287,11 +287,14 @@ class LiveOpsOwnerReportFormatter
         }
         if ($scoped) {
             foreach (array_values($data['devices'] ?? []) as $i => $device) {
-                $lines[] = 'Counter '.($i + 1).': '.$state($device['online'] ?? null)
+                $deviceState = $state($device['online'] ?? null);
+                $lines[] = 'Counter '.($i + 1).': '.$deviceState
                     .'; last heartbeat: '.($device['last_seen_at'] ?? 'not recorded')
                     .'; version: '.($device['agent_version'] ?? 'not reported');
-                if (($device['online'] ?? null) === false) {
+                if ($deviceState === 'OFFLINE') {
                     $overall = 'ATTENTION';
+                } elseif ($deviceState === 'UNKNOWN' && $overall === 'GREEN') {
+                    $overall = 'UNKNOWN';
                 }
             }
         }

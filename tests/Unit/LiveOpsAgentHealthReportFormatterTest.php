@@ -57,4 +57,22 @@ class LiveOpsAgentHealthReportFormatterTest extends TestCase
         $this->assertStringContainsString('coverage unverified', $report['text']);
         $this->assertSame([], $report['actions_taken']);
     }
+
+    public function test_an_online_company_with_unmeasured_counters_is_not_green(): void
+    {
+        $formatter = new LiveOpsOwnerReportFormatter;
+        $data = [
+            'company' => ['id' => 8, 'agent_enabled' => true, 'agent_online' => true],
+            'devices' => [['online' => true], ['online' => null]],
+        ];
+        $report = $formatter->format(['operation' => 'AGENT_HEALTH', 'data' => $data]);
+        $this->assertSame('UNKNOWN', $report['overall']);
+        $this->assertStringContainsString('Counter 2: UNKNOWN', $report['text']);
+
+        $data['devices'][] = ['online' => false];
+        $this->assertSame('ATTENTION', $formatter->format(['operation' => 'AGENT_HEALTH', 'data' => $data])['overall']);
+
+        $data['devices'] = [['online' => true], ['online' => true]];
+        $this->assertSame('GREEN', $formatter->format(['operation' => 'AGENT_HEALTH', 'data' => $data])['overall']);
+    }
 }

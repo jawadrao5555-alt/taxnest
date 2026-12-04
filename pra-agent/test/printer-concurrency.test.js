@@ -109,14 +109,16 @@ test('cloud tickets and bills request the selected printer paper defaults', asyn
     ['kot', 'Kitchen 80mm'],
     ['kot_void', 'Kitchen 58mm'],
     ['bill', 'Counter 80mm'],
+    ['bill', 'Counter 80mm'], // Reprint of the same marked receipt on the same queue.
     ['proof', 'Counter 58mm'],
     ['test', 'Kitchen 80mm'],
   ];
-  for (const [type, deviceName] of cases) {
+  const bill = '<meta name="taxnest-print-paper" content="80mm"><body>SALE RECEIPT B001<br>Item 1<br>TOTAL 500</body>';
+  for (const [index, [type, deviceName]] of cases.entries()) {
     const reports = [];
-    const job = { id: 1, type, target_printer: deviceName };
+    const job = { id: index + 1, type, target_printer: deviceName };
     const result = processCloudPrintJob(job, {
-      fetchContent: async () => ({ status: 200, data: '<html><body>Item 1</body></html>' }),
+      fetchContent: async () => ({ status: 200, data: type === 'bill' ? bill : '<html><body>Item 1</body></html>' }),
       printHtml: printer.printHtml,
       report: async (_, evidence) => reports.push(evidence),
     });
@@ -155,16 +157,26 @@ test('different printers use different windows and can spool concurrently', asyn
   ]);
 });
 
-test('a declared thermal receipt or A4 document keeps its paper choice through the silent print boundary', async () => {
-  printer.setPaperProfiles({'Fit kitchen': 58, 'Fit counter': 'driver'});
+test('only opted-in queues request custom paper for supported document types', async () => {
+  printer.setPaperProfiles({
+    'Fit kitchen': 58,
+    'Fit counter': 'driver',
+    'Counter 58mm': 'receipt',
+  });
   for (const [paper, queue, width] of [
-    ['80mm', 'Counter 80mm', 80],
+    ['58mm', 'Counter 80mm', null],
+    ['80mm', 'Counter 80mm', null],
+    ['58mm', 'Counter 58mm', 58],
+    ['80mm', 'Counter 58mm', 80],
+    ['a4', 'Counter 58mm', null],
+    [null, 'Counter 58mm', null],
     ['80mm', 'Fit kitchen', 58],
     ['a4', 'Fit kitchen', null],
     ['80mm', 'Fit counter', null],
     ['80mm', undefined, null],
   ]) {
-    const result = printer.printHtml(`<meta name="taxnest-print-paper" content="${paper}"><p>Receipt</p>`, queue);
+    const marker = paper ? `<meta name="taxnest-print-paper" content="${paper}">` : '';
+    const result = printer.printHtml(`${marker}<p>Receipt</p>`, queue);
     await waitForPending(1);
     const pending = pendingPrints.shift();
     try {

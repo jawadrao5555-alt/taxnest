@@ -22,6 +22,14 @@ Baseline main: `81023d1eadda8d31a06d0c0a026e50659d8dea9a`. These are the source 
 | #451, #453, #377 | Complete supported machine/QC interfaces and patient portal, guarded synthetic demo and role/branch acceptance. Keep real hardware and fiscal acceptance separate from synthetic checks. |
 | #394 | Reconcile merged #396 and #397 School and Hospital IMS flows and remaining DI references. Preserve reporting-off defaults, existing branch bindings and original acknowledgement behavior. |
 
+## Reconciled Lab panels increment
+
+The release candidate incorporates `main` at `2bcf74ba5a964359b522b6d8ecadcc0c2b85278d`. The nine source heads still match the pins above. From the Lab catalogue, authorised staff can manage reusable panels for their company. Lab and Hospital intake each accept panel-only and mixed orders, deduplicate repeated tests, and retain the panel label and individual rates on the saved order. The combined selection limit is 30 distinct tests. An over-limit request leaves the order, items, specimens and charges empty. A corrected selection can use the same request key.
+
+PHP 8.4 with disposable SQLite and network egress blocked passed 48 tests and 935 assertions. The run covered Lab intake, collection, results and billing, Lab transfer and IMS acknowledgement, Hospital and School payment/IMS workflow and layout, and the synthetic Healthcare pilot journey. Earlier #448 browser evidence covered standalone desktop and Hospital Lab at 390px. The reconciled candidate requires its own hosted browser and MariaDB checks.
+
+The remaining #448 work covers corporate tariffs and referrals, reference-lab routing, collection centres and batch/expiry inventory. Other source requirements include costing, report design and final workflow acceptance, machine and quality-control interfaces, the patient portal, and native hardware and fiscal evidence. School and Hospital IMS retain their separate reporting-off, branch binding and original acknowledgement coverage.
+
 ## Final release
 
 This draft stages the scope and acceptance ledger. Resolve demonstrated gaps against current main and record tests and acceptance against the exact module head. The module branch is reviewed before it is integrated into the final consolidated release. Its CI does not substitute for fresh combined CI on that release. Keep the source and module PRs open until the approved final squash SHA is deployed and live verification passes for the covered requirements. Keep any partially covered source open until its outstanding work is accepted.

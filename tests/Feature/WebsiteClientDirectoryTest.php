@@ -76,6 +76,9 @@ class WebsiteClientDirectoryTest extends TestCase
 
         $this->get($url.'&page=2')->assertOk()->assertSee('Fictional Counter 13')->assertSee('Fictional Counter 14')
             ->assertDontSee('Fictional Counter 12')->assertDontSee('Fictional Unpaid Counter')->assertSee('Previous');
+        $firstPage->assertSee('product=pos&amp;page=2', false);
+        $this->get(route('website-clients.index', ['product' => ['pos']]))
+            ->assertOk()->assertDontSee('Fictional Unpaid Counter');
         $this->get(route('website-clients.index', ['product' => 'di']))->assertOk()
             ->assertSee('No clients to show for Digital Invoice yet.')->assertDontSee('Fictional Counter');
     }

@@ -665,6 +665,39 @@ class HealthLabWorkflowTest extends TestCase
         $this->assertDatabaseCount('health_charges', 0);
     }
 
+    public function test_test_panel_intake_enforces_the_combined_limit_before_creating_an_order(): void
+    {
+        $company = $this->makeWorkspace('lab', 'PANEL-LIMIT');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $patient = $this->patient($company, 'SYN-PANEL-LIMIT');
+        $testIds = collect(range(1, 31))->map(fn (int $number) => HealthLabTest::create([
+            'company_id' => $company->id,
+            'code' => 'LIMIT-'.$number,
+            'name' => 'Fictional panel member '.$number,
+            'price_paisa' => 100,
+            'is_active' => true,
+        ])->id);
+
+        $this->actingAs($owner, 'health');
+        $this->post(route('health.lab.panels.store'), [
+            'code' => 'LIMIT', 'name' => 'Maximum-size panel', 'is_active' => true, 'test_ids' => $testIds->take(30)->all(),
+        ])->assertRedirect(route('health.lab.panels'));
+        $panel = \App\Models\HealthLabTestPanel::query()->sole();
+        $request = ['patient_id' => $patient->id, 'panel_id' => $panel->id, 'request_key' => (string) Str::uuid()];
+
+        $this->postJson(route('health.lab.orders.store'), $request + ['test_ids' => [$testIds->last()]])
+            ->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+        $this->assertDatabaseCount('health_lab_orders', 0);
+        $this->assertDatabaseCount('health_lab_order_items', 0);
+        $this->assertDatabaseCount('health_lab_specimens', 0);
+        $this->assertDatabaseCount('health_charges', 0);
+
+        $this->post(route('health.lab.orders.store'), $request)->assertRedirect();
+        $this->assertDatabaseCount('health_lab_orders', 1);
+        $this->assertDatabaseCount('health_lab_order_items', 30);
+        $this->assertDatabaseCount('health_lab_specimens', 30);
+    }
+
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company
     {
         $company = Company::create([

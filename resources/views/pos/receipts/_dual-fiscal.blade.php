@@ -18,7 +18,7 @@
                 @endif
                 <img src="{{ \App\Support\QrImage::dataUri($federalFiscal['reference'],5,4) }}" alt="FBR fiscal QR" style="display:block;width:{{ $fiscalQrSize }}px;height:{{ $fiscalQrSize }}px;margin:2px auto">
                 <div class="fbr-fiscal-reference" style="font-weight:bold;word-break:break-all">{{ $federalFiscal['reference'] }}</div>
-                @if(str_contains($federalFiscal['state'],'central unverified'))<div>{{ $federalFiscal['state'] }}</div>@endif
+                @if(str_contains($federalFiscal['state'],'central unverified'))<div>IMS accepted · central check pending</div>@endif
             @else
                 <div>{{ $federalFiscal['state'] }}</div>
             @endif

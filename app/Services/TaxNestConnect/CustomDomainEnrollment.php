@@ -40,7 +40,7 @@ final class CustomDomainEnrollment
 
         return DB::transaction(function () use ($company, $branchId, $hostname) {
             $current = Company::query()->whereKey($company->id)->lockForUpdate()->first();
-            if (! $current || ! $this->rights->allows($current, 'taxnest_connect', 'white_label')
+            if (! $current || ! $this->rights->allows($current, 'taxnest_connect', 'white_label', currentRead: true)
                 || ! DB::table('branches')->where('company_id', $current->id)->where('id', $branchId)
                     ->where('is_active', true)->lockForUpdate()->first(['id'])) {
                 return null;
@@ -56,7 +56,7 @@ final class CustomDomainEnrollment
     {
         return $this->authorized($actor, $companyId, $branchId, fn ($scope, $company, $branch) => [
             'domains' => $scope->orderBy('hostname')->get(['id', 'hostname', 'generation', 'state', 'expires_epoch', 'verified_until_epoch'])->all(),
-            'canEnroll' => $branch->is_active && $this->rights->allows($company, 'taxnest_connect', 'white_label'),
+            'canEnroll' => $branch->is_active && $this->rights->allows($company, 'taxnest_connect', 'white_label', currentRead: true),
         ], readOrRevoke: true);
     }
 
@@ -177,7 +177,7 @@ final class CustomDomainEnrollment
             $branch = DB::table('branches')->where('company_id', $companyId)->where('id', $branchId)->lockForUpdate()->first();
             abort_unless($branch, 404);
             abort_unless($readOrRevoke || ($branch->is_active && $company->status === 'approved' && $company->isActive()
-                && $this->rights->allows($company, 'taxnest_connect', 'white_label')), 403);
+                && $this->rights->allows($company, 'taxnest_connect', 'white_label', currentRead: true)), 403);
 
             return $operation(DB::table(self::TABLE)->where('company_id', $companyId)->where('branch_id', $branchId), $company, $branch);
         }, 3);

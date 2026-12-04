@@ -27,7 +27,7 @@ final class ReceiptBrand
     public static function entitled(Company $company): bool
     {
         return Schema::hasTable('scoped_product_entitlements')
-            && app(ScopedProductEntitlementService::class)->allows($company, 'taxnest_connect', 'white_label');
+            && app(ScopedProductEntitlementService::class)->allows($company, 'taxnest_connect', 'white_label', currentRead: DB::transactionLevel() > 0);
     }
 
     public static function versions(int $company, int $branch)

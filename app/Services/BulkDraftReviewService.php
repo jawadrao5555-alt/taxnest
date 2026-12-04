@@ -856,7 +856,7 @@ class BulkDraftReviewService
                     $item->save();
                 }
                 $valueExcludingST += $line['valueSalesExcludingST'];
-                $salesTax += $line['salesTaxApplicable'];
+                $salesTax += (float) $item->tax;
                 $additionalTaxes += $line['totalValues'] - $line['valueSalesExcludingST'] - $line['salesTaxApplicable'];
             } else {
                 $valueExcludingST += (float) $item->price * (float) $item->quantity;

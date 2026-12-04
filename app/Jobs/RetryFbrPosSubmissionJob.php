@@ -45,7 +45,9 @@ class RetryFbrPosSubmissionJob implements ShouldQueue
         }
 
         // Rule 33A school transport is unverified: no dispatch or retry bookkeeping.
-        if ($transaction->company?->isLocalCollectionPilot()) return;
+        if ($transaction->company?->isLocalCollectionPilot()
+            || $transaction->invoice_mode === \App\Services\TaxNestConnect\ImsSaleProfile::MODE
+            || \App\Services\TaxNestConnect\NativeCollectionBinding::owns($transaction)) return;
 
         if (\App\Services\FbrPosAgentClaim::active($transaction) || $transaction->fbr_status === 'verification_pending') return;
 

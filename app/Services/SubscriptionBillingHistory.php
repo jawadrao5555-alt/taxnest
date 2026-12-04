@@ -18,6 +18,8 @@ final class SubscriptionBillingHistory
 
         return SubscriptionInvoice::query()
             ->where('company_id', $companyId)
+            ->when(! \App\Services\TaxNestConnect\CommercialDocumentAccess::mayRead($companyId), fn ($q) =>
+                $q->where(fn ($doc) => $doc->whereNull('document_snapshot->kind')->orWhereNotIn('document_snapshot->kind', [\App\Models\PaymentProof::CONNECT_PURCHASE, SubscriptionInvoice::CONNECT_USAGE])))
             ->where(fn ($query) => $query
                 ->where(fn ($issued) => $issued->whereNotNull('document_number')->whereNotNull('document_snapshot'))
                 ->orWhereHas('payments', fn ($payment) => $payment->downloadableReceipt()))

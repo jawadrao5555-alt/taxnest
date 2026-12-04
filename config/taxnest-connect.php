@@ -1,0 +1,32 @@
+<?php
+
+// Sandbox-only deployment inputs. POS ID and Agent authorization still belong
+// to the reviewed Lab branch, never to this map or the caller's request.
+$serviceMaps = env('TAXNEST_CONNECT_LAB_SERVICE_MAPS', '{}');
+$serviceMaps = is_string($serviceMaps) ? json_decode($serviceMaps, true, 12) : null;
+
+$profile = static function (string $key): array {
+    $raw = env($key, '{}');
+    $decoded = is_string($raw) ? json_decode($raw, true, 12) : null;
+    return is_array($decoded) ? $decoded : [];
+};
+
+return [
+    'ims_sale_profiles' => $profile('TAXNEST_CONNECT_IMS_SALE_PROFILES'),
+    'di_sandbox_intake' => env('TAXNEST_CONNECT_DI_SANDBOX_INTAKE', false) === true,
+    'di_sandbox_dispatch' => env('TAXNEST_CONNECT_DI_SANDBOX_DISPATCH', false) === true,
+    'di_sandbox_profiles' => $profile('TAXNEST_CONNECT_DI_SANDBOX_PROFILES'),
+    'di_sandbox_item_maps' => $profile('TAXNEST_CONNECT_DI_SANDBOX_ITEM_MAPS'),
+    'pra_cloud_sandbox' => env('TAXNEST_CONNECT_PRA_CLOUD_SANDBOX', false) === true,
+    'pra_sandbox_profiles' => $profile('TAXNEST_CONNECT_PRA_SANDBOX_PROFILES'),
+    'enabled' => env('TAXNEST_CONNECT_SANDBOX_ENABLED', false) === true,
+    // Separate from intake; app and device checks still gate every claim.
+    'lab_ims_pilot' => env('TAXNEST_CONNECT_LAB_IMS_SANDBOX_PILOT', false) === true,
+    'lab_service_maps' => is_array($serviceMaps) ? $serviceMaps : [],
+    // Staging setup requires its own private host and exactly one previously reviewed device.
+    'lab_staging_setup' => env('TAXNEST_CONNECT_LAB_STAGING_SETUP', false) === true,
+    'lab_staging_origin' => env('TAXNEST_CONNECT_LAB_STAGING_ORIGIN', ''),
+    'lab_staging_ipv4' => env('TAXNEST_CONNECT_LAB_STAGING_IPV4', ''),
+    'lab_staging_scope' => $profile('TAXNEST_CONNECT_LAB_STAGING_SCOPE'),
+    'lab_enrollment' => env('TAXNEST_CONNECT_LAB_ENROLLMENT', false) === true,
+];

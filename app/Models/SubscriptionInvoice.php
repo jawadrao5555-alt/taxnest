@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class SubscriptionInvoice extends Model
 {
+    public const CONNECT_USAGE = 'connect_usage';
+
     protected $fillable = [
         'subscription_id', 'company_id', 'amount', 'status', 'due_date', 'paid_at',
         'payment_proof_id', 'document_number', 'document_snapshot',
@@ -30,11 +32,11 @@ class SubscriptionInvoice extends Model
         });
     }
 
-    /** Retain ambiguous legacy charges while excluding positively identified add-on sales. */
+    /** Retain ambiguous legacy charges while excluding positively identified independent sales. */
     public function scopePackageCharge(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
     {
         return $query->where(function ($q) {
-            $q->whereNull('document_snapshot->kind')->orWhereNotIn('document_snapshot->kind', PaymentProof::ADDON_KINDS);
+            $q->whereNull('document_snapshot->kind')->orWhereNotIn('document_snapshot->kind', [...PaymentProof::ADDON_KINDS, PaymentProof::CONNECT_PURCHASE, self::CONNECT_USAGE]);
         });
     }
 

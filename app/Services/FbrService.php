@@ -45,6 +45,22 @@ class FbrService
         \App\Support\PraDiSandboxGate::enforce($companyId, $environment);
         $profile = $companyId ? \App\Models\PosDiSandboxProfile::where('company_id', $companyId)->first() : null;
         $url = PosTaxIntegrationEndpoints::checked('di', $environment, $profile?->{$environment.'_url'});
+        return $this->postDiWithLineAcknowledgements($url, $payload, $token, $automatic);
+    }
+
+    /** Connect reservations use the same DI transport/parser, pinned to the official sandbox endpoint. */
+    public function submitConnectDiSandbox(string $wire, string $sandboxToken): array
+    {
+        if (config('taxnest-connect.enabled') !== true || config('taxnest-connect.di_sandbox_dispatch') !== true
+            || ! app()->environment(['local', 'testing', 'staging']) || $sandboxToken === '') {
+            return ['state' => 'blocked', 'reference' => null, 'error_codes' => []];
+        }
+
+        return $this->postDiWithLineAcknowledgements(self::SANDBOX_POST_URL, json_decode($wire, true, flags: JSON_THROW_ON_ERROR), $sandboxToken, false, $wire);
+    }
+
+    private function postDiWithLineAcknowledgements(string $url, array $payload, string $token, bool $automatic, ?string $wire = null): array
+    {
         $unknown = ['state' => 'verification_required', 'reference' => null, 'error_codes' => []];
         try {
             $request = Http::withToken($token)->acceptJson()->connectTimeout(10)->timeout(45)->withoutRedirecting();
@@ -58,7 +74,8 @@ class FbrService
                         && in_array($cause->getHandlerContext()['errno'] ?? null, [5, 6, 7], true);
                 }, throw: false);
             }
-            $response = $request->post($url, $payload);
+            $response = $wire === null ? $request->post($url, $payload)
+                : $request->withBody($wire, 'application/json')->post($url);
             if (!$response->successful() || !is_array($response->json())) return $unknown;
             $data = $response->json();
             $validation = $data['validationResponse'] ?? null;
@@ -82,6 +99,10 @@ class FbrService
             }
             // Header invoice number only: an item number is not a whole-invoice acknowledgement.
             $reference = $data['invoiceNumber'] ?? $data['InvoiceNumber'] ?? null;
+            if ($wire !== null && array_key_exists('invoiceNumber', $data) && array_key_exists('InvoiceNumber', $data)
+                && $data['invoiceNumber'] !== $data['InvoiceNumber']) {
+                return $unknown;
+            }
             if ($parsed['valid'] && $allValid && is_string($reference) && trim($reference) !== '' && strlen($reference) <= 100) {
                 return ['state' => 'accepted', 'reference' => $reference, 'error_codes' => []];
             }
@@ -1380,7 +1401,8 @@ class FbrService
             if (!$locked) {
                 throw new \Exception('FBR submission blocked: invoice not found.');
             }
-            if (!$locked->is_fbr_processing
+            if ($locked->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE
+                || !$locked->is_fbr_processing
                 || empty($locked->fbr_submission_hash)
                 || $locked->fbr_invoice_number
                 || $locked->status === 'locked'
@@ -2128,8 +2150,14 @@ class FbrService
      */
     public function buildFbrPosPayload(\App\Models\FbrPosTransaction $transaction): array
     {
-        $company = $transaction->company;
         $identity = app(\App\Services\FbrPosIdentity::class)->capture($transaction);
+
+        return $this->serializeFbrPosPayload($transaction, (string) $identity['pos_id']);
+    }
+
+    /** Serialize a fiscal plan against an already authorized POS identity. */
+    public function serializeFbrPosPayload(\App\Models\FbrPosTransaction $transaction, string $posId): array
+    {
 
         // ── RETURN / CREDIT NOTE (Aug 2026 — Retail Core) ────────────────────────
         // FBR IMS spec (SRO 1279/2021): a refund invoice carries InvoiceType=3 and
@@ -2227,7 +2255,7 @@ class FbrService
 
         return [
             'InvoiceNumber'    => '',
-            'POSID'            => (int) $identity['pos_id'],
+            'POSID'            => (int) $posId,
             'USIN'             => (string) $transaction->invoice_number,
             'DateTime'         => $transaction->created_at->format('Y-m-d H:i:s'),
             'BuyerNTN'         => $buyerNtn,
@@ -2530,6 +2558,10 @@ class FbrService
 
     public function submitFbrPosTransaction(\App\Models\FbrPosTransaction $transaction): array
     {
+        if ($transaction->invoice_mode === \App\Services\TaxNestConnect\ImsSaleProfile::MODE
+            || \App\Services\TaxNestConnect\NativeCollectionBinding::owns($transaction)) {
+            return ['status' => 'blocked', 'errors' => ['Connect IMS uses its original paired Desktop Agent.']];
+        }
         if ($transaction->company && LabImsOnboarding::eligible($transaction->company)) {
             return ['status' => 'blocked', 'errors' => ['Lab IMS uses the original authorized Desktop Agent only.']];
         }

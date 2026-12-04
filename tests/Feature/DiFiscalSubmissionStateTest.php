@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Services\DiFiscalSubmissionState;
+use App\Services\DiInvoiceMath;
 use App\Services\FbrService;
 use App\Services\IntegrityHashService;
 use Illuminate\Database\Schema\Blueprint;
@@ -67,6 +68,7 @@ class DiFiscalSubmissionStateTest extends TestCase
             $table->string('description')->nullable();
             $table->decimal('quantity', 15, 2)->default(1);
             $table->decimal('price', 15, 2)->default(0);
+            $table->decimal('discount', 15, 2)->default(0);
             $table->decimal('tax', 15, 2)->default(0);
             $table->timestamps();
         });
@@ -97,6 +99,36 @@ class DiFiscalSubmissionStateTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         DiFiscalSubmissionState::accepted($claimed, '', 'sandbox', 'test');
+    }
+
+    public function test_trade_discount_keeps_invoice_in_draft_without_an_fbr_claim(): void
+    {
+        $invoice = $this->invoice();
+        $invoice->items()->update(['discount' => 10, 'tax' => 16.2]);
+
+        foreach (['sandbox', 'production'] as $environment) {
+            $this->assertNull(DiFiscalSubmissionState::reserve($invoice->id, 'test', $environment));
+        }
+        $fresh = $invoice->fresh();
+        $result = (new FbrService())->validateOnly($fresh);
+        $this->assertSame('invalid', $result['status']);
+        $this->assertStringContainsString('trade discount', $result['errors'][0]);
+        $this->assertSame([], $result['payload']);
+        $this->assertSame('draft', $fresh->status);
+        $this->assertFalse($fresh->is_fbr_processing);
+        $this->assertNull($fresh->fbr_submission_hash);
+    }
+
+    public function test_fractional_quantity_applies_the_discount_once_to_the_line(): void
+    {
+        $line = DiInvoiceMath::line([
+            'price' => 1000, 'quantity' => 2.5, 'discount' => 100.25, 'tax_rate' => 18,
+        ]);
+
+        $this->assertSame(2500.0, $line['grossValue']);
+        $this->assertSame(2399.75, $line['valueSalesExcludingST']);
+        $this->assertSame(431.96, $line['salesTaxApplicable']);
+        $this->assertSame(2831.71, $line['totalValues']);
     }
 
     public function test_timeout_callback_loss_stays_non_replayable_until_reconciled(): void

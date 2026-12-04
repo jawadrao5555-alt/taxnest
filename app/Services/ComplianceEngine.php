@@ -41,7 +41,7 @@ class ComplianceEngine
     {
         $standardTaxRate = $invoice->company ? ($invoice->company->standard_tax_rate ?? 18.0) : 18.0;
         foreach ($invoice->items as $item) {
-            $subtotal = $item->price * $item->quantity;
+            $subtotal = (float) $item->discount > 0 ? DiInvoiceMath::line($item)['taxBase'] : $item->price * $item->quantity;
             if ($subtotal <= 0) continue;
 
             if (($item->is_tax_exempt ?? false) || ($item->tax_exempt ?? false)) {
@@ -151,7 +151,7 @@ class ComplianceEngine
         if ($flags['RATE_MISMATCH']) {
             $mismatches = [];
             foreach ($invoice->items as $item) {
-                $subtotal = $item->price * $item->quantity;
+                $subtotal = (float) $item->discount > 0 ? DiInvoiceMath::line($item)['taxBase'] : $item->price * $item->quantity;
                 if ($subtotal <= 0) continue;
                 $effectiveRate = ($item->tax / $subtotal) * 100;
                 $expectedRate = self::getExpectedRateForHsCode($item->hs_code);

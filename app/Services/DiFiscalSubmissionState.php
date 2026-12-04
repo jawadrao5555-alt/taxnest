@@ -61,6 +61,9 @@ class DiFiscalSubmissionState
                 return null;
             }
 
+            if (DiInvoiceMath::discountSubmissionError($invoice)) {
+                return null;
+            }
             ProspectiveQuotaGuard::assertDi($invoice, $environment, $quotaContext);
             DiInvoiceInventory::preflight($invoice, $environment);
             $invoice->is_fbr_processing = true;

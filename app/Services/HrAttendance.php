@@ -66,6 +66,10 @@ final class HrAttendance
                 || CarbonImmutable::parse($shift->starts_at_utc, 'UTC') <= CarbonImmutable::now('UTC'))) {
                 throw ValidationException::withMessages(['work_date' => 'A shift that has started or has punches cannot be replaced.']);
             }
+            if ($shift && $shift->corrections()->where('organization_id', $organizationId)
+                ->whereIn('status', ['requested', 'approved'])->exists()) {
+                throw ValidationException::withMessages(['work_date' => 'A shift with a pending or approved correction cannot be replaced.']);
+            }
             if ($shift && $shift->fieldDutyRequests()->where('organization_id', $organizationId)
                 ->whereIn('status', ['requested', 'approved'])->exists()) {
                 throw ValidationException::withMessages(['work_date' => 'A shift with a pending or approved field-duty request cannot be replaced.']);
@@ -114,7 +118,7 @@ final class HrAttendance
 
                 return $prior;
             }
-            if ($shift->punches()->where('organization_id', $organizationId)->where('action', $action)->exists()) {
+            if ($this->effectiveTime($shift, $action) !== null) {
                 throw ValidationException::withMessages(['action' => 'This attendance action has already been recorded.']);
             }
 
@@ -124,7 +128,7 @@ final class HrAttendance
                 throw ValidationException::withMessages(['action' => 'Check in during the assigned shift day and before the shift ends.']);
             }
             if ($action === 'check_out' && (!AttendanceRules::canCheckout($now, $end)
-                || !$shift->punches()->where('organization_id', $organizationId)->where('action', 'check_in')->exists())) {
+                || $this->effectiveTime($shift, 'check_in') === null)) {
                 throw ValidationException::withMessages(['action' => 'Check out after the shift ends and an arrival is recorded.']);
             }
 
@@ -143,7 +147,11 @@ final class HrAttendance
 
         return HrShiftAssignment::query()->where('organization_id', $organizationId)
             ->whereHas('employee', $employees)->whereBetween('work_date', [$from, $to])
-            ->with(['employee' => $employees, 'punches' => fn ($query) => $query->where('organization_id', $organizationId)->orderBy('id')])
+            ->with([
+                'employee' => $employees,
+                'punches' => fn ($query) => $query->where('organization_id', $organizationId)->orderBy('id'),
+                'corrections' => fn ($query) => $query->where('organization_id', $organizationId)->where('status', 'approved')->latest('id'),
+            ])
             ->withExists([
                 'fieldDutyRequests as field_duty_approved' => fn ($query) => $query->where('organization_id', $organizationId)->where('status', 'approved'),
                 'fieldDutyRequests as field_duty_pending' => fn ($query) => $query->where('organization_id', $organizationId)->where('status', 'requested'),
@@ -154,12 +162,12 @@ final class HrAttendance
     public function status(HrShiftAssignment $shift): string
     {
         $start = CarbonImmutable::parse($shift->starts_at_utc, 'UTC');
-        $arrival = $shift->punches->firstWhere('action', 'check_in');
+        $arrival = $this->effectiveTime($shift, 'check_in');
         if (!$arrival) {
             return CarbonImmutable::now('UTC') > $start->addMinutes($shift->absent_after_minutes)
                 ? 'No arrival recorded' : 'Awaiting check-in';
         }
-        $classification = AttendanceRules::classify(CarbonImmutable::parse($arrival->occurred_at_utc, 'UTC'),
+        $classification = AttendanceRules::classify(CarbonImmutable::parse($arrival, 'UTC'),
             $start, $shift->grace_minutes, $shift->absent_after_minutes);
 
         return match ($classification['status']) {
@@ -167,6 +175,17 @@ final class HrAttendance
             'late' => 'Late by '.$classification['late_minutes'].' min',
             default => 'Arrival after absence cutoff',
         };
+    }
+
+    public function effectiveTime(HrShiftAssignment $shift, string $action): ?string
+    {
+        $shift->loadMissing([
+            'punches' => fn ($query) => $query->where('organization_id', $shift->organization_id)->orderBy('id'),
+            'corrections' => fn ($query) => $query->where('organization_id', $shift->organization_id)->where('status', 'approved')->latest('id'),
+        ]);
+
+        return $shift->corrections->firstWhere('action', $action)?->corrected_at_utc
+            ?? $shift->punches->firstWhere('action', $action)?->occurred_at_utc;
     }
 
     private function localTime(HrOrganization $organization, string $date, string $time): CarbonImmutable

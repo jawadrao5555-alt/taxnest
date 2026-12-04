@@ -14,7 +14,8 @@ class HealthLabOrder extends Model
 {
     protected $fillable = [
         'company_id', 'branch_id', 'health_department_id', 'health_patient_id', 'health_visit_id',
-        'order_no', 'request_key', 'request_fingerprint', 'ordered_by',
+        'order_no', 'request_key', 'request_fingerprint', 'ordered_by', 'panel_code', 'panel_name',
+        'health_lab_collection_centre_id', 'collection_centre_code', 'collection_centre_name',
     ];
 
     protected static function booted(): void

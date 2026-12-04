@@ -390,6 +390,41 @@ class PosSettingsStaleFormGuardTest extends TestCase
         $this->assertSame($menu, $this->company()->public_profile_settings['customer_links']['menu']);
     }
 
+    public function test_first_enable_preserves_the_menu_link_created_by_an_overlapping_save(): void
+    {
+        $this->actAsAdmin();
+        $firstSlug = 'firstfictionalmenulink123';
+        $firstSaveApplied = false;
+        $connection = DB::connection();
+        $connection->beforeExecuting(function (string $sql) use ($connection, $firstSlug, &$firstSaveApplied): void {
+            if ($firstSaveApplied || $connection->transactionLevel() === 0 || !str_contains($sql, 'from "companies"')) {
+                return;
+            }
+
+            // Simulate a first save committing just before this request obtains the company row lock.
+            $firstSaveApplied = true;
+            $connection->table('companies')->where('id', $this->companyId)->update([
+                'public_profile_slug' => $firstSlug,
+                'public_profile_settings' => json_encode(['enabled' => true, 'retained_profile_option' => true]),
+            ]);
+        });
+
+        $menu = ['label' => 'Updated lunch menu', 'url' => 'https://example.com/updated-lunch.pdf'];
+        $this->post('/pos/public-profile', [
+            'pp_present' => '1',
+            'pp_enabled' => '1',
+            'pp_show_menu' => '1',
+            'pp_links_present' => '1',
+            'customer_links' => ['menu' => $menu],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertTrue($firstSaveApplied);
+        $saved = $this->company();
+        $this->assertSame($firstSlug, $saved->public_profile_slug);
+        $this->assertTrue($saved->public_profile_settings['retained_profile_option']);
+        $this->get('/menu/'.$firstSlug)->assertOk()->assertSee('Updated lunch menu')->assertSee($menu['url']);
+    }
+
     // ── /pos/public-profile/menu — the QR menu picker ───────────────────────
 
     /** A POST carrying no menu picker at all must not delete the shop's QR menu. */

@@ -130,6 +130,19 @@ final class ConnectPartnerArtTest extends TestCase
         $this->get($list)->assertOk()->assertDontSee($this->branch->name);
         $d = $this->grant();
         $this->actingAs($this->b, 'franchise')->getJson(route('connect.reseller.art.form', $d))->assertNotFound();
+        $foreignUrl = route('connect.reseller.art.submit', $d);
+        $missingUrl = route('connect.reseller.art.submit', '7ad83599-4ecf-4ef3-ad86-df48bbcbf66b');
+        // The native HTML not-found renderer redirects, while API clients receive 404.
+        // Both representations must make the foreign record indistinguishable from an unknown UUID.
+        $foreign = $this->post($foreignUrl, $this->artwork())->assertStatus(302)->assertDontSee($this->branch->name);
+        $missing = $this->post($missingUrl, $this->artwork())->assertStatus(302);
+        self::assertSame($missing->headers->get('Location'), $foreign->headers->get('Location'));
+        foreach ([$foreignUrl, $missingUrl] as $url) {
+            $this->post($url, $this->artwork(), ['Accept' => 'application/json'])
+                ->assertNotFound()->assertExactJson(['error' => 'Resource not found.']);
+        }
+        $this->assertDatabaseCount('connect_receipt_brand_versions', 0);
+        $this->assertDatabaseMissing('connect_reseller_events', ['event' => 'branch_art_proposed']);
         $this->get($list)->assertOk()->assertDontSee($this->branch->name);
         $this->actingAs($this->a, 'franchise')->get($list)->assertOk()->assertSee($this->branch->name)
             ->assertDontSee('private-company@example.test')->assertDontSee('private-owner@example.test')->assertDontSee('Hidden address')

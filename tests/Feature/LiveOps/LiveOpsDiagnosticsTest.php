@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\LiveOps;
 
+use App\Models\PosAgentDevice;
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
+use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
 use App\Services\LiveOps\LiveOpsRedactor;
 use Illuminate\Support\Facades\DB;
 
@@ -419,6 +421,45 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         $this->assertSame($old, $scoped['data']['company']['id']);
         $this->assertFalse($scoped['data']['company']['agent_online']);
         $this->assertStringNotContainsString('Synthetic Recent Shop', json_encode($scoped['data']));
+    }
+
+    public function test_agent_health_distinguishes_unobserved_and_stale_counters(): void
+    {
+        $company = $this->makeCompany('Synthetic Counter Shop');
+        $other = $this->makeCompany('Other Counter Shop');
+        $counter = PosAgentDevice::create([
+            'company_id' => $company,
+            'device_uid' => 'unobserved-counter',
+        ]);
+        PosAgentDevice::create([
+            'company_id' => $other,
+            'device_uid' => 'other-counter',
+            'last_seen_at' => now()->subMinutes(5),
+        ]);
+
+        $diagnostics = app(LiveOpsDiagnosticsService::class);
+        $formatter = app(LiveOpsOwnerReportFormatter::class);
+        $scope = ['company_id' => $company];
+
+        $unobserved = $diagnostics->run('AGENT_HEALTH', $scope);
+        $this->assertTrue($unobserved['data']['company']['agent_online']);
+        $this->assertCount(1, $unobserved['data']['devices']);
+        $this->assertFalse($unobserved['data']['devices'][0]['online']);
+        $this->assertNull($unobserved['data']['devices'][0]['last_seen_at']);
+        $report = $formatter->format($unobserved);
+        $this->assertSame('UNKNOWN', $report['overall']);
+        $this->assertStringContainsString('Counter 1: UNKNOWN', $report['text']);
+        $this->assertSame([], $report['actions_taken']);
+
+        $counter->update(['last_seen_at' => now()->subMinutes(5)]);
+        $report = $formatter->format($diagnostics->run('AGENT_HEALTH', $scope));
+        $this->assertSame('ATTENTION', $report['overall']);
+        $this->assertStringContainsString('Counter 1: OFFLINE', $report['text']);
+
+        $counter->update(['last_seen_at' => now()]);
+        $report = $formatter->format($diagnostics->run('AGENT_HEALTH', $scope));
+        $this->assertSame('GREEN', $report['overall']);
+        $this->assertStringContainsString('Counter 1: ONLINE', $report['text']);
     }
 
     public function test_agent_fleet_empty_and_unlimited_detail_cases_have_explicit_coverage(): void

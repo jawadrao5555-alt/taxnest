@@ -37,7 +37,7 @@ class LiveOpsAgentHealthReportFormatterTest extends TestCase
                     'agent_online' => false, 'agent_last_seen' => null, 'agent_version' => '1.8.0'],
                 'devices' => [
                     ['online' => true, 'last_seen_at' => '2026-10-21T09:00:00Z', 'agent_version' => '1.13.19'],
-                    ['online' => false, 'last_seen_at' => null, 'agent_version' => '1.8.0'],
+                    ['online' => false, 'last_seen_at' => '2026-10-21T08:55:00Z', 'agent_version' => '1.8.0'],
                 ],
             ],
         ]);

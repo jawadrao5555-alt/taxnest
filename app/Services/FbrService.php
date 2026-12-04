@@ -2558,7 +2558,8 @@ class FbrService
 
     public function submitFbrPosTransaction(\App\Models\FbrPosTransaction $transaction): array
     {
-        if ($transaction->invoice_mode === \App\Services\TaxNestConnect\ImsSaleProfile::MODE) {
+        if ($transaction->invoice_mode === \App\Services\TaxNestConnect\ImsSaleProfile::MODE
+            || \App\Services\TaxNestConnect\NativeCollectionBinding::owns($transaction)) {
             return ['status' => 'blocked', 'errors' => ['Connect IMS uses its original paired Desktop Agent.']];
         }
         if ($transaction->company && LabImsOnboarding::eligible($transaction->company)) {

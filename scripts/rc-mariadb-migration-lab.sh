@@ -189,6 +189,8 @@ concurrency(){
     grep -Fqx 'PASS CONNECT-PARTNER-ART-TRANSFER MariaDB second reviewers could not approve stale artwork after paid term revocation or A-to-B-to-A.' "$EVIDENCE_DIR/connect-reseller-transfer.log" || fail connect-partner-art-stale-review-missing-proof
     clean_php php "$ROOT/tests/native/rc_connect_custom_domain_race.php" | tee "$EVIDENCE_DIR/connect-domain-race.log"
     grep -Fqx 'PASS: two competing tenant DNS proof snapshots in MariaDB yielded exactly one verified hostname. No external DNS.' "$EVIDENCE_DIR/connect-domain-race.log" || fail connect-domain-ownership-missing-concurrency-proof
+    clean_php php "$ROOT/tests/native/rc_connect_native_collection.php" | tee "$EVIDENCE_DIR/connect-native-collection.log"
+    grep -Fqx 'PASS CONNECT-NATIVE-COLLECTION two School and Hospital worker pairs each retained one bound native payment, one mirror and original, safe schema rollback and ordinary native receipts.' "$EVIDENCE_DIR/connect-native-collection.log" || fail connect-native-collection-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_notification_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_staff_discount_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_school_fee_concurrency.php" | tee "$EVIDENCE_DIR/school-fee-concurrency.log"

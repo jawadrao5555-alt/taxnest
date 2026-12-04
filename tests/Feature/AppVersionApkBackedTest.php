@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\SystemSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Tests\Support\FakeApkBuilder;
 use Tests\TestCase;
@@ -87,33 +88,49 @@ class AppVersionApkBackedTest extends TestCase
         $this->assertSame('1.4.0', $plus['latest'], 'plus build advertises the matching hosted version');
     }
 
-    public function test_downloads_keep_caller_tracks_independent_and_require_a_configured_fbr_apk(): void
+    public function test_downloads_keep_caller_tracks_independent_and_display_each_hosted_version(): void
     {
         $this->withoutVite();
+        Cache::put('taxnest_agent_latest_release', ['available' => false], 600);
         $public = app()->publicPath();
         $fixture = storage_path('framework/testing/downloads-'.bin2hex(random_bytes(8)));
         File::ensureDirectoryExists($fixture.'/downloads');
         app()->usePublicPath($fixture);
 
         try {
-            SystemSetting::set('fbrpos_app_latest_version', '1.4.0');
-            SystemSetting::set('caller_app_plus_latest_version', '1.4.0');
-            FakeApkBuilder::write($fixture.'/downloads/taxnest-caller.apk', '1.4.0');
-            FakeApkBuilder::write($fixture.'/downloads/taxnest-caller-plus.apk', '1.4.0');
+            SystemSetting::set('fbrpos_app_latest_version', '1.1.1');
+            SystemSetting::set('caller_app_plus_latest_version', '1.7.0');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-caller.apk', '1.7.1');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-caller-plus.apk', '1.7.2');
 
             $this->get('/download')->assertOk()
                 ->assertSee('/downloads/taxnest-caller-plus.apk', false)
+                ->assertSee('v1.7.2')
+                ->assertDontSee('v1.7.0')
                 ->assertSee('If Play Protect blocks the installation, keep it on')
                 ->assertDontSee('/downloads/taxnest-caller.apk', false)
                 ->assertDontSee('/downloads/taxnest-fbr-pos.apk', false);
 
-            SystemSetting::set('caller_app_latest_version', '1.4.0');
-            FakeApkBuilder::write($fixture.'/downloads/taxnest-fbr-pos.apk', '1.4.0');
+            SystemSetting::set('caller_app_latest_version', '1.7.0');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-fbr-pos.apk', '1.2.0');
 
             $this->get('/download')->assertOk()
                 ->assertSee('/downloads/taxnest-caller.apk', false)
+                ->assertSee('v1.7.1')
                 ->assertSee('/downloads/taxnest-caller-plus.apk', false)
-                ->assertSee('/downloads/taxnest-fbr-pos.apk', false);
+                ->assertSee('/downloads/taxnest-fbr-pos.apk', false)
+                ->assertSee('v1.2.0')
+                ->assertDontSee('v1.1.1');
+
+            SystemSetting::set('caller_app_plus_latest_version', '');
+            $standardApk = $fixture.'/downloads/taxnest-caller.apk';
+            File::put($standardApk, 'unreadable manifest fixture');
+            clearstatcache(true, $standardApk);
+
+            $this->get('/download')->assertOk()
+                ->assertSee('/downloads/taxnest-caller.apk', false)
+                ->assertSee('v1.7.0')
+                ->assertDontSee('/downloads/taxnest-caller-plus.apk', false);
         } finally {
             app()->usePublicPath($public);
             File::deleteDirectory($fixture);

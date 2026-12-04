@@ -113,8 +113,8 @@ function printHtml(html, deviceName, jobType = 'bill') {
   const laneKey = printerLaneKey(deviceName);
   const previous = printChains.get(laneKey) || Promise.resolve();
   // Snapshot this job's explicitly selected mode; later settings changes affect new jobs.
-  const width = Object.hasOwn(paperProfiles, deviceName) ? paperProfiles[deviceName] : null;
-  const run = () => printHtmlUnlocked(html, deviceName, jobType, laneKey, width);
+  const paperMode = Object.hasOwn(paperProfiles, deviceName) ? paperProfiles[deviceName] : null;
+  const run = () => printHtmlUnlocked(html, deviceName, jobType, laneKey, paperMode);
   const p = previous.then(run, run);
   const tail = p.catch(() => {});
   printChains.set(laneKey, tail);
@@ -126,7 +126,7 @@ function printHtml(html, deviceName, jobType = 'bill') {
 
 // Load HTML into the hidden window and print silently on `deviceName`.
 // Resolves { success, error }. Never rejects.
-function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printerLaneKey(deviceName), paperWidth = null) {
+function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printerLaneKey(deviceName), paperMode = null) {
   return new Promise((resolve) => {
     let settled = false;
     let win;
@@ -202,7 +202,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
             }
           }
           if (settled) return;
-          const width = await receiptPaperWidth(win.webContents, target, paperWidth);
+          const width = await receiptPaperWidth(win.webContents, target, paperMode);
           if (settled) return;
           customPaper = width !== null;
           const pageSize = customPaper ? await prepareThermalPaper(win.webContents, width) : null;

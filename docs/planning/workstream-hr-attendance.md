@@ -21,6 +21,15 @@ Baseline main: `81023d1eadda8d31a06d0c0a026e50659d8dea9a`. These are the source 
 | #435, #437, #438 | Complete and verify schedules, raw punches, corrections, leave, exits, payroll, locked periods and bonus rules against existing data. |
 | #436, #439 | Verify supported mobile and biometric distribution, duty-only consent, PIN/device mapping and duplicate-safe offline sync. Real phone or hardware evidence remains required where applicable. |
 
+## Current-main verification
+
+The branch includes `2bcf74ba5a964359b522b6d8ecadcc0c2b85278d` (#511). This increment covers linked workspace provisioning and recipient-bound employee invitations.
+
+- Native PHP 8.4.28 passed 18 HR feature tests and 360 assertions. Coverage includes ownership and tenant boundaries, login and two-step verification, invitation expiry and revocation, employee-only membership, attendance, reviewed leave and field duty, and frozen payroll exports.
+- Healthcare attendance, existing POS payroll output and synthetic biometric import/ADMS regressions passed 33 tests and 132 assertions on the same tree.
+
+Commercial subscriptions and entitlement rollout, mobile distribution and supported physical biometric hardware acceptance remain open. The biometric suite exercises server-side fixtures and import handling.
+
 ## Final release
 
 This draft stages the scope and acceptance ledger. Resolve demonstrated gaps against current main and record tests and acceptance against the exact module head. The module branch is reviewed before it is integrated into the final consolidated release. Its CI does not substitute for fresh combined CI on that release. Keep the source and module PRs open until the approved final squash SHA is deployed and live verification passes for the covered requirements. Keep any partially covered source open until its outstanding work is accepted.

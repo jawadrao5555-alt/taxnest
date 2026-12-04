@@ -43,7 +43,9 @@ test('inconsistent fiscal evidence cannot produce a printable receipt', () => {
         { qr_payload: '<img>' }, { environment: 'production' }, { service: 'pra' }, { fiscal_number: ' TEST' }]) {
         assert.equal(imsReceipt({ ...receipt, ...changes }), null);
     }
-    assert.equal(imsReceipt({ ...receipt, reported: true, central_verification: 'verified' }).reported, true);
+    // Old relays can return consistent central flags without producing any original authority proof.
+    // Only the locally verified fiscal marks survive that legacy response.
+    assert.deepEqual(imsReceipt({ ...receipt, reported: true, central_verification: 'verified' }), receipt);
 });
 
 test('manual print recovers evidence for one ID and targets only its configured printer with QR from that evidence', async () => {

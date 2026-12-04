@@ -103,6 +103,31 @@ final class TaxNestConnectNativePraSandboxAttemptTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_missing_grant_generation_and_non_sandbox_runtime_cannot_reserve_a_new_original(): void
+    {
+        config(['taxnest-connect.enabled' => true]);
+        [$company, $branch, $token] = $this->scope();
+        $this->record($company, 'FIRST', true);
+        $this->record($company, 'SECOND', true);
+        $attempts = app(NativePraSandboxAttempt::class);
+        self::assertTrue($attempts->reserve($token, 'FIRST', 123, 'FIRST-CLAIM'));
+        $grant = DB::table('connect_api_grants')->where('branch_id', $branch);
+        $grant->update(['generation' => 0]);
+        $this->assertDenied(401, fn () => $attempts->recover($token, 'FIRST'));
+        $this->assertDenied(401, fn () => $attempts->reserve($token, 'SECOND', 123, 'SECOND-CLAIM'));
+        $grant->update(['generation' => 1]);
+        $this->app->instance('env', 'production');
+        try {
+            $this->assertDenied(404, fn () => $attempts->reserve($token, 'SECOND', 123, 'SECOND-CLAIM'));
+            self::assertSame('verification_pending', $attempts->recover($token, 'FIRST')['status']);
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+        $this->assertDatabaseCount('connect_pra_attempts', 1);
+        $this->assertDatabaseCount('connect_accepted_usage', 0);
+        Http::assertNothingSent();
+    }
+
     private function scope(int $n = 1, ?Company $company = null): array
     {
         $company ??= Company::create([

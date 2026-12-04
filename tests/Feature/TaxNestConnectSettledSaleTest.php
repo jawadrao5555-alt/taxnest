@@ -147,6 +147,12 @@ final class TaxNestConnectSettledSaleTest extends TestCase
             ->assertJsonPath('qr_payload', $number)->assertJsonPath('reported', false)
             ->assertJsonPath('receipt_brand.name', 'Reviewed counter')->assertJsonPath('receipt_brand.logo_sha256', hash('sha256', $logo))
             ->assertJsonPath('receipt_brand.logo_png', base64_encode($logo));
+        // A local evidence row cannot attest its own central reporting, even after genuine local acceptance.
+        DB::table('fbr_pos_submission_evidence')->where('transaction_id', $bill->id)->update(['central_verification_state' => 'verified']);
+        $this->getJson($api.'/recovery', $recovery)->assertOk()->assertJsonPath('status', 'ims_local_accepted')
+            ->assertJsonPath('central_verification', 'unknown')->assertJsonPath('reported', false)
+            ->assertJsonPath('fiscal_number', $number)->assertJsonPath('qr_payload', $number);
+        $this->assertDatabaseCount('connect_accepted_usage', 0);
         $page = $this->get($receipt, $original)->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')->assertSee('Unconfirmed')->assertSee($reference)
             ->assertSee('TEST-525-A')->assertSee($number)->assertSee('Reviewed counter')

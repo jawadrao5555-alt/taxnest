@@ -3,10 +3,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizePaperProfiles, measuredPageSize } = require('../src/thermal-paper');
 
-test('paper profiles require explicit width and preserve exact queue names', () => {
+test('paper profiles preserve supported modes and exact queue names', () => {
   assert.deepEqual(normalizePaperProfiles(null), {});
   assert.deepEqual(normalizePaperProfiles(['58']), {});
-  assert.deepEqual(normalizePaperProfiles({'Kitchen (1)':58, 'Counter':80, 'POS-58':'58', 'A4':210, '':58}), {'Kitchen (1)':58, Counter:80});
+  const profiles = {'Kitchen (1)': 58, Counter: 80, Receipt: 'receipt', Office: 'driver'};
+  assert.deepEqual(normalizePaperProfiles({...profiles, 'POS-58': '58', A4: 210, Invalid: 'auto', '': 58}), profiles);
   assert.equal(Object.getPrototypeOf(normalizePaperProfiles(JSON.parse('{"__proto__":58}'))), Object.prototype);
 });
 test('measured page includes footer allowance without imposing multi-metre driver length', () => {
@@ -21,7 +22,8 @@ test('real settings IPC preserves PC profiles across legacy saves and separate c
   const fs=require('node:fs');const vm=require('node:vm');const path=require('node:path');
   const main=fs.readFileSync(path.join(__dirname,'../main.js'),'utf8');
   const source=main.slice(main.indexOf("ipcMain.handle('get-config'"),main.indexOf('// Task 1187: enumerate this PC'));
-  const data={printerPaperProfiles:{Kitchen:58},config:{companyId:'first',receiptPrinter:'Kitchen'}};
+  const savedProfiles = {Kitchen: 58, 'Offline receipt queue': 'receipt', Office: 'driver'};
+  const data={printerPaperProfiles:savedProfiles,config:{companyId:'first',receiptPrinter:'Kitchen'}};
   const handlers={};let active;
   vm.runInNewContext(source,{
     ipcMain:{handle:(name,fn)=>{handlers[name]=fn;}},
@@ -32,10 +34,13 @@ test('real settings IPC preserves PC profiles across legacy saves and separate c
     sendStatusUpdate:()=>{},handleAgentUpdate:()=>{},
   });
   await handlers['save-config'](null,{companyId:'second',receiptPrinter:'Counter'});
-  assert.deepEqual(data.printerPaperProfiles,{Kitchen:58});
-  assert.equal(handlers['get-config']().printerPaperProfiles.Kitchen,58);
-  await handlers['save-config'](null,{companyId:'second',receiptPrinter:'Counter',printerPaperProfiles:{Kitchen:80}});
-  assert.deepEqual(data.printerPaperProfiles,{Kitchen:80});assert.deepEqual(active,{Kitchen:80});
+  assert.deepEqual(data.printerPaperProfiles, savedProfiles);
+  assert.deepEqual(handlers['get-config']().printerPaperProfiles, savedProfiles);
+  const updatedProfiles = {...savedProfiles, Kitchen: 80};
+  await handlers['save-config'](null,{companyId:'second',receiptPrinter:'Counter',printerPaperProfiles:updatedProfiles});
+  assert.deepEqual(data.printerPaperProfiles, updatedProfiles);
+  assert.deepEqual(handlers['get-config']().printerPaperProfiles, updatedProfiles);
+  assert.deepEqual(active, updatedProfiles);
   assert.equal(Object.hasOwn(data.config,'printerPaperProfiles'),false,'never store physical queue settings in company configuration');
   await handlers['save-config'](null,{companyId:'second',receiptPrinter:'Counter',printerPaperProfiles:{}});
   assert.deepEqual(data.printerPaperProfiles,{});

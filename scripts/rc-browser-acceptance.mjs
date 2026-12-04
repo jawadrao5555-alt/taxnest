@@ -26,6 +26,7 @@ import { staffDiscountWorkflow } from './lib/pra-staff-discount-browser.mjs';
 import { restoreSessionBoundaryWorkflow } from './lib/restore-session-browser.mjs';
 import { securityOnboardingWorkflow } from './lib/security-onboarding-browser.mjs';
 import { billingSelectionWorkflow } from './lib/billing-selection-browser.mjs';
+import { websiteBillingContrastWorkflow } from './lib/website-billing-contrast-browser.mjs';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1536,6 +1537,7 @@ async function workflow(page,t,v,diagnostics) {
   if(t.diInventoryCases)return diInventoryWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.restoreSessionBoundary)return restoreSessionBoundaryWorkflow(page,t,v,{baseUrl,login,saveEvidenceScreenshot,pass});
   if(t.securityOnboarding)return securityOnboardingWorkflow(page,t,v,{baseUrl,login,saveEvidenceScreenshot,pass,loopback});
+  if(t.websiteBillingContrast)return websiteBillingContrastWorkflow(page,t,v,{baseUrl,dismiss,saveEvidenceScreenshot,pass});
   if(t.taxIntegrations)return taxIntegrationsWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
   if(t.b01Account)return b01CompanyAccountWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
   if(t.kotNoteVisibility)return kotNoteVisibilityWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass,openMobileCart,loopback,login,attachDiagnostics});
@@ -2471,6 +2473,7 @@ async function one(browser,label,v,t) {
   if(t.staffDiscount)t={...t,login:t.staffDiscount[v.width].cashier};
   if(t.fbrDiBulk)t={...t,login:t.fbrDiBulk[v.width].login};
   if(t.billingSelection)t={...t,login:t.billingSelection[v.width].login};
+  if(t.websiteBillingContrast)t={...t,login:t.websiteBillingContrast.cases[v.width].login};
   if(t.surveyJourney) t={...t,login:t.surveyJourney.logins[v.width]};
   if(t.optionalArchive) t={...t, login:t.optionalArchive.cases[v.width].login};
   valid(t); const failuresBefore = failures;

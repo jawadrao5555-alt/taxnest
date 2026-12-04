@@ -7,6 +7,8 @@ use App\Models\Company;
 use App\Models\FbrPosTransaction;
 use App\Services\FbrPosAgentClaim;
 use App\Services\FbrService;
+use App\Services\TaxNestConnect\ReceiptBrand;
+use chillerlan\QRCode\QRCode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -86,8 +88,20 @@ final class TaxNestConnectSettledSaleTest extends TestCase
         $this->postJson($api, array_replace($invoice, ['received_amount' => '100.00']), $headers)->assertUnprocessable();
         $this->postJson($api, $invoice, $vendor)->assertUnprocessable();
         $this->assertDatabaseCount('connect_invoice_inbox', 0);
-        $reference = $this->postJson($api, $invoice, $headers)->assertStatus(202)->assertJsonPath('status', 'pending')->json('reference');
+        config(['taxnest-connect-branding.receipts_enabled' => true]);
+        DB::table('scoped_product_entitlements')->insert(['scope_type' => 'company_installation', 'scope_id' => $company->id,
+            'product_key' => 'taxnest_connect', 'module_key' => 'white_label', 'source_reference' => 'fixture-store-art',
+            'starts_at_epoch' => now()->subDay()->timestamp, 'ends_at_epoch' => now()->addDay()->timestamp]);
+        $logo = base64_decode('iVBORw0KGgoAAAANSUhEUgAAABQAAAAKAQMAAACOm+ylAAAAA1BMVEU4esm6amKaAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQI12NgIA4AAAAoAAHkd23bAAAAAElFTkSuQmCC');
+        ReceiptBrand::stage($company->id, $branch, 1, 'Reviewed counter', '#112233', $logo);
+        ReceiptBrand::review($company->id, $branch, $owner->id, DB::table(ReceiptBrand::TABLE)->sole()->id, 'approve');
+        $reference = $this->postJson($api, $invoice, $headers)->assertStatus(202)->assertJsonPath('status', 'pending')->assertJsonMissingPath('receipt_brand')->json('reference');
         $this->postJson($api, $invoice, $headers)->assertStatus(202)->assertJsonPath('reference', $reference);
+        $receipt = '/api/connect/v1/fbr_pos/invoices/receipt';
+        $original = $vendor + ['X-Connect-External-Invoice-Id' => $invoice['external_invoice_id']];
+        $this->get($receipt, $original)->assertConflict()->assertDontSee('Sandbox fiscal number QR code');
+        $this->get($receipt, $agent + ['X-Connect-External-Invoice-Id' => $invoice['external_invoice_id']])->assertUnauthorized();
+        $this->get($receipt.'?external_invoice_id=TEST-525-A', $original)->assertUnprocessable();
         $bill = FbrPosTransaction::sole();
         $this->assertSame('connect', $bill->invoice_mode);
         $this->assertSame('blocked', app(FbrService::class)->submitFbrPosTransaction($bill)['status']);
@@ -120,7 +134,7 @@ final class TaxNestConnectSettledSaleTest extends TestCase
         $this->getJson($poll, $agent)->assertOk()->assertJsonPath('count', 0);
         $this->getJson($api.'/'.$reference, $vendor)->assertOk()->assertJsonPath('status', 'verification_pending');
         config(['taxnest-connect.ims_sale_profiles' => []]);
-        config(['taxnest-connect.enabled' => false]);
+        config(['taxnest-connect.enabled' => false, 'taxnest-connect-branding.receipts_enabled' => false]);
         $this->postJson($api, $invoice, $headers)->assertNotFound();
         $this->getJson($api.'/'.$reference)->assertNotFound();
         $this->postJson($cb, $callback + $ack, $agent)->assertOk();
@@ -129,7 +143,31 @@ final class TaxNestConnectSettledSaleTest extends TestCase
         $this->getJson($api.'/recovery', array_replace($recovery, ['X-Connect-Company-Id' => (string)($company->id+1)]))->assertNotFound();
         $this->getJson($api.'/recovery', $recovery)
             ->assertOk()->assertJsonPath('status', 'ims_local_accepted')->assertJsonPath('fiscal_number', $number)
-            ->assertJsonPath('qr_payload', $number)->assertJsonPath('reported', false);
+            ->assertJsonPath('qr_payload', $number)->assertJsonPath('reported', false)
+            ->assertJsonPath('receipt_brand.name', 'Reviewed counter')->assertJsonPath('receipt_brand.logo_sha256', hash('sha256', $logo))
+            ->assertJsonPath('receipt_brand.logo_png', base64_encode($logo));
+        $page = $this->get($receipt, $original)->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')->assertSee('Unconfirmed')->assertSee($reference)
+            ->assertSee('TEST-525-A')->assertSee($number)->assertSee('Reviewed counter')
+            ->assertSee('Total (PKR) 166.00')->assertSee('Tax (PKR) 16.00')->assertSee('2026-12-01T23:15:00+00:00')
+            ->assertSee('data:image/png;base64,'.base64_encode($logo), false)->assertDontSee('ERP description')->assertDontSee($token);
+        $html = $page->getContent();
+        self::assertStringContainsString('no-store', $page->headers->get('Cache-Control'));
+        self::assertSame(1, preg_match('/alt="Sandbox fiscal number QR code" src="data:image\/png;base64,([^"]+)"/', $html, $m));
+        self::assertSame($number, (string) (new QRCode)->readFromBlob(base64_decode($m[1])));
+        self::assertSame($html, $this->get($receipt, $original)->assertOk()->getContent());
+        $directory = getenv('CONNECT_BRAND_BROWSER_FIXTURES');
+        if ($directory !== false) {
+            self::assertMatchesRegularExpression('~\A/tmp/tn-connect-brand-[a-zA-Z0-9]{6}\z~', $directory);
+            self::assertSame($directory, realpath($directory));
+            file_put_contents($directory.'/ims.html', $html);
+        }
+        $this->get($receipt, array_replace($original, ['X-Connect-External-Invoice-Id' => 'MISSING']))->assertNotFound();
+        $row = DB::table('connect_invoice_inbox')->where('reference', $reference);
+        $row->update(['payload_hash' => str_repeat('0', 64)]);
+        $this->get($receipt, $original)->assertConflict()->assertDontSee($number);
+        DB::table('connect_api_grants')->where('token_hash', hash('sha256', $token))->update(['token_hash' => null]);
+        $this->get($receipt, $original)->assertNotFound()->assertDontSee($number);
         $this->assertDatabaseCount('connect_invoice_inbox', 1);
         $this->assertDatabaseCount('fbr_pos_transactions', 1);
         $this->assertDatabaseCount('fbr_pos_submission_evidence', 1);

@@ -50,7 +50,7 @@ final class InvoiceInbox
                 'dispatch_intended' => $dispatchIntended,
                 'created_at' => now(),
                 'updated_at' => now(),
-            ]);
+            ] + ($dispatchIntended ? ReceiptBrand::capture($company, $identity, $reference) : []));
             return DB::table('connect_invoice_inbox')->where('reference', $reference)->first();
         }, 3);
     }

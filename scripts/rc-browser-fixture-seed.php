@@ -1150,7 +1150,10 @@ foreach([1366=>390,390=>1366] as $width=>$other){$praReadCases[$width]['foreignC
 
 $diReadCases=[];
 foreach([1366,390] as $width){
-    $readCompany=$company('Synthetic DI read '.$width,'di-read-company-'.$width.'@rc-browser.invalid','RCDIREAD'.$width,'di');
+    $readCompany=$company('Synthetic DI read '.$width,'di-read-company-'.$width.'@rc-browser.invalid','RCDIREAD'.$width,'di', [
+        // Synthetic labels only. Neither tenant has a fiscal connection or submits invoices.
+        'fbr_environment' => $width === 1366 ? 'sandbox' : 'production',
+    ]);
     $readOwner=$user($readCompany,'Synthetic DI read owner','di-read-owner-'.$width.'@rc-browser.invalid','company_admin');
     $readCashier=$user($readCompany,'Synthetic DI read cashier','di-read-cashier-'.$width.'@rc-browser.invalid','user','pos_cashier');
     foreach(['locked'=>$width===1366?321:654,'draft'=>999] as $status=>$total){

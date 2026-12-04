@@ -10,7 +10,7 @@ final class CommercialDocumentAccess
     /** Apply the same reviewer/owner boundary on existing billing history and PDF routes. */
     public static function mayRead(int $company): bool
     {
-        if (session()->has('impersonation') || session('impersonation.readonly')) {
+        if (ConnectOwner::delegatedSession()) {
             return false;
         }
         $name = (string) request()->route()?->getName();
@@ -23,6 +23,6 @@ final class CommercialDocumentAccess
         $guard = in_array($prefix, ['health', 'fbrpos', 'pos', 'schoolerp'], true) ? $prefix : 'web';
         $owner = auth($guard)->user()?->fresh();
 
-        return $owner instanceof User && $owner->role === 'company_admin' && $owner->is_active && (int) $owner->company_id === $company;
+        return $owner instanceof User && (int) $owner->company_id === $company && ConnectOwner::account($owner);
     }
 }

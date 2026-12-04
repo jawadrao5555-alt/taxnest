@@ -8,6 +8,7 @@ use App\Models\PaymentProof;
 use App\Models\ScopedProductEntitlement;
 use App\Models\SubscriptionInvoice;
 use App\Models\User;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Services\TaxNestConnect\ActivatePaidTerm;
 use App\Services\TaxNestConnect\CommercialFinance;
 use App\Models\SubscriptionFinancialAdjustment as Adjustment;
@@ -98,7 +99,7 @@ final class PurchaseController
                 $company = $this->company($owner->company_id, true);
                 $storedOwner = User::whereKey($owner->id)->where('company_id', $company->id)
                     ->where('role', 'company_admin')->where('is_active', true)->lockForUpdate()->first();
-                abort_unless($storedOwner, 403);
+                abort_unless(ConnectOwner::account($storedOwner, $company->product_type), 403);
                 [$quote, $terms] = $this->quote($company->id, $reference, true);
                 abort_unless((int) $input['amount_minor'] === $terms['quoted_total_minor'], 422, 'Transfer must match the signed quote amount.');
                 $amount = self::amount((int) $input['amount_minor']);
@@ -306,7 +307,7 @@ final class PurchaseController
     private function gate(): void
     {
         abort_unless(BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true, 404);
-        abort_if(session()->has('impersonation') || session('impersonation.readonly'), 403);
+        abort_if(ConnectOwner::delegatedSession(), 403);
     }
 
     private function reviewer(): AdminUser
@@ -322,7 +323,7 @@ final class PurchaseController
         $guard = explode('.', (string) $request->route()->getName())[0];
         abort_unless(in_array($guard, ['web', 'pos', 'fbrpos', 'health', 'schoolerp'], true), 403);
         $owner = auth($guard)->user()?->fresh();
-        abort_unless($owner instanceof User && $owner->is_active && $owner->role === 'company_admin' && $owner->company_id, 403);
+        abort_unless($owner instanceof User && ConnectOwner::account($owner), 403);
 
         return $owner;
     }

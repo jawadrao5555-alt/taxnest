@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AdminUser;
 use App\Models\Company;
 use App\Models\User;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Services\BranchContextService;
 use App\Services\ConsultantService;
 use App\Services\HealthAccessService;
@@ -47,7 +48,7 @@ final class ConnectReceiptBrandController extends Controller
             abort_unless($owner?->is_active && match ($panel) {
                 'health' => HealthAccessService::isOwner($owner),
                 SchoolErpPanel::GUARD => SchoolErpPanel::ownsCompany($company) && $owner->isCompanyAdmin(),
-                default => $owner->isCompanyAdmin() && $branches?->isOwner($owner),
+                default => ConnectOwner::account($owner, $company->product_type) && $branches?->isOwner($owner),
             }, 403);
             if ($request->isMethod('post')) {
                 abort_unless((string) $branch->id === $request->post('selected_branch'), 409, 'Active branch changed.');

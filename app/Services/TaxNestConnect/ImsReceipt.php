@@ -13,7 +13,7 @@ final class ImsReceipt
         $ack = self::forRecord($record);
         abort_unless($ack['status'] === 'ims_local_accepted' && is_string($ack['fiscal_number'])
             && $ack['fiscal_number'] !== '' && $ack['qr_payload'] === $ack['fiscal_number']
-            && in_array($ack['central_verification'], ['unknown', 'verified'], true), 409);
+            && $ack['central_verification'] === 'unknown' && $ack['reported'] === false, 409);
         $qr = QrImage::dataUri($ack['fiscal_number']);
         abort_unless(str_starts_with($qr, 'data:image/png;base64,'), 503);
         // Only allowlisted values from the original, never the entire source, recipient or arbitrary text.
@@ -49,8 +49,9 @@ final class ImsReceipt
         if ($result['status'] === 'ims_local_accepted' && ($brand = ReceiptBrand::frozen($record))) {
             $result['receipt_brand'] = $brand;
         }
+        // The native IMS evidence row and diagnostics represent a local device result. Connect v1
+        // has no immutable, original-bound FBR central attestation; a stored label cannot supply one.
         return ['reference' => $record->reference, 'environment' => $record->environment,
-            'service' => $record->service, 'reported' => ($result['central_verification'] ?? null) === 'verified'
-                && $result['status'] === 'ims_local_accepted'] + $result;
+            'service' => $record->service, 'reported' => false, 'central_verification' => 'unknown'] + $result;
     }
 }

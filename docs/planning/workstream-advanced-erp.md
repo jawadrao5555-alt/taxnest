@@ -28,6 +28,18 @@ The Monitor command returned one fresh and one unknown installation. It reported
 | Distribution | Prove a complete purchase-to-order-to-day-close flow, concurrent reservations, partial and failed deliveries, and recovery on MariaDB. Fiscal acceptance needs the applicable tax rules and authorized Sandbox evidence. |
 | TaxNest Switch | Obtain an authorized source extract, vendor schema, clinically reviewed field mapping and independently calculated totals. Prove native import, final-delta reconciliation and restore before an approved cutover. The current Lab workflow is a staging rehearsal. |
 
+## Native PRA Monitor rehearsal
+
+The existing Monitor preview command can now project the saved Z-report total for a branchless PRA POS installation. Use a synthetic local or testing database with an active company owner's user ID and a closed business date.
+
+```sh
+php artisan enterprise360:preview-monitor --owner-id=42 --date=2026-11-12
+```
+
+The owner lookup uses the native company membership. The adapter reads the saved, already netted Z-report total as exact paisa and passes it to the existing Monitor projection. A missing close or unresolved branch scope remains unknown. A saved zero remains a known amount. The fixture snapshot time is the time the saved close is read. The reported coverage applies to this Z-report stream. The ordinary no-option command continues to use its two-installation fixture.
+
+Owner linking and revocation, branch close reconciliation, and native FBR POS, DI, and ERP adapters require their own implementation and acceptance. Verify the saved Z-report against an authorized installation's original close before accepting the PRA slice for field use. Wider Distribution order and recovery and Switch native import and cutover remain governed by the scope and evidence above.
+
 ## Final release
 
 This draft stages the scope and acceptance ledger. Resolve demonstrated gaps against current main and record tests and acceptance against the exact module head. The module branch is reviewed before it is integrated into the final consolidated release. Its CI does not substitute for fresh combined CI on that release. Keep the source and module PRs open until the approved final squash SHA is deployed and live verification passes for the covered requirements. Keep any partially covered source open until its outstanding work is accepted.

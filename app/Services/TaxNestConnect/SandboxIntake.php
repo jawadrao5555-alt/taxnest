@@ -164,7 +164,33 @@ final class SandboxIntake
         }, readOnly: true);
     }
 
+    public function receiptHtml(?string $token, string $externalId): string
+    {
+        return $this->authorized($token, fn (object $grant): array => [
+            'html' => $this->receiptHtmlForGrant($grant, $externalId),
+        ], readOnly: true)['html'];
+    }
+
+    /** Internal reader. The caller has locked the current active company, branch and authorized grant. */
+    public function receiptHtmlForGrant(object $lockedGrant, string $externalId): string
+    {
+        abort_unless($lockedGrant->service === 'fbr_pos' && $lockedGrant->environment === 'sandbox'
+            && (int) $lockedGrant->generation > 0, 404);
+        abort_unless(preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/', $externalId), 422);
+        $identity = new InvoiceIdentity((int) $lockedGrant->company_id, (int) $lockedGrant->branch_id,
+            $lockedGrant->environment, $lockedGrant->service, $externalId);
+        $record = $this->scopedRecord($lockedGrant, 'identity_hash', $identity->key());
+        $payload = FrozenInvoiceSource::read($record, $identity);
+        abort_unless($payload !== null && (bool) $record->dispatch_intended, 409);
+        return ImsReceipt::render($record, $payload);
+    }
+
     private function scopedStatus(object $grant, string $column, string $key, ?string $originalDevice = null): array
+    {
+        return ImsReceipt::forRecord($this->scopedRecord($grant, $column, $key, $originalDevice));
+    }
+
+    private function scopedRecord(object $grant, string $column, string $key, ?string $originalDevice = null): object
     {
         $record = DB::table('connect_invoice_inbox')->where($column, $key)
             ->where('company_id', $grant->company_id)->where('branch_id', $grant->branch_id)
@@ -181,7 +207,7 @@ final class SandboxIntake
             abort_unless($original && $original->device_uid === $originalDevice, 404);
         }
 
-        return ImsReceipt::forRecord($record);
+        return $record;
     }
 
     private function authorized(?string $token, callable $operation, bool $readOnly = false): array
@@ -204,7 +230,7 @@ final class SandboxIntake
                 && $grant->environment === 'sandbox' && $grant->service === 'fbr_pos'
                 && $company->status === 'approved' && $company->isActive()
                 && DB::table('branches')->where('company_id', $company->id)
-                    ->where('id', $grant->branch_id)->where('is_active', true)->exists(), $denied);
+                    ->where('id', $grant->branch_id)->where('is_active', true)->lockForUpdate()->first(['id']), $denied);
             return $operation($grant);
         }, 3);
     }

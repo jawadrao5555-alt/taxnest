@@ -4,14 +4,14 @@
 <style>
 @page { size:auto; margin:4mm; }
 * { box-sizing:border-box; } body { margin:auto; max-width:76mm; padding:3mm; font:13px/1.45 system-ui,sans-serif; color:#111; background:white; }
-header { padding-bottom:2mm; border-bottom:3px solid {{ $brand['accent'] }}; } h1 { font-size:1.25rem; margin:1mm 0; }
+header { overflow-wrap:anywhere; padding-bottom:2mm; border-bottom:3px solid {{ $brand['accent'] }}; } h1 { font-size:1.25rem; margin:1mm 0; }
 p { margin:2mm 0; } dl { display:grid; grid-template-columns:1fr auto; gap:1mm; } dt,dd { margin:0; }
 table { width:100%; border-collapse:collapse; font-size:12px; } th,td { text-align:right; padding:1mm; }
 th:first-child,td:first-child { text-align:left; } th { border-bottom:1px solid #555; }
 .fiscal { text-align:center; border-top:1px dashed #555; padding-top:2mm; overflow-wrap:anywhere; }
-img { width:32mm; height:32mm; } header,.fiscal,tr { break-inside:avoid; }
+img.receipt-logo { display:block; width:auto; height:auto; max-width:42mm; max-height:12mm; } img { width:32mm; height:32mm; } header,.fiscal,tr { break-inside:avoid; }
 </style></head><body>
-<header><strong>{{ $brand['name'] }}</strong><h1>PRA sandbox receipt</h1><p>Test environment · Sandbox provider accepted</p></header>
+<header>@isset($brand['logo_png'])<img class="receipt-logo" alt="Business logo" src="data:image/png;base64,{{ $brand['logo_png'] }}">@endisset<strong>{{ $brand['name'] }}</strong><h1>PRA sandbox receipt</h1><p>Test environment · Sandbox provider accepted</p></header>
 <dl><dt>Sandbox POS ID</dt><dd>{{ $payload['POSID'] }}</dd><dt>Issue time (Pakistan)</dt><dd>{{ str_replace('T', ' ', $payload['DateTime']) }}</dd></dl>
 <table><thead><tr><th>Item</th><th>Qty</th><th>Tax (Rs.)</th><th>Total (Rs.)</th></tr></thead><tbody>
 @foreach($payload['Items'] as $item)

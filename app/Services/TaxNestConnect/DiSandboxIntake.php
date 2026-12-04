@@ -160,7 +160,8 @@ final class DiSandboxIntake
             'grant_generation' => $grant->generation, 'original_digest' => $inbox->payload_hash, 'wire_digest' => $digest,
             'wire_encrypted' => Crypt::encryptString($encoded), 'state' => 'queued',
         ]);
-        DB::table('connect_invoice_inbox')->where('id', $inbox->id)->update(['dispatch_intended' => true, 'updated_at' => now()]);
+        DB::table('connect_invoice_inbox')->where('id', $inbox->id)->update(['dispatch_intended' => true, 'updated_at' => now()]
+            + ReceiptBrand::capture($company, $identity, $inbox->reference));
     }
 
     /** Compare both the reviewed branch record and the current business identity to the frozen sender. */

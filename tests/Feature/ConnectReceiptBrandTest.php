@@ -158,6 +158,9 @@ final class ConnectReceiptBrandTest extends TestCase
 
     public function test_staff_cannot_stage_and_ordinary_admin_cannot_approve_or_retire(): void
     {
+        foreach (['connect.receipt-brand.health.owner', 'connect.receipt-brand.health.stage'] as $route) {
+            self::assertContains('health.can:billing.manage', app('router')->getRoutes()->getByName($route)->gatherMiddleware());
+        }
         [$company, $branch, $owner] = $this->tenant(3);
         $this->enable($company);
         $path = '/health/connect/receipt-branding';

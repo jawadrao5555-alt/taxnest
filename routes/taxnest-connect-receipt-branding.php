@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Route;
 foreach (['health' => 'health', 'fbr-pos' => 'fbrpos', 'pos' => 'pos', 'company' => 'web'] as $prefix => $guard) {
     $middleware = $guard === 'web' ? ['auth:web', 'company', 'rate_limit_company', 'company.approval', 'role:company_admin']
         : [$guard.'.auth', 'company.approval'];
+    if ($guard === 'health') {
+        $middleware[] = 'health.can:billing.manage';
+    }
     if ($guard === 'fbrpos') {
         $middleware[] = SchoolWorkspace::class;
     }

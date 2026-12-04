@@ -1668,6 +1668,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/live-ops', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'index'])->name('saas.admin.live-ops');
     Route::post('/live-ops/diagnose', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'diagnose'])->name('saas.admin.live-ops.diagnose');
     Route::get('/live-ops/company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'showCompany'])->name('saas.admin.live-ops.company');
+    Route::get('/live-ops/product-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'productCompany'])
+        ->whereNumber('id')->name('saas.admin.live-ops.product-company');
     Route::get('/live-ops/fbr-reconciliation/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'fbrReconciliation'])
         ->whereNumber('id')->name('saas.admin.live-ops.fbr-reconciliation');
     Route::get('/live-ops/erp-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'erpCompany'])

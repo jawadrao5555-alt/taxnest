@@ -698,6 +698,86 @@ class HealthLabWorkflowTest extends TestCase
         $this->assertDatabaseCount('health_lab_specimens', 30);
     }
 
+    public function test_collection_centre_intake_preserves_the_recorded_centre_after_renaming_and_disabling(): void
+    {
+        $company = $this->makeWorkspace('lab', 'CENTRE-LAB');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $patient = $this->patient($company, 'SYN-CENTRE-LAB');
+        $test = HealthLabTest::create(['company_id' => $company->id, 'code' => 'DEMO', 'name' => 'Synthetic test', 'price_paisa' => 100, 'is_active' => true]);
+        $this->actingAs($owner, 'health');
+        $centresUrl = route('health.lab.collection-centres');
+        $form = ['code' => 'central', 'name' => 'Original collection desk', 'is_active' => true];
+        $this->get(route('health.lab.catalogue'))->assertOk()->assertSee($centresUrl);
+        $this->get($centresUrl)->assertOk()->assertSee('Collection centres');
+        $this->post(route('health.lab.collection-centres.store'), $form)->assertRedirect($centresUrl);
+        $centreId = DB::table('health_lab_collection_centres')->value('id');
+        $this->postJson(route('health.lab.collection-centres.store'), $form)->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->get(route('health.lab.orders.create'))->assertOk()->assertSee('Original collection desk');
+
+        $request = [
+            'patient_id' => $patient->id, 'test_ids' => [$test->id], 'collection_centre_id' => $centreId,
+            'request_key' => (string) Str::uuid(),
+        ];
+        $this->post(route('health.lab.orders.store'), $request)->assertRedirect();
+        $order = HealthLabOrder::query()->sole();
+        $show = route('health.lab.orders.show', $order);
+        $this->assertSame('CENTRAL', $order->collection_centre_code);
+        $this->assertSame('Original collection desk', $order->collection_centre_name);
+
+        $this->get(route('health.lab.collection-centres.edit', $centreId))->assertOk()->assertSee('Original collection desk');
+        $this->patch(route('health.lab.collection-centres.update', $centreId), array_replace($form, [
+            'code' => 'new-name', 'name' => 'Renamed collection desk', 'is_active' => false,
+        ]))->assertRedirect($centresUrl);
+        $this->get(route('health.lab.orders.create'))->assertOk()->assertDontSee('Renamed collection desk');
+        $this->post(route('health.lab.orders.store'), $request)->assertRedirect($show);
+        $this->get($show)->assertOk()->assertSee('Original collection desk')->assertDontSee('Renamed collection desk');
+        $this->postJson(route('health.lab.orders.store'), array_replace($request, ['collection_centre_id' => null]))
+            ->assertUnprocessable()->assertJsonValidationErrors('request_key');
+        $this->postJson(route('health.lab.orders.store'), array_replace($request, ['request_key' => (string) Str::uuid()]))
+            ->assertUnprocessable()->assertJsonValidationErrors('collection_centre_id');
+        $this->assertDatabaseCount('health_lab_orders', 1);
+        $this->assertDatabaseCount('health_lab_specimens', 1);
+        $this->assertDatabaseCount('health_charges', 0);
+    }
+
+    public function test_hospital_collection_centres_respect_company_branch_and_catalogue_permissions(): void
+    {
+        $company = $this->makeWorkspace('hospital', 'CENTRE-HOSPITAL');
+        $other = $this->makeWorkspace('lab', 'CENTRE-OTHER');
+        $main = Branch::create(['company_id' => $company->id, 'name' => 'Hospital main', 'is_active' => true, 'is_head_office' => true]);
+        $second = Branch::create(['company_id' => $company->id, 'name' => 'Hospital second', 'is_active' => true]);
+        $otherBranch = Branch::create(['company_id' => $other->id, 'name' => 'Foreign branch', 'is_active' => true]);
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $otherOwner = $this->staff($other, HealthAccessService::ROLE_OWNER);
+        $reception = $this->staff($company, 'health_receptionist');
+        DB::table('branch_user')->insert(['branch_id' => $main->id, 'user_id' => $reception->id]);
+        $patient = $this->patient($company, 'SYN-CENTRE-HOSPITAL', $main);
+        $test = HealthLabTest::create(['company_id' => $company->id, 'code' => 'DEMO', 'name' => 'Hospital test', 'price_paisa' => 100, 'is_active' => true]);
+
+        $storeCentre = route('health.lab.collection-centres.store');
+        $form = ['is_active' => true];
+        $this->actingAs($otherOwner, 'health')->post($storeCentre, $form + ['code' => 'FOREIGN', 'name' => 'Foreign collection desk', 'branch_id' => $otherBranch->id])->assertRedirect();
+        $this->actingAs($owner, 'health')->postJson($storeCentre, $form + ['code' => 'WRONG', 'name' => 'Wrong', 'branch_id' => $otherBranch->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('branch_id');
+        $this->post($storeCentre, $form + ['code' => 'MAIN', 'name' => 'Main collection desk', 'branch_id' => $main->id])->assertRedirect();
+        $this->post($storeCentre, $form + ['code' => 'SECOND', 'name' => 'Second collection desk', 'branch_id' => $second->id])->assertRedirect();
+        $centres = DB::table('health_lab_collection_centres')->pluck('id', 'code');
+        $this->get(route('health.lab.collection-centres'))->assertOk()->assertDontSee('Foreign collection desk');
+        $this->getJson(route('health.lab.collection-centres.edit', $centres['FOREIGN']))->assertNotFound();
+
+        $this->actingAs($reception, 'health')->postJson($storeCentre, $form)->assertForbidden();
+        $this->get(route('health.lab.orders.create'))->assertOk()->assertSee('Main collection desk')
+            ->assertDontSee('Second collection desk')->assertDontSee('Foreign collection desk');
+        $request = ['patient_id' => $patient->id, 'branch_id' => $main->id, 'test_ids' => [$test->id], 'request_key' => (string) Str::uuid()];
+        foreach (['SECOND', 'FOREIGN'] as $code) {
+            $this->postJson(route('health.lab.orders.store'), $request + ['collection_centre_id' => $centres[$code]])
+                ->assertUnprocessable()->assertJsonValidationErrors('collection_centre_id');
+        }
+        $this->assertDatabaseCount('health_lab_orders', 0);
+        $this->post(route('health.lab.orders.store'), $request + ['collection_centre_id' => $centres['MAIN']])->assertRedirect();
+        $this->assertDatabaseHas('health_lab_orders', ['company_id' => $company->id, 'branch_id' => $main->id, 'collection_centre_code' => 'MAIN']);
+    }
+
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company
     {
         $company = Company::create([

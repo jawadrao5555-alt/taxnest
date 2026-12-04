@@ -12,6 +12,9 @@
                 @if($order->panel_code)
                     <p>{{ __('lab_panels.title') }}: <bdi>{{ $order->panel_code }}</bdi> · {{ $order->panel_name }}</p>
                 @endif
+                @if($order->collection_centre_code)
+                    <p>{{ __('lab_centres.label') }} <bdi>{{ $order->collection_centre_code }}</bdi> · {{ $order->collection_centre_name }}</p>
+                @endif
                 @if($canOpenVisit && $order->health_visit_id)
                     <p><a href="{{ route('health.clinical.visit', $order->health_visit_id) }}"
                           class="font-semibold text-teal-700 underline dark:text-teal-300">{{ __('lab_workflow.open_visit') }}</a></p>

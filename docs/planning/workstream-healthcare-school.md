@@ -28,7 +28,13 @@ The release candidate incorporates `main` at `2bcf74ba5a964359b522b6d8ecadcc0c2b
 
 PHP 8.4 with disposable SQLite and network egress blocked passed 48 tests and 935 assertions. The run covered Lab intake, collection, results and billing, Lab transfer and IMS acknowledgement, Hospital and School payment/IMS workflow and layout, and the synthetic Healthcare pilot journey. Earlier #448 browser evidence covered standalone desktop and Hospital Lab at 390px. The reconciled candidate requires its own hosted browser and MariaDB checks.
 
-The remaining #448 work covers corporate tariffs and referrals, reference-lab routing, collection centres and batch/expiry inventory. Other source requirements include costing, report design and final workflow acceptance, machine and quality-control interfaces, the patient portal, and native hardware and fiscal evidence. School and Hospital IMS retain their separate reporting-off, branch binding and original acknowledgement coverage.
+## Collection-centre intake
+
+On main `f7cde2ea6d2e64d7d84a020a991ac9f3b7341169`, catalogue staff can configure collection centres for accessible branches or for a standalone Lab without branches. Intake stores the selected centre with its original label, checks branch and company boundaries, and keeps the same order and label on replay after the centre is renamed or disabled. Orders created without a centre keep their existing workflow and replay fingerprint.
+
+PHP 8.4 passed 50 tests and 992 assertions across Lab, Hospital and School. Chromium on fresh loopback MariaDB 10.6 verified the actual catalogue and intake forms for standalone Lab at 1366px and Hospital Lab at 390px. The saved orders retained the expected branch, centre and original test price. The MariaDB migration passed rollback and reapplication with existing Lab orders and specimens preserved. Vite built the current CSS and JavaScript.
+
+The remaining #448 work covers corporate tariffs and referrals, courier and reference-lab routing, and batch/expiry inventory. Other source requirements include expanded costing, report design and final workflow acceptance, machine and quality-control interfaces, the patient portal, and native hardware and fiscal evidence. School and Hospital IMS retain their separate reporting-off, branch binding and original acknowledgement coverage.
 
 ## Final release
 

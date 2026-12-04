@@ -75,6 +75,17 @@
                     </label>
                     <p class="text-sm">{{ __('lab_panels.price_note') }}</p>
                 @endif
+                @if($collectionCentres->isNotEmpty())
+                    <label class="block text-sm font-medium">
+                        {{ __('lab_centres.optional') }}
+                        <select name="collection_centre_id" class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800">
+                            <option value="">{{ __('lab_workflow.none') }}</option>
+                            @foreach($collectionCentres as $centre)
+                                <option value="{{ $centre->id }}" @selected(old('collection_centre_id') == $centre->id)>{{ $centre->code }} · {{ $centre->name }}@if($centre->branch) · {{ $centre->branch->name }}@endif</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endif
                 @foreach($errors->all() as $error)
                     <p role="alert" class="text-red-800 dark:text-red-300">{{ $error }}</p>
                 @endforeach

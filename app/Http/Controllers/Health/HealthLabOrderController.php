@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Health;
 
+use App\Models\HealthLabCollectionCentre;
 use App\Models\HealthLabOrder;
 use App\Models\HealthLabOrderItem;
 use App\Models\HealthLabSpecimen;
@@ -40,6 +41,13 @@ class HealthLabOrderController extends HealthPanelController
         }
         HealthPatientService::applySearch($patients, $input['q'] ?? null);
 
+        $collectionCentres = HealthLabCollectionCentre::visibleTo($user)->where('is_active', true)
+            ->where(fn ($centres) => $centres->whereNull('branch_id')->orWhereHas('branch', fn ($branches) => $branches->where('is_active', true)))
+            ->with('branch:id,name')->orderBy('code');
+        if ($visit) {
+            $collectionCentres->where('branch_id', $visit->branch_id);
+        }
+
         return view('health.lab.create', [
             'patients' => $intakePatient ? collect([$intakePatient]) : $patients->latest('id')->limit(30)->get(['id', 'name', 'mrn']),
             'selectedPatientId' => $intakePatient?->id,
@@ -52,6 +60,7 @@ class HealthLabOrderController extends HealthPanelController
                     ->where('health_lab_tests.is_active', true)])
                 ->orderBy('code')->get()
                 ->filter(fn ($panel) => $panel->tests_count > 0 && $panel->tests_count === $panel->tests->count()),
+            'collectionCentres' => $collectionCentres->get(),
             'branches' => $this->branches(),
             'departments' => HealthScopeService::selectableDepartments($user),
             'defaultBranchId' => HealthPlatformService::activeBranchId() ?? HealthPlatformService::defaultBranchId($this->company()),
@@ -68,6 +77,7 @@ class HealthLabOrderController extends HealthPanelController
             'branch_id' => ['nullable', 'integer', 'min:1'],
             'department_id' => ['nullable', 'integer', 'min:1'],
             'panel_id' => ['nullable', 'integer', 'min:1'],
+            'collection_centre_id' => ['nullable', 'integer', 'min:1'],
             'test_ids' => ['required_without:panel_id', 'array', 'list', 'min:1', 'max:30'],
             'test_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
             'request_key' => ['required', 'uuid'],

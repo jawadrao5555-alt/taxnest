@@ -1,6 +1,6 @@
 # Phase 5: Panels, collection centres and inventory
 
-Partial runtime draft: shared Lab/Hospital test panel grouping and order intake. Corporate referral contracts, collection centres, reference-lab routing and inventory remain open.
+Partial runtime draft covering shared Lab and Hospital test panels, collection-centre setup and order intake. Corporate referral contracts, reference-lab routing and inventory remain open.
 
 ## Scope
 Doctors, lawful referral records, corporate panels, reference labs, collection centres, batch/expiry inventory, purchases and consumption.
@@ -26,3 +26,9 @@ Issue #344 test-first policy remains applicable. Draft tracking PR is not a revi
 - No changes to fiscal routing, vendor credentials or historical data migration are included.
 
 No corporate pricing agreement, dedicated bundle tariff or discount is implied by this slice. External collection, referral and inventory remain separately open.
+
+## Delivered slice for collection centres
+
+- In **Lab → Test Catalogue → Collection centres**, catalogue staff can create or edit a site code and name. Where branches are configured, the site belongs to an authorised active branch. A standalone Lab without branches can still configure a site.
+- In **New laboratory order**, an active collection centre is optional. The selected centre must match the posting branch. Visit-linked orders use the visit branch. The saved order keeps the original centre code and name when the centre is renamed or disabled. A repeated request returns the original visible order.
+- Current verification covers an order with and without a branch, catalogue permissions, tenant isolation, branch assignment, inactive centres, unchanged price and historical orders. External collection routing, courier handoffs and reference-lab integrations remain open.

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\TaxNestConnect;
 
 use App\Http\Controllers\Controller;
 use App\Models\AdminUser;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Models\User;
 use App\Services\TaxNestConnect\CustomDomainEnrollment;
 use Illuminate\Http\Request;
@@ -54,7 +55,7 @@ final class CustomDomainController extends Controller
     private function scope(Request $request): array
     {
         abort_unless(CustomDomainEnrollment::available(), 404);
-        abort_if($request->session()->has('impersonation') || $request->session()->get('impersonation.readonly'), 403);
+        abort_if(ConnectOwner::delegatedSession(), 403);
         $guard = explode('.', (string) $request->route()->getName())[0];
         $branch = (int) $request->route('branch');
         if ($guard === 'admin') {

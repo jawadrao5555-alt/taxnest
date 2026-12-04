@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\TaxNestConnect;
 
 use App\Models\AdminUser;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Models\Company;
 use App\Models\Subscription;
 use App\Services\ProspectiveSubscriptionPolicy;
@@ -179,7 +180,7 @@ final class QuoteController
     private function authorize(): AdminUser
     {
         abort_unless(CommercialRehearsal::enabled(), 404);
-        abort_if(session()->has('impersonation') || session('impersonation.readonly'), 403);
+        abort_if(ConnectOwner::delegatedSession(), 403);
         $actor = AdminUser::requireBillingAdministrator();
         abort_unless(Schema::hasTable('connect_billing_quotes'), 503);
 

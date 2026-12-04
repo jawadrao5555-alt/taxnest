@@ -163,14 +163,14 @@ final class CustomDomainEnrollment
     private function authorized(User|AdminUser $actor, int $companyId, int $branchId, callable $operation, bool $readOrRevoke = false): mixed
     {
         abort_unless(self::available(), 404);
-        abort_if(session()->has('impersonation') || session('impersonation.readonly'), 403);
+        abort_if(ConnectOwner::delegatedSession(), 403);
 
         return DB::transaction(function () use ($actor, $companyId, $branchId, $operation, $readOrRevoke) {
             $company = Company::query()->whereKey($companyId)->lockForUpdate()->first();
             abort_unless($company, 404);
             if ($actor instanceof User) {
                 $owner = User::query()->whereKey($actor->id)->where('company_id', $companyId)->lockForUpdate()->first();
-                abort_unless($owner?->is_active && $owner->role === 'company_admin', 403);
+                abort_unless(ConnectOwner::account($owner, $company->product_type), 403);
             } else {
                 abort_unless(AdminUser::query()->whereKey($actor->id)->lockForUpdate()->first()?->isSuperAdmin(), 403);
             }

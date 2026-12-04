@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\Franchise;
 use App\Models\User;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Services\TaxNestConnect\PartnerBranchConsent;
 use App\Services\TaxNestConnect\ResellerAccess;
 use Illuminate\Http\RedirectResponse;
@@ -56,13 +57,12 @@ final class ConnectPartnerConsentController extends Controller
     private function owner(Request $request, bool $reviewOrRevoke = false): User
     {
 
-        abort_if($request->session()->has('impersonation'), 403);
+        abort_if(ConnectOwner::delegatedSession(), 403);
 
         $owner = auth('fbrpos')->user()?->fresh();
-        abort_unless($owner instanceof User && $owner->is_active
-            && $owner->role === 'company_admin' && $owner->company_id, 403);
+        abort_unless($owner instanceof User && ConnectOwner::account($owner, 'fbrpos'), 403);
 
-        $on = config('taxnest-connect-partner.enabled') === true;
+        $on = PartnerBranchConsent::enabled();
         abort_unless($on || ($reviewOrRevoke && ResellerAccess::installed() && DB::table('connect_partner_branch_grants')
             ->where('company_id', $owner->company_id)->whereNotNull('reseller_assignment_key')->exists()), 404);
 

@@ -44,7 +44,7 @@ final class DeveloperWorkspace
     private function isOwner(?User $user, Company $company, string $panel): bool
     {
         return $user && $user->is_active && (int) $user->company_id === (int) $company->id
-            && ($panel === 'health' ? HealthAccessService::isOwner($user) : $user->role === 'company_admin');
+            && ($panel === 'health' ? HealthAccessService::isOwner($user) : ConnectOwner::account($user, $company->product_type));
     }
 
     private function posted(?User $user, Company $company, int $branch, string $panel): bool

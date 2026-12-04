@@ -8,8 +8,14 @@ use App\Models\User;
 use App\Services\TaxNestConnect\CustomDomainEnrollment;
 use App\Services\TaxNestConnect\CustomDomainHost;
 use App\Services\TaxNestConnect\CustomDomainTxt;
+use App\Services\TaxNestConnect\InvoiceIdentity;
+use App\Services\TaxNestConnect\InvoiceInbox;
+use App\Services\TaxNestConnect\NativePraSandboxAttempt;
+use App\Services\TaxNestConnect\NativePraSandboxOutcome;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
@@ -202,6 +208,118 @@ final class ConnectSandboxCustomDomainTest extends TestCase
         $this->assertDatabaseHas('connect_custom_domains', ['id' => $id, 'state' => 'pending', 'verified_host' => null]);
         $this->app['session']->put('impersonation', ['readonly' => true]);
         $this->denied(403, fn () => $svc->revoke($op, $a->id, $b, $id, 1));
+    }
+
+    public function test_verified_host_gate_returns_only_the_frozen_pra_receipt_to_its_current_grant(): void
+    {
+        [$company, $branch] = $this->company();
+        [$other, $foreignBranch] = $this->company();
+        $operator = $this->admin();
+        $domains = app(CustomDomainEnrollment::class);
+        $path = '/api/connect/v1/pra_eims/custom-domain/receipt';
+        $url = 'https://'.self::HOST.$path;
+        $company->forceFill(['product_type' => 'pos', 'pra_environment' => 'sandbox', 'pra_pos_id' => 123])->save();
+        $external = 'FROZEN-01';
+        $token = $this->grant($company->id, $branch);
+        $headers = ['Authorization' => 'Bearer '.$token, 'X-Connect-External-Invoice-Id' => $external];
+        config(['app.url' => 'https://qa.taxnest.test']);
+        $issue = 'https://qa.taxnest.test/api/connect/v1/pra_eims/custom-domain/receipt-proof';
+        $issueHeaders = $headers + ['X-Connect-Receipt-Host' => self::HOST];
+        $challenge = $domains->issue($operator, $company->id, $branch, self::HOST);
+        $id = DB::table('connect_custom_domains')->value('id');
+        $this->dns->answers = [$this->txt($challenge['value'])];
+        config(['taxnest-connect-domains.receipts_enabled' => true]);
+        $this->post($issue, [], $issueHeaders)->assertNotFound();
+        $domains->verify($operator, $company->id, $branch, $id, 1);
+        $this->post($issue, [], $issueHeaders)->assertNotFound();
+        $inbox = app(InvoiceInbox::class)->receive(new InvoiceIdentity($company->id, $branch, 'sandbox', 'pra_eims', $external),
+            ['external_invoice_id' => $external], true);
+        $ref = 'TC-'.$inbox->reference;
+        self::assertTrue(app(NativePraSandboxAttempt::class)->reserve($token, $external, 123, $ref));
+        $this->post($issue, [], $issueHeaders)->assertConflict()->assertDontSee('data:image/png');
+        $attempt = DB::table('connect_pra_attempts')->where('inbox_id', $inbox->id)->first();
+        $wire = json_encode(['POSID' => 123, 'USIN' => $ref, 'DateTime' => '2026-12-01T09:10:00', 'Items' => [
+            ['ItemCode' => 'SVC', 'Quantity' => 1, 'TaxCharged' => 16, 'TotalAmount' => 116]],
+            'TotalSaleValue' => 100, 'TotalTaxCharged' => 16, 'TotalBillAmount' => 116], JSON_THROW_ON_ERROR);
+        $number = 'PRA-TEST-123456';
+        $outcome = ['status' => 'pra_accepted', 'number' => $number, 'code' => '100', 'binding' => NativePraSandboxOutcome::binding($inbox, $attempt),
+            'request_digest' => hash('sha256', $wire), 'brand' => ['name' => 'Original receipt brand', 'accent' => '#123456']];
+        DB::table('connect_pra_attempts')->where('inbox_id', $inbox->id)->update(['request_encrypted' => Crypt::encryptString($wire),
+            'outcome_encrypted' => Crypt::encryptString(json_encode($outcome, JSON_THROW_ON_ERROR)), 'fiscal_key' => hash('sha256', $number)]);
+        $canonical = $this->get('/api/connect/v1/pra_eims/invoices/receipt', $headers)->assertOk();
+        $this->get($url)->assertUnauthorized();
+        $this->get($url, $headers)->assertUnauthorized(); // Ordinary vendor credentials have no merchant-host API use.
+        $this->post(str_replace('qa.taxnest.test', self::HOST, $issue), [], $issueHeaders)->assertNotFound();
+        $this->post($issue, [], ['Authorization' => 'Bearer '.$token])->assertUnprocessable();
+        $this->post($issue.'?a=b', [], $issueHeaders)->assertBadRequest();
+        $this->post('http://qa.taxnest.test/api/connect/v1/pra_eims/custom-domain/receipt-proof', [], $issueHeaders)->assertNotFound();
+        $this->post($issue, [], array_replace($issueHeaders, ['X-Connect-External-Invoice-Id' => 'OTHER']))->assertNotFound();
+        $this->post($issue, [], array_replace($issueHeaders, ['X-Connect-Receipt-Host' => 'another.transit-labs.co.uk']))->assertNotFound();
+        $other->forceFill(['product_type' => 'pos'])->save();
+        $foreign = $this->grant($other->id, $foreignBranch);
+        $this->post($issue, [], array_replace($issueHeaders, ['Authorization' => 'Bearer '.$foreign]))->assertNotFound();
+        $sibling = DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'Sibling', 'is_active' => true]);
+        $siblingGrant = $this->grant($company->id, $sibling);
+        $this->post($issue, [], array_replace($issueHeaders, ['Authorization' => 'Bearer '.$siblingGrant]))->assertNotFound();
+        $this->post(str_replace('pra_eims', 'fbr_di', $issue), [], $issueHeaders)->assertUnauthorized();
+        $minted = $this->post($issue, [], $issueHeaders)->assertOk()->assertJsonPath('expires_in', 120)->assertDontSee($external)->assertDontSee($token);
+        $proof = $minted->json('receipt_proof');
+        self::assertStringStartsWith('tn_receipt_', $proof);
+        $pass = ['Authorization' => 'Bearer '.$proof];
+        // A downgraded proof can never be used to obtain another proof, use the fiscal API or choose a different original.
+        $this->post($issue, [], $pass + ['X-Connect-Receipt-Host' => self::HOST, 'X-Connect-External-Invoice-Id' => $external])->assertUnauthorized();
+        $this->get('/api/connect/v1/pra_eims/invoices/receipt', $pass + ['X-Connect-External-Invoice-Id' => $external])->assertUnauthorized();
+        $this->get($url, $pass + ['X-Connect-External-Invoice-Id' => 'OTHER'])->assertBadRequest();
+        $this->get($url.'?proof=private', $pass)->assertBadRequest()->assertDontSee($number);
+        $this->get($url, $pass + ['Cookie' => 'tenant=some-cookie'])->assertBadRequest();
+        $this->get($url, ['Authorization' => 'Bearer '.substr($proof, 0, -8).'12345678'])->assertUnauthorized();
+        $this->get('http://'.self::HOST.$path, $pass)->assertNotFound();
+        $this->get('https://unknown.transit-labs.co.uk'.$path, $pass + ['X-Forwarded-Host' => self::HOST,
+            'Forwarded' => 'host='.self::HOST])->assertNotFound()->assertDontSee($number);
+        $this->get('https://'.self::HOST.':8443'.$path, $pass)->assertNotFound();
+        $this->get(str_replace('pra_eims', 'fbr_di', $url), $pass)->assertUnauthorized();
+        $response = $this->get($url, $pass + ['X-Forwarded-Host' => 'unrelated.invalid'])->assertOk()
+            ->assertSee($number)->assertSee('Original receipt brand')->assertSee('data:image/png;base64,')->assertDontSee(self::HOST)
+            ->assertHeader('Cross-Origin-Resource-Policy', 'same-origin')->assertHeader('Referrer-Policy', 'no-referrer');
+        self::assertSame($canonical->getContent(), $response->getContent());
+        self::assertSame([], $response->headers->getCookies());
+        self::assertStringContainsString("default-src 'none'", $response->headers->get('Content-Security-Policy'));
+        self::assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->travel(121)->seconds();
+        $this->get($url, $pass)->assertUnauthorized()->assertDontSee($number);
+        $this->travelBack();
+        foreach (['taxnest-connect-domains.receipts_enabled', 'taxnest-connect-domains.enabled', 'taxnest-connect.enabled'] as $key) {
+            config([$key => false]);
+            $this->get($url, $pass)->assertNotFound()->assertDontSee($number);
+            config([$key => true]);
+        }
+        $this->app->detectEnvironment(fn () => 'production');
+        $this->get($url, $pass)->assertNotFound();
+        $this->app->detectEnvironment(fn () => 'testing');
+        $next = $domains->rotate($operator, $company->id, $branch, $id, 1);
+        $this->get($url, $pass)->assertNotFound()->assertDontSee($number);
+        $this->dns->answers = [$this->txt($next['value'])];
+        $domains->verify($operator, $company->id, $branch, $id, 2);
+        $this->get($url, $pass)->assertNotFound(); // Replacement domain generation never revives the old proof.
+        $pass = ['Authorization' => 'Bearer '.$this->post($issue, [], $issueHeaders)->assertOk()->json('receipt_proof')];
+        self::assertSame($canonical->getContent(), $this->get($url, $pass)->assertOk()->getContent());
+        DB::table('scoped_product_entitlements')->where('scope_id', $company->id)->update(['revoked_at_epoch' => now()->timestamp]);
+        $this->get($url, $pass)->assertNotFound()->assertDontSee($number);
+        DB::table('scoped_product_entitlements')->where('scope_id', $company->id)->update(['revoked_at_epoch' => null]);
+        DB::table('connect_api_grants')->where('token_hash', hash('sha256', $token))->update(['token_hash' => null]);
+        $this->get($url, $pass)->assertUnauthorized()->assertDontSee($number);
+        self::assertCount(2, $this->dns->names);
+        $this->assertDatabaseCount('connect_pra_attempts', 1);
+        Http::assertNothingSent();
+    }
+
+    private function grant(int $company, int $branch): string
+    {
+        $token = 'tn_sandbox_'.bin2hex(random_bytes(32));
+        DB::table('connect_api_grants')->insert(['company_id' => $company, 'branch_id' => $branch, 'service' => 'pra_eims',
+            'environment' => 'sandbox', 'generation' => 1, 'token_hash' => hash('sha256', $token)]);
+
+        return $token;
     }
 
     private function company(): array

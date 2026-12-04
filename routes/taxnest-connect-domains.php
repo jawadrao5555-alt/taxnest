@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\TaxNestConnect\CustomDomainController;
+use App\Http\Controllers\TaxNestConnect\CustomDomainReceiptController;
 use App\Http\Middleware\SchoolErpAccess;
 use App\Http\Middleware\SchoolWorkspace;
 use App\Support\SchoolErpPanel;
@@ -27,3 +28,10 @@ foreach ([
             }
         });
 }
+
+Route::prefix('api/connect/v1/{service}/custom-domain')->whereIn('service', ['fbr_pos', 'fbr_di', 'pra_eims'])
+    ->middleware('throttle:60,1,connect-custom-domain-receipt')->withoutMiddleware($statelessMachine)
+    ->controller(CustomDomainReceiptController::class)->group(function () {
+        Route::post('receipt-proof', 'issue')->name('connect.fiscal.domain-receipt-proof');
+        Route::get('receipt', 'read')->name('connect.fiscal.domain-receipt');
+    });

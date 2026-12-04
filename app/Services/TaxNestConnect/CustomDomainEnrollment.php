@@ -28,8 +28,14 @@ final class CustomDomainEnrollment
     /** For an already authorized scope only. Never discovers the tenant or returns branding or permissions. */
     public function matches(Company $company, int $branchId, string $host): bool
     {
+        return $this->verified($company, $branchId, $host) !== null;
+    }
+
+    /** Exact existing scope only. Provides a generation for a receipt proof without tenant discovery. */
+    public function verified(Company $company, int $branchId, string $host): ?object
+    {
         if (! self::available() || ! $company->exists || ! ($hostname = CustomDomainHost::canonical($host))) {
-            return false;
+            return null;
         }
 
         return DB::transaction(function () use ($company, $branchId, $hostname) {
@@ -37,12 +43,12 @@ final class CustomDomainEnrollment
             if (! $current || ! $this->rights->allows($current, 'taxnest_connect', 'white_label')
                 || ! DB::table('branches')->where('company_id', $current->id)->where('id', $branchId)
                     ->where('is_active', true)->lockForUpdate()->first(['id'])) {
-                return false;
+                return null;
             }
 
             return DB::table(self::TABLE)->where('company_id', $current->id)->where('branch_id', $branchId)
                 ->where('hostname', $hostname)->where('verified_host', $hostname)->where('state', 'verified')
-                ->where('verified_until_epoch', '>', now()->timestamp)->lockForUpdate()->first(['id']) !== null;
+                ->where('verified_until_epoch', '>', now()->timestamp)->lockForUpdate()->first(['id', 'generation', 'hostname']);
         }, 3);
     }
 

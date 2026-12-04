@@ -19,6 +19,11 @@
 <article><strong>{{ $domain->hostname }}</strong>
 <p>{{ ($domain->state === 'verified' && $domain->verified_until_epoch <= now()->timestamp) || ($domain->state === 'pending' && $domain->expires_epoch <= now()->timestamp) ? 'Expired' : ucfirst($domain->state) }}
 @if($domain->state === 'verified' && $domain->verified_until_epoch > now()->timestamp) · valid until {{ gmdate('Y-m-d H:i', $domain->verified_until_epoch) }} UTC @endif</p>
+@if($canEnroll && config('taxnest-connect-domains.receipts_enabled') === true && $domain->state === 'verified' && $domain->verified_until_epoch > now()->timestamp)
+<p>After your operator provisions a private, receipt-only HTTPS ingress for this name, request a two-minute read proof at your trusted TaxNest API origin using <code>POST /api/connect/v1/{service}/custom-domain/receipt-proof</code>, the sandbox grant, <code>X-Connect-Receipt-Host</code> and <code>X-Connect-External-Invoice-Id</code>. Then send only the returned proof as a bearer to
+<code>https://{{ $domain->hostname }}/api/connect/v1/{service}/custom-domain/receipt</code>.
+Use your grant’s service (<code>fbr_pos</code>, <code>fbr_di</code> or <code>pra_eims</code>). An IMS local receipt does not confirm central reporting. Keep the grant on the TaxNest origin. Do not put any credentials in a link or send an ERP cookie.</p>
+@endif
 @php($target = $params + ['domain' => $domain->id])
 @if($canEnroll && $operator && $domain->state === 'pending')
 <form class="inline" method="post" action="{{ route($route.'verify', $target, false) }}">@csrf<input type="hidden" name="generation" value="{{ $domain->generation }}"><button>Verify DNS TXT</button></form>

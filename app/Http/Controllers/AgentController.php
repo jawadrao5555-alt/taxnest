@@ -13,6 +13,7 @@ use App\Models\FbrPosCallbackDiagnostic;
 use App\Services\PraIntegrationService;
 use App\Services\FbrService;
 use App\Services\TaxNestConnect\ImsSaleProfile;
+use App\Services\TaxNestConnect\NativeCollectionBinding;
 use App\Services\FbrPosSubmissionEvidenceService;
 use App\Support\PrinterIdentity;
 
@@ -902,8 +903,21 @@ class AgentController extends Controller
         if ($query) {
             // Preserve a full batch for ordinary POS work even when a Connect
             // invoice is held for review. Never release more than 20 actual claims.
-            $pending = (clone $query)->where(fn ($q) => $q->whereNull('invoice_mode')
-                ->orWhere('invoice_mode', '!=', ImsSaleProfile::MODE))->limit(20)->get();
+            $marked = Schema::hasColumn('fbr_pos_transactions', 'connect_collection_intent_id');
+            $pending = (clone $query)->when($marked, fn ($q) => $q->whereNull('connect_collection_intent_id'))
+                ->where(fn ($q) => $q->whereNull('invoice_mode')->orWhere('invoice_mode', '!=', ImsSaleProfile::MODE))->limit(20)->get();
+            if ($marked && $deviceUid && $company->isLocalCollectionPilot() && Schema::hasTable(NativeCollectionBinding::TABLE)
+                && Schema::hasTable(FbrPosSubmissionEvidenceService::TABLE)) {
+                $native = (clone $query)->whereNotNull('connect_collection_intent_id')->where('fbr_status', 'pending')
+                    ->whereExists(fn ($q) => $q->selectRaw('1')->from(NativeCollectionBinding::TABLE.' as cb')
+                        ->whereColumn('cb.id', 'fbr_pos_transactions.connect_collection_intent_id')
+                        ->whereColumn('cb.mirror_id', 'fbr_pos_transactions.id')->whereColumn('cb.branch_id', 'fbr_pos_transactions.branch_id')
+                        ->where('cb.company_id', $company->id)->where('cb.device_uid', $deviceUid))
+                    ->whereNotExists(fn ($q) => $q->selectRaw('1')->from(FbrPosSubmissionEvidenceService::TABLE.' as existing_dispatch')
+                        ->whereColumn('existing_dispatch.transaction_id', 'fbr_pos_transactions.id'))
+                    ->limit(20)->get();
+                $pending = $pending->concat($native)->sortBy('id');
+            }
             $branches = [];
             foreach (ImsSaleProfile::branches((int) $company->id) as $branch => $entry) {
                 if ($deviceUid && is_array($entry) && ($entry['device_uid'] ?? null) === $deviceUid
@@ -931,22 +945,24 @@ class AgentController extends Controller
                     continue;
                 }
                 $txn->loadMissing(['items', 'company']);
-                if ($company->isLocalCollectionPilot() && !\App\Services\CollectionFbrSubmission::canSubmit($txn)) {
+                $boundCollection = NativeCollectionBinding::owns($txn);
+                if (! $boundCollection && $company->isLocalCollectionPilot() && !\App\Services\CollectionFbrSubmission::canSubmit($txn)) {
                     continue;
                 }
-                $linkedIms = $labIms || $txn->invoice_mode === ImsSaleProfile::MODE;
+                $linkedIms = $boundCollection || $labIms || $txn->invoice_mode === ImsSaleProfile::MODE;
                 if ($linkedIms) {
-                    $dispatch = DB::transaction(function () use ($company, $txn, $deviceUid, $fbrService, $request) {
+                    $dispatch = DB::transaction(function () use ($company, $txn, $deviceUid, $fbrService, $request, $boundCollection) {
                         $current = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
-                        if ($txn->invoice_mode === ImsSaleProfile::MODE) {
+                        if ($boundCollection || $txn->invoice_mode === ImsSaleProfile::MODE) {
                             $txn = FbrPosTransaction::where('company_id', $current->id)->lockForUpdate()->findOrFail($txn->id);
                             $txn->setRelation('items', $txn->items()->orderBy('id')->lockForUpdate()->get());
                         }
-                        if (! \App\Services\LabImsTransport::allowedAgentBill($current, $txn, $deviceUid)) {
+                        if ($boundCollection ? ! NativeCollectionBinding::canClaim($current, $txn, $deviceUid)
+                            : ! \App\Services\LabImsTransport::allowedAgentBill($current, $txn, $deviceUid)) {
                             return null;
                         }
                         $payload = $fbrService->buildFbrPosPayload($txn);
-                        $claim = \App\Services\FbrPosAgentClaim::acquire($txn, $deviceUid);
+                        $claim = \App\Services\FbrPosAgentClaim::acquire($txn, $deviceUid, $boundCollection);
 
                         if ($claim === null) return null;
                         app(FbrPosSubmissionEvidenceService::class)->recordDispatch(
@@ -955,9 +971,13 @@ class AgentController extends Controller
                         $recorded = DB::table(FbrPosSubmissionEvidenceService::TABLE)->where('company_id', $company->id)
                             ->where('transaction_id', $txn->id)->where('device_uid', $deviceUid)
                             ->where('submission_claim_hash', hash('sha256', $claim))
-                            ->whereNotNull('reviewed_device_proof_id')->exists();
+                            ->whereNotNull('reviewed_device_proof_id')->when($boundCollection, fn ($q) =>
+                                $q->where('reviewed_device_proof_id', NativeCollectionBinding::reviewedProofId($txn))
+                                    ->where('requested_environment', 'sandbox')->where('dispatch_count', 1)
+                                    ->where('pos_id_fingerprint', hash('sha256', (string) $txn->fbr_pos_id_snapshot)))
+                            ->exists();
                         if (! $recorded) {
-                            throw new \RuntimeException('Lab IMS dispatch evidence was not recorded; no invoice was handed to the Agent.');
+                            throw new \RuntimeException('IMS dispatch evidence could not be verified.');
                         }
 
                         return [$payload, $claim];
@@ -1047,6 +1067,14 @@ class AgentController extends Controller
             return $this->fbrSubmitResult($request, $company);
         }
 
+        // An attempted native collection remains an original FBR read/ack even if today's company mode changed.
+        // Do not interpret its numeric transaction ID as an unrelated PRA bill.
+        if (Schema::hasTable(NativeCollectionBinding::TABLE)) {
+            $original = FbrPosTransaction::where('company_id', $company->id)->find($request->input('transaction_id'));
+            if ($original && NativeCollectionBinding::owns($original)) {
+                return $this->fbrSubmitResult($request, $company);
+            }
+        }
         // ===== PRA POS company (default) =====
         $txnId = $request->input('transaction_id');
 
@@ -1239,6 +1267,80 @@ class AgentController extends Controller
         }
     }
 
+    /** Already inside the company-and-mirror transaction. No callback can authorize a second send. */
+    private function nativeCollectionResult(Request $request, Company $company, FbrPosTransaction $bill)
+    {
+        $uid = $this->requestDeviceUid($request);
+        abort_unless($uid && NativeCollectionBinding::matchesOriginalDevice($bill, $uid), 404);
+        $proof = NativeCollectionBinding::reviewedProofId($bill);
+        $claim = $request->input('submission_claim');
+        abort_unless($proof && is_string($claim) && preg_match('/\A[0-9a-f]{64}\z/', $claim), 409);
+        $evidence = DB::table(FbrPosSubmissionEvidenceService::TABLE)->where('company_id', $company->id)
+            ->where('transaction_id', $bill->id)->where('requested_environment', 'sandbox')
+            ->where('channel', 'local_fiscal_device')->where('endpoint_class', 'local_fbr_ims')
+            ->where('reviewed_device_proof_id', $proof)->where('dispatch_count', 1)->lockForUpdate()->first();
+        abort_unless($evidence && $evidence->device_uid === $uid && $bill->fbr_requested_environment_snapshot === 'sandbox'
+            && $bill->fbr_device_uid_snapshot === $uid && hash_equals((string) $evidence->submission_claim_hash, hash('sha256', $claim))
+            && hash_equals((string) $evidence->pos_id_fingerprint, hash('sha256', (string) $bill->fbr_pos_id_snapshot)), 409);
+        $activeProof = \App\Services\ReviewedDeviceProof::reviewedProof((int) $company->id, $uid, (string) $bill->fbr_pos_id_snapshot, 'sandbox');
+        $device = DB::table('pos_agent_devices')->where(['company_id' => $company->id, 'device_uid' => $uid])->lockForUpdate()->first(['device_uid']);
+        abort_unless($device?->device_uid === $uid && (int) $activeProof?->id === $proof, 404);
+        $body = $request->input('response');
+        $body = is_array($body) ? $body : null;
+        $code = \App\Services\FbrPosFiscalResult::code($body);
+        $number = trim((string) $request->input('pra_invoice_number', ''));
+        // The native Agent calls sandbox "test". Missing diagnostics do not prove an
+        // environment; an explicitly contradictory environment cannot prove acceptance.
+        $consistent = true;
+        foreach (['requested_environment', 'client_environment', 'environment'] as $key) {
+            if ($request->filled($key) && !in_array(strtolower(trim((string) $request->input($key))), ['sandbox', 'test', 'testing'], true)) {
+                $consistent = false;
+            }
+        }
+        $accepted = $consistent && ! $request->boolean('offline') && ! $request->boolean('outcome_unknown')
+            && \App\Services\FbrPosFiscalResult::explicitAcknowledgement($body, $request->boolean('success'), $number) !== null
+            && NativeCollectionBinding::permitsFiscalNumber($bill, $number);
+        if ($bill->fbr_invoice_number !== null) {
+            // A replay only acknowledges the already-verified original. It must not repair or manufacture evidence.
+            abort_unless($accepted && $bill->fbr_invoice_number === $number && $bill->fbr_status === 'submitted'
+                && $bill->fbr_response_code === '100' && $evidence->result_state === 'local_accepted'
+                && $evidence->response_code === '100' && $evidence->callback_at && NativeCollectionBinding::hasAcknowledgement($bill, $number)
+                && hash_equals((string) $evidence->fiscal_number_fingerprint, hash('sha256', $number)), 409);
+            return response()->json(['ok' => true, 'already_submitted' => true, 'pra_invoice_number' => $number]);
+        }
+        abort_unless(hash_equals((string) $bill->fbr_submission_hash, $claim)
+            && in_array($bill->fbr_status, ['pending', 'verification_pending'], true)
+            && in_array($evidence->result_state, ['dispatched', 'verification_pending'], true), 409);
+
+        // The existing reviewed rejection is deliberately narrower than the general legacy callback.
+        $rejected = $consistent && ! $request->boolean('success') && ! $request->boolean('outcome_unknown') && ! $request->boolean('offline')
+            && $number === '' && $body && ! \App\Services\FbrPosFiscalResult::hasInvoiceEvidence($body)
+            && in_array($code, ['102'], true);
+        if ($accepted) {
+            $accepted = NativeCollectionBinding::reserveAcknowledgement($bill, $number);
+        }
+        $state = $accepted ? 'local_accepted' : ($rejected ? 'rejected' : 'verification_pending');
+        $safeCode = $accepted ? '100' : ($rejected ? $code : null);
+        $safeNumber = $accepted ? $number : null;
+        $bill->update(array_merge([
+            'fbr_status' => $accepted ? 'submitted' : ($rejected ? 'failed' : 'verification_pending'),
+            'fbr_invoice_number' => $safeNumber, 'fbr_response_code' => $safeCode,
+            'fbr_response' => $accepted ? ['Code' => '100'] : null,
+            'fbr_submission_hash' => $accepted ? null : $claim,
+        ], FbrService::fbrErrorPatch($accepted ? null : ($rejected ? 'IMS rejected the original payment.' : 'Original IMS payment requires verification.'))));
+        app(FbrPosSubmissionEvidenceService::class)->recordResult($company, $bill, $body, $safeCode, $safeNumber,
+            $state, $request->input('agent_version'));
+        // The legacy evidence service tolerates unavailable schemas. Bound Connect acknowledgements may not.
+        $written = DB::table(FbrPosSubmissionEvidenceService::TABLE)->where('id', $evidence->id)
+            ->where('result_state', $state)->where('submission_claim_hash', hash('sha256', $claim))
+            ->where('response_code', $safeCode)->whereNotNull('callback_at')
+            ->where('fiscal_number_fingerprint', $safeNumber ? hash('sha256', $safeNumber) : null)->lockForUpdate()->first();
+        abort_unless($written, 503);
+        \App\Services\CollectionFbrSubmission::reconcile($bill);
+        $this->telemetryUpdate($company, ['agent_last_seen' => now()]);
+        return response()->json(['ok' => true, 'verification_pending' => $state === 'verification_pending']);
+    }
+
     /**
      * FBR POS submit-result callback. Writes to fbr_pos_transactions. Success requires the
      * agent to report success=true WITH a non-empty invoice number — the PRA-specific
@@ -1260,6 +1362,9 @@ class AgentController extends Controller
 
         if (!$txn) {
             return response()->json(['error' => 'Transaction not found'], 404);
+        }
+        if (NativeCollectionBinding::owns($txn)) {
+            return $this->nativeCollectionResult($request, $company, $txn);
         }
         $labIms = \App\Services\LabImsOnboarding::eligible($company) || $txn->invoice_mode === ImsSaleProfile::MODE;
         if ($labIms) {

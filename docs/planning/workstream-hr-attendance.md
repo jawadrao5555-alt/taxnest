@@ -23,12 +23,18 @@ Baseline main: `81023d1eadda8d31a06d0c0a026e50659d8dea9a`. These are the source 
 
 ## Current-main verification
 
-The branch includes `2bcf74ba5a964359b522b6d8ecadcc0c2b85278d` (#511). This increment covers linked workspace provisioning and recipient-bound employee invitations.
+The branch includes `f7cde2ea6d2e64d7d84a020a991ac9f3b7341169` (#518). It carries linked workspace provisioning and recipient-bound employee invitations.
 
 - Native PHP 8.4.28 passed 18 HR feature tests and 360 assertions. Coverage includes ownership and tenant boundaries, login and two-step verification, invitation expiry and revocation, employee-only membership, attendance, reviewed leave and field duty, and frozen payroll exports.
 - Healthcare attendance, existing POS payroll output and synthetic biometric import/ADMS regressions passed 33 tests and 132 assertions on the same tree.
 
 Commercial subscriptions and entitlement rollout, mobile distribution and supported physical biometric hardware acceptance remain open. The biometric suite exercises server-side fixtures and import handling.
+
+## Reviewed attendance corrections
+
+Employees can request a check-in or check-out correction for their own shift. A different workspace member with attendance approval can accept or reject the request. Original punches and each review are retained. Attendance reports show approved times alongside recorded punches, and an approved arrival can satisfy the arrival requirement for a normal checkout.
+
+Native PHP 8.4.28 passed 51 tests and 545 assertions across standalone HR, the existing Healthcare attendance flow, and synthetic POS biometric ingestion and import. Verification covers duplicate requests and decisions, rejected attempts across workspace and employee boundaries, an overnight shift, and preservation of recorded times. A disposable MariaDB 10.6.23 completed the new migration. Loopback Chromium accepted an employee request at 390px and a second user's approval at 1366px, then displayed the corrected and original times together.
 
 ## Final release
 

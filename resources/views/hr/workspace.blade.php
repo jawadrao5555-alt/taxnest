@@ -15,6 +15,7 @@
         @endif
         @if ($allows('attendance.approve') || $allows('self.attendance'))
             <a href="{{ route('hr.field-duty.index', compact('organization')) }}">Field-duty requests</a>
+            <a href="{{ route('hr.attendance-corrections.index', compact('organization')) }}">Attendance corrections</a>
         @endif
         @if ($allows('payroll.read'))
             <a href="{{ route('hr.payroll.index', compact('organization')) }}">Payroll</a>
@@ -117,8 +118,9 @@
                 <tbody>
                     @forelse ($shifts as $shift)
                         @php
-                            $hasArrival = $shift->punches->contains('action', 'check_in');
-                            $hasDeparture = $shift->punches->contains('action', 'check_out');
+                            $hasArrival = $attendance->effectiveTime($shift, 'check_in') !== null;
+                            $hasDeparture = $attendance->effectiveTime($shift, 'check_out') !== null;
+                            $ownsActiveShift = $allows('self.attendance') && (int) $shift->employee->user_id === $actor && $shift->employee->status === 'active';
                             $utc = \Carbon\CarbonImmutable::now('UTC');
                             $shiftEnd = \Carbon\CarbonImmutable::parse($shift->ends_at_utc, 'UTC');
                             $action = !$hasArrival && $utc->setTimezone($shift->timezone)->toDateString() >= $shift->work_date && $utc < $shiftEnd
@@ -139,7 +141,13 @@
                                 @foreach ($shift->punches as $punch)
                                     <p>{{ $punch->action === 'check_in' ? 'In' : 'Out' }} {{ $shift->localTime($punch->occurred_at_utc) }}</p>
                                 @endforeach
-                                @if ($action && $allows('self.attendance') && (int) $shift->employee->user_id === $actor && $shift->employee->status === 'active')
+                                @foreach ($shift->corrections->unique('action') as $correction)
+                                    <p>Approved {{ $correction->action === 'check_in' ? 'check-in' : 'check-out' }} correction: {{ $shift->localTime($correction->corrected_at_utc) }}</p>
+                                @endforeach
+                                @if ($ownsActiveShift && $utc->setTimezone($shift->timezone)->toDateString() >= $shift->work_date)
+                                    <p><a href="{{ route('hr.attendance-corrections.create', ['organization' => $organization, 'shift' => $shift->id]) }}">Request time correction</a></p>
+                                @endif
+                                @if ($action && $ownsActiveShift)
                                     <form method="POST" action="{{ route('hr.attendance.punch', ['organization' => $organization, 'shift' => $shift->id]) }}">
                                         @csrf
                                         <input type="hidden" name="action" value="{{ $action }}">

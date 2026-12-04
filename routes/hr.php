@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Hr\HrAttendanceCorrectionController;
 use App\Http\Controllers\Hr\HrAuthController;
 use App\Http\Controllers\Hr\HrEmployeeInvitationController;
 use App\Http\Controllers\Hr\HrFieldDutyController;
@@ -34,6 +35,10 @@ Route::prefix('hr')->name('hr.')->group(function () {
             });
             Route::post('shifts', 'assignShift')->name('shifts.store');
             Route::post('shifts/{shift}/punch', 'punch')->whereNumber('shift')->middleware('throttle:hr-attendance')->name('attendance.punch');
+            Route::get('attendance-corrections', [HrAttendanceCorrectionController::class, 'index'])->name('attendance-corrections.index');
+            Route::get('shifts/{shift}/correction', [HrAttendanceCorrectionController::class, 'create'])->whereNumber('shift')->name('attendance-corrections.create');
+            Route::post('shifts/{shift}/correction', [HrAttendanceCorrectionController::class, 'store'])->whereNumber('shift')->name('attendance-corrections.store');
+            Route::patch('attendance-corrections/{correction}', [HrAttendanceCorrectionController::class, 'review'])->whereNumber('correction')->name('attendance-corrections.review');
             Route::get('policy', [HrPolicyController::class, 'show'])->name('policy.show');
             Route::post('policy', [HrPolicyController::class, 'store'])->name('policy.store');
             Route::get('leave', [HrLeaveController::class, 'index'])->name('leave.index');

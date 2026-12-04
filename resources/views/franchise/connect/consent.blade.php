@@ -27,7 +27,7 @@
                                 <button class="rounded border px-3 py-1 font-semibold" type="submit">Revoke branch consent</button>
                             </form>
                         @endif
-                        @if(config('taxnest-connect-partner.enabled') === true && $branch->is_active && $partner && ($assignmentKey ? !$effective->contains($branch->id) : (int) $shares->get($branch->id) !== (int) $partner->id))
+                        @if(\App\Services\TaxNestConnect\PartnerBranchConsent::enabled() && $branch->is_active && $partner && ($assignmentKey ? !$effective->contains($branch->id) : (int) $shares->get($branch->id) !== (int) $partner->id))
                             <form method="POST" action="{{ route('fbrpos.connect-partner.share', $branch->id) }}">
                                 @csrf
                                 @if($assignmentKey)<input type="hidden" name="assignment_key" value="{{ $assignmentKey }}">@endif

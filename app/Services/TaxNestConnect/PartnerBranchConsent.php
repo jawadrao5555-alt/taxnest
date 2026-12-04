@@ -13,6 +13,11 @@ final class PartnerBranchConsent
 {
     private const TABLE = 'connect_partner_branch_grants';
 
+    public static function enabled(): bool
+    {
+        return SandboxRuntime::permitsNewWork() && config('taxnest-connect-partner.enabled') === true;
+    }
+
     public function branchesForOwner(Company $company): Collection
     {
         return DB::table('branches')->where('company_id', $company->id)
@@ -45,10 +50,10 @@ final class PartnerBranchConsent
 
     public function change(User $actor, int $branchId, ?int $expectedPartnerId, ?string $expectedAssignmentKey = null): void
     {
+        abort_unless(SandboxRuntime::permitsNewWork() && ($expectedPartnerId === null || self::enabled()), 404);
         DB::transaction(function () use ($actor, $branchId, $expectedPartnerId, $expectedAssignmentKey): void {
             $owner = User::query()->lockForUpdate()->findOrFail($actor->id);
-            abort_unless($owner->is_active && $owner->role === 'company_admin'
-                && $owner->company_id && $owner->company_id === $actor->company_id, 403);
+            abort_unless(ConnectOwner::account($owner, 'fbrpos') && $owner->company_id === $actor->company_id, 403);
             $company = Company::query()->lockForUpdate()->findOrFail($owner->company_id);
             abort_unless($company->product_type === 'fbrpos' && $company->fbr_pos_enabled
                 && $company->status === 'approved' && $company->company_status === 'active', 403);

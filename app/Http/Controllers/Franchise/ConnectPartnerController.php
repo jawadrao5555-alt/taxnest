@@ -40,7 +40,7 @@ final class ConnectPartnerController extends Controller
 
     private function assignedCompanies(): HasMany
     {
-        abort_unless(config('taxnest-connect-partner.enabled') === true, 404);
+        abort_unless(\App\Services\TaxNestConnect\PartnerBranchConsent::enabled(), 404);
 
         $franchise = auth('franchise')->user();
         abort_unless($franchise instanceof Franchise, 403);

@@ -6,7 +6,6 @@ use App\Models\Company;
 use App\Models\Franchise;
 use App\Models\User;
 use App\Services\AuditLogService;
-use App\Services\BranchContextService;
 use App\Services\ConsultantService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -74,9 +73,7 @@ final class PartnerArt
 
     public static function ownerEligible(?User $owner): bool
     {
-        return $owner?->is_active && $owner->role === 'company_admin'
-            && in_array($owner->pos_role, [null, '', 'admin', 'company_admin', 'owner', 'super_admin', 'pos_admin'], true)
-            && ! $owner->health_role && app(BranchContextService::class)->isOwner($owner);
+        return ConnectOwner::account($owner, 'fbrpos');
     }
 
     /** Only call after rechecking the authenticated native owner and active branch under lock. */

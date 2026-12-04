@@ -62,6 +62,78 @@ final class ConnectDeveloperWorkspaceTest extends TestCase
         $this->actingAs($actor, $panel)->withSession([BranchContextService::SESSION_KEY => $branch]);
     }
 
+    #[DataProvider('restrictedPosOwners')]
+    public function test_connect_owner_actions_follow_the_persisted_native_pos_role(string $panel, string $role): void
+    {
+        [$company, $branch, $owner] = $this->tenant($panel);
+        $owner->forceFill(['pos_role' => $role])->save();
+        $this->login($owner->fresh(), $branch, $panel);
+        config(['taxnest-connect-billing.enabled' => true, 'taxnest-connect-billing.purchase_enabled' => true,
+            'taxnest-connect-billing.activation_enabled' => true, 'taxnest-connect-domains.enabled' => true,
+            'taxnest-connect-partner.enabled' => true, 'taxnest-connect-branding.receipts_enabled' => true]);
+        $this->getJson(route($panel.'.connect.purchase.index'))->assertForbidden();
+        $this->getJson(route($panel.'.connect.purchase.document', ['invoice', 1]))->assertForbidden();
+        $this->getJson(route($panel.'.connect.domains.index', $branch))->assertForbidden();
+        $this->getJson(route('connect.receipt-brand.'.$panel.'.owner'))->assertForbidden();
+        $this->getJson(self::URL.$panel)->assertForbidden();
+        $this->postJson(self::URL.$panel.'/requests', $this->scope($company, $branch) + ['action' => 'issue', 'generation' => '0'])->assertForbidden();
+        if ($panel === 'fbrpos') {
+            $this->getJson(route('fbrpos.connect-partner.consent'))->assertForbidden();
+        }
+        $this->assertDatabaseCount('connect_developer_requests', 0);
+        $this->assertDatabaseCount('connect_api_grants', 0);
+        $this->assertDatabaseCount('connect_partner_branch_grants', 0);
+    }
+
+    public function test_valid_consultant_switch_does_not_confer_connect_purchase_document_or_domain_owner_rights(): void
+    {
+        [$company, $branch, $owner] = $this->tenant('web');
+        $consultant = User::factory()->create(['is_active' => true]);
+        DB::table('consultant_profiles')->insert(['user_id' => $consultant->id, 'referral_code' => 'QA-COMM', 'status' => 'active']);
+        DB::table('consultant_client_links')->insert(['consultant_user_id' => $consultant->id, 'company_id' => $company->id, 'status' => 'active']);
+        $this->login($owner, $branch, 'web');
+        $this->withSession([ConsultantService::SESSION_KEY => [
+            'consultant_user_id' => $consultant->id, 'client_user_id' => $owner->id, 'client_company_id' => $company->id,
+        ]]);
+        config(['taxnest-connect-billing.enabled' => true, 'taxnest-connect-billing.purchase_enabled' => true,
+            'taxnest-connect-billing.activation_enabled' => true, 'taxnest-connect-domains.enabled' => true]);
+        DB::table('scoped_product_entitlements')->insert(['scope_type' => 'company_installation', 'scope_id' => $company->id,
+            'product_key' => 'taxnest_connect', 'module_key' => 'white_label', 'source_reference' => 'qa-consultant-owner',
+            'starts_at_epoch' => now()->subDay()->timestamp, 'ends_at_epoch' => now()->addDay()->timestamp]);
+
+        $index = route('web.connect.purchase.index');
+        $this->getJson($index)->assertForbidden()->assertSessionHas(ConsultantService::SESSION_KEY);
+        $this->getJson(route('web.connect.purchase.document', ['invoice', 1]))->assertForbidden();
+        $this->getJson(route('web.connect.domains.index', $branch))->assertForbidden();
+        $this->postJson(route('web.connect.domains.issue', $branch), ['hostname' => 'private.tn-client-qa.pk'])->assertForbidden();
+        $this->assertDatabaseCount('connect_custom_domains', 0);
+        $this->assertDatabaseCount('payment_proofs', 0);
+        $this->assertDatabaseCount('connect_api_grants', 0);
+        $this->assertDatabaseHas('consultant_client_links', ['consultant_user_id' => $consultant->id, 'status' => 'active']);
+        session()->forget(ConsultantService::SESSION_KEY);
+        $this->getJson($index)->assertOk();
+        $this->get(route('web.connect.domains.index', $branch))->assertOk();
+    }
+
+    public function test_superadmin_rechecks_native_owner_role_before_fulfilling_a_previously_authorized_key_request(): void
+    {
+        [$company, $branch, $owner] = $this->tenant('fbrpos');
+        $this->login($owner, $branch, 'fbrpos');
+        $this->post(self::URL.'fbrpos/requests', $this->scope($company, $branch) + ['action' => 'issue', 'generation' => '0'])
+            ->assertOk();
+        $row = DB::table(self::REQUESTS)->sole();
+        $owner->forceFill(['pos_role' => 'pos_cashier'])->save();
+        $this->admin();
+        $this->postJson(self::QUEUE.'/'.$row->id.'/approve', $this->form($row))->assertForbidden();
+        $this->assertDatabaseCount('connect_api_grants', 0);
+        $this->assertDatabaseHas(self::REQUESTS, ['id' => $row->id, 'status' => 'awaiting_admin']);
+    }
+
+    public static function restrictedPosOwners(): array
+    {
+        return [['pos', 'pos_cashier'], ['fbrpos', 'pos_manager']];
+    }
+
     private function admin(string $role = 'super_admin'): AdminUser
     {
         $actor = AdminUser::create(['role' => $role, 'name' => 'Synthetic reviewer',

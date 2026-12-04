@@ -216,6 +216,19 @@ class ConnectPartnerPortalTest extends TestCase
         ]);
     }
 
+    public function test_a_copied_partner_switch_does_not_enable_the_directory_in_production(): void
+    {
+        $franchise = $this->franchise('enabled');
+        config(['taxnest-connect-partner.enabled' => true]);
+        $this->actingAs($franchise, 'franchise');
+        $this->app->detectEnvironment(fn () => 'production');
+        try {
+            $this->getJson(route('franchise.connect.customers'))->assertNotFound();
+        } finally {
+            $this->app->detectEnvironment(fn () => 'testing');
+        }
+    }
+
     private function franchise(string $label): Franchise
     {
         return Franchise::query()->create([

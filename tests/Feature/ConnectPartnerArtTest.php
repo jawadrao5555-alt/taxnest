@@ -130,6 +130,10 @@ final class ConnectPartnerArtTest extends TestCase
         $this->get($list)->assertOk()->assertDontSee($this->branch->name);
         $d = $this->grant();
         $this->actingAs($this->b, 'franchise')->getJson(route('connect.reseller.art.form', $d))->assertNotFound();
+        $this->post(route('connect.reseller.art.submit', $d), $this->artwork())
+            ->assertNotFound()->assertDontSee($this->branch->name);
+        $this->assertDatabaseCount('connect_receipt_brand_versions', 0);
+        $this->assertDatabaseMissing('connect_reseller_events', ['event' => 'branch_art_proposed']);
         $this->get($list)->assertOk()->assertDontSee($this->branch->name);
         $this->actingAs($this->a, 'franchise')->get($list)->assertOk()->assertSee($this->branch->name)
             ->assertDontSee('private-company@example.test')->assertDontSee('private-owner@example.test')->assertDontSee('Hidden address')

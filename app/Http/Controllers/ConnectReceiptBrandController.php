@@ -83,7 +83,7 @@ final class ConnectReceiptBrandController extends Controller
     {
         $versions = ReceiptBrand::versions($company->id, $branch->id)->whereIn('state', ['staged', 'approved'])
             ->orderByDesc('created_at')->get()->map(fn ($row) => [
-                'id' => $row->id, 'state' => $row->state, 'brand' => ReceiptBrand::project($row),
+                'id' => $row->id, 'state' => $row->state, 'partner' => ($row->partner_delegation_id ?? null) !== null, 'brand' => ReceiptBrand::project($row),
             ]);
         return response()->view('connect-developer.receipt-brand-review', compact('company', 'branch', 'panel', 'versions'))
             ->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer')

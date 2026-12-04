@@ -14,6 +14,7 @@ section img {display:block;max-width:100%;width:auto;max-height:96px} h1,h2,p,st
 @if ($errors->any()) <ul role="alert">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul> @endif
 @forelse ($versions as $version)
 <section><h2>{{ $version['state'] === 'staged' ? 'Awaiting review' : 'Approved for new receipts' }}</h2>
+@if ($version['partner'] ?? false)<p>Proposed by the delegated reseller for this branch.</p>@endif
 @if ($brand = $version['brand'])
 <img alt="Private receipt logo" src="data:image/png;base64,{{ $brand['logo_png'] }}">
 <p><strong>{{ $brand['name'] }}</strong> · Accent {{ $brand['accent'] }}</p>
@@ -25,6 +26,9 @@ section img {display:block;max-width:100%;width:auto;max-height:96px} h1,h2,p,st
 @endif
 </section>
 @empty <p>Standard receipt branding is in use.</p> @endforelse
+@if($panel === 'fbrpos' && \App\Services\TaxNestConnect\PartnerArt::enabled())
+<p><a href="{{ route('connect.receipt-brand.partner-owner') }}">Manage partner artwork permission</a></p>
+@endif
 @if ($panel !== 'admin')
 <section><h2>Submit artwork for review</h2>
 <form method="post" enctype="multipart/form-data" action="{{ route('connect.receipt-brand.'.$panel.'.stage') }}">@csrf

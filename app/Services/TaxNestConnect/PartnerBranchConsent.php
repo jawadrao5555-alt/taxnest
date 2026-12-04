@@ -76,7 +76,8 @@ final class PartnerBranchConsent
             $key = app(ResellerAccess::class)->assignmentKey($company);
             abort_unless($expectedAssignmentKey === $key, 409, 'The reseller assignment changed. Review the current permission before sharing.');
             $existing = (clone $scoped)->where('franchise_id', $franchise->id)->lockForUpdate()->first();
-            if ($existing && $existing->revoked_at === null && ($key === null || ($existing->reseller_assignment_key ?? null) === $key)) {
+            if ($existing && $existing->revoked_at === null && ($key === null || ($existing->reseller_assignment_key ?? null) === $key)
+                && ($key === null || ! PartnerArt::enabled() || ($existing->art_consent_nonce ?? null) !== null)) {
                 return;
             }
             // A new share explicitly replaces any earlier consent to a different partner.
@@ -89,6 +90,10 @@ final class PartnerBranchConsent
             $data = ['granted_at' => now(), 'revoked_at' => null];
             if ($key !== null) {
                 $data['reseller_assignment_key'] = $key;
+                if (\Illuminate\Support\Facades\Schema::hasColumn(self::TABLE, 'art_consent_nonce')) {
+                    // Every re-consent, even for the same assignment, invalidates all prior artwork permissions.
+                    $data['art_consent_nonce'] = PartnerArt::enabled() ? (string) \Illuminate\Support\Str::uuid() : null;
+                }
             } elseif ($existing && isset($existing->reseller_assignment_key)) {
                 $data['reseller_assignment_key'] = null;
             }

@@ -1622,6 +1622,7 @@ Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admi
 
 require __DIR__.'/connect-admin.php';
 require __DIR__.'/connect-resellers.php';
+require __DIR__.'/connect-partner-art.php';
 require __DIR__.'/taxnest-connect-receipt-branding.php';
 
 Route::prefix('admin')->middleware(['admin.auth'])->group(function () {

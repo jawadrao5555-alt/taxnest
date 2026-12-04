@@ -36,14 +36,23 @@ final class ReceiptBrand
     }
 
     /** Caller holds the company and branch locks; existing approved material remains active during review. */
-    public static function stage(int $company, int $branch, int $owner, string $name, string $accent, string $png): void
+    public static function stage(int $company, int $branch, ?int $owner, string $name, string $accent, string $png, ?object $partner = null): void
     {
         $versions = self::versions($company, $branch);
-        (clone $versions)->where('state', 'staged')->update(['state' => 'replaced', 'updated_at' => now()]);
+        $staged = (clone $versions)->where('state', 'staged');
+        if ($partner !== null) {
+            abort_unless($owner === null && (int) $partner->company_id === $company && (int) $partner->branch_id === $branch, 403);
+            abort_if((clone $staged)->whereNull('partner_delegation_id')->lockForUpdate()->first(['id']), 409, 'An owner submission is awaiting review.');
+            $staged->where('partner_delegation_id', $partner->id);
+        } else {
+            abort_unless($owner !== null, 403);
+        }
+        $staged->update(['state' => 'replaced', 'updated_at' => now()]);
         $versions->insert(['id' => (string) Str::uuid(), 'company_id' => $company, 'branch_id' => $branch,
             'state' => 'staged', 'display_name' => trim($name), 'accent' => DiBrandingService::sanitizeAccent($accent),
             'logo_base64' => base64_encode($png), 'logo_sha256' => hash('sha256', $png), 'staged_by' => $owner,
-            'created_at' => now(), 'updated_at' => now()]);
+            'created_at' => now(), 'updated_at' => now()] + ($partner ? ['partner_delegation_id' => $partner->id,
+                'staged_by_franchise' => $partner->franchise_id] : []));
     }
 
     public static function review(int $company, int $branch, int $admin, string $id, string $action): void
@@ -52,6 +61,7 @@ final class ReceiptBrand
         $version = (clone $versions)->where('id', $id)->lockForUpdate()->first();
         abort_unless($version && $version->state === ($action === 'retire' ? 'approved' : 'staged'), 409, 'Review has changed. Reload this page.');
         if ($action === 'approve') {
+            abort_unless(PartnerArt::usable($version), 409, 'Owner authorization for this proposal has changed.');
             abort_unless(self::project($version), 409, 'The private asset is unavailable.');
             (clone $versions)->where('state', 'approved')->update(['state' => 'retired', 'updated_at' => now()]);
         }
@@ -69,7 +79,7 @@ final class ReceiptBrand
             return [];
         }
         $version = self::versions($company->id, $identity->branchId)->where('state', 'approved')->lockForUpdate()->first();
-        if (! $version || ! ($brand = self::project($version))) {
+        if (! $version || ! PartnerArt::usable($version) || ! ($brand = self::project($version))) {
             return [];
         }
         return ['receipt_brand_snapshot' => Crypt::encryptString(json_encode([

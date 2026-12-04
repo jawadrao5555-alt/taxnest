@@ -272,6 +272,7 @@ try {
             'created_at' => $stamp, 'updated_at' => $stamp]),
     ];
     $branchSaleIds = [];
+    $branchPraLogIds = [];
     foreach ($branchIds as $key => $branchId) {
         $tenant = $key === 'foreign' ? $other->id : $company->id;
         $branchSaleIds[$key] = DB::table('pos_transactions')->insertGetId([
@@ -280,10 +281,15 @@ try {
             'subtotal' => 100, 'total_amount' => 100, 'payment_method' => 'cash',
             'created_at' => $stamp, 'updated_at' => $stamp,
         ]);
+        $branchPraLogIds[$key] = DB::table('pra_logs')->insertGetId([
+            'company_id' => $tenant, 'transaction_id' => $branchSaleIds[$key],
+            'request_payload' => '{"synthetic":"PRIVATE"}', 'created_at' => $stamp, 'updated_at' => $stamp,
+        ]);
     }
     $branchBefore = [
         'branches' => DB::table('branches')->whereIn('id', array_values($branchIds))->orderBy('id')->get()->toJson(),
         'sales' => DB::table('pos_transactions')->whereIn('id', array_values($branchSaleIds))->orderBy('id')->get()->toJson(),
+        'pra_logs' => DB::table('pra_logs')->whereIn('company_id', [$company->id, $other->id])->orderBy('id')->get()->toJson(),
     ];
     $branchScoped = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
         'company_name' => $company->name, 'source' => 'pos.sales', 'date_from' => $day,
@@ -293,8 +299,12 @@ try {
         'company_name' => $company->name, 'source' => 'pos.branches', 'date_from' => $day,
         'branch_id' => $branchIds['sibling'],
     ], [$company->id]);
-    $unsupportedBranch = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
+    $branchPra = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
         'company_name' => $company->name, 'source' => 'pra.fiscal', 'date_from' => $day,
+        'branch_id' => $branchIds['selected'],
+    ], [$company->id]);
+    $unsupportedBranch = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
+        'company_name' => $company->name, 'source' => 'pos.backup_evidence', 'date_from' => $day,
         'branch_id' => $branchIds['selected'],
     ], [$company->id]);
     $branchExport = app(\App\Services\Reporting\DiagnosticSourceExport::class)->read([
@@ -313,6 +323,9 @@ try {
     if (array_column($branchScoped['rows'], 'id') !== [(int) $branchSaleIds['selected']]
         || $branchScoped['collection_observation']['status'] !== 'UNAVAILABLE_FOR_BRANCH_SCOPE'
         || array_column($branchRow['rows'], 'id') !== [(int) $branchIds['sibling']]
+        || $branchPra['status'] !== 'PARTIAL' || array_column($branchPra['rows'], 'id') !== [(int) $branchPraLogIds['selected']]
+        || $branchPra['collection_observation']['status'] !== 'UNAVAILABLE_FOR_BRANCH_SCOPE'
+        || str_contains(json_encode($branchPra), 'PRIVATE')
         || $unsupportedBranch['status'] !== 'BRANCH_SCOPE_UNAVAILABLE' || $unsupportedBranch['rows'] !== []
         || array_column($branchExport['rows'], 'id') !== [(int) $branchSaleIds['selected']]
         || $branchExport['export']['row_limit'] !== 1 || $branchExport['export']['truncated'] !== false
@@ -320,6 +333,7 @@ try {
         || $branchExport['export']['source_collection_complete'] !== false
         || str_contains(json_encode([$branchScoped, $branchRow, $unsupportedBranch, $branchExport]), 'Synthetic selected')
         || $branchBefore['branches'] !== DB::table('branches')->whereIn('id', array_values($branchIds))->orderBy('id')->get()->toJson()
+        || $branchBefore['pra_logs'] !== DB::table('pra_logs')->whereIn('company_id', [$company->id, $other->id])->orderBy('id')->get()->toJson()
         || $branchBefore['sales'] !== DB::table('pos_transactions')->whereIn('id', array_values($branchSaleIds))->orderBy('id')->get()->toJson()) {
         throw new RuntimeException('Native exact branch source scope or row preservation failed');
     }

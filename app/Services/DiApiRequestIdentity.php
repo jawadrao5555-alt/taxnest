@@ -29,6 +29,10 @@ class DiApiRequestIdentity
             foreach (['quantity', 'price', 'tax', 'tax_rate', 'mrp', 'petroleum_levy', 'further_tax', 'st_withheld_amount'] as $key) {
                 $row[$key] = isset($item[$key]) && $item[$key] !== '' ? number_format((float) $item[$key], !empty($item['selling_packing_id']) ? 6 : 4, '.', '') : null;
             }
+            // Absent and zero discounts keep pre-upgrade fingerprints valid.
+            if ((float) ($item['discount'] ?? 0) > 0) {
+                $row['discount'] = number_format((float) $item['discount'], 2, '.', '');
+            }
             if (!empty($item['selling_packing_id'])) {
                 $row['product_id'] = (int) ($item['product_id'] ?? 0);
                 $row['selling_packing_id'] = (string) $item['selling_packing_id'];
@@ -56,8 +60,13 @@ class DiApiRequestIdentity
         if ($invoice->items->count() !== count($input['items'] ?? [])) return false;
         $rows = $invoice->items->sortBy('id')->values();
         foreach ($input['items'] as $index => $item) {
+            if (number_format((float) ($rows[$index]->discount ?? 0), 2, '.', '')
+                !== number_format((float) ($item['discount'] ?? 0), 2, '.', '')) {
+                return false;
+            }
+
             foreach (self::canonical(['items' => [$item]])['items'][0] as $key => $value) {
-                if (!array_key_exists($key, $item)) continue;
+                if ($key === 'discount' || !array_key_exists($key, $item)) continue;
                 $stored = $rows[$index]->$key;
                 if (in_array($key, ['quantity', 'price', 'tax', 'tax_rate', 'mrp', 'petroleum_levy', 'further_tax', 'st_withheld_amount'])) {
                     if (number_format((float) $stored, 4, '.', '') !== number_format((float) $item[$key], !empty($item['selling_packing_id']) ? 6 : 4, '.', '')) return false;

@@ -12,6 +12,7 @@ use App\Models\LiveOpsDiagnosticReport;
 use App\Models\LiveOpsRemediationRequest;
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
 use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
+use App\Services\LiveOps\LiveOpsProductDiagnostics;
 use App\Services\LiveOps\LiveOpsRemediationService;
 use App\Services\FbrPosReconciliationService;
 use App\Services\CompanyProductId;
@@ -19,6 +20,7 @@ use App\Services\Reporting\ErpAdminFinancialSummary;
 use App\Support\NestErps;
 use App\Support\ProductCatalog;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -163,6 +165,47 @@ class AdminLiveOpsController extends Controller
         }
 
         return view('saas-admin.live-ops.report', ['report' => $report]);
+    }
+
+    public function productCompany(Request $request, int $id, LiveOpsProductDiagnostics $diagnostics)
+    {
+        $this->gate();
+        $scope = $request->validate([
+            'product' => ['required', ProductCatalog::validationRule()],
+            'vertical' => ['nullable', 'string', Rule::in(NestErps::verticalKeys())],
+            'branch_id' => ['nullable', 'integer', 'min:1',
+                Rule::exists('branches', 'id')->where('company_id', $id)],
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        $product = ProductCatalog::normalize($scope['product']);
+        $company = Company::query()->whereIn('product_type', NestErps::storedTypesFor($product))->findOrFail($id);
+        $vertical = $diagnostics->vertical($company);
+        abort_if(isset($scope['vertical']) && $scope['vertical'] !== $vertical, 404);
+
+        $today = today(config('reporting_connector.timezone'));
+        $to = Carbon::parse($scope['date_to'] ?? $today->toDateString(), $today->timezone);
+        $from = Carbon::parse($scope['date_from'] ?? $to->copy()->subDays(6)->toDateString(), $today->timezone);
+        if ($from->gt($to) || $from->diffInDays($to) > 6) {
+            throw ValidationException::withMessages(['date_from' => 'Select up to seven calendar dates in order.']);
+        }
+        $filters = [
+            'date_from' => $from->toDateString(),
+            'date_to' => $to->toDateString(),
+        ];
+        if (isset($scope['branch_id'])) {
+            $filters['branch_id'] = (int) $scope['branch_id'];
+        }
+
+        return response()->view('saas-admin.live-ops.product-company', [
+            'company' => $company,
+            'product' => $product,
+            'vertical' => $vertical,
+            'branches' => Branch::withoutGlobalScope(\App\Models\Scopes\CompanyScope::class)
+                ->where('company_id', $id)->orderBy('name')->orderBy('id')->get(['id', 'name']),
+            'filters' => $filters,
+            'report' => $diagnostics->read($company, $filters),
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function fbrReconciliation(int $id, FbrPosReconciliationService $reconciliation)

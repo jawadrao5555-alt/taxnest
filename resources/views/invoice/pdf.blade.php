@@ -125,14 +125,15 @@
         </thead>
         <tbody>
             @foreach($invoice->items as $index => $item)
+            @php $discountedLine = (float) $item->discount > 0 ? \App\Services\DiInvoiceMath::line($item) : null; @endphp
             <tr>
                 <td>{{ $index + 1 }}</td>
-                <td>{{ $item->description }}@include('invoice.partials.packing-description')</td>
+                <td>{{ $item->description }}@include('invoice.partials.packing-description')@include('invoice.partials.trade-discount-breakdown')</td>
                 <td style="font-family: monospace; font-size: 11px;">{{ $item->hs_code }}</td>
                 <td class="text-right">{{ $item->quantity }}</td>
                 <td class="text-right">PKR {{ number_format($item->price, $item->selling_snapshot ? 6 : 2) }}</td>
                 <td class="text-right">PKR {{ number_format($item->tax, 2) }}</td>
-                <td class="text-right" style="font-weight: 600;">PKR {{ number_format(($item->price * $item->quantity) + $item->tax + $item->di_federal_excise, 2) }}</td>
+                <td class="text-right" style="font-weight: 600;">PKR {{ number_format($discountedLine['totalValues'] ?? (($item->price * $item->quantity) + $item->tax + $item->di_federal_excise), 2) }}</td>
             </tr>
             @endforeach
         </tbody>

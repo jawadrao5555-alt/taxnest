@@ -339,7 +339,7 @@
                                 <div>
                                     <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">MRP / Retail Price (PKR)</label>
                                     <p x-show="diSpecialTax.getRule(item)?.retail" x-cloak class="mb-1 text-xs text-gray-600 dark:text-gray-300">Enter the printed retail price for the selected selling unit.</p>
-                                    <input type="number" step="0.01" min="0" :name="'items[' + index + '][mrp]'" x-model="item.mrp" @input="item.mrpManual = true; calcTax(index)" :required="!!diSpecialTax.getRule(item)?.retail" :readonly="!!diSpecialTax.getRule(item) && !diSpecialTax.getRule(item).retail" placeholder="0.00"
+                                    <input type="number" step="0.01" :min="tradeDiscount(item) > 0 && item.schedule_type === '3rd_schedule' ? 0.01 : 0" :name="'items[' + index + '][mrp]'" x-model="item.mrp" @input="item.mrpManual = true; calcTax(index)" :required="!!diSpecialTax.getRule(item)?.retail || (tradeDiscount(item) > 0 && item.schedule_type === '3rd_schedule')" :readonly="!!diSpecialTax.getRule(item) && !diSpecialTax.getRule(item).retail" placeholder="0.00"
                                         class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100 shadow-sm text-sm focus:ring-emerald-500 focus:border-emerald-500">
                                 </div>
                             </div>
@@ -361,23 +361,25 @@
                                         class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100 shadow-sm text-sm focus:ring-emerald-500 focus:border-emerald-500">
                                 </div>
                             </div>
+                            @include('invoice.partials.trade-discount-input')
                             <input type="hidden" :name="'items[' + index + '][tax]'" :value="item.tax">
                             <input type="hidden" :name="'items[' + index + '][further_tax]'" :value="item.further_tax">
                             <div class="mt-2 flex justify-between text-sm text-gray-500 dark:text-gray-400">
-                                <span>Subtotal: <span class="font-medium text-gray-800 dark:text-gray-100" x-text="'PKR ' + itemSubtotal(index)"></span></span>
+                                <span><span x-text="tradeDiscount(item) > 0 ? 'Net value' : 'Subtotal'"></span>: <span class="font-medium text-gray-800 dark:text-gray-100" x-text="'PKR ' + itemSubtotal(index)"></span></span>
                                 <span>Tax (<span x-text="item.tax_rate"></span>%): <span class="font-medium text-gray-800 dark:text-gray-100" x-text="'PKR ' + parseFloat(item.tax || 0).toFixed(2)"></span></span>
                                 <span x-show="applyFurtherTax" x-cloak class="text-orange-600">Further Tax (4%): <span class="font-medium" x-text="'PKR ' + parseFloat(item.further_tax || 0).toFixed(2)"></span></span>
                                 <span>Line Total: <span class="font-medium text-gray-800 dark:text-gray-100" x-text="'PKR ' + itemTotal(index)"></span></span>
                             </div>
                             <div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                                <span x-text="'FBR Value (qty × price): PKR ' + itemSubtotal(index) + ' | FBR Tax (value × ' + item.tax_rate + '%): PKR ' + parseFloat(item.tax || 0).toFixed(2)"></span>
+                                <span x-show="tradeDiscount(item) === 0" x-text="'FBR Value (qty × price): PKR ' + itemSubtotal(index) + ' | FBR Tax (value × ' + item.tax_rate + '%): PKR ' + parseFloat(item.tax || 0).toFixed(2)"></span>
+                                <span x-show="tradeDiscount(item) > 0 && item.schedule_type === '3rd_schedule'">Sales tax is based on the retail price (MRP).</span>
                             </div>
                         </div>
                     </template>
 
                     <div class="mt-4 p-4 bg-gray-50 dark:bg-gray-800 rounded-lg space-y-2">
                         <div class="flex justify-between items-center text-sm text-gray-600 dark:text-gray-400">
-                            <span>Value Excl. ST</span>
+                            <span x-text="hasTradeDiscount() ? 'Net Value Excl. ST' : 'Value Excl. ST'">Value Excl. ST</span>
                             <span class="font-medium" x-text="'PKR ' + totalExclST()"></span>
                         </div>
                         <div class="flex justify-between items-center text-sm text-gray-600 dark:text-gray-400">
@@ -398,6 +400,10 @@
                         </div>
                     </div>
                 </div>
+
+                <p x-show="hasTradeDiscount()" x-cloak class="text-sm text-amber-800 dark:text-amber-300">
+                    Invoices with a trade discount can be saved as drafts. FBR submission is on hold pending discount verification.
+                </p>
 
                 <div class="premium-card p-6">
                     <div class="flex items-center justify-between mb-4">
@@ -539,6 +545,19 @@
                     const branchSel = document.getElementById('branch_id_select');
                     this.referenceBranchId = branchSel?.value || '';
                     if (branchSel && branchSel.value) defaultTaxRates.services = branchServicesRates[branchSel.value] ?? companyServicesRate;
+                    const oldItems = Object.values(@js(old('items', [])));
+                    if (oldItems.length && (oldItems.some(row => Number(row.discount || 0) !== 0) || this.hasTradeDiscount())) {
+                        const currentItems = this.items;
+                        this.items = oldItems.map(row => ({
+                            packings: [], productResults: [], showDropdown: false,
+                            ...currentItems.find(item => String(item.invoice_item_id) === String(row.invoice_item_id)),
+                            ...row, discountMode: 'amount', discountInput: row.discount ?? '',
+                            mrpManual: Number(row.mrp || 0) > 0,
+                            price_includes_tax: Boolean(row.price_includes_tax),
+                        }));
+                        this.applyFurtherTax = this.items.some(row => Number(row.further_tax || 0) > 0);
+                        this.items.forEach((row, index) => this.calcTax(index));
+                    }
                 },
                 // Branch change → supplier province change → services default rate change (SN019).
                 referenceBranchId: '',
@@ -558,8 +577,8 @@
                 buyer_cnic: @js($invoice->buyer_cnic ?? ''),
                 buyer_reg_type: @js($invoice->buyer_registration_type ?? 'Unregistered'),
                 buyer_address: @js($invoice->buyer_address ?? ''),
-                document_type: @js($invoice->document_type ?? 'Sale Invoice'),
-                reference_invoice_number: @js($invoice->reference_invoice_number ?? ''),
+                document_type: @js(old('document_type', $invoice->document_type ?? 'Sale Invoice')),
+                reference_invoice_number: @js(old('reference_invoice_number', $invoice->reference_invoice_number ?? '')),
                 destination_province: @js($invoice->destination_province ?? ''),
                 invoice_date: @js(old('invoice_date', $invoice->invoice_date ? \Illuminate\Support\Carbon::parse($invoice->invoice_date)->toDateString() : now()->toDateString())),
                 items: {!! json_encode($invoice->items->map(function($i) use ($standardTaxRate) {
@@ -577,6 +596,8 @@
                         'description' => $i->description,
                         'quantity' => $i->quantity,
                         'price' => $i->price,
+                        'discountMode' => 'amount',
+                        'discountInput' => $i->discount > 0 ? $i->discount : '',
                         'tax_rate' => $taxRate,
                         'tax' => $i->tax,
                         'schedule_type' => $scheduleType,
@@ -639,7 +660,7 @@
                 addItem() {
                     let item = {
                         product_id: '', selling_packing_id: '', price_includes_tax: false, source_invoice_item_id: '', packings: [], base_price: 0, base_mrp: 0, hs_code: '', pct_code: '', description: '',
-                        quantity: 1, price: 0, tax_rate: companyStandardRate, tax: 0,
+                        quantity: 1, price: 0, discountMode: 'amount', discountInput: '', tax_rate: companyStandardRate, tax: 0,
                         schedule_type: 'standard', sro_schedule_no: '', serial_no: '', mrp: '', mrpManual: false,
                         default_uom: 'Numbers, pieces, units',
                         st_withheld_at_source: false, st_withheld_amount: '', petroleum_levy: '',
@@ -760,41 +781,48 @@
                     } catch(e) { item.hsLookupInfo = ''; item.hsUnmapped = false; }
                 },
 
+                @include('invoice.partials.trade-discount-methods')
                 calcTax(index) {
                     let item = this.items[index];
                     let unitPrice = this.effectivePrice(item);
                     let qty = Number(parseFloat(item.quantity || 0).toFixed(4));
                     const special = window.diSpecialTax.getRule(item);
-                    let subtotal = special ? window.diSpecialTax.round(unitPrice * qty, 2) : Number((unitPrice * qty).toFixed(2));
-                    if (!special && !item.mrpManual && unitPrice > 0) item.mrp = unitPrice.toFixed(2);
+                    const grossSubtotal = special ? window.diSpecialTax.round(unitPrice * qty, 2) : Number((unitPrice * qty).toFixed(2));
+                    const subtotal = this.discountedSubtotal(item, grossSubtotal);
+                    const discountedMrpSale = this.tradeDiscount(item) > 0 && item.schedule_type === '3rd_schedule';
+                    if (!special && !item.mrpManual && unitPrice > 0) item.mrp = discountedMrpSale ? '' : unitPrice.toFixed(2);
                     let taxBase = item.schedule_type === '3rd_schedule' && parseFloat(item.mrp || 0) > 0
-                        ? Number((parseFloat(item.mrp) * qty).toFixed(2)) : subtotal;
+                        ? Number((parseFloat(item.mrp) * qty).toFixed(2)) : (discountedMrpSale ? 0 : subtotal);
+                    const salesTax = (parseFloat(item.tax_rate || 0) / 100) * taxBase;
                     item.tax = special ? window.diSpecialTax.salesTax(item, subtotal)
-                        : parseFloat(((parseFloat(item.tax_rate || 0) / 100) * taxBase).toFixed(2));
+                        : (this.tradeDiscount(item) > 0 ? window.diSpecialTax.round(salesTax, 2) : Number(salesTax.toFixed(2)));
                     if (this.applyFurtherTax) {
-                        item.further_tax = parseFloat((subtotal * 0.04).toFixed(2));
+                        item.further_tax = this.tradeDiscount(item) > 0 ? window.diSpecialTax.round(subtotal * 0.04, 2) : Number((subtotal * 0.04).toFixed(2));
                     } else {
                         item.further_tax = 0;
-                    }
-                    if (!special && !item.mrpManual && unitPrice > 0) {
-                        item.mrp = unitPrice.toFixed(2);
                     }
                     this.applyScheduleRules(item);
                 },
                 itemSubtotal(index) {
                     let item = this.items[index];
-                    return (this.effectivePrice(item) * parseFloat(item.quantity || 0)).toFixed(2);
+                    return this.discountedSubtotal(item, this.effectivePrice(item) * parseFloat(item.quantity || 0)).toFixed(2);
                 },
                 itemTotal(index) {
                     let item = this.items[index];
-                    return ((this.effectivePrice(item) * parseFloat(item.quantity || 0)) + parseFloat(item.tax || 0) + window.diSpecialTax.excise(item) + parseFloat(item.further_tax || 0)).toFixed(2);
+                    const subtotal = this.discountedSubtotal(item, this.effectivePrice(item) * parseFloat(item.quantity || 0));
+                    return (subtotal + parseFloat(item.tax || 0) + window.diSpecialTax.excise(item) + parseFloat(item.further_tax || 0)).toFixed(2);
                 },
-                onDocTypeChange() {},
+                onDocTypeChange() {
+                    this.items.forEach((item, index) => {
+                        if (Number(item.discountInput || 0) > 0) this.calcTax(index);
+                    });
+                },
 
                 totalExclST() {
                     return this.items.reduce((total, item) => {
                         const net = this.effectivePrice(item) * Number(parseFloat(item.quantity || 0).toFixed(4));
-                        return total + (window.diSpecialTax.getRule(item) ? window.diSpecialTax.round(net, 2) : Number(net.toFixed(2)));
+                        const grossSubtotal = window.diSpecialTax.getRule(item) ? window.diSpecialTax.round(net, 2) : Number(net.toFixed(2));
+                        return total + this.discountedSubtotal(item, grossSubtotal);
                     }, 0).toFixed(2);
                 },
                 totalSalesTax() {
@@ -810,9 +838,9 @@
                 },
                 recalcAllFurtherTax() {
                     this.items.forEach((item) => {
-                        let subtotal = this.effectivePrice(item) * parseFloat(item.quantity || 0);
+                        const subtotal = this.discountedSubtotal(item, this.effectivePrice(item) * parseFloat(item.quantity || 0));
                         if (this.applyFurtherTax) {
-                            item.further_tax = parseFloat((subtotal * 0.04).toFixed(2));
+                            item.further_tax = this.tradeDiscount(item) > 0 ? window.diSpecialTax.round(subtotal * 0.04, 2) : Number((subtotal * 0.04).toFixed(2));
                         } else {
                             item.further_tax = 0;
                         }
@@ -928,7 +956,7 @@
                     item.serial_no = product.serial_number || '';
                     if (product.mrp) {
                         item.mrp = product.mrp;
-                        item.mrpManual = (parseFloat(product.mrp) !== parseFloat(product.default_price));
+                        item.mrpManual = item.schedule_type === '3rd_schedule' || (parseFloat(product.mrp) !== parseFloat(product.default_price));
                     }
                     item.default_uom = this.mapUom(product.uom);
                     item.di_tax_profile_values = item.di_tax_profile_revision
@@ -967,7 +995,7 @@
                         let res = await fetch('/api/compliance/check', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content, 'Accept': 'application/json' },
-                            body: JSON.stringify({ buyer_name: this.buyer_name, buyer_ntn: this.buyer_ntn, items: this.items })
+                            body: JSON.stringify({ buyer_name: this.buyer_name, buyer_ntn: this.buyer_ntn, items: this.itemsForChecks() })
                         });
                         this.complianceResult = await res.json();
                     } catch(e) { console.error(e); }

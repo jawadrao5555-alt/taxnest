@@ -260,17 +260,9 @@ class PublicProfileController extends Controller
 
         $enabled = $ppPresent && $request->has('pp_enabled');
 
-        // First enable ever → mint the permanent random slug (same UPDATE below).
-        $also = [];
-        if ($enabled && !$company->public_profile_slug) {
-            $also['public_profile_slug'] = self::mintSlug();
-        }
-
-        // Merged onto the FRESH row under a lock (Company::mergeJsonColumn):
-        // defaults + whatever is stored now + this form's values, so keys a
-        // future writer adds to the column are never dropped by a stale copy.
-        $company->mergeJsonColumn('public_profile_settings', function (array $current) use ($request, $showKeys, $enabled, $ppPresent, $links): array {
-            $settings = array_merge(self::DEFAULT_SETTINGS, $current);
+        DB::transaction(function () use ($company, $request, $showKeys, $enabled, $ppPresent, $links): void {
+            $profile = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            $settings = self::settingsFor($profile);
             if ($ppPresent) {
                 $settings['enabled'] = $enabled;
                 foreach ($showKeys as $key) {
@@ -282,8 +274,14 @@ class PublicProfileController extends Controller
             if ($links !== null) {
                 $settings['customer_links'] = $links;
             }
-            return $settings;
-        }, $also);
+
+            // Another enable may have already issued the permanent menu URL.
+            if ($enabled && !$profile->public_profile_slug) {
+                $profile->public_profile_slug = self::mintSlug();
+            }
+            $profile->public_profile_settings = $settings;
+            $profile->save();
+        });
 
         return back()->with('success', 'Public profile settings saved.');
     }

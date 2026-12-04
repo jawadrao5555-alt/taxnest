@@ -1372,6 +1372,18 @@ foreach ([
     ]);
 }
 
+$liveOpsSchoolErp = $company('Synthetic Live Ops School ERP', 'live-ops-school-erp@rc-browser.invalid', 'RCLIVEOPSSCHOOL', 'erps', ['erps_vertical' => 'school']);
+$liveOpsProducts = [
+    ['name' => $amountCompany->name, 'product' => 'pos', 'check' => 'PRA fiscal attempts'],
+    ['name' => $fiscal->name, 'product' => 'fbrpos', 'check' => 'FBR POS fiscal attempts'],
+    ['name' => $previewDiCompany->name, 'product' => 'di', 'check' => 'Digital invoicing fiscal attempts'],
+    ['name' => $school->name, 'product' => 'fbrpos', 'check' => 'School fee receipts'],
+    ['name' => $hospital->name, 'product' => 'fbrpos', 'check' => 'Hospital payment receipts'],
+    ['name' => $health->name, 'product' => 'erps', 'check' => 'Healthcare federal submissions',
+        'branch' => $healthBranch, 'foreignBranch' => $healthOtherBranch],
+    ['name' => $liveOpsSchoolErp->name, 'product' => 'erps', 'check' => 'ERP module activity'],
+];
+
 $fixture = [
     'generated_at' => $now->toIso8601String(), 'synthetic' => true,
     'readOnlyJourneys' => array_merge([
@@ -1388,7 +1400,7 @@ $fixture = [
         ['name'=>'rider-realtime-map','login'=>$tableOwner->email,'password'=>$password,'loginPath'=>'/pos/login',
             'paths'=>['/pos/riders/tracking'],'markers'=>['Synthetic Live Rider'],
             'riderRealtime'=>['id'=>$riderLive->id,'token'=>$riderLiveToken]],
-        ['name'=>'admin-live-ops-readability','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/live-ops'],'markers'=>['Live Ops'],'liveOpsReadability'=>true],
+        ['name'=>'admin-live-ops-readability','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/live-ops'],'markers'=>['Live Ops'],'liveOpsReadability'=>true,'liveOpsProducts'=>$liveOpsProducts],
         ['name'=>'admin-company-directory-contrast','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies?search=Synthetic%20Contrast'],'expectedPaths'=>['/admin/companies'],'markers'=>['Synthetic Contrast Owner'],'companyDirectoryContrast'=>true,'contrastProofCompanyId'=>$b01Cases[1366]['companyId']],
         ['name'=>'admin-dashboard-details','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/dashboard'],'markers'=>['Admin Dashboard'],'dashboardDetails'=>true,'previewDocuments'=>$adminPreviewDocuments,'invoicePreviewCsp'=>$adminPreviewCsp],
         ['name' => 'customer-amount-audit', 'login' => $amountOwner->email, 'password' => $password, 'loginPath' => '/pos/login',

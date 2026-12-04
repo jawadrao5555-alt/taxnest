@@ -2,13 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdminAuditLog;
 use App\Models\AdminUser;
+use App\Models\Company;
+use App\Models\HrAttendanceCorrection;
 use App\Models\HrEmployee;
 use App\Models\HrFieldDutyRequest;
 use App\Models\HrLeaveRequest;
 use App\Models\HrOrganization;
 use App\Models\HrPolicyVersion;
 use App\Models\HrShiftAssignment;
+use App\Models\Subscription;
 use App\Models\User;
 use App\Services\TwoStepLogin;
 use Carbon\CarbonImmutable;
@@ -35,6 +39,7 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->actingAs($admin, 'admin')->post('/admin/hr-workspaces', $data + ['user_id' => $employee->id])
             ->assertRedirect('/admin/hr-workspaces');
         $workspace = HrOrganization::query()->sole();
+        $this->assertNull($workspace->linked_company_id);
         $this->assertDatabaseHas('hr_organization_memberships', ['organization_id' => $workspace->id, 'user_id' => $owner->id, 'role' => 'owner']);
 
         $grant = ['role' => 'employee', 'user_id' => $employee->id];
@@ -53,6 +58,45 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'hr_membership_revoked', 'target_id' => $membership->id]);
         $this->patch($url.'/'.$membership->id, ['active' => '1'])->assertRedirect($url);
         $this->assertTrue($membership->refresh()->active);
+    }
+
+    public function test_super_administrator_can_link_only_an_existing_company_of_the_selected_owner(): void
+    {
+        $this->withoutVite();
+        $company = Company::create(['name' => 'Fictional shop', 'ntn' => '7000001', 'product_type' => 'pos',
+            'status' => 'approved', 'company_status' => 'active']);
+        $other = Company::create(['name' => 'Fictional second shop', 'ntn' => '7000002', 'product_type' => 'pos',
+            'status' => 'approved', 'company_status' => 'active']);
+        $owner = User::factory()->create(['company_id' => $company->id, 'role' => 'company_admin']);
+        $employee = User::factory()->create(['company_id' => $company->id, 'role' => 'employee']);
+        $subscription = Subscription::create([
+            'company_id' => $company->id, 'billing_cycle' => 'annual', 'start_date' => now()->toDateString(),
+            'end_date' => now()->addYear()->toDateString(), 'active' => true, 'final_price' => 19999,
+        ]);
+        $admin = AdminUser::create(['role' => 'super_admin', 'name' => 'Fixture link approver',
+            'email' => 'link-approver@example.test', 'password' => 'SyntheticOnly123!']);
+        $input = ['name' => 'Fictional HR workspace', 'timezone' => 'Asia/Karachi', 'owner_id' => $owner->id,
+            'linked_company_id' => $company->id];
+
+        $this->actingAs($admin, 'admin')->postJson('/admin/hr-workspaces', array_replace($input, ['linked_company_id' => $other->id]))
+            ->assertUnprocessable()->assertJsonValidationErrors('linked_company_id');
+        $this->postJson('/admin/hr-workspaces', array_replace($input, ['owner_id' => $employee->id]))
+            ->assertUnprocessable()->assertJsonValidationErrors('linked_company_id');
+        $this->assertDatabaseCount('hr_organizations', 0);
+
+        $this->post('/admin/hr-workspaces', $input)->assertRedirect('/admin/hr-workspaces');
+        $workspace = HrOrganization::query()->sole();
+        $this->assertTrue($workspace->linkedCompany->is($company));
+        $this->assertEquals($company->id, AdminAuditLog::query()->where('action', 'hr_workspace_created')->sole()->metadata['linked_company_id']);
+        $this->get('/admin/hr-workspaces')->assertOk()->assertSee('Fictional shop')
+            ->assertSee(route('saas.admin.companies.show', ['id' => $company->id]), false);
+
+        $this->postJson('/admin/hr-workspaces', $input)->assertUnprocessable()->assertJsonValidationErrors('linked_company_id');
+        $this->assertDatabaseCount('hr_organizations', 1);
+        $this->assertDatabaseCount('hr_organization_memberships', 1);
+        $this->assertSame('pos', $company->refresh()->product_type);
+        $this->assertDatabaseHas('subscriptions', ['id' => $subscription->id, 'active' => true, 'final_price' => 19999]);
+        $this->actingAs($employee, 'hr')->get('/hr/workspaces/'.$workspace->id)->assertForbidden();
     }
 
     public function test_hr_login_requires_an_active_explicit_membership_and_shared_factor(): void
@@ -150,6 +194,98 @@ final class HrWorkspaceRuntimeTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('work_date');
         $this->assertDatabaseCount('hr_shift_assignments', 2);
         $this->assertSame(1, (int) $shift->refresh()->policy_version_id);
+    }
+
+    public function test_approved_attendance_correction_updates_the_report_and_retains_the_original(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 03:00:00', 'UTC'));
+        $workspace = $this->workspace('Fictional attendance review');
+        $other = $this->workspace('Another fictional workspace');
+        $owner = $this->member($workspace, 'owner');
+        $outside = $this->member($other, 'owner');
+        $employee = $this->member($workspace, 'employee');
+        $coworker = $this->member($workspace, 'employee');
+        $profile = $this->profile($workspace, $employee, 'Fictional employee');
+        $base = '/hr/workspaces/'.$workspace->id;
+
+        $this->actingAs($owner, 'hr')->post($base.'/shifts', [
+            'employee_id' => $profile->id, 'work_date' => '2027-01-04', 'starts_at' => '09:00', 'ends_at' => '17:00',
+        ])->assertRedirect();
+        $shift = HrShiftAssignment::query()->sole();
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 04:10:00', 'UTC'));
+        $url = $base.'/shifts/'.$shift->id;
+        $recorded = ['action' => 'check_in', 'request_key' => (string) Str::uuid()];
+        $this->actingAs($employee, 'hr')->post($url.'/punch', $recorded)->assertRedirect();
+        $this->get($base)->assertOk()->assertSee('Late by 10 min')->assertSee('Request time correction');
+
+        $claim = [
+            'action' => 'check_in', 'request_key' => (string) Str::uuid(),
+            'corrected_at' => '2027-01-04T09:02', 'reason' => 'Fictional device clock correction',
+        ];
+        $this->actingAs($coworker, 'hr')->postJson($url.'/correction', $claim)->assertNotFound();
+        $this->actingAs($employee, 'hr')->get($url.'/correction')->assertOk()->assertSee('Actual time (Asia/Karachi)');
+        $this->post($url.'/correction', $claim)->assertRedirect($base.'/attendance-corrections');
+        $this->post($url.'/correction', array_replace($claim, ['request_key' => strtoupper($claim['request_key'])]))->assertRedirect();
+        $this->postJson($url.'/correction', array_replace($claim, ['reason' => 'Altered reason']))
+            ->assertUnprocessable()->assertJsonValidationErrors('request_key');
+        $this->get($base)->assertOk()->assertSee('Late by 10 min')->assertDontSee('Approved check-in correction');
+        $correction = HrAttendanceCorrection::query()->sole();
+        $review = '/attendance-corrections/'.$correction->id;
+        $this->patchJson($base.$review, ['decision' => 'approved'])->assertForbidden();
+        $this->actingAs($outside, 'hr')->patchJson('/hr/workspaces/'.$other->id.$review, ['decision' => 'approved'])->assertNotFound();
+        $this->actingAs($coworker, 'hr')->get($base.'/attendance-corrections')->assertOk()->assertDontSee($claim['reason']);
+        $this->actingAs($owner, 'hr')->get($base.'/attendance-corrections')->assertOk()->assertSee($claim['reason']);
+        $this->patch($base.$review, ['decision' => 'approved'])->assertRedirect();
+        $this->patch($base.$review, ['decision' => 'approved'])->assertRedirect();
+        $this->patchJson($base.$review, ['decision' => 'rejected'])->assertUnprocessable()->assertJsonValidationErrors('decision');
+        $this->assertDatabaseHas('hr_attendance_corrections', [
+            'id' => $correction->id, 'status' => 'approved', 'decided_by' => $owner->id, 'corrected_at_utc' => '2027-01-04 04:02:00',
+        ]);
+        $this->actingAs($employee, 'hr')->get($base)->assertOk()->assertSee('On time')->assertSee('Approved check-in correction')
+            ->assertSee('09:10')->assertSee('09:02');
+        $this->post($url.'/punch', $recorded)->assertRedirect();
+        $this->assertDatabaseCount('hr_attendance_punches', 1);
+        $this->assertDatabaseHas('hr_attendance_punches', ['shift_id' => $shift->id, 'occurred_at_utc' => '2027-01-04 04:10:00']);
+    }
+
+    public function test_missed_punch_corrections_require_a_separate_reviewer_and_ordered_times(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 01:00:00', 'UTC'));
+        $workspace = $this->workspace('Fictional evening shift');
+        $worker = $this->member($workspace, 'owner');
+        $reviewer = $this->member($workspace, 'hr_admin');
+        $profile = $this->profile($workspace, $worker, 'Fictional owner-employee');
+        $base = '/hr/workspaces/'.$workspace->id;
+        $this->actingAs($worker, 'hr')->post($base.'/shifts', [
+            'employee_id' => $profile->id, 'work_date' => '2027-01-04', 'starts_at' => '22:00', 'ends_at' => '06:00',
+        ])->assertRedirect();
+        $shift = HrShiftAssignment::query()->sole();
+        $url = $base.'/shifts/'.$shift->id;
+        $this->travelTo(CarbonImmutable::parse('2027-01-05 02:00:00', 'UTC'));
+        $claim = ['action' => 'check_out', 'request_key' => (string) Str::uuid(), 'corrected_at' => '2027-01-05T06:02', 'reason' => 'Missed time entry'];
+        $this->postJson($url.'/correction', array_replace($claim, ['corrected_at' => '2027-01-05T07:01']))
+            ->assertUnprocessable()->assertJsonValidationErrors('corrected_at');
+        $this->post($url.'/correction', $claim)->assertRedirect();
+        $checkout = HrAttendanceCorrection::query()->sole();
+        $decision = $base.'/attendance-corrections/';
+        $this->patchJson($decision.$checkout->id, ['decision' => 'approved'])->assertForbidden();
+        $this->actingAs($reviewer, 'hr')->patchJson($decision.$checkout->id, ['decision' => 'approved'])
+            ->assertUnprocessable()->assertJsonValidationErrors('decision');
+
+        $this->actingAs($worker, 'hr')->post($url.'/correction', array_replace($claim, [
+            'action' => 'check_in', 'request_key' => (string) Str::uuid(), 'corrected_at' => '2027-01-04T22:01',
+        ]))->assertRedirect();
+        $arrival = HrAttendanceCorrection::query()->where('action', 'check_in')->sole();
+        $this->actingAs($reviewer, 'hr')->patch($decision.$arrival->id, ['decision' => 'approved'])->assertRedirect();
+        $this->actingAs($worker, 'hr')->post($url.'/punch', ['action' => 'check_out', 'request_key' => (string) Str::uuid()])->assertRedirect();
+        $this->actingAs($reviewer, 'hr')->patch($decision.$checkout->id, ['decision' => 'approved'])->assertRedirect();
+        $this->actingAs($worker, 'hr')->postJson($url.'/punch', ['action' => 'check_out', 'request_key' => (string) Str::uuid()])
+            ->assertUnprocessable()->assertJsonValidationErrors('action');
+        $this->get($base)->assertOk()->assertSee('Approved check-in correction')->assertSee('Approved check-out correction');
+        $this->assertDatabaseCount('hr_attendance_punches', 1);
+        $this->assertDatabaseHas('hr_attendance_punches', [
+            'shift_id' => $shift->id, 'action' => 'check_out', 'occurred_at_utc' => '2027-01-05 02:00:00',
+        ]);
     }
 
     public function test_leave_requests_require_another_reviewer_isolate_tenants_and_preserve_quota_on_failure(): void

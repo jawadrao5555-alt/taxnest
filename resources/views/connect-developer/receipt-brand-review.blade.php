@@ -27,7 +27,7 @@ section img {display:block;max-width:100%;width:auto;max-height:96px} h1,h2,p,st
 @empty <p>Standard receipt branding is in use.</p> @endforelse
 @if ($panel !== 'admin')
 <section><h2>Submit artwork for review</h2>
-<form method="post" enctype="multipart/form-data" action="{{ route('connect.receipt-brand.'.$panel.'.stage') }}">@csrf
+<form method="post" enctype="multipart/form-data" action="{{ route('connect.receipt-brand.'.$panel.'.stage', $panel === 'schoolerp' ? [$branch->id] : []) }}">@csrf
 <input type="hidden" name="selected_branch" value="{{ $branch->id }}">
 <label>Display name <input name="display_name" required maxlength="80" value="{{ old('display_name') }}"></label>
 <label>Accent color <input type="color" name="accent" value="#1d4ed8" required></label>

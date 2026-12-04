@@ -63,6 +63,8 @@ final class ConnectReceiptBrandTest extends TestCase
         config(['taxnest-connect.enabled' => true, 'taxnest-connect-branding.receipts_enabled' => true]);
         $this->getJson($path)->assertForbidden();
         $this->enable($company);
+        $this->withoutVite();
+        $this->get('/health/settings')->assertOk()->assertSee('Connect receipt artwork')->assertSee($path, false);
         $ownerView = $this->get($path)->assertOk()->assertSee('Submit artwork for review')->assertDontSee('Approve artwork');
         $this->post($path, $form() + ['logo_url' => 'https://example.test/tracker'])->assertUnprocessable();
         $this->post($path, array_replace($form(), ['selected_branch' => (string) $foreignBranch]))->assertConflict();
@@ -177,6 +179,34 @@ final class ConnectReceiptBrandTest extends TestCase
         $this->post($adminPath.'/'.$current->id.'/reject')->assertRedirect();
         self::assertSame(0, DB::table(ReceiptBrand::TABLE)->where('state', 'approved')->count());
         $this->assertDatabaseCount('connect_invoice_inbox', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_standalone_school_owner_stages_selected_campus_art_without_creating_fiscal_or_school_activity(): void
+    {
+        [$school, $first, $owner] = $this->tenant(5);
+        $school->forceFill(['erps_vertical' => \App\Support\NestErps::SCHOOL, 'health_org_type' => null])->save();
+        $owner->forceFill(['role' => 'company_admin', 'health_role' => null])->save();
+        [$elsewhere, $foreign] = $this->tenant(6);
+        $this->enable($school);
+        $path = fn ($campus) => "/school-erp/connect/campuses/{$campus}/receipt-branding";
+        $this->actingAs($owner, \App\Support\SchoolErpPanel::GUARD)->withoutVite();
+        $this->get('/school-erp/dashboard?campus_id='.$first)->assertOk()->assertSee($path($first), false);
+        $this->get('/school-erp/dashboard')->assertOk()->assertDontSee($path($first), false);
+        $this->get($path($first))->assertOk()->assertSee('Submit artwork for review')->assertDontSee('Approve artwork');
+        $this->getJson($path($foreign))->assertNotFound();
+        $input = fn ($id) => ['selected_branch' => (string) $id, 'display_name' => 'Fictional Campus',
+            'accent' => '#452397', 'logo' => $this->upload()];
+        $this->post($path($first), $input($foreign))->assertConflict();
+        $this->post($path($first), $input($first))->assertRedirect($path($first));
+        $this->assertDatabaseHas(ReceiptBrand::TABLE, ['company_id' => $school->id, 'branch_id' => $first, 'state' => 'staged']);
+        $this->assertDatabaseCount('connect_invoice_inbox', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+        $this->assertDatabaseCount('school_erp_students', 0);
+        $owner->forceFill(['role' => 'viewer'])->save();
+        $this->post($path($first), $input($first), ['Accept' => 'application/json'])->assertForbidden();
+        $owner->forceFill(['role' => 'school_family'])->save();
+        $this->getJson($path($first))->assertForbidden();
         Http::assertNothingSent();
     }
 

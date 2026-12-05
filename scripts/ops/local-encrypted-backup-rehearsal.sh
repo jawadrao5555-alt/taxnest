@@ -66,24 +66,31 @@ EOF
 (cd "$SOURCE" && sha256sum migration-state.txt records.ndjson | LC_ALL=C sort > checksums.sha256)
 TAR="$WORK/synthetic-backup.tar"
 ARCHIVE="$WORK/synthetic-backup.tar.enc"
-MASTER_KEY="$WORK/ephemeral-master-key"
 ENC_KEY="$WORK/encryption-key"
 MAC_KEY="$WORK/authentication-key"
-# Independent encryption/authentication keys are HMAC-derived from this
-# ephemeral local-only master key and are removed with the temporary directory.
-LC_ALL=C head -c 32 </dev/urandom >"$MASTER_KEY"
-chmod 0600 "$MASTER_KEY"
-printf 'taxnest-local-archive-encryption-v1' | openssl dgst -sha256 -mac HMAC -macopt "key:file:$MASTER_KEY" -binary >"$ENC_KEY"
-printf 'taxnest-local-archive-authentication-v1' | openssl dgst -sha256 -mac HMAC -macopt "key:file:$MASTER_KEY" -binary >"$MAC_KEY"
+# OpenSSL file passwords are line-oriented. Use printable random bytes.
+# The two independent keys never appear in process arguments.
+command -v python3 >/dev/null
+openssl rand -hex 32 >"$ENC_KEY"
+openssl rand -out "$MAC_KEY" 32
 chmod 0600 "$ENC_KEY" "$MAC_KEY"
+archive_mac() {
+    python3 - "$MAC_KEY" "$1" <<'PY'
+import hmac, pathlib, sys
+key = pathlib.Path(sys.argv[1]).read_bytes()
+if len(key) != 32:
+    raise ValueError("Invalid rehearsal key")
+print(hmac.digest(key, pathlib.Path(sys.argv[2]).read_bytes(), "sha256").hex())
+PY
+}
 tar -C "$SOURCE" -cf "$TAR" migration-state.txt records.ndjson checksums.sha256
 openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$TAR" -out "$ARCHIVE" -pass "file:$ENC_KEY"
-openssl dgst -sha256 -mac HMAC -macopt "key:file:$MAC_KEY" -r "$ARCHIVE" | awk '{print $1}' >"$ARCHIVE.hmac"
+archive_mac "$ARCHIVE" >"$ARCHIVE.hmac"
 verify_hmac() {
     local ciphertext="$1" expected actual
     expected="$(cat "$ciphertext.hmac")"
     [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
-    actual="$(openssl dgst -sha256 -mac HMAC -macopt "key:file:$MAC_KEY" -r "$ciphertext" | awk '{print $1}')"
+    actual="$(archive_mac "$ciphertext")"
     [[ "$actual" == "$expected" ]]
 }
 # Simulate an independent recovery site: move only the encrypted archive, then

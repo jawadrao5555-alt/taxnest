@@ -79,3 +79,13 @@ test('PRA IMS callback forwards only matching explicit central evidence', () => 
  assert.deepEqual(resultOnly({FBRInvoiceNumber: ack.FBRInvoiceNumber, ...evidence}, options),
    {InvoiceNumber: ack.FBRInvoiceNumber});
 });
+
+test('409 slows only conflicting claims, expires and never blocks another terminal',async()=>{
+ let now=0,calls=0;
+ const sync=createBridge({directory:os.tmpdir(),now:()=>now,axios:{post:async()=>{
+  calls++;throw Object.assign(new Error('conflict'),{response:{status:409}});
+ }}});
+ await sync(config);await sync(config);assert.equal(calls,1);
+ await sync({...config,deviceUid:'another'});assert.equal(calls,2);
+ now=61000;await sync(config);assert.equal(calls,3);
+});

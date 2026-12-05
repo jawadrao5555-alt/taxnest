@@ -48,6 +48,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Actual Windows pairing state machine and release identity
         run: node --test pra-agent/test/company-pairing.test.js pra-agent/test/renderer-buttons.test.js pra-agent/test/release-manifest.test.js pra-agent/test/diagnostic-buffer.test.js pra-agent/test/agent-diagnostic-heartbeat.test.js
+      - name: Verify locked packaging dependencies against ASAR and Windows paths
+        run: node --test pra-agent/test/packaging-glob-compat.test.js
       - name: Check the Windows print monitor against the runner spooler without printing
         run: node --test pra-agent/test/windows-print-monitor.test.js
       - name: Build actual disposable Windows installer and portable package; publish never

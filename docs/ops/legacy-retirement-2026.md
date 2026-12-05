@@ -10,3 +10,21 @@ Target taxnest.pk for all new installs, public links, APIs and mail. Keep the le
 - [ ] Inventory Desktop, Rider, Caller, Waiter, PWA, DI integrations, callbacks, app updates and bookmarks. Move one outlet at a time. Reconcile browser-origin storage, unsent bills, KOT, cash and callbacks before changing hostname. Never clear old storage or redirect API POSTs blindly.
 - [ ] Verify each device on the new origin, including dormant counters when they return. Compare aggregate traffic and reconcile one real transaction per pilot. Restore the previous endpoint if errors increase, without submitting again.
 - [ ] Only retire compatibility routes after all dependencies are accounted for, mail and restores pass and a representative traffic window is clear. Preserve domain ownership and HTTPS redirects for residual links. Update the Phase 1 probe expectations at cutover. Record final evidence before closing.
+
+
+## Check the observation window
+
+Feed the complete, deduplicated, decompressed legacy combined logs to
+`LC_ALL=C python3 scripts/ops/legacy-traffic.py --window 2026-12-01 2026-12-30`
+using the actual first and last completed Pakistan dates. Enable shell pipefail
+and check decompression errors. Dates are inclusive. The reader converts Apache
+offsets to PKT and reports daily category, method class and status counts.
+Undated rows, malformed requests inside the window and days without records
+cause a nonzero exit. Investigate missing coverage privately. Without the flag
+the original aggregate format remains available.
+
+Success only establishes that each requested date has records and the input
+passed parsing. Verify rotation completeness and partial-day outages separately.
+Review reads, writes, error responses and unknown traffic. Restart observation
+after any remaining dependency moves. Never infer a customer identity from
+request volume or approve retirement from this report alone.

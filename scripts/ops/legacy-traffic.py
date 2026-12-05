@@ -1,5 +1,7 @@
 """Count Apache combined-log requests from stdin without retaining identifiers."""
+import argparse
 import collections
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import sys
@@ -7,7 +9,9 @@ from urllib.parse import urlsplit
 
 
 def classify(line):
-    match = re.search(r'"([A-Z]+) ([^ "]+) HTTP/[0-9.]+" ([0-9]{3}) ', line)
+    # Only the first quoted field can be the request. Never recover a
+    # malformed request by matching an attacker-controlled user agent.
+    match = re.match(r'^[^"]*"([A-Z]+) ([^ "]+) HTTP/[0-9]+(?:\.[0-9]+)?" ([1-5][0-9]{2}) (?:[0-9]+|-)(?:\s|$)', line)
     if not match:
         return "unparsed"
     method, target, status = match.groups()
@@ -24,7 +28,46 @@ def classify(line):
     return " ".join((category, "read" if method in ("GET", "HEAD") else "write-or-other", status))
 
 
+PKT = timezone(timedelta(hours=5))
+
+
+def summarize(lines, start=None, end=None):
+    counts = collections.Counter()
+    days = {}
+    if start is not None:
+        if end is None or not 0 <= (end - start).days < 366:
+            raise ValueError("Choose an inclusive window of 1 to 366 days")
+        days = {(start + timedelta(days=i)).isoformat(): collections.Counter()
+                for i in range((end - start).days + 1)}
+    for line in lines:
+        group = classify(line)
+        if start is not None:
+            stamp = re.match(r'^[^"]*?\[([^\]"]+)\]\s+"', line)
+            try:
+                if not stamp:
+                    raise ValueError
+                day = datetime.strptime(stamp[1], "%d/%b/%Y:%H:%M:%S %z").astimezone(PKT).date().isoformat()
+            except (ValueError, OverflowError):
+                counts["unparsed"] += 1
+                continue
+            if day not in days:
+                continue
+            days[day][group] += 1
+        counts[group] += 1
+    result = dict(total=sum(counts.values()), groups=counts)
+    if start is not None:
+        result.update(days_pkt=days, missing_days=[d for d, groups in days.items() if not groups])
+    return result, bool(counts and "unparsed" not in counts and all(days.values()))
+
+
 if __name__ == "__main__":
-    counts = collections.Counter(classify(line) for line in sys.stdin)
-    print(json.dumps(dict(total=sum(counts.values()), groups=counts), sort_keys=True))
-    sys.exit(int(not counts or "unparsed" in counts))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--window", nargs=2, type=date.fromisoformat, metavar=("START", "END"),
+                        help="inclusive Pakistan dates YYYY-MM-DD, up to 366 days")
+    args = parser.parse_args()
+    try:
+        report, valid = summarize(sys.stdin, *(args.window or ()))
+    except ValueError as error:
+        parser.error(str(error))
+    print(json.dumps(report, sort_keys=True))
+    sys.exit(int(not valid))

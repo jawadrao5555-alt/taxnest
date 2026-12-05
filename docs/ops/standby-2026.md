@@ -8,3 +8,9 @@ Start with scripts/ops/production-backup-restore.sh in dry-run mode. No standby 
 - [ ] Verify per-tenant counts, ledger totals, attachments and outboxes. Measure replication lag. Keep standby read-only with schedulers and dispatch disabled.
 - [ ] Rehearse fencing the original writer before promotion. If fencing or replication position is uncertain, pause writes and reconcile. Never run two fiscal dispatchers. Route traffic only after health and data checks.
 - [ ] Measure recovery time and loss against agreed targets. Rebuild the former primary from the new writer, reconcile and rehearse failback before automatic promotion.
+
+The local rehearsal now rejects altered ciphertext and malformed authentication
+tags before decryption. It also compares restored IDs and integer amounts by
+synthetic tenant. Both tenants total 303 minor units, so totals alone would miss
+some mix-ups. This checks the fixed fixture only. Real restore isolation, database
+constraints, attachments, outboxes, recovery time and data loss remain unverified.

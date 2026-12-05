@@ -37,7 +37,7 @@ DRY RUN — no files, database connections, credentials, or network calls.
 Would create a new private temporary directory containing only three fixed
 synthetic records and a migration marker; archive it with OpenSSL AES-256-CBC,
 PBKDF2 and a random ephemeral key; decrypt into another temporary directory;
-compare checksums, migration marker, and count.
+compare checksums, migration marker, tenant assignments and amounts.
 Run with: bash scripts/ops/local-encrypted-backup-rehearsal.sh --local-synthetic --execute
 PLAN
     exit 0
@@ -59,9 +59,9 @@ schema_version=synthetic-2026-09-16
 environment=local-synthetic-only
 EOF
 cat >"$SOURCE/records.ndjson" <<'EOF'
-{"fixture_id":"alpha","amount_minor":101}
-{"fixture_id":"bravo","amount_minor":202}
-{"fixture_id":"charlie","amount_minor":303}
+{"fixture_id":"alpha","amount_minor":101,"tenant":"green"}
+{"fixture_id":"bravo","amount_minor":202,"tenant":"green"}
+{"fixture_id":"charlie","amount_minor":303,"tenant":"blue"}
 EOF
 (cd "$SOURCE" && sha256sum migration-state.txt records.ndjson | LC_ALL=C sort > checksums.sha256)
 TAR="$WORK/synthetic-backup.tar"
@@ -75,23 +75,23 @@ openssl rand -hex 32 >"$ENC_KEY"
 openssl rand -out "$MAC_KEY" 32
 chmod 0600 "$ENC_KEY" "$MAC_KEY"
 archive_mac() {
-    python3 - "$MAC_KEY" "$1" <<'PY'
+    python3 - "$MAC_KEY" "$@" <<'PY'
 import hmac, pathlib, sys
 key = pathlib.Path(sys.argv[1]).read_bytes()
 if len(key) != 32:
     raise ValueError("Invalid rehearsal key")
-print(hmac.digest(key, pathlib.Path(sys.argv[2]).read_bytes(), "sha256").hex())
+tag = hmac.digest(key, pathlib.Path(sys.argv[2]).read_bytes(), "sha256").hex()
+if len(sys.argv) == 4:
+    supplied = pathlib.Path(sys.argv[3]).read_bytes()
+    sys.exit(0 if hmac.compare_digest(supplied, (tag + "\n").encode("ascii")) else 1)
+print(tag)
 PY
 }
 tar -C "$SOURCE" -cf "$TAR" migration-state.txt records.ndjson checksums.sha256
 openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$TAR" -out "$ARCHIVE" -pass "file:$ENC_KEY"
 archive_mac "$ARCHIVE" >"$ARCHIVE.hmac"
 verify_hmac() {
-    local ciphertext="$1" expected actual
-    expected="$(cat "$ciphertext.hmac")"
-    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
-    actual="$(archive_mac "$ciphertext")"
-    [[ "$actual" == "$expected" ]]
+    archive_mac "$1" "$1.hmac"
 }
 # Simulate an independent recovery site: move only the encrypted archive, then
 # remove every original synthetic record and plaintext tar before restoration.
@@ -108,6 +108,12 @@ cp -- "$TRANSFERRED_ARCHIVE.hmac" "$WORK/tampered.tar.enc.hmac"
 printf '\0' >>"$WORK/tampered.tar.enc"
 if verify_hmac "$WORK/tampered.tar.enc"; then
     echo "ERROR: tampered ciphertext passed authentication." >&2
+    exit 1
+fi
+cp -- "$TRANSFERRED_ARCHIVE" "$WORK/tampered.tar.enc"
+printf '\0' >>"$WORK/tampered.tar.enc.hmac"
+if verify_hmac "$WORK/tampered.tar.enc"; then
+    echo "ERROR: malformed authentication tag was accepted." >&2
     exit 1
 fi
 verify_hmac "$TRANSFERRED_ARCHIVE" || { echo "ERROR: transferred ciphertext failed authentication." >&2; exit 1; }
@@ -138,6 +144,23 @@ fi
 [[ "$(grep -c '^schema_version=synthetic-2026-09-16$' "$RESTORED/migration-state.txt")" -eq 1 ]]
 [[ "$(wc -l <"$RESTORED/records.ndjson")" -eq 3 ]]
 [[ "$(cut -d'"' -f4 "$RESTORED/records.ndjson" | LC_ALL=C sort | tr '\n' ' ')" == "alpha bravo charlie " ]]
+
+# Both tenants total 303. Even unchanged counts and totals must not hide a
+# swapped record, so compare each tenant's exact record identities and amounts.
+python3 - "$RESTORED/records.ndjson" <<'PY'
+import json, pathlib, sys
+
+expected = {"green": {"alpha": 101, "bravo": 202}, "blue": {"charlie": 303}}
+actual = {}
+for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    row = json.loads(line)
+    records = actual.setdefault(row["tenant"], {})
+    if row["fixture_id"] in records or type(row["amount_minor"]) is not int:
+        sys.exit("Invalid synthetic record")
+    records[row["fixture_id"]] = row["amount_minor"]
+if actual != expected:
+    sys.exit("Synthetic tenant reconciliation failed")
+PY
 
 printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 migration=synthetic-2026-09-16 tamper=detected\n' \
     "$(sha256sum "$TRANSFERRED_ARCHIVE" | awk '{print $1}')"

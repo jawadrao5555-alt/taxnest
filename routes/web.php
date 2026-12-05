@@ -1924,6 +1924,9 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/system-control', [AdminSystemController::class, 'index'])->name('saas.admin.system');
     Route::get('/system-control/mysql-health', [AdminSystemController::class, 'mysqlHealth'])->name('saas.admin.system.mysql-health');
     Route::post('/system-control/{key}/toggle', [AdminSystemController::class, 'toggle'])->name('saas.admin.system.toggle');
+    // Isolated TaxNest Connect branding preview under existing admin authentication.
+    require __DIR__.'/connect-branding-preview.php';
+
     Route::get('/settings', [AdminSettingsController::class, 'index'])->name('saas.admin.settings');
     Route::post('/settings', [AdminSettingsController::class, 'update'])->name('saas.admin.settings.update');
     Route::post('/settings/erp-registration', [AdminSettingsController::class, 'updateErpRegistration'])->name('saas.admin.settings.erp-registration');

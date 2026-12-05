@@ -8,3 +8,17 @@ Start with #551 and #552. Keep each independently releasable through owner appro
 - [ ] For stuck installs, preserve pairing and pending work. Drain printing, close one idle Agent, verify the signed installer, update in place, then verify version, test print and callback. Retain the last working installer for rollback.
 - [ ] Match 409 counts to eligible device profiles without exposing credentials. Review historical ZIP failures separately. Never replay fiscal jobs or uncertain prints automatically.
 - [ ] Pilot on one counter, verify the next genuine sale and reconcile receipts before expanding. Record the deployed SHA, checks and any rollback per release.
+
+## Compare observations without contacting the site
+
+Keep one private JSON-lines file per network and observation period. Append one
+complete probe output per line, including failures. From the repository root run
+`python3 scripts/ops/summarize-public-access.py < observations.jsonl`.
+Test offline with `python3 scripts/ops/test-public-summary.py`.
+
+For each target compare sample counts, failures, curl timeouts and nearest-rank
+p50/p95 seconds for successful requests. TLS and first-byte times are elapsed
+from request start. Null means no successful sample. Exit 0 means all recorded
+checks passed, 1 indicates observed failures and 2 indicates invalid input.
+Check the collection schedule for missing runs separately. These results cannot
+establish certificate expiry, billing health or the cause of a slowdown.

@@ -38,6 +38,7 @@ use Carbon\Carbon;
 class PosProfitFreezeTest extends TestCase
 {
     private int $companyId;
+    private int $nextInvoiceNumber = 10000;
     private Company $company;
     private User $posAdmin;
 
@@ -594,7 +595,7 @@ class PosProfitFreezeTest extends TestCase
     {
         return PosTransaction::create([
             'company_id'    => $this->companyId,
-            'invoice_number' => 'POS-2026-' . rand(10000, 99999),
+            'invoice_number' => 'POS-2026-' . $this->nextInvoiceNumber++,
             'invoice_mode'  => 'pra',
             'status'        => 'completed',
             // applyReportFilters('pra') requires pra_status NOT NULL or

@@ -1976,6 +1976,7 @@ Route::post('/franchise/login', [FranchiseAuthController::class, 'login']);
 Route::post('/franchise/logout', [FranchiseAuthController::class, 'logout'])->name('franchise.logout');
 
 Route::prefix('franchise')->middleware(['franchise.auth'])->group(function () {
+    require __DIR__.'/taxnest-connect-partner.php';
     Route::get('/dashboard', [FranchiseDashboardController::class, 'dashboard'])->name('franchise.dashboard');
     Route::get('/companies', [FranchiseDashboardController::class, 'companies'])->name('franchise.companies');
     Route::get('/revenue', [FranchiseDashboardController::class, 'revenue'])->name('franchise.revenue');
@@ -2722,6 +2723,7 @@ Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval', \App\Ht
     Route::post('/fail-queue/{id}/retry', [FbrPosController::class, 'failQueueRetryOne'])->name('fbrpos.failQueue.retryOne');
     Route::match(['get', 'post'], '/settings/identities', [\App\Http\Controllers\FbrPosIdentityController::class, 'index'])->name('fbrpos.identities');
     Route::match(['get', 'post'], '/settings', [FbrPosController::class, 'fbrSettings'])->name('fbrpos.settings');
+    require __DIR__.'/taxnest-connect-partner-consent.php';
     // 🖥 Desktop Agent — FBR-owned page (Task 1403). MODE-INDEPENDENT: the
     // agent is what makes silent BILL + STORE SLIP printing work, so a cloud
     // shop must be able to pair one too. Minting a key here never touches

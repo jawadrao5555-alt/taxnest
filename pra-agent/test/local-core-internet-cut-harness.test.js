@@ -304,7 +304,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
         clock += 1000;
         const burstDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pra-core-cut-burst-'));
         const burst = engineAt(burstDir);
-        const burstIds = [];
+        const burstCommands = [];
         for (let n = 1; n <= 8; n++) {
             const orderId = 'burst-' + n;
             const snap = Object.assign({}, holdFixture.snapshot, {
@@ -325,11 +325,24 @@ function holdOnce(engine, orderId, snapshot, kot) {
             holdCmd.id = 'order-hold:' + orderId;
             burst.execute(holdCmd);
             burst.execute(holdCmd);
-            burstIds.push(orderId);
+            burstCommands.push(holdCmd);
         }
         const burstKots = Object.values(burst.snapshot().print_queue).filter((j) => j && j.kind === 'kot');
         assert.strictEqual(burstKots.length, 8, 'one local KOT per burst order');
+        const beforeRestart = Object.keys(burst.snapshot().print_queue).sort();
         burst.close();
+        // Reopen the same durable store before any network acknowledgement.
+        // A cashier retry must preserve the original job identities, even out of order.
+        const reopened = new LocalCoreDomain({
+            dataDir: burstDir, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+        });
+        try {
+            for (const held of burstCommands.reverse()) reopened.execute(held);
+            assert.deepStrictEqual(Object.keys(reopened.snapshot().print_queue).sort(), beforeRestart);
+            assert.strictEqual(Object.values(reopened.snapshot().print_queue).filter(j => j.kind === 'kot').length, 8);
+        } finally {
+            reopened.close();
+        }
         fs.rmSync(burstDir, { recursive: true, force: true });
 
         console.log('PASS Local Core internet-cut/reconnect KOT integration harness (outbox, print queue, cloud handoff, reconnect, ack, crash, burst, duplicate guard)');

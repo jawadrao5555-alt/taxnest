@@ -204,3 +204,12 @@ test('only a fresh single-service Delivery with missing contact asks before chec
   assert.equal(ui.confirmDeliveryWithoutContact(),true);
   assert.equal(prompts,2);
 });
+
+test('a pending PRA preview refresh does not block queueing the exact accepted bill', async () => {
+  const {ui,requests,fiscalRequests} = printChain(true);
+  ui.praPrintGrace = () => new Promise(() => {});
+  const printing = ui.printReceipt();
+  fiscalRequests.shift().resolve({});
+  await printing;
+  assert.deepEqual(requests,[['bill',41]]);
+});

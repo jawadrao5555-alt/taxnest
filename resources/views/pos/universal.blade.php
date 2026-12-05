@@ -4281,7 +4281,7 @@ window.addEventListener('popstate', function() {
     {{-- Closes via: X, Close button, "New Sale", OR the auto-close countdown (owner, 23 Jul 2026:  --}}
     {{-- per-company pos_receipt_autoclose_seconds, default 10s, 0 = persistent old behavior).      --}}
     {{-- Hover pauses the countdown; any click/keypress inside cancels it.                          --}}
-    <div x-show="showReceipt" x-cloak x-transition.opacity x-effect="if (!showReceipt) { cancelPendingPrints(); cancelReceiptAutoClose(); stopPraPoll(); }" class="fixed inset-0 bg-gradient-to-br from-green-900/80 via-black/70 to-emerald-900/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+    <div x-show="showReceipt" x-cloak x-transition.opacity x-effect="if (!showReceipt) { cancelReceiptAutoClose(); stopPraPoll(); }" class="fixed inset-0 bg-gradient-to-br from-green-900/80 via-black/70 to-emerald-900/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
         <div class="receipt-modal-enter relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col" style="max-height:92vh;" x-transition.scale.90
              @mouseenter="receiptClosePaused = true" @mouseleave="receiptClosePaused = false" @click="cancelReceiptAutoClose()">
             {{-- Auto-close countdown pill (visible only while the timer runs) --}}
@@ -5637,7 +5637,6 @@ function restaurantPos() {
         // Print-chain session tracker — bumping the epoch invalidates in-flight iframe.onload /
         // afterprint callbacks so late-firing browser events (modal closed mid-sequence) cannot
         // enqueue stray prints. Mirrors restaurant POS engine.
-        printSessionId: 0,
         pendingPrintTimers: [],
         // Registry of attached postMessage listeners — lets us remove them on cancel
         // so long cashier sessions (100s of bills) don't leak window-level listeners.
@@ -6269,7 +6268,7 @@ function restaurantPos() {
             // PWA auto-update guard: hold the auto-reload while a sale is mid-flight
             // (items in cart, pay modal open, submitting, or the persistent receipt
             // popup still on screen) — pwa-update toast retries afterwards.
-            window.tnPwaUpdateHold = () => (this.cart && this.cart.length > 0) || this.showPayModal || this.showReceipt || this.submitting;
+            window.tnPwaUpdateHold = () => (this.cart && this.cart.length > 0) || this.showPayModal || this.showReceipt || this.submitting || this.printChainBusy();
         },
         async _autoSyncTick(force = false) {
             if (this._autoSyncBusy) return;
@@ -11687,7 +11686,17 @@ function restaurantPos() {
             this.processPayment('cash');
         },
 
+        confirmDeliveryWithoutContact() {
+            if (!this.isRestaurantMode || this.orderType !== 'delivery' || this.payingHeldOrderId
+                || this.hasMixedService() || !this.cart.length) return true;
+            if (this.orderCustomerPhone?.trim() && this.selectedDeliveryAddress?.trim()) return true;
+            return window.confirm(@json(__('pos-checkout.delivery_without_contact_confirm')));
+        },
+
         async processPayment(method) {
+            if (this.submitting) return;
+            if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
+            if (this.submitting || !this.confirmDeliveryWithoutContact()) return;
             if (this.staffDiscount) {
                 if (!this.staffDiscount.employee_id || this.staffDiscount.reason.trim().length < 3 || this.saveAsProvisional) { this.showToast(window.TXT.sale_staff_payment_instructions, 'error'); return; }
                 if (this.staffDiscountRequest && this.staffDiscountRequest.status !== 'approved') { this.showToast(window.TXT.sale_staff_check_before_payment, 'error'); return; }
@@ -11695,7 +11704,6 @@ function restaurantPos() {
                 return await this.processPaymentManual(method, false, !this.payPrintReceipt);
             }
             if (!this.confirmRecalledAdditions()) return;
-            if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
             if (this.hasMixedService() && this.hasDeliveryPortion() && (!this.orderCustomerPhone || !this.selectedDeliveryAddress?.trim())) { this.showToast(window.TXT.fulfill_delivery_contact, 'error'); return; }
             if (this.submitting) return;
             if (this.incomingOrderId && this.recalledCartDirty() && !await this.saveIncomingOrder()) return;
@@ -12399,8 +12407,7 @@ function restaurantPos() {
             this.showReceipt = false;
         },
 
-        // Cancelable timer registry — prevents stray prints firing after the cashier closes
-        // the receipt modal mid-sequence. Mirrors restaurant POS engine.
+        // Track print work so POS navigation can wait for it to drain.
         queuePrintTimer(fn, delay) {
             const id = setTimeout(() => {
                 this.pendingPrintTimers = this.pendingPrintTimers.filter(t => t !== id);
@@ -12409,23 +12416,6 @@ function restaurantPos() {
             this.pendingPrintTimers.push(id);
             return id;
         },
-        cancelPendingPrints() {
-            // Bumping the session epoch invalidates any in-flight iframe.onload / afterprint
-            // callbacks captured under the prior epoch.
-            this.printSessionId++;
-            this.pendingPrintTimers.forEach(id => clearTimeout(id));
-            this.pendingPrintTimers = [];
-            // Remove any postMessage listeners attached by _printViaIframe — prevents
-            // long-session listener accumulation across many sales.
-            this.printMessageHandlers.forEach(h => {
-                try { window.removeEventListener('message', h); } catch (e) {}
-            });
-            this.printMessageHandlers = [];
-            ['print-receipt-frame', 'print-kot-frame'].forEach(id => {
-                const fr = document.getElementById(id);
-                if (fr) { fr.onload = null; }
-            });
-        },
 
         // Hidden-iframe print engine — postMessage-based chain.
         // Receipt template (`/pos/restaurant/receipt/...?auto_print=1&_signal=...`) calls
@@ -12433,16 +12423,12 @@ function restaurantPos() {
         // Parent waits for the signal before chaining the next print, so KOT NEVER fires
         // before the receipt dialog is dismissed (Chrome blocks parent JS during print).
         _printViaIframe(frameId, url, popupSpec, onAfterPrint) {
-            const sessionAtCall = this.printSessionId;
-            const isStale = () => sessionAtCall !== this.printSessionId;
             const signal = frameId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-            let frame = document.getElementById(frameId);
-            if (!frame) {
-                frame = document.createElement('iframe');
-                frame.id = frameId;
-                frame.style.cssText = 'position:fixed;width:0;height:0;border:none;left:-9999px;top:-9999px;';
-                document.body.appendChild(frame);
-            }
+            // A later print of the same type must not replace an in-flight document.
+            const frame = document.createElement('iframe');
+            frame.id = signal;
+            frame.style.cssText = 'position:fixed;width:0;height:0;border:none;left:-9999px;top:-9999px;';
+            document.body.appendChild(frame);
             const removeHandler = () => {
                 window.removeEventListener('message', messageHandler);
                 this.printMessageHandlers = this.printMessageHandlers.filter(h => h !== messageHandler);
@@ -12472,14 +12458,13 @@ function restaurantPos() {
                         if (ae && ae.tagName === 'IFRAME') ae.blur();
                         window.focus();
                     } catch (err) {}
-                    if (isStale()) return;
+                    frame.remove();
                     if (typeof onAfterPrint === 'function') onAfterPrint(result);
                 };
             })();
             const messageHandler = (e) => {
                 if (!e.data || e.data.type !== 'pos_print_done' || e.data.signal !== signal) return;
                 if (e.source !== frame.contentWindow || e.origin !== window.location.origin) return;
-                if (isStale()) { removeHandler(); return; }
                 this.queuePrintTimer(() => fireOnce({accepted: e.data.reason === 'afterprint'}), 50);
             };
             window.addEventListener('message', messageHandler);
@@ -12491,10 +12476,6 @@ function restaurantPos() {
                 + (url.includes('?') ? '&' : '?')
                 + '_t=' + Date.now()
                 + '&_signal=' + encodeURIComponent(signal);
-            frame.onload = () => {
-                if (isStale()) return;
-                // Iframe's own window.onload fires print() + posts the done signal.
-            };
             frame.src = cacheBustedUrl;
         },
 
@@ -12648,8 +12629,11 @@ function restaurantPos() {
             });
         },
 
-        async printReceipt(onAfterPrint) {
-            if (!this.lastTransactionId) { if (typeof onAfterPrint === 'function') onAfterPrint(); return; }
+        receiptPrintTarget() {
+            return { transactionId: this.lastTransactionId, offline: this.lastIsOffline, restaurant: this.isRestaurantMode };
+        },
+        async printReceipt(onAfterPrint, target = this.receiptPrintTarget()) {
+            if (!target.transactionId) { if (typeof onAfterPrint === 'function') onAfterPrint(); return; }
             // One invocation = one intentional print attempt. trySilentPrint's
             // internal network/5xx retries reuse this exact payload and UUID.
             const printAttemptUuid = this._newPrintAttemptUuid();
@@ -12658,29 +12642,27 @@ function restaurantPos() {
             // navigation us khali gap mein page badal kar print kaat sakti thi.
             this.printWorkInFlight++;
             try {
-                const printedTxnId = this.lastTransactionId;
+                const printedTxnId = target.transactionId;
                 return await this._printReceiptInner((result) => {
                     if (typeof onAfterPrint === 'function') onAfterPrint(result);
                     if (result?.accepted) this.closeReceiptAfterAcceptedPrint(printedTxnId);
-                }, printAttemptUuid);
+                }, printAttemptUuid, target);
             } finally {
                 this.printWorkInFlight--;
             }
         },
-        async _printReceiptInner(onAfterPrint, printAttemptUuid) {
+        async _printReceiptInner(onAfterPrint, printAttemptUuid, target) {
             // Keep the PRA badge/receipt iframe refresh running, but never hold the
             // physical receipt behind it. A pending receipt already carries the
             // explicit "being reported to PRA" clarifier; fiscal submission remains
             // unchanged and the exact finalized transaction is still what the
             // server renders when the agent fetches this job.
-            this.praPrintGrace().catch(() => {});
-            const txnId = this.lastTransactionId;
-            if (txnId && !this.lastIsOffline) {
-                await this.waitForFbrPosReceipt(txnId);
-                if (this.lastTransactionId !== txnId || !this.showReceipt) return;
-            }
-            const url = (this.isRestaurantMode ? '/pos/restaurant/receipt/' : '/pos/transaction/') + txnId + (this.isRestaurantMode ? '?auto_print=1' : '/receipt?auto_print=1');
-            console.log('[printReceipt] URL=', url, 'isRestaurantMode=', this.isRestaurantMode);
+            const { transactionId: txnId, offline, restaurant } = target;
+            if (this.lastTransactionId === txnId && this.showReceipt) this.praPrintGrace().catch(() => {});
+            if (!offline) await this.waitForFbrPosReceipt(txnId);
+            const url = restaurant
+                ? '/pos/restaurant/receipt/' + txnId + '?auto_print=1'
+                : '/pos/transaction/' + txnId + '/receipt?auto_print=1';
             const fallback = () => {
                 // Silent path failed → bill now depends on the popup/iframe route
                 // (invisible when blocked). Leave a trail (Task #63).
@@ -12688,12 +12670,6 @@ function restaurantPos() {
                 this._printViaIframe('print-receipt-frame', url, 'width=400,height=700', onAfterPrint);
             };
             if (this.silentBillPrint) {
-                // Task 655 review fix: AWAIT the enqueue attempt (trySilentPrint never
-                // rejects — it retries internally and resolves false on failure) so
-                // printReceipt()'s promise settles only after the receipt job has
-                // actually reached the queue (or fallen back). runAutoPrintChain's
-                // silent fast path awaits this before creating the KOT job —
-                // receipt-first → KOT-after holds even under network/agent latency.
                 const ok = await this.trySilentPrint({
                     type: 'bill',
                     transaction_id: txnId,
@@ -12719,13 +12695,12 @@ function restaurantPos() {
             const url = '/pos/restaurant/orders/' + id + '/kitchen-ticket?auto_print=1' + (delta ? '&delta=1' : '');
             const fallback = () => this._printViaIframe('print-kot-frame', url, 'width=350,height=600', onAfterPrint);
             if (this.silentKotPrint) {
-                this.trySilentPrint({ type: 'kot', restaurant_order_id: id, delta: delta }).then(ok => {
+                return this.trySilentPrint({ type: 'kot', restaurant_order_id: id, delta: delta }).then(ok => {
                     if (ok) {
                         this.showToast(window.TXT.kot_sent_to_printer, 'success');
                         if (typeof onAfterPrint === 'function') onAfterPrint();
                     } else { fallback(); }
                 });
-                return;
             }
             fallback();
         },
@@ -12738,13 +12713,12 @@ function restaurantPos() {
             const url = '/pos/transactions/' + txnId + '/kitchen-ticket?auto_print=1';
             const fallback = () => this._printViaIframe('print-kot-frame', url, 'width=350,height=600', onAfterPrint);
             if (this.silentKotPrint) {
-                this.trySilentPrint({ type: 'kot', transaction_id: txnId }).then(ok => {
+                return this.trySilentPrint({ type: 'kot', transaction_id: txnId }).then(ok => {
                     if (ok) {
                         this.showToast(window.TXT.kot_sent_to_printer, 'success');
                         if (typeof onAfterPrint === 'function') onAfterPrint();
                     } else { fallback(); }
                 });
-                return;
             }
             fallback();
         },
@@ -12962,8 +12936,8 @@ function restaurantPos() {
             }
             fallback();
         },
-        // Print invoice → KOT in strict order. Used by auto-print on successful pay.
-        // Receipt ALWAYS prints first; KOT chains after receipt's print dialog closes.
+        // Automatic printing starts after a saved sale. Browser dialogs run one
+        // after another. With two silent routes, KOT can go straight to the queue.
         //
         // ✅ FIX (May-07): MASTER SWITCH — `autoPrintEnabled` now gates EVERYTHING.
         // Previously KOT could auto-print even when receipt auto-print was OFF (because
@@ -13042,17 +13016,17 @@ function restaurantPos() {
         // kitchen ne KABHI nahi dekhin (line-level kot_printed_at se — hold ka
         // kot_sent_at jhooth bol sakta hai). Aisi surat mein dine-in ki blanket
         // bandish hat jati hai aur SIRF un-dekhi lines ki delta parchi nikalti hai.
-        runAutoPrintChain(orderId, orderType = null, txnKotId = null, skipReceiptOverride = false, askConfirmed = false, kotPending = false) {
+        runAutoPrintChain(orderId, orderType = null, txnKotId = null, skipReceiptOverride = false, askConfirmed = false, kotPending = false, receipt = this.receiptPrintTarget()) {
             // MASTER GATE — auto-print OFF means NOTHING fires automatically.
             // Telemetry (Task #63): silent-print shops expect paper on every sale —
             // record WHY the chain did nothing so a "bill never printed" report is
             // diagnosable from server logs (beacon is gated on silent print being
             // configured, so non-silent shops add no noise).
             if (!this.autoPrintEnabled) {
-                if (this.silentBillPrint) this.printBeacon('auto-chain-off', { transaction_id: this.lastTransactionId, order_id: orderId, type: orderType || '' });
+                if (this.silentBillPrint) this.printBeacon('auto-chain-off', { transaction_id: receipt.transactionId, order_id: orderId, type: orderType || '' });
                 return;
             }
-            const hasReceipt = !!this.lastTransactionId;
+            const hasReceipt = !!receipt.transactionId;
             // Pizza Master (11 Aug 2026): dine-in FINAL receipt auto-print is company-
             // optional — proof bill table par pehle diya ja chuka hota hai, final ka
             // auto-print kaghaz zaya karta tha. Receipt popup / manual print bahaal.
@@ -13118,8 +13092,8 @@ function restaurantPos() {
             // chalti hai, callbacks/idle signal kabhi stall nahi hote.
             if (this.printConfirmAsk && !askConfirmed && wantsReceipt) {
                 this.openPrintConfirm(
-                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, skipReceiptOverride, true, kotPending),
-                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, true, true, kotPending),
+                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, skipReceiptOverride, true, kotPending, receipt),
+                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, true, true, kotPending, receipt),
                 );
                 return;
             }
@@ -13136,11 +13110,15 @@ function restaurantPos() {
             // Task 1379: the moment the chain sends the ticket, the popup's KOT
             // button stops being a first send and becomes a reprint — so a blocked
             // cashier loses it exactly when the server would start refusing it.
-            const fireKot = (cb) => {
-                this.lastKotPending = false;
-                return orderId
-                    ? this.printKitchenTicket(orderId, cb, kotDelta)
-                    : this.printTxnKitchenTicket(txnKotId, cb);
+            const fireKot = async () => {
+                if (this.lastTransactionId === receipt.transactionId) this.lastKotPending = false;
+                this.printWorkInFlight++;
+                try {
+                    if (orderId) await this.printKitchenTicket(orderId, null, kotDelta);
+                    else await this.printTxnKitchenTicket(txnKotId);
+                } finally {
+                    this.printWorkInFlight--;
+                }
             };
             this.$nextTick(() => {
                 if (wantsReceipt && wantsKot) {
@@ -13161,19 +13139,19 @@ function restaurantPos() {
                         // grace. Different printers make ordering moot; on a
                         // shared printer the agent still prints jobs in queue
                         // order. Silent-print stamping/dedupe rules unchanged.
-                        this.queuePrintTimer(async () => { fireKot(); await this.printReceipt(); }, 150);
+                        this.queuePrintTimer(() => { fireKot(); this.printReceipt(null, receipt); }, 150);
                         return;
                     }
                     this.queuePrintTimer(() => {
                         this.printReceipt(() => {
-                            this.queuePrintTimer(() => fireKot(), 80);
-                        });
+                            this.queuePrintTimer(fireKot, 80);
+                        }, receipt);
                     }, 150);
                 } else if (wantsReceipt) {
-                    this.queuePrintTimer(() => this.printReceipt(), 150);
+                    this.queuePrintTimer(() => this.printReceipt(null, receipt), 150);
                 } else if (wantsKot) {
                     // Pathological case: no transaction (so no receipt possible) but KOT requested.
-                    this.queuePrintTimer(() => fireKot(), 150);
+                    this.queuePrintTimer(fireKot, 150);
                 }
             });
         },
@@ -13581,9 +13559,6 @@ function restaurantPos() {
             this.reprintSearch = '';
             this.reprintOrderType = '';
             this.reprintPayment = '';
-            // Self-heal: _printViaIframe's onAfterPrint is skipped when the print
-            // session goes stale (cancelPendingPrints) — never let a stuck busy
-            // id dead-lock the whole reprint feature for the session.
             this.reprintBusyId = null;
             this.showReprint = true;
             this.loadReprintBills();
@@ -14393,8 +14368,7 @@ function restaurantPos() {
         // Receipt popup auto-close countdown (owner, 23 Jul 2026). Rules:
         // - 0 / missing setting on old tabs = persistent popup (old behavior).
         // - Hover pauses (receiptClosePaused), any click/keypress cancels outright.
-        // - NEVER closes while the popup print chain is still running — closing fires
-        //   cancelPendingPrints() via x-effect and would kill a queued KOT print.
+        // - Let the print chain finish before automatically closing the preview.
         scheduleReceiptAutoClose() {
             this.cancelReceiptAutoClose();
             const secs = parseInt(this.receiptAutoCloseSecs, 10) || 0;
@@ -14429,8 +14403,9 @@ function restaurantPos() {
             const deadline = Date.now() + 18000;
             do {
                 const status = await this._fetchPraStatus(txnId, Math.min(2000, Math.max(1, deadline - Date.now())));
-                if (this.lastTransactionId !== txnId || !this.showReceipt) return;
-                if (status?.fbr_pos_ready) this.refreshReceiptIframe();
+                if (status?.fbr_pos_ready && this.lastTransactionId === txnId && this.showReceipt) {
+                    this.refreshReceiptIframe();
+                }
                 if (!status?.fbr_pos_pending) return;
                 await new Promise(resolve => setTimeout(resolve, Math.min(750, Math.max(0, deadline - Date.now()))));
             } while (Date.now() < deadline);

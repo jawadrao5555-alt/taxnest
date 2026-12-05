@@ -34,7 +34,7 @@
 <link rel="stylesheet" href="{{ asset('vendor/leaflet/leaflet.css') }}?v=1">
 <script src="{{ asset('vendor/leaflet/leaflet.js') }}?v=1"></script>
 @endif
-<script src="{{ asset('js/rider-settlement-selection.js') }}?v=1"></script>
+<script src="{{ asset('js/rider-settlement-selection.js') }}?v=2"></script>
 <div data-tn-delivery-page class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6"
      x-data="{ settleSelectionVersion: 0, settleSelection(form) { this.settleSelectionVersion; return window.TnRiderSettlement.selection(form); }, selectSettlementBills(form, checked) { window.TnRiderSettlement.selectAll(form, checked); this.recalcSettle(form); }, confirmSettlement(form) { return window.TnRiderSettlement.confirmSelection(form, this.settleAmount, this.settleTotal, this.settlePrepaidPending(), message => window.confirm(message), {{ Js::from(__('pos.settle_selection_confirm')) }}); }, settleRider: null, settleTotal: 0, settleAmount: '', settlePrepaid: {}, settlePrepaidBusy: {}, retBill: null, retBulk: null, retCount: 0, recalcSettle(form) {
          let t = 0;
@@ -236,7 +236,7 @@
                     @else
                     <div class="mb-4"></div>
                     @endif
-                    <form method="POST" action="{{ route('pos.riders.settle', $rider->id) }}" @submit="if (!confirmSettlement($event.target)) $event.preventDefault()" x-init="recalcSettle($el)" @change="if ($event.target.name === 'bill_ids[]') recalcSettle($event.target.closest('form'))">
+                    <form method="POST" action="{{ route('pos.riders.settle', $rider->id) }}" @submit="if (!confirmSettlement($event.target)) $event.preventDefault()" @formdata="window.TnRiderSettlement.packSelection($el, $event.formData, settleTotal)" x-init="recalcSettle($el)" @change="if ($event.target.name === 'bill_ids[]') recalcSettle($event.target.closest('form'))">
                         @csrf
                         <label class="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-purple-50 dark:bg-purple-900/30 text-sm font-semibold text-purple-900 dark:text-purple-100">
                             <input type="checkbox" data-settle-select-all

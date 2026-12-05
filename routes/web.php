@@ -1614,6 +1614,8 @@ use App\Http\Controllers\SaasAdmin\AdminPaymentProofController;
 use App\Http\Controllers\Franchise\FranchiseAuthController;
 use App\Http\Controllers\Franchise\FranchiseDashboardController;
 
+require __DIR__.'/taxnest-connect-billing.php';
+
 Route::get('/admin/login', [AdminAuthController::class, 'showLogin'])->name('admin.login');
 Route::post('/admin/login', [AdminAuthController::class, 'login']);
 Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');

@@ -13,7 +13,9 @@
     $posApkPath = public_path('downloads/taxnest-pos.apk');
     $riderApkPath = public_path('downloads/taxnest-rider.apk');
     $fbrPosApkPath = public_path('downloads/taxnest-fbr-pos.apk');
-    $fbrPosApkVersion = trim((string) \App\Models\SystemSetting::get('fbrpos_app_latest_version', ''));
+    $fbrPosApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+        (string) \App\Models\SystemSetting::get('fbrpos_app_latest_version', ''), $fbrPosApkPath
+    );
     $fbrPosApkVisible = $fbrPosApkVersion !== '' && is_file($fbrPosApkPath);
     $diApkPath = public_path('downloads/taxnest-di.apk');
     $posApkSize = is_file($posApkPath) ? $fmtMb(filesize($posApkPath)) : null;
@@ -36,11 +38,15 @@
     // owner can phone-test the beta before anything is customer-visible.
     //
     $callerApkPath = public_path('downloads/taxnest-caller.apk');
-    $callerApkVersion = trim((string) \App\Models\SystemSetting::get('caller_app_latest_version', ''));
+    $callerApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+        (string) \App\Models\SystemSetting::get('caller_app_latest_version', ''), $callerApkPath
+    );
     $callerApkSize = ($callerApkVersion !== '' && is_file($callerApkPath)) ? $fmtMb(filesize($callerApkPath)) : null;
     $callerApkVisible = $callerApkVersion !== '' && is_file($callerApkPath);
     $callerPlusApkPath = public_path('downloads/taxnest-caller-plus.apk');
-    $callerPlusApkVersion = trim((string) \App\Models\SystemSetting::get('caller_app_plus_latest_version', ''));
+    $callerPlusApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+        (string) \App\Models\SystemSetting::get('caller_app_plus_latest_version', ''), $callerPlusApkPath
+    );
     $callerPlusApkVisible = $callerPlusApkVersion !== '' && is_file($callerPlusApkPath);
 @endphp
 <!DOCTYPE html>

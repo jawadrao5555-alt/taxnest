@@ -18,11 +18,16 @@ use Illuminate\Validation\ValidationException;
 
 class PosShopCashSettlement
 {
+    public static function canReview(int $companyId, ?User $actor): bool
+    {
+        return $actor && (int) $actor->company_id === $companyId
+            && ($actor->role === 'company_admin' || in_array($actor->pos_role, ['pos_admin', 'pos_manager', 'pos_cashier', 'pos_delivery'], true))
+            && !session()->has('impersonation');
+    }
+
     public static function authorize(int $companyId, ?User $actor): void
     {
-        abort_unless($actor && (int) $actor->company_id === $companyId
-            && ($actor->role === 'company_admin' || in_array($actor->pos_role, ['pos_admin', 'pos_manager', 'pos_cashier', 'pos_delivery'], true))
-            && !session()->has('impersonation'), 403);
+        abort_unless(self::canReview($companyId, $actor), 403);
         abort_unless(Schema::hasColumn('pos_rider_settlements', 'receipt_key'), 503, 'Cash receipt update is not available yet.');
     }
 

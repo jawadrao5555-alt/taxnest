@@ -44,6 +44,26 @@ class AppVersionEndpointTest extends TestCase
         }
     }
 
+    public function test_update_links_move_only_taxnest_hosts_and_preserve_build_selection(): void
+    {
+        $hosts = [
+            'taxnest.com.pk' => 'taxnest.pk',
+            'www.taxnest.com.pk' => 'taxnest.pk',
+            'www.taxnest.pk' => 'taxnest.pk',
+            'taxnest.pk' => 'taxnest.pk',
+            'staging.example.test' => 'staging.example.test',
+        ];
+        $files = ['pos' => 'pos', 'fbrpos' => 'fbr-pos', 'waiter' => 'waiter',
+            'di' => 'di', 'rider' => 'rider', 'caller' => 'caller', 'caller_plus' => 'caller-plus'];
+        foreach ($hosts as $origin => $target) {
+            foreach ($files as $app => $file) {
+                $this->getJson("https://{$origin}/api/app-version?app={$app}")
+                    ->assertOk()
+                    ->assertJsonPath('apk_url', "https://{$target}/downloads/taxnest-{$file}.apk");
+            }
+        }
+    }
+
     public function test_empty_setting_means_empty_latest_no_error(): void
     {
         $res = $this->getJson('/api/app-version?app=waiter')->assertOk()->json();

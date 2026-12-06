@@ -14,3 +14,11 @@ tags before decryption. It also compares restored IDs and integer amounts by
 synthetic tenant. Both tenants total 303 minor units, so totals alone would miss
 some mix-ups. This checks the fixed fixture only. Real restore isolation, database
 constraints, attachments, outboxes, recovery time and data loss remain unverified.
+
+Run `python3 scripts/ops/test-backup-rehearsal.py` offline to exercise a valid
+round trip and malformed but authenticated fixtures. The rehearsal rejects
+unexpected migration or environment markers, duplicate JSON keys, extra fields
+and incorrect tenant assignments. It reports `synthetic_restore_ms` from final
+archive authentication through extraction and reconciliation. This excludes
+backup creation, transfer, negative tests and service startup. Measure real
+recovery objectives separately in an authorized isolated restore.

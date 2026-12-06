@@ -116,6 +116,7 @@ if verify_hmac "$WORK/tampered.tar.enc"; then
     echo "ERROR: malformed authentication tag was accepted." >&2
     exit 1
 fi
+started_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
 verify_hmac "$TRANSFERRED_ARCHIVE" || { echo "ERROR: transferred ciphertext failed authentication." >&2; exit 1; }
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$TRANSFERRED_ARCHIVE" -out "$RESTORE/restored.tar" -pass "file:$ENC_KEY"
 expected_members=(checksums.sha256 migration-state.txt records.ndjson)
@@ -141,7 +142,10 @@ fi
     exit 1
 }
 (cd "$RESTORED" && sha256sum -c checksums.sha256 >/dev/null)
-[[ "$(grep -c '^schema_version=synthetic-2026-09-16$' "$RESTORED/migration-state.txt")" -eq 1 ]]
+printf '%s\n' 'schema_version=synthetic-2026-09-16' 'environment=local-synthetic-only' | cmp -s - "$RESTORED/migration-state.txt" || {
+    echo "ERROR: unexpected synthetic migration or environment marker." >&2
+    exit 1
+}
 [[ "$(wc -l <"$RESTORED/records.ndjson")" -eq 3 ]]
 [[ "$(cut -d'"' -f4 "$RESTORED/records.ndjson" | LC_ALL=C sort | tr '\n' ' ')" == "alpha bravo charlie " ]]
 
@@ -151,9 +155,16 @@ python3 - "$RESTORED/records.ndjson" <<'PY'
 import json, pathlib, sys
 
 expected = {"green": {"alpha": 101, "bravo": 202}, "blue": {"charlie": 303}}
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs) or set(fields) != {"tenant", "fixture_id", "amount_minor"}:
+        sys.exit("Unexpected synthetic record fields")
+    return fields
+
+
 actual = {}
 for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
-    row = json.loads(line)
+    row = json.loads(line, object_pairs_hook=unique_fields)
     records = actual.setdefault(row["tenant"], {})
     if row["fixture_id"] in records or type(row["amount_minor"]) is not int:
         sys.exit("Invalid synthetic record")
@@ -161,6 +172,11 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 if actual != expected:
     sys.exit("Synthetic tenant reconciliation failed")
 PY
+
+python3 - "$started_ns" <<'PYTIME'
+import sys, time
+print("synthetic_restore_ms=%d" % ((time.monotonic_ns() - int(sys.argv[1])) // 1_000_000))
+PYTIME
 
 printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 migration=synthetic-2026-09-16 tamper=detected\n' \
     "$(sha256sum "$TRANSFERRED_ARCHIVE" | awk '{print $1}')"

@@ -16,12 +16,19 @@ const saleHtml = (variant, label = 'current') => `<!doctype html><html><head>
 <!-- ${'fixture '.repeat(650)} --></body></html>`;
 
 test('actual POS service worker opens online PRA/FBR despite failed offline prefetch, and retains safe recovery', {timeout: 90000}, async () => {
+  let healthChecks = 0;
   let assetProbes = 0, oldAssetRequests = 0, partial = false;
   let firstProbeSeen = false, waitingBrowserAssets = [];
   let assetRequests = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     res.setHeader('Cache-Control', 'no-store');
+    if (url.pathname === '/up' && req.method === 'HEAD') {
+      assert.equal(req.headers.cookie, undefined);
+      healthChecks++;
+      res.writeHead(200, {'Cache-Control':'no-store'});
+      return res.end();
+    }
     if (url.pathname === '/sw.js') {
       res.setHeader('Content-Type', 'text/javascript');
       return res.end(worker);
@@ -102,7 +109,7 @@ test('actual POS service worker opens online PRA/FBR despite failed offline pref
         // An unprepared online document must not be offered during an outage.
         await context.setOffline(true);
         await page.goto(base + salePath);
-        assert.match(await page.locator('body').innerText(), /You're Offline/);
+        assert.match(await page.locator('body').innerText(), /TaxNest se rabta nahi ho saka/);
 
         // A stale document with missing old hashes must go straight to fresh
         // HTML, without blocking navigation on an old asset network probe.
@@ -114,7 +121,9 @@ test('actual POS service worker opens online PRA/FBR despite failed offline pref
         const obsoleteBefore = oldAssetRequests;
         // The real offline screen reloads on the online event. Observe that
         // navigation instead of racing it with another goto/evaluate call.
+        const beforeRecovery = healthChecks;
         await Promise.all([page.waitForNavigation({waitUntil:'load'}), context.setOffline(false)]);
+        assert.ok(healthChecks > beforeRecovery, 'automatic recovery must contact the health endpoint');
         await page.waitForFunction(() => document.querySelector('[data-ready]')?.textContent === 'Sale ready');
         assert.equal(oldAssetRequests, obsoleteBefore, 'stale offline assets were fetched before fresh online HTML');
 
@@ -252,7 +261,7 @@ test('two cashier profiles cold-start and drain their own bills once on reconnec
     await pages[1].waitForFunction(async () => !(await caches.keys()).some(k=>k.endsWith('-sale')));
     offline = true;
     await pages[1].goto(url + '/pos/invoice/create');
-    assert.match(await pages[1].locator('body').innerText(), /You're Offline|fresh copy/);
+    assert.match(await pages[1].locator('body').innerText(), /TaxNest se rabta nahi ho saka|fresh copy/);
     await pages[0].goto(url + '/pos/invoice/create');
     assert.equal(await pages[0].locator('h1').innerText(), 'one');
   } finally {

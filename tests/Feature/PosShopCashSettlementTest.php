@@ -204,4 +204,44 @@ class PosShopCashSettlementTest extends TestCase
         $this->assertSame(2,PosRiderSettlement::count());$this->assertEquals(251,PosRiderSettlement::sum('total_amount'));
     }
 
+
+    public function test_bulk_cash_matches_literal_bill_references(): void
+    {
+        $this->bill(['invoice_number' => 'OTHER']);
+        $controller = app(\App\Http\Controllers\PosRiderController::class);
+        foreach (['0', '%', '_', '!'] as $reference) {
+            $id = $this->bill(['invoice_number' => 'REF'.$reference.'END']);
+            $request = \Illuminate\Http\Request::create('/', 'GET', [
+                'reference' => $reference, 'preview_all' => '1',
+            ]);
+            $data = $controller->shopCash($request)->getData();
+            $this->assertSame([$id], $data['bills']->pluck('id')->all());
+            $this->assertEquals(['count' => 1, 'amount' => 125.50], $data['summary']);
+            $this->assertEquals(1, $data['allPreview']['count']);
+            $receipt = PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $data['allPreview']['token']);
+            $this->assertEquals(1, $receipt->bill_count);
+        }
+    }
+
+    public function test_filtered_cash_reconciles_across_pages_after_partial_selection(): void
+    {
+        $ids = [];
+        for ($i = 0; $i < 97; $i++) {
+            $ids[] = $this->bill(['invoice_number' => "MATCH-$i"]);
+        }
+        $this->bill(['invoice_number' => 'MATCH-card', 'payment_method' => 'card']);
+        $this->bill(['invoice_number' => 'MATCH-rider', 'rider_id' => 12]);
+        $this->bill(['invoice_number' => 'MATCH-other', 'company_id' => $this->companyId + 1]);
+        $this->bill(['invoice_number' => 'outside']);
+        $query = PosShopCashSettlement::eligible($this->companyId, $this->actor)
+            ->where('invoice_number', 'like', 'MATCH-%');
+        $summary = fn () => PosShopCashSettlement::cashSummary($query);
+        $this->assertEquals(['count'=>97, 'amount'=>12173.50], $summary());
+        PosShopCashSettlement::receive($this->companyId, $this->actor, array_slice($ids, 0, 50), 6275, (string) Str::uuid());
+        $this->assertEquals(['count'=>47, 'amount'=>5898.50], $summary());
+        $preview = PosShopCashSettlement::previewAll($query, $this->companyId, $this->actor);
+        $this->assertEquals($summary()['amount'], $preview['amount']);
+        PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $preview['token']);
+        $this->assertEquals(['count'=>0, 'amount'=>0], $summary());
+    }
 }

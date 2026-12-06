@@ -70,9 +70,6 @@
         </a>
         @endforeach
         @if($rpNoRiderCount > 0)
-        {{-- Bina rider gaya delivery bill: kisi rider ke khaate par nahi, is
-             liye "settle" ka rasta nahi — delivery board par "Delivered (no
-             rider)" ya rider assign karte hi yeh khud saaf ho jata hai. --}}
         <a href="{{ route('pos.deliveries') }}"
            class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border bg-white dark:bg-gray-800 {{ (int) ($rpNoRider['days'] ?? 0) >= 1 ? 'border-red-200 dark:border-red-700 hover:bg-red-50 dark:hover:bg-red-900/30' : 'border-amber-200 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/40' }} transition">
             <span class="min-w-0">
@@ -86,6 +83,13 @@
             </span>
             <span class="text-sm font-extrabold flex-shrink-0 {{ (int) ($rpNoRider['days'] ?? 0) >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpNoRiderAmount) }}</span>
         </a>
+        @if(\App\Services\PosShopCashSettlement::canReview((int) app('currentCompanyId'), auth('pos')->user())
+            && \Illuminate\Support\Facades\Schema::hasColumn('pos_rider_settlements', 'receipt_key'))
+            <a href="{{ route('pos.deliveries.shop-cash') }}" class="rounded bg-indigo-600 px-3 py-2 text-sm font-semibold text-white">
+                Review unassigned delivery cash at shop
+                <span class="block text-xs">Check dates, bills and cash received before confirming. The review may include other bills.</span>
+            </a>
+        @endif
         @endif
     </div>
 </div>

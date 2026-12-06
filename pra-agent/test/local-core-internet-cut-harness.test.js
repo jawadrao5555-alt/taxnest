@@ -381,8 +381,23 @@ async function run(restartAfterLostAck) {
                 'restart and cashier retries must retain exactly the five unacknowledged order IDs');
             assert.deepStrictEqual(Object.keys(resumed.snapshot().print_queue).sort(), beforeRestart,
                 'partial acknowledgement must not replace or duplicate kitchen jobs');
+            resumed.eventStore.markSent(outstanding, {});
         } finally {
             resumed.close();
+        }
+        // A late cashier retry after full acknowledgement and another restart
+        // must not create fresh cloud work or alter any queued kitchen slip.
+        const synced = new LocalCoreDomain({
+            dataDir: burstDir, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+        });
+        try {
+            const jobs = JSON.stringify(synced.snapshot().print_queue);
+            assert.deepStrictEqual(Object.keys(synced.snapshot().print_queue).sort(), beforeRestart);
+            for (const held of burstCommands) synced.execute(held);
+            assert.deepStrictEqual(synced.eventStore.pending(100).filter(e => e.type === 'order.held'), []);
+            assert.strictEqual(JSON.stringify(synced.snapshot().print_queue), jobs);
+        } finally {
+            synced.close();
         }
         fs.rmSync(burstDir, { recursive: true, force: true });
 

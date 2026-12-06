@@ -51,3 +51,13 @@ test('requires the currently selected SHA and an independent manifest without ar
  const x=JSON.parse(fs.readFileSync(approved));x.assets[0].name='../unexpected';fs.writeFileSync(approved,JSON.stringify(x));
  assert.throws(()=>manifest(approved,sha));
 });
+test('received manifest cannot serve as its own approval, including a hard link',async t=>{
+ const {dir,src,sha,approved,out}=await fixture(t);
+ await run(['stage',sha,approved,src,out]);
+ const received=path.join(out,'qa-build-manifest.json');
+ await assert.rejects(run(['verify',sha,received,out]),/independent/);
+ const alias=path.join(dir,'alias.json');
+ fs.linkSync(received,alias);
+ await assert.rejects(run(['verify',sha,alias,out]),/independent/);
+ await run(['verify',sha,approved,out]);
+});

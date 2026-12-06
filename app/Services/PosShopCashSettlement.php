@@ -56,6 +56,15 @@ class PosShopCashSettlement
         return $query;
     }
 
+    public static function cashSummary(Builder $eligible): array
+    {
+        $remaining = PosRider::remainingExpr('pos_transactions');
+        $row = (clone $eligible)->reorder()->toBase()
+            ->selectRaw("COUNT(*) as bills, COALESCE(SUM(ROUND($remaining, 2)), 0) as amount")->first();
+
+        return ['count' => (int) $row->bills, 'amount' => round((float) $row->amount, 2)];
+    }
+
     public static function previewAll(Builder $query, int $companyId, User $actor): ?array
     {
         self::authorize($companyId, $actor);

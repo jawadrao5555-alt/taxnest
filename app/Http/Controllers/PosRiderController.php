@@ -1598,6 +1598,8 @@ class PosRiderController extends Controller
         $companyId = (int) app('currentCompanyId');
         $actor = auth('pos')->user();
         \App\Services\PosShopCashSettlement::authorize($companyId, $actor);
+        $filters = $request->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'reference' => 'nullable|string|max:100']);
+        $data = $filters;
         if ($request->isMethod('post')) {
             if ($request->has('settlement_preview')) {
                 $data = $request->validate(['settlement_preview' => 'required|string']);
@@ -1610,9 +1612,8 @@ class PosRiderController extends Controller
                 $receipt = \App\Services\PosShopCashSettlement::receive($companyId, $actor, $data['bill_ids'], (float) $data['expected_amount'], $data['receipt_key']);
             }
             if ($request->expectsJson()) return response()->json(['success' => true, 'receipt_id' => $receipt->id, 'amount' => $receipt->total_amount, 'bill_count' => $receipt->bill_count]);
-            return redirect()->route('pos.deliveries.shop-cash')->with('success', 'Cash receipt #' . $receipt->id . ': Rs. ' . number_format((float) $receipt->total_amount, 2) . ' received for ' . $receipt->bill_count . ' bills.');
+            return redirect()->route('pos.deliveries.shop-cash', $filters)->with('success', 'Cash receipt #' . $receipt->id . ': Rs. ' . number_format((float) $receipt->total_amount, 2) . ' received for ' . $receipt->bill_count . ' bills.');
         }
-        $data = $request->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'reference' => 'nullable|string|max:100']);
         $query = \App\Services\PosShopCashSettlement::eligible($companyId, $actor);
         if (!empty($data['from'])) $query->where('business_date', '>=', $data['from']);
         if (!empty($data['to'])) $query->where('business_date', '<=', $data['to']);
@@ -1620,9 +1621,10 @@ class PosRiderController extends Controller
         $allPreview = $request->boolean('preview_all')
             ? \App\Services\PosShopCashSettlement::previewAll($query, $companyId, $actor)
             : null;
-        $bills = $query->orderBy('business_date')->orderBy('id')->paginate(50)->withQueryString();
+        $summary = \App\Services\PosShopCashSettlement::cashSummary($query);
+        $bills = $query->orderBy('business_date')->orderBy('id')->paginate(50, ['*'], 'page', null, $summary['count'])->withQueryString();
 
-        return view('pos.shop-cash', ['bills' => $bills, 'allPreview' => $allPreview, 'receiptKey' => (string) Str::uuid()]);
+        return view('pos.shop-cash', ['filters' => $filters, 'summary' => $summary, 'bills' => $bills, 'allPreview' => $allPreview, 'receiptKey' => (string) Str::uuid()]);
     }
 
     public function settle(Request $request, $riderId)

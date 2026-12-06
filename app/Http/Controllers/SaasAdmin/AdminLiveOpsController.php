@@ -152,6 +152,7 @@ class AdminLiveOpsController extends Controller
 
         return view('saas-admin.live-ops.report', [
             'report' => $report,
+            'dailyEvidence' => $report['operation'] === 'DAILY_OPS' ? app(\App\Services\LiveOps\AdminDailyEvidence::class)->read($report['scope']) : null,
             'productCounts' => $report['operation'] === 'DAILY_OPS'
                 ? Company::query()->selectRaw('product_type, COUNT(*) as n')->groupBy('product_type')->get()
                     ->groupBy(fn ($row) => ProductCatalog::normalize($row->product_type) ?? 'unknown')

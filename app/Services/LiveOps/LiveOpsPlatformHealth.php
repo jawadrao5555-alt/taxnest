@@ -397,6 +397,15 @@ class LiveOpsPlatformHealth
         }
     }
 
+    public function resourceSample(): array
+    {
+        return [
+            'load' => $this->cpu()['load']['1m'] ?? null,
+            'memory' => $this->memory()['used_pct'] ?? null,
+            'disk' => $this->disk()['used_pct'] ?? null,
+        ];
+    }
+
     private function cpu(): array
     {
         $load = null;

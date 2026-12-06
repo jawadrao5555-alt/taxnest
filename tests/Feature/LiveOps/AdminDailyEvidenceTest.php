@@ -1,0 +1,86 @@
+<?php
+
+namespace Tests\Feature\LiveOps;
+
+use App\Services\LiveOps\AdminDailyEvidence;
+use App\Services\LiveOps\ProbeHistory;
+use Illuminate\Support\Facades\DB;
+
+class AdminDailyEvidenceTest extends LiveOpsTestCase
+{
+    public function test_shareable_languages_use_only_safe_facts(): void
+    {
+        $report = ['scope' => ['date_from' => '2026-12-05', 'date_to' => '2026-12-05'], 'timestamp' => '2026-12-06T10:00:00Z',
+            'data' => ['fleet_scope' => ['eligible' => 1], 'owner_company_cards' => [['name' => 'private shop', 'agent' => 'OFFLINE', 'failed_print_jobs' => 2, 'issues_line' => 'private receipt']]]];
+        $dailyEvidence = ['samples' => [['date' => '2026-12-05', 'events' => ['14:30 · Worker stale private error']]]];
+        $plain = app(\App\Services\LiveOps\PlainDailyReport::class)->build($report, $dailyEvidence);
+        $this->assertSame(['en', 'ur', 'roman'], array_keys($plain));
+        $this->assertStringContainsString('15:00', $plain['en']['header']);
+        $this->assertStringContainsString('پرنٹ', implode(' ', $plain['ur']['items']));
+        $this->assertStringContainsString('14:30', implode(' ', $plain['roman']['items']));
+        $this->assertStringNotContainsString('private', json_encode($plain));
+        $html = view('saas-admin.live-ops.plain-daily', compact('report', 'dailyEvidence'))->render();
+        $this->assertStringContainsString('Copy summary', $html);
+        $this->assertStringNotContainsString('private', $html);
+    }
+
+    public function test_scheduled_history_records_gaps_and_worker_recovery_without_mail_details(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHour());
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        \App\Models\SystemSetting::set('queue_last_heartbeat', now()->subHour()->toDateTimeString());
+        \App\Models\SystemSetting::set('mail_health_failure', 'private error');
+        $service->capture();
+        $this->travel(10)->minutes();
+        \App\Models\SystemSetting::set('queue_last_heartbeat', now()->toDateTimeString());
+        $service->capture();
+        $day = $service->history(now()->startOfDay(), now())[0];
+        $this->assertSame(13, $day['missing']);
+        $this->assertStringContainsString('Worker stale', implode(' ', $day['events']));
+        $this->assertStringContainsString('Worker current', implode(' ', $day['events']));
+        $this->assertStringNotContainsString('private error', json_encode($day));
+        $this->travelBack();
+    }
+
+    public function test_rotated_probes_distinguish_silence_failure_and_recovery(): void
+    {
+        $dir = sys_get_temp_dir().'/probe-'.bin2hex(random_bytes(8));
+        mkdir($dir, 0700);
+        $file = $dir.'/uptime-watch.log-20250102.gz';
+        $line = fn ($t, $kind) => "2025-01-01 $t:00 | edge=private | origin=- | $kind\n";
+        file_put_contents($file, gzencode($line('00:00', 'OK').$line('00:04', 'ORIGIN-DOWN').$line('00:06', 'OK').$line('00:08', 'private')));
+        try {
+            $date = now()->parse('2025-01-01');
+            $report = app(ProbeHistory::class)->read($date, $date, $dir);
+            $day = $report['days'][0];
+            $this->assertTrue($report['partial']);
+            $this->assertSame(717, $day['missing']);
+            $this->assertSame(1, $day['failed']);
+            $this->assertSame(2, $day['ok']);
+            $this->assertSame(['OK', 'No observation', 'ORIGIN-DOWN', 'OK', 'No observation'], array_column($day['changes'], 'state'));
+            $this->assertStringNotContainsString('private', json_encode($report));
+        } finally {
+            unlink($file);
+            rmdir($dir);
+        }
+    }
+
+    public function test_admin_evidence_filters_products_dates_and_sensitive_fields(): void
+    {
+        $a = $this->makeCompany('Shop');
+        $b = $this->makeCompany('DI', ['product_type' => 'di']);
+        $this->makeTxn($a);
+        $this->makeTxn($b);
+        $this->makeTxn($a, ['created_at' => now()->subDays(3)]);
+        DB::table('failed_jobs')->insert(['failed_at' => now(), 'exception' => 'private stack', 'payload' => 'private payload']);
+        DB::table('failed_jobs')->insert(['failed_at' => now()->subDays(2)]);
+        $date = now()->toDateString();
+        $report = app(AdminDailyEvidence::class)->read(['date_from' => $date, 'date_to' => $date]);
+        $this->assertSame(1, $report['sources']['pos.sales']['count']);
+        $this->assertSame('Unavailable', $report['sources']['di.sales']['state']);
+        $this->assertCount(1, $report['timeline']['Failed job']['events']);
+        $this->assertStringNotContainsString('private', json_encode($report));
+        $this->actingAsAdmin()->post(route('saas.admin.live-ops.diagnose'), ['operation' => 'DAILY_OPS'])
+            ->assertOk()->assertSee('Availability history')->assertSee('Automatic product activity checks')->assertSee('Daily snapshot');
+    }
+}

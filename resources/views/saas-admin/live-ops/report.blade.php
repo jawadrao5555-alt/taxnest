@@ -7,6 +7,7 @@
         </div>
         <a href="{{ route('saas.admin.live-ops') }}" class="text-sm text-indigo-400 hover:underline">Back</a>
     </div>
+    @include('saas-admin.live-ops.plain-daily')
     @include('saas-admin.live-ops.daily-overview')
     @include('saas-admin.live-ops.sales-evidence')
     @isset($agentHealthReport)

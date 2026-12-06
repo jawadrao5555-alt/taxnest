@@ -18,6 +18,7 @@
         </div>
         @if(!empty($productCounts['unknown']))<p>Unclassified companies · {{ $productCounts['unknown'] }}. Product checks unavailable.</p>@endif
     @endisset
+    @include('saas-admin.live-ops.daily-history')
     <h3 class="font-semibold">POS coverage</h3>
     <p>No retained completed rows · {{ $data['company_activity']['zero_billing_count'] ?? 'Unknown' }} approved shops. Check saved closes before concluding there were no sales. Ranked billing totals cover returned rows only.</p>
     <p>{{ $fleet['shown'] }} of {{ $fleet['eligible'] }} eligible companies shown · {{ $fleet['review'] }} need review. Missing evidence can hide other issues.</p>

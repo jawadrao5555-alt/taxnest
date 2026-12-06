@@ -16,7 +16,7 @@
     <label class="block"><span data-label></span>
         <select data-item class="block w-full rounded bg-gray-950 text-white"></select>
     </label>
-    <textarea readonly data-preview aria-label="Shareable report" class="mt-3 w-full rounded bg-gray-950 p-3 text-base leading-8 text-white" rows="10">{{ $plain['en']['header'] }}{{ "\n\n".implode("\n\n",$plain['en']['items']) }}</textarea>
+    <textarea readonly data-preview aria-label="Shareable report" class="mt-3 w-full rounded bg-gray-950 p-3 text-base leading-relaxed text-white" rows="10">{{ $plain['en']['header'] }}{{ "\n\n".implode("\n\n",$plain['en']['items']) }}</textarea>
 </section>
 <script>
 (() => {

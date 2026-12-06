@@ -5493,6 +5493,7 @@ class PosController extends Controller
         // jo abhi deliver nahi hue, ya deliver ho kar bhi cash rider ke khaate
         // par hai. Display + delivered-mark/settle ONLY — promote (Final
         // Cash/Card) in par KABHI nahi chalta (bill pehle se final hai).
+        $nextDeliveryBefore = null;
         $finalBills = collect();
         // Task 807: stream-scope for final delivery bills — mirrors
         // PosRiderController::applyStreamScope (EXPLICIT scope, Task 1186:
@@ -5563,7 +5564,8 @@ class PosController extends Controller
                     });
                 })
                 ->orderBy('id', 'desc')
-                ->limit(50)
+                ->when($request->filled('delivery_before'), fn ($q) => $q->where('id', '<', $request->integer('delivery_before')))
+                ->limit(51)
                 ->get(['id', 'invoice_number', 'customer_name', 'customer_phone', 'order_type', 'delivery_address', 'total_amount', 'payment_method', 'created_at', 'rider_id', 'rider_settlement_id', 'delivery_status',
                     ...($hasAssignmentRevision ? ['rider_assignment_revision'] : []),
                     ...(\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'delivery_credit_amount') ? ['delivery_credit_amount'] : []),
@@ -5576,6 +5578,10 @@ class PosController extends Controller
                        // needs the conversion stamp to tell a converted bill from
                        // one that was never cash. Column is PROD-drift guarded.
                        ...($hasPrepaidCol ? ['prepaid_converted_at'] : [])]);
+            if ($finalBills->count() > 50) {
+                $finalBills->pop();
+                $nextDeliveryBefore = (string) $finalBills->last()->id;
+            }
         }
 
         // Rider names — one batch lookup for the Pending Deliveries panel (rider
@@ -5710,7 +5716,10 @@ class PosController extends Controller
         // delivery+rider context, cash-only, unsettled, not returned) — the
         // popup must never show a button the POST will refuse.
         $canPrepaidRole = in_array(auth('pos')->user()->pos_role ?? '', ['pos_admin', 'pos_manager'], true);
-        $finalData = $finalBills->map(function ($b) use ($hasBizDate, $bizToday, $riderNames, $riderOpen, $canPrepaidRole, $hasPrepaidCol, $hasAssignmentRevision, $hasBillToken, $kotCompany) {
+        $alertIds = $finalBills->isEmpty() ? [] : \App\Services\PosRiderKhataAlert::visibleAlertIds(
+            $companyId, $finalBills->modelKeys()
+        );
+        $finalData = $finalBills->map(function ($b) use ($alertIds, $hasBizDate, $bizToday, $riderNames, $riderOpen, $canPrepaidRole, $hasPrepaidCol, $hasAssignmentRevision, $hasBillToken, $kotCompany) {
             // Task 524: purana (pichhle business day ka) UNASSIGNED bill — popup
             // ise alag collapsed "Purani deliveries" group mein dikhata hai aur
             // badge ki ginti se bahar rakhta hai. Flag SERVER par banta hai
@@ -5721,6 +5730,9 @@ class PosController extends Controller
             return [
                 'id'               => $b->id,
                 'is_final'         => true,
+                'dashboard_unassigned' => $alertIds === null ? null : isset($alertIds[$b->id]),
+                'delivery_due_cents' => $b->payment_method === 'cash' && !$b->rider_settlement_id
+                    ? (int) round(100 * \App\Models\PosRider::remainingAmount($b)) : 0,
                 'invoice_number'   => $b->invoice_number,
                 'bill_token'       => $hasBillToken ? \App\Support\PosBillNumberStyle::bigNumber($kotCompany, $b) : null,
                 'display_number'   => \App\Support\PosBillNumberStyle::displayNumber($kotCompany, $b),
@@ -5838,6 +5850,7 @@ class PosController extends Controller
             'count'   => $data->count(),
             'bills'   => $data,
             'final_deliveries' => $finalData,
+            'next_delivery_before' => $nextDeliveryBefore,
             'riders'  => $assignRiders,
             'can_assign_rider' => $canAssignRider,
             // Current business day (00:00–05:59 counts in yesterday) — the

@@ -356,7 +356,7 @@ class PosDashboardRiderPendingTest extends TestCase
         app()->instance('currentCompanyId', 1);
         Auth::guard('pos')->setUser(User::create(['company_id'=>1,'name'=>'Manager','role'=>'user','pos_role'=>'pos_manager']));
         $render = fn () => view('pos.partials.rider-settlement-pending', [
-            'riderPending'=>collect(), 'riderChip'=>['unassigned'=>['count'=>2,'amount'=>300,'days'=>1]],
+            'riderPending'=>collect(), 'riderChip'=>['unassigned'=>['count'=>2,'amount'=>300.50,'days'=>1]],
         ])->render();
         $link = route('pos.deliveries.shop-cash');
         $this->assertStringNotContainsString($link, $render());
@@ -365,6 +365,13 @@ class PosDashboardRiderPendingTest extends TestCase
         $this->assertStringNotContainsString($link, $render());
         $this->assertStringContainsString(route('pos.deliveries'), $render());
         $this->assertStringContainsString(__('pos.rider_pending_bills_total', ['count'=>2]), $render());
+        foreach (['en', 'ur', 'rur'] as $locale) {
+            app()->setLocale($locale);
+            $hint = __('delivery_cash.hint');
+            $this->assertStringContainsString('7', $hint);
+            $this->assertStringContainsString($hint, $render());
+            $this->assertSame(2, substr_count($render(), 'Rs. 300.50'));
+        }
         $boardLink = fn () => view('pos.partials.shop-cash-link')->render();
         $this->assertSame(1, substr_count($boardLink(), $link));
         $this->assertStringContainsString(__('delivery_cash.action'), $boardLink());

@@ -51,7 +51,7 @@
             </p>
         </div>
         <div class="text-left sm:text-right flex-shrink-0">
-            <div class="text-xl font-extrabold {{ $rpStale ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpTotal) }}</div>
+            <div class="text-xl font-extrabold {{ $rpStale ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpTotal, 2) }}</div>
             <div class="text-sm font-semibold text-gray-700 dark:text-gray-200">{{ __('pos.rider_pending_bills_total', ['count' => $rpBills]) }}</div>
         </div>
     </div>
@@ -69,7 +69,7 @@
                     @endif
                 </span>
             </span>
-            <span class="text-sm font-extrabold flex-shrink-0 {{ $rp['days'] >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rp['owed']) }}</span>
+            <span class="text-sm font-extrabold flex-shrink-0 {{ $rp['days'] >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rp['owed'], 2) }}</span>
         </a>
         @endforeach
         @if($rpNoRiderCount > 0)
@@ -84,7 +84,7 @@
                     @endif
                 </span>
             </span>
-            <span class="text-sm font-extrabold flex-shrink-0 {{ (int) ($rpNoRider['days'] ?? 0) >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpNoRiderAmount) }}</span>
+            <span class="text-sm font-extrabold flex-shrink-0 {{ (int) ($rpNoRider['days'] ?? 0) >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpNoRiderAmount, 2) }}</span>
         </a>
         @endif
     </div>

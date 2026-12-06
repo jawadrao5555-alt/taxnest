@@ -1642,7 +1642,12 @@ class PosRiderController extends Controller
         $query = \App\Services\PosShopCashSettlement::eligible($companyId, $actor);
         if (!empty($data['from'])) $query->where('business_date', '>=', $data['from']);
         if (!empty($data['to'])) $query->where('business_date', '<=', $data['to']);
-        if (!empty($data['reference'])) $query->where('invoice_number', 'like', '%' . $data['reference'] . '%');
+        if (($data['reference'] ?? '') !== '') {
+            // Keep the list, totals and bulk receipt limited to the literal reference.
+            $reference = strtr($data['reference'], ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $query->whereRaw("invoice_number LIKE ? ESCAPE '!'", ['%'.$reference.'%']);
+        }
+
         $allPreview = $request->boolean('preview_all')
             ? \App\Services\PosShopCashSettlement::previewAll($query, $companyId, $actor)
             : null;

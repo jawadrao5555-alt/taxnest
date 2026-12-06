@@ -205,6 +205,24 @@ class PosShopCashSettlementTest extends TestCase
     }
 
 
+    public function test_bulk_cash_matches_literal_bill_references(): void
+    {
+        $this->bill(['invoice_number' => 'OTHER']);
+        $controller = app(\App\Http\Controllers\PosRiderController::class);
+        foreach (['0', '%', '_', '!'] as $reference) {
+            $id = $this->bill(['invoice_number' => 'REF'.$reference.'END']);
+            $request = \Illuminate\Http\Request::create('/', 'GET', [
+                'reference' => $reference, 'preview_all' => '1',
+            ]);
+            $data = $controller->shopCash($request)->getData();
+            $this->assertSame([$id], $data['bills']->pluck('id')->all());
+            $this->assertEquals(['count' => 1, 'amount' => 125.50], $data['summary']);
+            $this->assertEquals(1, $data['allPreview']['count']);
+            $receipt = PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $data['allPreview']['token']);
+            $this->assertEquals(1, $receipt->bill_count);
+        }
+    }
+
     public function test_filtered_cash_reconciles_across_pages_after_partial_selection(): void
     {
         $ids = [];

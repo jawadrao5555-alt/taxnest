@@ -43,11 +43,13 @@ engine.importSnapshot({
         orders: {}, sales: {}, tables: {}, stock: { 'ingredient-9': 40 }, recipes, customers: {}, cash_days: {}, staff_sessions: {}, settings: {} },
 });
 let serial = 0;
+let lastCommand;
 function run(wire) {
     serial += 1;
-    return engine.execute(Object.assign({ v: 1, at_ms: 1757145600000 + serial, scope }, wire, {
+    lastCommand = Object.assign({ v: 1, at_ms: 1757145600000 + serial, scope }, wire, {
         id: wire.id || ('command-' + serial), expected_revision: Number(wire.expected_revision || 0),
-    }));
+    });
+    return engine.execute(lastCommand);
 }
 
 // ── 1. Waiter tablet holds offline (production fallback asset) ───────────
@@ -166,6 +168,7 @@ assert.strictEqual(normalized.items[0].has_recipe, true);
 (async () => {
     const result = await NestPosLocal.heldOrder.settleWithSale('waiter-hold-1', sale, { payment_method: 'cash' });
     assert.strictEqual(result.ok, true, 'local cash settlement accepted: ' + JSON.stringify(result));
+    const settlementCommand = JSON.parse(JSON.stringify(lastCommand));
     const after = engine.snapshot().orders['waiter-hold-1'];
     assert.strictEqual(after.status, 'settled');
     assert.strictEqual(engine.snapshot().stock['ingredient-9'], 38, 'recipe consumption applied on the shop PC (2 teas)');
@@ -188,6 +191,35 @@ assert.strictEqual(normalized.items[0].has_recipe, true);
     const again = await NestPosLocal.heldOrder.settleWithSale('waiter-hold-1', sale, { payment_method: 'cash' });
     assert.strictEqual(again.ok, false);
     assert.strictEqual(engine.eventStore.pending(50).filter((e) => e.type === 'order.settled').length, 1);
+    // The cloud accepted the hold but the counter lost the settlement response.
+    // A retry after a shop PC restart must reuse the original durable event.
+    const events = engine.eventStore.pending(50);
+    const originalSettlement = events.find(e => e.type === 'order.settled');
+    engine.eventStore.markSent([events.find(e => e.type === 'order.held').id], {});
+    const beforeRestart = engine.snapshot();
+    engine.close();
+    for (const acknowledged of [false, true]) {
+        const reopened = new LocalCoreDomain({ dataDir, encryptionKey: KEY, authorityScope: scope, authority });
+        try {
+            const retry = reopened.execute(settlementCommand);
+            assert.strictEqual(retry.duplicate, true, 'retry survives restart and cloud acknowledgement');
+            const state = reopened.snapshot();
+            assert.strictEqual(Object.keys(state.sales).length, 1);
+            same(state.print_queue, beforeRestart.print_queue, 'no second kitchen slip');
+            same(state.sales, beforeRestart.sales, 'no second sale');
+            same(state.stock, beforeRestart.stock, 'no second recipe deduction');
+            same(state.orders, beforeRestart.orders, 'the order stays settled');
+            const outstanding = reopened.eventStore.pending(50);
+            same(outstanding.map(e => e.id), acknowledged ? [] : [originalSettlement.id],
+                'only the unacknowledged original settlement may be sent');
+            if (!acknowledged) {
+                same(outstanding[0].payload, originalSettlement.payload, 'frozen sale remains unchanged');
+                reopened.eventStore.markSent([originalSettlement.id], {});
+            }
+        } finally {
+            reopened.close();
+        }
+    }
     fs.rmSync(dataDir, { recursive: true, force: true });
 
     // ── 4. Shared cloud fixture: the exact settlement the counter client emits

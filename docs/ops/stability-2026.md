@@ -70,3 +70,22 @@ will normally fail verification and have no trusted expiry value. Never disable
 verification to populate that field. One network cannot establish every edge
 certificate. No alerts are sent. Run `python3 scripts/ops/test-public-certificates.py`
 for offline tests with simulated connections.
+
+## Record failures and recoveries locally
+
+Use a separate new SQLite journal in a private directory for each monitoring
+location. Feed complete batches in time order. Run on an authorized monitor.
+
+    python3 scripts/ops/record-public-incidents.py /private/location-a.sqlite < observations.jsonl
+
+The command prints newly recorded transitions after commit. It sends nothing.
+An initial failure opens an incident. Repeated failures stay silent until an
+observed success. Missing samples never imply recovery. Check gaps separately
+with the summary tool. Recovery time means first observed success.
+
+Replaying the same timestamp and endpoint states is safe. Conflicting states,
+late unseen batches and invalid inputs reject the transaction with exit 2.
+For corrected history rebuild a separate journal and reconcile before delivery.
+If stdout is lost, read the events table in stamp order. A future sender must
+scope event IDs by location, retain delivery receipts and use an owner-approved
+destination. No delivery or off-host retention is established by this command.

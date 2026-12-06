@@ -279,8 +279,10 @@ $kotNoteOrder->items()->create(['item_type'=>'manual','item_name'=>'Synthetic Me
 // the suite crosses midnight or the default 06:00 cutoff. Leave real clocks,
 // production defaults and the separate rollover tests unchanged.
 $contactSeedAt = now(config('app.timezone'));
+$contactCutoffFor = require __DIR__.'/lib/contact-fixture-cutoff.php';
+$contactCutoff = $contactCutoffFor($contactSeedAt);
 $contactShop = $company('Synthetic Contact Search', 'contact-company@rc-browser.invalid', 'RCBROWSERCONTACT', 'pos', [
-    'pos_business_day_cutoff' => $contactSeedAt->copy()->addHours(12)->format('H:i'),
+    'pos_business_day_cutoff' => $contactCutoff,
     'business_category' => 'restaurant', 'pos_type' => 'restaurant', 'restaurant_mode' => true,
     'feature_flags' => PosFeatureService::defaultsForCategory('restaurant'),
     'pos_integration_mode' => 'pra', 'pos_setup_completed' => true, 'pos_guided_flow_enabled' => false,
@@ -290,7 +292,8 @@ $contactOwner = $user($contactShop, 'Synthetic Contact Owner', 'contact-owner@rc
 $contactForeign = $company('Synthetic Foreign Contact', 'foreign-contact@rc-browser.invalid', 'RCBROWSERCONTACTX', 'pos');
 $contactDay = \App\Services\PosBusinessDay::current($contactShop->id);
 // Exercise the actual resolver across the browser acceptance window.
-if (\App\Services\PosBusinessDay::forMoment($contactShop->id, $contactSeedAt->copy()->addHours(4)) !== $contactDay) {
+if (\App\Services\PosBusinessDay::cutoffFor($contactShop->id) !== $contactCutoff
+    || \App\Services\PosBusinessDay::forMoment($contactShop->id, $contactSeedAt->copy()->addHours(4)) !== $contactDay) {
     throw new RuntimeException('Contact fixture changes trading day during browser acceptance');
 }
 $contactOldDay = \Illuminate\Support\Carbon::parse($contactDay)->subDays(2)->toDateString();

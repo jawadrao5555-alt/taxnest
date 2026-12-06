@@ -7,7 +7,7 @@ import json
 import math
 import runpy
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 TARGETS = runpy.run_path(str(Path(__file__).with_name("check-public-access.py")))["TARGETS"]
@@ -21,16 +21,29 @@ def percentiles(values):
     return {f"p{p}": values[(len(values) * p + 99) // 100 - 1] for p in (50, 95)}
 
 
+def incidents(observations):
+    periods = []
+    for stamp, ok in sorted(observations):
+        active = bool(periods and periods[-1]["first_recovered"] is None)
+        if not ok and not active:
+            periods.append(dict(first_failed=stamp.isoformat(), first_recovered=None))
+        elif ok and active:
+            periods[-1]["first_recovered"] = stamp.isoformat()
+    return periods
+
+
 def summarize(lines):
     samples = {url: {key: [] for key in METRICS} for url in TARGETS}
     failures = dict.fromkeys(TARGETS, 0)
     timeouts = failures.copy()
+    observations = {url: [] for url in TARGETS}
     seen = set()
     for line in lines:
         batch = json.loads(line)
         stamp = datetime.fromisoformat(batch["utc"])
         if stamp.utcoffset() is None or stamp in seen:
             raise ValueError
+        stamp = stamp.astimezone(timezone.utc)
         seen.add(stamp)
         pending = set(TARGETS)
         for row in batch["checks"]:
@@ -39,6 +52,7 @@ def summarize(lines):
             code = row["curl_exit"]
             if type(code) is not int or code < 0 or type(row["ok"]) is not bool:
                 raise ValueError
+            observations[url].append((stamp, row["ok"]))
             if not row["ok"]:
                 failures[url] += 1
                 timeouts[url] += int(code == 28)
@@ -59,6 +73,7 @@ def summarize(lines):
         raise ValueError
     return dict(first=min(seen).isoformat(), last=max(seen).isoformat(), runs=len(seen),
                 checks=[dict(url=url, successes=len(seen) - failures[url], failures=failures[url],
+                             latest_ok=max(observations[url])[1], incidents=incidents(observations[url]),
                              timeouts=timeouts[url], seconds={k: percentiles(v) for k, v in data.items()})
                         for url, data in samples.items()])
 

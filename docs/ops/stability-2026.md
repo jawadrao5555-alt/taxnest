@@ -22,3 +22,18 @@ from request start. Null means no successful sample. Exit 0 means all recorded
 checks passed, 1 indicates observed failures and 2 indicates invalid input.
 Check the collection schedule for missing runs separately. These results cannot
 establish certificate expiry, billing health or the cause of a slowdown.
+
+## Separate ongoing failures from past incidents
+
+Each target has a `latest_ok` flag and an ordered `incidents` list. Consecutive
+failed observations share one entry. The first subsequent success sets
+`first_recovered`. A null recovery means no later success was observed.
+Times are UTC observations. Missing samples cannot establish continuous downtime.
+A recovered target can still produce exit 1 because that covers the entire input.
+
+For offline review, keep an append-only history per network. Identify an incident
+by network, URL and first failed timestamp. Replaying the same samples in any
+order produces the same intervals. Late historical samples or a truncated
+history can change boundaries. Reconcile those before sending alerts.
+This report sends nothing. Persistent delivery deduplication, destination setup
+and independent network observations remain outstanding.

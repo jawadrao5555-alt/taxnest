@@ -33,6 +33,28 @@ class SummaryTest(unittest.TestCase):
         self.assertIsNone(json.loads(run(rows[-1]).stdout)["checks"][0]["seconds"]["total"])
         self.assertEqual(run(rows[0]).returncode, 0)
 
+    def test_incidents_survive_replay_and_recovery_without_duplicate_alerts(self):
+        rows = [batch(i) for i in range(1, 7)]
+        for i in (0, 1, 4, 5):
+            rows[i]["checks"][0].update(ok=False, curl_exit=28)
+        rows[1]["checks"][1].update(ok=False, curl_exit=7)
+        rows[2]["utc"] = "2026-12-05T05:03:00+05:00"
+        result = run(*reversed(rows))
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, json.loads(run(*rows).stdout))
+        first, second, healthy = report["checks"][:3]
+        self.assertFalse(first["latest_ok"])
+        self.assertTrue(second["latest_ok"])
+        self.assertEqual(healthy["incidents"], [])
+        self.assertEqual(first["incidents"], [
+            dict(first_failed=rows[0]["utc"], first_recovered="2026-12-05T00:03:00+00:00"),
+            dict(first_failed=rows[4]["utc"], first_recovered=None),
+        ])
+        self.assertEqual(second["incidents"], [
+            dict(first_failed=rows[1]["utc"], first_recovered="2026-12-05T00:03:00+00:00"),
+        ])
+
     def test_reject_bad_evidence_without_echo(self):
         missing, invalid, unknown = batch(1), batch(2), batch(3)
         missing["checks"].pop()

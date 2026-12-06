@@ -5,6 +5,15 @@
         <p class="text-sm text-gray-400 mt-1">Company diagnostics and operational reports. Supported remediation requires owner approval.</p>
     </div>
 
+    <form class="mb-6 rounded-xl border border-gray-700 p-4 text-sm text-gray-200" method="post" action="{{ route('saas.admin.live-ops.diagnose') }}">
+        @csrf
+        <input type="hidden" name="operation" value="DAILY_OPS">
+        <h2 class="mb-2 font-semibold">Daily Ops · company activity and system health</h2>
+        <label>From <input class="bg-gray-950" type="date" required name="date_from" value="{{ now('Asia/Karachi')->toDateString() }}"></label>
+        <label>Through <input class="bg-gray-950" type="date" required name="date_to" value="{{ now('Asia/Karachi')->toDateString() }}"></label>
+        <button class="rounded bg-indigo-600 px-3 py-2 text-white">Run Daily Ops</button>
+    </form>
+
     @if(session('success'))
         <div class="mb-4 rounded-lg border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300">{{ session('success') }}</div>
     @endif

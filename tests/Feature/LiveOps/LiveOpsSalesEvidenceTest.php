@@ -7,6 +7,51 @@ use Illuminate\Support\Facades\DB;
 
 class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
 {
+    public function test_rotated_and_current_logs_are_bounded_redacted_host_samples(): void
+    {
+        $dir = sys_get_temp_dir().'/daily-'.bin2hex(random_bytes(8));
+        mkdir($dir, 0700);
+        $file = $dir.'/slow-requests-2026-12-05.log';
+        $archive = $file.'-20261206.gz';
+        try {
+            $prefix = '[2026-12-05 09:00:00] production.INFO: slow_request ';
+            file_put_contents($archive, gzencode($prefix.'{"method":"GET","path":"/api/agent/print-jobs","duration_ms":8000,"status":200,"user":"private"} []'."\n"));
+            file_put_contents($file, $prefix.'{"method":"POST","path":"/private","duration_ms":4200,"status":503}'."\nbroken\n");
+            $days = app(\App\Services\LiveOps\DailySlowRequests::class)->read(now()->parse('2026-12-04'), now()->parse('2026-12-05'), $dir);
+            $this->assertSame('Partial', $days[0]['coverage']);
+            $this->assertSame(8000, $days[0]['groups']['Print polling']['max_ms']);
+            $this->assertSame(1, $days[0]['groups']['Other requests']['http_5xx']);
+            $this->assertSame('Unavailable', $days[1]['coverage']);
+            $this->assertStringNotContainsString('private', json_encode($days));
+        } finally {
+            @unlink($file);
+            @unlink($archive);
+            rmdir($dir);
+        }
+    }
+
+    public function test_daily_overview_discloses_limits_and_flags_updates_without_copying_error_text_into_cards(): void
+    {
+        config(['live_ops.limits.max_companies_in_report' => 1]);
+        $this->makeCompany('First shop', ['agent_update_error' => 'private local path', 'pra_reporting_enabled' => false]);
+        $this->makeCompany('Second shop');
+        $this->makeCompany('Excluded', ['product_type' => 'erp']);
+        $report = app(LiveOpsDiagnosticsService::class)->run('DAILY_OPS', []);
+        $data = $report['data'];
+        $this->assertSame(['eligible' => 2, 'shown' => 1, 'review' => 1], $data['fleet_scope']);
+        $card = $data['owner_company_cards'][0];
+        $this->assertStringNotContainsString('private local path', json_encode($card));
+        $this->assertStringContainsString('Agent update error', $card['issues_line']);
+        $this->assertSame('No jobs recorded', $card['printer']);
+        $this->assertContains($data['overall']['status'], ['ATTENTION', 'CRITICAL']);
+        $html = view('saas-admin.live-ops.daily-overview', compact('report'))->render();
+        $this->assertStringContainsString('1 of 2', $html);
+        $this->assertStringContainsString('Company limit reached', $html);
+        $this->assertStringContainsString('Worker heartbeat', $html);
+        $this->actingAsAdmin()->post(route('saas.admin.live-ops.diagnose'), ['operation' => 'DAILY_OPS'])
+            ->assertOk()->assertSee('System snapshot')->assertSee('Open diagnostic')->assertSee('Slow requests by log date');
+    }
+
     public function test_company_history_excludes_other_dates_from_print_and_pra_samples(): void
     {
         $id = $this->makeCompany('Date test');
@@ -36,9 +81,9 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $missing = $service->run('COMPANY_DIAGNOSTIC', $args)['data']['sales_evidence'][0];
         $this->assertSame('Source unavailable', $missing['status']);
         $this->assertNull($missing['receipts']);
-        DB::statement('CREATE TABLE pos_day_close_reports (id INTEGER PRIMARY KEY, company_id INTEGER, report_date DATE, total_invoices INTEGER, total_amount DECIMAL(12,2))');
+        DB::statement('CREATE TABLE pos_day_close_reports (id INTEGER PRIMARY KEY, company_id INTEGER, report_date DATE, cash_variance DECIMAL(12,2), total_invoices INTEGER, total_amount DECIMAL(12,2))');
         DB::statement('CREATE TABLE pos_rider_settlements (company_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2))');
-        DB::table('pos_day_close_reports')->insert(['id' => 1, 'company_id' => $a, 'report_date' => $day, 'total_invoices' => 8, 'total_amount' => 801.25]);
+        DB::table('pos_day_close_reports')->insert(['id' => 1, 'cash_variance' => -25, 'company_id' => $a, 'report_date' => $day, 'total_invoices' => 8, 'total_amount' => 801.25]);
         foreach ([[$a, $day, 'pra'], [$b, $day, 'pra'], [$a, null, 'pra'], [$a, $day, 'fbr'], [$a, now()->subDay()->toDateString(), 'pra']] as [$id,$date,$panel]) {
             DB::table('pos_rider_settlements')->insert(['company_id' => $id, 'business_date' => $date, 'panel' => $panel, 'bill_count' => 3, 'total_amount' => 90]);
         }
@@ -56,10 +101,14 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertStringNotContainsString('Other shop', $html);
         $report = $service->run('DAILY_OPS', ['date_from' => $day, 'date_to' => $day]);
         $html = view('saas-admin.live-ops.sales-evidence', compact('report'))->render();
+        $this->assertStringContainsString('Cash variance Rs. -25.00', $html);
+        $this->assertStringContainsString('Rs. 90.00', $html);
+        $this->assertStringContainsString('INVOICE_DIAGNOSTIC', $html);
         $this->assertStringContainsString('Saved sales, no retained completed rows', $html);
         $this->assertStringContainsString('name="date_from" value="'.$day.'"', $html);
         DB::table('pos_day_close_reports')->insert(['id' => 2, 'company_id' => $a, 'report_date' => $day, 'total_invoices' => 8, 'total_amount' => 801.25]);
         $multiple = $service->run('COMPANY_DIAGNOSTIC', $args)['data']['sales_evidence'][0];
+        $this->assertSame([], $multiple['closing']);
         $this->assertNull($multiple['closed_amount']);
         $this->assertSame('Multiple closes, review branches', $multiple['status']);
     }

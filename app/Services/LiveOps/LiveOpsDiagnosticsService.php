@@ -765,7 +765,7 @@ class LiveOpsDiagnosticsService
             'likely_root_cause' => $likely,
             'recommended_fix' => $recommend,
             'day_close' => $dayClose,
-            'sales_evidence' => app(SalesEvidence::class)->read([$companyId], $from, $to, true)[$companyId],
+            'sales_evidence' => app(SalesEvidence::class)->read([$companyId], $from, $to)[$companyId],
             'coverage' => $coverage,
             'remediation_note' => 'Diagnosis never executes fixes. Owner must explicitly approve a low/medium allow-listed remediation.',
         ];
@@ -1161,6 +1161,21 @@ class LiveOpsDiagnosticsService
 
         $overall = $this->composeOverallStatus($sections);
         $cards = $this->ownerCompanyCards($from, $to, $billing, $activity, $pra);
+        $total = $this->posCompaniesQuery()->count();
+        $review = count(array_filter($cards, fn ($card) => $card['severity'] === 'attention'));
+        $sections['slow_history'] = app(DailySlowRequests::class)->read($from, $to, storage_path('logs'));
+        $sections['fleet_scope'] = ['eligible' => $total, 'shown' => count($cards), 'review' => $review];
+        if ($total > count($cards)) {
+            $overall['unknown'][] = 'Company limit reached. Lists can cover different subsets. Use company search for omitted shops.';
+        }
+        if ($review) {
+            $overall['reasons']['attention'][] = "$review listed companies need review.";
+            $overall['recommended_owner_actions'][] = 'Open the flagged company cards and compare dated evidence before taking action.';
+            if ($overall['status'] === 'GREEN') {
+                $overall['status'] = 'ATTENTION';
+                $overall['summary'] = 'Review flagged company records.';
+            }
+        }
         $operationalOverall = $overall;
         $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment();
         if ($overall['status'] === 'GREEN') {
@@ -1189,6 +1204,7 @@ class LiveOpsDiagnosticsService
      */
     private function ownerCompanyCards(Carbon $from, Carbon $to, array $billing, array $activity, array $pra): array
     {
+        $hasPrint = Schema::hasTable('pos_print_jobs');
         $printStats = $this->fleetPrintStats($from, $to);
         $agents = [];
         foreach ($activity['agents']['agents'] ?? [] as $row) {
@@ -1200,7 +1216,9 @@ class LiveOpsDiagnosticsService
         }
         $companies = $this->posCompaniesQuery()
             ->limit((int) config('live_ops.limits.max_companies_in_report', 200))
-            ->get(['id', 'name', 'agent_enabled', 'agent_last_seen', 'status', 'company_status']);
+            ->orderBy('id')
+            ->get(['id', 'name', 'agent_enabled', 'agent_last_seen', 'status', 'company_status',
+                'agent_version', 'agent_update_target', 'agent_update_stage', 'agent_update_error', 'agent_update_at', 'pra_reporting_enabled']);
 
         $byBilling = [];
         foreach ($billing['companies'] ?? [] as $row) {
@@ -1229,12 +1247,18 @@ class LiveOpsDiagnosticsService
             if ($c->agent_enabled && !$online) {
                 $issues[] = 'Desktop Agent offline';
             }
+            if (filled($c->agent_update_error) || in_array(strtolower((string) $c->agent_update_stage), ['failed', 'error'], true)) {
+                $issues[] = 'Agent update error recorded. Check latest version and time';
+            }
             foreach ($evidence[$id] as $day) {
+                if (round((float) ($day['closing']['cash_variance'] ?? 0), 2) != 0) {
+                    $issues[] = $day['day'].' — saved cash variance';
+                }
                 if (!in_array($day['status'], ['Figures agree', 'No saved close', 'Source unavailable'], true)) {
                     $issues[] = $day['day'].' — '.$day['status'];
                 }
             }
-            $printerLine = 'PASS';
+            $printerLine = !$hasPrint ? 'UNKNOWN' : ($print['total'] ? 'No failed or stuck jobs' : 'No jobs recorded');
             if ((int) $print['failed'] > 0 || (int) $print['stuck'] > 0) {
                 $printerLine = 'FAIL';
             }
@@ -1251,7 +1275,18 @@ class LiveOpsDiagnosticsService
                 'stuck_print_jobs' => (int) $print['stuck'],
                 'agent' => $online ? 'ONLINE' : ($c->agent_enabled ? 'OFFLINE' : 'DISABLED'),
                 'printer' => $printerLine,
-                'pra' => $praFailed > 0 ? 'FAIL' : 'PASS',
+                'agent_version' => $c->agent_version,
+                'target' => $c->agent_update_target,
+                'stage' => $c->agent_update_stage,
+                'update_at' => (string) $c->agent_update_at,
+                'last_seen' => (string) $c->agent_last_seen,
+                'pra_enabled_now' => (bool) $c->pra_reporting_enabled,
+                'pra' => match (true) {
+                    $praFailed > 0 => 'FAIL',
+                    !empty($b['pra_open']) => 'Open entries',
+                    !empty($b['pra_submitted']) => 'Submissions recorded',
+                    default => 'No submission in returned billing',
+                },
                 'issues' => $issues,
                 'issues_line' => $issues ? implode('; ', $issues) : 'None',
                 'severity' => $issues ? 'attention' : 'none',
@@ -1261,7 +1296,7 @@ class LiveOpsDiagnosticsService
             ];
         }
 
-        usort($cards, fn ($x, $y) => ($y['billing_amount'] <=> $x['billing_amount']) ?: strcmp((string) $x['name'], (string) $y['name']));
+        usort($cards, fn ($x, $y) => (count($y['issues']) <=> count($x['issues'])) ?: ($y['billing_amount'] <=> $x['billing_amount']) ?: strcmp((string) $x['name'], (string) $y['name']));
 
         return $cards;
     }

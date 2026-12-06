@@ -59,7 +59,58 @@ const STATIC_ASSETS = [
     '/js/pos-deal-allocation.js?v=20261030-b02',
 ];
 
-const OFFLINE_HTML = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TaxNest — Offline</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#059669,#047857);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;color:#fff}.box{text-align:center;background:rgba(255,255,255,.08);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.15);border-radius:20px;padding:50px 40px;max-width:420px;box-shadow:0 25px 60px rgba(0,0,0,.3)}.ico{font-size:64px;margin-bottom:20px}h1{font-size:28px;margin-bottom:10px;font-weight:700}.sub{opacity:.85;font-size:15px;margin-bottom:30px;line-height:1.6}.status{background:rgba(0,0,0,.2);padding:16px;border-radius:12px;border-left:4px solid #fbbf24;text-align:left;font-size:14px}.btn{margin-top:24px;display:inline-block;background:#fff;color:#059669;padding:12px 28px;border-radius:10px;font-weight:600;text-decoration:none;border:none;cursor:pointer;font-size:15px}</style></head><body><div class="box"><div class="ico">📡</div><h1>You're Offline</h1><p class="sub">Internet connection nahi hai. Cached pages khol sakte hain — ya net wapas aane par auto-reload hoga.</p><div class="status"><strong>Tip:</strong> Net aate hi yeh page khud refresh ho jayega.</div><button class="btn" onclick="location.reload()">Try Again</button></div><script>window.addEventListener('online',()=>location.reload());setInterval(()=>{if(navigator.onLine)location.reload()},5000)</script></body></html>`;
+const OFFLINE_HTML = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TaxNest — Offline</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#059669,#047857);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;color:#fff}.box{text-align:center;background:rgba(255,255,255,.08);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.15);border-radius:20px;padding:50px 40px;max-width:420px;box-shadow:0 25px 60px rgba(0,0,0,.3)}.ico{font-size:64px;margin-bottom:20px}h1{font-size:28px;margin-bottom:10px;font-weight:700}.sub{opacity:.85;font-size:15px;margin-bottom:30px;line-height:1.6}.status{background:rgba(0,0,0,.2);padding:16px;border-radius:12px;border-left:4px solid #fbbf24;text-align:left;font-size:14px}.btn{margin-top:24px;display:inline-block;background:#fff;color:#059669;padding:12px 28px;border-radius:10px;font-weight:600;text-decoration:none;border:none;cursor:pointer;font-size:15px}</style></head><body><div class="box"><div class="ico">📡</div><h1>TaxNest se rabta nahi ho saka</h1>
+<p class="sub">Internet ya server mein aarzi masla ho sakta hai. Pending bills dobara submit na karein aur browser data clear na karein.</p>
+<div class="status" role="status" id="connection">Connection wapas aane par page dobara khulega.</div>
+<button class="btn" onclick="location.reload()">Try Again</button></div>
+<script>
+let timer, checking = false, delay = 5000;
+async function checkConnection() {
+    if (checking) return;
+    checking = true;
+    clearTimeout(timer);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let reachable = false;
+    try {
+        const result = await fetch('/up', {
+            method: 'HEAD', cache: 'no-store', redirect: 'error',
+            credentials: 'omit', signal: controller.signal
+        });
+        reachable = result.ok;
+    } catch (_) {
+        // A connected network interface alone does not prove server access.
+    } finally {
+        clearTimeout(timeout);
+        checking = false;
+    }
+    if (reachable) {
+        // A healthy /up can coexist with a broken page. Limit automatic
+        // reloads in this tab without recording URLs, identities or orders.
+        try {
+            const key = 'tn.lastOfflineReload';
+            const elapsed = Date.now() - Number(sessionStorage.getItem(key) || 0);
+            if (elapsed < 60000 && elapsed >= 0) {
+                document.getElementById('connection').textContent =
+                    'Server se rabta hai. Page abhi nahi khula. Try Again dabayein ya support se rabta karein.';
+                timer = setTimeout(checkConnection, 60000 - elapsed);
+                return;
+            }
+            sessionStorage.setItem(key, String(Date.now()));
+        } catch (_) {
+            document.getElementById('connection').textContent = 'Server se rabta hai. Try Again dabayein.';
+            return;
+        }
+        return location.reload();
+    }
+    delay = Math.min(delay * 2, 60000);
+    document.getElementById('connection').textContent =
+        'Agla automatic check ' + delay / 1000 + ' seconds mein hoga.';
+    timer = setTimeout(checkConnection, delay);
+}
+window.addEventListener('online', checkConnection);
+timer = setTimeout(checkConnection, delay);
+</script></body></html>`;
 const SALE_RECOVERY_HTML = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TaxNest — Sale Screen Recovery</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f8fafc;color:#172033;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.box{max-width:440px;text-align:center;background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:34px;box-shadow:0 18px 42px rgba(15,23,42,.11)}h1{font-size:21px;margin:0 0 10px}p{color:#64748b;line-height:1.55;margin:0 0 22px}button{border:0;border-radius:10px;background:#4f46e5;color:#fff;font-weight:700;padding:12px 22px;font-size:15px;cursor:pointer}</style></head><body><main class="box"><h1>Sale screen needs a fresh copy</h1><p>The saved screen was incomplete, so it was not opened. Check the internet connection and try again.</p><button onclick="var u=new window.URL(window.location.href);u.searchParams.set('__tn_sale_recover','1');window.location.replace(u.href)">Try again</button></main></body></html>`;
 
 function saleDocumentLooksLikeLogin(response) {
@@ -463,7 +514,12 @@ self.addEventListener('fetch', e => {
                 if (responseForbidsStorage(res)) {
                     await evictNavigation(req);
                 } else if (res.ok) {
-                    await (await caches.open(RUNTIME_CACHE)).put(req, res.clone());
+                    // A quota/write failure must not discard a valid live response.
+                    try {
+                        await (await caches.open(RUNTIME_CACHE)).put(req, res.clone());
+                    } catch (_) {
+                        try { await evictNavigation(req); } catch (_) {}
+                    }
                 }
                 return res;
             } catch (_) {

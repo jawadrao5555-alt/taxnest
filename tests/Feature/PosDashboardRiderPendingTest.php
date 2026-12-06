@@ -360,9 +360,17 @@ class PosDashboardRiderPendingTest extends TestCase
         ])->render();
         $link = route('pos.deliveries.shop-cash');
         $this->assertStringNotContainsString($link, $render());
+        $this->assertStringNotContainsString($link, view('pos.partials.shop-cash-link')->render());
         Schema::create('pos_rider_settlements', fn (Blueprint $t) => $t->string('receipt_key'));
-        $this->assertStringContainsString($link, $render());
+        $this->assertStringNotContainsString($link, $render());
+        $this->assertStringContainsString(route('pos.deliveries'), $render());
+        $this->assertStringContainsString(__('pos.rider_pending_bills_total', ['count'=>2]), $render());
+        $boardLink = fn () => view('pos.partials.shop-cash-link')->render();
+        $this->assertSame(1, substr_count($boardLink(), $link));
+        $this->assertStringContainsString(__('delivery_cash.action'), $boardLink());
+        $this->assertStringContainsString("@include('pos.partials.shop-cash-link')", file_get_contents(resource_path('views/pos/deliveries.blade.php')));
         session()->put('impersonation', true);
+        $this->assertStringNotContainsString($link, $boardLink());
         $this->assertStringNotContainsString($link, $render());
     }
 }

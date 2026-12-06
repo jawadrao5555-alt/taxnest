@@ -299,6 +299,27 @@ class PosPopupNullRiderDeliveryTest extends TestCase
         return collect($data['final_deliveries']);
     }
 
+    public function test_review_pages_cover_97_original_finals_without_duplicates_or_late_arrivals(): void
+    {
+        $this->actingAs($this->makeAdmin(), 'pos');
+        $ids = [];
+        for ($i = 0; $i < 97; $i++) {
+            $ids[] = $this->makeFinal()->id;
+        }
+        $controller = new PosController();
+        $first = $controller->apiProvisionalBills(new Request())->getData(true);
+        $this->assertCount(50, $first['final_deliveries']);
+        $this->makeFinal();
+        $next = $controller->apiProvisionalBills(new Request([
+            'delivery_before' => $first['next_delivery_before'],
+        ]))->getData(true);
+        $this->assertNull($next['next_delivery_before']);
+        $this->assertCount(47, $next['final_deliveries']);
+        $this->assertEquals(array_reverse($ids), array_column(array_merge(
+            $first['final_deliveries'], $next['final_deliveries']
+        ), 'id'));
+    }
+
     private function jsonReq(array $data = []): Request
     {
         $req = Request::create('/', 'POST', $data);

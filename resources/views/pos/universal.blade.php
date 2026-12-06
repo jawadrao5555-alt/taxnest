@@ -648,10 +648,10 @@ window.addEventListener('popstate', function() {
                  Button only appears when there IS something pending (light footprint). --}}
             {{-- Task 524: button purani unassigned par bhi khulta hai (reachability),
                  magar numeric badge sirf FRESH ginti dikhata hai. --}}
-            <button x-show="pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition flex-shrink-0" title="{{ __('pos.pending_deliveries_hint') }}">
+            <button x-show="deliveryBefore || pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition flex-shrink-0" title="{{ __('pos.pending_deliveries_hint') }}">
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
                 <span class="hidden lg:inline">{{ __('pos.pending_deliveries') }}</span>
-                <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-amber-600 text-white text-[9px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length"></span>
+                <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-amber-600 text-white text-[9px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length + (deliveryBefore ? ' +' : '')"></span>
             </button>
 
             {{-- Delivery Board (Task 431): rider assign / delivered / settle in a modal
@@ -1232,10 +1232,10 @@ window.addEventListener('popstate', function() {
         @endif
 
         {{-- Pending Deliveries (Task 114) — mobile copy of the nav badge --}}
-        <button x-show="pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex md:hidden items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition" title="{{ __('pos.pending_deliveries_hint') }}">
+        <button x-show="deliveryBefore || pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex md:hidden items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition" title="{{ __('pos.pending_deliveries_hint') }}">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
             <span class="hidden sm:inline">{{ __('pos.pending_deliveries') }}</span>
-            <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 bg-amber-600 text-white text-[10px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length"></span>
+            <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 bg-amber-600 text-white text-[10px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length + (deliveryBefore ? ' +' : '')"></span>
         </button>
 
         {{-- Waiter box RETIRED (Table-se-Bill, Jul 2026): waiter orders now live inside
@@ -3103,7 +3103,7 @@ window.addEventListener('popstate', function() {
                 <div>
                     <h3 class="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
                         <svg class="w-5 h-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
-                        {{ __('pos.pending_deliveries_title') }} <span class="text-xs font-medium text-amber-600 ml-1" x-text="'(' + pendingDeliveryBills().length + ')'"></span>
+                        {{ __('pos.pending_deliveries_title') }} <span class="text-xs font-medium text-amber-600 ml-1" x-text="'(' + pendingDeliveryBills().length + (deliveryBefore ? ' loaded, more available)' : ')')"></span>
                     </h3>
                     <p class="text-[10px] text-gray-500 mt-0.5">{{ __('pos.pending_deliveries_hint') }}</p>
                 </div>
@@ -3112,12 +3112,12 @@ window.addEventListener('popstate', function() {
                          raat ko lambi list mein ek bill dhoondna. nofill guards per
                          the sale-screen autofill rule. --}}
                     <div class="relative">
-                        <input type="text" x-model="pdSearch" name="pdsearch_nofill" autocomplete="off"
+                        <input type="text" x-model="pdSearch" @input="deliveryPage = 0; bulkDeliveryIds = []" name="pdsearch_nofill" autocomplete="off"
                                data-lpignore="true" data-form-type="other" data-1p-ignore
                                placeholder="{{ __('pos.del_search_ph') }}"
                                class="w-28 sm:w-44 md:w-56 pl-7 pr-6 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-gray-800 dark:text-white text-[11px] focus:ring-amber-500 focus:border-amber-500">
                         <svg class="w-3.5 h-3.5 text-amber-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-                        <button type="button" x-show="pdSearch" x-cloak @click="pdSearch = ''" class="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs font-bold">×</button>
+                        <button type="button" x-show="pdSearch" x-cloak @click="pdSearch = ''; deliveryPage = 0; bulkDeliveryIds = []" class="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs font-bold">×</button>
                     </div>
                     <button @click="loadLocalBills()" :disabled="localBillsLoading" class="text-xs text-amber-600 hover:text-amber-800 font-semibold px-2 py-1 rounded hover:bg-amber-100 disabled:opacity-50" title="{{ __('pos.ti_refresh_list') }}">
                         <svg class="w-4 h-4" :class="localBillsLoading ? 'animate-spin' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
@@ -3126,13 +3126,22 @@ window.addEventListener('popstate', function() {
                 </div>
             </div>
             <div class="flex-1 overflow-y-auto">
+                <div class="flex flex-wrap gap-3 p-3 text-xs" aria-live="polite">
+                    <button type="button" x-show="deliveryBefore && finalDeliveryBills.length < 2000" :disabled="localBillsLoading || !!riderAssignBusyId"
+                            class="rounded bg-indigo-600 text-white p-2" @click="reviewDeliveryPages()">Load remaining final deliveries</button>
+                    <span x-show="deliveryBefore && finalDeliveryBills.length >= 2000">More final bills remain beyond this 2,000-bill review. Assign a reviewed group and refresh.</span>
+                    <span x-show="deliveryReview || bulkDeliveryIds.length">Review paused automatic refresh. Refresh to start over. Assignment does not receive cash.</span>
+                    <span x-text="pdFiltered(pendingDeliveryBills()).length + ' matching loaded deliveries · page ' + (deliveryPage + 1)"></span>
+                    <button type="button" x-show="deliveryPage > 0" @click="deliveryPage--">Previous 100</button>
+                    <button type="button" x-show="(deliveryPage + 1) * 100 < pdFiltered(pendingDeliveryBills()).length" @click="deliveryPage++">Next 100</button>
+                </div>
                 <template x-if="localBillsLoading && pendingDeliveryBills().length === 0">
                     <div class="p-12 text-center text-gray-400">
                         <svg class="w-8 h-8 mx-auto mb-2 animate-spin text-amber-400" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
                         <p class="text-sm">{{ __('pos.loading_provisional_bills') }}</p>
                     </div>
                 </template>
-                <template x-if="!localBillsLoading && pendingDeliveryBills().length === 0 && staleDeliveryBills().length === 0">
+                <template x-if="!localBillsLoading && !deliveryBefore && pendingDeliveryBills().length === 0 && staleDeliveryBills().length === 0">
                     <div class="p-12 text-center text-gray-400">
                         <svg class="w-12 h-12 mx-auto mb-3 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                         <p class="text-sm font-medium">{{ __('pos.no_pending_deliveries') }}</p>
@@ -3144,21 +3153,21 @@ window.addEventListener('popstate', function() {
                 <template x-if="!localBillsLoading && pdSearch.trim() !== '' && pdFiltered(pendingDeliveryBills()).length === 0 && pdFiltered(staleDeliveryBills()).length === 0">
                     <div class="p-10 text-center text-gray-400">
                         <p class="text-sm font-medium">{{ __('pos.del_no_match') }}</p>
-                        <button type="button" @click="pdSearch = ''" class="mt-2 text-xs font-bold text-amber-600 hover:text-amber-800 underline">{{ __('pos.clear_word') }}</button>
+                        <button type="button" @click="pdSearch = ''; deliveryPage = 0; bulkDeliveryIds = []" class="mt-2 text-xs font-bold text-amber-600 hover:text-amber-800 underline">{{ __('pos.clear_word') }}</button>
                     </div>
                 </template>
                 <div x-show="canAssignRider && bulkAssignableBills().length" class="flex flex-wrap items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
                     <button type="button" @click="toggleAllDeliveryBills()" :disabled="!!riderAssignBusyId" class="text-xs font-semibold text-blue-600"
-                            x-text="bulkAssignableBills().every(b => bulkDeliveryIds.includes(String(b.id))) ? window.TXT.sale_delivery_clear_selection : window.TXT.sale_delivery_select_all_shown"></button>
+                            x-text="bulkSelectedBills().length === bulkAssignableBills().length ? window.TXT.sale_delivery_clear_selection : 'Select all ' + bulkAssignableBills().length + ' eligible loaded matches across pages'"></button>
                     <span class="text-xs" x-text="bulkSelectedBills().length + ' selected'"></span>
                     <select x-model="bulkDeliveryRider" aria-label="{{ __('pos.sale_delivery_selected_rider') }}" class="text-xs rounded dark:bg-gray-800">
                         <option value="">{{ __('pos.no_rider_opt') }}</option>
                         <template x-for="r in deliveryRiders" :key="r.id"><option :value="r.id" x-text="r.name"></option></template>
                     </select>
-                    <button type="button" @click="assignSelectedDeliveries()" :disabled="!bulkDeliveryRider || !bulkSelectedBills().length || !!riderAssignBusyId"
+                    <button type="button" @click="assignSelectedDeliveries()" :disabled="localBillsLoading || !bulkDeliveryRider || !bulkSelectedBills().length || !!riderAssignBusyId"
                             class="px-2 py-1 rounded bg-blue-600 text-white text-xs disabled:opacity-50">{{ __('pos.sale_delivery_assign_selected') }}</button>
                 </div>
-                <template x-for="bill in pdFiltered(pendingDeliveryBills()).slice(0, 100)" :key="bill.id">
+                <template x-for="bill in pdFiltered(pendingDeliveryBills()).slice(deliveryPage * 100, (deliveryPage + 1) * 100)" :key="bill.id">
                     <div class="p-4 border-b border-gray-100 dark:border-gray-800">
                         <div class="flex items-center justify-between mb-1.5">
                             <div class="flex items-center gap-2 flex-wrap">
@@ -5433,6 +5442,9 @@ function restaurantPos() {
         // ginti ab rider app / khata se milti hai. F10 Local Bills modal inhe
         // KABHI nahi dikhata (woh sirf localBills parhta hai).
         finalDeliveryBills: [],
+        deliveryBefore: null,
+        deliveryReview: false,
+        deliveryPage: 0,
         showOldDeliveries: false, // Task 524: collapsed "Purani deliveries" group
         // Task 513: active riders + assign permission for the Pending Deliveries
         // popup's rider dropdown on UNASSIGNED bills (same pos.deliveries.assign
@@ -6175,7 +6187,7 @@ function restaurantPos() {
             // Failures are silent — badge just won't show until next refresh.
             setTimeout(() => this.loadLocalBills(), 1200);
             const refreshOpenDeliveries = () => {
-                if (this.showPendingDeliveries && !document.hidden && !this.localBillsLoading
+                if (this.showPendingDeliveries && !this.deliveryReview && !this.bulkDeliveryIds.length && !document.hidden && !this.localBillsLoading
                     && !this.riderSettleBusyId && !this.riderAssignBusyId && !this.deliveryFinalBusyId) {
                     this.loadLocalBills();
                 }
@@ -13172,6 +13184,10 @@ function restaurantPos() {
                 if (requestId === this.localBillsRequestId && data && data.success) {
                     this.localBills = data.bills || [];
                     this.finalDeliveryBills = data.final_deliveries || [];
+                    this.deliveryBefore = data.next_delivery_before || null;
+                    this.deliveryReview = false;
+                    this.deliveryPage = 0;
+                    this.bulkDeliveryIds = [];
                     this.deliveryRiders = data.riders || [];
                     this.canAssignRider = !!data.can_assign_rider;
                     if (data.business_today) this.bizToday = data.business_today;
@@ -13355,20 +13371,60 @@ function restaurantPos() {
             return !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
+        async reviewDeliveryPages() {
+            if (!this.deliveryBefore || this.localBillsLoading || this.riderAssignBusyId) return;
+            const generation = ++this.localBillsRequestId;
+            let before = this.deliveryBefore;
+            const rows = [...this.finalDeliveryBills];
+            const seen = new Set(rows.map(b => String(b.id)));
+            this.localBillsLoading = true;
+            this.bulkDeliveryIds = [];
+            try {
+                while (before && rows.length < 2000) {
+                    const url = new URL(@json(route('pos.api.provisional-bills')), window.location.href);
+                    url.searchParams.set('delivery_before', before);
+                    const response = await this.fetchWithTimeout(url.href, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+                    if (!response.ok) throw new Error();
+                    const data = await response.json();
+                    if (generation !== this.localBillsRequestId || !this.showPendingDeliveries) return;
+                    if (!data.success || !Array.isArray(data.final_deliveries) || !('next_delivery_before' in data)) throw new Error();
+                    for (const bill of data.final_deliveries) {
+                        if (seen.has(String(bill.id)) || !(Number(bill.id) < Number(before))) throw new Error();
+                        seen.add(String(bill.id));
+                        rows.push(bill);
+                    }
+                    const next = data.next_delivery_before;
+                    if (next !== null && !(Number(next) > 0 && Number(next) < Number(before))) throw new Error();
+                    before = next;
+                }
+                this.finalDeliveryBills = rows;
+                this.deliveryBefore = before;
+                this.deliveryReview = true;
+                this.deliveryPage = 0;
+                this.bulkDeliveryIds = [];
+                if (before) this.showToast('Review limit reached. More final deliveries remain. Assign a reviewed group and refresh.');
+            } catch {
+                if (generation === this.localBillsRequestId) this.showToast('Could not complete review. Refresh and try again.');
+            } finally {
+                if (generation === this.localBillsRequestId) this.localBillsLoading = false;
+            }
+        },
         bulkAssignableBills() {
-            return this.pdFiltered(this.pendingDeliveryBills()).slice(0, 100).filter(b => this.canBulkAssign(b));
+            return this.pdFiltered(this.pendingDeliveryBills()).filter(b => this.canBulkAssign(b));
         },
         bulkSelectedBills() {
-            return this.bulkAssignableBills().filter(b => this.bulkDeliveryIds.includes(String(b.id)));
+            const selected = new Set(this.bulkDeliveryIds);
+            return this.bulkAssignableBills().filter(b => selected.has(String(b.id)));
         },
         toggleAllDeliveryBills() {
             const ids = this.bulkAssignableBills().map(b => String(b.id));
-            this.bulkDeliveryIds = ids.every(id => this.bulkDeliveryIds.includes(id)) ? [] : ids;
+            this.bulkDeliveryIds = this.bulkSelectedBills().length === ids.length ? [] : ids;
         },
         async assignSelectedDeliveries() {
             const bills = this.bulkSelectedBills();
             const riderId = this.bulkDeliveryRider;
-            if (!bills.length || !riderId || this.riderAssignBusyId) return;
+            if (!bills.length || !riderId || this.riderAssignBusyId || this.localBillsLoading) return;
+            if (bills.length > 2000) return this.showToast('Select at most 2,000 deliveries per assignment.');
             const rider = this.deliveryRiders.find(r => String(r.id) === String(riderId));
             if (!rider || !window.confirm('Assign ' + bills.length + ' deliveries to ' + rider.name + '?')) return;
             this.riderAssignBusyId = 'bulk';

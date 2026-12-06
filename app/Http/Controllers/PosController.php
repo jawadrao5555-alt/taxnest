@@ -5493,6 +5493,7 @@ class PosController extends Controller
         // jo abhi deliver nahi hue, ya deliver ho kar bhi cash rider ke khaate
         // par hai. Display + delivered-mark/settle ONLY — promote (Final
         // Cash/Card) in par KABHI nahi chalta (bill pehle se final hai).
+        $nextDeliveryBefore = null;
         $finalBills = collect();
         // Task 807: stream-scope for final delivery bills — mirrors
         // PosRiderController::applyStreamScope (EXPLICIT scope, Task 1186:
@@ -5563,7 +5564,8 @@ class PosController extends Controller
                     });
                 })
                 ->orderBy('id', 'desc')
-                ->limit(50)
+                ->when($request->filled('delivery_before'), fn ($q) => $q->where('id', '<', $request->integer('delivery_before')))
+                ->limit(51)
                 ->get(['id', 'invoice_number', 'customer_name', 'customer_phone', 'order_type', 'delivery_address', 'total_amount', 'payment_method', 'created_at', 'rider_id', 'rider_settlement_id', 'delivery_status',
                     ...($hasAssignmentRevision ? ['rider_assignment_revision'] : []),
                     ...(\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'delivery_credit_amount') ? ['delivery_credit_amount'] : []),
@@ -5576,6 +5578,10 @@ class PosController extends Controller
                        // needs the conversion stamp to tell a converted bill from
                        // one that was never cash. Column is PROD-drift guarded.
                        ...($hasPrepaidCol ? ['prepaid_converted_at'] : [])]);
+            if ($finalBills->count() > 50) {
+                $finalBills->pop();
+                $nextDeliveryBefore = (string) $finalBills->last()->id;
+            }
         }
 
         // Rider names — one batch lookup for the Pending Deliveries panel (rider
@@ -5838,6 +5844,7 @@ class PosController extends Controller
             'count'   => $data->count(),
             'bills'   => $data,
             'final_deliveries' => $finalData,
+            'next_delivery_before' => $nextDeliveryBefore,
             'riders'  => $assignRiders,
             'can_assign_rider' => $canAssignRider,
             // Current business day (00:00–05:59 counts in yesterday) — the

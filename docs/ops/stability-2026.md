@@ -54,3 +54,16 @@ It cannot establish downtime or recovery. Time before the first sample is unknow
 Exit 3 indicates a gap or stale evidence with no observed failures. Recorded
 failures still return 1 even with gaps, so always inspect coverage. Invalid
 input returns 2. No notification is sent and no network request is made.
+
+## Certificate expiry
+
+An authorized external monitor can run `python3 scripts/ops/check-public-certificates.py`
+separately from the HTTP checks. Keep its JSON outside the HTTP history stream.
+It checks one verified TLS connection per configured hostname with system trust
+and hostname validation. It reports the leaf expiry in UTC and whole days left.
+Exit 1 means at least one host needs attention, including expiry within 14 days,
+verification failure or an unavailable reading. An already expired certificate
+will normally fail verification and have no trusted expiry value. Never disable
+verification to populate that field. One network cannot establish every edge
+certificate. No alerts are sent. Run `python3 scripts/ops/test-public-certificates.py`
+for offline tests with simulated connections.

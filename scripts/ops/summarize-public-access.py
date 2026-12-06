@@ -34,7 +34,7 @@ def incidents(observations):
     return periods
 
 
-def summarize(lines, max_gap_seconds=None, as_of=None):
+def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
     samples = {url: {key: [] for key in METRICS} for url in TARGETS}
     failures = dict.fromkeys(TARGETS, 0)
     timeouts = failures.copy()
@@ -79,7 +79,7 @@ def summarize(lines, max_gap_seconds=None, as_of=None):
                              timeouts=timeouts[url], seconds={k: percentiles(v) for k, v in data.items()})
                         for url, data in samples.items()])
 
-    if max_gap_seconds is None and as_of is None:
+    if max_gap_seconds is None and as_of is None and since is None:
         return report
     if type(max_gap_seconds) is not int or max_gap_seconds <= 0 or not as_of:
         raise ValueError
@@ -98,6 +98,15 @@ def summarize(lines, max_gap_seconds=None, as_of=None):
             gaps.append(dict(after=previous.isoformat(), until=current.isoformat(), seconds=elapsed))
     report["coverage"] = dict(as_of=end.isoformat(), max_gap_seconds=max_gap_seconds,
                               gaps=gaps, last_age_seconds=age, stale=age > max_gap_seconds)
+    if since is not None:
+        start = datetime.fromisoformat(since)
+        if start.utcoffset() is None or start > stamps[0]:
+            raise ValueError
+        start = start.astimezone(timezone.utc)
+        delay = (stamps[0] - start).total_seconds()
+        report["coverage"].update(since=start.isoformat(), first_delay_seconds=delay)
+        if delay > max_gap_seconds:
+            gaps.insert(0, dict(after=start.isoformat(), until=stamps[0].isoformat(), seconds=delay))
     return report
 
 
@@ -110,9 +119,10 @@ if __name__ == "__main__":
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--max-gap-seconds", type=int, help="Largest allowed interval including jitter")
     parser.add_argument("--as-of", help="Review cutoff with UTC offset, required with --max-gap-seconds")
+    parser.add_argument("--since", help="Expected start with UTC offset, requires both coverage options")
     args = parser.parse_args()
     try:
-        report = summarize(sys.stdin, args.max_gap_seconds, args.as_of)
+        report = summarize(sys.stdin, args.max_gap_seconds, args.as_of, args.since)
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         print("Invalid probe data or coverage settings.", file=sys.stderr)
         sys.exit(2)

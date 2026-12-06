@@ -82,6 +82,32 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(run(batch(1), args=args).returncode, 3)
         self.assertNotIn("coverage", json.loads(run(batch(1)).stdout))
 
+    def test_late_start_is_missing_evidence_even_with_fresh_success(self):
+        args = ["--max-gap-seconds", "60", "--as-of", batch(5)["utc"],
+                "--since", "2026-12-05T05:00:00+05:00"]
+        result = run(batch(5), args=args)
+        self.assertEqual(result.returncode, 3)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["coverage"]["first_delay_seconds"], 300)
+        self.assertEqual(report["coverage"]["gaps"], [
+            dict(after=batch(0)["utc"], until=batch(5)["utc"], seconds=300)])
+        self.assertFalse(report["coverage"]["stale"])
+        self.assertEqual(report["checks"][0]["incidents"], [])
+        self.assertEqual(run(*(batch(i) for i in range(1, 6)), args=args).returncode, 0)
+        bad = batch(5)
+        bad["checks"][0].update(ok=False, curl_exit=28)
+        self.assertEqual(run(bad, args=args).returncode, 1)
+
+    def test_invalid_start_rejects_out_of_window_data_without_echo(self):
+        opts = ["--max-gap-seconds", "60", "--as-of", batch(5)["utc"]]
+        for args in [["--since", batch(0)["utc"]], *[
+                opts + ["--since", value] for value in
+                ("private-marker", "2026-12-05T00:00:00", batch(4)["utc"])]]:
+            result = run(batch(3), args=args)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("private-marker", result.stderr)
+
     def test_invalid_coverage_inputs_fail_without_echo(self):
         for args in [["--as-of", batch(5)["utc"]], ["--max-gap-seconds", "60"],
                      *[["--max-gap-seconds", limit, "--as-of", stamp] for limit, stamp in [

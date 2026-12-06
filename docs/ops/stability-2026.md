@@ -42,14 +42,17 @@ and independent network observations remain outstanding.
 
 For a one-minute schedule with 30 seconds of allowed delay, run
 
-    python3 scripts/ops/summarize-public-access.py --max-gap-seconds 90 --as-of 2026-12-06T12:00:00+05:00 < observations.jsonl
+    python3 scripts/ops/summarize-public-access.py --max-gap-seconds 90 --since 2026-12-06T00:00:00+05:00 --as-of 2026-12-06T12:00:00+05:00 < observations.jsonl
 
 Choose the cutoff for the period under review, at or after the last sample.
-Supply both options or neither. Without them the existing output is unchanged.
+Supply the gap limit and cutoff together. Without them the existing output is unchanged.
 The coverage section lists intervals longer than the limit between batches.
 It separately flags the last sample as stale when its age exceeds the limit.
 A successful last sample can be stale. A gap means evidence is missing.
-It cannot establish downtime or recovery. Time before the first sample is unknown.
+It cannot establish downtime or recovery. For a full reporting window include `--since` as shown.
+Use an offset and supply only samples inside the window. Earlier samples are
+rejected. A late first sample beyond the same limit counts as a coverage gap.
+Without `--since`, coverage begins at the first observation.
 
 Exit 3 indicates a gap or stale evidence with no observed failures. Recorded
 failures still return 1 even with gaps, so always inspect coverage. Invalid

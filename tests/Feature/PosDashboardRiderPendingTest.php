@@ -350,4 +350,19 @@ class PosDashboardRiderPendingTest extends TestCase
 
         $this->assertSame(550.0, $this->pending()->sum('owed'));
     }
+
+    public function test_unassigned_cash_has_a_review_link_only_when_available(): void
+    {
+        app()->instance('currentCompanyId', 1);
+        Auth::guard('pos')->setUser(User::create(['company_id'=>1,'name'=>'Manager','role'=>'user','pos_role'=>'pos_manager']));
+        $render = fn () => view('pos.partials.rider-settlement-pending', [
+            'riderPending'=>collect(), 'riderChip'=>['unassigned'=>['count'=>2,'amount'=>300,'days'=>1]],
+        ])->render();
+        $link = route('pos.deliveries.shop-cash');
+        $this->assertStringNotContainsString($link, $render());
+        Schema::create('pos_rider_settlements', fn (Blueprint $t) => $t->string('receipt_key'));
+        $this->assertStringContainsString($link, $render());
+        session()->put('impersonation', true);
+        $this->assertStringNotContainsString($link, $render());
+    }
 }

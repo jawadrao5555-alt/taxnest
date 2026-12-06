@@ -10,6 +10,7 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Services\AuditLogService;
 use App\Services\DiFiscalSubmissionState;
+use App\Services\DiInvoiceMath;
 use App\Services\GlobalHsService;
 use App\Services\InvoiceActivityService;
 use App\Services\InvoiceNumberingService;
@@ -61,6 +62,7 @@ class DiInvoiceApiController extends Controller
             'items.*.description' => 'required|string|max:255',
             'items.*.quantity' => 'required|numeric|min:0.0001',
             'items.*.price' => 'required|numeric|min:0.01',
+            'items.*.discount' => 'nullable|numeric|decimal:0,2|min:0|max:9999999999999.99',
             'items.*.tax' => 'required|numeric|min:0',
             'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services,'.implode(',', array_keys(DiSpecialTax::RULES)),
             'items.*.pct_code' => 'nullable|string|max:50',
@@ -82,6 +84,16 @@ class DiInvoiceApiController extends Controller
         $validator->after(function ($v) use ($request, $documentType) {
             if (in_array($documentType, ['Credit Note', 'Debit Note']) && !$request->filled('reference_invoice_number')) {
                 $v->errors()->add('reference_invoice_number', 'Reference invoice number is required for Credit/Debit Notes.');
+            }
+
+            if ($v->errors()->any()) {
+                return;
+            }
+
+            foreach ($request->input('items') as $index => $item) {
+                foreach (DiInvoiceMath::discountErrors($item, $documentType) as $error) {
+                    $v->errors()->add("items.$index.discount", $error);
+                }
             }
         });
 
@@ -231,6 +243,7 @@ class DiInvoiceApiController extends Controller
                         'description' => $item['description'],
                         'quantity' => $item['quantity'],
                         'price' => $item['price'],
+                        'discount' => $item['discount'] ?? 0,
                         'tax' => $item['tax'],
                     ]);
                 }
@@ -289,8 +302,7 @@ class DiInvoiceApiController extends Controller
             // usage analytics only — never block the API response
         }
 
-        // ── Draft-only mode stops here ───────────────────────────────────────
-        if ($mode === 'draft') {
+        if ($mode === 'draft' || DiInvoiceMath::discountSubmissionError($invoice)) {
             return response()->json($this->serialize($invoice->fresh()), 201);
         }
 
@@ -384,12 +396,15 @@ class DiInvoiceApiController extends Controller
         return response()->json($payload, 200);
     }
 
-    /** Uniform invoice representation. No lazy relations — items via count query. */
+    /** Uniform invoice representation for create, replay and status. */
     private function serialize(Invoice $invoice, bool $duplicate = false): array
     {
+        $discountError = $invoice->status === 'draft' ? DiInvoiceMath::discountSubmissionError($invoice) : null;
+
         return [
             'status' => 'ok',
             'duplicate' => $duplicate,
+            ...($discountError ? ['fbr_submission_hold_reason' => $discountError] : []),
             'invoice' => [
                 'id' => (int) $invoice->id,
                 'client_reference' => $invoice->client_reference,

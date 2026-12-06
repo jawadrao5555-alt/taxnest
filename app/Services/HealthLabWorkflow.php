@@ -6,11 +6,13 @@ use App\Models\Branch;
 use App\Models\Company;
 use App\Models\HealthCharge;
 use App\Models\HealthDepartment;
+use App\Models\HealthLabCollectionCentre;
 use App\Models\HealthLabOrder;
 use App\Models\HealthLabOrderItem;
 use App\Models\HealthLabResult;
 use App\Models\HealthLabSpecimen;
 use App\Models\HealthLabTest;
+use App\Models\HealthLabTestPanel;
 use App\Models\HealthPatient;
 use App\Models\HealthVisit;
 use App\Models\User;
@@ -38,11 +40,21 @@ class HealthLabWorkflow
             $branchId = $visit ? $visit->branch_id : $this->postingBranch($user, $company, $data['branch_id'] ?? null);
             $departmentId = $visit ? $visit->health_department_id
                 : $this->postingDepartment($user, $branchId, $data['department_id'] ?? null);
-            $testIds = array_map('intval', $data['test_ids']);
+            $testIds = array_map('intval', $data['test_ids'] ?? []);
+            $panelId = isset($data['panel_id']) ? (int) $data['panel_id'] : null;
+            $collectionCentreId = isset($data['collection_centre_id']) ? (int) $data['collection_centre_id'] : null;
             sort($testIds, SORT_NUMERIC);
             $fingerprintData = [$patientId, $branchId, $departmentId, $testIds];
             if ($visit) {
                 $fingerprintData[] = $visit->id;
+            }
+            if ($panelId !== null) {
+                // Keep the original request compatible with old fingerprints; a
+                // panel retry is keyed by selection, never by its current members.
+                $fingerprintData['panel'] = $panelId;
+            }
+            if ($collectionCentreId !== null) {
+                $fingerprintData['collection_centre'] = $collectionCentreId;
             }
             $fingerprint = hash('sha256', json_encode($fingerprintData, JSON_THROW_ON_ERROR));
             $previous = HealthLabOrder::query()
@@ -65,6 +77,33 @@ class HealthLabWorkflow
             abort_if($patient->is_confidential && !HealthAccessService::isAdministrative($user)
                 && !HealthRecordAccessService::isTreatingClinician($user, $patient), 404);
 
+            $collectionCentre = null;
+            if ($collectionCentreId !== null) {
+                $collectionCentre = HealthLabCollectionCentre::visibleTo($user)
+                    ->where('is_active', true)->where('branch_id', $branchId)->lockForUpdate()->find($collectionCentreId);
+                if (!$collectionCentre) {
+                    throw ValidationException::withMessages(['collection_centre_id' => __('lab_centres.unavailable')]);
+                }
+            }
+
+            $panel = null;
+            if ($panelId !== null) {
+                $panel = HealthLabTestPanel::query()->where('company_id', $user->company_id)
+                    ->where('is_active', true)->lockForUpdate()->find($panelId);
+                if (!$panel) {
+                    throw ValidationException::withMessages(['panel_id' => __('lab_panels.unavailable')]);
+                }
+                $members = DB::table('health_lab_test_panel_members')->where('health_lab_test_panel_id', $panel->id)
+                    ->orderBy('health_lab_test_id')->pluck('health_lab_test_id')->map(fn ($id) => (int) $id)->all();
+                if ($members === []) {
+                    throw ValidationException::withMessages(['panel_id' => __('lab_panels.unavailable')]);
+                }
+                $testIds = array_values(array_unique([...$members, ...$testIds]));
+            }
+            if ($testIds === [] || count($testIds) > 30) {
+                throw ValidationException::withMessages(['test_ids' => __('lab_panels.order_limit')]);
+            }
+
             $tests = HealthLabTest::query()->where('company_id', $user->company_id)
                 ->where('is_active', true)->whereKey($testIds)->orderBy('id')->lockForUpdate()->get();
             if ($tests->count() !== count($testIds)) {
@@ -81,6 +120,11 @@ class HealthLabWorkflow
                 'request_key' => $data['request_key'],
                 'request_fingerprint' => $fingerprint,
                 'ordered_by' => $user->id,
+                'panel_code' => $panel?->code,
+                'panel_name' => $panel?->name,
+                'health_lab_collection_centre_id' => $collectionCentre?->id,
+                'collection_centre_code' => $collectionCentre?->code,
+                'collection_centre_name' => $collectionCentre?->name,
             ]);
             foreach ($tests as $test) {
                 $item = $order->items()->create([

@@ -55,7 +55,7 @@ const { SnapshotSyncClient } = require('./src/local-core/snapshot-sync');
 const { createEventIngress } = require('./src/local-core/ingress');
 const { createSaleAcceptance } = require('./src/local-core/sale-acceptance');
 const { createBackup, recoverInterruptedRestore } = require('./src/local-core/backup');
-const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles } = require('./src/printer');
+const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles, getWindowsPrintHistory } = require('./src/printer');
 const { drainLocalKotQueue } = require('./src/local-kot');
 const { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, openFbrPosWindow, isSecondaryPosPrintSender } = require('./src/pos-window');
 const {
@@ -1568,6 +1568,18 @@ ipcMain.handle('save-config', async (event, config) => {
   }
 
   return { ok: true, printerActivated };
+});
+
+ipcMain.handle('get-windows-print-history', (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return null;
+  return getWindowsPrintHistory();
+});
+ipcMain.handle('open-windows-printer-settings', async (event) => {
+  if (process.platform !== 'win32' || !mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return false;
+  await shell.openExternal('ms-settings:printers');
+  return true;
 });
 
 // Task 1187: enumerate this PC's installed printers for the setup-form

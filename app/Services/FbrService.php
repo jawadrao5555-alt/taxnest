@@ -1420,6 +1420,9 @@ class FbrService
                 throw new \Exception('FBR submission blocked: no frozen endpoint environment on canonical claim.');
             }
             $invoice->load('company');
+            if ($error = DiInvoiceMath::discountSubmissionError($invoice)) {
+                return ['status' => 'failed', 'failure_type' => 'payload_error', 'errors' => [$error], 'response_time_ms' => 0];
+            }
             // A fresh relationship reload reads mutable company configuration.
             // Pin every payload/token/URL resolver to the reservation snapshot.
             $invoice->company->setAttribute('fbr_environment', $frozenEnvironment);
@@ -1993,6 +1996,9 @@ class FbrService
 
     public function validateOnly($invoice): array
     {
+        if ($error = DiInvoiceMath::discountSubmissionError($invoice)) {
+            return ['status' => 'invalid', 'errors' => [$error], 'payload' => []];
+        }
         $withheldErrors = $this->validateWithholdingAmounts($invoice);
         if ($withheldErrors) return ['status' => 'invalid', 'errors' => array_column($withheldErrors, 'message'), 'payload' => []];
         $payload = $this->buildPayload($invoice);

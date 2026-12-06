@@ -63,6 +63,32 @@
                         </label>
                     @endif
                 @endif
+                @if($panels->isNotEmpty())
+                    <label class="block text-sm font-medium">
+                        {{ __('lab_panels.optional') }}
+                        <select name="panel_id" class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800">
+                            <option value="">{{ __('lab_workflow.none') }}</option>
+                            @foreach($panels as $panel)
+                                <option value="{{ $panel->id }}" @selected(old('panel_id') == $panel->id)>{{ $panel->code }} · {{ $panel->name }} · {{ __('lab_panels.count', ['count' => $panel->tests_count]) }} · PKR {{ number_format($panel->tests->sum('price_paisa') / 100, 2) }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <p class="text-sm">{{ __('lab_panels.price_note') }}</p>
+                @endif
+                @if($collectionCentres->isNotEmpty())
+                    <label class="block text-sm font-medium">
+                        {{ __('lab_centres.optional') }}
+                        <select name="collection_centre_id" class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800">
+                            <option value="">{{ __('lab_workflow.none') }}</option>
+                            @foreach($collectionCentres as $centre)
+                                <option value="{{ $centre->id }}" @selected(old('collection_centre_id') == $centre->id)>{{ $centre->code }} · {{ $centre->name }}@if($centre->branch) · {{ $centre->branch->name }}@endif</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endif
+                @foreach($errors->all() as $error)
+                    <p role="alert" class="text-red-800 dark:text-red-300">{{ $error }}</p>
+                @endforeach
                 <fieldset>
                     <legend class="font-semibold">{{ __('lab_workflow.select_tests') }}</legend>
                     <ul class="mt-2 grid gap-2 sm:grid-cols-2">

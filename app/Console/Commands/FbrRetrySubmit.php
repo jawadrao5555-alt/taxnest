@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Http\Controllers\InvoiceController;
 use App\Models\Invoice;
 use App\Services\DiFiscalSubmissionState;
+use App\Services\DiInvoiceMath;
 use Illuminate\Console\Command;
 
 class FbrRetrySubmit extends Command
@@ -30,6 +31,10 @@ class FbrRetrySubmit extends Command
             if ($invoice->status === 'locked' && !empty($invoice->fbr_invoice_number)) {
                 $this->info('Invoice already has a regulator reference; no submission was made.');
                 return self::SUCCESS;
+            }
+            if ($error = DiInvoiceMath::discountSubmissionError($invoice)) {
+                $this->error($error);
+                return self::FAILURE;
             }
             $environment = in_array($invoice->company->fbr_environment, ['sandbox', 'production'], true)
                 ? $invoice->company->fbr_environment : 'sandbox';

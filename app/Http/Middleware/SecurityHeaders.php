@@ -25,7 +25,7 @@ class SecurityHeaders
         $privateResponse = $privateOverview || $connectApi || $request->routeIs('connect.admin.credential', 'connect.admin.service-credential', 'connect.lab-setup.*',
             'connect.developer.*', 'admin.connect.*', '*.connect.purchase.*', 'franchise.connect.*',
             'connect.branding.*', 'connect.receipt-brand.*', 'connect.reseller.*', '*.connect.domains.*', '*.connect.branding.*');
-        $response->headers->set('Referrer-Policy', $privateResponse ? 'no-referrer' : 'strict-origin-when-cross-origin');
+        $response->headers->set('Referrer-Policy', ($privateResponse || $response->headers->get('Referrer-Policy') === 'no-referrer') ? 'no-referrer' : 'strict-origin-when-cross-origin');
 
         $contentType = $response->headers->get('Content-Type', '');
         if ($privateResponse || str_contains($contentType, 'text/html')) {

@@ -13,6 +13,7 @@ const displayScript = readFileSync(new URL('../pra-agent/src/build-info-view.js'
 const imsScript = readFileSync(new URL('../pra-agent/src/ims-visibility.js', import.meta.url), 'utf8');
 const launchScript = readFileSync(new URL('../pra-agent/src/pos-launch-ui.js', import.meta.url), 'utf8');
 const paperScript = readFileSync(new URL('../pra-agent/src/printer-paper-ui.js', import.meta.url), 'utf8');
+const printHistoryScript = readFileSync(new URL('../pra-agent/src/windows-print-history-ui.js', import.meta.url), 'utf8');
 const server = createServer((request, response) => {
   const mode = new URL(request.url, 'http://127.0.0.1').searchParams.get('mode') || 'valid';
   if (request.url.split('?')[0] === '/src/build-info-view.js') {
@@ -26,6 +27,9 @@ const server = createServer((request, response) => {
   }
   if (request.url.split('?')[0] === '/src/printer-paper-ui.js') {
     response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end(paperScript); return;
+  }
+  if (request.url.split('?')[0] === '/src/windows-print-history-ui.js') {
+    response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end(printHistoryScript); return;
   }
   if (request.url === '/favicon.ico') { response.writeHead(204); response.end(); return; }
   const info = mode === 'missing' ? { version, builtAt: null } : identity;
@@ -48,6 +52,15 @@ const server = createServer((request, response) => {
         return value==='synthetic-setup-input';
       }}:{}),
       getPrinters:async()=>({printers:[]}),getStatus:async()=>({running:false,connected:false}),
+      getWindowsPrintHistory:async()=>({
+        health:'online',
+        printers:[{name:'Synthetic kitchen printer',driver:'Test driver'}],
+        jobs:[
+          {jobId:701,orderId:801,kind:'kot',printer:'Synthetic kitchen printer',state:'paper_out',startedAt:0},
+          {jobId:702,transactionId:802,kind:'bill',printer:'Synthetic counter printer',state:'completed',startedAt:0},
+          {jobId:703,transactionId:803,kind:'bill',printer:'Synthetic counter printer',state:'cancelled',startedAt:0},
+        ],
+      }),
       onStatusUpdate:fn=>{window.__emitStatus=fn;},
       checkImsService:async()=>({running:window.__imsRunning,pra_reachable:window.__imsRunning,services:window.__imsRunning?[{protocol:'soap',url:'http://127.0.0.1:8524/TcpService/IMSHttp'}]:[]}),
       openInstallationFolder:async()=>{window.__installationFolderOpens++;return {ok:true};},
@@ -103,6 +116,17 @@ try {
     await saveEvidenceScreenshot(page,'agent-pos-launch-recovery-'+mode);
     assert.deepEqual(await page.evaluate(() => window.__unexpectedAgentCalls), []);
     if (mode === 'valid') {
+      const history = page.locator('#printHistoryList');
+      await page.locator('#printHistory > summary').click();
+      await page.waitForFunction(() => document.getElementById('printHistoryList').textContent.includes('Paper out'));
+      assert.match(await history.textContent(), /job #701/);
+      await page.locator('#printCompleted').click();
+      assert.match(await history.textContent(), /job #702.*Completed by Windows/s);
+      await page.locator('#printCancelled').click();
+      assert.match(await history.textContent(), /job #703.*Cancelled in Windows/s);
+      await page.locator('#printHistorySearch').fill('802');
+      assert.match(await history.textContent(), /No cancelled jobs match/);
+      await page.locator('#printHistory > summary').click();
       for (const connectionMode of ['cloud', 'fiscal_device', null]) {
         await page.evaluate(connectionMode => window.__emitStatus({running:true,connected:true,
           serverInfo:{product_type:'fbrpos',fbr_connection_mode:connectionMode}}), connectionMode);

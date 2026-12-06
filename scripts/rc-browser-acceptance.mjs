@@ -1403,6 +1403,33 @@ async function liveOpsReadability(page,t,v) {
   } finally {await page.evaluate(({theme,dark})=>{applyAdminTheme(theme);document.documentElement.classList.toggle('dark',dark);},saved);}
 }
 
+async function liveOpsProductDiagnostics(page, t, v) {
+  for (const fixture of t.liveOpsProducts) {
+    await page.goto(baseUrl + '/admin/live-ops', {waitUntil:'domcontentloaded'});
+    const root = page.locator('.tn-live-ops');
+    await root.getByLabel('Company search', {exact:true}).fill(fixture.name);
+    await root.getByLabel('Product', {exact:true}).selectOption(fixture.product);
+    await root.getByRole('button', {name:'Search', exact:true}).click();
+    const row = root.getByRole('listitem').filter({has:page.getByText(fixture.name, {exact:true})});
+    await row.getByRole('link', {name:'Product diagnostics', exact:true}).click();
+    await root.getByRole('heading', {name:fixture.name, exact:true}).waitFor();
+    await root.getByRole('heading', {name:fixture.check, exact:true}).waitFor();
+    if (fixture.branch) {
+      await root.getByLabel('Branch or campus').selectOption(String(fixture.branch));
+      await root.getByRole('button', {name:'Run diagnostics', exact:true}).click();
+      await page.waitForURL(url => url.searchParams.get('branch_id') === String(fixture.branch));
+      await root.getByText('Collection observation Unsupported at branch scope', {exact:true}).first().waitFor();
+      const refused = new URL(page.url());
+      refused.searchParams.set('branch_id', fixture.foreignBranch);
+      const response = await page.request.get(refused.toString(), {headers:{Accept:'application/json'}});
+      if (response.status() !== 422) throw new Error('Product diagnostics accepted another company’s branch');
+    }
+    await checkUsability(page,t,new URL(page.url()).pathname,v);
+  }
+  await saveEvidenceScreenshot(page,'rc-'+v.width+'-live-ops-product-diagnostics');
+  pass(t.name+'/'+v.width+': product and company selection, seven diagnostic contexts, branch scope and foreign branch denial');
+}
+
 async function companyDirectoryContrast(page,t,v) {
   await page.goto(baseUrl+'/admin/companies?search=Synthetic%20Contrast',{waitUntil:'domcontentloaded'});
   await page.locator('.tn-directory-alert').waitFor({state:'visible'});
@@ -1570,7 +1597,10 @@ async function workflow(page,t,v,diagnostics) {
   if(t.deliveryContactSearch)return deliveryContactSearchWorkflow(page,t,v);
   if(t.whatsappAutoSend)return whatsappAutoSendWorkflow(page,t,v);
   if(t.riderRealtime)return riderRealtimeWorkflow(page,t,v);
-  if(t.liveOpsReadability)return liveOpsReadability(page,t,v);
+  if(t.liveOpsReadability) {
+    await liveOpsReadability(page,t,v);
+    return liveOpsProductDiagnostics(page,t,v);
+  }
   if (t.companyDirectoryContrast) {
     await companyDirectoryContrast(page, t, v);
     await verifyAdminControlContrast(page, baseUrl, t.contrastProofCompanyId);

@@ -320,6 +320,26 @@ class PosPopupNullRiderDeliveryTest extends TestCase
         ), 'id'));
     }
 
+    public function test_popup_explains_which_of_47_deliveries_contribute_to_unassigned_dashboard_cash(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->makeFinal(['total_amount' => 1479]);
+        }
+        for ($i = 0; $i < 36; $i++) {
+            $this->makeFinal(['payment_method' => 'card']);
+        }
+        $this->makeFinal(['total_amount' => 0]);
+        $rows = $this->popupFinals();
+        $this->assertCount(47, $rows);
+        $included = $rows->whereStrict('dashboard_unassigned', true);
+        $this->assertCount(10, $included);
+        $this->assertEquals(1479000, $included->sum('delivery_due_cents'));
+        $this->assertCount(37, $rows->whereStrict('dashboard_unassigned', false));
+        $alert = \App\Services\PosRiderKhataAlert::unassigned($this->companyId);
+        $this->assertSame($alert['count'], $included->count());
+        $this->assertEquals($alert['amount'], $included->sum('delivery_due_cents') / 100);
+    }
+
     private function jsonReq(array $data = []): Request
     {
         $req = Request::create('/', 'POST', $data);

@@ -45,3 +45,20 @@ test('failed second fetch never publishes a partial review',async()=>{
     assert.ok(s.warning);
     assert.equal(s.localBillsLoading,false);
 });
+
+test('cash reasons partition only matching rows and sum remaining cents once', () => {
+    const s = fixture(97);
+    const cash = {is_final:true, payment_method:'cash', delivery_due_cents:12550};
+    s.pendingDeliveryBills = () => [
+        {...cash, dashboard_unassigned:true}, {...cash, dashboard_unassigned:true, rider_partial_paid:50},
+        {...cash, rider_id:3}, {...cash, dashboard_unassigned:false}, {...cash, dashboard_unassigned:null},
+        {...cash, delivery_due_cents:0}, {is_final:true, payment_method:'card'}, {}, {...cash, hidden:true},
+    ];
+    s.pdFiltered = rows => rows.filter(b => !b.hidden);
+    const groups = s.deliveryCashGroups();
+    assert.equal(groups.length,7);
+    assert.equal(groups.reduce((n,g)=>n+g.count,0),8);
+    assert.equal(groups[0].count,2);
+    assert.equal(groups[0].cents,25100);
+    assert.equal(groups.reduce((n,g)=>n+g.cents,0),62750);
+});

@@ -5716,7 +5716,10 @@ class PosController extends Controller
         // delivery+rider context, cash-only, unsettled, not returned) — the
         // popup must never show a button the POST will refuse.
         $canPrepaidRole = in_array(auth('pos')->user()->pos_role ?? '', ['pos_admin', 'pos_manager'], true);
-        $finalData = $finalBills->map(function ($b) use ($hasBizDate, $bizToday, $riderNames, $riderOpen, $canPrepaidRole, $hasPrepaidCol, $hasAssignmentRevision, $hasBillToken, $kotCompany) {
+        $alertIds = $finalBills->isEmpty() ? [] : \App\Services\PosRiderKhataAlert::visibleAlertIds(
+            $companyId, $finalBills->modelKeys()
+        );
+        $finalData = $finalBills->map(function ($b) use ($alertIds, $hasBizDate, $bizToday, $riderNames, $riderOpen, $canPrepaidRole, $hasPrepaidCol, $hasAssignmentRevision, $hasBillToken, $kotCompany) {
             // Task 524: purana (pichhle business day ka) UNASSIGNED bill — popup
             // ise alag collapsed "Purani deliveries" group mein dikhata hai aur
             // badge ki ginti se bahar rakhta hai. Flag SERVER par banta hai
@@ -5727,6 +5730,9 @@ class PosController extends Controller
             return [
                 'id'               => $b->id,
                 'is_final'         => true,
+                'dashboard_unassigned' => $alertIds === null ? null : isset($alertIds[$b->id]),
+                'delivery_due_cents' => $b->payment_method === 'cash' && !$b->rider_settlement_id
+                    ? (int) round(100 * \App\Models\PosRider::remainingAmount($b)) : 0,
                 'invoice_number'   => $b->invoice_number,
                 'bill_token'       => $hasBillToken ? \App\Support\PosBillNumberStyle::bigNumber($kotCompany, $b) : null,
                 'display_number'   => \App\Support\PosBillNumberStyle::displayNumber($kotCompany, $b),

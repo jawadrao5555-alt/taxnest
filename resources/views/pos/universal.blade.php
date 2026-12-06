@@ -3156,6 +3156,13 @@ window.addEventListener('popstate', function() {
                         <button type="button" @click="pdSearch = ''; deliveryPage = 0; bulkDeliveryIds = []" class="mt-2 text-xs font-bold text-amber-600 hover:text-amber-800 underline">{{ __('pos.clear_word') }}</button>
                     </div>
                 </template>
+                <details class="px-4 py-2 text-xs border-b">
+                    <summary class="cursor-pointer font-semibold">Why delivery and cash counts differ</summary>
+                    <p class="my-2">Matching loaded deliveries only. The dashboard also checks other dates and riders. Refresh before comparing. Assignment does not settle cash.</p>
+                    <template x-for="group in deliveryCashGroups()" :key="group.label">
+                        <p x-text="group.label + ' · ' + group.count + (group.cents ? ' · Rs. ' + (group.cents / 100).toFixed(2) : '')"></p>
+                    </template>
+                </details>
                 <div x-show="canAssignRider && bulkAssignableBills().length" class="flex flex-wrap items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
                     <button type="button" @click="toggleAllDeliveryBills()" :disabled="!!riderAssignBusyId" class="text-xs font-semibold text-blue-600"
                             x-text="bulkSelectedBills().length === bulkAssignableBills().length ? window.TXT.sale_delivery_clear_selection : 'Select all ' + bulkAssignableBills().length + ' eligible loaded matches across pages'"></button>
@@ -3169,6 +3176,7 @@ window.addEventListener('popstate', function() {
                 </div>
                 <template x-for="bill in pdFiltered(pendingDeliveryBills()).slice(deliveryPage * 100, (deliveryPage + 1) * 100)" :key="bill.id">
                     <div class="p-4 border-b border-gray-100 dark:border-gray-800">
+                        <p class="text-xs mb-1 text-gray-600 dark:text-gray-300" x-text="deliveryCashReason(bill) + (bill.delivery_due_cents ? ' · Rs. ' + (bill.delivery_due_cents / 100).toFixed(2) + ' outstanding' : '') + (Number(bill.rider_partial_paid) > 0 ? ' · partly paid' : '')"></p>
                         <div class="flex items-center justify-between mb-1.5">
                             <div class="flex items-center gap-2 flex-wrap">
                                 <input type="checkbox" x-show="canAssignRider && canBulkAssign(bill)" :value="String(bill.id)"
@@ -13370,6 +13378,28 @@ function restaurantPos() {
         canBulkAssign(bill) {
             return !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
+        },
+        deliveryCashReason(bill) {
+            if (!bill.is_final) return 'Provisional delivery';
+            if (bill.rider_settlement_id) return 'Already settled';
+            if (bill.payment_method !== 'cash') return 'Non-cash or other payment';
+            if (bill.delivery_due_cents == null) return 'Refresh to check cash';
+            if (bill.delivery_due_cents <= 0) return 'No cash remaining';
+            if (bill.rider_id) return 'Assigned rider cash';
+            if (bill.dashboard_unassigned === true) return 'Included in dashboard unassigned cash';
+            if (bill.dashboard_unassigned === false) return 'Outside dashboard unassigned alert filters';
+            return 'Unassigned cash';
+        },
+        deliveryCashGroups() {
+            const groups = new Map();
+            for (const bill of this.pdFiltered(this.pendingDeliveryBills())) {
+                const label = this.deliveryCashReason(bill);
+                const group = groups.get(label) || { label, count: 0, cents: 0 };
+                group.count++;
+                group.cents += Number(bill.delivery_due_cents || 0);
+                groups.set(label, group);
+            }
+            return [...groups.values()];
         },
         async reviewDeliveryPages() {
             if (!this.deliveryBefore || this.localBillsLoading || this.riderAssignBusyId) return;

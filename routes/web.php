@@ -266,11 +266,18 @@ Route::get('/api/app-version', function () {
     // so a setting flipped before the upload never nags phones into installing
     // the same old bytes. Fails open when the APK is not on disk (dev/CI).
     $latest = \App\Services\ApkManifestReader::advertisedVersion($latest, public_path($map[$app]['apk']));
+    // Keep the old update endpoint readable by installed apps. Only the public
+    // download moves across hosts. Independent staging installations stay local.
+    $apkPath = $map[$app]['apk'];
+    $apkUrl = in_array(request()->getHost(), [
+        'taxnest.com.pk', 'www.taxnest.com.pk', 'taxnest.pk', 'www.taxnest.pk',
+    ], true) ? 'https://taxnest.pk/'.$apkPath : url($apkPath);
+
     return response()->json([
         'ok'     => true,
         'app'    => $app,
         'latest' => $latest,
-        'apk_url'=> url($map[$app]['apk']),
+        'apk_url'=> $apkUrl,
     ]);
 })->name('api.app-version');
 Route::get('/download/agent', [\App\Http\Controllers\AgentManagementController::class, 'downloadAgent'])->name('public.agent.download');

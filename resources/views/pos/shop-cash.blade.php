@@ -12,12 +12,17 @@
         <button class="px-3 py-2 rounded bg-gray-100 dark:bg-gray-800">Find bills</button>
         <button name="preview_all" value="1" class="px-3 py-2 rounded bg-indigo-600 text-white">Review all matching bills</button>
     </form>
+    <section class="my-4 rounded border p-4" aria-label="Filtered shop cash">
+        <strong>Unassigned cash across all matching pages · {{ number_format($summary['count']) }} bills · Rs. {{ number_format($summary['amount'], 2) }}</strong>
+        <p>Showing {{ $bills->count() }} on this page. Checkboxes apply to this page only. Use Review all matching bills for every page.</p>
+        <p class="text-sm">Includes eligible archived bills and older dates unless filtered. Assigned deliveries, non-cash payments and cleared balances are excluded.</p>
+    </section>
     @if($allPreview)
         <section aria-label="All matching cash bills" class="my-4 rounded border border-indigo-300 p-4">
             <p class="font-semibold" role="status">{{ number_format($allPreview['count']) }} bills · Rs. {{ number_format($allPreview['amount'], 2) }}</p>
             @if($allPreview['token'])
                 <p class="text-sm my-2">Confirm only after you have received this cash. Includes all matching bills across pages.</p>
-                <form method="POST" action="{{ route('pos.deliveries.shop-cash') }}" x-data="{ submitting: false }"
+                <form method="POST" action="{{ route('pos.deliveries.shop-cash', $filters) }}" x-data="{ submitting: false }"
                       @submit="if (submitting) $event.preventDefault(); else submitting = true;">
                     @csrf
                     <input type="hidden" name="settlement_preview" value="{{ $allPreview['token'] }}">
@@ -30,7 +35,7 @@
     @elseif(request()->boolean('preview_all'))
         <p class="text-sm my-4" role="status">No eligible cash bills matched these filters.</p>
     @endif
-    <form method="POST" action="{{ route('pos.deliveries.shop-cash') }}" x-data="{ selected: [], submitting: false, amounts: {{ Js::from($bills->getCollection()->mapWithKeys(fn($bill) => [$bill->id => (int) round(\App\Models\PosRider::remainingAmount($bill) * 100)])) }}, get cents() { return this.selected.reduce((total, id) => total + (this.amounts[id] || 0), 0); } }"
+    <form method="POST" action="{{ route('pos.deliveries.shop-cash', $filters) }}" x-data="{ selected: [], submitting: false, amounts: {{ Js::from($bills->getCollection()->mapWithKeys(fn($bill) => [$bill->id => (int) round(\App\Models\PosRider::remainingAmount($bill) * 100)])) }}, get cents() { return this.selected.reduce((total, id) => total + (this.amounts[id] || 0), 0); } }"
           @submit="if (submitting || !selected.length || !window.confirm('Record Rs. ' + (cents / 100).toFixed(2) + ' received for ' + selected.length + ' selected bills?')) { $event.preventDefault(); } else { submitting = true; }">
         @csrf
         <input type="hidden" name="receipt_key" value="{{ $receiptKey }}">

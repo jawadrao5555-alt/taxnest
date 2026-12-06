@@ -8,6 +8,18 @@
 <section class="mb-6 space-y-4 text-sm text-gray-200">
     <h2 class="text-xl font-semibold">Daily Ops · {{ $overall['status'] }}</h2>
     <p>{{ $report['scope']['date_from'] }} through {{ $report['scope']['date_to'] }} · Pakistan time · {{ implode(', ', $report['scope']['product_types']) }}</p>
+    @isset($productCounts)
+        <h3 class="font-semibold">All products · admin directory</h3>
+        <p>Counts include inactive accounts. Choose a product and company for the same dates. Automatic shop checks below cover the configured POS scope only.</p>
+        <div class="grid gap-2 sm:grid-cols-2">
+            @foreach(\App\Support\ProductCatalog::TYPES as $type)
+                <a class="rounded border border-gray-700 p-3 text-indigo-300" href="{{ route('saas.admin.live-ops', ['product'=>$type, 'date_from'=>$report['scope']['date_from'], 'date_to'=>$report['scope']['date_to']]) }}">{{ \App\Support\ProductCatalog::label($type) }} · {{ $productCounts[$type] ?? 0 }} companies · Open diagnostics</a>
+            @endforeach
+        </div>
+        @if(!empty($productCounts['unknown']))<p>Unclassified companies · {{ $productCounts['unknown'] }}. Product checks unavailable.</p>@endif
+    @endisset
+    <h3 class="font-semibold">POS coverage</h3>
+    <p>No retained completed rows · {{ $data['company_activity']['zero_billing_count'] ?? 'Unknown' }} approved shops. Check saved closes before concluding there were no sales. Ranked billing totals cover returned rows only.</p>
     <p>{{ $fleet['shown'] }} of {{ $fleet['eligible'] }} eligible companies shown · {{ $fleet['review'] }} need review. Missing evidence can hide other issues.</p>
     @foreach(['Critical' => $overall['reasons']['critical'], 'Review' => $overall['reasons']['attention'], 'Coverage gaps' => $overall['unknown'], 'Next checks' => $overall['recommended_owner_actions']] as $label => $items)
         @if($items)

@@ -7,6 +7,33 @@ use Illuminate\Support\Facades\DB;
 
 class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
 {
+    public function test_rank_limit_never_turns_a_sale_into_zero(): void
+    {
+        config(['live_ops.limits.max_companies_in_report' => 1]);
+        $a = $this->makeCompany('First');
+        $b = $this->makeCompany('Higher gross');
+        $empty = $this->makeCompany('Empty');
+        $this->makeTxn($a);
+        $this->makeTxn($b, ['total_amount' => 999]);
+        $data = app(LiveOpsDiagnosticsService::class)->run('DAILY_OPS', [])['data'];
+        $this->assertSame(1, $data['owner_company_cards'][0]['bill_count']);
+        $this->assertSame([$empty], array_column($data['zero_billing_companies'], 'company_id'));
+        $this->assertSame(1, $data['company_activity']['zero_billing_count']);
+    }
+
+    public function test_admin_product_directory_preserves_dates_beyond_first_page(): void
+    {
+        for ($i = 0; $i < 26; $i++) {
+            $this->makeCompany(sprintf('Invoice shop %02d', $i), ['product_type' => 'di']);
+        }
+        $this->makeCompany('Separate POS shop');
+        $this->actingAsAdmin()->post(route('saas.admin.live-ops.diagnose'), ['operation' => 'DAILY_OPS'])
+            ->assertOk()->assertSee('26 companies')->assertSee('Open diagnostics');
+        $this->get(route('saas.admin.live-ops', ['product' => 'di', 'page' => 2, 'date_from' => '2026-12-04', 'date_to' => '2026-12-05']))
+            ->assertOk()->assertSee('Invoice shop 25')->assertDontSee('Separate POS shop')
+            ->assertSee('date_from=2026-12-04')->assertSee('date_to=2026-12-05');
+    }
+
     public function test_rotated_and_current_logs_are_bounded_redacted_host_samples(): void
     {
         $dir = sys_get_temp_dir().'/daily-'.bin2hex(random_bytes(8));

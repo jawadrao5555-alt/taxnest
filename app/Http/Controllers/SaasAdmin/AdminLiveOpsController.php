@@ -66,6 +66,10 @@ class AdminLiveOpsController extends Controller
         ])['product'] ?? null);
         $search = trim((string) $request->query('search', $request->query('q', '')));
         $status = trim((string) $request->query('status', ''));
+        $dates = $request->validate([
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
         $companies = collect();
         if ($search !== '' || $status !== '' || $product !== null) {
             $companies = Company::query()
@@ -84,16 +88,17 @@ class AdminLiveOpsController extends Controller
                     });
                 })
                 ->orderBy('name')
-                ->limit(25)
-                ->get(array_values(array_filter([
+                ->orderBy('id')
+                ->paginate(25, array_values(array_filter([
                     'id', 'name', 'status', 'product_type',
                     Schema::hasColumn('companies', 'account_code') ? 'account_code' : null,
                     CompanyProductId::available((new Company)->getConnection()) ? 'product_company_id' : null,
                     Schema::hasColumn('companies', 'ntn') ? 'ntn' : null,
-                ])));
+                ])))->appends($dates + compact('search', 'status', 'product'));
         }
 
         return view('saas-admin.live-ops.index', [
+            'dates' => $dates,
             'search' => $search,
             'status' => $status,
             'product' => $product,
@@ -147,6 +152,11 @@ class AdminLiveOpsController extends Controller
 
         return view('saas-admin.live-ops.report', [
             'report' => $report,
+            'productCounts' => $report['operation'] === 'DAILY_OPS'
+                ? Company::query()->selectRaw('product_type, COUNT(*) as n')->groupBy('product_type')->get()
+                    ->groupBy(fn ($row) => ProductCatalog::normalize($row->product_type) ?? 'unknown')
+                    ->map(fn ($rows) => $rows->sum('n'))->all()
+                : null,
             'agentHealthReport' => $agentHealthReport,
         ]);
     }

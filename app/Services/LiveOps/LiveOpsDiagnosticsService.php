@@ -236,7 +236,7 @@ class LiveOpsDiagnosticsService
      * Authoritative NestPOS billing: completed rows, stored totals (PosTaxMath at sale time).
      * Excludes cancelled. Reporting-OFF finals (NULL pra_status) counted as local/reporting-off.
      */
-    private function billingSummary(?Carbon $from, ?Carbon $to, ?int $companyId): array
+    private function billingSummary(?Carbon $from, ?Carbon $to, ?int $companyId, ?array $ids = null): array
     {
         if (!Schema::hasTable('pos_transactions')) {
             return ['companies' => [], 'totals' => $this->emptyTotals()];
@@ -256,6 +256,10 @@ class LiveOpsDiagnosticsService
         if ($companyId) {
             $this->loadCompany($companyId);
             $q->where('t.company_id', $companyId);
+        }
+
+        if ($ids !== null) {
+            $q->whereIn('t.company_id', $ids);
         }
 
         // Soft-deleted companies
@@ -774,20 +778,24 @@ class LiveOpsDiagnosticsService
     private function problematicCompanies(Carbon $from, Carbon $to): array
     {
         $billing = $this->billingSummary($from, $to, null);
-        $billedIds = collect($billing['companies'])->pluck('company_id')->all();
-
-        $all = $this->posCompaniesQuery()
-            ->where(function ($q) {
-                $q->where('status', 'approved')
-                    ->orWhereNull('status');
-            })
-            ->limit((int) config('live_ops.limits.max_companies_in_report', 200))
+        $approved = $this->posCompaniesQuery()->where(function ($q) {
+            $q->where('status', 'approved')->orWhereNull('status');
+        });
+        $all = (clone $approved)->limit((int) config('live_ops.limits.max_companies_in_report', 200))
             ->get(['id', 'name', 'agent_enabled', 'agent_last_seen', 'pos_printer_settings']);
 
-        $zeroBilling = $all->reject(fn ($c) => in_array($c->id, $billedIds, true))
-            ->take(100)
-            ->map(fn ($c) => ['company_id' => $c->id, 'name' => $c->name])
-            ->values()->all();
+        $zeroCount = null;
+        $zeroBilling = [];
+        if (Schema::hasTable('pos_transactions')) {
+            $zero = (clone $approved)->whereNotExists(function ($q) use ($from, $to) {
+                $q->selectRaw('1')->from('pos_transactions as t')
+                    ->whereColumn('t.company_id', 'companies.id')->where('t.status', 'completed')
+                    ->whereBetween(DB::raw($this->billingDayExpr()), [$from->toDateString(), $to->toDateString()]);
+            });
+            $zeroCount = $zero->count();
+            $zeroBilling = $zero->orderBy('id')->limit(100)->get(['id', 'name'])
+                ->map(fn ($c) => ['company_id' => $c->id, 'name' => $c->name])->all();
+        }
 
         $offlineAgents = $all->filter(fn (Company $c) => $c->agent_enabled && !$c->agentOnline())
             ->take(100)
@@ -842,6 +850,8 @@ class LiveOpsDiagnosticsService
             'top_billing' => array_slice($billing['companies'], 0, 10),
             'bottom_billing' => array_slice(array_reverse($billing['companies']), 0, 10),
             'zero_billing' => $zeroBilling,
+            'zero_billing_count' => $zeroCount,
+            'zero_billing_basis' => 'Approved shops without retained completed rows. Check saved closes. At most 100 names shown.',
             'offline_agents' => $offlineAgents,
             'pra_failures' => $praFails,
             'print_failures' => $printFails,
@@ -1106,7 +1116,7 @@ class LiveOpsDiagnosticsService
             'active_enabled_count' => $active->count(),
             'agent_enabled_count' => $all->where('agent_enabled', true)->count(),
             'companies_with_billing' => $billing['totals']['company_count'] ?? 0,
-            'zero_billing_count' => count($problematic['zero_billing'] ?? []),
+            'zero_billing_count' => $problematic['zero_billing_count'],
             'zero_billing' => $problematic['zero_billing'] ?? [],
             'problematic' => [
                 'offline_agents' => $problematic['offline_agents'] ?? [],
@@ -1220,6 +1230,9 @@ class LiveOpsDiagnosticsService
             ->get(['id', 'name', 'agent_enabled', 'agent_last_seen', 'status', 'company_status',
                 'agent_version', 'agent_update_target', 'agent_update_stage', 'agent_update_error', 'agent_update_at', 'pra_reporting_enabled']);
 
+        if ($this->posCompaniesQuery()->count() > $companies->count()) {
+            $billing = $this->billingSummary($from, $to, null, $companies->pluck('id')->all());
+        }
         $byBilling = [];
         foreach ($billing['companies'] ?? [] as $row) {
             $byBilling[(int) $row['company_id']] = $row;

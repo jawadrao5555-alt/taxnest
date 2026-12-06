@@ -26,6 +26,9 @@
             <h2 class="text-sm font-semibold text-white mb-3">Company search</h2>
             <p class="text-[11px] text-gray-500 mb-3">Find a company across products and open its available operational report.</p>
             <form method="get" action="{{ route('saas.admin.live-ops') }}" class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
+                @foreach(($dates ?? []) as $key => $value)
+                    <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                @endforeach
                 <input type="text" name="search" aria-label="Company search" value="{{ $search ?? $q }}" placeholder="Search name, NTN, owner, Company ID, account code…" class="w-full rounded-lg bg-gray-950 border border-gray-700 text-sm text-white px-3 py-2">
                 <select name="status" aria-label="Company status" class="rounded-lg bg-gray-950 border border-gray-700 text-sm text-white px-3 py-2">
                     <option value="">All statuses</option>
@@ -63,7 +66,7 @@
                         @endphp
                         <div class="flex flex-wrap gap-x-3 gap-y-1">
                             @if($productType !== null)
-                                <a href="{{ route('saas.admin.live-ops.product-company', ['id' => $c->id, 'product' => $productType]) }}" class="text-indigo-300 hover:underline">Product diagnostics</a>
+                                <a href="{{ route('saas.admin.live-ops.product-company', ['id' => $c->id, 'product' => $productType] + ($dates ?? [])) }}" class="text-indigo-300 hover:underline">Product diagnostics</a>
                             @endif
                             <a href="{{ $reportUrl }}" class="text-indigo-400 hover:underline">{{ $reportLabel }}</a>
                         </div>
@@ -72,6 +75,10 @@
                     <li class="text-gray-500">{{ ($search ?? $q ?? '') === '' && ($status ?? '') === '' && $product === null ? 'Enter a search term or choose a filter.' : 'No matching companies.' }}</li>
                 @endforelse
             </ul>
+            @if($companies instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator)
+                <p class="text-gray-300">{{ $companies->total() }} matching companies</p>
+                {{ $companies->links() }}
+            @endif
         </div>
 
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-4">

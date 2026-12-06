@@ -34,3 +34,14 @@ Slow request samples cover the whole host. The reader checks the dated Laravel f
 5. Compare outages with deployment times and independent probes. Extend polling separation to additional verified endpoints. Provider-side events and physical printer outcomes require independent evidence.
 
 Rollback this increment through the protected code release path. No schema, credential, receipt, access or retention change. Keep historical diagnostic records. Verify current and historical views on mobile and desktop before release.
+
+## SaaS-wide acceptance plan
+
+The gated Admin report now lists the product directory separately from automatic POS checks. Product links preserve dates and the directory paginates. Directory membership is not a health measurement. A shop outside a ranked billing slice is checked independently before reporting no retained sales. This does not reconstruct deleted bills.
+
+Track each product, vertical, branch and platform service as measured, partial, unavailable or not applicable. Show source, last observation, expected cadence, missing intervals, scope and affected counts. Never mark unavailable evidence healthy. Test new product registration and deny cross-company access on every detail and export.
+
+1. Add bounded background summaries for DI, FBR POS, POS and every ERP vertical. Include HR, subscriptions, access, integrations and unsupported modules in a coverage register. Avoid running a full diagnostic per tenant in one HTTP request.
+2. Store dated incident history for boots, resource pressure, database, jobs, email, schedules, deploy SHA, backups and restore tests. Correlate external DNS, TLS and availability probes. Provide an independent read-only status view during primary outages. No privileged shell in Admin.
+3. Trace bill, payment, settlement, reversal, fiscal acknowledgement, offline sync and KOT events with scoped identifiers. Explain differences by branch, time, permissions and filter. Distinguish acknowledgement from physical output.
+4. Provide a searchable Pakistan-time incident timeline, deduplicated alerts, recovery evidence and redacted exports with access auditing and approved retention. Test missing probes, outages, stale sources and duplicate events. Keep remediation separately authorized.

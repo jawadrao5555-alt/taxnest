@@ -336,12 +336,31 @@ function holdOnce(engine, orderId, snapshot, kot) {
         const reopened = new LocalCoreDomain({
             dataDir: burstDir, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
         });
+        let outstanding;
         try {
             for (const held of burstCommands.reverse()) reopened.execute(held);
             assert.deepStrictEqual(Object.keys(reopened.snapshot().print_queue).sort(), beforeRestart);
             assert.strictEqual(Object.values(reopened.snapshot().print_queue).filter(j => j.kind === 'kot').length, 8);
+            // Simulate a connection dropping after only part of the batch was acknowledged.
+            const holds = reopened.eventStore.pending(100).filter(e => e.type === 'order.held');
+            assert.strictEqual(holds.length, 8);
+            reopened.eventStore.markSent(holds.slice(0, 3).map(e => e.id), {});
+            outstanding = holds.slice(3).map(e => e.id).sort();
         } finally {
             reopened.close();
+        }
+        const resumed = new LocalCoreDomain({
+            dataDir: burstDir, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+        });
+        try {
+            for (const held of burstCommands) resumed.execute(held);
+            const pending = resumed.eventStore.pending(100).filter(e => e.type === 'order.held');
+            assert.deepStrictEqual(pending.map(e => e.id).sort(), outstanding,
+                'restart and cashier retries must retain exactly the five unacknowledged order IDs');
+            assert.deepStrictEqual(Object.keys(resumed.snapshot().print_queue).sort(), beforeRestart,
+                'partial acknowledgement must not replace or duplicate kitchen jobs');
+        } finally {
+            resumed.close();
         }
         fs.rmSync(burstDir, { recursive: true, force: true });
 

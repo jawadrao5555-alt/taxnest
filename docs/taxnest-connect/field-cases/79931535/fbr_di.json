@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "candidate": "7993153513a0122d9cacd6b15a5bc0d19de2659a",
+  "lane": "fbr_di",
+  "origin": "not_run",
+  "owner_scope": "unconfirmed",
+  "approved_mapping": "unconfirmed",
+  "target_isolation": "unconfirmed",
+  "outbound_attempts": "unobserved",
+  "original_recovery": "unobserved",
+  "qr_comparison": "unobserved",
+  "physical_receipt": "unobserved",
+  "restricted_evidence_review": "unreviewed",
+  "response": "unobserved",
+  "ims_central": "not_applicable"
+}

@@ -9,6 +9,11 @@ use App\Services\LabIms\VendorFbrMirrorPlan;
 use App\Services\LabImsOnboarding;
 use App\Services\TaxNestConnect\LabImsBridge;
 use App\Services\TaxNestConnect\ApiGrant;
+use App\Services\TaxNestConnect\CommercialRehearsal;
+use App\Services\TaxNestConnect\CustomDomainEnrollment;
+use App\Services\TaxNestConnect\ReceiptBrand;
+use App\Services\TaxNestConnect\ResellerAccess;
+use App\Services\TaxNestConnect\SandboxRuntime;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -43,6 +48,7 @@ final class ConnectOverviewController extends Controller
                 ->orderBy('records.service')->orderBy('records.status')->get();
         }
 
+        $workspaces = $ready ? $this->workspaces($input) : [];
         $credentialActions = $this->credentialActions($ready, $input);
         $fiscalActions = [];
         if (Route::has('connect.admin.service-credential')) {
@@ -56,10 +62,50 @@ final class ConnectOverviewController extends Controller
         $labPilotCheck = $ready ? $this->labPilotCheck($input) : null;
 
         return response()->view('admin.connect-overview', compact(
-            'ready', 'grantCounts', 'inboxCounts', 'input', 'credentialActions', 'fiscalActions', 'labPilotCheck',
+            'ready', 'grantCounts', 'inboxCounts', 'input', 'credentialActions', 'fiscalActions', 'labPilotCheck', 'workspaces',
         ))
             ->header('Cache-Control', 'private, no-store')
             ->header('Referrer-Policy', 'no-referrer');
+    }
+
+    /** Only expose links that can be used in this sandbox and selected tenant scope. */
+    private function workspaces(array $input): array
+    {
+        if (! SandboxRuntime::permitsNewWork()) {
+            return [];
+        }
+        $links = [];
+        if (config('connect-developer.sandbox_management') === true && Schema::hasTable('connect_developer_requests')) {
+            $links['Developer access requests'] = route('connect.developer.workspace.admin.index');
+        }
+        if (ResellerAccess::enabled()) {
+            $links['Reseller onboarding and permissions'] = route('connect.reseller.admin');
+        }
+        if (empty($input['company'])) {
+            return $links;
+        }
+        $company = Company::query()->find($input['company']);
+        if (! $company || $company->status !== 'approved' || ! $company->isActive()) {
+            return $links;
+        }
+        $branch = $input['branch'] ?? null;
+        if ($branch !== null && ! DB::table('branches')->where('id', $branch)
+            ->where('company_id', $company->id)->where('is_active', true)->exists()) {
+            return $links;
+        }
+        if (CommercialRehearsal::enabled()) {
+            $links['Negotiated quotes and purchase review'] = route('admin.connect.billing.quotes.manage', $company->id);
+        }
+        if ($branch !== null) {
+            if (CustomDomainEnrollment::available()) {
+                $links['Custom domain enrollment'] = route('admin.connect.domains.index', [$company->id, $branch]);
+            }
+            if (ReceiptBrand::available() && ReceiptBrand::entitled($company)) {
+                $links['Review receipt logos'] = route('connect.receipt-brand.admin.review', [$company->id, $branch]);
+            }
+        }
+
+        return $links;
     }
 
     private function credentialActions(bool $ready, array $input, string $service = 'fbr_pos'): array

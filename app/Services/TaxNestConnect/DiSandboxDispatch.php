@@ -101,7 +101,11 @@ final class DiSandboxDispatch
             } else {
                 DiFiscalSubmissionState::verificationRequired($invoice, 'sandbox', 'connect_sandbox_unknown_outcome');
             }
-            $invoice->saveQuietly();
+            if ($accepted) {
+                app(OriginalDiAcceptance::class)->persist($id, $invoice);
+            } else {
+                $invoice->saveQuietly();
+            }
             DB::table('connect_di_sandbox_dispatches')->where('inbox_id', $id)->update([
                 'state' => $state, 'fiscal_reference' => $number, 'finished_at' => now(),
             ]);
@@ -122,7 +126,7 @@ final class DiSandboxDispatch
     }
 
     /** A nonempty transport field can still be an echo, a mock or a placeholder. */
-    private static function issuedReference(mixed $value, array $nonFiscal): bool
+    public static function issuedReference(mixed $value, array $nonFiscal): bool
     {
         if (! is_string($value) || ! preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.:-]{5,99}\z/', $value)
             || ! preg_match('/[1-9]/', $value)

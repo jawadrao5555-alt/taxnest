@@ -144,6 +144,51 @@ class PosShopCashSettlementTest extends TestCase
         $this->assertSame(1, PosRiderSettlement::count());
     }
 
+    public function test_bulk_preview_settles_a_thousand_matching_bills_once_across_pages(): void
+    {
+        $selected = [];
+        for ($i = 0; $i < 1001; $i++) {
+            $selected[] = $this->bill(['business_date' => '2026-12-04']);
+        }
+        $otherDay = $this->bill(['business_date' => '2026-12-05']);
+        $prepaid = $this->bill(['business_date' => '2026-12-04', 'payment_method' => 'card']);
+        $query = PosShopCashSettlement::eligible($this->companyId, $this->actor)->where('business_date', '2026-12-04');
+        $preview = PosShopCashSettlement::previewAll($query, $this->companyId, $this->actor);
+        $this->assertSame(1001, $preview['count']);
+        $this->assertEquals(125625.50, $preview['amount']);
+
+        $lateArrival = $this->bill(['business_date' => '2026-12-04']);
+        $receipt = PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $preview['token']);
+        $retry = PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $preview['token']);
+
+        $this->assertSame($receipt->id, $retry->id);
+        $this->assertSame(1, PosRiderSettlement::count());
+        $this->assertCount(1001, $receipt->allocation);
+        $this->assertSame($selected, array_column($receipt->allocation, 'bill_id'));
+        $this->assertEquals(1001, DB::table('pos_transactions')->where('rider_settlement_id', $receipt->id)->count());
+        foreach ([$otherDay, $prepaid, $lateArrival] as $id) {
+            $this->assertNull(DB::table('pos_transactions')->find($id)->rider_settlement_id);
+        }
+    }
+
+    public function test_bulk_preview_detects_changed_bill_amounts_even_if_total_did_not_change(): void
+    {
+        $one = $this->bill();
+        $two = $this->bill();
+        $query = PosShopCashSettlement::eligible($this->companyId, $this->actor);
+        $preview = PosShopCashSettlement::previewAll($query, $this->companyId, $this->actor);
+        DB::table('pos_transactions')->where('id', $one)->update(['total_amount' => 100]);
+        DB::table('pos_transactions')->where('id', $two)->update(['total_amount' => 151]);
+
+        try {
+            PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $preview['token']);
+            $this->fail('The cash must match the amounts reviewed for each bill.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('bill_ids', $e->errors());
+        }
+        $this->assertSame(0, PosRiderSettlement::count());
+    }
+
     public function test_native_simultaneous_shop_receipts_receive_selected_cash_once(): void
     {
         if(DB::getDriverName()!=='mysql')$this->markTestSkipped('Covered by the required isolated B02 native MariaDB lane.');
@@ -159,4 +204,44 @@ class PosShopCashSettlementTest extends TestCase
         $this->assertSame(2,PosRiderSettlement::count());$this->assertEquals(251,PosRiderSettlement::sum('total_amount'));
     }
 
+
+    public function test_bulk_cash_matches_literal_bill_references(): void
+    {
+        $this->bill(['invoice_number' => 'OTHER']);
+        $controller = app(\App\Http\Controllers\PosRiderController::class);
+        foreach (['0', '%', '_', '!'] as $reference) {
+            $id = $this->bill(['invoice_number' => 'REF'.$reference.'END']);
+            $request = \Illuminate\Http\Request::create('/', 'GET', [
+                'reference' => $reference, 'preview_all' => '1',
+            ]);
+            $data = $controller->shopCash($request)->getData();
+            $this->assertSame([$id], $data['bills']->pluck('id')->all());
+            $this->assertEquals(['count' => 1, 'amount' => 125.50], $data['summary']);
+            $this->assertEquals(1, $data['allPreview']['count']);
+            $receipt = PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $data['allPreview']['token']);
+            $this->assertEquals(1, $receipt->bill_count);
+        }
+    }
+
+    public function test_filtered_cash_reconciles_across_pages_after_partial_selection(): void
+    {
+        $ids = [];
+        for ($i = 0; $i < 97; $i++) {
+            $ids[] = $this->bill(['invoice_number' => "MATCH-$i"]);
+        }
+        $this->bill(['invoice_number' => 'MATCH-card', 'payment_method' => 'card']);
+        $this->bill(['invoice_number' => 'MATCH-rider', 'rider_id' => 12]);
+        $this->bill(['invoice_number' => 'MATCH-other', 'company_id' => $this->companyId + 1]);
+        $this->bill(['invoice_number' => 'outside']);
+        $query = PosShopCashSettlement::eligible($this->companyId, $this->actor)
+            ->where('invoice_number', 'like', 'MATCH-%');
+        $summary = fn () => PosShopCashSettlement::cashSummary($query);
+        $this->assertEquals(['count'=>97, 'amount'=>12173.50], $summary());
+        PosShopCashSettlement::receive($this->companyId, $this->actor, array_slice($ids, 0, 50), 6275, (string) Str::uuid());
+        $this->assertEquals(['count'=>47, 'amount'=>5898.50], $summary());
+        $preview = PosShopCashSettlement::previewAll($query, $this->companyId, $this->actor);
+        $this->assertEquals($summary()['amount'], $preview['amount']);
+        PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $preview['token']);
+        $this->assertEquals(['count'=>0, 'amount'=>0], $summary());
+    }
 }

@@ -4,7 +4,13 @@ const connectLocalToken = connectLocalMode ? process.env.TAXNEST_CONNECT_LOCAL_A
 const connectSandboxIntake = connectLocalMode && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_INTAKE_ENABLED === '1';
 const connectSandboxIms = connectSandboxIntake && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_ENABLED === '1';
 const connectSandboxImsRecovery = connectSandboxIms || (connectSandboxIntake && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_RECOVERY_ENABLED === '1');
+const connectSandboxPrint = connectSandboxImsRecovery && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_PRINT_ENABLED === '1';
 const connectLabSetupUrl = process.env.TAXNEST_CONNECT_LAB_SETUP_AGENT_URL;
+const connectLabStaging = Object.freeze({
+  enabled: process.env.TAXNEST_CONNECT_LAB_STAGING_SETUP === '1',
+  origin: process.env.TAXNEST_CONNECT_LAB_STAGING_ORIGIN,
+  ip: process.env.TAXNEST_CONNECT_LAB_STAGING_IPV4,
+});
 const connectSandboxToken = connectSandboxIntake ? process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN : undefined;
 delete process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
 delete process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN;
@@ -49,7 +55,7 @@ const { SnapshotSyncClient } = require('./src/local-core/snapshot-sync');
 const { createEventIngress } = require('./src/local-core/ingress');
 const { createSaleAcceptance } = require('./src/local-core/sale-acceptance');
 const { createBackup, recoverInterruptedRestore } = require('./src/local-core/backup');
-const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles } = require('./src/printer');
+const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles, getWindowsPrintHistory } = require('./src/printer');
 const { drainLocalKotQueue } = require('./src/local-kot');
 const { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, openFbrPosWindow, isSecondaryPosPrintSender } = require('./src/pos-window');
 const {
@@ -416,7 +422,7 @@ let isQuitting = false;
 let connectLocalCapabilities = null;
 let connectPrintScope = null;
 let connectLocalStartup = Promise.resolve();
-let connectPrinterBusy = false;
+
 
 function connectSetupWindow(event) {
   const web = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
@@ -430,38 +436,40 @@ ipcMain.handle('connect-lab-options', async event => {
   await connectLocalStartup;
   if (!connectSetupWindow(event)) return null;
   const setup = require('./src/connect-lab-setup');
-  const id = setup.setupPort(connectLabSetupUrl) ? setup.setupDeviceId(getDeviceUid()) : null;
-  return { id, pc: id ? os.hostname() : null, canPrint: !!connectPrintScope };
+  const id = setup.setupTarget(connectLabSetupUrl, connectLabStaging) ? setup.setupDeviceId(getDeviceUid()) : null;
+  return { id, pc: id ? os.hostname() : null, canPrint: !!connectPrintScope,
+    ...(id && connectLabStaging.enabled ? { setupOrigin: connectLabStaging.origin } : {}) };
 });
 
 ipcMain.handle('connect-lab-heartbeat', async (event, credential) => {
   if (!connectSetupWindow(event)) return false;
-  return require('./src/connect-lab-setup').sendSetupHeartbeat(connectLabSetupUrl, getDeviceUid(), credential);
+  return require('./src/connect-lab-setup').sendSetupHeartbeat(connectLabSetupUrl, getDeviceUid(), credential, connectLabStaging);
 });
 
-ipcMain.handle('connect-ims-print', async (event, id) => {
-  if (!connectSetupWindow(event) || connectPrinterBusy || !connectPrintScope) return 'unavailable';
-  connectPrinterBusy = true;
-  try {
-    const scope = connectPrintScope;
-    const printer = getMigratedAgentConfig()?.receiptPrinter;
-    const active = () => {
-      const state = require('./src/agent').getLocalConnectState(scope);
-      return state.paired && state.running && getMigratedAgentConfig()?.receiptPrinter === printer;
-    };
-    const relay = require('./src/connect-local-relay').makeSandboxIntakeRelay({
-      agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken, imsDeviceUid: scope.deviceUid, imsCompanyId: String(scope.companyId), imsSubmit: false });
-    return await require('./src/connect-receipt-print').printSandboxAcknowledgement({
-      id, recover: recoveryId => relay.send('GET', { recoveryId, ims: true }), scopeActive: active,
-      printer, printers: getLocalPrinters, qr: value => require('qrcode').toDataURL(value),
-      confirm: async (name, invoice) => (await dialog.showMessageBox(mainWindow, {
-        type: 'question', buttons: ['Cancel', 'Print one copy'], defaultId: 0, cancelId: 0,
-        message: 'Print sandbox acknowledgement for ' + invoice + ' on ' + name + '?',
-        detail: 'Checking status never prints. This action can produce another copy if you already printed it.' })).response === 1,
-      print: printHtmlSilent,
-    });
-  } catch { return 'unavailable'; } finally { connectPrinterBusy = false; }
+const printConnectReceipt = require('./src/connect-print-controller').createConnectReceiptPrinter({
+  getScope: () => connectPrintScope,
+  getPrinter: () => getMigratedAgentConfig()?.receiptPrinter,
+  scopeActive: scope => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return false;
+    const state = require('./src/agent').getLocalConnectState(scope);
+    return state.paired && state.running;
+  },
+  recover: (scope, recoveryId) => require('./src/connect-local-relay').makeSandboxIntakeRelay({
+    agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken, imsDeviceUid: scope.deviceUid,
+    imsCompanyId: String(scope.companyId), imsSubmit: false,
+  }).send('GET', { recoveryId, ims: true }),
+  printers: getLocalPrinters, qr: value => require('qrcode').toDataURL(value),
+  confirm: async (name, invoice, signal, localRequest) => (await dialog.showMessageBox(mainWindow, {
+    type: 'question', buttons: ['Cancel', 'Print one copy'], defaultId: 0, cancelId: 0, signal,
+    message: 'Print sandbox acknowledgement for ' + invoice + ' on ' + name + '?',
+    detail: (localRequest ? 'A local application requested this copy. ' : '')
+      + 'Check the printer before confirming a reprint. Each confirmation sends one copy.',
+  })).response === 1,
+  print: printHtmlSilent,
 });
+
+ipcMain.handle('connect-ims-print', async (event, id) =>
+  connectSetupWindow(event) ? printConnectReceipt(id) : 'unavailable');
 
 async function maybeStartConnectLocalCapabilities(scope) {
   if (!connectLocalMode) return;
@@ -472,6 +480,7 @@ async function maybeStartConnectLocalCapabilities(scope) {
     const { getLocalConnectState } = require('./src/agent');
     const listener = await startConnectLocalCapabilities({
       enabled: true, token: connectLocalToken, port, readState: () => getLocalConnectState(scope),
+      ...(connectSandboxPrint ? { printReceipt: (id, signal) => printConnectReceipt(id, signal, true) } : {}),
       ...(connectSandboxIntake ? { intake: { agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken,
         ...(connectSandboxImsRecovery ? { imsDeviceUid: scope.deviceUid, imsCompanyId: String(scope.companyId), imsSubmit: connectSandboxIms } : {}) } } : {}),
     });
@@ -1559,6 +1568,18 @@ ipcMain.handle('save-config', async (event, config) => {
   }
 
   return { ok: true, printerActivated };
+});
+
+ipcMain.handle('get-windows-print-history', (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return null;
+  return getWindowsPrintHistory();
+});
+ipcMain.handle('open-windows-printer-settings', async (event) => {
+  if (process.platform !== 'win32' || !mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return false;
+  await shell.openExternal('ms-settings:printers');
+  return true;
 });
 
 // Task 1187: enumerate this PC's installed printers for the setup-form

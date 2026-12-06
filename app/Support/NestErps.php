@@ -87,6 +87,11 @@ final class NestErps
             'module_service'  => \App\Services\HealthModuleService::class,
             'billable'        => [\App\Services\HealthPlatformService::class, 'billableCount'],
             'live'            => true,
+            'diagnostic_sources' => [
+                'health.billing' => 'Healthcare bills',
+                'health.payments' => 'Healthcare payments',
+                'health.federal' => 'Healthcare federal submissions',
+            ],
         ],
         self::SCHOOL => [
             'key'            => self::SCHOOL,
@@ -101,6 +106,7 @@ final class NestErps
             'dashboard_path' => '/school-erp/dashboard',
             'lang_file'      => 'school_erp',
             'live'           => false,
+            'diagnostic_sources' => [],
         ],
     ];
 

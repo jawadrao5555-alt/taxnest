@@ -51,11 +51,24 @@ final class ConnectFiscalSandboxController extends Controller
         return $this->json($result);
     }
 
+    public function diReceipt(Request $request, SandboxServiceGrant $grants, DiSandboxIntake $intake): Response
+    {
+        $ids = $request->headers->all('x-connect-external-invoice-id');
+        abort_unless(count($ids) === 1 && preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/', $ids[0]), 422);
+        return $this->receiptResponse($grants->run($request->bearerToken(), 'fbr_di',
+            fn ($grant) => $intake->receiptHtml($grant, $ids[0])));
+    }
+
     public function praReceipt(Request $request, NativePraSandboxAttempt $attempts): Response
     {
         $ids = $request->headers->all('x-connect-external-invoice-id');
         abort_unless(count($ids) === 1 && preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/', $ids[0]), 422);
-        return response($attempts->receiptHtml($request->bearerToken(), $ids[0]), 200, [
+        return $this->receiptResponse($attempts->receiptHtml($request->bearerToken(), $ids[0]));
+    }
+
+    private function receiptResponse(string $html): Response
+    {
+        return response($html, 200, [
             'Content-Type' => 'text/html; charset=UTF-8',
             'Cache-Control' => 'private, no-store',
             'Referrer-Policy' => 'no-referrer',

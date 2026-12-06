@@ -287,11 +287,19 @@ class LiveOpsOwnerReportFormatter
         }
         if ($scoped) {
             foreach (array_values($data['devices'] ?? []) as $i => $device) {
-                $lines[] = 'Counter '.($i + 1).': '.$state($device['online'] ?? null)
+                $online = $device['online'] ?? null;
+                // A registered counter can appear offline before its first recorded heartbeat.
+                if ($online === false && array_key_exists('last_seen_at', $device) && $device['last_seen_at'] === null) {
+                    $online = null;
+                }
+                $deviceState = $state($online);
+                $lines[] = 'Counter '.($i + 1).': '.$deviceState
                     .'; last heartbeat: '.($device['last_seen_at'] ?? 'not recorded')
                     .'; version: '.($device['agent_version'] ?? 'not reported');
-                if (($device['online'] ?? null) === false) {
+                if ($deviceState === 'OFFLINE') {
                     $overall = 'ATTENTION';
+                } elseif ($deviceState === 'UNKNOWN' && $overall === 'GREEN') {
+                    $overall = 'UNKNOWN';
                 }
             }
         }

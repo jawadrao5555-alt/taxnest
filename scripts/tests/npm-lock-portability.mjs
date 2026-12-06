@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Reviewed 2 Dec 2026: use npm tar 8.0.5 behind the existing Agent build facade.
-// GHSA-p4w4-63wp-74wq, GHSA-844h-fxvq-x544 and GHSA-8282-h5g3-523j.
-// Agent 1.13.49 reserves a new source version above released 1.13.48, with the identical dependency graph.
+// Reviewed 5 Dec 2026: Agent 1.13.50 pins patched cross-spawn, minimatch and glob.
 // Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
 // Agent 1.13.48 retains the Windows compatibility facade and updates upstream tar to 8.0.5.
 // Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
@@ -95,9 +93,9 @@ const LOCKS = [
   },
   {
     lock: 'pra-agent/package-lock.json',
-    packages: 290,
-    resolved: 289,
-    graph: '4c2ba2338abce61504fac64739230c0957367452db0916dd05689ad91506c2da',
+    packages: 287,
+    resolved: 286,
+    graph: '664c6ba9e51ad9777da8d3d8b7ae3fe7d0f7bad2056d1cabdf9fa5d08e8df84a',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -134,9 +132,13 @@ const FORK_FILES = {
   "package.json": "41ae524edddcd03b8289de9cfb73051115fc6830cb1042c69ee7e204caf9e542"
 };
 const MINIMATCH_FILES = {
-  "PATCH.md": "4ef166aa5d8d7efba9e45bf56f67c5726a2565ad79c58c41a71920b92d65575f",
+  "PATCH.md": "3314cd00ffd6bc832f0d2e10dac9ba2aeaab714c71b35fdfd3e8b641cfef8c12",
   "index.cjs": "be7f390d0dc24f63701967225c9ac87d025882ea7dc07750f1f34547fab58545",
-  "package.json": "05988c753946f51d0f2188e0318bd0299e16a889ef60bf435924d580a9f0cdbe"
+  "package.json": "72dfa69b8f55c6e6a303624d930d878fb7ad3abfc3e0702d79fc92acfb8dc6dd"
+};
+const GLOB_FILES = {
+  "index.cjs": "c1a6930e4a809c8e538f87f2a4579bf93db564f5b3629c84cb78ec51bbd27081",
+  "package.json": "e4cd4cfc50ef1d5012ee15569fb741a05c266facdeaa377fdf515303e52b5722"
 };
 const TAR_FILES = {
   "index.cjs": "3c0a5bc20123c5828553fbaf3647964c816df483d8d33235781b6b37edec831b",
@@ -145,7 +147,11 @@ const TAR_FILES = {
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
     return pkg.resolved === 'file:vendor/minimatch-compat' &&
-      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.8-taxnest.1';
+      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.10-taxnest.1';
+  }
+  if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/glob') {
+    return pkg.resolved === 'file:vendor/glob-compat' &&
+      pkg.name === '@taxnest/glob-compat' && pkg.version === '15.0.0-taxnest.1';
   }
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/tar') {
     return pkg.resolved === 'file:vendor/tar-compat' &&
@@ -181,7 +187,7 @@ for (const [file, expected] of Object.entries(FORK_FILES)) {
   } catch { errors.push(`reviewed fork source missing: ${file}`); }
 }
 
-for (const [name, files] of [['minimatch', MINIMATCH_FILES], ['tar', TAR_FILES]]) {
+for (const [name, files] of [['minimatch', MINIMATCH_FILES], ['glob', GLOB_FILES], ['tar', TAR_FILES]]) {
   const source = path.join(root, 'pra-agent/vendor', `${name}-compat`);
   try {
     if (JSON.stringify(forkInventory(source).sort()) !== JSON.stringify(Object.keys(files).sort())) {

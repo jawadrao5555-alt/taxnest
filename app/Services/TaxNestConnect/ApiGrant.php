@@ -11,6 +11,10 @@ final class ApiGrant
 {
     public static function serviceEnabled(Company $company, string $service): bool
     {
+        if (! SandboxRuntime::permitsNewWork()) {
+            return false;
+        }
+
         return match ($service) {
             'fbr_di' => config('taxnest-connect.di_sandbox_intake') === true
                 && $company->product_type === 'di' && $company->fbr_environment === 'sandbox',
@@ -43,7 +47,7 @@ final class ApiGrant
                     && $environment === 'sandbox'
                     && $company->status === 'approved' && $company->isActive()
                     && DB::table('branches')->where('company_id', $companyId)
-                        ->where('id', $branchId)->where('is_active', true)->exists(), 403);
+                        ->where('id', $branchId)->where('is_active', true)->lockForUpdate()->first(['id']), 403);
             }
             $secret = $action === 'revoke' ? null : 'tn_sandbox_'.bin2hex(random_bytes(32));
             $values = ['token_hash' => $secret === null ? null : hash('sha256', $secret),

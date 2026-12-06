@@ -200,6 +200,21 @@
     <button type="button" class="btn" id="connectPrint">Recover and print one copy</button>
     <p id="connectPrintResult" role="status"></p>
   </div>
+  <details class="card" id="printHistory">
+    <summary><strong>Printers &amp; Print History</strong></summary>
+    <p id="printHistoryStatus" class="last-sync" role="status"></p>
+    <div class="btn-row" style="margin:12px 0;">
+      <button class="btn btn-secondary" type="button" id="printPending" aria-pressed="true">Pending</button>
+      <button class="btn btn-secondary" type="button" id="printCompleted" aria-pressed="false">Completed</button>
+      <button class="btn btn-secondary" type="button" id="printCancelled" aria-pressed="false">Cancelled</button>
+      <button class="btn btn-secondary" type="button" id="openWindowsPrintQueues">Windows printer settings</button>
+    </div>
+    <details style="margin:12px 0;"><summary>Installed printers</summary><div id="printMonitorPrinters"></div></details>
+    <label for="printHistorySearch">Search by job ID, transaction, order or printer</label>
+    <input id="printHistorySearch" type="text" autocomplete="off">
+    <div id="printHistoryList" style="max-height:320px;overflow:auto;overflow-wrap:anywhere;"></div>
+  </details>
+
   <div class="card">
     <h3>Configuration</h3>
     <label>Server URL</label>
@@ -354,6 +369,7 @@
 </div>
 
 <script src="src/printer-paper-ui.js"></script>
+<script src="src/windows-print-history-ui.js"></script>
 <script>
   // First-run diagnostics: keep failures visible even if the main renderer
   // cannot attach its button handlers. Never display keys or raw config.
@@ -477,7 +493,8 @@
     const options = await window.agentAPI.connectLabOptions();
     $('connectLabCard').hidden = !options?.id;
     $('connectPrintCard').hidden = !options?.canPrint;
-    if (options?.id) $('connectLabDevice').textContent = 'PC ' + options.pc + ' · Device setup ID ' + options.id;
+    if (options?.id) $('connectLabDevice').textContent = 'PC ' + options.pc + ' · Device setup ID ' + options.id
+      + (options.setupOrigin ? ' · Private sandbox ' + options.setupOrigin : '');
   }
   void refreshConnectOptions().catch(() => {});
   $('connectLabSend').onclick = async () => {

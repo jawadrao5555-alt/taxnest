@@ -2,7 +2,7 @@
 <div class="p-6 max-w-7xl mx-auto">
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Franchise Dashboard</h1>
 
-    @if(config('taxnest-connect-partner.enabled') === true)
+    @if(\App\Services\TaxNestConnect\PartnerBranchConsent::enabled())
         <p class="mb-6"><a class="font-semibold underline" href="{{ route('franchise.connect.customers') }}">TaxNest Connect partner workspace</a></p>
     @endif
 

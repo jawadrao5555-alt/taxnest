@@ -51,7 +51,9 @@ class InvoicePdfService
             $showWatermark = true;
         }
 
-        $subtotal = $invoice->total_value_excluding_st ?? $invoice->items->sum(fn($item) => round($item->price * $item->quantity, 2));
+        $subtotal = $invoice->total_value_excluding_st ?? $invoice->items->sum(fn ($item) => (float) $item->discount > 0
+            ? DiInvoiceMath::line($item)['valueSalesExcludingST']
+            : round($item->price * $item->quantity, 2));
         $totalTax = $invoice->total_sales_tax ?? $invoice->items->sum('tax');
 
         if ($invoice->status === 'locked' && $invoice->fbr_status === 'production') {

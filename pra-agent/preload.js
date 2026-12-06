@@ -43,4 +43,6 @@ contextBridge.exposeInMainWorld('agentAPI', {
   // Task 1187: enumerate this PC's installed printers for the setup-form
   // Receipt Printer dropdown — populated on load + manual refresh.
   getPrinters: () => ipcRenderer.invoke('get-printers'),
+  getWindowsPrintHistory: () => ipcRenderer.invoke('get-windows-print-history'),
+  openWindowsPrinterSettings: () => ipcRenderer.invoke('open-windows-printer-settings'),
 });

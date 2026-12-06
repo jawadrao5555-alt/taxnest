@@ -22,6 +22,17 @@
                 <p role="alert">{{ $errors->first() }}</p>
             @endif
 
+            @if ($workspaces)
+                <nav aria-label="Connect workspaces">
+                    <h3 class="text-lg font-semibold">Connect workspaces</h3>
+                    <ul class="space-y-1">
+                        @foreach ($workspaces as $label => $url)
+                            <li><a class="underline" href="{{ $url }}">{{ $label }}</a></li>
+                        @endforeach
+                    </ul>
+                </nav>
+            @endif
+
             <section>
                 <h3 class="text-lg font-semibold">Sandbox FBR POS credential</h3>
                 @if ($credentialActions === [])

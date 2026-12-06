@@ -23,7 +23,7 @@ final class ImsSaleProfile
     {
         $all = config('taxnest-connect.ims_sale_profiles', []);
 
-        return config('taxnest-connect.enabled') === true && is_array($all) && is_array($all[$company] ?? null)
+        return SandboxRuntime::permitsNewWork() && config('taxnest-connect.enabled') === true && is_array($all) && is_array($all[$company] ?? null)
             ? $all[$company] : [];
     }
 

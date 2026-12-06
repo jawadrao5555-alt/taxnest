@@ -43,6 +43,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // host's remoteip layer already restored it — spoof-safe either way).
         // Must run BEFORE TrustProxies / everything else.
         $middleware->prepend(\App\Http\Middleware\TrustCloudflare::class);
+        $middleware->prepend(\App\Http\Middleware\ConnectPrivateReceiptIngress::class);
         // Trust proxies for PROTO only — deliberately NOT X-Forwarded-For/
         // Host/Port/Prefix. Client IP must come from REMOTE_ADDR alone
         // (TrustCloudflare sets it for Cloudflare traffic), and host/port/
@@ -100,6 +101,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // AFTER StartSession) — a global append would run before sessions boot and
         // silently no-op.
         $middleware->web(append: [
+            \App\Http\Middleware\ConnectPosCsrf::class,
             \App\Http\Middleware\RestoreSessionBoundary::class,
             \App\Http\Middleware\CompanySessionGeneration::class,
             \App\Http\Middleware\ReadOnlyImpersonation::class,
@@ -118,7 +120,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['sandbox_token', 'production_token', 'fbr_pos_token', 'fbr_access_code']);
+        $exceptions->dontFlash(['sandbox_token', 'production_token', 'fbr_pos_token', 'fbr_access_code', 'developer_code', 'developer_email', 'workspace_id']);
         // ── DB unreachable (shared-host MySQL blips) → friendly fail-fast page ──
         // ONLY connection failures are intercepted (DatabaseDown gate); every
         // ordinary query error returns null here and keeps default handling.

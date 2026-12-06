@@ -18,6 +18,14 @@ Route::prefix('admin/connect/billing/companies/{company}')
             ->whereUuid('reference')->name('proof.download');
         Route::post('quotes/{reference}/review', [PurchaseController::class, 'review'])
             ->whereUuid('reference')->name('proof.review');
+        Route::post('quotes/{reference}/usage-invoices', [PurchaseController::class, 'issueUsage'])
+            ->whereUuid('reference')->name('usage.issue');
+        Route::post('quotes/{reference}/usage-settlements', [PurchaseController::class, 'settle'])
+            ->whereUuid('reference')->name('usage.settle');
+        Route::get('quotes/{reference}/usage-settlements/{document}', [PurchaseController::class, 'settlementEvidence'])
+            ->whereUuid('reference')->where('document', 'CON-USG-[A-F0-9-]{36}')->name('usage.evidence');
+        Route::post('quotes/{reference}/adjustments', [PurchaseController::class, 'adjust'])
+            ->whereUuid('reference')->name('adjustments.store');
         Route::post('quotes', [QuoteController::class, 'store'])->name('quotes.store');
     });
 
@@ -32,6 +40,8 @@ foreach ([
 ] as $guard => [$prefix, $middleware]) {
     Route::prefix($prefix.'/connect/billing/quotes')->name($guard.'.connect.purchase.')
         ->middleware([...$middleware, 'throttle:12,1'])->group(function () {
+            Route::get('documents/{kind}/{record}', [\App\Http\Controllers\SubscriptionDocumentController::class, 'companyConnectDocument'])
+                ->whereIn('kind', ['invoice', 'receipt'])->whereNumber('record')->name('document');
             Route::get('/', [PurchaseController::class, 'index'])->name('index');
             Route::get('{reference}', [PurchaseController::class, 'customer'])->whereUuid('reference')->name('show');
             Route::post('{reference}/proof', [PurchaseController::class, 'submit'])->whereUuid('reference')->name('proof');

@@ -31,6 +31,10 @@ if (config('database.default') !== 'mysql' || config('database.connections.mysql
     throw new RuntimeException('Refusing effective DB configuration.');
 }
 Http::preventStrayRequests();
+// The disposable database and preloaded egress guard were checked above.
+// Only the Laravel instance should exercise the sandbox runtime; APP_ENV
+// remains rc-mariadb so every child must pass those same isolation checks.
+$app->instance('env', 'testing');
 
 function check(bool $ok, string $message): void
 {

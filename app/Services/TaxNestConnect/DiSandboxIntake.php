@@ -21,6 +21,7 @@ final class DiSandboxIntake
     {
         $this->scope($grant);
         abort_unless(config('taxnest-connect.enabled') === true && config('taxnest-connect.di_sandbox_intake') === true, 404);
+        abort_unless(SandboxRuntime::permitsNewWork(), 409);
         $payload = DiSandboxInvoice::normalize($input);
         $identity = $this->identity($grant, $payload['external_invoice_id']);
 
@@ -63,7 +64,7 @@ final class DiSandboxIntake
     public static function canDispatch(): bool
     {
         return config('taxnest-connect.enabled') === true && config('taxnest-connect.di_sandbox_dispatch') === true
-            && app()->environment(['local', 'testing', 'staging']) && Schema::hasTable('connect_di_sandbox_dispatches') && Schema::hasTable('connect_di_sandbox_acknowledgements');
+            && SandboxRuntime::permitsNewWork() && Schema::hasTable('connect_di_sandbox_dispatches') && Schema::hasTable('connect_di_sandbox_acknowledgements');
     }
 
     public function recover(object $grant, string $externalId): array
@@ -75,6 +76,26 @@ final class DiSandboxIntake
         abort_unless($record, 404);
 
         return $this->result($identity, $record);
+    }
+
+    /** A private printable acknowledgement. Read-only, even if new admissions are switched off. */
+    public function receiptHtml(object $grant, string $externalId): string
+    {
+        $this->scope($grant);
+        $identity = $this->identity($grant, $externalId);
+        $record = $this->records($grant)->where('identity_hash', $identity->key())->first();
+        abort_unless($record, 404);
+        $proof = $this->result($identity, $record);
+        $original = FrozenInvoiceSource::read($record, $identity);
+        abort_unless($original && ($original['schema_version'] ?? null) === DiSandboxInvoice::VERSION
+            && $proof['status'] === 'accepted' && $proof['reported'] === true
+            && is_string($proof['fiscal_number']) && $proof['fiscal_number'] !== ''
+            && $proof['qr_payload'] === $proof['fiscal_number'], 409);
+        $qr = \App\Support\QrImage::dataUri($proof['qr_payload']);
+        abort_unless(str_starts_with($qr, 'data:image/png;base64,'), 503);
+        $brand = class_exists(ReceiptBrand::class) ? ReceiptBrand::frozen($record) : null;
+
+        return view('connect-developer.di-sandbox-receipt', compact('original', 'proof', 'qr', 'brand'))->render();
     }
 
     public function lookup(object $grant, string $reference): array
@@ -160,7 +181,8 @@ final class DiSandboxIntake
             'grant_generation' => $grant->generation, 'original_digest' => $inbox->payload_hash, 'wire_digest' => $digest,
             'wire_encrypted' => Crypt::encryptString($encoded), 'state' => 'queued',
         ]);
-        DB::table('connect_invoice_inbox')->where('id', $inbox->id)->update(['dispatch_intended' => true, 'updated_at' => now()]);
+        DB::table('connect_invoice_inbox')->where('id', $inbox->id)->update(['dispatch_intended' => true, 'updated_at' => now()]
+            + ReceiptBrand::capture($company, $identity, $inbox->reference));
     }
 
     /** Compare both the reviewed branch record and the current business identity to the frozen sender. */

@@ -23,6 +23,10 @@ return [
     // Separate from intake; app and device checks still gate every claim.
     'lab_ims_pilot' => env('TAXNEST_CONNECT_LAB_IMS_SANDBOX_PILOT', false) === true,
     'lab_service_maps' => is_array($serviceMaps) ? $serviceMaps : [],
-    // LabSandboxEnrollment additionally enforces local/testing, owner scope and reporting OFF.
+    // Staging setup requires its own private host and exactly one previously reviewed device.
+    'lab_staging_setup' => env('TAXNEST_CONNECT_LAB_STAGING_SETUP', false) === true,
+    'lab_staging_origin' => env('TAXNEST_CONNECT_LAB_STAGING_ORIGIN', ''),
+    'lab_staging_ipv4' => env('TAXNEST_CONNECT_LAB_STAGING_IPV4', ''),
+    'lab_staging_scope' => $profile('TAXNEST_CONNECT_LAB_STAGING_SCOPE'),
     'lab_enrollment' => env('TAXNEST_CONNECT_LAB_ENROLLMENT', false) === true,
 ];

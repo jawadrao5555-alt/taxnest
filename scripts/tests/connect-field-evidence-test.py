@@ -6,6 +6,9 @@ import subprocess
 import sys
 import unittest
 
+# Loading this standalone validator must not leave bytecode beside the release source.
+sys.dont_write_bytecode = True
+
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "connect-field-evidence.py"
 SPEC = importlib.util.spec_from_file_location("connect_field_evidence", SCRIPT)
 mod = importlib.util.module_from_spec(SPEC)

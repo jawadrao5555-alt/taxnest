@@ -1,7 +1,8 @@
-title: "Windows Agent mein receipt printer ka paper size"
+title: "POS update: Bill aur KOT printing, Print History, aur delivery cash"
 audience: pos
 type: improvement
 points:
-  - "Agent update ke baad, jis printer ke liye aap ne alag paper size nahin chuna, us par bill aur reprint Windows mein saved paper size se niklenge."
-  - "Agar aap ne 58mm ya 80mm roll khud chuna tha, Agent usi setting se print karega."
-  - "Agar aap Receipt paper setting istemal karna chahte hain, Agent mein apne printer ke liye yeh option ek baar chun kar Save & Connect dabayein."
+  - "Bill aur KOT ki print request paid sale ke saath judi rahegi. Receipt preview band karne ya agli sale shuru karne par bhi pending print request chalti rahegi."
+  - "Windows Agent update 1.13.51 ke baad Printers & Print History mein Pending, Completed aur Cancelled jobs dekhein. Completed by Windows ka matlab Windows se completion report mili hai."
+  - "Deliveries mein Receive unassigned delivery cash at shop kholein. Ek bill select karein ya Review all matching bills se saare matching bills ka cash ek confirmation aur ek receipt mein record karein."
+  - "Rider ke Settle Cash mein ek ya saare eligible bills select kar sakte hain. Nayi Delivery par phone ya address missing ho to payment se pehle warning milegi."

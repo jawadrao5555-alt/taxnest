@@ -1,4 +1,6 @@
-# TaxNest Connect developer preview
+# Historical TaxNest Connect developer preview
+
+The current sandbox workspace is available at `/connect/developer/workspace/{panel}`. External developers use `/connect/developer/external` after branch-owner invitation and Super Admin review. The deployment setting is `TAXNEST_CONNECT_DEVELOPER_SANDBOX_MANAGEMENT` and defaults to false. Only local, testing and staging runtimes can use it. The preview below remains separate.
 
 Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `d67601cec2aa8b25e0573eefe4769d48ecc9cd56`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
 

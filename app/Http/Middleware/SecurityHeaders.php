@@ -23,8 +23,9 @@ class SecurityHeaders
         // The Connect overview can contain tenant selectors in its URL.
         $privateOverview = $request->routeIs('saas.admin.connect-overview');
         $privateResponse = $privateOverview || $connectApi || $request->routeIs('connect.admin.credential', 'connect.admin.service-credential', 'connect.lab-setup.*',
-            'connect.developer.lab-sandbox', 'connect.developer.lab-sandbox.original');
-        $response->headers->set('Referrer-Policy', $privateResponse ? 'no-referrer' : 'strict-origin-when-cross-origin');
+            'connect.developer.*', 'admin.connect.*', '*.connect.purchase.*', 'franchise.connect.*',
+            'connect.branding.*', 'connect.receipt-brand.*', 'connect.reseller.*', '*.connect.domains.*', '*.connect.branding.*');
+        $response->headers->set('Referrer-Policy', ($privateResponse || $response->headers->get('Referrer-Policy') === 'no-referrer') ? 'no-referrer' : 'strict-origin-when-cross-origin');
 
         $contentType = $response->headers->get('Content-Type', '');
         if ($privateResponse || str_contains($contentType, 'text/html')) {
@@ -35,7 +36,7 @@ class SecurityHeaders
 
         if (app()->environment('production')) {
             $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-            if (! $response->headers->has('Content-Security-Policy') || ! $request->routeIs('connect.fiscal.pra-receipt')) {
+            if (! $response->headers->has('Content-Security-Policy') || ! $request->routeIs('connect.fiscal.pra-receipt', 'connect.fiscal.di-receipt', 'connect.fiscal.ims-receipt', 'connect.fiscal.domain-receipt')) {
                 $response->headers->set('Content-Security-Policy',
                     "default-src 'self' https:; " .
                     "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; " .

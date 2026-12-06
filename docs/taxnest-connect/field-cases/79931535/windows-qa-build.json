@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "purpose": "disposable_pr_verification",
+  "product": "taxnest-pra-agent",
+  "version": "1.13.54",
+  "source_sha": "7993153513a0122d9cacd6b15a5bc0d19de2659a",
+  "assets": [
+    {
+      "name": "TaxNest-Agent-Setup-1.13.54.exe",
+      "size": 103513320,
+      "sha256": "faa512b5167c92b126df24fe5fe58fa417902c4a14295d099d38e41071e076d9"
+    },
+    {
+      "name": "TaxNest-PRA-Agent-Windows.zip",
+      "size": 150907697,
+      "sha256": "94f05517507e59c7794442259841df57a414fe2ca8615bad6224bc31a87e58f2"
+    }
+  ]
+}

@@ -34,7 +34,7 @@
             </form>
             <ul class="space-y-2 text-sm">
                 @forelse($companies as $c)
-                    <li class="flex items-center justify-between gap-2 border-b border-gray-800 pb-2">
+                    <li class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 pb-2">
                         <div>
                             <span class="text-white">{{ $c->name }}</span>
                             @if($c->product_company_id ?? null)<span class="font-mono text-gray-200">{{ $c->product_company_id }}</span>@endif
@@ -52,7 +52,12 @@
                                 default => [route('saas.admin.companies.show', $c->id), 'Company details'],
                             };
                         @endphp
-                        <a href="{{ $reportUrl }}" class="text-indigo-400 hover:underline">{{ $reportLabel }}</a>
+                        <div class="flex flex-wrap gap-x-3 gap-y-1">
+                            @if($productType !== null)
+                                <a href="{{ route('saas.admin.live-ops.product-company', ['id' => $c->id, 'product' => $productType]) }}" class="text-indigo-300 hover:underline">Product diagnostics</a>
+                            @endif
+                            <a href="{{ $reportUrl }}" class="text-indigo-400 hover:underline">{{ $reportLabel }}</a>
+                        </div>
                     </li>
                 @empty
                     <li class="text-gray-500">{{ ($search ?? $q ?? '') === '' && ($status ?? '') === '' && $product === null ? 'Enter a search term or choose a filter.' : 'No matching companies.' }}</li>

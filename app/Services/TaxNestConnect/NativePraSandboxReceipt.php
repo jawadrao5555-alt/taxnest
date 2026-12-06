@@ -54,7 +54,9 @@ final class NativePraSandboxReceipt
         }
         abort_unless(($payload['USIN'] ?? null) === $attempt->merchant_reference
             && ($payload['POSID'] ?? null) === (int) $attempt->pra_pos_id, 409);
-        $brand = self::clean($result['brand'] ?? null) ?? self::NEUTRAL;
+        $brand = isset($inbox->receipt_brand_snapshot)
+            ? (ReceiptBrand::frozen($inbox) ?? self::NEUTRAL)
+            : (self::clean($result['brand'] ?? null) ?? self::NEUTRAL);
         $number = $result['number'];
         $qr = QrImage::dataUri($number);
         abort_unless(str_starts_with($qr, 'data:image/png;base64,'), 503, 'Receipt QR rendering is unavailable.');

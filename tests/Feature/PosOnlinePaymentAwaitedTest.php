@@ -99,6 +99,12 @@ class PosOnlinePaymentAwaitedTest extends TestCase
             $this->assertStringNotContainsString('type="password"', $html);
         }
         $this->actingAs($admin, 'pos')->putJson("/pos/team/online-payment-policy/{$foreign->id}", ['requires_approval' => true])->assertNotFound();
+        $created = DB::table('pos_online_payment_policies')->where('user_id', $target->id)->value('created_at');
+        $this->travel(1)->minute();
+        $this->putJson("/pos/team/online-payment-policy/{$target->id}", ['requires_approval' => false])->assertRedirect();
+        $this->assertFalse(\App\Services\PosOnlinePaymentPolicy::requiresApproval($target, $companyId));
+        $this->assertSame(1, DB::table('pos_online_payment_policies')->count());
+        $this->assertDatabaseHas('pos_online_payment_policies', ['user_id' => $target->id, 'created_at' => $created]);
     }
 
     public function test_silent_proof_queue_preserves_selected_method_and_does_not_reuse_another_method(): void

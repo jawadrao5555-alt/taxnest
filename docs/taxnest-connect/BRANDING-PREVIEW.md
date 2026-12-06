@@ -1,4 +1,6 @@
-# Connect white-label preview
+# Historical Connect white-label preview
+
+The integrated candidate also supports reviewed branch artwork, frozen private IMS, DI and PRA receipts, and a paid white-label term. For private custom receipt domains see [staging ingress requirements](../ops/connect-private-receipt-ingress.md). Actual DNS, TLS, fiscal acceptance and paper printing require separate verification. The preview described below has no authority to change a real receipt.
 The existing Digital Invoice white-label entitlement and branding remain untouched. This slice reuses its hex and text-contrast helpers but stores Connect previews in a separate table. No ordinary receipt, API response, hostname, subscription, or fiscal identity is changed.
 
 The UI is disabled by default and hard-gated to local, testing or staging. For a disposable checkout only, switch the preview config to true and apply pending migrations, then sign in as a SaaS super admin and visit `/admin/taxnest-connect/branding/{company}` with a synthetic company ID. Choose a custom name and an RGB hex accent, select **Custom preview**, and save. Disable returns to the TaxNest Connect preview. A non-super-admin or impersonated session cannot view or write. The change writes an admin audit entry without the display name. This route is not a release or entitlement grant.

@@ -20,6 +20,7 @@ use Tests\TestCase;
 final class TaxNestConnectDiSandboxDispatchTest extends TestCase
 {
     use RefreshDatabase;
+    use \Tests\Concerns\AssertsPrivateReceiptIngress;
 
     private Company $company;
 
@@ -119,6 +120,110 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
         self::assertSame($saved, $this->api->lookup($this->grant, $ack['reference']));
         $this->assertDatabaseHas('invoices', ['id' => $row->native_invoice_id, 'source' => 'connect_di', 'status' => 'locked', 'fbr_status' => 'sandbox']);
         $this->assertDatabaseCount('di_invoice_inventory_postings', 0);
+    }
+
+    public function test_reviewed_di_logo_is_frozen_on_the_first_dispatch_and_prints_after_retirement(): void
+    {
+        config(['taxnest-connect-branding.receipts_enabled' => true]);
+        DB::table('scoped_product_entitlements')->insert(['scope_type' => 'company_installation', 'scope_id' => $this->company->id,
+            'product_key' => 'taxnest_connect', 'module_key' => 'white_label', 'source_reference' => 'di-art-fixture',
+            'starts_at_epoch' => now()->subDay()->timestamp, 'ends_at_epoch' => now()->addDay()->timestamp]);
+        $logo = base64_decode('iVBORw0KGgoAAAANSUhEUgAAABQAAAAKAQMAAACOm+ylAAAAA1BMVEU4esm6amKaAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQI12NgIA4AAAAoAAHkd23bAAAAAElFTkSuQmCC');
+        $admin = \App\Models\AdminUser::create(['name' => 'QA review', 'role' => 'super_admin', 'email' => 'di-art@example.test', 'password' => 'synthetic']);
+        \App\Services\TaxNestConnect\ReceiptBrand::stage($this->company->id, $this->branch, 17, 'Frozen DI receipt', '#465769', $logo);
+        $version = DB::table(\App\Services\TaxNestConnect\ReceiptBrand::TABLE)->sole()->id;
+        \App\Services\TaxNestConnect\ReceiptBrand::review($this->company->id, $this->branch, $admin->id, $version, 'approve');
+        Http::fake(['https://gw.fbr.gov.pk/di_data/v1/di/postinvoicedata_sb' => Http::response($this->accept())]);
+        $ack = $this->api->submit($this->grant, $this->payload());
+        $this->denied(fn () => $this->api->receiptHtml($this->grant, 'TEST-001'), 409);
+        $row = DB::table('connect_di_sandbox_dispatches')->sole();
+        app(DiSandboxDispatch::class)->send($row->inbox_id);
+        $html = $this->api->receiptHtml($this->grant, 'TEST-001');
+        $dir = getenv('CONNECT_BRAND_BROWSER_FIXTURES');
+        if ($dir !== false) {
+            self::assertMatchesRegularExpression('~\A/tmp/tn-connect-brand-[a-zA-Z0-9]{6}\z~', $dir);
+            self::assertSame($dir, realpath($dir));
+            file_put_contents($dir.'/di.html', $html);
+        }
+        self::assertStringContainsString('Frozen DI receipt', $html);
+        self::assertStringContainsString(base64_encode($logo), $html);
+        self::assertStringContainsString($ack['reference'], $html);
+        self::assertSame(1, preg_match('/alt="FBR sandbox number QR" src="data:image\/png;base64,([^"]+)"/', $html, $m));
+        self::assertSame('9990017DI947005371', (string) (new \chillerlan\QRCode\QRCode)->readFromBlob(base64_decode($m[1])));
+        \App\Services\TaxNestConnect\ReceiptBrand::review($this->company->id, $this->branch, $admin->id, $version, 'retire');
+        DB::table('scoped_product_entitlements')->update(['revoked_at_epoch' => now()->timestamp]);
+        config(['taxnest-connect.enabled' => false, 'taxnest-connect-branding.receipts_enabled' => false]);
+        self::assertSame($html, $this->api->receiptHtml($this->grant, 'TEST-001'));
+        Http::assertSentCount(1);
+    }
+
+    public function test_print_is_private_requires_an_accepted_original_and_never_dispatches(): void
+    {
+        $token = 'tn_sandbox_'.bin2hex(random_bytes(32));
+        DB::table('connect_api_grants')->where('id', $this->grant->id)->update(['token_hash' => hash('sha256', $token)]);
+        $url = '/api/connect/v1/fbr_di/invoices/receipt';
+        $headers = ['Authorization' => 'Bearer '.$token, 'X-Connect-External-Invoice-Id' => 'TEST-001'];
+        Http::fake(['https://gw.fbr.gov.pk/di_data/v1/di/postinvoicedata_sb' => Http::response($this->accept())]);
+        $this->get($url, $headers)->assertNotFound();
+        $this->get($url, ['Authorization' => 'Bearer '.$token])->assertUnprocessable();
+        $ack = $this->api->submit($this->grant, $this->payload());
+        $this->get($url, $headers)->assertConflict()->assertDontSee('data:image/png');
+        $this->get($url, array_replace($headers, ['Authorization' => 'Bearer tn_sandbox_'.str_repeat('a', 64)]))->assertUnauthorized();
+        $row = DB::table('connect_di_sandbox_dispatches')->first();
+        app(DiSandboxDispatch::class)->send($row->inbox_id);
+        config(['taxnest-connect.enabled' => false, 'taxnest-connect.di_sandbox_intake' => false]);
+        $receipt = $this->get($url, $headers)->assertOk()->assertSee('9990017DI947005371')
+            ->assertSee('TEST-001')->assertSee($ack['reference'])->assertSee('PKR 118.00')
+            ->assertSee('data:image/png;base64,')->assertDontSee('A123456')->assertDontSee('Test address 2')
+            ->assertHeader('Referrer-Policy', 'no-referrer')->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+        self::assertStringContainsString('private', $receipt->headers->get('Cache-Control'));
+        self::assertSame($receipt->getContent(), $this->get($url, $headers)->assertOk()->getContent());
+        // Read the same accepted original on an entitled, verified staging host. A GET must never enqueue or send.
+        $host = 'receipts.di-fixture.co.uk';
+        $domainUrl = 'https://'.$host.'/api/connect/v1/fbr_di/custom-domain/receipt';
+        config(['taxnest-connect.enabled' => true, 'taxnest-connect-domains.enabled' => true, 'taxnest-connect-domains.receipts_enabled' => true]);
+        DB::table('scoped_product_entitlements')->insert(['scope_type' => 'company_installation', 'scope_id' => $this->company->id,
+            'product_key' => 'taxnest_connect', 'module_key' => 'white_label', 'source_reference' => 'di-domain-fixture',
+            'starts_at_epoch' => now()->subDay()->timestamp, 'ends_at_epoch' => now()->addDay()->timestamp]);
+        config(['app.url' => 'https://qa.taxnest.test']);
+        $issuer = 'https://qa.taxnest.test/api/connect/v1/fbr_di/custom-domain/receipt-proof';
+        $mintHeaders = $headers + ['X-Connect-Receipt-Host' => $host];
+        $this->post($issuer, [], $mintHeaders)->assertNotFound();
+        DB::table('connect_custom_domains')->insert(['company_id' => $this->company->id, 'branch_id' => $this->branch, 'hostname' => $host,
+            'verified_host' => $host, 'state' => 'verified', 'generation' => 2, 'verified_until_epoch' => now()->addDay()->timestamp]);
+        $proof = $this->post($issuer, [], $mintHeaders)->assertOk()->json('receipt_proof');
+        $reader = ['Authorization' => 'Bearer '.$proof];
+        $domainReceipt = $this->get($domainUrl, $reader)->assertOk()->assertSee('9990017DI947005371');
+        self::assertSame($receipt->getContent(), $domainReceipt->getContent());
+        $this->assertPrivateReceiptIngress($issuer, $mintHeaders, $domainUrl, $receipt->getContent());
+        self::assertSame([], $domainReceipt->headers->getCookies());
+        DB::table('connect_di_sandbox_acknowledgements')->where('inbox_id', $row->inbox_id)->update(['conflicted' => true]);
+        $this->get($url, $headers)->assertConflict()->assertDontSee('9990017DI947005371');
+        $this->get($domainUrl, $reader)->assertConflict()->assertDontSee('9990017DI947005371');
+        DB::table('connect_api_grants')->where('id', $this->grant->id)->update(['token_hash' => null]);
+        $this->get($url, $headers)->assertUnauthorized();
+        Http::assertSentCount(1);
+        $this->assertDatabaseCount('connect_di_sandbox_dispatches', 1);
+    }
+
+    public function test_copied_sandbox_flags_never_allow_new_work_on_a_production_process(): void
+    {
+        Http::fake();
+        config(['taxnest-connect.enabled' => true, 'taxnest-connect.pra_cloud_sandbox' => true,
+            'taxnest-connect.lab_ims_pilot' => true, 'taxnest-connect.ims_sale_profiles' => [$this->company->id => [1 => []]]]);
+        $this->app->instance('env', 'production');
+        try {
+            self::assertFalse(\App\Services\TaxNestConnect\ApiGrant::serviceEnabled($this->company, 'fbr_pos'));
+            self::assertSame([], \App\Services\TaxNestConnect\ImsSaleProfile::branches($this->company->id));
+            $this->denied(fn () => app(\App\Services\TaxNestConnect\NativePraSandboxDispatch::class)->submit(null, []), 404);
+            $this->denied(fn () => app(\App\Services\TaxNestConnect\SandboxIntake::class)->submit(null, []), 404);
+            $this->denied(fn () => $this->api->submit($this->grant, $this->payload(), true), 409);
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('connect_invoice_inbox', 0);
+        $this->assertDatabaseCount('connect_pra_attempts', 0);
     }
 
     public static function outcomes(): array

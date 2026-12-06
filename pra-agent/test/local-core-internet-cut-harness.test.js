@@ -169,7 +169,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
     return engine.execute(cmd);
 }
 
-(async function run() {
+async function run(restartAfterLostAck) {
     const mock = cloud();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pra-core-cut-harness-'));
     let engine;
@@ -192,7 +192,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
         assert.strictEqual(engine.eventStore.pending(20).some((e) => String(e.payload.aggregate_id).startsWith('kot:')), false,
             'the local print job itself never becomes an outbox event');
 
-        const client = new CloudSyncClient({
+        const connect = () => new CloudSyncClient({
             store: engine.eventStore,
             deviceUid: scope.device_id,
             request: async (wire) => {
@@ -206,6 +206,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
             },
         });
 
+        let client = connect();
         mock.state.cut = true;
         const cut = await client.sync();
         assert.strictEqual(cut.ok, false, 'cut lane must fail closed');
@@ -230,6 +231,21 @@ function holdOnce(engine, orderId, snapshot, kot) {
         mock.state.loseResponse = true;
         const lost = await client.sync();
         assert.strictEqual(lost.ok, false, 'lost acknowledgement must not mark the outbox sent');
+        assert.strictEqual(mock.state.projected.size, 2, 'cloud committed both events before losing its response');
+        if (restartAfterLostAck) {
+            // Both acknowledgement IDs must survive reopening, even if the cashier
+            // retries and the kitchen queue drains before connectivity returns.
+            const ids = Array.from(mock.state.projected.keys()).sort();
+            engine.close();
+            engine = new LocalCoreDomain({
+                dataDir: root, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+            });
+            client = connect();
+            assert.strictEqual(holdOnce(engine, holdFixture.aggregate_id, snapshot, kotDocument).duplicate, true);
+            const again = await drainLocalKotQueue(engine, drainDeps);
+            assert.deepStrictEqual([again.printed, again.acked, prints], [0, 0, 1]);
+            assert.deepStrictEqual(engine.eventStore.pending(50).map(e => e.id).sort(), ids);
+        }
         const retry = await client.sync();
         assert.strictEqual(retry.ok, true);
         assert.ok(retry.sent >= 2, 'reconnect delivers the hold and the print ack');
@@ -245,6 +261,12 @@ function holdOnce(engine, orderId, snapshot, kot) {
             const bytes = fs.readFileSync(file);
             assert.strictEqual(bytes.includes(Buffer.from('Burger Combo')), false, 'plaintext held order on disk');
             assert.strictEqual(bytes.includes(Buffer.from(holdFixture.aggregate_id)), false, 'plaintext identity on disk');
+        }
+
+        assert.deepStrictEqual(engine.eventStore.pending(50), [], 'acknowledged events must leave the outbox');
+        if (restartAfterLostAck) {
+            console.log('PASS lost cloud response, encrypted reopen, cashier retry and single kitchen dispatch');
+            return;
         }
 
         // Printer unavailable after the cloud accepted the hold → instant hand-back.
@@ -380,4 +402,9 @@ function holdOnce(engine, orderId, snapshot, kot) {
         await new Promise((resolve) => mock.server.close(resolve));
         fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
-})();
+}
+
+run(false).then(() => run(true)).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

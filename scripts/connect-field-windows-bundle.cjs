@@ -40,7 +40,12 @@ async function run(argv) {
     const allowed=[...x.assets.map(a=>a.name), 'qa-build-manifest.json'].sort();
     requireTrue(fs.lstatSync(target).isDirectory() && JSON.stringify(fs.readdirSync(target).sort())===JSON.stringify(allowed),
       'Expected only the two approved files and transfer manifest.');
-    const transfer=manifest(path.join(target,'qa-build-manifest.json'),sha);
+    const received=path.join(target,'qa-build-manifest.json');
+    // Reject self-comparison even through a hard link or an aliased parent.
+    // A distinct file still requires independent custodian approval.
+    const a=fs.statSync(approval,{bigint:true}), b=fs.statSync(received,{bigint:true});
+    requireTrue(a.dev!==b.dev || a.ino!==b.ino,'Use an independent approved manifest.');
+    const transfer=manifest(received,sha);
     requireTrue(JSON.stringify(transfer)===JSON.stringify(x),'Transfer manifest differs from independent approval.');
     await verifyBytes(target,x);return;
   }

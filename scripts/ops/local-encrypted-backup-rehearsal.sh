@@ -141,7 +141,12 @@ fi
     echo "ERROR: restored synthetic payload is incomplete." >&2
     exit 1
 }
-(cd "$RESTORED" && sha256sum -c checksums.sha256 >/dev/null)
+# Recompute only the two fixed payload names. Never follow paths supplied
+# by a restored checksum list or accept incomplete or duplicated entries.
+(cd "$RESTORED" && sha256sum migration-state.txt records.ndjson | LC_ALL=C sort | cmp -s - checksums.sha256) || {
+    echo "ERROR: synthetic checksum inventory mismatch." >&2
+    exit 1
+}
 printf '%s\n' 'schema_version=synthetic-2026-09-16' 'environment=local-synthetic-only' | cmp -s - "$RESTORED/migration-state.txt" || {
     echo "ERROR: unexpected synthetic migration or environment marker." >&2
     exit 1

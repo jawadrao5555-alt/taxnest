@@ -15,6 +15,20 @@ class RestoreTest(unittest.TestCase):
         return subprocess.run(["bash", "-s", "--", "--local-synthetic", "--execute"],
                               input=script, text=True, capture_output=True, timeout=60)
 
+    def test_requires_exact_checksum_inventory_before_following_any_paths(self):
+        marker = 'TAR="$WORK/synthetic-backup.tar"'
+        for change in [
+            'head -n1 checksums.sha256 > partial && mv partial checksums.sha256',
+            'head -n1 checksums.sha256 > duplicate && cat duplicate >> checksums.sha256',
+            'sha256sum ../source/records.ndjson >> checksums.sha256',
+            'printf "invalid line\\n" >> checksums.sha256',
+        ]:
+            with self.subTest(change=change):
+                result = self.run_fixture(marker, '(cd "$SOURCE" && ' + change + ')\n' + marker)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("checksum inventory mismatch", result.stderr)
+                self.assertNotIn("PASS:", result.stdout)
+
     def test_valid(self):
         result = self.run_fixture()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -1,4 +1,5 @@
 """Run outside a fresh, private Windows checkout. Never install or publish."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,23 @@ def build(root, dest):
     manifest = json.loads(read("node", "pra-agent/scripts/pr-package-evidence.js"))
     require(manifest["source_sha"] == SHA and manifest["version"] == "1.13.54",
             "Output identity mismatch.")
+    assets = manifest.get("assets")
+    require(manifest.get("schema_version") == 1 and manifest.get("product") == "taxnest-pra-agent"
+            and manifest.get("purpose") == "disposable_pr_verification"
+            and isinstance(assets, list) and len(assets) == 2, "Incomplete QA inventory.")
+    names = ("TaxNest-Agent-Setup-1.13.54.exe", "TaxNest-PRA-Agent-Windows.zip")
+    for item, name in zip(assets, names):
+        binary = agent / "dist" / name
+        require(isinstance(item, dict) and item.get("name") == name and binary.is_file()
+                and not binary.is_symlink() and binary.resolve().parent == agent / "dist",
+                "Unexpected private output.")
+        digest, size = hashlib.sha256(), 0
+        with binary.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+                size += len(block)
+        require(size >= 1000000 and item.get("size") == size and item.get("sha256") == digest.hexdigest(),
+                "Private output changed or failed digest verification.")
     with dest.open("x", encoding="utf8") as fp:
         json.dump(manifest, fp, indent=2)
     print("Private outputs are in pra-agent/dist. Independent manifest review is required.")

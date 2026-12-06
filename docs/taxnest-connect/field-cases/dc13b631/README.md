@@ -26,3 +26,18 @@ if ($LASTEXITCODE) { throw 'Reject package' }
 ```
 
 Follow field-verification.md in the exact checkout for the full restricted procedure. Local IMS requires a reviewed enrolled POS, clean install, one original acknowledgement, recovery, physical print and reprint, QR comparison and separate central evidence. DI requires an enrolled sandbox, approved goods mapping and original FBR recovery. PRA requires an enrolled service POS, original USIN, recovery and physical print, reprint and QR comparison. A missing response requires original reconciliation before any further attempt. Keep each service independent.
+
+## Disposable Windows evidence
+
+The [exact-source Windows job](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47695939488/job/146228806547)
+reported the following measurements. Only native test evidence was retained.
+These values describe the disposable build and cannot approve private bytes.
+
+| Output | Bytes | SHA-256 |
+| --- | ---: | --- |
+| TaxNest-Agent-Setup-1.13.54.exe | 103513219 | `4404bd68b8a93beeb692d29813f43d7983987ef1a8631859f6ba8cb9e3b41d03` |
+| TaxNest-PRA-Agent-Windows.zip | 150907697 | `b0b8b1a5769f72d8e1b49103ebe1c11686da8d12b2ab1bc98e2190d3074bfecf` |
+
+The private builder independently rereads both files before writing its measurements.
+The custodian must still review the actual private build and provide an independent
+manifest. Stop if the source, file inventory or transfer digest changes.

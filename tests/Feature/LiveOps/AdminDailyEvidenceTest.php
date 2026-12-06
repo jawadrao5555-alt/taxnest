@@ -8,6 +8,57 @@ use Illuminate\Support\Facades\DB;
 
 class AdminDailyEvidenceTest extends LiveOpsTestCase
 {
+    public function test_shared_product_tables_are_inspected_once_per_report_and_counts_are_bounded(): void
+    {
+        $company = $this->makeCompany('Synthetic');
+        $date = now()->toDateString();
+        $row = ['company_id' => $company, 'created_at' => now(), 'status' => 'completed'];
+        for ($i = 0; $i < 50; $i++) {
+            DB::table('pos_transactions')->insert(array_fill(0, 100, $row));
+        }
+        $scope = ['date_from' => $date, 'date_to' => $date];
+        $reader = app(AdminDailyEvidence::class);
+        $first = $reader->read($scope)['sources']['pos.sales'];
+        $this->assertSame('Recorded', $first['state']);
+        $this->assertSame(5000, $first['count']);
+        $this->assertNotNull($first['latest']);
+        $this->makeTxn($company);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        try {
+            $limited = $reader->read($scope)['sources']['pos.sales'];
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+        $this->assertSame(['state' => 'Limited', 'count' => 5000, 'latest' => null], $limited);
+        $metadata = array_filter($queries, static function (array $query): bool {
+            $sql = strtolower($query['query'].' '.implode(' ', $query['bindings']));
+            return str_contains($sql, 'audit_logs') && (str_contains($sql, 'pragma_table') || str_contains($sql, 'information_schema.columns'));
+        });
+        $this->assertCount(1, $metadata);
+    }
+
+    public function test_shareable_summary_explains_missing_and_capped_evidence_without_private_fields(): void
+    {
+        $report = ['scope' => ['date_from' => '2026-12-05', 'date_to' => '2026-12-05'],
+            'timestamp' => '2026-12-06T10:00:00Z', 'data' => ['fleet_scope' => ['eligible' => 0]]];
+        $evidence = [
+            'samples' => [['date' => '2026-12-05', 'missing' => 17, 'events' => []]],
+            'sources' => ['private-table' => ['state' => 'Limited']],
+            'timeline' => ['private-service' => null],
+        ];
+        $summary = app(\App\Services\LiveOps\PlainDailyReport::class)->build($report, $evidence);
+        foreach (['en', 'ur', 'roman'] as $language) {
+            $lines = implode(' ', $summary[$language]['items']);
+            $this->assertStringContainsString('17', $lines);
+            $this->assertStringContainsString('5,000', $lines);
+            $this->assertCount(3, $summary[$language]['items']);
+            $this->assertStringNotContainsString('private', $lines);
+        }
+    }
+
     public function test_shareable_languages_use_only_safe_facts(): void
     {
         $report = ['scope' => ['date_from' => '2026-12-05', 'date_to' => '2026-12-05'], 'timestamp' => '2026-12-06T10:00:00Z',

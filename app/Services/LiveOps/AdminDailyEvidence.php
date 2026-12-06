@@ -20,6 +20,7 @@ final class AdminDailyEvidence
         $until = $to->copy()->addDay();
         $history = app(ProbeHistory::class)->read($from, $to, storage_path('logs'));
         $sources = [];
+        $columnChecks = [];
         $deadline = microtime(true) + 2;
         foreach (DiagnosticSourceEvidence::SOURCES as $key => $def) {
             [$product,$table,$stamp] = $def;
@@ -35,12 +36,16 @@ final class AdminDailyEvidence
             try {
                 $sources[$key] = ['state' => 'Unavailable'];
                 $di = $key === 'di.fiscal';
-                if (! Schema::hasColumns($table, [$di ? 'invoice_id' : 'company_id', $stamp, ...array_keys($def[3] ?? [])])) {
+                $required = [$di ? 'invoice_id' : 'company_id', $stamp, ...array_keys($def[3] ?? [])];
+                $signature = implode('|', $required);
+                $columnChecks[$table][$signature] ??= Schema::hasColumns($table, $required);
+                if (! $columnChecks[$table][$signature]) {
                     continue;
                 }
                 $companies = Company::query()->whereIn('product_type', NestErps::storedTypesFor($product))->select('id');
                 if ($product === 'erps' && str_starts_with($key, 'health.') && str_starts_with($table, 'health_')) {
-                    if (! Schema::hasColumn('companies', NestErps::VERTICAL_COLUMN)) {
+                    $hasVertical ??= Schema::hasColumn('companies', NestErps::VERTICAL_COLUMN);
+                    if (! $hasVertical) {
                         continue;
                     }
                     $companies->where(fn ($q) => $q->whereNull(NestErps::VERTICAL_COLUMN)->orWhere(NestErps::VERTICAL_COLUMN, NestErps::HEALTH));

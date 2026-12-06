@@ -55,3 +55,11 @@ The scheduler samples every five minutes. Cache entries expire 14 days after the
 Product activity uses registered event timestamps, product ownership and fixed discriminators. Special pilot and ledger adapters remain separate. A two-second soft budget stops starting additional checks, not an in-flight SQL query. Counts stop above 5,000. Measure query latency before release and move heavy scans to background collection. Counts do not establish correct settlement, physical printing, legal acceptance, email delivery or backup restorability. The event lists show retained failures, last release record changes and prior report observations only.
 
 After protected release verify scheduler samples across two intervals, cache visibility, product scopes, history gaps, the three previews and copy fallback with non-sensitive data. Roll back via protected code release if needed. Cached numeric samples expire without manual cleanup. No new credentials, external sends or repair commands.
+
+## Limits checked before release
+
+The shareable summary flags gaps in five-minute readings, unavailable history and capped product counts in all three languages. Schema checks are reused only within one report. Product ownership and activity queries still run separately.
+
+An isolated SQLite run used one synthetic shop, 5,001 same-day POS rows and 31 warm reads of AdminDailyEvidence with query logging. SQL calls fell from 107 to 69 per read. Median time changed from 5.44 to 4.67 ms and p95 from 5.79 to 7.70 ms. This small run demonstrates fewer queries. It cannot establish a latency improvement or predict production performance.
+
+Before release repeat on representative isolated MariaDB data across products, including sparse dates, concurrent reads and the widest allowed range. Check query plans and tail latency. Move costly scans out of the request if necessary. The soft deadline cannot interrupt an individual scan.

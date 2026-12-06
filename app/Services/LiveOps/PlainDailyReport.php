@@ -40,6 +40,12 @@ final class PlainDailyReport
         }
         foreach ($evidence['samples'] ?? [] as $sample) {
             $d = $date($sample['date']);
+            $gap = (int) ($sample['missing'] ?? 0);
+            if ($gap > 0) {
+                $items[] = ["$d · Server readings are missing for $gap five-minute intervals. Check monitoring before concluding there was an outage.",
+                    "$d · پانچ منٹ کے $gap وقفوں کا سرور ریکارڈ نہیں ملا۔ بندش کی تصدیق سے پہلے نگرانی کا نظام چیک کریں۔",
+                    "$d · Paanch minute ke $gap waqfon ka server record nahi mila. Bandish ki tasdeeq se pehle monitoring check karein."];
+            }
             foreach ($sample['events'] as $event) {
                 if (! preg_match('/^([0-2][0-9]:[0-5][0-9]) · /', $event, $match)) {
                     continue;
@@ -61,6 +67,18 @@ final class PlainDailyReport
                         "$when · Email bhejne ki kharabi darj thi. Dobara bhejne se pehle baad ka record dekhein."];
                 }
             }
+        }
+        $limited = collect($evidence['sources'] ?? [])->where('state', 'Limited')->count();
+        if ($limited) {
+            $items[] = ["$limited checks found over 5,000 records each. Open the product reports for exact totals and latest times.",
+                "$limited جانچوں میں ہر بار 5,000 سے زیادہ ریکارڈ ملے۔ درست تعداد اور آخری وقت کے لیے متعلقہ رپورٹ دیکھیں۔",
+                "$limited checks mein har baar 5,000 se zyada records mile. Sahi tadaad aur aakhri waqt ke liye product reports dekhein."];
+        }
+        $unavailable = collect($evidence['timeline'] ?? [])->filter(static fn ($group) => $group === null)->count();
+        if ($unavailable) {
+            $items[] = ["Event history was unavailable for $unavailable sections. Check the details in Admin.",
+                "$unavailable حصوں کے واقعات کا ریکارڈ دستیاب نہیں تھا۔ ایڈمن میں تفصیل دیکھیں۔",
+                "$unavailable hisson ke waqiat ka record nahi mila. Admin mein tafseel dekhein."];
         }
         $missing = collect($evidence['sources'] ?? [])->whereIn('state', ['Unavailable', 'Not checked'])->count();
         if ($missing) {

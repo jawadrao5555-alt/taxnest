@@ -258,6 +258,8 @@ setup() {
   CLIENT="$(lab env | awk -F= '$1=="RC_MARIADB_CLIENT"{print substr($0,index($0,"=")+1)}')"
   "$CLIENT" --protocol=socket --socket="$SOCKET" -uroot -e "DROP DATABASE IF EXISTS \`$DATABASE\`; CREATE DATABASE \`$DATABASE\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
   safe_browser env RC_BROWSER_FIXTURE_FRESH=1 php artisan migrate --force --no-interaction
+  source "$ROOT/scripts/lib/browser-seed-window.sh"
+  wait_for_browser_seed_window || fail "could not establish a fresh browser fixture date window"
   safe_browser env RC_BROWSER_FIXTURE_FRESH=1 php scripts/rc-browser-fixture-seed.php
   safe_browser php tests/native/rc_reporting_read_probe.php
   safe_browser php scripts/rc-di-browser-fixture.php

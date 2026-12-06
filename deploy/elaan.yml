@@ -1,8 +1,8 @@
-title: "POS update: Bill aur KOT printing, Print History, aur delivery cash"
+title: "POS maslay ki jaanch mein support team ke liye nayi sahulat"
 audience: pos
 type: improvement
 points:
-  - "Bill aur KOT ki print request paid sale ke saath judi rahegi. Receipt preview band karne ya agli sale shuru karne par bhi pending print request chalti rahegi."
-  - "Windows Agent update 1.13.51 ke baad Printers & Print History mein Pending, Completed aur Cancelled jobs dekhein. Completed by Windows ka matlab Windows se completion report mili hai."
-  - "Deliveries mein Receive unassigned delivery cash at shop kholein. Ek bill select karein ya Review all matching bills se saare matching bills ka cash ek confirmation aur ek receipt mein record karein."
-  - "Rider ke Settle Cash mein ek ya saare eligible bills select kar sakte hain. Nayi Delivery par phone ya address missing ho to payment se pehle warning milegi."
+  - "TaxNest support team ab Daily Ops mein tareekh ke hisaab se dekh sakti hai ke website ke checks kab kaamyab hue, kab masla aya aur kis waqt ka record nahi mila."
+  - "Team jaanch ka khulasa Urdu, Roman Urdu ya English mein aap ko samjha sakti hai."
+  - "Masla report karte waqt branch, tareekh, waqt aur screen par nazar aane wala paigham batayein. Password ya OTP na bhejein."
+  - "Is sahulat ke liye aap ko POS ki koi setting badalne ki zaroorat nahi."

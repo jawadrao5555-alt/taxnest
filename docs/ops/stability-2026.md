@@ -20,7 +20,7 @@ For each target compare sample counts, failures, curl timeouts and nearest-rank
 p50/p95 seconds for successful requests. TLS and first-byte times are elapsed
 from request start. Null means no successful sample. Exit 0 means all recorded
 checks passed, 1 indicates observed failures and 2 indicates invalid input.
-Check the collection schedule for missing runs separately. These results cannot
+Use the optional coverage check below to detect long gaps. These results cannot
 establish certificate expiry, billing health or the cause of a slowdown.
 
 ## Separate ongoing failures from past incidents
@@ -37,3 +37,20 @@ order produces the same intervals. Late historical samples or a truncated
 history can change boundaries. Reconcile those before sending alerts.
 This report sends nothing. Persistent delivery deduplication, destination setup
 and independent network observations remain outstanding.
+
+## Detect silent monitoring gaps offline
+
+For a one-minute schedule with 30 seconds of allowed delay, run
+
+    python3 scripts/ops/summarize-public-access.py --max-gap-seconds 90 --as-of 2026-12-06T12:00:00+05:00 < observations.jsonl
+
+Choose the cutoff for the period under review, at or after the last sample.
+Supply both options or neither. Without them the existing output is unchanged.
+The coverage section lists intervals longer than the limit between batches.
+It separately flags the last sample as stale when its age exceeds the limit.
+A successful last sample can be stale. A gap means evidence is missing.
+It cannot establish downtime or recovery. Time before the first sample is unknown.
+
+Exit 3 indicates a gap or stale evidence with no observed failures. Recorded
+failures still return 1 even with gaps, so always inspect coverage. Invalid
+input returns 2. No notification is sent and no network request is made.

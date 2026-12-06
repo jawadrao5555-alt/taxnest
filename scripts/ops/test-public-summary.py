@@ -16,8 +16,8 @@ def batch(i):
                         for url, status in TARGETS.items()])
 
 
-def run(*rows):
-    return subprocess.run([sys.executable, str(SCRIPT)], text=True, capture_output=True,
+def run(*rows, args=()):
+    return subprocess.run([sys.executable, str(SCRIPT), *args], text=True, capture_output=True,
                           input="".join(json.dumps(row) + "\n" for row in rows))
 
 
@@ -54,6 +54,44 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(second["incidents"], [
             dict(first_failed=rows[1]["utc"], first_recovered="2026-12-05T00:03:00+00:00"),
         ])
+
+    def test_coverage_distinguishes_silence_from_failure_and_recovery(self):
+        args = ["--max-gap-seconds", "90", "--as-of", "2026-12-05T05:06:00+05:00"]
+        early, late = batch(1), batch(4)
+        result = run(late, early, args=args)
+        self.assertEqual(result.returncode, 3)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["coverage"]["gaps"], [
+            dict(after=early["utc"], until=late["utc"], seconds=180),
+        ])
+        self.assertEqual(report["coverage"]["last_age_seconds"], 120)
+        self.assertTrue(report["coverage"]["stale"])
+        self.assertEqual(report["checks"][0]["incidents"], [])
+        self.assertTrue(report["checks"][0]["latest_ok"])
+        early["checks"][0].update(ok=False, curl_exit=28)
+        failed = run(early, late, args=args)
+        self.assertEqual(failed.returncode, 1)
+        self.assertEqual(json.loads(failed.stdout)["coverage"], report["coverage"])
+
+    def test_coverage_boundary_history_only_and_stale_only(self):
+        args = ["--max-gap-seconds", "60", "--as-of", batch(5)["utc"]]
+        self.assertEqual(run(batch(3), batch(4), args=args).returncode, 0)
+        gap = run(batch(1), batch(4), args=args)
+        self.assertEqual(gap.returncode, 3)
+        self.assertFalse(json.loads(gap.stdout)["coverage"]["stale"])
+        self.assertEqual(run(batch(1), args=args).returncode, 3)
+        self.assertNotIn("coverage", json.loads(run(batch(1)).stdout))
+
+    def test_invalid_coverage_inputs_fail_without_echo(self):
+        for args in [["--as-of", batch(5)["utc"]], ["--max-gap-seconds", "60"],
+                     *[["--max-gap-seconds", limit, "--as-of", stamp] for limit, stamp in [
+                         ("0", batch(5)["utc"]), ("-1", batch(5)["utc"]),
+                         ("private-marker", batch(5)["utc"]), ("60", "private-marker"),
+                         ("60", "2026-12-05T00:05:00"), ("60", batch(1)["utc"])]]]:
+            result = run(batch(2), args=args)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("private-marker", result.stderr)
 
     def test_reject_bad_evidence_without_echo(self):
         missing, invalid, unknown = batch(1), batch(2), batch(3)

@@ -1,8 +1,10 @@
 """Read one network's probe JSON lines on stdin. Exit 1 for outages, 2 for invalid input.
+With coverage checking, exit 3 for incomplete coverage without observed failures.
 
 Keep networks and observation periods separate. Percentiles use nearest rank
 over successful requests only. Counts cover observed samples, not missing runs.
 """
+import argparse
 import json
 import math
 import runpy
@@ -32,7 +34,7 @@ def incidents(observations):
     return periods
 
 
-def summarize(lines):
+def summarize(lines, max_gap_seconds=None, as_of=None):
     samples = {url: {key: [] for key in METRICS} for url in TARGETS}
     failures = dict.fromkeys(TARGETS, 0)
     timeouts = failures.copy()
@@ -71,18 +73,51 @@ def summarize(lines):
             raise ValueError
     if not seen:
         raise ValueError
-    return dict(first=min(seen).isoformat(), last=max(seen).isoformat(), runs=len(seen),
+    report = dict(first=min(seen).isoformat(), last=max(seen).isoformat(), runs=len(seen),
                 checks=[dict(url=url, successes=len(seen) - failures[url], failures=failures[url],
                              latest_ok=max(observations[url])[1], incidents=incidents(observations[url]),
                              timeouts=timeouts[url], seconds={k: percentiles(v) for k, v in data.items()})
                         for url, data in samples.items()])
 
+    if max_gap_seconds is None and as_of is None:
+        return report
+    if type(max_gap_seconds) is not int or max_gap_seconds <= 0 or not as_of:
+        raise ValueError
+    end = datetime.fromisoformat(as_of)
+    if end.utcoffset() is None:
+        raise ValueError
+    end = end.astimezone(timezone.utc)
+    stamps = sorted(seen)
+    age = (end - stamps[-1]).total_seconds()
+    if age < 0:
+        raise ValueError
+    gaps = []
+    for previous, current in zip(stamps, stamps[1:]):
+        elapsed = (current - previous).total_seconds()
+        if elapsed > max_gap_seconds:
+            gaps.append(dict(after=previous.isoformat(), until=current.isoformat(), seconds=elapsed))
+    report["coverage"] = dict(as_of=end.isoformat(), max_gap_seconds=max_gap_seconds,
+                              gaps=gaps, last_age_seconds=age, stale=age > max_gap_seconds)
+    return report
+
+
+class PrivateParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, "Invalid options. See --help.\n")
+
 
 if __name__ == "__main__":
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--max-gap-seconds", type=int, help="Largest allowed interval including jitter")
+    parser.add_argument("--as-of", help="Review cutoff with UTC offset, required with --max-gap-seconds")
+    args = parser.parse_args()
     try:
-        report = summarize(sys.stdin)
+        report = summarize(sys.stdin, args.max_gap_seconds, args.as_of)
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
-        print("Invalid, incomplete, duplicate or empty probe input.", file=sys.stderr)
+        print("Invalid probe data or coverage settings.", file=sys.stderr)
         sys.exit(2)
     print(json.dumps(report))
-    sys.exit(int(any(row["failures"] for row in report["checks"])))
+    if any(row["failures"] for row in report["checks"]):
+        sys.exit(1)
+    coverage = report.get("coverage", {})
+    sys.exit(3 if coverage.get("stale") or coverage.get("gaps") else 0)

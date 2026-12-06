@@ -31,6 +31,7 @@ final class ProbeHistory
                 continue;
             }
             try {
+                $discard = false;
                 while (! gzeof($h)) {
                     if ($bytes <= 0 || microtime(true) > $deadline) {
                         $partial = true;
@@ -42,6 +43,14 @@ final class ProbeHistory
                         break;
                     }
                     $bytes -= strlen($line);
+                    // A chunk inside an oversized record must never count as a new probe.
+                    $continued = strlen($line) === 4095 && ! str_ends_with($line, "\n");
+                    if ($discard || $continued) {
+                        $partial = true;
+                        $discard = $continued;
+
+                        continue;
+                    }
                     $day = substr($line, 0, 10);
                     if (! isset($days[$day])) {
                         continue;

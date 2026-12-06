@@ -65,6 +65,26 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         }
     }
 
+    public function test_split_probe_line_cannot_invent_recovery_or_hide_next_failure(): void
+    {
+        $dir = sys_get_temp_dir().'/probe-'.bin2hex(random_bytes(8));
+        mkdir($dir, 0700);
+        $file = $dir.'/uptime-watch.log';
+        file_put_contents($file, str_repeat('x', 4095)."2025-01-01 00:00:00 | edge | origin | OK\n"
+            ."2025-01-01 00:02:00 | edge | origin | ORIGIN-DOWN\n");
+        try {
+            $date = now()->parse('2025-01-01');
+            $report = app(ProbeHistory::class)->read($date, $date, $dir);
+            $this->assertSame(0, $report['days'][0]['ok']);
+            $this->assertSame(1, $report['days'][0]['failed']);
+            $this->assertSame(719, $report['days'][0]['missing']);
+            $this->assertTrue($report['partial']);
+        } finally {
+            unlink($file);
+            rmdir($dir);
+        }
+    }
+
     public function test_admin_evidence_filters_products_dates_and_sensitive_fields(): void
     {
         $a = $this->makeCompany('Shop');

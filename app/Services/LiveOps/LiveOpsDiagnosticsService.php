@@ -362,7 +362,7 @@ class LiveOpsDiagnosticsService
             ];
         };
 
-        $failed = PosTransaction::where('company_id', $companyId)
+        $failed = (clone $base)
             ->where('pra_status', 'failed')
             ->orderByDesc('id')
             ->limit((int) config('live_ops.limits.max_pra_failures', 25))
@@ -370,7 +370,7 @@ class LiveOpsDiagnosticsService
             ->map($mapTxn)
             ->all();
 
-        $pending = PosTransaction::where('company_id', $companyId)
+        $pending = (clone $base)
             ->whereIn('pra_status', ['pending', 'offline'])
             ->orderByDesc('id')
             ->limit(25)
@@ -378,7 +378,7 @@ class LiveOpsDiagnosticsService
             ->map($mapTxn)
             ->all();
 
-        $recentSubmitted = PosTransaction::where('company_id', $companyId)
+        $recentSubmitted = (clone $base)
             ->where('pra_status', 'submitted')
             ->orderByDesc('id')
             ->limit(10)
@@ -390,6 +390,7 @@ class LiveOpsDiagnosticsService
         if (Schema::hasTable('pra_logs')) {
             $praLogs = PraLog::query()
                 ->where('company_id', $companyId)
+                ->whereBetween('created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
                 ->orderByDesc('id')
                 ->limit(15)
                 ->get()
@@ -682,10 +683,10 @@ class LiveOpsDiagnosticsService
         return $counts;
     }
 
-    private function errorSummary(int $companyId, Carbon $from, Carbon $to): array
+    private function errorSummary(int $companyId, Carbon $from, Carbon $to, ?array $printer = null): array
     {
         $pra = $this->praHealth($companyId, $from, $to);
-        $printer = $this->printerHealth($companyId);
+        $printer ??= $this->printerHealth($companyId, $from, $to);
         $agent = $this->agentHealth($companyId);
 
         $errors = [];
@@ -734,8 +735,8 @@ class LiveOpsDiagnosticsService
         $billing = $this->billingSummary($from, $to, $companyId);
         $pra = $this->praHealth($companyId, $from, $to);
         $agent = $this->agentHealth($companyId);
-        $printer = $this->printerHealth($companyId);
-        $errors = $this->errorSummary($companyId, $from, $to);
+        $printer = $this->printerHealth($companyId, $from, $to);
+        $errors = $this->errorSummary($companyId, $from, $to, $printer);
 
         $likely = $this->inferRootCause($company, $pra, $agent, $printer, $errors);
         $recommend = $this->recommendFix($likely);
@@ -764,6 +765,7 @@ class LiveOpsDiagnosticsService
             'likely_root_cause' => $likely,
             'recommended_fix' => $recommend,
             'day_close' => $dayClose,
+            'sales_evidence' => app(SalesEvidence::class)->read([$companyId], $from, $to, true)[$companyId],
             'coverage' => $coverage,
             'remediation_note' => 'Diagnosis never executes fixes. Owner must explicitly approve a low/medium allow-listed remediation.',
         ];
@@ -1205,6 +1207,7 @@ class LiveOpsDiagnosticsService
             $byBilling[(int) $row['company_id']] = $row;
         }
 
+        $evidence = app(SalesEvidence::class)->read($companies->pluck('id')->all(), $from, $to);
         $cards = [];
         foreach ($companies as $c) {
             $id = (int) $c->id;
@@ -1226,6 +1229,11 @@ class LiveOpsDiagnosticsService
             if ($c->agent_enabled && !$online) {
                 $issues[] = 'Desktop Agent offline';
             }
+            foreach ($evidence[$id] as $day) {
+                if (!in_array($day['status'], ['Figures agree', 'No saved close', 'Source unavailable'], true)) {
+                    $issues[] = $day['day'].' — '.$day['status'];
+                }
+            }
             $printerLine = 'PASS';
             if ((int) $print['failed'] > 0 || (int) $print['stuck'] > 0) {
                 $printerLine = 'FAIL';
@@ -1233,6 +1241,7 @@ class LiveOpsDiagnosticsService
             $cards[] = [
                 'company_id' => $id,
                 'name' => $c->name,
+                'sales_evidence' => $evidence[$id],
                 'billing_amount' => round((float) ($b['gross_total'] ?? 0), 2),
                 'bill_count' => (int) ($b['invoice_count'] ?? 0),
                 'successful_bills' => (int) ($b['pra_submitted'] ?? 0),

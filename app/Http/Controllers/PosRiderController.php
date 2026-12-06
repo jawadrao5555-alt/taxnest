@@ -1083,9 +1083,13 @@ class PosRiderController extends Controller
     /** Assign / reassign / unassign a rider on a delivery bill. */
     public function bulkAssign(Request $request)
     {
+        // Reject oversized payloads before expanding wildcard rules. Large selections
+        // require JSON so PHP form truncation cannot silently assign a prefix.
+        $limit = $request->isJson() ? 2000 : 100;
+        $request->validate(['bills' => "required|array|min:1|max:$limit"]);
         $data = $request->validate([
             'rider_id' => 'required|integer|min:1',
-            'bills' => 'required|array|min:1|max:100',
+            'bills' => "required|array|min:1|max:$limit",
             'bills.*.id' => 'required|integer|distinct|min:1',
             'bills.*.expected_rider_id' => 'present|nullable|integer|min:1',
             'bills.*.assignment_revision' => 'present|nullable|string|max:100',
@@ -1094,9 +1098,13 @@ class PosRiderController extends Controller
         $ids = array_column($data['bills'], 'id');
 
         return DB::transaction(function () use ($companyId, $ids, $data) {
-            $bills = PosTransaction::withoutGlobalScope('hide_archived')
-                ->where('company_id', $companyId)->whereIn('id', $ids)
-                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $query = PosTransaction::withoutGlobalScope('hide_archived')
+                ->where('company_id', $companyId)->whereIntegerInRaw('id', $ids);
+            if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+                app(\App\Services\BranchContextService::class)->applyToQuery($query);
+            }
+            $bills = $query->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $notify = new \ArrayObject();
             abort_unless($bills->count() === count($ids), 404);
 
             foreach ($data['bills'] as $bill) {
@@ -1109,11 +1117,18 @@ class PosRiderController extends Controller
                     'expected_rider_id' => $bill['expected_rider_id'],
                     'assignment_revision' => $bill['assignment_revision'],
                 ], [], [], ['HTTP_ACCEPT' => 'application/json']);
+                $assignment->attributes->set('bulkRiderNotifications', $notify);
                 $response = $this->assign($assignment, $bill['id']);
                 if ($response->getStatusCode() >= 400) {
                     throw ValidationException::withMessages(['bills' => $response->getData(true)['message']]);
                 }
             }
+
+            DB::afterCommit(static function () use ($notify) {
+                foreach ($notify as $id) {
+                    \App\Services\RiderPushService::queuePush($id);
+                }
+            });
 
             return response()->json(['success' => true, 'assigned_count' => count($ids)]);
         });
@@ -1267,7 +1282,17 @@ class PosRiderController extends Controller
             }
 
         };
-        if (DB::transactionLevel() > 0) {
+        // A rider push fetches the full current list. Coalesce bulk notifications
+        // inside this transaction only, including riders losing a reassigned bill.
+        $notify = $request->attributes->get('bulkRiderNotifications');
+        if ($notify instanceof \ArrayObject) {
+            if ($isNewAssignment) {
+                $notify[(int) $riderId] = (int) $riderId;
+            }
+            if ($oldRiderId && $oldRiderId !== (int) $riderId) {
+                $notify[$oldRiderId] = $oldRiderId;
+            }
+        } elseif (DB::transactionLevel() > 0) {
             DB::afterCommit($queuePush);
         } else {
             $queuePush();

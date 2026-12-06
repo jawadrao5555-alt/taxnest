@@ -15,6 +15,42 @@ class AppVersionEndpointTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_public_download_aliases_use_temporary_fixed_destination_and_keep_query(): void
+    {
+        foreach (['taxnest.com.pk', 'www.taxnest.com.pk', 'www.taxnest.pk'] as $host) {
+            $this->get("https://{$host}/download?ref=a%2Fb&next=other.example")
+                ->assertStatus(302)
+                ->assertRedirect('https://taxnest.pk/download?ref=a%2Fb&next=other.example');
+            $this->assertNull(\App\Support\TaxNestDownloads::pageTarget(true));
+        }
+    }
+
+    public function test_downloads_do_not_redirect_the_primary_or_independent_hosts(): void
+    {
+        foreach (['taxnest.pk', 'staging.example.test', 'taxnest.pk.example.test'] as $host) {
+            $this->getJson("https://{$host}/api/app-version?app=caller")->assertOk();
+            $this->assertNull(\App\Support\TaxNestDownloads::pageTarget(false));
+        }
+    }
+
+    public function test_signed_in_pos_download_keeps_the_local_plan_check(): void
+    {
+        $this->withoutVite();
+        cache()->put('taxnest_agent_latest_release', [
+            'available' => true, 'tag' => 'test',
+            'exe' => ['size' => 1024], 'zip' => ['size' => 1024],
+        ], 60);
+        $this->actingAs(\App\Models\User::forceCreate([
+            'name' => 'Download test', 'email' => 'download@example.test',
+            'password' => bcrypt('test-only'),
+        ]), 'pos')
+            ->get('https://taxnest.com.pk/download')
+            ->assertOk()
+            ->assertSee('https://taxnest.com.pk/download/agent?type=exe', false)
+            ->assertSee('https://taxnest.com.pk/download/agent?type=zip', false)
+            ->assertDontSee('https://taxnest.com.pk/downloads/taxnest-', false);
+    }
+
     public function test_unknown_app_is_404(): void
     {
         $this->getJson('/api/app-version?app=bogus')->assertStatus(404)->assertJson(['ok' => false]);

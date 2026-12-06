@@ -239,7 +239,14 @@ Route::get('/sitemap.xml', function () {
 // Public downloads hub — /download (singular) on purpose: /downloads/ is a real
 // directory in public/ (APKs, agent zip) and Apache serves existing dirs
 // directly, so that path never reaches Laravel.
-Route::get('/download', fn () => view('downloads'))->name('downloads.page');
+Route::get('/download', function () {
+    $target = \App\Support\TaxNestDownloads::pageTarget(auth('pos')->check());
+    if ($target !== null) {
+        return redirect()->away($target, 302)->header('Cache-Control', 'private, no-store');
+    }
+
+    return view('downloads');
+})->name('downloads.page');
 
 // In-app update check for the Android shells (Task #443) — public, stateless
 // JSON. Each app calls this on launch with its own key and compares the
@@ -266,12 +273,7 @@ Route::get('/api/app-version', function () {
     // so a setting flipped before the upload never nags phones into installing
     // the same old bytes. Fails open when the APK is not on disk (dev/CI).
     $latest = \App\Services\ApkManifestReader::advertisedVersion($latest, public_path($map[$app]['apk']));
-    // Keep the old update endpoint readable by installed apps. Only the public
-    // download moves across hosts. Independent staging installations stay local.
-    $apkPath = $map[$app]['apk'];
-    $apkUrl = in_array(request()->getHost(), [
-        'taxnest.com.pk', 'www.taxnest.com.pk', 'taxnest.pk', 'www.taxnest.pk',
-    ], true) ? 'https://taxnest.pk/'.$apkPath : url($apkPath);
+    $apkUrl = \App\Support\TaxNestDownloads::apk($map[$app]['apk']);
 
     return response()->json([
         'ok'     => true,

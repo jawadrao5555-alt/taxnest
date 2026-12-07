@@ -84,7 +84,10 @@ final class ProbeHistory
                 if (! $samples) {
                     $missing++;
                 }
-                $state = ! $samples ? 'No observation' : ($bad ? implode(', ', array_unique($bad)) : 'OK');
+                // Rotation can reverse sample order without changing the observed failures.
+                $kinds = array_unique($bad);
+                sort($kinds, SORT_STRING);
+                $state = ! $samples ? 'No observation' : ($bad ? implode(', ', $kinds) : 'OK');
                 $time = sprintf('%02d:%02d', intdiv($i, 30), ($i % 30) * 2);
                 if ($state !== $previous) {
                     $events[] = ['at' => $time, 'state' => $state];

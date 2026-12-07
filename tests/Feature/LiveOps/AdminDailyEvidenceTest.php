@@ -116,6 +116,27 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         }
     }
 
+    public function test_reordered_failures_do_not_invent_a_state_change(): void
+    {
+        $dir = sys_get_temp_dir().'/probe-'.bin2hex(random_bytes(8));
+        mkdir($dir, 0700);
+        $file = $dir.'/uptime-watch.log';
+        $line = fn ($minute, $kind) => "2025-01-01 00:$minute:00 | edge | origin | $kind\n";
+        file_put_contents($file, $line('00', 'ORIGIN-DOWN').$line('01', 'ORIGIN-TLS-INVALID')
+            .$line('02', 'ORIGIN-TLS-INVALID').$line('03', 'ORIGIN-DOWN').$line('04', 'OK'));
+        try {
+            $date = now()->parse('2025-01-01');
+            $day = app(ProbeHistory::class)->read($date, $date, $dir)['days'][0];
+            $this->assertSame(4, $day['failed']);
+            $this->assertSame(1, $day['ok']);
+            $this->assertSame(['00:00', '00:04', '00:06'], array_column($day['changes'], 'at'));
+            $this->assertSame(['ORIGIN-DOWN, ORIGIN-TLS-INVALID', 'OK', 'No observation'], array_column($day['changes'], 'state'));
+        } finally {
+            unlink($file);
+            rmdir($dir);
+        }
+    }
+
     public function test_split_probe_line_cannot_invent_recovery_or_hide_next_failure(): void
     {
         $dir = sys_get_temp_dir().'/probe-'.bin2hex(random_bytes(8));

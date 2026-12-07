@@ -126,17 +126,51 @@ class PosRiderKhataAlert
     {
         $none = ['count' => 0, 'amount' => 0.0, 'days' => 0];
 
+        $q = self::unassignedQuery($companyId);
+        if (!$q) {
+            return $none;
+        }
+
+        $row = $q->selectRaw('COUNT(*) as c, COALESCE(SUM(' . PosRider::remainingExpr('pos_transactions') . '), 0) as amt, MIN(created_at) as oldest')->first();
+
+        $count = (int) ($row->c ?? 0);
+        if ($count < 1) {
+            return $none;
+        }
+
+        $oldest = ($row->oldest ?? null) ? \Carbon\Carbon::parse($row->oldest) : null;
+
+        return [
+            'count'  => $count,
+            'amount' => (float) ($row->amt ?? 0),
+            'days'   => $oldest ? (int) $oldest->copy()->startOfDay()->diffInDays(now()->startOfDay()) : 0,
+        ];
+    }
+
+    /** Only intersect IDs already visible in the caller's scoped delivery page. */
+    public static function visibleAlertIds(int $companyId, array $ids): ?array
+    {
+        $viewer = auth('pos')->user();
+        if (!$viewer || (int) $viewer->company_id !== $companyId) {
+            return null;
+        }
+        return self::unassignedQuery($companyId)?->whereIntegerInRaw('id', $ids)
+            ->pluck('id')->flip()->all();
+    }
+
+    private static function unassignedQuery(int $companyId): ?\Illuminate\Database\Eloquent\Builder
+    {
         if (!Schema::hasColumn('pos_transactions', 'delivery_status')
             || !Schema::hasColumn('pos_transactions', 'rider_id')
             || !Schema::hasColumn('pos_transactions', 'rider_settlement_id')) {
-            return $none;
+            return null;
         }
 
         // pending() jaisa hi gate: bahar para cash poori dukan ki liability hai,
         // cashier ka manzar nahi.
         $viewer = auth('pos')->user();
         if ($viewer && $viewer->posCashierBlocked()) {
-            return $none;
+            return null;
         }
 
         $q = PosTransaction::where('company_id', $companyId)
@@ -166,20 +200,7 @@ class PosRiderKhataAlert
             app(BranchContextService::class)->applyToQuery($q, 'branch_id');
         }
 
-        $row = $q->selectRaw('COUNT(*) as c, COALESCE(SUM(' . PosRider::remainingExpr('pos_transactions') . '), 0) as amt, MIN(created_at) as oldest')->first();
-
-        $count = (int) ($row->c ?? 0);
-        if ($count < 1) {
-            return $none;
-        }
-
-        $oldest = ($row->oldest ?? null) ? \Carbon\Carbon::parse($row->oldest) : null;
-
-        return [
-            'count'  => $count,
-            'amount' => (float) ($row->amt ?? 0),
-            'days'   => $oldest ? (int) $oldest->copy()->startOfDay()->diffInDays(now()->startOfDay()) : 0,
-        ];
+        return $q;
     }
 
     /**

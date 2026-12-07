@@ -2,6 +2,7 @@
 
 namespace App\Services\Reporting;
 
+use App\Models\Company;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -81,10 +82,21 @@ final class DiagnosticSourceEvidence
 
     public function read(array $args, ?array $allowed): array
     {
+        return $this->readScope($args, $allowed);
+    }
+
+    /** Internal caller has already resolved and authorized this exact company. */
+    public function forCompany(Company $company, array $args): array
+    {
+        return $this->readScope($args, null, $company);
+    }
+
+    private function readScope(array $args, ?array $allowed, ?Company $resolvedCompany = null): array
+    {
         if (array_diff(array_keys($args), ['company_name', 'company_id', 'branch_id', 'date_from', 'date_to', 'source', 'after_id', 'limit'])) {
             throw ValidationException::withMessages(['arguments' => 'Unsupported source evidence filter.']);
         }
-        $v = validator($args, ['company_name' => 'required|string|min:2|max:150', 'company_id' => 'nullable|integer|min:1',
+        $v = validator($args, ['company_name' => $resolvedCompany ? 'prohibited' : 'required|string|min:2|max:150', 'company_id' => $resolvedCompany ? 'prohibited' : 'nullable|integer|min:1',
             'branch_id' => 'nullable|integer|min:1',
             'date_from' => 'required|date_format:Y-m-d', 'date_to' => 'nullable|date_format:Y-m-d',
             'source' => 'required|in:'.implode(',', array_keys(self::SOURCES)),
@@ -95,23 +107,26 @@ final class DiagnosticSourceEvidence
         if ($from->gt($to) || $from->copy()->startOfDay()->diffInDays($to->copy()->startOfDay()) > 6) {
             throw ValidationException::withMessages(['date_from' => 'Use at most seven ordered calendar dates.']);
         }
-        // Existing OAuth grant scope is authoritative. Exact ID/name resolution
-        // also supports ERPS without broadening the older billing adapters.
-        $companies = DB::table('companies')->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($v['company_name']))]);
-        if (Schema::hasColumn('companies', 'deleted_at')) {
-            $companies->whereNull('deleted_at');
+        $company = $resolvedCompany;
+        if ($company === null) {
+            // Existing OAuth grant scope is authoritative. Exact ID/name resolution
+            // also supports ERPS without broadening the older billing adapters.
+            $companies = DB::table('companies')->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($v['company_name']))]);
+            if (Schema::hasColumn('companies', 'deleted_at')) {
+                $companies->whereNull('deleted_at');
+            }
+            if ($allowed !== null) {
+                $companies->whereIn('id', $allowed);
+            }
+            if (isset($v['company_id'])) {
+                $companies->where('id', $v['company_id']);
+            }
+            $matches = $companies->limit(2)->get(['id', 'name', 'product_type']);
+            if ($matches->count() !== 1) {
+                throw ValidationException::withMessages(['company_name' => 'Exact company is ambiguous, unavailable or outside this connection scope.']);
+            }
+            $company = $matches->sole();
         }
-        if ($allowed !== null) {
-            $companies->whereIn('id', $allowed);
-        }
-        if (isset($v['company_id'])) {
-            $companies->where('id', $v['company_id']);
-        }
-        $matches = $companies->limit(2)->get(['id', 'name', 'product_type']);
-        if ($matches->count() !== 1) {
-            throw ValidationException::withMessages(['company_name' => 'Exact company is ambiguous, unavailable or outside this connection scope.']);
-        }
-        $company = $matches->sole();
         $branchId = isset($v['branch_id']) ? (int) $v['branch_id'] : null;
         if ($branchId !== null) {
             if (! Schema::hasTable('branches') || ! Schema::hasColumn('branches', 'id')
@@ -129,7 +144,7 @@ final class DiagnosticSourceEvidence
             throw ValidationException::withMessages(['source' => 'This source does not apply to the selected product.']);
         }
         if (str_starts_with($v['source'],'fbrpos.school.') || str_starts_with($v['source'],'fbrpos.hospital.')) {
-            $localCompany=\App\Models\Company::withoutGlobalScopes()->findOrFail($company->id);
+            $localCompany = $resolvedCompany ?? Company::withoutGlobalScopes()->findOrFail($company->id);
             $matchesCategory=str_starts_with($v['source'],'fbrpos.school.') ? $localCompany->isSchoolFeePilot() : $localCompany->isHospitalCollectionPilot();
             if (!$matchesCategory) throw ValidationException::withMessages(['source'=>'Local ledger source does not apply to this company category.']);
         }
@@ -201,10 +216,22 @@ final class DiagnosticSourceEvidence
                 $q->where('e.company_id', $company->id);
             }
             if ($branchId !== null) {
+                $transactionLink = match ($v['source']) {
+                    'pra.fiscal' => ['pos_transactions', 'transaction_id'],
+                    'fbrpos.fiscal', 'fbrpos.callbacks' => ['fbr_pos_transactions', 'transaction_id'],
+                    'health.federal' => ['health_bills', 'health_bill_id'],
+                    default => null,
+                };
                 if ($table === 'branches') {
                     $q->where('e.id', $branchId);
                 } elseif ($v['source'] === 'di.fiscal' && Schema::hasColumn('invoices', 'branch_id')) {
                     $q->where('i.branch_id', $branchId);
+                } elseif ($transactionLink !== null && Schema::hasColumn($table, $transactionLink[1])
+                    && Schema::hasColumns($transactionLink[0], ['id', 'company_id', 'branch_id'])) {
+                    [$parent, $foreignKey] = $transactionLink;
+                    $q->join($parent.' as parent', function ($join) use ($foreignKey) {
+                        $join->on('parent.id', '=', 'e.'.$foreignKey)->on('parent.company_id', '=', 'e.company_id');
+                    })->where('parent.branch_id', $branchId);
                 } elseif (in_array($table,['school_fee_day_closes','hospital_day_closes'],true) && Schema::hasColumn($table,'branch_key')) {
                     $q->where('e.branch_key',$branchId);
                 } elseif (Schema::hasColumn($table, 'branch_id')) {

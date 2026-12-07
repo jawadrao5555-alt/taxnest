@@ -1,7 +1,7 @@
-title: "Windows Agent mein receipt printer ka paper size"
+title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
 audience: pos
 type: improvement
 points:
-  - "Agent update ke baad, jis printer ke liye aap ne alag paper size nahin chuna, us par bill aur reprint Windows mein saved paper size se niklenge."
-  - "Agar aap ne 58mm ya 80mm roll khud chuna tha, Agent usi setting se print karega."
-  - "Agar aap Receipt paper setting istemal karna chahte hain, Agent mein apne printer ke liye yeh option ek baar chun kar Save & Connect dabayein."
+  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
+  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
+  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."

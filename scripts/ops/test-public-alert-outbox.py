@@ -1,0 +1,84 @@
+import json
+from pathlib import Path
+import runpy
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+script = Path(__file__).with_name("public-alert-outbox.py")
+record_script = script.with_name("record-public-incidents.py")
+fixtures = runpy.run_path(str(script.with_name("test-public-incidents.py")))
+observed = fixtures["observed"]
+
+
+class OutboxTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.journal = Path(tmp.name) / "journal.db"
+        self.outbox = Path(tmp.name) / "outbox.db"
+
+    def record(self, *rows):
+        result = subprocess.run([sys.executable, str(record_script), str(self.journal)], text=True,
+                                input="".join(json.dumps(row)+"\n" for row in rows),
+                                capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def invoke(self, command, *extra, destination="owner-primary", receipt=None, code=0):
+        result = subprocess.run([sys.executable, str(script), command, str(self.journal),
+                                 str(self.outbox), destination, *extra], text=True,
+                                input=receipt, capture_output=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        if code:
+            self.assertFalse(result.stdout)
+            return None, result
+        return json.loads(result.stdout), result
+
+    def test_pending_survives_restart_and_ack_is_idempotent(self):
+        event = self.record(observed(1, 0))[0]
+        rows, _ = self.invoke("pending")
+        self.assertEqual(rows, [event])
+        saved, result = self.invoke("ack", event["id"], receipt="PRIVATE_PROVIDER_RECEIPT")
+        self.assertEqual(saved, {"event_id": event["id"], "recorded": True})
+        self.assertNotIn("PRIVATE_PROVIDER_RECEIPT", result.stdout + result.stderr)
+        saved, _ = self.invoke("ack", event["id"], receipt="PRIVATE_PROVIDER_RECEIPT")
+        self.assertFalse(saved["recorded"])
+        self.assertEqual(self.invoke("pending")[0], [])
+        self.assertEqual(self.outbox.stat().st_mode & 0o077, 0)
+        self.assertNotIn(b"PRIVATE_PROVIDER_RECEIPT", self.outbox.read_bytes())
+
+    def test_destination_and_receipt_conflicts_fail_closed(self):
+        event = self.record(observed(1, 0))[0]
+        self.invoke("ack", event["id"], receipt="receipt-a")
+        self.invoke("ack", event["id"], receipt="receipt-b", code=2)
+        self.invoke("pending", destination="another-destination", code=2)
+        self.invoke("ack", "0" * 64, receipt="receipt-a", code=2)
+
+    def test_invalid_ack_does_not_initialize_delivery_state(self):
+        self.record(observed(1, 0))
+        self.invoke("ack", "0" * 64, receipt="receipt-a", code=2)
+        self.assertFalse(self.outbox.exists())
+        self.invoke("ack", "0" * 64, receipt="", code=2)
+        self.assertFalse(self.outbox.exists())
+
+    def test_unrelated_or_shared_databases_are_rejected(self):
+        self.record(observed(1, 0))
+        db = sqlite3.connect(self.outbox)
+        try:
+            db.execute("CREATE TABLE unrelated(value TEXT)")
+            db.commit()
+        finally:
+            db.close()
+        self.outbox.chmod(0o600)
+        self.invoke("pending", code=2)
+        self.outbox.unlink()
+        self.outbox.touch(mode=0o644)
+        self.invoke("pending", code=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

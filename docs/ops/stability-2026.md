@@ -106,3 +106,24 @@ For corrected history rebuild a separate journal and reconcile before delivery.
 If stdout is lost, read the events table in stamp order. A future sender must
 retain delivery receipts and use an owner-approved destination. No delivery or
 off-host retention is established by this command.
+
+## Prepare alerts without sending them
+
+Keep a separate private delivery ledger for each approved destination. Use an
+opaque sender label such as `owner-primary`, not an email address, phone number
+or credential. Review pending transitions with:
+
+    python3 scripts/ops/public-alert-outbox.py pending /private/location-a.sqlite /private/owner-primary.sqlite owner-primary
+
+This command sends nothing. After a separate approved sender confirms delivery,
+record the provider receipt locally:
+
+    python3 scripts/ops/public-alert-outbox.py ack /private/location-a.sqlite /private/owner-primary.sqlite owner-primary EVENT_ID < /private/provider-receipt.txt
+
+Pass one provider receipt on standard input so it is not exposed in the process
+list. Only its SHA-256 is retained. Repeating the same acknowledgement is
+safe; changing a receipt, destination or unknown event fails closed. Pending
+events survive restarts until acknowledged. Never acknowledge before confirmed
+delivery. This does not configure a destination, contact any provider or prove
+that an alert was received. Test locally with
+`python3 scripts/ops/test-public-alert-outbox.py`.

@@ -20,6 +20,9 @@ For each target compare sample counts, failures, curl timeouts and nearest-rank
 p50/p95 seconds for successful requests. TLS and first-byte times are elapsed
 from request start. Null means no successful sample. Exit 0 means all recorded
 checks passed, 1 indicates observed failures and 2 indicates invalid input.
+Both the summary and the incident journal reject repeated JSON field names,
+including nested status and timing fields. Re-export ambiguous observations
+from the original source before counting a success or recovery.
 Use the optional coverage check below to detect long gaps. These results cannot
 establish certificate expiry, billing health or the cause of a slowdown.
 

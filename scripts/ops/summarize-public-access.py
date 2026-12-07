@@ -16,6 +16,13 @@ TARGETS = runpy.run_path(str(Path(__file__).with_name("check-public-access.py"))
 METRICS = ("tls_complete", "first_byte", "total")
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
 def percentiles(values):
     if not values:
         return None
@@ -41,7 +48,7 @@ def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
     observations = {url: [] for url in TARGETS}
     seen = set()
     for line in lines:
-        batch = json.loads(line)
+        batch = json.loads(line, object_pairs_hook=unique_fields)
         stamp = datetime.fromisoformat(batch["utc"])
         if stamp.utcoffset() is None or stamp in seen:
             raise ValueError

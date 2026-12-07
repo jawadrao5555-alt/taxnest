@@ -11,13 +11,6 @@ import sys
 summarize = runpy.run_path(str(Path(__file__).with_name("summarize-public-access.py")))["summarize"]
 
 
-def unique_fields(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError
-    return result
-
-
 def record(db, lines):
     created = []
     with db:
@@ -32,8 +25,7 @@ def record(db, lines):
         previous = json.loads(last[1]) if last else {}
         count = 0
         for line in lines:
-            batch = json.loads(line, object_pairs_hook=unique_fields)
-            report = summarize([json.dumps(batch)])
+            report = summarize([line])
             # Fixed microsecond precision keeps SQLite lexical ordering chronological.
             stamp = datetime.fromisoformat(report["last"]).isoformat(timespec="microseconds")
             states = {row["url"]: row["latest_ok"] for row in report["checks"]}

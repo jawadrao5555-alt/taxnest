@@ -119,6 +119,21 @@ class SummaryTest(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertNotIn("private-marker", result.stderr)
 
+    def test_ambiguous_fields_cannot_report_success_or_recovery(self):
+        failed = batch(1)
+        failed["checks"][0].update(ok=False, curl_exit=28)
+        good = json.dumps(batch(2))
+        for key, extra in [('utc', '"private-marker"'), ('ok', 'false'),
+                           ('total', '"private-marker"'), ('checks', '[]')]:
+            ambiguous = good.replace(f'"{key}":', f'"{key}": {extra}, "{key}":', 1)
+            for prefix in ['', json.dumps(failed) + '\n']:
+                with self.subTest(key=key, after_failure=bool(prefix)):
+                    result = subprocess.run([sys.executable, str(SCRIPT)], text=True,
+                                            capture_output=True, input=prefix + ambiguous)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertNotIn("private-marker", result.stderr)
+
     def test_reject_bad_evidence_without_echo(self):
         missing, invalid, unknown = batch(1), batch(2), batch(3)
         missing["checks"].pop()

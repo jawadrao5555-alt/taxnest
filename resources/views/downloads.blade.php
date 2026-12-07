@@ -19,18 +19,26 @@
     $fbrPosApkVisible = $fbrPosApkVersion !== '' && is_file($fbrPosApkPath);
     $diApkPath = public_path('downloads/taxnest-di.apk');
     $posApkSize = is_file($posApkPath) ? $fmtMb(filesize($posApkPath)) : null;
-    $posApkVersion = trim((string) \App\Models\SystemSetting::get('pos_app_latest_version', ''));
+    $posApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+        (string) \App\Models\SystemSetting::get('pos_app_latest_version', ''), $posApkPath
+    );
     $riderApkSize = is_file($riderApkPath) ? $fmtMb(filesize($riderApkPath)) : null;
-    $riderApkVersion = trim((string) \App\Models\SystemSetting::get('rider_app_latest_version', ''));
+    $riderApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+        (string) \App\Models\SystemSetting::get('rider_app_latest_version', ''), $riderApkPath
+    );
     // DI card: only show when both the APK file exists AND di_app_latest_version is set.
     // This lets us scp the file and owner-test before anything is customer-visible.
-    $diApkVersion = trim((string) \App\Models\SystemSetting::get('di_app_latest_version', ''));
+    $diApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+        (string) \App\Models\SystemSetting::get('di_app_latest_version', ''), $diApkPath
+    );
     $diApkSize = ($diApkVersion !== '' && is_file($diApkPath)) ? $fmtMb(filesize($diApkPath)) : null;
     $diApkVisible = $diApkVersion !== '' && is_file($diApkPath);
     // Waiter card (Task #463): same gating pattern as DI — only visible when both
     // the APK file exists AND waiter_app_latest_version is set in admin settings.
     $waiterApkPath = public_path('downloads/taxnest-waiter.apk');
-    $waiterApkVersion = trim((string) \App\Models\SystemSetting::get('waiter_app_latest_version', ''));
+    $waiterApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+        (string) \App\Models\SystemSetting::get('waiter_app_latest_version', ''), $waiterApkPath
+    );
     $waiterApkSize = ($waiterApkVersion !== '' && is_file($waiterApkPath)) ? $fmtMb(filesize($waiterApkPath)) : null;
     $waiterApkVisible = $waiterApkVersion !== '' && is_file($waiterApkPath);
     // Caller ID card (Task 1039): same gating pattern as DI/waiter — only visible

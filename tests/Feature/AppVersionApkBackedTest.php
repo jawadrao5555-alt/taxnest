@@ -88,7 +88,7 @@ class AppVersionApkBackedTest extends TestCase
         $this->assertSame('1.4.0', $plus['latest'], 'plus build advertises the matching hosted version');
     }
 
-    public function test_downloads_keep_caller_tracks_independent_and_display_each_hosted_version(): void
+    public function test_downloads_display_each_hosted_android_version_and_keep_caller_tracks_independent(): void
     {
         $this->withoutVite();
         Cache::put('taxnest_agent_latest_release', ['available' => false], 600);
@@ -100,12 +100,25 @@ class AppVersionApkBackedTest extends TestCase
         try {
             SystemSetting::set('fbrpos_app_latest_version', '1.1.1');
             SystemSetting::set('caller_app_plus_latest_version', '1.7.0');
+            SystemSetting::set('pos_app_latest_version', '1.0.0');
+            SystemSetting::set('rider_app_latest_version', '1.0.0');
+            SystemSetting::set('di_app_latest_version', '1.0.0');
+            SystemSetting::set('waiter_app_latest_version', '1.0.0');
             FakeApkBuilder::write($fixture.'/downloads/taxnest-caller.apk', '1.7.1');
             FakeApkBuilder::write($fixture.'/downloads/taxnest-caller-plus.apk', '1.7.2');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-pos.apk', '1.8.1');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-rider.apk', '1.8.2');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-di.apk', '1.8.3');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-waiter.apk', '1.8.4');
 
             $this->get('/download')->assertOk()
                 ->assertSee('/downloads/taxnest-caller-plus.apk', false)
                 ->assertSee('v1.7.2')
+                ->assertSee('v1.8.1')
+                ->assertSee('v1.8.2')
+                ->assertSee('v1.8.3')
+                ->assertSee('v1.8.4')
+                ->assertDontSee('v1.0.0')
                 ->assertDontSee('v1.7.0')
                 ->assertSee('If Play Protect blocks the installation, keep it on')
                 ->assertDontSee('/downloads/taxnest-caller.apk', false)

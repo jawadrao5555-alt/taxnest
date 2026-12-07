@@ -39,7 +39,8 @@ synthetic records, a SQLite snapshot, two attachments, an inert outbox and a
 migration marker. Archive with OpenSSL AES-256-CBC,
 PBKDF2 and a random ephemeral key; decrypt into another temporary directory;
 compare checksums, migration marker, tenant assignments, amounts, attachment
-bytes and outbox states. Verify the restored SQLite connection rejects writes.
+bytes, outbox states and the inert recovery-service configuration. Verify the
+restored SQLite connection rejects writes.
 Run with: bash scripts/ops/local-encrypted-backup-rehearsal.sh --local-synthetic --execute
 PLAN
     exit 0
@@ -59,6 +60,16 @@ mkdir -p "$SOURCE" "$RESTORE" "$TRANSFER"
 cat >"$SOURCE/migration-state.txt" <<'EOF'
 schema_version=synthetic-2026-09-16
 environment=local-synthetic-only
+EOF
+cat >"$SOURCE/isolation-state.txt" <<'EOF'
+environment=local-synthetic-only
+database_mode=read-only
+schedulers=disabled
+queue_workers=disabled
+outbound_mail=disabled
+printing=disabled
+fiscal_dispatch=disabled
+network=disabled
 EOF
 cat >"$SOURCE/records.ndjson" <<'EOF'
 {"fixture_id":"alpha","amount_minor":101,"tenant":"green"}
@@ -92,7 +103,7 @@ with closing(sqlite3.connect(sys.argv[1])) as db:
         INSERT INTO outbox VALUES ('green','event-1','alpha','pending'), ('blue','event-1','charlie','acknowledged');
     """)
 PYDB
-payload=(attachments.txt blue.txt green.txt migration-state.txt outbox.txt records.ndjson snapshot.sqlite)
+payload=(attachments.txt blue.txt green.txt isolation-state.txt migration-state.txt outbox.txt records.ndjson snapshot.sqlite)
 (cd "$SOURCE" && sha256sum "${payload[@]}" | LC_ALL=C sort > checksums.sha256)
 TAR="$WORK/synthetic-backup.tar"
 ARCHIVE="$WORK/synthetic-backup.tar.enc"
@@ -170,6 +181,7 @@ limits = {
     "blue.txt": 512,
     "checksums.sha256": 2048,
     "green.txt": 512,
+    "isolation-state.txt": 1024,
     "migration-state.txt": 512,
     "outbox.txt": 512,
     "records.ndjson": 4096,
@@ -208,6 +220,18 @@ fi
 }
 printf '%s\n' 'schema_version=synthetic-2026-09-16' 'environment=local-synthetic-only' | cmp -s - "$RESTORED/migration-state.txt" || {
     echo "ERROR: unexpected synthetic migration or environment marker." >&2
+    exit 1
+}
+printf '%s\n' \
+    'environment=local-synthetic-only' \
+    'database_mode=read-only' \
+    'schedulers=disabled' \
+    'queue_workers=disabled' \
+    'outbound_mail=disabled' \
+    'printing=disabled' \
+    'fiscal_dispatch=disabled' \
+    'network=disabled' | cmp -s - "$RESTORED/isolation-state.txt" || {
+    echo "ERROR: restored synthetic recovery services are not inert." >&2
     exit 1
 }
 [[ "$(wc -l <"$RESTORED/records.ndjson")" -eq 3 ]]
@@ -279,5 +303,5 @@ import sys, time
 print("synthetic_restore_ms=%d" % ((time.monotonic_ns() - int(sys.argv[1])) // 1_000_000))
 PYTIME
 
-printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 attachments=2 outbox=2 replay=disabled sqlite=verified write_probe=denied migration=synthetic-2026-09-16 tamper=detected\n' \
+printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 attachments=2 outbox=2 replay=disabled services=inert sqlite=verified write_probe=denied migration=synthetic-2026-09-16 tamper=detected\n' \
     "$(sha256sum "$TRANSFERRED_ARCHIVE" | awk '{print $1}')"

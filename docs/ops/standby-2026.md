@@ -37,6 +37,14 @@ write must fail specifically because the restored connection is read-only.
 This checks one SQLite connection. MariaDB grants, replication lag, fencing
 and failback still need independent evidence.
 
+The disposable archive now carries an exact recovery-isolation marker. Restore
+success requires a read-only database mode with schedulers, queue workers,
+outbound mail, printing, fiscal dispatch and network access all disabled. The
+offline tests turn each setting on separately and require the rehearsal to
+stop before reporting success. This verifies the synthetic configuration file
+only. An authorized isolated environment must still prove the effective
+service state and network policy before any restored data is exposed.
+
 Before extraction, the rehearsal compares the authenticated archive against
 the fixed member inventory and per-member size limits. It rejects duplicate,
 special, sparse and oversized entries before creating restored payload files.

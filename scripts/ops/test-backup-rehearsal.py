@@ -35,7 +35,24 @@ class RestoreTest(unittest.TestCase):
         self.assertIn("tamper=detected", result.stdout)
         self.assertIn("sqlite=verified write_probe=denied", result.stdout)
         self.assertIn("attachments=2 outbox=2 replay=disabled", result.stdout)
+        self.assertIn("services=inert", result.stdout)
         self.assertRegex(result.stdout, r"synthetic_restore_ms=[0-9]+")
+
+    def test_rejects_active_recovery_services_before_success(self):
+        for old, new in [
+            ("schedulers=disabled", "schedulers=enabled"),
+            ("queue_workers=disabled", "queue_workers=enabled"),
+            ("outbound_mail=disabled", "outbound_mail=enabled"),
+            ("printing=disabled", "printing=enabled"),
+            ("fiscal_dispatch=disabled", "fiscal_dispatch=enabled"),
+            ("network=disabled", "network=enabled"),
+            ("database_mode=read-only", "database_mode=read-write"),
+        ]:
+            with self.subTest(setting=old):
+                result = self.run_fixture(old, new)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("recovery services are not inert", result.stderr)
+                self.assertNotIn("PASS:", result.stdout)
 
     def test_reconciles_tenant_attachments_and_inert_outbox_before_success(self):
         marker = 'payload=(attachments.txt'

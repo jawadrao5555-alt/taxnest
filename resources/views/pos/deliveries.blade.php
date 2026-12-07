@@ -1,7 +1,4 @@
 <x-pos-layout>
-@if(\Illuminate\Support\Facades\Schema::hasColumn('pos_rider_settlements', 'receipt_key'))
-<div class="max-w-7xl mx-auto px-4 pt-4"><a href="{{ route('pos.deliveries.shop-cash') }}" class="inline-block rounded bg-indigo-600 text-white px-4 py-2 text-sm font-semibold">Receive unassigned delivery cash at shop</a></div>
-@endif
 {{-- Deliveries board (Jul 2026) — open to admins, managers AND cashiers
      (the cashier is who receives the rider's cash). Rider CRUD lives on
      /pos/riders (admin-only). --}}
@@ -91,7 +88,7 @@
     </div>
     @endif
 
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2">
+    <div class="flex flex-col sm:flex-row flex-wrap sm:items-center sm:justify-between gap-3 mb-2">
         <div class="flex items-center gap-3">
             {{-- Back (owner request Jul 2026): return to whatever screen the user came from;
                  direct-open fallback = POS dashboard. --}}
@@ -104,7 +101,8 @@
             </button>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ __('pos.deliveries') }}</h1>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+            @include('pos.partials.shop-cash-link')
             @if($trackingHints && $isAdminOrManager && \Illuminate\Support\Facades\Schema::hasTable('pos_customer_places'))
             <a href="{{ route('pos.riders.tracking.places') }}" class="px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-xs font-semibold hover:bg-gray-200 dark:hover:bg-gray-700">
                 📍 {{ __('pos.places_manage_link') }}

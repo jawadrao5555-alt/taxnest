@@ -8,6 +8,7 @@ only. Source selection, installer approval and field evidence remain separate.
 """
 import hashlib
 import io
+import os
 from pathlib import Path
 import stat
 import sys
@@ -23,15 +24,26 @@ def trusted(raw):
     return zipfile.ZipFile(io.BytesIO(raw))
 
 
+def plain_entry(path):
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("Linked entry")
+    return info
+
+
 def check(archive, root):
+    # Inspect each component before traversing it. Resolving first hides junctions.
+    if ".." in root.parts:
+        raise ValueError("Use a direct extraction path")
+    root = root.absolute()
+    for parent in reversed(root.parents):
+        plain_entry(parent)
     files = set(archive.namelist())
     dirs = {p.as_posix() for name in files for p in Path(name).parents}
     seen = set()
 
     def visit(path):
-        info = path.lstat()
-        if path.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError("Linked entry")
+        info = plain_entry(path)
         name = path.relative_to(root).as_posix()
         if stat.S_ISDIR(info.st_mode) and name in dirs:
             for entry in path.iterdir():
@@ -59,9 +71,15 @@ def rejected(fn):
 def exercise(raw, archive):
     rejected(lambda: trusted(raw + b"x"))
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+        base = Path(temp).resolve()
+        root = base / "real" / "kit"
         archive.extractall(root)
         check(archive, root)
+        rejected(lambda: check(archive, root / ".." / "kit"))
+        if os.name == "posix":
+            alias = base / "alias"
+            alias.symlink_to(root.parent, target_is_directory=True)
+            rejected(lambda: check(archive, alias / "kit"))
         script = root / "private-build.py"
         script.write_bytes(b"x" * script.stat().st_size)
         rejected(lambda: check(archive, root))

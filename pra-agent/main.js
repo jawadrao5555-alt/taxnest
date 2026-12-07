@@ -38,7 +38,7 @@ const { SnapshotSyncClient } = require('./src/local-core/snapshot-sync');
 const { createEventIngress } = require('./src/local-core/ingress');
 const { createSaleAcceptance } = require('./src/local-core/sale-acceptance');
 const { createBackup, recoverInterruptedRestore } = require('./src/local-core/backup');
-const { localCoreReadinessStatus } = require('./src/local-core/readiness');
+const { localCoreReadinessStatus, pairingReadinessGate } = require('./src/local-core/readiness');
 const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles, getWindowsPrintHistory } = require('./src/printer');
 const { drainLocalKotQueue } = require('./src/local-kot');
 const { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, openFbrPosWindow, isSecondaryPosPrintSender } = require('./src/pos-window');
@@ -1706,17 +1706,13 @@ ipcMain.handle('save-lan-settings', async (event, s) => {
   return await applyLanSettings();
 });
 
-ipcMain.handle('get-lan-status', () => {
-  const st = lanInstance().status();
-  let core_tls = { running: false };
-  try { if (coreLanTls) core_tls = coreLanTls.status(); } catch (e) {}
-  const settings = getLanSettings();
+function currentLocalCoreReadiness(settings, coreTlsStatus) {
   const journal = coreRuntime?.store?.status();
   let snapshot = null;
   try { snapshot = coreRuntime?.domain?.snapshot() || null; } catch (e) {}
   let installedPrinters = [];
   try { installedPrinters = getWindowsPrintHistory().printers || []; } catch (e) {}
-  const readiness = localCoreReadinessStatus({
+  return localCoreReadinessStatus({
     offlineMode: getPosSettings().offlineMode,
     startupError: coreStartupError,
     journal,
@@ -1725,8 +1721,17 @@ ipcMain.handle('get-lan-status', () => {
     snapshot,
     printers: installedPrinters,
     coreTlsEnabled: settings.coreTlsEnabled,
-    listenerRunning: core_tls.running === true,
+    listenerRunning: coreTlsStatus.running === true,
   });
+}
+
+ipcMain.handle('get-lan-status', () => {
+  const st = lanInstance().status();
+  let core_tls = { running: false };
+  try { if (coreLanTls) core_tls = coreLanTls.status(); } catch (e) {}
+  const settings = getLanSettings();
+  const journal = coreRuntime?.store?.status();
+  const readiness = currentLocalCoreReadiness(settings, core_tls);
   return { ...st, enabled: settings.enabled, core_tls, local_status: readiness.status,
     offline_ready: readiness.ready, readiness_checks: readiness.checks,
     pending_sync: journal ? journal.pending_count : null };
@@ -1734,8 +1739,11 @@ ipcMain.handle('get-lan-status', () => {
 
 ipcMain.handle('lan-core-pairing-payload', async () => {
   const settings = getLanSettings();
-  if (!settings.enabled || !settings.coreTlsEnabled || !coreRuntime || !currentCoreLanScope()) {
-    return { ok: false, error: 'core_tls_unavailable' };
+  let coreTlsStatus = { running: false };
+  try { if (coreLanTls) coreTlsStatus = coreLanTls.status(); } catch (e) {}
+  const gate = pairingReadinessGate(currentLocalCoreReadiness(settings, coreTlsStatus));
+  if (!settings.enabled || !gate.allowed) {
+    return { ok: false, error: settings.enabled ? gate.error : 'core_tls_unavailable' };
   }
   try {
     const offer = coreLanInstance().pairingPayload();

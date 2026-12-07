@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { snapshotReadiness, localCoreReadinessStatus } = require('../src/local-core/readiness');
+const { snapshotReadiness, localCoreReadinessStatus, pairingReadinessGate } = require('../src/local-core/readiness');
 
 function snapshot(overrides) {
   return Object.assign({
@@ -59,4 +59,12 @@ test('a running listener is not advertised ready until store, scope, snapshot an
   assert.equal(localCoreReadinessStatus({ ...base, snapshot: snapshot() }).ready, true);
   assert.equal(localCoreReadinessStatus({ ...base, snapshot: snapshot(), listenerRunning: false }).status, 'listener_unavailable');
   assert.equal(localCoreReadinessStatus({ ...base, snapshot: snapshot(), scope: null }).status, 'cashier_login_required');
+});
+
+test('pairing payload stays fail-closed when the renderer button is bypassed', () => {
+  assert.deepEqual(pairingReadinessGate(null), { allowed: false, error: 'core_tls_unavailable' });
+  assert.deepEqual(pairingReadinessGate({ ready: false, status: 'snapshot_required' }),
+    { allowed: false, error: 'snapshot_required' });
+  assert.deepEqual(pairingReadinessGate({ ready: true, status: 'listener_running' }),
+    { allowed: true, error: null });
 });

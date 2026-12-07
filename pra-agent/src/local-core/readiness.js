@@ -71,4 +71,11 @@ function localCoreReadinessStatus(input) {
     return { status: 'listener_running', ready: true, checks: snapshot.checks };
 }
 
-module.exports = { snapshotReadiness, localCoreReadinessStatus };
+function pairingReadinessGate(readiness) {
+    if (!readiness || readiness.ready !== true) {
+        return { allowed: false, error: String(readiness && readiness.status || 'core_tls_unavailable') };
+    }
+    return { allowed: true, error: null };
+}
+
+module.exports = { snapshotReadiness, localCoreReadinessStatus, pairingReadinessGate };

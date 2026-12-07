@@ -70,7 +70,7 @@ class PosInactiveRegularDismissTest extends TestCase
             $id = DB::table('pos_transactions')->insertGetId([
                 'company_id' => $company->id,
                 'customer_id' => $customer->id,
-                'invoice_number' => 'L-' . random_int(10000, 99999),
+                'invoice_number' => 'L-quiet-' . $customer->id . '-' . $i,
                 'invoice_mode' => 'local',
                 'pra_status' => 'local',
                 'subtotal' => 100,

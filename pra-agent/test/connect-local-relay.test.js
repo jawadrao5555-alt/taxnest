@@ -312,3 +312,36 @@ test('recovery-only installer can fetch persisted results with submission disabl
     assert.equal(response.body.message, undefined);
     assert.equal(response.body.fiscal_number, null);
 });
+
+test('withholds intake receipts when local scope is lost during submission or recovery', async t => {
+    let state, loseScope;
+    const methods = [];
+    const server = await fixtureServer(t, (req, res) => {
+        methods.push(req.method);
+        state = loseScope;
+        res.writeHead(req.method === 'POST' ? 202 : 200).end(JSON.stringify(receipt));
+    }, () => {
+        if (!state) throw new Error('state unavailable');
+        return state;
+    });
+    const paired = { paired: true, running: true };
+    state = paired;
+    loseScope = { paired: false, running: true };
+    const submitted = await call(server);
+    assert.equal(submitted.status, 502);
+    assert.deepEqual(submitted.body, { error: 'submission_outcome_unknown' });
+
+    for (const lost of [{ paired: true, running: false }, null]) {
+        state = paired;
+        loseScope = lost;
+        const hidden = await recovery(server);
+        assert.equal(hidden.status, 502);
+        assert.deepEqual(hidden.body, { error: 'recovery_unavailable' });
+    }
+
+    state = loseScope = paired;
+    const restored = await recovery(server);
+    assert.equal(restored.status, 200);
+    assert.deepEqual(restored.body, receipt);
+    assert.deepEqual(methods, ['POST', 'GET', 'GET', 'GET']);
+});

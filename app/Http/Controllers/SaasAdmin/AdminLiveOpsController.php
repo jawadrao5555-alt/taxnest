@@ -130,7 +130,8 @@ class AdminLiveOpsController extends Controller
     private function latestRows(string $model, string $table, int $limit): array
     {
         if (! Schema::hasTable($table)) {
-            return [collect(), false];
+            // Null means the source is unavailable and coverage is unknown.
+            return [collect(), null];
         }
 
         $rows = $model::query()->orderByDesc('id')->limit($limit + 1)->get();

@@ -161,7 +161,11 @@
                 @forelse($recentReports as $r)
                     <li>#{{ $r->id }} {{ $r->operation }} company={{ $r->company_id ?? '-' }} <span class="text-gray-500">{{ $r->created_at }}</span></li>
                 @empty
-                    <li class="text-gray-500">No diagnostic reports yet. Run a diagnostic to see its result here.</li>
+                    @if(data_get($historyCoverage, 'reports.omitted') === null)
+                        <li class="text-amber-300">History unavailable. The number of records is unknown.</li>
+                    @else
+                        <li class="text-gray-500">No diagnostic reports yet. Run a diagnostic to see its result here.</li>
+                    @endif
                 @endforelse
                 @if(data_get($historyCoverage, 'reports.omitted'))
                     <li data-history-coverage="reports" class="text-amber-300">Earlier diagnostic reports omitted. Showing the latest {{ data_get($historyCoverage, 'reports.shown') }} retained records.</li>
@@ -177,7 +181,11 @@
                         {{ $r->action }} {{ $r->status }} company={{ $r->company_id }}
                     </li>
                 @empty
-                    <li class="text-gray-500">No remediation requests yet. Proposed actions will appear here before approval.</li>
+                    @if(data_get($historyCoverage, 'remediations.omitted') === null)
+                        <li class="text-amber-300">History unavailable. The number of records is unknown.</li>
+                    @else
+                        <li class="text-gray-500">No remediation requests yet. Proposed actions will appear here before approval.</li>
+                    @endif
                 @endforelse
                 @if(data_get($historyCoverage, 'remediations.omitted'))
                     <li data-history-coverage="remediations" class="text-amber-300">Earlier remediation requests omitted. Showing the latest {{ data_get($historyCoverage, 'remediations.shown') }} retained records.</li>
@@ -190,7 +198,11 @@
                 @forelse($recentCommands as $c)
                     <li>{{ $c->command_type }} {{ $c->status }} company={{ $c->company_id }}</li>
                 @empty
-                    <li class="text-gray-500">No agent commands yet. Commands will appear here when requested.</li>
+                    @if(data_get($historyCoverage, 'commands.omitted') === null)
+                        <li class="text-amber-300">History unavailable. The number of records is unknown.</li>
+                    @else
+                        <li class="text-gray-500">No agent commands yet. Commands will appear here when requested.</li>
+                    @endif
                 @endforelse
                 @if(data_get($historyCoverage, 'commands.omitted'))
                     <li data-history-coverage="commands" class="text-amber-300">Earlier agent commands omitted. Showing the latest {{ data_get($historyCoverage, 'commands.shown') }} retained records.</li>
@@ -203,7 +215,11 @@
                 @forelse($recentAudit as $a)
                     <li>{{ $a->event_type }} {{ $a->operation }} <span class="text-gray-500">{{ $a->created_at }}</span></li>
                 @empty
-                    <li class="text-gray-500">No audit events yet. Live Ops activity will appear here.</li>
+                    @if(data_get($historyCoverage, 'audit.omitted') === null)
+                        <li class="text-amber-300">History unavailable. The number of records is unknown.</li>
+                    @else
+                        <li class="text-gray-500">No audit events yet. Live Ops activity will appear here.</li>
+                    @endif
                 @endforelse
                 @if(data_get($historyCoverage, 'audit.omitted'))
                     <li data-history-coverage="audit" class="text-amber-300">Earlier audit events omitted. Showing the latest {{ data_get($historyCoverage, 'audit.shown') }} retained records.</li>

@@ -109,6 +109,23 @@ class LiveOpsAdminAndRunnerTest extends LiveOpsTestCase
             ->assertDontSee('Synthetic FBR Lookup');
     }
 
+    public function test_missing_report_history_is_distinct_from_empty_audit_history(): void
+    {
+        $admin = $this->actingAsAdmin();
+        $schema = \Illuminate\Support\Facades\Schema::getFacadeRoot();
+        $proxy = \Mockery::mock($schema);
+        $proxy->shouldReceive('hasTable')->with('live_ops_diagnostic_reports')->andReturn(false);
+        \Illuminate\Support\Facades\Schema::swap($proxy);
+        try {
+            $admin->get('/admin/live-ops')->assertOk()
+                ->assertSee('History unavailable. The number of records is unknown.')
+                ->assertDontSee('No diagnostic reports yet.')
+                ->assertSee('No audit events yet.');
+        } finally {
+            \Illuminate\Support\Facades\Schema::swap($schema);
+        }
+    }
+
     public function test_empty_history_explains_each_section_without_enabling_actions(): void
     {
         $this->actingAsAdmin()->get('/admin/live-ops')->assertOk()

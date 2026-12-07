@@ -14,3 +14,10 @@ test('bounded Live Ops histories disclose omitted retained records', () => {
     assert.match(controller, /\$rows->count\(\) > \$limit/);
     assert.doesNotMatch(controller, /->count\(\)\s*;/);
 });
+
+test('missing history stays unknown instead of reporting zero events', () => {
+    assert.match(controller, /return \[collect\(\), null\]/);
+    for (const key of ['reports', 'remediations', 'commands', 'audit']) {
+        assert.ok(view.includes("data_get($historyCoverage, '" + key + ".omitted') === null"));
+    }
+});

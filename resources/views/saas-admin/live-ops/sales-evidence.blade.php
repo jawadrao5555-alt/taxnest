@@ -15,6 +15,7 @@
         <p>Receipts cover dated PRA panel settlements, including shop collections. “Bills receiving cash” counts valid allocation entries; “fully settled” is the receipt's bill count. A partial handover can make those figures different. A bill may appear more than once. Receipts are not additional sales.</p>
         <p>The original open total, the cashier's selection, and the dashboard's current open count are different scopes and are not retained in this dated summary. The dashboard is current, branch/stream scoped and covers all open dates; this table is receipt history by settlement date. Do not infer a missing bill from unlike counts.</p>
         <p>Receipt drill-down shows only retained numeric receipt evidence; it does not expose notes, staff or customer details. POS cash receipts have no supported immutable reversal-event source. A returned or later-changed bill is not proof that a receipt was reversed.</p>
+        <p>A rider balance snapshot is the whole rider khata immediately after one retained receipt, at the shown timestamp. It is not a current balance or a branch balance. Branch IDs on receipts do not create a historical branch-balance snapshot.</p>
         @if(!empty($report['data']['printer']['job_coverage']['truncated']))
             <p class="text-amber-300">Only part of the print history is shown. Select fewer dates.</p>
         @endif
@@ -90,6 +91,34 @@
                                     </div>
                                 </details>
                             </td></tr>
+                        @endif
+                        @if((int) ($day['receipts'] ?? 0) > 0 && ($day['rider_balance_status'] ?? 'Unavailable') !== 'Complete')
+                            <tr><td colspan="5" class="pb-3 text-amber-300">Rider balance snapshots: {{ $day['rider_balance_status'] ?? 'Unavailable' }}@if(!empty($day['rider_balance_reason'])) · {{ $day['rider_balance_reason'] }}@endif</td></tr>
+                        @endif
+                        @if(!empty($day['rider_balance_snapshots']))
+                            <tr><td colspan="5" class="pb-3">
+                                <details>
+                                    <summary class="cursor-pointer">Rider balance snapshots · {{ count($day['rider_balance_snapshots']) }} retained rider(s)</summary>
+                                    <div class="overflow-x-auto pt-2">
+                                        <table class="w-full text-left">
+                                            <thead><tr><th>Rider ID</th><th>Latest receipt / time</th><th>After-balance</th><th>Scope</th></tr></thead>
+                                            <tbody>
+                                            @foreach($day['rider_balance_snapshots'] as $snapshot)
+                                                <tr class="border-t border-gray-700">
+                                                    <td>#{{ $snapshot['rider_id'] }}</td>
+                                                    <td>#{{ $snapshot['receipt_id'] }} / {{ $snapshot['as_of'] }}</td>
+                                                    <td>{{ $money($snapshot['outstanding_after']) }}</td>
+                                                    <td>{{ $snapshot['scope'] }}</td>
+                                                </tr>
+                                            @endforeach
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </details>
+                            </td></tr>
+                        @endif
+                        @if((int) ($day['receipts'] ?? 0) > 0 && ($day['branch_balance_status'] ?? 'Unavailable') !== 'Complete')
+                            <tr><td colspan="5" class="pb-3 text-amber-300">Branch balance: {{ $day['branch_balance_status'] ?? 'Unavailable' }} · {{ $day['branch_balance_reason'] }}</td></tr>
                         @endif
                     @endforeach
                     </tbody>

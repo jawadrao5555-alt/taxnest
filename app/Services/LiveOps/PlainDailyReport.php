@@ -160,6 +160,41 @@ final class PlainDailyReport
                 "$partialReceipts retained cash receipts mein kam az kam aik bill ko partial cash mila. Bill counts milane se pehle allocation aur baqi balance dekhein.",
             ];
         }
+        $riderBalanceSnapshots = $days->sum(static fn ($day) => count($day['rider_balance_snapshots'] ?? []));
+        if ($riderBalanceSnapshots) {
+            $items[] = [
+                "$riderBalanceSnapshots retained rider after-balance snapshots are available. Each is the whole rider khata immediately after the shown receipt and time; it is not a current or branch balance.",
+                "$riderBalanceSnapshots محفوظ رائیڈر بقایا اسنیپ شاٹس دستیاب ہیں۔ ہر رقم دکھائی گئی رسید اور وقت کے فوراً بعد پورے رائیڈر کھاتے کی ہے؛ یہ موجودہ یا برانچ بیلنس نہیں۔",
+                "$riderBalanceSnapshots retained rider after-balance snapshots available hain. Har raqam dikhai gai receipt aur waqt ke foran baad poore rider khatay ki hai; yeh current ya branch balance nahi.",
+            ];
+        }
+        $riderBalanceGaps = $days->filter(static fn ($day) => (int) ($day['receipts'] ?? 0) > 0
+            && ! in_array($day['rider_balance_status'] ?? 'Unavailable', ['Complete'], true))->count();
+        if ($riderBalanceGaps) {
+            $items[] = [
+                "Rider balance evidence is limited or unavailable for $riderBalanceGaps shop/date rows. A missing snapshot is not a zero or current balance.",
+                "$riderBalanceGaps دکان/تاریخ کے ریکارڈ میں رائیڈر بیلنس کا ثبوت محدود یا دستیاب نہیں۔ غائب اسنیپ شاٹ کو صفر یا موجودہ بیلنس نہ سمجھیں۔",
+                "$riderBalanceGaps shop/tareekh rows mein rider balance evidence limited ya available nahi. Missing snapshot ko zero ya current balance na samjhein.",
+            ];
+        }
+        $undatedRiderBalances = $cards->sum(static fn ($card) =>
+            collect($card['sales_evidence'] ?? [])->max('undated_rider_balance_events') ?? 0
+        );
+        if ($undatedRiderBalances) {
+            $items[] = [
+                "$undatedRiderBalances retained rider after-balance events have no business date and are excluded from dated snapshots.",
+                "$undatedRiderBalances محفوظ رائیڈر بقایا واقعات کی کاروباری تاریخ موجود نہیں، اس لیے وہ تاریخ وار اسنیپ شاٹس میں شامل نہیں۔",
+                "$undatedRiderBalances retained rider after-balance events ki business date nahi hai, is liye dated snapshots mein shamil nahi.",
+            ];
+        }
+        if ($days->contains(static fn ($day) => (int) ($day['receipts'] ?? 0) > 0
+            && ($day['branch_balance_status'] ?? 'Unavailable') === 'Unavailable')) {
+            $items[] = [
+                'Historical branch balance is unavailable. A receipt branch ID cannot turn a whole-rider khata snapshot into a branch balance.',
+                'تاریخی برانچ بیلنس دستیاب نہیں۔ رسید کا برانچ آئی ڈی پورے رائیڈر کھاتے کے اسنیپ شاٹ کو برانچ بیلنس نہیں بناتا۔',
+                'Historical branch balance available nahi. Receipt ka branch ID poore rider khatay ke snapshot ko branch balance nahi banata.',
+            ];
+        }
         if ($days->contains(static fn ($day) => (int) ($day['receipts'] ?? 0) > 0
             && ($day['reversal_evidence_status'] ?? 'Unavailable') === 'Unavailable')) {
             $items[] = [

@@ -109,11 +109,11 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertSame('Source unavailable', $missing['status']);
         $this->assertNull($missing['receipts']);
         DB::statement('CREATE TABLE pos_day_close_reports (id INTEGER PRIMARY KEY, company_id INTEGER, report_date DATE, cash_variance DECIMAL(12,2), total_invoices INTEGER, total_amount DECIMAL(12,2))');
-        DB::statement('CREATE TABLE pos_rider_settlements (id INTEGER PRIMARY KEY, company_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, outstanding_after DECIMAL(12,2), receipt_kind VARCHAR(20), branch_id INTEGER, created_at DATETIME)');
+        DB::statement('CREATE TABLE pos_rider_settlements (id INTEGER PRIMARY KEY, company_id INTEGER, rider_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, outstanding_after DECIMAL(12,2), receipt_kind VARCHAR(20), branch_id INTEGER, created_at DATETIME)');
         DB::table('pos_day_close_reports')->insert(['id' => 1, 'cash_variance' => -25, 'company_id' => $a, 'report_date' => $day, 'total_invoices' => 8, 'total_amount' => 801.25]);
         foreach ([[$a, $day, 'pra'], [$b, $day, 'pra'], [$a, null, 'pra'], [$a, $day, 'fbr'], [$a, now()->subDay()->toDateString(), 'pra']] as [$id,$date,$panel]) {
             $allocation = collect(range(1, 50))->map(fn ($bill) => ['bill_id' => $bill, 'amount' => 1.8])->all();
-            DB::table('pos_rider_settlements')->insert(['company_id' => $id, 'business_date' => $date, 'panel' => $panel, 'bill_count' => 3, 'total_amount' => 90, 'allocation' => json_encode($allocation), 'outstanding_after' => 47, 'receipt_kind' => 'rider', 'branch_id' => 7, 'created_at' => $day.' 12:00:00']);
+            DB::table('pos_rider_settlements')->insert(['company_id' => $id, 'rider_id' => 42, 'business_date' => $date, 'panel' => $panel, 'bill_count' => 3, 'total_amount' => 90, 'allocation' => json_encode($allocation), 'outstanding_after' => 47, 'receipt_kind' => 'rider', 'branch_id' => 7, 'created_at' => $day.' 12:00:00']);
         }
         // A returned bill is not an immutable cash-receipt reversal event and
         // must not be presented as one by the diagnostic.
@@ -146,6 +146,16 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertSame('Unavailable', $receipt['reversal_evidence']);
         $this->assertSame('Unavailable', $row['reversal_evidence_status']);
         $this->assertSame('No supported immutable POS receipt reversal event source is retained.', $row['reversal_evidence_reason']);
+        $this->assertSame('Complete', $row['rider_balance_status']);
+        $this->assertCount(1, $row['rider_balance_snapshots']);
+        $balance = $row['rider_balance_snapshots'][0];
+        $this->assertSame(42, $balance['rider_id']);
+        $this->assertSame(1, $balance['receipt_id']);
+        $this->assertSame($day.' 12:00:00', $balance['as_of']);
+        $this->assertEquals(47, $balance['outstanding_after']);
+        $this->assertSame('Whole rider khata after this receipt', $balance['scope']);
+        $this->assertSame(1, $row['undated_rider_balance_events']);
+        $this->assertSame('Unavailable', $row['branch_balance_status']);
         $this->assertSame('date_range', $report['data']['printer']['job_coverage']['mode']);
         $html = view('saas-admin.live-ops.sales-evidence', compact('report'))->render();
         $this->assertStringContainsString('Rs. 801.25', $html);
@@ -161,6 +171,9 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertStringContainsString('#1 / '.$day.' 12:00:00', $html);
         $this->assertStringContainsString('Partial cash receipt', $html);
         $this->assertStringContainsString('Rs. 47.00 / Unavailable', $html);
+        $this->assertStringContainsString('Rider balance snapshots · 1 retained rider(s)', $html);
+        $this->assertStringContainsString('#42', $html);
+        $this->assertStringContainsString('Branch balance: Unavailable', $html);
         $this->assertStringContainsString('INVOICE_DIAGNOSTIC', $html);
         $this->assertStringContainsString('Saved sales, no retained completed rows', $html);
         $this->assertStringContainsString('name="date_from" value="'.$day.'"', $html);
@@ -179,6 +192,10 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertStringContainsString('paid at least one bill partially', implode(' ', $plain['en']['items']));
         $this->assertStringContainsString('نقد رسید واپس کرنے کی تاریخ دستیاب نہیں', implode(' ', $plain['ur']['items']));
         $this->assertStringContainsString('reversal history available nahi', implode(' ', $plain['roman']['items']));
+        $this->assertStringContainsString('whole rider khata immediately after', implode(' ', $plain['en']['items']));
+        $this->assertStringContainsString('موجودہ یا برانچ بیلنس نہیں', implode(' ', $plain['ur']['items']));
+        $this->assertStringContainsString('dated snapshots mein shamil nahi', implode(' ', $plain['roman']['items']));
+        $this->assertStringContainsString('branch ID poore rider khatay', implode(' ', $plain['roman']['items']));
     }
 
     public function test_legacy_receipts_keep_the_totals_but_mark_allocation_history_unavailable(): void
@@ -208,6 +225,11 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertSame('Unavailable', $row['receipt_detail_status']);
         $this->assertSame([], $row['settlement_receipts']);
         $this->assertSame('Receipt identifiers or timestamps are not retained in this schema.', $row['receipt_detail_reason']);
+        $this->assertSame('Unavailable', $row['rider_balance_status']);
+        $this->assertSame([], $row['rider_balance_snapshots']);
+        $this->assertSame('Rider after-balance source is unavailable.', $row['rider_balance_reason']);
+        $this->assertNull($row['undated_rider_balance_events']);
+        $this->assertSame('Unavailable', $row['branch_balance_status']);
 
         $html = view('saas-admin.live-ops.sales-evidence', compact('report'))->render();
         $this->assertStringContainsString('Allocation detail: Unavailable', $html);
@@ -220,23 +242,27 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $company = $this->makeCompany('Bounded receipt shop');
         $other = $this->makeCompany('Other receipt shop');
         $day = now()->toDateString();
-        DB::statement('CREATE TABLE pos_rider_settlements (id INTEGER PRIMARY KEY, company_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, created_at DATETIME)');
+        DB::statement('CREATE TABLE pos_rider_settlements (id INTEGER PRIMARY KEY, company_id INTEGER, rider_id INTEGER, branch_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, outstanding_after DECIMAL(12,2), created_at DATETIME)');
         $rows = [];
         foreach (range(1, 201) as $id) {
             $rows[] = [
                 'id' => $id,
                 'company_id' => $company,
+                'rider_id' => $id,
+                'branch_id' => 1,
                 'business_date' => $day,
                 'panel' => 'pra',
                 'bill_count' => 1,
                 'total_amount' => 10,
                 'allocation' => json_encode([['bill_id' => $id, 'amount' => 10]]),
+                'outstanding_after' => 500 - $id,
                 'created_at' => $day.' 12:'.str_pad((string) ($id % 60), 2, '0', STR_PAD_LEFT).':00',
             ];
         }
-        $rows[] = ['id' => 500, 'company_id' => $other, 'business_date' => $day, 'panel' => 'pra', 'bill_count' => 99, 'total_amount' => 999, 'allocation' => '[]', 'created_at' => $day.' 23:59:00'];
-        $rows[] = ['id' => 501, 'company_id' => $company, 'business_date' => $day, 'panel' => 'fbr', 'bill_count' => 88, 'total_amount' => 888, 'allocation' => '[]', 'created_at' => $day.' 23:58:00'];
-        $rows[] = ['id' => 502, 'company_id' => $company, 'business_date' => now()->subDay()->toDateString(), 'panel' => 'pra', 'bill_count' => 77, 'total_amount' => 777, 'allocation' => '[]', 'created_at' => $day.' 23:57:00'];
+        $rows[] = ['id' => 500, 'company_id' => $other, 'rider_id' => 9500, 'branch_id' => 9, 'business_date' => $day, 'panel' => 'pra', 'bill_count' => 99, 'total_amount' => 999, 'allocation' => '[]', 'outstanding_after' => 99, 'created_at' => $day.' 23:59:00'];
+        $rows[] = ['id' => 501, 'company_id' => $company, 'rider_id' => 9501, 'branch_id' => 9, 'business_date' => $day, 'panel' => 'fbr', 'bill_count' => 88, 'total_amount' => 888, 'allocation' => '[]', 'outstanding_after' => 88, 'created_at' => $day.' 23:58:00'];
+        $rows[] = ['id' => 502, 'company_id' => $company, 'rider_id' => 9502, 'branch_id' => 9, 'business_date' => now()->subDay()->toDateString(), 'panel' => 'pra', 'bill_count' => 77, 'total_amount' => 777, 'allocation' => '[]', 'outstanding_after' => 77, 'created_at' => $day.' 23:57:00'];
+        $rows[] = ['id' => 503, 'company_id' => $company, 'rider_id' => 9503, 'branch_id' => 9, 'business_date' => null, 'panel' => 'pra', 'bill_count' => 1, 'total_amount' => 9, 'allocation' => '[]', 'outstanding_after' => 9, 'created_at' => $day.' 23:56:00'];
         foreach (array_chunk($rows, 50) as $chunk) {
             DB::table('pos_rider_settlements')->insert($chunk);
         }
@@ -254,5 +280,13 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertNotContains(500, array_column($row['settlement_receipts'], 'receipt_id'));
         $this->assertNotContains(501, array_column($row['settlement_receipts'], 'receipt_id'));
         $this->assertNotContains(502, array_column($row['settlement_receipts'], 'receipt_id'));
+        $this->assertSame('Limited', $row['rider_balance_status']);
+        $this->assertCount(200, $row['rider_balance_snapshots']);
+        $this->assertNotContains(9500, array_column($row['rider_balance_snapshots'], 'rider_id'));
+        $this->assertNotContains(9501, array_column($row['rider_balance_snapshots'], 'rider_id'));
+        $this->assertNotContains(9502, array_column($row['rider_balance_snapshots'], 'rider_id'));
+        $this->assertNotContains(9503, array_column($row['rider_balance_snapshots'], 'rider_id'));
+        $this->assertSame(1, $row['undated_rider_balance_events']);
+        $this->assertSame('Unavailable', $row['branch_balance_status']);
     }
 }

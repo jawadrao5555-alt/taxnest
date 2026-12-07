@@ -25,6 +25,10 @@ final class SalesEvidence
         $receiptDrillDown = null;
         $receiptDrillDownReason = 'Settlement receipt source is unavailable.';
         $receiptDrillDownLimited = false;
+        $riderBalanceSnapshots = null;
+        $riderBalanceGaps = [];
+        $riderBalanceReason = 'Rider after-balance source is unavailable.';
+        $undatedRiderBalanceEvents = null;
         $receiptDetailsLimited = false;
         if (Schema::hasColumns('pos_transactions', ['company_id', 'status', 'total_amount', 'created_at'])) {
             $day = Schema::hasColumn('pos_transactions', 'business_date')
@@ -86,9 +90,21 @@ final class SalesEvidence
                 $receiptDrillDownReason = 'Receipt identifiers or timestamps are not retained in this schema.';
             } else {
                 $optional = array_values(array_intersect(
-                    ['allocation', 'outstanding_after', 'receipt_kind', 'branch_id'],
+                    ['allocation', 'outstanding_after', 'receipt_kind', 'branch_id', 'rider_id'],
                     Schema::getColumnListing('pos_rider_settlements')
                 ));
+                $hasRiderBalance = count(array_intersect(['rider_id', 'outstanding_after'], $optional)) === 2;
+                if ($hasRiderBalance) {
+                    $riderBalanceSnapshots = [];
+                    $riderBalanceReason = null;
+                    $undatedRiderBalanceEvents = DB::table('pos_rider_settlements')
+                        ->whereIn('company_id', $ids)->where('panel', 'pra')->whereNull('business_date')
+                        ->whereNotNull('rider_id')->whereNotNull('outstanding_after')
+                        ->groupBy('company_id')->selectRaw('company_id, COUNT(*) as n')
+                        ->get()->keyBy('company_id');
+                } else {
+                    $riderBalanceReason = 'Rider ID or receipt after-balance is not retained in this schema.';
+                }
                 $receiptSelect = [...$receiptColumns, ...array_diff($optional, ['allocation'])];
                 if (in_array('allocation', $optional, true)) {
                     $receiptSelect[] = DB::raw('CASE WHEN LENGTH(allocation) <= '.self::SETTLEMENT_ALLOCATION_BYTES.' THEN allocation ELSE NULL END AS allocation');
@@ -132,6 +148,26 @@ final class SalesEvidence
                         ? $row->receipt_kind : 'legacy';
                     $occurredAt = preg_match('/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d/', (string) $row->created_at)
                         ? substr((string) $row->created_at, 0, 19) : null;
+                    if ($hasRiderBalance && ($kind === 'rider' || isset($row->rider_id) || isset($row->outstanding_after))) {
+                        if (isset($row->rider_id, $row->outstanding_after) && (int) $row->rider_id > 0
+                            && is_numeric($row->outstanding_after) && $occurredAt !== null) {
+                            $riderId = (int) $row->rider_id;
+                            // Rows are newest-first. Keep the latest retained
+                            // after-balance event per rider for this business day.
+                            // outstanding_after is the rider's whole khata after
+                            // this receipt; it is never a branch balance.
+                            $riderBalanceSnapshots[$key] ??= [];
+                            $riderBalanceSnapshots[$key][$riderId] ??= [
+                                'rider_id' => $riderId,
+                                'receipt_id' => (int) $row->id,
+                                'as_of' => $occurredAt,
+                                'outstanding_after' => $row->outstanding_after,
+                                'scope' => 'Whole rider khata after this receipt',
+                            ];
+                        } else {
+                            $riderBalanceGaps[$key] = ($riderBalanceGaps[$key] ?? 0) + 1;
+                        }
+                    }
                     $receiptDrillDown[$key][] = [
                         'receipt_id' => (int) $row->id,
                         'occurred_at' => $occurredAt,
@@ -166,7 +202,10 @@ final class SalesEvidence
                 $r = $receipts?->get($k);
                 $receiptDetail = is_array($receiptDetails) ? ($receiptDetails[$k] ?? ['allocation_entries' => 0, 'invalid_allocations' => 0, 'limited' => $receiptDetailsLimited]) : null;
                 $receiptRows = is_array($receiptDrillDown) ? ($receiptDrillDown[$k] ?? []) : [];
+                $riderBalances = is_array($riderBalanceSnapshots) ? array_values($riderBalanceSnapshots[$k] ?? []) : [];
+                $riderBalanceGapCount = (int) ($riderBalanceGaps[$k] ?? 0);
                 $undated = $undatedReceipts?->get($id);
+                $undatedBalances = $undatedRiderBalanceEvents?->get($id);
                 $single = (int) ($c->copies ?? 0) === 1;
                 $count = $live === null ? null : (int) ($l->n ?? 0);
                 $amount = $live === null ? null : ($l ? $l->amount : 0);
@@ -205,6 +244,17 @@ final class SalesEvidence
                         : ($receiptDrillDownLimited ? 'Only the newest '.self::SETTLEMENT_RECEIPT_LIMIT.' receipts in the selected scope are shown.' : null),
                     'reversal_evidence_status' => 'Unavailable',
                     'reversal_evidence_reason' => 'No supported immutable POS receipt reversal event source is retained.',
+                    'rider_balance_snapshots' => $riderBalances,
+                    'rider_balance_status' => $riderBalanceSnapshots === null ? 'Unavailable'
+                        : ($receiptDrillDownLimited ? 'Limited' : ($riderBalanceGapCount ? 'Incomplete'
+                            : ($riderBalances ? 'Complete' : 'No retained snapshot'))),
+                    'rider_balance_reason' => $riderBalanceSnapshots === null ? $riderBalanceReason
+                        : ($receiptDrillDownLimited ? 'Snapshots cover only riders present in the newest '.self::SETTLEMENT_RECEIPT_LIMIT.' receipts in the selected scope.'
+                            : ($riderBalanceGapCount ? $riderBalanceGapCount.' rider receipt(s) lack a usable retained rider ID, timestamp or after-balance.'
+                                : ($riderBalances ? null : 'No dated rider after-balance event is retained for this day.'))),
+                    'undated_rider_balance_events' => $undatedRiderBalanceEvents === null ? null : (int) ($undatedBalances->n ?? 0),
+                    'branch_balance_status' => 'Unavailable',
+                    'branch_balance_reason' => 'Receipts may retain a branch ID, but outstanding_after is a whole-rider khata snapshot, not a branch balance.',
                 ];
             }
         }

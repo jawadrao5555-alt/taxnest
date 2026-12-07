@@ -36,3 +36,9 @@ and outbox states against the verified fixture inventory. A disposable schema
 write must fail specifically because the restored connection is read-only.
 This checks one SQLite connection. MariaDB grants, replication lag, fencing
 and failback still need independent evidence.
+
+Before extraction, the rehearsal compares the authenticated archive against
+the fixed member inventory and per-member size limits. It rejects duplicate,
+special, sparse and oversized entries before creating restored payload files.
+These limits cover only the disposable fixture. A real recovery plan still
+needs capacity limits derived from independently recorded backup metadata.

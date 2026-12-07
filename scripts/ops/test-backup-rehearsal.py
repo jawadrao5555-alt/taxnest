@@ -79,6 +79,17 @@ MUTATE
         self.assertIn("unexpectedly allowed writes", result.stderr)
         self.assertNotIn("PASS:", result.stdout)
 
+    def test_rejects_oversized_member_before_extraction(self):
+        marker = 'payload=(attachments.txt'
+        mutation = 'dd if=/dev/zero bs=8192 count=1 status=none >> records.ndjson'
+        result = self.run_fixture(
+            marker,
+            '(cd "$SOURCE" && ' + mutation + ')\n' + marker,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unsafe synthetic archive member: records.ndjson", result.stderr)
+        self.assertNotIn("PASS:", result.stdout)
+
     def test_rejects_inconsistent_authenticated_payloads(self):
         for old, new, reason in [
             ("environment=local-synthetic-only", "environment=other", "unexpected synthetic migration"),

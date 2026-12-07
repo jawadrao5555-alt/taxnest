@@ -156,6 +156,35 @@ mapfile -t members < <(tar -tf "$RESTORE/restored.tar" | LC_ALL=C sort)
     exit 1
 }
 tar -tvf "$RESTORE/restored.tar" | awk 'substr($1, 1, 1) != "-" { exit 1 }'
+# Authentication proves possession of the rehearsal key, not that the operator
+# selected the intended snapshot. Bound every fixed fixture member before tar
+# can allocate restored files. This also rejects sparse expansion and special
+# entries even when a listing happens to look like an ordinary file.
+python3 - "$RESTORE/restored.tar" <<'PYTAR'
+import pathlib
+import sys
+import tarfile
+
+limits = {
+    "attachments.txt": 512,
+    "blue.txt": 512,
+    "checksums.sha256": 2048,
+    "green.txt": 512,
+    "migration-state.txt": 512,
+    "outbox.txt": 512,
+    "records.ndjson": 4096,
+    "snapshot.sqlite": 1024 * 1024,
+}
+with tarfile.open(sys.argv[1], mode="r:") as archive:
+    members = archive.getmembers()
+    actual = {member.name: member for member in members}
+    if len(actual) != len(members) or set(actual) != set(limits):
+        sys.exit("Unsafe synthetic archive inventory")
+    for name, member in actual.items():
+        if (not member.isreg() or member.size < 0 or member.size > limits[name]
+                or getattr(member, "sparse", None)):
+            sys.exit("Unsafe synthetic archive member: " + name)
+PYTAR
 RESTORED="$RESTORE/payload"
 mkdir -p "$RESTORED"
 tar -C "$RESTORED" -xf "$RESTORE/restored.tar"

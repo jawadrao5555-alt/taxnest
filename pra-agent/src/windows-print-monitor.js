@@ -8,6 +8,9 @@ const { promisify } = require('node:util');
 
 const retentionMs = 7 * 24 * 60 * 60 * 1000;
 const historyLimit = 3000;
+// Cold CIM and event-log initialization can exceed ten seconds. Bound the
+// whole read to one interval for uncertain jobs. poll() prevents overlap.
+const probeTimeoutMs = 30000;
 const documentPattern = /^TaxNest-[a-f0-9-]{36}$/i;
 const folded = value => String(value || '').trim().toLowerCase();
 const finalState = state => ['completed', 'cancelled', 'no_document', 'pre_spool_failed'].includes(state);
@@ -15,7 +18,7 @@ const finalState = state => ['completed', 'cancelled', 'no_document', 'pre_spool
 const readSpooler = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxNest-%'" |
+$jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Property Document,Name,JobId,StatusMask -Filter "Document LIKE 'TaxNest-%'" |
   ForEach-Object {
     [pscustomobject]@{
       document = $_.Document
@@ -24,7 +27,7 @@ $jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxN
       flags = $_.StatusMask
     }
   })
-$printers = @(Get-CimInstance -ClassName Win32_Printer |
+$printers = @(Get-CimInstance -ClassName Win32_Printer -Property Name,DriverName,PortName,Default,WorkOffline |
   Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline)
 $events = @()
 $cancellations = @()
@@ -51,15 +54,19 @@ try {
 [pscustomobject]@{ jobs=$jobs; printers=$printers; completed=$events; cancelled=$cancellations; logAvailable=$logAvailable } | ConvertTo-Json -Depth 4 -Compress
 `;
 
-async function readWindowsPrintEvidence(watchHistory) {
+async function readWindowsPrintEvidence(watchHistory, run = promisify(execFile)) {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const encoded = Buffer.from(readSpooler, 'utf16le').toString('base64');
-  const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-    windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
+  const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    windowsHide: true, timeout: probeTimeoutMs, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
     env: { ...process.env, TAXNEST_WATCH_PRINT_HISTORY: watchHistory ? '1' : '0' },
+  }).catch(error => {
+    // Avoid dumping the encoded command or printer details into diagnostics.
+    if (error.killed) throw new Error('Windows queue probe terminated (limit ' + probeTimeoutMs + ' ms)');
+    throw new Error('Windows queue probe failed (' + (error.code || 'unknown') + ')');
   });
   const data = JSON.parse(stdout);
-  if (!Array.isArray(data.jobs) || !Array.isArray(data.completed) || !Array.isArray(data.cancelled) || !Array.isArray(data.printers)) throw new Error('Invalid Windows queue response');
+  if (typeof data.logAvailable !== 'boolean' || !Array.isArray(data.jobs) || !Array.isArray(data.completed) || !Array.isArray(data.cancelled) || !Array.isArray(data.printers)) throw new Error('Invalid Windows queue response');
   return data;
 }
 

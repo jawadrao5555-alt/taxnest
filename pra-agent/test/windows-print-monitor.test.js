@@ -129,6 +129,44 @@ test('cancellation requires an explicit Windows record for the same document and
   assert.equal(monitor.snapshot().jobs[0].state, 'cancelled');
 });
 
+test('a cold spooler has a bounded probe and must return complete evidence', async () => {
+  const evidence = { jobs: [], printers: [], completed: [], cancelled: [], logAvailable: false };
+  const result = await readWindowsPrintEvidence(true, async (_, args, options) => {
+    assert.ok(options.timeout > 11000 && options.timeout <= 30000);
+    assert.equal(options.env.TAXNEST_WATCH_PRINT_HISTORY, '1');
+    assert.ok(args.includes('-NonInteractive'));
+    return { stdout: JSON.stringify(evidence) };
+  });
+  assert.deepEqual(result, evidence);
+  await assert.rejects(readWindowsPrintEvidence(false, async () => ({
+    stdout: JSON.stringify({ ...evidence, logAvailable: 'false' }),
+  })), /Invalid Windows queue response/);
+});
+
+test('a terminated probe cannot confirm a slip and the next poll can recover', async t => {
+  const { options, data } = fixture(t);
+  let failed = false;
+  const monitor = createWindowsPrintMonitor({
+    ...options,
+    read: watch => readWindowsPrintEvidence(watch, async () => {
+      if (!failed) {
+        failed = true;
+        throw Object.assign(new Error('private diagnostic'), { killed: true });
+      }
+      return { stdout: JSON.stringify(data) };
+    }),
+  });
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(tag, { outcome: 'spool_accepted' });
+  await monitor.poll();
+  assert.equal(monitor.snapshot().health, 'queue_unavailable');
+  assert.equal(monitor.snapshot().jobs[0].state, 'accepted');
+  data.completed.push({ document: tag, printer: 'Kitchen', id: 501 });
+  await monitor.poll();
+  assert.equal(monitor.snapshot().health, 'online');
+  assert.equal(monitor.snapshot().jobs[0].state, 'completed');
+});
+
 test('Windows can read its disposable runner queue and completion channel', { skip: process.platform !== 'win32' }, async () => {
   const result = await readWindowsPrintEvidence(true);
   assert.ok(Array.isArray(result.printers));

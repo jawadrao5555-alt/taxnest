@@ -490,9 +490,9 @@ window.addEventListener('popstate', function() {
 
             {{-- Delivery Board (Aug 2026) — lazy iframe modal; only shown when delivery feature + riders plan gate are both ON. --}}
             @if($showDeliveriesBoardBtn)
-            <button type="button" onclick="tnOpenDeliveryBoard()" class="tn-deliveries-button flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex-shrink-0" title="{{ __('pos.deliveries') }}">
+            <button type="button" onclick="tnOpenDeliveryBoard()" class="tn-deliveries-button flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex-shrink-0" title="{{ __('pos.deliveries_board') }}">
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
-                <span class="hidden lg:inline">{{ __('pos.deliveries') }}</span>
+                <span class="hidden lg:inline">{{ __('pos.deliveries_board') }}</span>
             </button>
             @endif
 
@@ -1115,9 +1115,9 @@ window.addEventListener('popstate', function() {
 
         {{-- Delivery Board — mobile button (Aug 2026) --}}
         @if($showDeliveriesBoardBtn)
-        <button type="button" onclick="tnOpenDeliveryBoard()" class="tn-deliveries-button flex md:hidden items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold transition" title="{{ __('pos.deliveries') }}">
+        <button type="button" onclick="tnOpenDeliveryBoard()" class="tn-deliveries-button flex md:hidden items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold transition" title="{{ __('pos.deliveries_board') }}">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
-            <span class="hidden sm:inline">{{ __('pos.deliveries') }}</span>
+            <span class="hidden sm:inline">{{ __('pos.deliveries_board') }}</span>
         </button>
         @endif
 
@@ -10392,14 +10392,14 @@ function restaurantPos() {
         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 16px; background:#065f46; color:#fff; flex-shrink:0;">
             <div style="display:flex; align-items:center; gap:8px; min-width:0;">
                 <svg style="width:18px;height:18px;flex-shrink:0;" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
-                <span style="font-weight:800; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ __('pos.deliveries') }}</span>
+                <span style="font-weight:800; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ __('pos.deliveries_board') }}</span>
             </div>
             <button type="button" onclick="tnCloseDeliveryBoard()" style="display:flex; align-items:center; gap:6px; padding:6px 14px; border-radius:10px; background:rgba(255,255,255,.14); color:#fff; font-weight:800; font-size:12px; border:1px solid rgba(255,255,255,.25); cursor:pointer;">
                 {{ __('pos.close') }}
                 <svg style="width:14px;height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
         </div>
-        <iframe id="tn-delivery-board-frame" title="{{ __('pos.deliveries') }}" style="flex:1 1 0%; width:100%; border:0; background:#f9fafb;"></iframe>
+        <iframe id="tn-delivery-board-frame" title="{{ __('pos.deliveries_board') }}" style="flex:1 1 0%; width:100%; border:0; background:#f9fafb;"></iframe>
     </div>
 </div>
 <script>

@@ -367,6 +367,42 @@ class PosDeliveryBoardModalGuardTest extends TestCase
             'Delivery Board modal/script block is no longer wrapped in @if($showDeliveriesBoardBtn).');
     }
 
+    public function test_pending_delivery_and_delivery_board_actions_have_distinct_labels(): void
+    {
+        $expected = [
+            'en' => ['pending' => 'Pending Deliveries', 'board' => 'Delivery Board'],
+            'ur' => ['pending' => 'پینڈنگ ڈیلیوریز', 'board' => 'ڈیلیوری بورڈ'],
+            'rur' => ['pending' => 'Pending deliveries', 'board' => 'Delivery Board'],
+        ];
+
+        foreach ($expected as $locale => $labels) {
+            $translations = require lang_path("{$locale}/pos.php");
+
+            $this->assertSame($labels['pending'], $translations['pending_deliveries']);
+            $this->assertSame($labels['board'], $translations['deliveries_board']);
+            $this->assertNotSame(
+                $translations['pending_deliveries'],
+                $translations['deliveries_board'],
+                "{$locale} must not show both sale-screen delivery actions with the same label."
+            );
+        }
+
+        foreach (['pos', 'fbr-pos'] as $surface) {
+            $blade = file_get_contents(resource_path("views/{$surface}/universal.blade.php"));
+            preg_match_all(
+                '/<button[^>]*onclick="tnOpenDeliveryBoard\(\)"[^>]*>(.*?)<\/button>/s',
+                $blade,
+                $buttons
+            );
+
+            $this->assertCount(2, $buttons[0], "{$surface} must keep desktop and mobile Delivery Board buttons.");
+            foreach ($buttons[0] as $button) {
+                $this->assertStringContainsString("__('pos.deliveries_board')", $button);
+                $this->assertStringNotContainsString("__('pos.deliveries')", $button);
+            }
+        }
+    }
+
     // ── 3. Gating behavior (real sqlite verdicts) ───────────────────────────
 
     public function test_admin_of_delivery_feature_and_riders_plan_company_gets_the_button(): void

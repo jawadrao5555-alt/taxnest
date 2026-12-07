@@ -350,4 +350,34 @@ class PosDashboardRiderPendingTest extends TestCase
 
         $this->assertSame(550.0, $this->pending()->sum('owed'));
     }
+
+    public function test_unassigned_cash_has_a_review_link_only_when_available(): void
+    {
+        app()->instance('currentCompanyId', 1);
+        Auth::guard('pos')->setUser(User::create(['company_id'=>1,'name'=>'Manager','role'=>'user','pos_role'=>'pos_manager']));
+        $render = fn () => view('pos.partials.rider-settlement-pending', [
+            'riderPending'=>collect(), 'riderChip'=>['unassigned'=>['count'=>2,'amount'=>300.50,'days'=>1]],
+        ])->render();
+        $link = route('pos.deliveries.shop-cash');
+        $this->assertStringNotContainsString($link, $render());
+        $this->assertStringNotContainsString($link, view('pos.partials.shop-cash-link')->render());
+        Schema::create('pos_rider_settlements', fn (Blueprint $t) => $t->string('receipt_key'));
+        $this->assertStringNotContainsString($link, $render());
+        $this->assertStringContainsString(route('pos.deliveries'), $render());
+        $this->assertStringContainsString(__('pos.rider_pending_bills_total', ['count'=>2]), $render());
+        foreach (['en', 'ur', 'rur'] as $locale) {
+            app()->setLocale($locale);
+            $hint = __('delivery_cash.hint');
+            $this->assertStringContainsString('7', $hint);
+            $this->assertStringContainsString($hint, $render());
+            $this->assertSame(2, substr_count($render(), 'Rs. 300.50'));
+        }
+        $boardLink = fn () => view('pos.partials.shop-cash-link')->render();
+        $this->assertSame(1, substr_count($boardLink(), $link));
+        $this->assertStringContainsString(__('delivery_cash.action'), $boardLink());
+        $this->assertStringContainsString("@include('pos.partials.shop-cash-link')", file_get_contents(resource_path('views/pos/deliveries.blade.php')));
+        session()->put('impersonation', true);
+        $this->assertStringNotContainsString($link, $boardLink());
+        $this->assertStringNotContainsString($link, $render());
+    }
 }

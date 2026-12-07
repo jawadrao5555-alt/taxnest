@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\PosRiderSettlement;
 use App\Models\User;
+use App\Services\PosRiderKhataAlert;
 use App\Services\PosShopCashSettlement;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -204,4 +205,71 @@ class PosShopCashSettlementTest extends TestCase
         $this->assertSame(2,PosRiderSettlement::count());$this->assertEquals(251,PosRiderSettlement::sum('total_amount'));
     }
 
+
+    public function test_bulk_cash_matches_literal_bill_references(): void
+    {
+        $this->bill(['invoice_number' => 'OTHER']);
+        $controller = app(\App\Http\Controllers\PosRiderController::class);
+        foreach (['0', '%', '_', '!'] as $reference) {
+            $id = $this->bill(['invoice_number' => 'REF'.$reference.'END']);
+            $request = \Illuminate\Http\Request::create('/', 'GET', [
+                'reference' => $reference, 'preview_all' => '1',
+            ]);
+            $data = $controller->shopCash($request)->getData();
+            $this->assertSame([$id], $data['bills']->pluck('id')->all());
+            $this->assertEquals(['count' => 1, 'amount' => 125.50], $data['summary']);
+            $this->assertEquals(1, $data['allPreview']['count']);
+            $receipt = PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $data['allPreview']['token']);
+            $this->assertEquals(1, $receipt->bill_count);
+        }
+    }
+
+    public function test_filtered_cash_reconciles_across_pages_after_partial_selection(): void
+    {
+        $ids = [];
+        for ($i = 0; $i < 97; $i++) {
+            $ids[] = $this->bill(['invoice_number' => "MATCH-$i"]);
+        }
+        $this->bill(['invoice_number' => 'MATCH-card', 'payment_method' => 'card']);
+        $this->bill(['invoice_number' => 'MATCH-rider', 'rider_id' => 12]);
+        $this->bill(['invoice_number' => 'MATCH-other', 'company_id' => $this->companyId + 1]);
+        $this->bill(['invoice_number' => 'outside']);
+        $query = PosShopCashSettlement::eligible($this->companyId, $this->actor)
+            ->where('invoice_number', 'like', 'MATCH-%');
+        $summary = fn () => PosShopCashSettlement::cashSummary($query);
+        $this->assertEquals(['count'=>97, 'amount'=>12173.50], $summary());
+        PosShopCashSettlement::receive($this->companyId, $this->actor, array_slice($ids, 0, 50), 6275, (string) Str::uuid());
+        $this->assertEquals(['count'=>47, 'amount'=>5898.50], $summary());
+        $preview = PosShopCashSettlement::previewAll($query, $this->companyId, $this->actor);
+        $this->assertEquals($summary()['amount'], $preview['amount']);
+        PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $preview['token']);
+        $this->assertEquals(['count'=>0, 'amount'=>0], $summary());
+    }
+
+    public function test_dashboard_reminder_is_a_subset_of_shop_cash_for_mixed_bill_ages(): void
+    {
+        $this->actor->forceFill(['pos_role' => 'pos_manager'])->save();
+        $selected = [];
+        for ($i = 0; $i < 50; $i++) {
+            $selected[] = $this->bill();
+        }
+        for ($i = 0; $i < 37; $i++) {
+            $this->bill(['created_at' => now()->subDays(8)]);
+        }
+        for ($i = 0; $i < 10; $i++) {
+            $this->bill();
+        }
+        $this->bill(['company_id' => $this->companyId + 1]);
+        $eligible = PosShopCashSettlement::eligible($this->companyId, $this->actor);
+        $this->assertSame(97, (clone $eligible)->count());
+        $key = (string) Str::uuid();
+        $receipt = PosShopCashSettlement::receive($this->companyId, $this->actor, $selected, 6275, $key);
+        $retry = PosShopCashSettlement::receive($this->companyId, $this->actor, $selected, 6275, $key);
+        $this->assertSame($receipt->id, $retry->id);
+        $this->assertSame(1, DB::table('pos_rider_settlements')->count());
+        $this->assertEquals(['count' => 47, 'amount' => 5898.50], PosShopCashSettlement::cashSummary($eligible));
+        $reminder = PosRiderKhataAlert::unassigned($this->companyId);
+        $this->assertSame(10, $reminder['count']);
+        $this->assertEquals(1255, $reminder['amount']);
+    }
 }

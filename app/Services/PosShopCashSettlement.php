@@ -18,11 +18,16 @@ use Illuminate\Validation\ValidationException;
 
 class PosShopCashSettlement
 {
+    public static function canReview(int $companyId, ?User $actor): bool
+    {
+        return $actor && (int) $actor->company_id === $companyId
+            && ($actor->role === 'company_admin' || in_array($actor->pos_role, ['pos_admin', 'pos_manager', 'pos_cashier', 'pos_delivery'], true))
+            && !session()->has('impersonation');
+    }
+
     public static function authorize(int $companyId, ?User $actor): void
     {
-        abort_unless($actor && (int) $actor->company_id === $companyId
-            && ($actor->role === 'company_admin' || in_array($actor->pos_role, ['pos_admin', 'pos_manager', 'pos_cashier', 'pos_delivery'], true))
-            && !session()->has('impersonation'), 403);
+        abort_unless(self::canReview($companyId, $actor), 403);
         abort_unless(Schema::hasColumn('pos_rider_settlements', 'receipt_key'), 503, 'Cash receipt update is not available yet.');
     }
 
@@ -49,6 +54,15 @@ class PosShopCashSettlement
         }
 
         return $query;
+    }
+
+    public static function cashSummary(Builder $eligible): array
+    {
+        $remaining = PosRider::remainingExpr('pos_transactions');
+        $row = (clone $eligible)->reorder()->toBase()
+            ->selectRaw("COUNT(*) as bills, COALESCE(SUM(ROUND($remaining, 2)), 0) as amount")->first();
+
+        return ['count' => (int) $row->bills, 'amount' => round((float) $row->amount, 2)];
     }
 
     public static function previewAll(Builder $query, int $companyId, User $actor): ?array

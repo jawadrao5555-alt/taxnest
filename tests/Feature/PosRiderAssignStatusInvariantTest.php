@@ -220,6 +220,26 @@ class PosRiderAssignStatusInvariantTest extends TestCase
 
     // ── 1. assign: fiscal identity unchanged, only rider_id/delivery_status ─
 
+    public function test_large_json_assignment_keeps_exact_selection_and_leaves_cash_open(): void
+    {
+        $this->actAs();
+        $rider = $this->makeRider();
+        $outside = $this->makeBill(null);
+        foreach ([150, 1001] as $count) {
+            $rows = [];
+            for ($i = 0; $i < $count; $i++) {
+                $rows[] = ['id' => $this->makeBill(null), 'expected_rider_id' => null, 'assignment_revision' => null];
+            }
+            $request = Request::create('/pos/deliveries/bulk-assign', 'POST', [], [], [],
+                ['CONTENT_TYPE' => 'application/json'], json_encode(['rider_id' => $rider, 'bills' => $rows], JSON_THROW_ON_ERROR));
+            $result = $this->controller()->bulkAssign($request);
+            $this->assertSame($count, $result->getData(true)['assigned_count']);
+            $this->assertSame($count, \Illuminate\Support\Facades\DB::table('pos_transactions')
+                ->whereIn('id', array_column($rows, 'id'))->where('rider_id', $rider)->whereNull('rider_settlement_id')->count());
+            $this->assertNull($this->tx($outside)->rider_id);
+        }
+    }
+
     public function test_bulk_assignment_rolls_back_when_one_selected_bill_is_stale(): void
     {
         $this->actAs();

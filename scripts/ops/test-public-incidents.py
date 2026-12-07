@@ -1,4 +1,5 @@
 import concurrent.futures
+from datetime import datetime
 import json
 from pathlib import Path
 import runpy
@@ -60,6 +61,43 @@ class JournalTest(unittest.TestCase):
         db = sqlite3.connect(self.path)
         try:
             self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone(), (1,))
+        finally:
+            db.close()
+
+    def test_event_ids_are_scoped_to_private_journal(self):
+        first = self.invoke(observed(1, 0))[0]
+        second_path = self.path.with_name("location-b.db")
+        first_path = self.path
+        self.path = second_path
+        try:
+            second = self.invoke(observed(1, 0))[0]
+        finally:
+            self.path = first_path
+        self.assertNotEqual(first["id"], second["id"])
+
+    def test_existing_two_table_journal_gains_identity_without_losing_history(self):
+        row = observed(1, 0)
+        stamp = datetime.fromisoformat(row["utc"]).isoformat(timespec="microseconds")
+        states = {item["url"]: item["ok"] for item in row["checks"]}
+        db = sqlite3.connect(self.path)
+        try:
+            db.execute("CREATE TABLE samples(stamp TEXT PRIMARY KEY, states TEXT NOT NULL)")
+            db.execute("CREATE TABLE events(id TEXT PRIMARY KEY, url TEXT NOT NULL, "
+                       "kind TEXT NOT NULL, stamp TEXT NOT NULL)")
+            db.execute("INSERT INTO samples VALUES (?,?)", (stamp, json.dumps(states, sort_keys=True)))
+            db.execute("INSERT INTO events VALUES ('legacy', ?, 'failed', ?)",
+                       (row["checks"][0]["url"], stamp))
+            db.commit()
+        finally:
+            db.close()
+        self.path.chmod(0o600)
+
+        self.assertEqual(self.invoke(observed(2))[0]["kind"], "recovered")
+        db = sqlite3.connect(self.path)
+        try:
+            self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone(), (2,))
+            location = db.execute("SELECT value FROM meta WHERE key='location_id'").fetchone()[0]
+            self.assertEqual(len(location), 32)
         finally:
             db.close()
 

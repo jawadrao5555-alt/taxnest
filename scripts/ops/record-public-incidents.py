@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import secrets
 import sqlite3
 import sys
 
@@ -16,11 +17,21 @@ def record(db, lines):
     with db:
         db.execute("BEGIN IMMEDIATE")
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if tables and tables != {"samples", "events"}:
+        if tables not in (set(), {"samples", "events"}, {"samples", "events", "meta"}):
             raise ValueError
         db.execute("CREATE TABLE IF NOT EXISTS samples(stamp TEXT PRIMARY KEY, states TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, url TEXT NOT NULL, "
                    "kind TEXT NOT NULL, stamp TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        location = db.execute("SELECT value FROM meta WHERE key='location_id'").fetchone()
+        if location is None:
+            location_id = secrets.token_hex(16)
+            db.execute("INSERT INTO meta VALUES ('location_id', ?)", (location_id,))
+        else:
+            location_id = location[0]
+            if len(location_id) != 32:
+                raise ValueError
+            int(location_id, 16)
         last = db.execute("SELECT stamp, states FROM samples ORDER BY stamp DESC LIMIT 1").fetchone()
         previous = json.loads(last[1]) if last else {}
         count = 0
@@ -40,7 +51,7 @@ def record(db, lines):
                 if previous.get(url, True) == ok:
                     continue
                 kind = "recovered" if ok else "failed"
-                key = hashlib.sha256(json.dumps([url, kind, stamp]).encode()).hexdigest()
+                key = hashlib.sha256(json.dumps([location_id, url, kind, stamp]).encode()).hexdigest()
                 db.execute("INSERT INTO events VALUES (?,?,?,?)", (key, url, kind, stamp))
                 created.append(dict(id=key, url=url, kind=kind, utc=stamp))
             previous, last = states, (stamp, encoded)

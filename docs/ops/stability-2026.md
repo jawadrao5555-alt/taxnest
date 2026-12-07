@@ -94,9 +94,15 @@ An initial failure opens an incident. Repeated failures stay silent until an
 observed success. Missing samples never imply recovery. Check gaps separately
 with the summary tool. Recovery time means first observed success.
 
+The journal creates a private random location identity on first use and includes
+it in every event ID. Separate monitor databases therefore cannot produce the
+same deduplication ID for an otherwise identical transition. Moving or restoring
+the same complete database preserves its identity. Do not copy one initialized
+journal to start a second monitoring location; create a new empty file there.
+
 Replaying the same timestamp and endpoint states is safe. Conflicting states,
 late unseen batches and invalid inputs reject the transaction with exit 2.
 For corrected history rebuild a separate journal and reconcile before delivery.
 If stdout is lost, read the events table in stamp order. A future sender must
-scope event IDs by location, retain delivery receipts and use an owner-approved
-destination. No delivery or off-host retention is established by this command.
+retain delivery receipts and use an owner-approved destination. No delivery or
+off-host retention is established by this command.

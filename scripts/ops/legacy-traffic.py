@@ -34,8 +34,12 @@ def classify(line):
     except ValueError:
         return "unparsed"
     category = "other"
-    for prefix in ("api/agent", "api/app-version", "api", "pos", "fbr-pos", "login",
-                   "download", "up", ".well-known/acme-challenge"):
+    # Keep client families ahead of the generic API bucket. Never emit
+    # arbitrary path segments, device identifiers or query parameters.
+    for prefix in ("api/agent", "api/app-version", "api/caller-app",
+                   "api/rider-app", "api/di", "api/lab-ims", "api/live-ops",
+                   "api/deployment-approval", "api", "pos", "fbr-pos", "waiter",
+                   "login", "download", "downloads", "up", ".well-known/acme-challenge"):
         if path == "/" + prefix or path.startswith("/" + prefix + "/"):
             category = prefix
             break

@@ -47,6 +47,27 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual(classify(self.row.replace('private HTTP', '%2F%25private HTTP')),
                          'api/agent write-or-other 409')
 
+    def test_daily_client_families_are_distinct_and_private(self):
+        day = date(2026, 12, 6)
+        routes = {
+            '/api/%43aller-app/v1/private': 'api/caller-app',
+            '/api/rider-app/v1/private': 'api/rider-app',
+            '/api/di/v1/private': 'api/di',
+            '/api/lab-ims/vendor/private': 'api/lab-ims',
+            '/api/live-ops/v1/private': 'api/live-ops',
+            '/api/deployment-approval/v1/private': 'api/deployment-approval',
+            '/api/caller-app-lookalike/private': 'api',
+            '/waiter/private': 'waiter',
+            '/downloads/private.apk': 'downloads',
+        }
+        rows = [self.row.replace('/api/agent/claim', path) for path in routes]
+        report, valid = self.summarize(rows, day, day)
+        self.assertTrue(valid)
+        self.assertEqual(report['days_pkt'][day.isoformat()],
+                         {name + ' write-or-other 409': 1 for name in routes.values()})
+        self.assertEqual(report['total'], len(routes))
+        self.assertNotIn('private', json.dumps(report))
+
     def test_no_identifiers(self):
         self.assertEqual(classify('"POST /api/agent/claim?token=private HTTP/2.0" 409 12'), 'api/agent write-or-other 409')
         self.assertEqual(classify('"GET /pos/123 HTTP/1.1" 200 12'), 'pos read 200')

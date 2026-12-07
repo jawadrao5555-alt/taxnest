@@ -1,5 +1,13 @@
 # TaxNest migration and acceptance record for #556
 
+### Pre-release public observations, 7 December 2026 PKT
+
+The primary homepage rendered TaxNest content. The legacy apex homepage reached the primary homepage with an encoded slash and repeated query keys intact. Both legacy download pages stayed on their original origins. Seven APK links on the legacy apex and on new www still used their respective hosts. Retest anonymous and signed-in behavior after release. Browser destinations alone do not establish status codes or negotiated HTTP versions.
+
+Public resolver answers placed both apexes on 115.186.164.126 and legacy www on the legacy apex. The old MX remained null. Primary MX pointed to mail.taxnest.pk (203.82.48.212), with SPF, a default DKIM record and monitoring DMARC published. Authoritative exports, restore and real mail alignment remain outstanding.
+
+Daily reporting now separates Caller, Rider, DI, Lab IMS, operational APIs and downloads. Reprocess the same retained intervals before comparing historical generic API counts. Shared paths cannot identify a particular app edition. An empty bucket, a day containing one request or successful parsing alone cannot establish full coverage or retirement eligibility. Use a non-fiscal pilot only. Reconcile existing fiscal acknowledgements without submitting new transactions.
+
 Keep all migration evidence on this PR as dated summaries in Pakistan time. Keep credentials, mail, raw requests, identifiers and the counter register private. Obtain separate owner approval for each production merge, deployment or Relay. Use protected release and QA paths. No unrelated printer, settlement or Connect work.
 
 ## 1. Preserve and rehearse

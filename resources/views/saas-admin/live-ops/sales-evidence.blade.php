@@ -14,6 +14,7 @@
     <p>Agent and server health describe the latest observation. Check timestamps on error samples. A dash means no figure is available. Fleet results cover only the companies listed.</p>
         <p>Receipts cover dated PRA panel settlements, including shop collections. “Bills receiving cash” counts valid allocation entries; “fully settled” is the receipt's bill count. A partial handover can make those figures different. A bill may appear more than once. Receipts are not additional sales.</p>
         <p>The original open total, the cashier's selection, and the dashboard's current open count are different scopes and are not retained in this dated summary. The dashboard is current, branch/stream scoped and covers all open dates; this table is receipt history by settlement date. Do not infer a missing bill from unlike counts.</p>
+        <p>Receipt drill-down shows only retained numeric receipt evidence; it does not expose notes, staff or customer details. POS cash receipts have no supported immutable reversal-event source. A returned or later-changed bill is not proof that a receipt was reversed.</p>
         @if(!empty($report['data']['printer']['job_coverage']['truncated']))
             <p class="text-amber-300">Only part of the print history is shown. Select fewer dates.</p>
         @endif
@@ -56,6 +57,38 @@
                                 @foreach($day['closing'] as $field => $value)
                                     {{ ucfirst(str_replace('_', ' ', $field)) }} {{ $money($value) }}{{ $loop->last ? '' : ' · ' }}
                                 @endforeach
+                            </td></tr>
+                        @endif
+                        @if(($day['receipt_detail_status'] ?? 'Unavailable') !== 'Complete')
+                            <tr><td colspan="5" class="pb-3 text-amber-300">Receipt drill-down: {{ $day['receipt_detail_status'] ?? 'Unavailable' }}@if(!empty($day['receipt_detail_reason'])) · {{ $day['receipt_detail_reason'] }}@endif</td></tr>
+                        @endif
+                        @if(!empty($day['settlement_receipts']))
+                            <tr><td colspan="5" class="pb-3">
+                                <details>
+                                    <summary class="cursor-pointer">Receipt drill-down · {{ count($day['settlement_receipts']) }} retained receipt(s)</summary>
+                                    <div class="overflow-x-auto pt-2">
+                                        <table class="w-full text-left">
+                                            <thead><tr><th>Receipt / time</th><th>Kind / branch</th><th>Cash</th><th>Bills receiving cash / fully settled</th><th>Outstanding after / reversal evidence</th></tr></thead>
+                                            <tbody>
+                                            @foreach($day['settlement_receipts'] as $receipt)
+                                                <tr class="border-t border-gray-700">
+                                                    <td>#{{ $receipt['receipt_id'] }} / {{ $receipt['occurred_at'] ?? '—' }}</td>
+                                                    <td>{{ ucfirst($receipt['kind']) }} / {{ $receipt['branch_id'] ?? '—' }}</td>
+                                                    <td>{{ $money($receipt['amount']) }}</td>
+                                                    <td>{{ $receipt['allocation_entries'] ?? '—' }} / {{ $receipt['fully_settled_bills'] }}
+                                                        @if(($receipt['allocation_status'] ?? 'Unavailable') !== 'Complete')
+                                                            <div class="text-amber-300">Allocation: {{ $receipt['allocation_status'] }}</div>
+                                                        @elseif($receipt['partial'] === true)
+                                                            <div>Partial cash receipt</div>
+                                                        @endif
+                                                    </td>
+                                                    <td>{{ $money($receipt['outstanding_after']) }} / {{ $receipt['reversal_evidence'] }}</td>
+                                                </tr>
+                                            @endforeach
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </details>
                             </td></tr>
                         @endif
                     @endforeach

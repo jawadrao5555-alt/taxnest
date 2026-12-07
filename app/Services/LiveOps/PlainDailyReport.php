@@ -151,6 +151,23 @@ final class PlainDailyReport
                 "$undatedSettlementReceipts PRA settlement receipts ki business date nahi hai, is liye dated rows mein shamil nahi. Tareekh ka total confirm karne se pehle alag review karein.",
             ];
         }
+        $partialReceipts = $days->sum(static fn ($day) => collect($day['settlement_receipts'] ?? [])
+            ->where('partial', true)->count());
+        if ($partialReceipts) {
+            $items[] = [
+                "$partialReceipts retained cash receipts paid at least one bill partially. Review their allocation and remaining balance before comparing bill counts.",
+                "$partialReceipts محفوظ نقد رسیدوں میں کم از کم ایک بل کو جزوی رقم دی گئی۔ بلوں کی تعداد ملانے سے پہلے تقسیم اور باقی رقم دیکھیں۔",
+                "$partialReceipts retained cash receipts mein kam az kam aik bill ko partial cash mila. Bill counts milane se pehle allocation aur baqi balance dekhein.",
+            ];
+        }
+        if ($days->contains(static fn ($day) => (int) ($day['receipts'] ?? 0) > 0
+            && ($day['reversal_evidence_status'] ?? 'Unavailable') === 'Unavailable')) {
+            $items[] = [
+                'POS cash receipt reversal history is unavailable. A returned or later-changed bill does not prove that its receipt was reversed.',
+                'پی او ایس نقد رسید واپس کرنے کی تاریخ دستیاب نہیں۔ واپس یا بعد میں تبدیل ہونے والا بل رسید واپس ہونے کا ثبوت نہیں۔',
+                'POS cash receipt reversal history available nahi. Returned ya baad mein badla hua bill receipt reverse honay ka saboot nahi.',
+            ];
+        }
         if (($data['fleet_scope']['review'] ?? 0) > 0 || ($data['overall']['status'] ?? '') === 'ATTENTION') {
             $items[] = [
                 'Admin flagged records for review. Open the affected shop or system details for the remaining checks.',

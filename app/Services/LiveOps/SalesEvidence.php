@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Schema;
 final class SalesEvidence
 {
     private const SETTLEMENT_DETAIL_LIMIT = 5000;
+    private const SETTLEMENT_RECEIPT_LIMIT = 200;
+    private const SETTLEMENT_ALLOCATION_BYTES = 65536;
+    private const SETTLEMENT_ALLOCATION_ENTRIES = 500;
 
     // IDs must come from the diagnostic's already scoped company list.
     public function read(array $ids, Carbon $from, Carbon $to): array
@@ -19,6 +22,9 @@ final class SalesEvidence
         $range = [$from->toDateString(), $to->toDateString()];
         $fields = [];
         $live = $closed = $receipts = $receiptDetails = $undatedReceipts = null;
+        $receiptDrillDown = null;
+        $receiptDrillDownReason = 'Settlement receipt source is unavailable.';
+        $receiptDrillDownLimited = false;
         $receiptDetailsLimited = false;
         if (Schema::hasColumns('pos_transactions', ['company_id', 'status', 'total_amount', 'created_at'])) {
             $day = Schema::hasColumn('pos_transactions', 'business_date')
@@ -74,6 +80,77 @@ final class SalesEvidence
                 ->whereIn('company_id', $ids)->where('panel', 'pra')->whereNull('business_date')
                 ->groupBy('company_id')
                 ->selectRaw('company_id, COUNT(*) as n, SUM(total_amount) as amount')->get()->keyBy('company_id');
+
+            $receiptColumns = ['id', 'company_id', 'business_date', 'panel', 'bill_count', 'total_amount', 'created_at'];
+            if (! Schema::hasColumns('pos_rider_settlements', $receiptColumns)) {
+                $receiptDrillDownReason = 'Receipt identifiers or timestamps are not retained in this schema.';
+            } else {
+                $optional = array_values(array_intersect(
+                    ['allocation', 'outstanding_after', 'receipt_kind', 'branch_id'],
+                    Schema::getColumnListing('pos_rider_settlements')
+                ));
+                $receiptSelect = [...$receiptColumns, ...array_diff($optional, ['allocation'])];
+                if (in_array('allocation', $optional, true)) {
+                    $receiptSelect[] = DB::raw('CASE WHEN LENGTH(allocation) <= '.self::SETTLEMENT_ALLOCATION_BYTES.' THEN allocation ELSE NULL END AS allocation');
+                }
+                $receiptRows = DB::table('pos_rider_settlements')
+                    ->whereIn('company_id', $ids)->where('panel', 'pra')
+                    ->whereBetween('business_date', $range)
+                    ->orderByDesc('created_at')->orderByDesc('id')
+                    ->limit(self::SETTLEMENT_RECEIPT_LIMIT + 1)
+                    ->get($receiptSelect);
+                $receiptDrillDownLimited = $receiptRows->count() > self::SETTLEMENT_RECEIPT_LIMIT;
+                $receiptDrillDown = [];
+                foreach ($receiptRows->take(self::SETTLEMENT_RECEIPT_LIMIT) as $row) {
+                    $key = $row->company_id.'|'.$row->business_date;
+                    $allocationStatus = in_array('allocation', $optional, true) ? 'Complete' : 'Unavailable';
+                    $allocationEntries = null;
+                    if ($allocationStatus === 'Complete') {
+                        $allocation = $row->allocation === null
+                            ? null : json_decode((string) $row->allocation, true, 16);
+                        if (! is_array($allocation) || ! array_is_list($allocation)
+                            || count($allocation) > self::SETTLEMENT_ALLOCATION_ENTRIES) {
+                            $allocationStatus = $row->allocation === null
+                                ? 'Unavailable or over size limit' : 'Invalid allocation history';
+                        } else {
+                            $billIds = [];
+                            foreach ($allocation as $entry) {
+                                $billId = is_array($entry) ? filter_var($entry['bill_id'] ?? null, FILTER_VALIDATE_INT) : false;
+                                if ($billId === false || $billId < 1 || ! is_numeric($entry['amount'] ?? null)
+                                    || isset($billIds[$billId])) {
+                                    $allocationStatus = 'Invalid allocation history';
+                                    break;
+                                }
+                                $billIds[$billId] = true;
+                            }
+                            if ($allocationStatus === 'Complete') {
+                                $allocationEntries = count($allocation);
+                            }
+                        }
+                    }
+                    $kind = in_array($row->receipt_kind ?? null, ['rider', 'shop'], true)
+                        ? $row->receipt_kind : 'legacy';
+                    $occurredAt = preg_match('/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d/', (string) $row->created_at)
+                        ? substr((string) $row->created_at, 0, 19) : null;
+                    $receiptDrillDown[$key][] = [
+                        'receipt_id' => (int) $row->id,
+                        'occurred_at' => $occurredAt,
+                        'kind' => $kind,
+                        'branch_id' => isset($row->branch_id) ? (int) $row->branch_id : null,
+                        'amount' => $row->total_amount,
+                        'allocation_entries' => $allocationEntries,
+                        'allocation_status' => $allocationStatus,
+                        'fully_settled_bills' => (int) $row->bill_count,
+                        'partial' => $allocationEntries === null ? null : $allocationEntries > (int) $row->bill_count,
+                        'outstanding_after' => isset($row->outstanding_after) ? $row->outstanding_after : null,
+                        // There is no supported immutable reversal event source
+                        // for POS cash receipts. Returns and later bill changes
+                        // are different events and must never be labelled as a
+                        // receipt reversal by inference.
+                        'reversal_evidence' => 'Unavailable',
+                    ];
+                }
+            }
         }
         $key = fn ($row) => $row->company_id.'|'.$row->report_day;
         $live = $live?->keyBy($key);
@@ -88,6 +165,7 @@ final class SalesEvidence
                 $c = $closed?->get($k);
                 $r = $receipts?->get($k);
                 $receiptDetail = is_array($receiptDetails) ? ($receiptDetails[$k] ?? ['allocation_entries' => 0, 'invalid_allocations' => 0, 'limited' => $receiptDetailsLimited]) : null;
+                $receiptRows = is_array($receiptDrillDown) ? ($receiptDrillDown[$k] ?? []) : [];
                 $undated = $undatedReceipts?->get($id);
                 $single = (int) ($c->copies ?? 0) === 1;
                 $count = $live === null ? null : (int) ($l->n ?? 0);
@@ -120,6 +198,13 @@ final class SalesEvidence
                     'current_dashboard_open_bills' => null,
                     'undated_receipts' => $undatedReceipts === null ? null : (int) ($undated->n ?? 0),
                     'undated_received' => $undated?->amount,
+                    'settlement_receipts' => $receiptRows,
+                    'receipt_detail_status' => $receiptDrillDown === null ? 'Unavailable'
+                        : ($receiptDrillDownLimited ? 'Limited' : 'Complete'),
+                    'receipt_detail_reason' => $receiptDrillDown === null ? $receiptDrillDownReason
+                        : ($receiptDrillDownLimited ? 'Only the newest '.self::SETTLEMENT_RECEIPT_LIMIT.' receipts in the selected scope are shown.' : null),
+                    'reversal_evidence_status' => 'Unavailable',
+                    'reversal_evidence_reason' => 'No supported immutable POS receipt reversal event source is retained.',
                 ];
             }
         }

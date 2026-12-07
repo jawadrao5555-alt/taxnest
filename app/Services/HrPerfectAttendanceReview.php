@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\HrEmployee;
+use App\Models\HrLeaveRequest;
 use App\Models\HrOrganization;
 use App\Models\HrShiftAssignment;
 use App\Support\Hr\AttendanceRules;

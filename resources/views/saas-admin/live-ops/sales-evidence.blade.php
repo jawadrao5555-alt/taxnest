@@ -13,7 +13,7 @@
     <p>Billing counts completed records still available. A saved close preserves the figures recorded at closing. Compare the two columns separately. Returns, branch scope and later changes can affect the comparison. A difference alone does not prove lost bills or missing cash.</p>
     <p>Agent and server health describe the latest observation. Check timestamps on error samples. A dash means no figure is available. Fleet results cover only the companies listed.</p>
         <p>Receipts cover dated PRA panel settlements, including shop collections. “Bills receiving cash” counts valid allocation entries; “fully settled” is the receipt's bill count. A partial handover can make those figures different. A bill may appear more than once. Receipts are not additional sales.</p>
-        <p>The original open total, the cashier's selection, and the dashboard's current open count are different scopes and are not retained in this dated summary. The dashboard is current, branch/stream scoped and covers all open dates; this table is receipt history by settlement date. Do not infer a missing bill from unlike counts.</p>
+        <p>New receipts can retain an immutable “open at receipt / selected” scope snapshot. Legacy receipts show unavailable; their history is never reconstructed. The dashboard is current, branch/stream scoped and can cover different dates, so its count can still differ.</p>
         <p>Receipt drill-down shows only retained numeric receipt evidence; it does not expose notes, staff or customer details. POS cash receipts have no supported immutable reversal-event source. A returned or later-changed bill is not proof that a receipt was reversed.</p>
         <p>A rider balance snapshot is the whole rider khata immediately after one retained receipt, at the shown timestamp. It is not a current balance or a branch balance. Branch IDs on receipts do not create a historical branch-balance snapshot.</p>
         @if(!empty($report['data']['printer']['job_coverage']['truncated']))
@@ -81,6 +81,12 @@
                                                             <div class="text-amber-300">Allocation: {{ $receipt['allocation_status'] }}</div>
                                                         @elseif($receipt['partial'] === true)
                                                             <div>Partial cash receipt</div>
+                                                        @endif
+                                                        @if(($receipt['scope_snapshot_status'] ?? 'Unavailable') === 'Complete')
+                                                            <div>Open at receipt / selected: {{ $receipt['scope_snapshot']['open_bill_count'] }} / {{ $receipt['scope_snapshot']['selected_bill_count'] }}</div>
+                                                            <div>Scope: {{ $receipt['scope_snapshot']['selection_mode'] }} · {{ strtoupper($receipt['scope_snapshot']['billing_scope']) }} · captured {{ $receipt['scope_snapshot']['captured_at'] }}</div>
+                                                        @else
+                                                            <div class="text-amber-300">Original scope: {{ $receipt['scope_snapshot_status'] ?? 'Unavailable' }} · {{ $receipt['scope_snapshot_reason'] ?? 'Not retained' }}</div>
                                                         @endif
                                                     </td>
                                                     <td>{{ $money($receipt['outstanding_after']) }} / {{ $receipt['reversal_evidence'] }}</td>

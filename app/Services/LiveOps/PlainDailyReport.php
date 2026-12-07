@@ -160,6 +160,24 @@ final class PlainDailyReport
                 "$partialReceipts retained cash receipts mein kam az kam aik bill ko partial cash mila. Bill counts milane se pehle allocation aur baqi balance dekhein.",
             ];
         }
+        $scopeSnapshots = $days->sum(static fn ($day) => collect($day['settlement_receipts'] ?? [])
+            ->where('scope_snapshot_status', 'Complete')->count());
+        if ($scopeSnapshots) {
+            $items[] = [
+                "$scopeSnapshots new cash receipts retain the original open and selected bill counts at receipt time. These are historical scope counts; the current dashboard may still differ by date, branch or stream.",
+                "$scopeSnapshots نئی نقد رسیدوں میں رسید کے وقت کھلے اور منتخب بلوں کی اصل تعداد محفوظ ہے۔ یہ تاریخی دائرے کی تعداد ہے؛ موجودہ ڈیش بورڈ تاریخ، برانچ یا سلسلے کے باعث مختلف ہو سکتا ہے۔",
+                "$scopeSnapshots nai cash receipts mein receipt ke waqt asal open aur selected bills ki ginti mehfooz hai. Yeh historical scope counts hain; current dashboard tareekh, branch ya stream ki wajah se mukhtalif ho sakta hai.",
+            ];
+        }
+        $legacyScopeReceipts = $days->sum(static fn ($day) => collect($day['settlement_receipts'] ?? [])
+            ->where('scope_snapshot_status', 'Unavailable')->count());
+        if ($legacyScopeReceipts) {
+            $items[] = [
+                "$legacyScopeReceipts retained receipts have no original scope snapshot. Their open or selected counts are unavailable and were not reconstructed.",
+                "$legacyScopeReceipts محفوظ رسیدوں میں اصل دائرے کا اسنیپ شاٹ نہیں۔ ان کے کھلے یا منتخب بلوں کی تعداد دستیاب نہیں اور اسے دوبارہ اخذ نہیں کیا گیا۔",
+                "$legacyScopeReceipts retained receipts mein asal scope snapshot nahi. Un ke open ya selected bill counts available nahi aur dobara infer nahi kiye gaye.",
+            ];
+        }
         $riderBalanceSnapshots = $days->sum(static fn ($day) => count($day['rider_balance_snapshots'] ?? []));
         if ($riderBalanceSnapshots) {
             $items[] = [

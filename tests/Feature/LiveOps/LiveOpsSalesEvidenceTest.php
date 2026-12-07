@@ -109,11 +109,17 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertSame('Source unavailable', $missing['status']);
         $this->assertNull($missing['receipts']);
         DB::statement('CREATE TABLE pos_day_close_reports (id INTEGER PRIMARY KEY, company_id INTEGER, report_date DATE, cash_variance DECIMAL(12,2), total_invoices INTEGER, total_amount DECIMAL(12,2))');
-        DB::statement('CREATE TABLE pos_rider_settlements (id INTEGER PRIMARY KEY, company_id INTEGER, rider_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, outstanding_after DECIMAL(12,2), receipt_kind VARCHAR(20), branch_id INTEGER, created_at DATETIME)');
+        DB::statement('CREATE TABLE pos_rider_settlements (id INTEGER PRIMARY KEY, company_id INTEGER, rider_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, outstanding_after DECIMAL(12,2), receipt_kind VARCHAR(20), branch_id INTEGER, scope_snapshot TEXT, created_at DATETIME)');
         DB::table('pos_day_close_reports')->insert(['id' => 1, 'cash_variance' => -25, 'company_id' => $a, 'report_date' => $day, 'total_invoices' => 8, 'total_amount' => 801.25]);
         foreach ([[$a, $day, 'pra'], [$b, $day, 'pra'], [$a, null, 'pra'], [$a, $day, 'fbr'], [$a, now()->subDay()->toDateString(), 'pra']] as [$id,$date,$panel]) {
             $allocation = collect(range(1, 50))->map(fn ($bill) => ['bill_id' => $bill, 'amount' => 1.8])->all();
-            DB::table('pos_rider_settlements')->insert(['company_id' => $id, 'rider_id' => 42, 'business_date' => $date, 'panel' => $panel, 'bill_count' => 3, 'total_amount' => 90, 'allocation' => json_encode($allocation), 'outstanding_after' => 47, 'receipt_kind' => 'rider', 'branch_id' => 7, 'created_at' => $day.' 12:00:00']);
+            $scope = $date === $day && $panel === 'pra' ? json_encode([
+                'version' => 1, 'captured_at' => $day.'T12:00:00+05:00', 'source' => 'rider',
+                'panel' => 'pra', 'business_date' => $day, 'billing_scope' => 'pra',
+                'selection_mode' => 'selected', 'open_bill_count' => 97, 'selected_bill_count' => 50,
+                'date_from' => null, 'date_to' => null, 'reference_filtered' => false,
+            ]) : null;
+            DB::table('pos_rider_settlements')->insert(['company_id' => $id, 'rider_id' => 42, 'business_date' => $date, 'panel' => $panel, 'bill_count' => 3, 'total_amount' => 90, 'allocation' => json_encode($allocation), 'outstanding_after' => 47, 'receipt_kind' => 'rider', 'branch_id' => 7, 'scope_snapshot' => $scope, 'created_at' => $day.' 12:00:00']);
         }
         // A returned bill is not an immutable cash-receipt reversal event and
         // must not be presented as one by the diagnostic.
@@ -144,6 +150,9 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertTrue($receipt['partial']);
         $this->assertEquals(47, $receipt['outstanding_after']);
         $this->assertSame('Unavailable', $receipt['reversal_evidence']);
+        $this->assertSame('Complete', $receipt['scope_snapshot_status']);
+        $this->assertSame(97, $receipt['scope_snapshot']['open_bill_count']);
+        $this->assertSame(50, $receipt['scope_snapshot']['selected_bill_count']);
         $this->assertSame('Unavailable', $row['reversal_evidence_status']);
         $this->assertSame('No supported immutable POS receipt reversal event source is retained.', $row['reversal_evidence_reason']);
         $this->assertSame('Complete', $row['rider_balance_status']);
@@ -170,6 +179,7 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertStringContainsString('Receipt drill-down · 1 retained receipt(s)', $html);
         $this->assertStringContainsString('#1 / '.$day.' 12:00:00', $html);
         $this->assertStringContainsString('Partial cash receipt', $html);
+        $this->assertStringContainsString('Open at receipt / selected: 97 / 50', $html);
         $this->assertStringContainsString('Rs. 47.00 / Unavailable', $html);
         $this->assertStringContainsString('Rider balance snapshots · 1 retained rider(s)', $html);
         $this->assertStringContainsString('#42', $html);
@@ -196,6 +206,7 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertStringContainsString('موجودہ یا برانچ بیلنس نہیں', implode(' ', $plain['ur']['items']));
         $this->assertStringContainsString('dated snapshots mein shamil nahi', implode(' ', $plain['roman']['items']));
         $this->assertStringContainsString('branch ID poore rider khatay', implode(' ', $plain['roman']['items']));
+        $this->assertStringContainsString('asal open aur selected bills', implode(' ', $plain['roman']['items']));
     }
 
     public function test_legacy_receipts_keep_the_totals_but_mark_allocation_history_unavailable(): void

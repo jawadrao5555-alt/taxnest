@@ -12,6 +12,7 @@ final class SalesEvidence
     private const SETTLEMENT_RECEIPT_LIMIT = 200;
     private const SETTLEMENT_ALLOCATION_BYTES = 65536;
     private const SETTLEMENT_ALLOCATION_ENTRIES = 500;
+    private const SETTLEMENT_SCOPE_BYTES = 4096;
 
     // IDs must come from the diagnostic's already scoped company list.
     public function read(array $ids, Carbon $from, Carbon $to): array
@@ -90,7 +91,7 @@ final class SalesEvidence
                 $receiptDrillDownReason = 'Receipt identifiers or timestamps are not retained in this schema.';
             } else {
                 $optional = array_values(array_intersect(
-                    ['allocation', 'outstanding_after', 'receipt_kind', 'branch_id', 'rider_id'],
+                    ['allocation', 'outstanding_after', 'receipt_kind', 'branch_id', 'rider_id', 'scope_snapshot'],
                     Schema::getColumnListing('pos_rider_settlements')
                 ));
                 $hasRiderBalance = count(array_intersect(['rider_id', 'outstanding_after'], $optional)) === 2;
@@ -105,9 +106,13 @@ final class SalesEvidence
                 } else {
                     $riderBalanceReason = 'Rider ID or receipt after-balance is not retained in this schema.';
                 }
-                $receiptSelect = [...$receiptColumns, ...array_diff($optional, ['allocation'])];
+                $receiptSelect = [...$receiptColumns, ...array_diff($optional, ['allocation', 'scope_snapshot'])];
                 if (in_array('allocation', $optional, true)) {
                     $receiptSelect[] = DB::raw('CASE WHEN LENGTH(allocation) <= '.self::SETTLEMENT_ALLOCATION_BYTES.' THEN allocation ELSE NULL END AS allocation');
+                }
+                if (in_array('scope_snapshot', $optional, true)) {
+                    $receiptSelect[] = DB::raw('CASE WHEN LENGTH(scope_snapshot) <= '.self::SETTLEMENT_SCOPE_BYTES.' THEN scope_snapshot ELSE NULL END AS scope_snapshot');
+                    $receiptSelect[] = DB::raw('LENGTH(scope_snapshot) AS scope_snapshot_bytes');
                 }
                 $receiptRows = DB::table('pos_rider_settlements')
                     ->whereIn('company_id', $ids)->where('panel', 'pra')
@@ -148,6 +153,13 @@ final class SalesEvidence
                         ? $row->receipt_kind : 'legacy';
                     $occurredAt = preg_match('/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d/', (string) $row->created_at)
                         ? substr((string) $row->created_at, 0, 19) : null;
+                    [$scopeStatus, $scopeSnapshot, $scopeReason] = $this->readScopeSnapshot(
+                        in_array('scope_snapshot', $optional, true) ? ($row->scope_snapshot ?? null) : null,
+                        in_array('scope_snapshot', $optional, true) ? ($row->scope_snapshot_bytes ?? null) : null,
+                        (string) $row->business_date,
+                        (string) $row->panel,
+                        in_array('scope_snapshot', $optional, true)
+                    );
                     if ($hasRiderBalance && ($kind === 'rider' || isset($row->rider_id) || isset($row->outstanding_after))) {
                         if (isset($row->rider_id, $row->outstanding_after) && (int) $row->rider_id > 0
                             && is_numeric($row->outstanding_after) && $occurredAt !== null) {
@@ -184,6 +196,9 @@ final class SalesEvidence
                         // are different events and must never be labelled as a
                         // receipt reversal by inference.
                         'reversal_evidence' => 'Unavailable',
+                        'scope_snapshot_status' => $scopeStatus,
+                        'scope_snapshot_reason' => $scopeReason,
+                        'scope_snapshot' => $scopeSnapshot,
                     ];
                 }
             }
@@ -260,5 +275,42 @@ final class SalesEvidence
         }
 
         return $out;
+    }
+
+    /** Return fixed, numeric receipt scope only; never pass arbitrary JSON on. */
+    private function readScopeSnapshot(mixed $raw, mixed $bytes, string $businessDate, string $panel, bool $columnExists): array
+    {
+        if (! $columnExists) return ['Unavailable', null, 'Scope snapshot column is unavailable.'];
+        if ($bytes === null) return ['Unavailable', null, 'Legacy receipt: no forward scope snapshot was retained.'];
+        if ((int) $bytes > self::SETTLEMENT_SCOPE_BYTES || $raw === null) {
+            return ['Unavailable', null, 'Scope snapshot exceeds the safe display limit.'];
+        }
+        $data = json_decode((string) $raw, true, 16);
+        $integer = static fn ($value) => filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        $open = is_array($data) ? $integer($data['open_bill_count'] ?? null) : false;
+        $selected = is_array($data) ? $integer($data['selected_bill_count'] ?? null) : false;
+        $date = is_array($data) ? (string) ($data['business_date'] ?? '') : '';
+        $captured = is_array($data) ? (string) ($data['captured_at'] ?? '') : '';
+        if (! is_array($data) || ($data['version'] ?? null) !== 1
+            || ! in_array($data['source'] ?? null, ['shop', 'rider'], true)
+            || ! in_array($data['selection_mode'] ?? null, ['selected', 'all_open', 'all_preview'], true)
+            || ! in_array($data['billing_scope'] ?? null, ['local', 'pra', 'both', 'fbr'], true)
+            || ($data['panel'] ?? null) !== $panel || $date !== $businessDate
+            || $open === false || $selected === false || $selected > $open
+            || ! preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/', $captured)) {
+            return ['Invalid', null, 'Retained scope snapshot failed fixed-schema validation.'];
+        }
+
+        return ['Complete', [
+            'captured_at' => substr($captured, 0, 19),
+            'source' => $data['source'],
+            'selection_mode' => $data['selection_mode'],
+            'billing_scope' => $data['billing_scope'],
+            'open_bill_count' => $open,
+            'selected_bill_count' => $selected,
+            'date_from' => preg_match('/^\d{4}-\d\d-\d\d$/', (string) ($data['date_from'] ?? '')) ? $data['date_from'] : null,
+            'date_to' => preg_match('/^\d{4}-\d\d-\d\d$/', (string) ($data['date_to'] ?? '')) ? $data['date_to'] : null,
+            'reference_filtered' => ($data['reference_filtered'] ?? false) === true,
+        ], null];
     }
 }

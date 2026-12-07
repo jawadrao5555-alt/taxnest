@@ -886,7 +886,7 @@ class HealthLabWorkflowTest extends TestCase
 
         $acknowledgement = route('health.lab.orders.critical-acknowledgement', $args);
         $acknowledgementData = ['result_id' => $result->id, 'result_version' => 1];
-        $this->actingAs($foreignOwner, 'health')->post($acknowledgement, $acknowledgementData)->assertNotFound();
+        $this->actingAs($foreignOwner, 'health')->postJson($acknowledgement, $acknowledgementData)->assertNotFound();
         $this->actingAs($technician, 'health')->post($acknowledgement, $acknowledgementData)->assertForbidden();
         $this->actingAs($verifier, 'health')->postJson($acknowledgement, array_replace(
             $acknowledgementData,

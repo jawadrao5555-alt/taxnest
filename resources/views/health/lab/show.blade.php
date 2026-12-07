@@ -94,7 +94,7 @@
                     </p>
                 @endif
                 @if($latest?->verified_at && str_starts_with((string) $latest->interpretation, 'critical_'))
-                    <div class="space-y-2 rounded-lg border border-red-400 bg-red-50 p-3 text-red-900 dark:border-red-700 dark:bg-red-950/40 dark:text-red-100" role="alert">
+                    <div class="space-y-2 rounded-lg border border-red-400 bg-red-50 p-3 text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100" role="alert">
                         <p class="font-bold">{{ __('lab_workflow.critical_alert') }}</p>
                         <p class="whitespace-pre-wrap"><bdi dir="ltr">{{ $latest->value }} {{ $latest->unit }}</bdi> · {{ __('lab_workflow.interpretation_'.$latest->interpretation) }}</p>
                         @if($latest->critical_acknowledged_at)

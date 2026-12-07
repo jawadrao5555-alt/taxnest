@@ -349,6 +349,12 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->patch($base.'/leave/'.$excess->id.'/cancel')->assertRedirect();
         $this->assertSame('cancelled', $excess->refresh()->status);
         $this->patchJson($base.'/leave/'.$record->id.'/cancel')->assertUnprocessable()->assertJsonValidationErrors('decision');
+        $this->actingAs($owner, 'hr')->postJson($base.'/leave', array_replace($next, [
+            'request_key' => (string) Str::uuid(), 'category' => 'unpaid', 'emergency' => '1',
+        ]))->assertUnprocessable()->assertJsonValidationErrors('emergency');
+        $this->assertDatabaseMissing('hr_leave_requests', [
+            'requested_by' => $owner->id, 'category' => 'unpaid', 'emergency' => true,
+        ]);
         $this->actingAs($owner, 'hr')->post($base.'/leave', array_replace($next, ['request_key' => (string) Str::uuid(), 'category' => 'unpaid']))->assertRedirect();
         $own = HrLeaveRequest::query()->where('requested_by', $owner->id)->sole();
         $this->patchJson($base.'/leave/'.$own->id.'/review', ['decision' => 'approved'])->assertForbidden();

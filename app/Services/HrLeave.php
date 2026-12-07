@@ -63,6 +63,11 @@ final class HrLeave
             'emergency' => ['sometimes', 'boolean'],
             'employee_note' => ['nullable', 'string', 'max:1000'],
         ])->validate();
+        if ($data['category'] !== 'annual' && (bool) ($data['emergency'] ?? false)) {
+            throw ValidationException::withMessages([
+                'emergency' => 'The separate emergency leave balance can only be used for annual leave.',
+            ]);
+        }
 
         return DB::transaction(function () use ($organizationId, $actorId, $data) {
             $this->access->membership($organizationId, $actorId, 'self.leave', lock: true);

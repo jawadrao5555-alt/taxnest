@@ -14,6 +14,12 @@ function localEndpoint(value) {
   } catch (_) { return false; }
 }
 const {resultOnly,describeResponse}=require('./ims-result');
+const CLAIM_CONFLICTS = new Set(['device_not_eligible', 'stale_or_conflicting_record']);
+function claimConflict(error) {
+  if (error?.response?.status !== 409) return null;
+  const reason = error?.response?.data?.reason;
+  return CLAIM_CONFLICTS.has(reason) ? reason : 'conflict_unclassified';
+}
 function createBridge({ axios, directory = path.join(os.homedir(), '.taxnest-pra-agent'), log = () => {}, now = Date.now }) {
   let busy = false;
   const retryAfter = new Map();
@@ -42,7 +48,11 @@ function createBridge({ axios, directory = path.join(os.homedir(), '.taxnest-pra
       let data;
       try { data = (await axios.post(`${config.serverUrl}/pra-fbr-ims/claim`, { device_uid: config.deviceUid, supported_protocols: ['json','soap'] }, options)).data; }
       catch (error) {
-        if (error?.response?.status === 409) retryAfter.set(scope, now() + 60000);
+        const conflict = claimConflict(error);
+        if (conflict) {
+          retryAfter.set(scope, now() + 60000);
+          log(`FBR alongside PRA: claim paused (${conflict}).`);
+        }
         return;
       }
       const invoice = data?.invoice;
@@ -73,4 +83,4 @@ function createBridge({ axios, directory = path.join(os.homedir(), '.taxnest-pra
     finally { busy = false; }
   };
 }
-module.exports = { createBridge, localEndpoint, resultOnly };
+module.exports = { createBridge, localEndpoint, resultOnly, claimConflict };

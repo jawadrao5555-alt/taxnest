@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -1129,6 +1130,49 @@ class PraDiSandboxTest extends TestCase
         $same=$svc->callback($this->company->id,$r->id,'synthetic-device',$claim['claim'],['Code'=>'102']);
         $this->assertSame('LOCAL-IMS-123456',$same->fiscal_number);
         $this->get('/pos/tax-integrations/fbr-pos/'.$r->id.'/receipt')->assertOk()->assertSee('Central synchronization not independently verified.');
+    }
+    public function test_ims_agent_claim_maps_device_and_stale_conflicts_without_exposing_profile_details(): void
+    {
+        $profile=$this->imsProfile('sandbox','fiscal_device');
+        $service=app(\App\Services\PosImsReportingService::class);
+        $other=Company::query()->forceCreate(['name'=>'Other synthetic tenant']);
+        \App\Models\PosImsProfile::create([
+            'company_id'=>$other->id,
+            'enabled'=>true,
+            'environment'=>'sandbox',
+            'connection_mode'=>'fiscal_device',
+            'device_uid'=>'foreign-counter',
+            'sandbox_pos_id'=>'98765',
+            'local_ims_url'=>'http://127.0.0.1:7525/api/IMSFiscal/GetInvoiceNumberByModel',
+        ]);
+        $claim=function(string $deviceUid) use($service): array {
+            $request=Request::create('/api/agent/pra-fbr-ims/claim','POST',[
+                'device_uid'=>$deviceUid,
+                'supported_protocols'=>['json','soap'],
+            ]);
+            $request->attributes->set('agent_company',$this->company->fresh());
+            $response=app(\App\Http\Controllers\PosTaxIntegrationController::class)->agentClaim($request,$service);
+            return [$response->getStatusCode(),$response->getData(true),$response->getContent()];
+        };
+
+        [$status,$body,$raw]=$claim('foreign-counter');
+        $this->assertSame(409,$status);
+        $this->assertSame(['invoice'=>null,'reason'=>'device_not_eligible'],$body);
+        $this->assertStringNotContainsString('synthetic-device',$raw);
+        $this->assertStringNotContainsString((string)$profile->local_ims_url,$raw);
+
+        $record=$service->capture($this->company,$this->bill(),$this->owner->id,'sandbox');
+        $service->prepare($this->company->id,$record->id,$this->imsPayload($record));
+        $service->submit($this->company->id,$record->id,$this->owner->id);
+        $oldUrl=$profile->local_ims_url;
+        $profile->update(['local_ims_url'=>'http://127.0.0.1:9525/api/IMSFiscal/GetInvoiceNumberByModel']);
+
+        [$status,$body,$raw]=$claim('synthetic-device');
+        $this->assertSame(409,$status);
+        $this->assertSame(['invoice'=>null,'reason'=>'stale_or_conflicting_record'],$body);
+        $this->assertStringNotContainsString($oldUrl,$raw);
+        $this->assertStringNotContainsString((string)$profile->fresh()->local_ims_url,$raw);
+        $this->assertSame('queued_agent',$record->fresh()->state);
     }
     public function test_legacy_agent_cannot_claim_a_soap_record(): void
     {

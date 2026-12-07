@@ -208,7 +208,16 @@ class PosTaxIntegrationController extends Controller
     {
         $c=$request->attributes->get('agent_company');
         $d=$request->validate(['device_uid'=>'required|string|max:100']);
-        return response()->json(['invoice'=>$svc->claim($c->id,$d['device_uid'],in_array('soap',(array)$request->input('supported_protocols',[]),true))])->header('Cache-Control','no-store, private');
+        try {
+            $invoice=$svc->claim($c->id,$d['device_uid'],in_array('soap',(array)$request->input('supported_protocols',[]),true));
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            if ($e->getStatusCode() !== 409) throw $e;
+            return response()->json([
+                'invoice'=>null,
+                'reason'=>$svc->claimConflictReason($c->id,$d['device_uid']),
+            ],409)->header('Cache-Control','no-store, private');
+        }
+        return response()->json(['invoice'=>$invoice])->header('Cache-Control','no-store, private');
     }
     public function agentResult(Request $request,PosImsReportingService $svc)
     {

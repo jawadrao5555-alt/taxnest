@@ -40,7 +40,8 @@ final class CustomDomainEnrollment
 
         return DB::transaction(function () use ($company, $branchId, $hostname) {
             $current = Company::query()->whereKey($company->id)->lockForUpdate()->first();
-            if (! $current || ! $this->rights->allows($current, 'taxnest_connect', 'white_label')
+            if (! $current || $current->status !== 'approved' || ! $current->isActive()
+                || ! $this->rights->allows($current, 'taxnest_connect', 'white_label')
                 || ! DB::table('branches')->where('company_id', $current->id)->where('id', $branchId)
                     ->where('is_active', true)->lockForUpdate()->first(['id'])) {
                 return null;

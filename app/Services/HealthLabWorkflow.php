@@ -110,6 +110,14 @@ class HealthLabWorkflow
             if ($tests->count() !== count($testIds)) {
                 $this->invalid('test_ids', 'unavailable_test');
             }
+            $frozenRanges = [];
+            $rangeAsOf = now();
+            foreach ($tests as $test) {
+                abort_unless((int) $test->company_id === (int) $patient->company_id, 404);
+                $frozenRanges[$test->id] = $test->reference_range === null
+                    ? null
+                    : HealthLabReferenceRange::forPatient($test->reference_range, $patient, $rangeAsOf);
+            }
 
             $order = HealthLabOrder::create([
                 'company_id' => $user->company_id,
@@ -135,7 +143,7 @@ class HealthLabWorkflow
                     'test_name' => $test->name,
                     'price_paisa' => $test->price_paisa,
                     'unit_cost_paisa' => $test->unit_cost_paisa,
-                    'reference_range' => $test->reference_range,
+                    'reference_range' => $frozenRanges[$test->id],
                 ]);
                 $this->newSpecimen($item, 1);
             }

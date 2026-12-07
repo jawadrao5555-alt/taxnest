@@ -59,7 +59,7 @@ class HealthLabCatalogueController extends HealthPanelController
         if (is_string($code)) {
             $request->merge(['code' => strtoupper(trim($code))]);
         }
-        $rangeProvided = collect(['range_low', 'range_high', 'critical_low', 'critical_high', 'range_unit'])
+        $rangeProvided = collect(['range_low', 'range_high', 'critical_low', 'critical_high', 'range_unit', 'demographic_rules'])
             ->contains(fn (string $field): bool => $request->exists($field));
         $decimal = ['nullable', 'regex:/^-?\d{1,12}(?:\.\d{1,6})?$/'];
         $data = $request->validate([
@@ -74,6 +74,14 @@ class HealthLabCatalogueController extends HealthPanelController
             'critical_low' => ['sometimes', ...$decimal],
             'critical_high' => ['sometimes', ...$decimal],
             'range_unit' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'demographic_rules' => ['sometimes', 'array', 'max:20'],
+            'demographic_rules.*.sex' => ['nullable', Rule::in(['male', 'female'])],
+            'demographic_rules.*.min_age_years' => ['nullable', 'integer', 'min:0', 'max:130'],
+            'demographic_rules.*.max_age_years' => ['nullable', 'integer', 'min:0', 'max:130'],
+            'demographic_rules.*.low' => $decimal,
+            'demographic_rules.*.high' => $decimal,
+            'demographic_rules.*.critical_low' => $decimal,
+            'demographic_rules.*.critical_high' => $decimal,
             'is_active' => ['required', 'boolean'],
         ]);
         try {

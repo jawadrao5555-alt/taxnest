@@ -153,6 +153,16 @@
                                 <p class="rounded-lg bg-gray-100 p-3 text-sm dark:bg-gray-800">
                                     {{ __('lab_workflow.configured_reference_range') }}
                                     <bdi dir="ltr">{{ $item->reference_range['low'] }}–{{ $item->reference_range['high'] }} {{ $item->reference_range['unit'] ?? '' }}</bdi>
+                                    @if($rule = data_get($item->reference_range, 'demographic_rule'))
+                                        <span class="mt-1 block text-xs text-gray-600 dark:text-gray-300">
+                                            {{ __('lab_workflow.demographic_range_snapshot', [
+                                                'sex' => __('health.gender_'.$rule['sex']),
+                                                'age' => $rule['age_years_at_order'],
+                                                'min' => $rule['min_age_years'],
+                                                'max' => $rule['max_age_years'],
+                                            ]) }}
+                                        </span>
+                                    @endif
                                 </p>
                             @else
                                 <div class="grid gap-2 sm:grid-cols-2">

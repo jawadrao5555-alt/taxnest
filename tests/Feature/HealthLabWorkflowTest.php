@@ -15,6 +15,7 @@ use App\Models\PricingPlan;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Services\HealthAccessService;
+use App\Services\HealthLabReferenceRange;
 use App\Services\HealthModuleService;
 use App\Services\HealthScopeService;
 use App\Support\NestErps;
@@ -22,6 +23,7 @@ use App\Support\PosLocale;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -943,6 +945,119 @@ class HealthLabWorkflowTest extends TestCase
             'result_version' => 1,
         ])->assertUnprocessable()->assertJsonValidationErrors('result');
         $this->get(route('health.lab.orders.report', $order))->assertOk();
+    }
+
+    public function test_age_and_sex_ranges_use_exact_demographics_freeze_boundaries_and_fail_closed(): void
+    {
+        Carbon::setTestNow('2026-12-07 10:00:00');
+        try {
+            $company = $this->makeWorkspace('lab', 'DEMOGRAPHIC-RANGE');
+            $foreign = $this->makeWorkspace('lab', 'DEMOGRAPHIC-FOREIGN');
+            $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+            $minor = $this->patient($company, 'DEM-17');
+            $minor->update(['gender' => 'male', 'date_of_birth' => '2008-12-08']);
+            $adult = $this->patient($company, 'DEM-18');
+            $adult->update(['gender' => 'male', 'date_of_birth' => '2008-12-07']);
+            $approximate = $this->patient($company, 'DEM-APPROX');
+            $approximate->update(['gender' => 'male', 'age_years' => 18, 'date_of_birth' => null]);
+            $unsupported = $this->patient($company, 'DEM-OTHER');
+            $unsupported->update(['gender' => 'other', 'date_of_birth' => '2000-01-01']);
+            $missingSex = $this->patient($company, 'DEM-NO-SEX');
+            $missingSex->update(['gender' => null, 'date_of_birth' => '2000-01-01']);
+            $legacyPatient = $this->patient($company, 'DEM-LEGACY');
+            $foreignTest = HealthLabTest::withoutGlobalScopes()->create([
+                'company_id' => $foreign->id,
+                'code' => 'FOREIGN-RANGE',
+                'name' => 'Foreign demographic test',
+                'price_paisa' => 100,
+                'reference_range' => ['low' => '1', 'high' => '2', 'critical_low' => null, 'critical_high' => null, 'unit' => 'x'],
+                'is_active' => true,
+            ]);
+
+            $rules = [
+                ['sex' => 'male', 'min_age_years' => '0', 'max_age_years' => '17', 'low' => '10', 'high' => '20', 'critical_low' => '5', 'critical_high' => '25'],
+                ['sex' => 'male', 'min_age_years' => '18', 'max_age_years' => '64', 'low' => '20', 'high' => '30', 'critical_low' => '15', 'critical_high' => '35'],
+                ['sex' => 'female', 'min_age_years' => '0', 'max_age_years' => '130', 'low' => '12', 'high' => '22', 'critical_low' => '6', 'critical_high' => '28'],
+            ];
+            $form = [
+                'code' => 'demographic-demo',
+                'name' => 'Synthetic demographic range',
+                'price' => '100.00',
+                'range_low' => '1',
+                'range_high' => '99',
+                'critical_low' => '0',
+                'critical_high' => '100',
+                'range_unit' => 'mmol/L',
+                'demographic_rules' => $rules,
+                'is_active' => true,
+            ];
+
+            $this->actingAs($owner, 'health');
+            $overlap = $rules;
+            $overlap[1]['min_age_years'] = '17';
+            $this->postJson(route('health.lab.catalogue.store'), array_replace($form, ['demographic_rules' => $overlap]))
+                ->assertUnprocessable()->assertJsonValidationErrors('demographic_rules');
+            $this->post(route('health.lab.catalogue.store'), $form)->assertRedirect(route('health.lab.catalogue'));
+            $test = HealthLabTest::query()->where('code', 'DEMOGRAPHIC-DEMO')->sole();
+            $this->assertCount(3, $test->reference_range['demographic_rules']);
+            $this->get(route('health.lab.catalogue'))->assertOk()->assertSee('3 demographic rules');
+
+            foreach ([$minor, $adult] as $patient) {
+                $this->post(route('health.lab.orders.store'), [
+                    'patient_id' => $patient->id,
+                    'test_ids' => [$test->id],
+                    'request_key' => (string) Str::uuid(),
+                ])->assertRedirect();
+            }
+            $minorItem = HealthLabOrder::query()->where('health_patient_id', $minor->id)->sole()->items()->sole();
+            $adultItem = HealthLabOrder::query()->where('health_patient_id', $adult->id)->sole()->items()->sole();
+            $this->assertSame('10', $minorItem->reference_range['low']);
+            $this->assertSame(17, $minorItem->reference_range['demographic_rule']['age_years_at_order']);
+            $this->assertSame('20', $adultItem->reference_range['low']);
+            $this->assertSame(18, $adultItem->reference_range['demographic_rule']['age_years_at_order']);
+            $this->assertArrayNotHasKey('demographic_rules', $adultItem->reference_range);
+            $this->assertArrayNotHasKey('date_of_birth', $adultItem->reference_range['demographic_rule']);
+            $this->assertSame([
+                'interpretation' => 'critical_high', 'reference' => '20 – 30', 'unit' => 'mmol/L',
+            ], HealthLabReferenceRange::interpret($adultItem->reference_range, '35'));
+
+            $changed = $rules;
+            $changed[1] = array_replace($changed[1], ['low' => '200', 'high' => '300', 'critical_low' => '150', 'critical_high' => '350']);
+            $this->patch(route('health.lab.catalogue.update', $test), array_replace($form, [
+                'demographic_rules' => $changed,
+            ]))->assertRedirect(route('health.lab.catalogue'));
+            $this->assertSame('20', $adultItem->fresh()->reference_range['low']);
+
+            foreach ([$approximate, $unsupported, $missingSex] as $patient) {
+                $this->postJson(route('health.lab.orders.store'), [
+                    'patient_id' => $patient->id,
+                    'test_ids' => [$test->id],
+                    'request_key' => (string) Str::uuid(),
+                ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+            }
+            $this->postJson(route('health.lab.orders.store'), [
+                'patient_id' => $adult->id,
+                'test_ids' => [$foreignTest->id],
+                'request_key' => (string) Str::uuid(),
+            ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+            $this->assertDatabaseCount('health_lab_orders', 2);
+
+            $legacyForm = array_replace($form, [
+                'code' => 'legacy-generic', 'name' => 'Legacy generic range', 'demographic_rules' => [],
+            ]);
+            $this->post(route('health.lab.catalogue.store'), $legacyForm)->assertRedirect(route('health.lab.catalogue'));
+            $legacy = HealthLabTest::query()->where('code', 'LEGACY-GENERIC')->sole();
+            $this->post(route('health.lab.orders.store'), [
+                'patient_id' => $legacyPatient->id,
+                'test_ids' => [$legacy->id],
+                'request_key' => (string) Str::uuid(),
+            ])->assertRedirect();
+            $legacyItem = HealthLabOrder::query()->where('health_patient_id', $legacyPatient->id)->sole()->items()->sole();
+            $this->assertSame($legacy->reference_range, $legacyItem->reference_range);
+            $this->assertArrayNotHasKey('demographic_rule', $legacyItem->reference_range);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company

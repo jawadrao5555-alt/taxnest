@@ -25,11 +25,13 @@ class PosAgentDevice extends Model
         'printers_reported_at',
         'receipt_printer',
         'local_fbr_ims',
+        'monitoring',
     ];
 
     protected $casts = [
         'printers' => 'array',
         'local_fbr_ims' => 'array',
+        'monitoring' => 'array',
         'last_seen_at' => 'datetime',
         'printers_reported_at' => 'datetime',
     ];

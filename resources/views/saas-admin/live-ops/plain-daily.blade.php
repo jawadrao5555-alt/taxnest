@@ -30,6 +30,11 @@
         ur: ['خلاصہ کاپی کریں','کاپی ہو گیا','متن منتخب ہے۔ خود کاپی کریں۔','تمام نکات','بھیجنے کے لیے نکتہ منتخب کریں','صرف نیچے والا متن کاپی ہوگا۔ بھیجنے سے پہلے پڑھ لیں۔ تکنیکی تفصیل الگ ہے۔'],
         roman: ['Summary copy karein','Copy ho gaya','Text select hai. Khud copy karein.','Tamam masail','Kya share karna hai','Sirf neeche wala text copy hoga. Bhejne se pehle parh lein. Technical tafseel alag hai.']
     };
+    const changed = {
+        en: 'The preview changed. Copy the current text again before sharing.',
+        ur: 'متن بدل گیا ہے۔ بھیجنے سے پہلے موجودہ متن دوبارہ کاپی کریں۔',
+        roman: 'Text badal gaya hai. Bhejne se pehle naya text dobara copy karein.'
+    };
     function show() {
         const report = reports[language.value];
         const lines = item.value === 'all' ? report.items : [report.items[Number(item.value)]];
@@ -58,12 +63,22 @@
     };
     item.onchange = show;
     copy.onclick = async () => {
+        // Clipboard permission can take long enough for the selection to change.
+        const text = preview.value;
+        copy.disabled = true;
+        status.textContent = '';
         try {
-            await navigator.clipboard.writeText(preview.value);
-            status.textContent = labels[language.value][1];
+            await navigator.clipboard.writeText(text);
+            status.textContent = preview.value === text ? labels[language.value][1] : changed[language.value];
         } catch {
+            if (preview.value !== text) {
+                status.textContent = changed[language.value];
+                return;
+            }
             preview.focus(); preview.select();
             status.textContent = labels[language.value][2];
+        } finally {
+            copy.disabled = false;
         }
     };
     render();

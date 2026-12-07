@@ -63,3 +63,7 @@ The shareable summary flags gaps in five-minute readings, unavailable history an
 An isolated SQLite run used one synthetic shop, 5,001 same-day POS rows and 31 warm reads of AdminDailyEvidence with query logging. SQL calls fell from 107 to 69 per read. Median time changed from 5.44 to 4.67 ms and p95 from 5.79 to 7.70 ms. This small run demonstrates fewer queries. It cannot establish a latency improvement or predict production performance.
 
 Before release repeat on representative isolated MariaDB data across products, including sparse dates, concurrent reads and the widest allowed range. Check query plans and tail latency. Move costly scans out of the request if necessary. The soft deadline cannot interrupt an individual scan.
+
+## Verify sharing when clipboard permission is delayed
+
+Run `node --test scripts/tests/live-ops-summary-browser.test.mjs` in the isolated browser environment. The test uses synthetic translations and a simulated clipboard at 390 and 1280 pixels. It complements the PHP report and redaction tests. If the selected language or finding changes during a copy, the earlier text may already be on the clipboard. Copy the current preview again before sharing. A rejected write selects text manually only if the original preview is still displayed.

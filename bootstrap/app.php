@@ -25,11 +25,18 @@ use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
-        web: __DIR__.'/../routes/web.php',
+        web: [
+            __DIR__.'/../routes/web.php',
+            __DIR__.'/../routes/website-clients.php',
+            __DIR__.'/../routes/upcoming-products.php',
+        ],
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Keep pasted TSV/CSV edge delimiters for strict import validation.
+        $middleware->trimStrings(except: [fn ($request) => $request->is('health/lab/transfer')]);
+
         // Cloudflare in front of the origin: restore the real visitor IP from
         // CF-Connecting-IP (only when the peer is a genuine CF edge, or the
         // host's remoteip layer already restored it — spoof-safe either way).
@@ -192,8 +199,11 @@ return Application::configure(basePath: dirname(__DIR__))
             if (str_starts_with($path, 'fbr-pos/') || $path === 'fbr-pos') {
                 return redirect(auth('fbrpos')->check() ? '/fbr-pos/dashboard' : '/fbr-pos/login')->with('error', $message);
             }
-            if (str_starts_with($path, 'health/') || $path === 'health') {
-                return redirect(auth('health')->check() ? '/health/dashboard' : '/health/login')->with('error', $message);
+            if ($vertical = \App\Support\NestErps::verticalForPath($path)) {
+                $guard = \App\Support\NestErps::guardFor($vertical);
+                $destination = auth($guard)->check() ? 'dashboard_path' : 'login_path';
+
+                return redirect(\App\Support\NestErps::verticalValue($vertical, $destination))->with('error', $message);
             }
             if (str_starts_with($path, 'admin/') || $path === 'admin') {
                 return redirect(auth('admin')->check() ? '/admin/dashboard' : '/admin/login')->with('error', $message);
@@ -251,6 +261,14 @@ return Application::configure(basePath: dirname(__DIR__))
                     return redirect()->back()->with('error', 'Your session expired. Please try again.');
                 }
                 return redirect('/health/login')->with('error', 'Session expired. Please log in again.');
+            }
+
+            if (\App\Support\NestErps::verticalForPath($path) === \App\Support\NestErps::SCHOOL) {
+                if (auth(\App\Support\SchoolErpPanel::GUARD)->check()) {
+                    return redirect()->back()->with('error', 'Your session expired. Please try again.');
+                }
+
+                return redirect(\App\Support\SchoolErpPanel::LOGIN_PATH)->with('error', 'Session expired. Please log in again.');
             }
 
             if (auth()->check()) {

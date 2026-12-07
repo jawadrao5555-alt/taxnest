@@ -1,7 +1,7 @@
-title: "School aur Hospital mein wohi FBR Settings"
-audience: fbr_pos
+title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
+audience: pos
 type: improvement
 points:
-  - "School aur Hospital ki Settings mein FBR Integration Settings kholein. Yahan baqi FBR POS categories wala poora setup milega."
-  - "FBR ON/OFF, Submission Mode, POS configuration, Test Connection aur Desktop Agent ki settings aik hi jagah hain."
-  - "Pehle se saved settings mehfooz hain. Purani receipts apne asal submission mode aur POS ID ke sath rahengi."
+  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
+  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
+  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."

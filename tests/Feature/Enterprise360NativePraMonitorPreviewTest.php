@@ -1,0 +1,142 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\Branch;
+use App\Models\Company;
+use App\Models\PosDayCloseReport;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class Enterprise360NativePraMonitorPreviewTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const COMMAND = 'enterprise360:preview-monitor';
+
+    private const BUSINESS_DATE = '2026-11-12';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->travelTo(Carbon::parse('2026-11-13 06:00:00', 'Asia/Karachi'));
+    }
+
+    public function test_local_owner_preview_reads_the_exact_frozen_amount_from_its_own_company(): void
+    {
+        $company = $this->company('One');
+        $owner = $this->user($company);
+        $foreign = $this->company('Two');
+        $this->report($company, '1042.17');
+        $this->report($foreign, '9341.22');
+
+        DB::enableQueryLog();
+        try {
+            $result = $this->preview($owner);
+            foreach (DB::getQueryLog() as $query) {
+                self::assertStringStartsWith('select', strtolower(ltrim($query['query'])));
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+
+        self::assertSame('complete', $result['coverage']);
+        self::assertSame('104217', $result['net_paisa']);
+        self::assertSame([$company->id], array_column($result['installations'], 'installation_id'));
+        self::assertSame(self::BUSINESS_DATE, $result['business_date']);
+        self::assertSame('PRA POS frozen Z-report totals', $result['source']);
+        self::assertDatabaseCount('pos_day_close_reports', 2);
+    }
+
+    public function test_absent_close_or_branch_coverage_withholds_the_total_while_a_frozen_zero_is_known(): void
+    {
+        $company = $this->company('One');
+        $owner = $this->user($company);
+
+        $missing = $this->preview($owner);
+        self::assertSame('unavailable', $missing['coverage']);
+        self::assertNull($missing['net_paisa']);
+        self::assertSame('unknown', $missing['installations'][0]['status']);
+
+        $this->report($company, '0.00');
+        $zero = $this->preview($owner);
+        self::assertSame('complete', $zero['coverage']);
+        self::assertSame('0', $zero['net_paisa']);
+
+        Branch::create(['company_id' => $company->id, 'name' => 'Synthetic outlet', 'code' => 'QA']);
+        $branch = $this->preview($owner);
+        self::assertSame('unavailable', $branch['coverage']);
+        self::assertNull($branch['net_paisa']);
+    }
+
+    public function test_inactive_staff_and_owners_outside_pra_pos_do_not_receive_evidence(): void
+    {
+        $company = $this->company('One');
+        $this->report($company, '48.00');
+        $staff = $this->user($company, 'employee');
+        $inactive = $this->user($company, 'company_admin', false);
+        $otherProduct = $this->user($this->company('DI', 'di'));
+
+        foreach ([$staff, $inactive, $otherProduct] as $user) {
+            $this->artisan(self::COMMAND, ['--owner-id' => $user->id, '--date' => self::BUSINESS_DATE])
+                ->expectsOutput('The selected user must be an active PRA POS company owner.')
+                ->assertFailed();
+        }
+    }
+
+    public function test_open_future_and_invalid_days_are_rejected_before_reading_a_close(): void
+    {
+        $owner = $this->user($this->company('One'));
+
+        foreach (['2026-11-13', '2026-11-14', '2026-02-30'] as $date) {
+            $this->artisan(self::COMMAND, ['--owner-id' => $owner->id, '--date' => $date])
+                ->expectsOutput('Choose a past business date in YYYY-MM-DD format.')
+                ->assertFailed();
+        }
+    }
+
+    private function company(string $name, string $product = 'pos'): Company
+    {
+        return Company::create([
+            'name' => 'Synthetic Monitor '.$name,
+            'ntn' => 'SYNTH-MON-'.$name,
+            'product_type' => $product,
+            'status' => 'approved',
+            'company_status' => 'active',
+        ]);
+    }
+
+    private function user(Company $company, string $role = 'company_admin', bool $active = true): User
+    {
+        return User::factory()->create(['company_id' => $company->id, 'role' => $role, 'is_active' => $active]);
+    }
+
+    private function report(Company $company, string $amount): void
+    {
+        PosDayCloseReport::create([
+            'company_id' => $company->id,
+            'branch_id' => PosDayCloseReport::NO_BRANCH,
+            'report_date' => self::BUSINESS_DATE,
+            'report_number' => 'QA-Z-00001',
+            'total_amount' => $amount,
+        ]);
+    }
+
+    private function preview(User $actor): array
+    {
+        self::assertSame(0, Artisan::call(self::COMMAND, [
+            '--owner-id' => $actor->id,
+            '--date' => self::BUSINESS_DATE,
+        ]));
+
+        return json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
+    }
+}

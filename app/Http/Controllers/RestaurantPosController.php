@@ -12,7 +12,9 @@ use App\Models\PosTransactionItem;
 use App\Models\RestaurantTable;
 use App\Models\RestaurantOrder;
 use App\Services\PosCustomerSpend;
+use App\Services\PosSaleReplay;
 use App\Services\RestaurantOrderPaymentCalculator;
+use App\Support\PosFulfillment;
 use App\Models\RestaurantOrderItem;
 use App\Models\ProductRecipe;
 use App\Models\Ingredient;
@@ -159,6 +161,8 @@ class RestaurantPosController extends Controller
         $company = Company::find($companyId);
         $user = Auth::guard('pos')->user();
 
+        $heldBillingScope = $user->posBillingScopeExplicit();
+
         // T006 — `manual` item_type allows cashier-typed cart lines with no product master
         // (Enter-fallback when no product matches search). item_id is null; item_name +
         // unit_price are required and bounded. For product/service, item_id remains required.
@@ -202,6 +206,7 @@ class RestaurantPosController extends Controller
                 ->with(['items', 'table'])
                 ->first();
             if ($existingOrder) {
+                abort_unless($existingOrder->allowsHeldBillingStream($heldBillingScope), 403, __('This order belongs to a different billing stream.'));
                 Log::info('[HOLD] Replayed by hold_uuid — order already held', ['order_id' => $existingOrder->id, 'hold_uuid' => $holdUuid]);
                 return response()->json([
                     'success'           => true,
@@ -224,29 +229,9 @@ class RestaurantPosController extends Controller
         // handling (receipt popup + print chain). withoutGlobalScope: archived
         // bills still dedupe. Schema guard = deploy-before-migrate window.
         $holdPayUuid = trim((string) $request->input('pay_uuid', ''));
-        if ($holdPayUuid !== '' && \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'offline_uuid')) {
-            $existingTxn = PosTransaction::withoutGlobalScope('hide_archived')
-                ->where('company_id', $companyId)
-                ->where('offline_uuid', $holdPayUuid)
-                ->first();
-            if ($existingTxn) {
-                $originalOrder = RestaurantOrder::where('company_id', $companyId)
-                    ->where('pos_transaction_id', $existingTxn->id)
-                    ->first();
-                Log::info('[HOLD] Replayed by pay_uuid — sale already billed', ['transaction_id' => $existingTxn->id, 'pay_uuid' => $holdPayUuid]);
-                return response()->json([
-                    'success' => true,
-                    'already_paid' => true,
-                    'order_id' => $originalOrder?->id,
-                    'message' => "Payment received. Invoice: {$existingTxn->invoice_number}",
-                    'transaction_id' => $existingTxn->id,
-                    'invoice_number' => $existingTxn->invoice_number,
-                    'total_amount' => (float) $existingTxn->total_amount,
-                    ...\App\Support\PosFulfillment::paymentResponse($existingTxn),
-                    'pra_invoice_number' => $existingTxn->pra_invoice_number,
-                    'pra_status' => $existingTxn->pra_status,
-                ]);
-            }
+        $holdPayUuidUsable = $holdPayUuid !== '' && Schema::hasColumn('pos_transactions', 'offline_uuid');
+        if ($holdPayUuidUsable && ($paid = $this->paidHoldReplay($request, (int) $companyId, $holdPayUuid, $heldBillingScope))) {
+            return $paid;
         }
 
         // PARKING BELONGS TO EVERY ORDER TYPE (owner, ZFC PIZZA POINT, 25 Aug 2026).
@@ -485,9 +470,15 @@ class RestaurantPosController extends Controller
             $totalAmount = (float) round($subtotal - $discountAmount + $taxAmount);
         }
 
+        $transactionLevelBeforeHold = DB::transactionLevel();
         DB::beginTransaction();
         try {
             $lockedPromotionCompany = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+            if ($holdPayUuidUsable && ($paid = $this->paidHoldReplay($request, (int) $companyId, $holdPayUuid, $heldBillingScope, true))) {
+                DB::rollBack();
+
+                return $paid;
+            }
             \App\Services\PosPromotions::assertRowsCurrent(array_map(fn ($r) => ['type'=>$r['item_type'], 'item_id'=>$r['item_id'], 'promotion_snapshot'=>$r['promotion_snapshot'] ?? null], $resolvedItems), $lockedPromotionCompany);
             // Phase 5 — KOT tracking. If this is a re-send (recalled order)
             // carry the prior print count forward so the new ticket prints "UPDATED".
@@ -520,6 +511,10 @@ class RestaurantPosController extends Controller
                     ->first();
                 if (!$oldOrder) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['recalled_order_id' => 'This held order changed or is unavailable. Reload it before saving.']);
+                }
+                if (!$oldOrder->allowsHeldBillingStream($heldBillingScope)) {
+                    DB::rollBack();
+                    return response()->json(['success' => false, 'message' => __('This order belongs to a different billing stream.')], 403);
                 }
                 if ($oldOrder) {
                     $carriedKotCount = (int) ($oldOrder->kot_print_count ?? 0);
@@ -610,6 +605,10 @@ class RestaurantPosController extends Controller
             // migrate window OR test schemas that don't define the column).
             // Including the key with null when the column is absent causes a
             // SQL "unknown column" error — never a silent no-op.
+            $selectedId = $request->filled('customer_id') ? (int) $request->customer_id : null;
+            $savedContact = $selectedId !== null && (int) ($oldOrder->customer_id ?? 0) === $selectedId ? $oldOrder : null;
+            \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone((int) $companyId, $selectedId, $request->input('customer_phone'), $savedContact);
+
             $orderCreateData = [
                 'company_id' => $companyId,
                 'order_number' => $orderNumber,
@@ -619,7 +618,7 @@ class RestaurantPosController extends Controller
                 'status' => 'held',
                 'customer_id' => $request->customer_id,
                 'customer_name' => $request->customer_name,
-                'customer_phone' => $request->customer_phone,
+                'customer_phone' => $savedContact ? $savedContact->customer_phone : $request->customer_phone,
                 // Task 183: delivery-address snapshot on the HELD row (FBR Task 170
                 // parity) — recall restores it; pay falls back to it when the screen
                 // doesn't resend one.
@@ -660,6 +659,11 @@ class RestaurantPosController extends Controller
             }
             if (Schema::hasColumn('restaurant_orders', 'delivery_collection_mode')) {
                 $orderCreateData['delivery_collection_mode'] = $request->input('delivery_collection_mode');
+            }
+            if (Schema::hasColumn('restaurant_orders', 'held_billing_stream')) {
+                $orderCreateData['held_billing_stream'] = $oldOrder
+                    ? $oldOrder->held_billing_stream
+                    : ($heldBillingScope === 'both' ? null : $heldBillingScope);
             }
             $order = RestaurantOrder::create($orderCreateData);
 
@@ -884,8 +888,10 @@ class RestaurantPosController extends Controller
                 'kot_void_queued' => $kotVoidQueued,
                 'kot_void_url'    => $kotVoidUrl,
             ]);
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            DB::rollBack();
+        } catch (\Illuminate\Validation\ValidationException|\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            if (DB::transactionLevel() > $transactionLevelBeforeHold) {
+                DB::rollBack();
+            }
             throw $e;
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             // Task 1001: DUPLICATE-KEY RACE — two requests carrying the same
@@ -902,6 +908,7 @@ class RestaurantPosController extends Controller
                     ->with(['items', 'table'])
                     ->first();
                 if ($winner) {
+                    abort_unless($winner->allowsHeldBillingStream($heldBillingScope), 403, __('This order belongs to a different billing stream.'));
                     Log::info('[HOLD] Duplicate-key race resolved — returning winner', ['order_id' => $winner->id, 'hold_uuid' => $holdUuid]);
                     return response()->json([
                         'success'          => true,
@@ -920,6 +927,41 @@ class RestaurantPosController extends Controller
             Log::error('Hold order failed: ' . $e->getMessage());
             return response()->json(['success' => false, 'message' => 'Failed to hold order. Please try again.'], 500);
         }
+    }
+
+    private function paidHoldReplay(Request $request, int $companyId, string $uuid, string $scope, bool $lock = false)
+    {
+        $bill = PosTransaction::withoutGlobalScope('hide_archived')
+            ->where('company_id', $companyId)
+            ->where('offline_uuid', $uuid)
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->first();
+
+        if (!$bill) {
+            $marker = PosSaleReplay::find('pos', $companyId, $uuid, $lock);
+
+            return $marker ? $this->archivedPayReplay($request, $marker, $scope, true) : null;
+        }
+
+        $this->assertLivePayReplay($request, $bill, $scope);
+        $originalOrder = RestaurantOrder::where('company_id', $companyId)
+            ->where('pos_transaction_id', $bill->id)
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->first();
+        abort_if($originalOrder && !$originalOrder->allowsHeldBillingStream($scope), 403, __('This order belongs to a different billing stream.'));
+
+        return response()->json([
+            'success' => true,
+            'already_paid' => true,
+            'order_id' => $originalOrder?->id,
+            'message' => "Payment received. Invoice: {$bill->invoice_number}",
+            'transaction_id' => $bill->id,
+            'invoice_number' => $bill->invoice_number,
+            'total_amount' => (float) $bill->total_amount,
+            ...PosFulfillment::paymentResponse($bill),
+            'pra_invoice_number' => $bill->pra_invoice_number,
+            'pra_status' => $bill->pra_status,
+        ]);
     }
 
     public function deleteOrder(Request $request, $orderId)
@@ -1162,8 +1204,30 @@ class RestaurantPosController extends Controller
             ->with('items')
             ->findOrFail((int) $orderId);
 
+        abort_unless($order->allowsHeldBillingStream(auth('pos')->user()?->posBillingScopeExplicit() ?? 'both'), 403, __('This order belongs to a different billing stream.'));
         \App\Services\PosPromotions::assertHeldCurrent($order, $company);
         $quote = RestaurantOrderPaymentCalculator::calculate($order, $company, $validated['payment_method']);
+        $cash = [];
+        if ($quote['payment_method'] === 'cash') {
+            $mode = $order->delivery_collection_mode ?? ($order->order_type === 'delivery' ? 'rider' : 'counter');
+            $riderDue = 0;
+            if (Schema::hasColumn('pos_transactions', 'has_delivery_items')
+                && PosFulfillment::hasDelivery($order->items, $order->order_type)
+                && PosFulfillment::isExplicit($order->items)) {
+                $riderDue = PosFulfillment::collectionAmount(
+                    $quote['total_amount'],
+                    $order->items,
+                    $mode,
+                    max(0, $quote['discount_ratio']),
+                    $quote['tax_rate'],
+                    $quote['tax_inclusive']
+                );
+            }
+            $cash = [
+                'delivery_collection_mode' => $mode,
+                'counter_cash_due' => round($quote['total_amount'] - $riderDue, 2),
+            ];
+        }
 
         return response()->json([
             'success' => true,
@@ -1174,6 +1238,7 @@ class RestaurantPosController extends Controller
             'discount_amount' => $quote['discount_amount'],
             'tax_amount' => $quote['tax_amount'],
             'total_amount' => $quote['total_amount'],
+            ...$cash,
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     }
 
@@ -1236,7 +1301,7 @@ class RestaurantPosController extends Controller
         // attempts) must still dedupe. Schema guard = deploy-before-migrate window.
         $payUuid = trim((string) $request->input('pay_uuid', ''));
         $payUuidUsable = $payUuid !== '' && \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'offline_uuid');
-        if ($payUuidUsable && ($replay = $this->replayPayByUuid($companyId, $payUuid, $orderId))) {
+        if ($payUuidUsable && ($replay = $this->replayPayByUuid($request, (int) $companyId, $payUuid, $orderId))) {
             return $replay;
         }
 
@@ -1244,11 +1309,16 @@ class RestaurantPosController extends Controller
             ->with('items')
             ->findOrFail($orderId);
 
+        $billingScope = $user?->posBillingScopeExplicit() ?? 'both';
+        if (!$order->allowsHeldBillingStream($billingScope)) {
+            return response()->json(['success' => false, 'message' => __('This order belongs to a different billing stream.')], 403);
+        }
+
         if ($order->status === 'completed') {
             // Task 994 review fix: a same-order retry can land here when the
             // first request committed AFTER the early replay lookup above ran —
             // if OUR uuid produced the bill, replay it instead of a dead 400.
-            if ($payUuidUsable && ($replay = $this->replayPayByUuid($companyId, $payUuid, $orderId))) {
+            if ($payUuidUsable && ($replay = $this->replayPayByUuid($request, (int) $companyId, $payUuid, $orderId))) {
                 return $replay;
             }
             return response()->json(['success' => false, 'message' => 'Order already paid'], 400);
@@ -1368,7 +1438,6 @@ class RestaurantPosController extends Controller
         // AND reporting-OFF finals. Guards direct POSTs; UI hides the buttons.
         // Task 1186: EXPLICIT scope only — the derived default (visibility)
         // must never block a sale-time write (hold/pay/provisional).
-        $billingScope = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
         if ($billingScope === 'pra' && $initialPraStatus !== 'pending') {
             return response()->json(['success' => false, 'message' => __('pos.billing_scope_pra_only')], 403);
         }
@@ -1379,18 +1448,20 @@ class RestaurantPosController extends Controller
         // ── Bill Number Style (owner request 07 Aug 2026) — mirrors storeInvoice ──
         $billTokenFields = [];
         $billStream = $initialPraStatus === 'pending' ? 'pra' : 'local';
-        $billStyleCol = $billStream === 'pra' ? 'pra_number_style' : 'local_number_style';
-        if (\App\Support\PosBillNumberStyle::needsToken($company->{$billStyleCol} ?? 'serial')
-            && \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'bill_token')) {
-            $payBillToken = \App\Services\OrderTokenService::nextBillToken($companyId, $billStream);
-            if ($payBillToken !== null) {
-                $billTokenFields = ['bill_token' => $payBillToken];
-            }
+        if (!$order->allowsHeldBillingStream($billStream)) {
+            return response()->json(['success' => false, 'message' => __('This order belongs to a different billing stream.')], 403);
         }
-
+        $transactionLevelBeforePay = DB::transactionLevel();
         DB::beginTransaction();
         try {
             $lockedPromotionCompany = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+            // Company-level lock is shared with direct POS sale writes. Re-check
+            // the durable marker before paying even if the retry re-held another order.
+            if ($payUuidUsable && PosSaleReplay::find('pos', (int) $companyId, $payUuid, true)) {
+                DB::rollBack();
+
+                return $this->replayPayByUuid($request, (int) $companyId, $payUuid, $orderId);
+            }
             \App\Services\PosStaffDiscount::assertOrderAvailable((int) $companyId, (int) $orderId);
             // ── Single-winner guard (Table Board, Jul 2026) ──────────────────
             // Cross-terminal pays are first-class now (sale-screen Table Board):
@@ -1411,13 +1482,17 @@ class RestaurantPosController extends Controller
                 // is exactly the lost-response window pay_uuid exists to close.
                 // The winner has committed (lock released), so the uuid lookup
                 // now sees its bill and replays the original success payload.
-                if ($payUuidUsable && ($replay = $this->replayPayByUuid($companyId, $payUuid, $orderId))) {
+                if ($payUuidUsable && ($replay = $this->replayPayByUuid($request, (int) $companyId, $payUuid, $orderId))) {
                     return $replay;
                 }
                 return response()->json([
                     'success' => false,
                     'message' => 'This order was already settled or cancelled on another terminal — refresh the table board.',
                 ], 409);
+            }
+            if (!$freshOrder->allowsHeldBillingStream($billStream)) {
+                DB::rollBack();
+                return response()->json(['success' => false, 'message' => __('This order belongs to a different billing stream.')], 403);
             }
             if (!$request->boolean('save_as_provisional')) \App\Services\ProspectiveQuotaGuard::assertPra((int)$companyId);
             // ONLINE-PAYMENT GATE, RE-CHECKED UNDER THE LOCK. The pre-txn check
@@ -1456,6 +1531,15 @@ class RestaurantPosController extends Controller
                     'message' => 'Insufficient stock: ' . implode(', ', $stockErrors),
                 ], 400);
             }
+            $billStyleCol = $billStream === 'pra' ? 'pra_number_style' : 'local_number_style';
+            if (\App\Support\PosBillNumberStyle::needsToken($company->{$billStyleCol} ?? 'serial')
+                && \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'bill_token')) {
+                $payBillToken = \App\Services\OrderTokenService::nextBillToken($companyId, $billStream);
+                if ($payBillToken !== null) {
+                    $billTokenFields = ['bill_token' => $payBillToken];
+                }
+            }
+
             // Serial split (owner rule Jul 2026): POS fiscal serials only for bills
             // actually reported to PRA; provisionals AND reporting-OFF finals use
             // the L-series (mirrors PosController::storeInvoice).
@@ -1654,6 +1738,10 @@ class RestaurantPosController extends Controller
                 $this->updateCustomerStats($order->customer_id, $totalAmount);
             }
 
+            if ($payUuidUsable) {
+                PosSaleReplay::remember('pos', $transaction, $payUuid);
+            }
+
             DB::commit();
 
             // Slow-bill diagnosis (ZFC video, 1 Aug 2026: "30 sec Creating bill"):
@@ -1753,10 +1841,16 @@ class RestaurantPosController extends Controller
                 'kot_order_id' => $kotPending ? $order->id : null,
                 'wa_phone' => $waShare['wa_phone'],
                 'share_url' => $waShare['share_url'],
+                'wa_customer_name' => $waShare['wa_customer_name'] ?? null,
             ]);
         } catch (\Throwable $e) {
-            DB::rollBack();
-            if ($e instanceof \Illuminate\Validation\ValidationException) throw $e;
+            if (DB::transactionLevel() > $transactionLevelBeforePay) {
+                DB::rollBack();
+            }
+            if ($e instanceof \Illuminate\Validation\ValidationException
+                || $e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                throw $e;
+            }
             // Task 994 review fix: DUPLICATE-KEY RECOVERY. Two same-uuid pays can
             // both pass the pre-create checks when they target DIFFERENT order
             // rows (original + a ghost re-hold — the row lock can't serialize
@@ -1767,10 +1861,12 @@ class RestaurantPosController extends Controller
                 && $e instanceof \Illuminate\Database\QueryException
                 && str_contains($e->getMessage(), 'offline_uuid')) {
                 try {
-                    if ($replay = $this->replayPayByUuid($companyId, $payUuid, $orderId)) {
+                    if ($replay = $this->replayPayByUuid($request, (int) $companyId, $payUuid, $orderId)) {
                         Log::info('[PAY] Duplicate pay_uuid insert recovered into replay', ['pay_uuid' => $payUuid, 'order_id' => $orderId]);
                         return $replay;
                     }
+                } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $re) {
+                    throw $re;
                 } catch (\Throwable $re) {
                     Log::warning('[PAY] Duplicate-key replay recovery failed: ' . $re->getMessage());
                 }
@@ -1805,20 +1901,28 @@ class RestaurantPosController extends Controller
      * withoutGlobalScope: an already-archived bill (day-close ran between
      * attempts) must still dedupe.
      */
-    private function replayPayByUuid($companyId, string $payUuid, $retryOrderId = null)
+    private function replayPayByUuid(Request $request, int $companyId, string $payUuid, $retryOrderId = null)
     {
         $existingTxn = PosTransaction::withoutGlobalScope('hide_archived')
             ->where('company_id', $companyId)
             ->where('offline_uuid', $payUuid)
             ->when(DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())
             ->first();
+        $scope = $request->user('pos')?->posBillingScopeExplicit() ?? 'both';
         if (!$existingTxn) {
-            return null;
+            $marker = PosSaleReplay::find('pos', $companyId, $payUuid);
+
+            return $marker ? $this->archivedPayReplay($request, $marker, $scope) : null;
         }
+
+        $this->assertLivePayReplay($request, $existingTxn, $scope);
         $originalOrder = RestaurantOrder::where('company_id', $companyId)
             ->where('pos_transaction_id', $existingTxn->id)
             ->when(DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())
             ->first();
+        if ($originalOrder && !$originalOrder->allowsHeldBillingStream($scope)) {
+            return response()->json(['success' => false, 'message' => __('This order belongs to a different billing stream.')], 403);
+        }
         // Ghost tidy (best-effort, never blocks the replay): the retry's re-hold
         // may have minted a duplicate 'held' order — cancel it and free its table
         // so it doesn't linger on KDS / the held list / the table board.
@@ -1827,7 +1931,8 @@ class RestaurantPosController extends Controller
                 $ghost = RestaurantOrder::where('company_id', $companyId)
                     ->whereIn('status', ['held', 'preparing', 'ready'])
                     ->find($retryOrderId);
-                if ($ghost) {
+                if ($ghost && $ghost->allowsHeldBillingStream($scope)
+                    && ($ghost->held_billing_stream === null || $ghost->held_billing_stream === $originalOrder?->held_billing_stream)) {
                     $ghost->update(['status' => 'cancelled']);
                     if ($ghost->table_id) {
                         $otherActive = RestaurantOrder::where('company_id', $companyId)
@@ -1879,7 +1984,34 @@ class RestaurantPosController extends Controller
             'pra_status' => $existingTxn->pra_status,
             'wa_phone' => $waShare['wa_phone'],
             'share_url' => $waShare['share_url'],
+            'wa_customer_name' => $waShare['wa_customer_name'] ?? null,
         ]);
+    }
+
+    private function assertLivePayReplay(Request $request, PosTransaction $bill, string $scope): void
+    {
+        PosSaleReplay::assertBranch($bill->branch_id === null ? null : (int) $bill->branch_id, $request);
+        abort_unless($bill->allowedForBillingScope($scope) && $bill->allowedForCashierIsolationOf($request->user('pos')), 403);
+    }
+
+    private function archivedPayReplay(Request $request, object $marker, string $scope, bool $hold = false)
+    {
+        // A durable marker does not retarget an order, reprint, or expose a
+        // purged bill. Apply the same bill stream/cashier checks as live replay.
+        $accepted = new PosTransaction;
+        $accepted->forceFill([
+            'invoice_mode' => $marker->invoice_mode,
+            'pra_status' => $marker->fiscal_status,
+            'created_by' => $marker->created_by,
+        ]);
+        abort_unless($accepted->allowedForBillingScope($scope) && $accepted->allowedForCashierIsolationOf($request->user('pos')), 403);
+
+        $response = PosSaleReplay::respond($request, $marker, 'pos.transactions');
+        if ($hold && $response instanceof \Illuminate\Http\JsonResponse) {
+            $response->setData($response->getData(true) + ['already_paid' => true]);
+        }
+
+        return $response;
     }
 
     private function validateStockForOrder($companyId, $order, $lock = false)
@@ -1963,21 +2095,9 @@ class RestaurantPosController extends Controller
             return response()->json(['customers' => []]);
         }
 
-        // Pizza Master (Aug 2026): cashiers type numbers with dashes/spaces (03001-1234567)
-        // and old rows may be STORED with separators too — match on digits-only both sides.
-        // Phone-only grammar gate (same as client isPhoneLike): letters = name search, never phone.
-        $digits = preg_match('/^[0-9+()\s\-]+$/', trim($q)) ? preg_replace('/\D+/', '', $q) : '';
-        $customers = PosCustomer::where('company_id', $companyId)
-            ->where('is_active', true)
-            ->where(function ($query) use ($q, $digits) {
-                $query->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($q) . '%'])
-                    ->orWhereRaw('LOWER(phone) LIKE ?', ['%' . strtolower($q) . '%']);
-                if (strlen($digits) >= 4) {
-                    $query->orWhere(fn ($phoneQuery) => \App\Services\PosCustomerPhoneIdentity::constrain($phoneQuery, 'phone', $q));
-                }
-            })
-            ->limit(8)
-            ->get(['id', 'name', 'phone', 'email', 'address']);
+        [$customers, $ambiguous] = \App\Services\PosCustomerPhoneIdentity::checkoutSearch(
+            (int) $companyId, trim($q), ['id', 'name', 'phone', 'email', 'address']
+        );
 
         $result = [];
         foreach ($customers as $c) {
@@ -2005,7 +2125,7 @@ class RestaurantPosController extends Controller
             ];
         }
 
-        return response()->json(['customers' => $result]);
+        return response()->json(['customers' => $result, 'ambiguous' => $ambiguous]);
     }
 
     public function customerStore(Request $request)
@@ -2020,62 +2140,17 @@ class RestaurantPosController extends Controller
             'name' => 'nullable|string|max:255',
             'phone' => ['required','string','max:30','regex:/^[0-9+().\s-]+$/u'],
             'address' => 'nullable|string|max:500',
+            'email' => 'nullable|email|max:255',
         ]);
 
-        // Dedupe on the DIGITS, not the typed string. Two tills, an offline
-        // replay and a walk-in re-save all reach this method with the same
-        // number written differently (0300-1234567 / 0300 1234567 / +923001234567),
-        // and an exact-string match would create a fresh "customer" for each.
-        // The lock closes the last gap: two requests that both find nothing and
-        // both insert. pos_customers has no unique (company_id, phone) index —
-        // adding one would fail on shards that already carry duplicates — so
-        // the check-and-create is serialised per company+number instead.
-        if (strlen(preg_replace('/\D+/', '', (string) $request->phone)) < 3) return response()->json(['success'=>false,'message'=>__('pos.customer_contact_invalid')],422);
-        $digits = \App\Services\PosCustomerPhoneIdentity::canonical((string) $request->phone);
-        $lock = null;
-        try {
-            $lock = Cache::lock('poscust:' . $companyId . ':' . $digits, 10);
-            $lock->block(5);
-        } catch (\Throwable $e) {
-            $lock = null; // database company-row lock below remains authoritative when cache is unavailable
+        if (strlen(\App\Services\PosCustomerPhoneIdentity::searchDigits($request->phone)) < 3) {
+            return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
+        $result = \App\Services\PosCustomerPhoneIdentity::findOrCreateAtCheckout(
+            (int) $companyId, $request->phone, $request->only(['name', 'address', 'email'])
+        );
 
-        try {
-            return DB::transaction(function () use ($request, $companyId) {
-                Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
-                $existing = $this->findPosCustomerByPhone($companyId, (string) $request->phone);
-
-                if ($existing) {
-                    if ($request->address && ! $existing->address) {
-                        $existing->update(['address' => $request->address]);
-                    }
-
-                    return response()->json(['success' => true, 'customer' => $existing, 'existing' => true]);
-                }
-
-                $customer = PosCustomer::create([
-                    'company_id' => $companyId,
-                    'name' => trim((string) $request->name) !== '' ? trim($request->name) : $request->phone,
-                    'phone' => $request->phone,
-                    'email' => $request->email,
-                    'address' => $request->address,
-                    'type' => 'unregistered',
-                ]);
-                return response()->json(['success' => true, 'customer' => $customer]);
-            }, 3);
-        } finally {
-            optional($lock)->release();
-        }
-    }
-
-    /** Same canonical phone identity for local/international spellings; company scoped. */
-    private function findPosCustomerByPhone(int|string|null $companyId, string $phone): ?PosCustomer
-    {
-        $exact = PosCustomer::where('company_id', $companyId)->where('phone', $phone)->first();
-        if ($exact) return $exact; // Preserve existing duplicate-row selection; never silently merge profiles.
-        $query = PosCustomer::where('company_id', $companyId);
-        \App\Services\PosCustomerPhoneIdentity::constrain($query, 'phone', $phone, false);
-        return $query->orderBy('id')->first();
+        return response()->json($result, $result['success'] ? 200 : 409);
     }
 
     /**
@@ -2087,6 +2162,9 @@ class RestaurantPosController extends Controller
     public function listHeldOrders(\Illuminate\Http\Request $request)
     {
         $companyId = app('currentCompanyId');
+        $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
+        $visibleOrders = $this->ordersForBillingStream($companyId, $stream)
+            ->whereIn('status', ['held', 'preparing', 'ready']);
 
         // ── Fast-path: If-None-Match ETag (Task 1097) ────────────────────────
         // A composite fingerprint across both orders AND items covers every
@@ -2096,16 +2174,15 @@ class RestaurantPosController extends Controller
         //   • KOT stamp (kot_printed_at bumped by a raw query-builder update
         //     that does NOT touch updated_at)     → different MAX(kot_printed_at).
         //   • New item added same second           → different MAX(id) on items.
-        $etag = $this->heldOrdersEtag($companyId);
+        $etag = $this->heldOrdersEtag($visibleOrders->toBase(), $companyId, $stream);
+        $headers = ['ETag' => $etag, 'Cache-Control' => 'private, no-cache'];
         if ($request->header('If-None-Match') === $etag) {
-            return response('', 304)->header('ETag', $etag);
+            return response('', 304, $headers);
         }
 
         // creator: the held-orders window prints the staff name on every row
         // (owner batch 26 Aug 2026). Eager-loaded — live throws on lazy loads.
-        $orders = RestaurantOrder::where('company_id', $companyId)
-            ->whereIn('status', ['held', 'preparing', 'ready'])
-            ->with(['table', 'items', 'creator:id,name'])
+        $orders = $visibleOrders->with(['table', 'items', 'creator:id,name'])
             ->orderBy('created_at', 'desc')
             ->get();
 
@@ -2173,7 +2250,17 @@ class RestaurantPosController extends Controller
             ];
         })->values();
 
-        return response()->json($json)->header('ETag', $etag);
+        return response()->json($json, 200, $headers);
+    }
+
+    private function ordersForBillingStream(int $companyId, string $stream): \Illuminate\Database\Eloquent\Builder
+    {
+        $orders = RestaurantOrder::where('company_id', $companyId);
+        if ($stream !== 'both' && Schema::hasColumn('restaurant_orders', 'held_billing_stream')) {
+            $orders->where(fn ($query) => $query->whereNull('held_billing_stream')
+                ->orWhere('held_billing_stream', $stream));
+        }
+        return $orders;
     }
 
     /**
@@ -2195,22 +2282,12 @@ class RestaurantPosController extends Controller
      * query per table, much cheaper than the full eager-load they replace when
      * nothing has changed.
      */
-    private function heldOrdersEtag(int $companyId): string
+    private function heldOrdersEtag(\Illuminate\Database\Query\Builder $visibleOrders, int $companyId, string $stream): string
     {
-        $DB = \Illuminate\Support\Facades\DB::class;
+        $orderRows = (clone $visibleOrders)->orderBy('id')->get(['id', 'status', 'updated_at']);
 
-        $orderRows = $DB::table('restaurant_orders')
-            ->where('company_id', $companyId)
-            ->whereIn('status', ['held', 'preparing', 'ready'])
-            ->orderBy('id')
-            ->get(['id', 'status', 'updated_at']);
-
-        $itemRows = $DB::table('restaurant_order_items')
-            ->whereIn('order_id', function ($q) use ($companyId) {
-                $q->select('id')->from('restaurant_orders')
-                    ->where('company_id', $companyId)
-                    ->whereIn('status', ['held', 'preparing', 'ready']);
-            })
+        $itemRows = DB::table('restaurant_order_items')
+            ->whereIn('order_id', (clone $visibleOrders)->select('id'))
             ->orderBy('id')
             ->get(['id', 'updated_at', 'kot_printed_at']);
 
@@ -2219,14 +2296,15 @@ class RestaurantPosController extends Controller
             . '|'
             . $itemRows->map(fn($r) => $r->id . ':' . ($r->updated_at ?? '') . ':' . ($r->kot_printed_at ?? ''))->join(',');
 
-        return '"held-' . $companyId . '-' . md5($payload) . '"';
+        return '"held-' . $companyId . '-' . $stream . '-' . md5($payload) . '"';
     }
 
     public function getOrdersByTable($tableId)
     {
         $companyId = app('currentCompanyId');
+        $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
 
-        $orders = RestaurantOrder::where('company_id', $companyId)
+        $orders = $this->ordersForBillingStream($companyId, $stream)
             ->where('table_id', $tableId)
             ->whereNotIn('status', ['completed', 'cancelled'])
             ->with('items')
@@ -2248,7 +2326,8 @@ class RestaurantPosController extends Controller
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
 
-        $order = RestaurantOrder::where('company_id', $companyId)
+        $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
+        $order = $this->ordersForBillingStream($companyId, $stream)
             ->whereNotIn('status', ['cancelled'])
             ->with(['items', 'table', 'creator'])
             ->findOrFail($orderId);
@@ -2282,7 +2361,8 @@ class RestaurantPosController extends Controller
             return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 503);
         }
 
-        $order = RestaurantOrder::where('company_id', $companyId)
+        $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
+        $order = $this->ordersForBillingStream($companyId, $stream)
             ->whereIn('status', ['held', 'preparing', 'ready'])
             ->find($orderId);
 
@@ -2616,6 +2696,13 @@ class RestaurantPosController extends Controller
             ->where(function ($w) {
                 $w->whereNull('source')->orWhere('source', '!=', 'waiter');
             });
+
+        if (Schema::hasColumn('restaurant_orders', 'held_billing_stream')) {
+            $stream = $txn->pra_status === 'pending' ? 'pra' : 'local';
+            $claim->where(function ($query) use ($stream) {
+                $query->whereNull('held_billing_stream')->orWhere('held_billing_stream', $stream);
+            });
+        }
 
         if (!$onlineConfirmed && Schema::hasColumn('restaurant_orders', 'online_payment_awaited_at')) {
             $claim->whereNull('online_payment_awaited_at');
@@ -3033,7 +3120,11 @@ class RestaurantPosController extends Controller
             return response()->json(['found' => false]);
         }
 
-        $customer = $this->findPosCustomerByPhone($companyId, $phone);
+        $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
+        if ($matches->count() > 1) {
+            return response()->json(['found' => false, 'ambiguous' => true]);
+        }
+        $customer = $matches->first();
 
         if (!$customer) {
             $partials = PosCustomer::where('company_id', $companyId)
@@ -3542,8 +3633,11 @@ class RestaurantPosController extends Controller
         // dikhane lagte hain.
         $match = function ($q) use ($customer) {
             $q->where('customer_id', $customer->id);
-            if (!empty($customer->phone)) {
-                $q->orWhere(fn ($phoneQuery) => \App\Services\PosCustomerPhoneIdentity::constrain($phoneQuery, 'customer_phone', $customer->phone, false));
+            if (\App\Services\PosCustomerPhoneIdentity::uniquelyIdentifies($customer)) {
+                $q->orWhere(function ($phoneQuery) use ($customer) {
+                        $phoneQuery->whereNull('customer_id')
+                            ->where(fn ($legacyPhone) => \App\Services\PosCustomerPhoneIdentity::constrain($legacyPhone, 'customer_phone', $customer->phone, false));
+                    });
             }
         };
 

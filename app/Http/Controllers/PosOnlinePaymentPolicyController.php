@@ -30,10 +30,15 @@ class PosOnlinePaymentPolicyController extends Controller
         $companyId = $this->companyId();
         User::where('company_id', $companyId)->where('pos_role', 'pos_cashier')->findOrFail($id);
         $request->validate(['requires_approval' => 'required|boolean']);
-        DB::table('pos_online_payment_policies')->updateOrInsert(['company_id' => $companyId, 'user_id' => $id], [
-            'requires_approval' => $request->boolean('requires_approval'), 'updated_by' => auth('pos')->id(),
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
+        $now = now();
+        DB::table('pos_online_payment_policies')->upsert([[
+            'company_id' => $companyId,
+            'user_id' => $id,
+            'requires_approval' => $request->boolean('requires_approval'),
+            'updated_by' => auth('pos')->id(),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]], ['company_id', 'user_id'], ['requires_approval', 'updated_by', 'updated_at']);
         return back()->with('success', __('online_payment_policy.saved'));
     }
 }

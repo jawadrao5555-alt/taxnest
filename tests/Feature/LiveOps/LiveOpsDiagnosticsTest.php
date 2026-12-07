@@ -8,6 +8,35 @@ use Illuminate\Support\Facades\DB;
 
 class LiveOpsDiagnosticsTest extends LiveOpsTestCase
 {
+    public function test_retained_failures_are_separate_from_recent_failures_and_queue_age(): void
+    {
+        $this->freezeTime();
+        $service = app(LiveOpsDiagnosticsService::class);
+        $empty = $service->run('SERVER_HEALTH', [])['data']['queue'];
+        $this->assertSame(0, $empty['failed_jobs_last_24h']);
+        $this->assertNull($empty['latest_failure_at']);
+
+        DB::table('failed_jobs')->insert(['queue' => 'zip', 'failed_at' => now()->subDays(40)]);
+        $old = $service->run('SERVER_HEALTH', [])['data']['queue'];
+        $this->assertSame(1, $old['failed_jobs_count']);
+        $this->assertSame(0, $old['failed_jobs_last_24h']);
+        $this->assertSame(0, $old['stuck_jobs_count']);
+
+        DB::table('failed_jobs')->insert(['queue' => 'default', 'failed_at' => now()->subDay()]);
+        DB::table('failed_jobs')->insert(['queue' => 'zip', 'failed_at' => now()->subDays(2)]);
+        $report = $service->run('SERVER_HEALTH', [])['data'];
+        $this->assertSame(3, $report['queue']['failed_jobs_count']);
+        $this->assertSame(1, $report['queue']['failed_jobs_last_24h']);
+        $this->assertSame('default', $report['queue']['failed_job_samples'][0]['queue']);
+        $this->assertStringContainsString('Last 24 hours: 1', implode(' ', $report['overall']['reasons']['attention']));
+        $this->assertSame(3, DB::table('failed_jobs')->count());
+        DB::table('jobs')->insert(['created_at' => now()->subMinutes(20)->timestamp]);
+        $aged = $service->run('SERVER_HEALTH', [])['data'];
+        $this->assertSame(1, $aged['queue']['stuck_jobs_count']);
+        $this->assertStringContainsString('older than ten minutes', implode(' ', $aged['overall']['reasons']['attention']));
+        $this->assertSame(1, DB::table('jobs')->count());
+    }
+
     public function test_company_diagnostic_isolated_and_redacted(): void
     {
         $a = $this->makeCompany('Alpha Shop', [

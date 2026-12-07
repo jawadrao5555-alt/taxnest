@@ -18,6 +18,8 @@ use App\Services\SroSuggestionService;
 use App\Services\ScheduleEngine;
 use App\Services\GlobalHsService;
 use App\Services\FbrService;
+use App\Services\DiSpecialTax;
+use App\Services\DiInvoiceMath;
 use App\Services\DiFiscalSubmissionState;
 use App\Services\ComplianceScoreService;
 use App\Services\HsUsagePatternService;
@@ -331,11 +333,13 @@ class InvoiceController extends Controller
             'invoice_date' => 'nullable|date|before_or_equal:today',
             'items' => 'required|array|min:1',
             'items.*.hs_code' => 'required|string|max:50',
+            'items.*.fbr_reference_checked' => 'nullable|boolean',
             'items.*.description' => 'required|string|max:255',
             'items.*.quantity' => 'required|numeric|min:0.0001',
             'items.*.price' => 'required|numeric|min:0.01',
+            'items.*.discount' => 'nullable|numeric|decimal:0,2|min:0|max:9999999999999.99',
             'items.*.tax' => 'required|numeric|min:0',
-            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services',
+            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services,'.implode(',', array_keys(DiSpecialTax::RULES)),
             'items.*.pct_code' => 'nullable|string|max:50',
             'items.*.tax_rate' => 'nullable|numeric|min:0|max:100',
             'items.*.sro_schedule_no' => 'nullable|string|max:100',
@@ -354,7 +358,13 @@ class InvoiceController extends Controller
             'items.*.price.min' => 'Item prices must be greater than Rs 0. FBR rejects free/bonus lines (error 0300). Note the free item in the description of a paid line or omit it.',
         ]);
 
-        $request->merge(['items' => \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId)]);
+        $this->validateItemDiscounts($request);
+
+        $request->merge(['items' => DiSpecialTax::normalizeItems(
+            \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId),
+            $request->input('document_type'),
+            \Illuminate\Support\Carbon::parse($request->input('invoice_date') ?: now()->toDateString())->toDateString(),
+        )]);
         $itemsWithTaxRate = collect($request->items)->map(function ($item) {
             $item['tax_rate'] = isset($item['tax_rate']) && is_numeric($item['tax_rate']) ? floatval($item['tax_rate']) : null;
             return $item;
@@ -445,6 +455,7 @@ class InvoiceController extends Controller
 
                 InvoiceItem::create([
                     'invoice_id' => $invoice->id,
+                    ...(!empty($item['fbr_reference_checked']) ? ['fbr_reference_checked' => true] : []),
                     ...(!empty($item['selling_snapshot']) ? ['selling_snapshot' => $item['selling_snapshot']] : []),
                     ...(!empty($item['inventory_snapshot']) ? ['inventory_snapshot' => $item['inventory_snapshot']] : []),
                     'hs_code' => $item['hs_code'],
@@ -463,6 +474,7 @@ class InvoiceController extends Controller
                     'description' => $item['description'],
                     'quantity' => $item['quantity'],
                     'price' => $item['price'],
+                    'discount' => $item['discount'] ?? 0,
                     'tax' => $item['tax'],
                 ]);
 
@@ -631,11 +643,13 @@ class InvoiceController extends Controller
             'invoice_date' => 'nullable|date|before_or_equal:today',
             'items' => 'required|array|min:1',
             'items.*.hs_code' => 'required|string|max:50',
+            'items.*.fbr_reference_checked' => 'nullable|boolean',
             'items.*.description' => 'required|string|max:255',
             'items.*.quantity' => 'required|numeric|min:0.0001',
             'items.*.price' => 'required|numeric|min:0.01',
+            'items.*.discount' => 'nullable|numeric|decimal:0,2|min:0|max:9999999999999.99',
             'items.*.tax' => 'required|numeric|min:0',
-            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services',
+            'items.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services,'.implode(',', array_keys(DiSpecialTax::RULES)),
             'items.*.pct_code' => 'nullable|string|max:50',
             'items.*.tax_rate' => 'nullable|numeric|min:0|max:100',
             'items.*.sro_schedule_no' => 'nullable|string|max:100',
@@ -654,7 +668,13 @@ class InvoiceController extends Controller
             'items.*.price.min' => 'Item prices must be greater than Rs 0. FBR rejects free/bonus lines (error 0300). Note the free item in the description of a paid line or omit it.',
         ]);
 
-        $request->merge(['items' => \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId, $invoice)]);
+        $this->validateItemDiscounts($request);
+
+        $request->merge(['items' => DiSpecialTax::normalizeItems(
+            \App\Services\DiSellingPacking::normalizeRequest($request, (int) $companyId, $invoice),
+            $request->input('document_type'),
+            \Illuminate\Support\Carbon::parse($request->input('invoice_date') ?: ($invoice->invoice_date ?: now()->toDateString()))->toDateString(),
+        )]);
         $itemsWithTaxRate = collect($request->items)->map(function ($item) {
             $item['tax_rate'] = isset($item['tax_rate']) && is_numeric($item['tax_rate']) ? floatval($item['tax_rate']) : null;
             return $item;
@@ -766,6 +786,7 @@ class InvoiceController extends Controller
 
                 InvoiceItem::create([
                     'invoice_id' => $invoice->id,
+                    ...(!empty($item['fbr_reference_checked']) ? ['fbr_reference_checked' => true] : []),
                     ...(!empty($item['selling_snapshot']) ? ['selling_snapshot' => $item['selling_snapshot']] : []),
                     ...(!empty($item['inventory_snapshot']) ? ['inventory_snapshot' => $item['inventory_snapshot']] : []),
                     'hs_code' => $item['hs_code'],
@@ -784,6 +805,7 @@ class InvoiceController extends Controller
                     'description' => $item['description'],
                     'quantity' => $item['quantity'],
                     'price' => $item['price'],
+                    'discount' => $item['discount'] ?? 0,
                     'tax' => $item['tax'],
                 ]);
 
@@ -1113,6 +1135,14 @@ class InvoiceController extends Controller
             return redirect('/invoice/' . $invoice->id)->with('error', $msg);
         }
 
+        if ($discountError = DiInvoiceMath::discountSubmissionError($invoice)) {
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['status' => 'error', 'message' => $discountError, 'error_details' => $discountError], 422);
+            }
+
+            return redirect('/invoice/' . $invoice->id)->with('error', $discountError);
+        }
+
         $itemsForValidation = $invoice->items->map(function ($item) {
             return [
                 'schedule_type' => $item->schedule_type ?? 'standard',
@@ -1121,6 +1151,7 @@ class InvoiceController extends Controller
                 'serial_no' => $item->serial_no,
                 'mrp' => $item->mrp,
                 'price' => $item->price,
+                'discount' => $item->discount,
                 'quantity' => $item->quantity,
                 'tax' => $item->tax,
             ];
@@ -1216,6 +1247,7 @@ class InvoiceController extends Controller
                         'status' => 'success',
                         'invoice_id' => $invoice->id,
                         'fbr_invoice_number' => $fbrNum,
+                        'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                         'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                         'execution_ms' => $result['execution_ms'],
                         'message' => 'Invoice submitted via Direct MIS mode',
@@ -1302,6 +1334,7 @@ class InvoiceController extends Controller
                     'status' => 'success',
                     'invoice_id' => $invoice->id,
                     'fbr_invoice_number' => $fbrNum,
+                    'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                     'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                     'execution_ms' => $result['execution_ms'],
                     'compliance_score' => $scoreResult['final_score'],
@@ -1405,6 +1438,7 @@ class InvoiceController extends Controller
                     'status' => 'success',
                     'invoice_id' => $invoice->id,
                     'fbr_invoice_number' => $fbrNum,
+                    'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                     'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                     'execution_ms' => $result['execution_ms'],
                     'message' => 'Invoice successfully submitted to FBR',
@@ -1489,6 +1523,14 @@ class InvoiceController extends Controller
         $environment = in_array($invoice->company?->fbr_environment, ['sandbox', 'production'], true)
             ? $invoice->company->fbr_environment
             : 'sandbox';
+        if ($discountError = DiInvoiceMath::discountSubmissionError($invoice)) {
+            if ($jsonResponse) {
+                return response()->json(['status' => 'error', 'message' => $discountError, 'error_details' => $discountError], 422);
+            }
+
+            return redirect('/invoice/' . $invoice->id)->with('error', $discountError);
+        }
+
         $claimed = DiFiscalSubmissionState::reserve($invoice->id, 'resubmit', $environment);
         $locked = $claimed !== null;
 
@@ -1539,6 +1581,7 @@ class InvoiceController extends Controller
                     'status' => 'success',
                     'invoice_id' => $invoice->id,
                     'fbr_invoice_number' => $fbrNum,
+                    'fiscal_submission_environment' => $invoice->fiscal_submission_environment,
                     'pdf_url' => '/invoice/' . $invoice->id . '/pdf',
                     'message' => 'Invoice successfully submitted to FBR',
                 ]);
@@ -2079,10 +2122,7 @@ class InvoiceController extends Controller
         ]);
 
         $whtRate = floatval($request->wht_rate);
-        $subtotal = $invoice->items->sum(fn($item) => $item->price * $item->quantity);
-        $totalTax = $invoice->items->sum('tax');
-        $whtAmount = round($subtotal * ($whtRate / 100), 2);
-        $netReceivable = round(($subtotal + $totalTax) + $whtAmount, 2);
+        [$whtAmount, $netReceivable] = $this->calculateWithholding($invoice, $whtRate);
 
         $invoice->update([
             'wht_rate' => $whtRate,
@@ -2114,10 +2154,7 @@ class InvoiceController extends Controller
         ]);
 
         $whtRate = floatval($request->wht_rate);
-        $subtotal = $invoice->items->sum(fn($item) => $item->price * $item->quantity);
-        $totalTax = $invoice->items->sum('tax');
-        $whtAmount = round($subtotal * ($whtRate / 100), 2);
-        $netReceivable = round(($subtotal + $totalTax) + $whtAmount, 2);
+        [$whtAmount, $netReceivable] = $this->calculateWithholding($invoice, $whtRate);
 
         $invoice->update([
             'wht_rate' => $whtRate,
@@ -2157,10 +2194,7 @@ class InvoiceController extends Controller
         $oldRate = floatval($invoice->wht_rate);
         $oldAmount = floatval($invoice->wht_amount ?? 0);
 
-        $subtotal = $invoice->items->sum(fn($item) => $item->price * $item->quantity);
-        $totalTax = $invoice->items->sum('tax');
-        $whtAmount = round($subtotal * ($newRate / 100), 2);
-        $netReceivable = round(($subtotal + $totalTax) + $whtAmount, 2);
+        [$whtAmount, $netReceivable] = $this->calculateWithholding($invoice, $newRate);
 
         try {
             \App\Models\AuditLog::create([
@@ -2195,6 +2229,20 @@ class InvoiceController extends Controller
             'net_receivable' => $netReceivable,
             'message' => 'WHT rate corrected from ' . $oldRate . '% to ' . $newRate . '%',
         ]);
+    }
+
+    private function calculateWithholding(Invoice $invoice, float $rate): array
+    {
+        if ($invoice->items->contains(fn (InvoiceItem $item) => (float) $item->discount > 0)) {
+            $amount = round((float) $invoice->total_value_excluding_st * ($rate / 100), 2);
+
+            return [$amount, round((float) $invoice->total_amount + $amount, 2)];
+        }
+
+        $subtotal = $invoice->items->sum(fn (InvoiceItem $item) => $item->price * $item->quantity);
+        $amount = round($subtotal * ($rate / 100), 2);
+
+        return [$amount, round($subtotal + $invoice->items->sum('tax') + $amount, 2)];
     }
 
     public function whtManagement(Request $request)
@@ -2262,10 +2310,11 @@ class InvoiceController extends Controller
                 'description' => $itemData['description'] ?? '',
                 'quantity' => floatval($itemData['quantity'] ?? 0),
                 'price' => floatval($itemData['price'] ?? 0),
+                'discount' => floatval($itemData['discount'] ?? 0),
                 'tax' => floatval($itemData['tax'] ?? 0),
             ]);
             $items->push($item);
-            $totalAmount += ($item->price * $item->quantity) + $item->tax;
+            $totalAmount += ($item->price * $item->quantity) - $item->discount + $item->tax;
         }
         $invoice->total_amount = $totalAmount;
         $invoice->setRelation('items', $items);
@@ -2301,13 +2350,20 @@ class InvoiceController extends Controller
         $totalTax = 0;
         foreach ($invoice->items as $item) {
             $itemSubtotal = $item->price * $item->quantity;
+            $taxBase = $itemSubtotal;
+            if ((float) $item->discount > 0) {
+                $money = DiInvoiceMath::line($item);
+                $itemSubtotal = $money['valueSalesExcludingST'];
+                $taxBase = $item->schedule_type === '3rd_schedule' ? $money['retailPrice'] : $itemSubtotal;
+            }
             $subtotal += $itemSubtotal;
             $totalTax += $item->tax;
-            $effectiveRate = $itemSubtotal > 0 ? round(($item->tax / $itemSubtotal) * 100, 2) : 0;
+            $effectiveRate = $taxBase > 0 ? round(($item->tax / $taxBase) * 100, 2) : 0;
             $taxBreakdown[] = [
                 'hs_code' => $item->hs_code,
                 'description' => $item->description,
                 'subtotal' => $itemSubtotal,
+                'discount' => (float) $item->discount,
                 'tax' => $item->tax,
                 'rate' => $effectiveRate,
             ];
@@ -2336,6 +2392,10 @@ class InvoiceController extends Controller
 
         if ($scoreResult['risk_level'] === 'CRITICAL') {
             $validationResult['fbr_status'] = 'warning';
+        }
+        if ($hold = DiInvoiceMath::discountSubmissionError($invoice)) {
+            $validationResult['fbr_status'] = 'blocked';
+            $validationResult['discount_submission_hold'] = $hold;
         }
 
         return redirect('/invoice/' . $invoice->id . '/preview')
@@ -2492,6 +2552,7 @@ class InvoiceController extends Controller
                     'description' => $item->description,
                     'quantity' => $item->quantity,
                     'price' => $item->price,
+                    'discount' => $item->discount ?? 0,
                     'tax' => $item->tax,
                     'schedule_type' => $item->schedule_type,
                     'pct_code' => $item->pct_code,
@@ -2504,6 +2565,7 @@ class InvoiceController extends Controller
                     'st_withheld_at_source' => $item->st_withheld_at_source,
                     'st_withheld_amount' => $item->st_withheld_amount,
                     'petroleum_levy' => $item->petroleum_levy,
+                    'further_tax' => $item->further_tax,
                 ]);
             }
 
@@ -2570,11 +2632,29 @@ class InvoiceController extends Controller
         }
     }
 
+    private function validateItemDiscounts(Request $request): void
+    {
+        $errors = [];
+        foreach ($request->input('items') as $index => $item) {
+            $messages = DiInvoiceMath::discountErrors($item, $request->input('document_type'));
+            if ($messages) {
+                $errors["items.$index.discount"] = $messages;
+            }
+        }
+
+        if ($errors) {
+            throw \Illuminate\Validation\ValidationException::withMessages($errors);
+        }
+    }
+
     /** Public: shared with the DI invoice push API (Task 1231). */
     public function extractTaxRate(array $item, ?string $supplierProvince = null): float
     {
         if (isset($item['tax_rate']) && is_numeric($item['tax_rate'])) {
             return floatval($item['tax_rate']);
+        }
+        if ((float) ($item['discount'] ?? 0) > 0) {
+            return DiInvoiceMath::line($item)['taxRate'];
         }
         if (isset($item['tax']) && isset($item['price']) && isset($item['quantity'])) {
             $base = ($item['schedule_type'] ?? 'standard') === '3rd_schedule' && !empty($item['mrp']) ? floatval($item['mrp']) : floatval($item['price']);
@@ -2599,6 +2679,10 @@ class InvoiceController extends Controller
 
         if (!$invoice->is_fbr_processing) {
             return ['status' => 'failed', 'errors' => ['Invoice is not in processing state'], 'execution_ms' => 0];
+        }
+
+        if ($discountError = DiInvoiceMath::discountSubmissionError($invoice)) {
+            return ['status' => 'failed', 'errors' => [$discountError], 'execution_ms' => 0, 'failure_type' => 'pre_validation'];
         }
 
         // The reservation chose the endpoint. Never let a later caller or a

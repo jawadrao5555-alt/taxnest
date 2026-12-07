@@ -529,6 +529,57 @@ class PosPayUuidReplayGuardTest extends TestCase
         $this->assertSame(1, $this->billCountForUuid($companyId, $uuid));
     }
 
+    public function test_post_purge_hold_and_pay_replay_the_final_bill_without_creating_an_order_or_printing(): void
+    {
+        (require database_path('migrations/2027_01_01_000052_create_pos_sale_replays.php'))->up();
+        $companyId = $this->makeRestaurantCompany();
+        $user = $this->makeUser($companyId);
+        $uuid = 'uuid-purged-receipt-retry';
+        $orderId = $this->makeOrder($companyId, ['order_type' => 'takeaway']);
+
+        $first = $this->payJson($orderId, $user, ['payment_method' => 'cash', 'pay_uuid' => $uuid]);
+        $first->assertOk();
+        $accepted = [
+            'success' => true,
+            'replayed' => true,
+            'receipt_unavailable' => true,
+            'transaction_id' => $first->json('transaction_id'),
+            'invoice_number' => $first->json('invoice_number'),
+            'total_amount' => $first->json('total_amount'),
+        ];
+        $this->assertDatabaseHas('pos_sale_replays', [
+            'company_id' => $companyId,
+            'stream' => 'pos',
+            'transaction_id' => $accepted['transaction_id'],
+        ]);
+
+        // Exercise retry independently of both the working bill and held order.
+        DB::table('pos_transaction_items')->where('transaction_id', $accepted['transaction_id'])->delete();
+        DB::table('pos_transactions')->where('id', $accepted['transaction_id'])->delete();
+        DB::table('restaurant_order_items')->where('order_id', $orderId)->delete();
+        DB::table('restaurant_orders')->where('id', $orderId)->delete();
+
+        $hold = $this->actingAs($user, 'pos')->postJson('/pos/restaurant/orders/hold', [
+            'order_type' => 'takeaway',
+            'billing_flow' => true,
+            'pay_uuid' => $uuid,
+            'items' => [[
+                'item_type' => 'product', 'item_id' => 9001, 'product_id' => 9001,
+                'name' => 'Karahi', 'quantity' => 1, 'unit_price' => 100,
+            ]],
+        ]);
+        $hold->assertOk()->assertJson($accepted + ['already_paid' => true])
+            ->assertJsonMissingPath('order')->assertJsonMissingPath('kot_order_id');
+
+        $this->payJson($orderId, $user, ['payment_method' => 'cash', 'pay_uuid' => $uuid])
+            ->assertOk()->assertJson($accepted)
+            ->assertJsonMissingPath('kot_pending')->assertJsonMissingPath('kot_order_id')
+            ->assertJsonMissingPath('share_url');
+        $this->assertDatabaseCount('pos_transactions', 0);
+        $this->assertDatabaseCount('restaurant_orders', 0);
+        $this->assertDatabaseCount('pos_sale_replays', 1);
+    }
+
     public function test_duplicate_key_insert_recovers_into_replay_not_500(): void
     {
         // OVERLAP window (review fix lock): the retry's EARLY uuid lookup misses

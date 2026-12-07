@@ -76,6 +76,12 @@ class AgentCoreProjectionService
             } else {
                 try {
                     $outcome = $this->registry->project($company, $deviceUid, $stored, $event);
+                } catch (\App\Exceptions\PosQueuedContactReconciliation $exception) {
+                    $outcome = new AgentCoreProjectionOutcome('reconciliation-required',
+                        ['event_id' => $stored->event_id, 'status' => 'reconciliation-required',
+                            'dependency' => 'customer-contact-review'],
+                        collect($exception->errors())->flatten()->first(),
+                        'customer-contact-review');
                 } catch (ValidationException $exception) {
                     $message = collect($exception->errors())->flatten()->first() ?: 'Projection rejected.';
                     $outcome = new AgentCoreProjectionOutcome(

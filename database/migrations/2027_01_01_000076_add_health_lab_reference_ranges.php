@@ -1,0 +1,42 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        foreach (['health_lab_tests', 'health_lab_order_items'] as $tableName) {
+            if (!Schema::hasColumn($tableName, 'reference_range')) {
+                Schema::table($tableName, function (Blueprint $table): void {
+                    $table->json('reference_range')->nullable();
+                });
+            }
+        }
+
+        if (!Schema::hasColumn('health_lab_results', 'interpretation')) {
+            Schema::table('health_lab_results', function (Blueprint $table): void {
+                $table->string('interpretation', 20)->nullable();
+            });
+        }
+    }
+
+    public function down(): void
+    {
+        if (Schema::hasColumn('health_lab_results', 'interpretation')) {
+            Schema::table('health_lab_results', function (Blueprint $table): void {
+                $table->dropColumn('interpretation');
+            });
+        }
+
+        foreach (['health_lab_order_items', 'health_lab_tests'] as $tableName) {
+            if (Schema::hasColumn($tableName, 'reference_range')) {
+                Schema::table($tableName, function (Blueprint $table): void {
+                    $table->dropColumn('reference_range');
+                });
+            }
+        }
+    }
+};

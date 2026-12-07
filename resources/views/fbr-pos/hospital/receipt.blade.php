@@ -5,9 +5,10 @@ $print = \App\Support\HospitalReceiptPreferences::for($company);
 $lines = is_array($invoice->service_lines ?? null) ? $invoice->service_lines : json_decode($invoice->service_lines ?? '[]', true);
 $paperWidth = match ($print['paper']) { '58mm'=>'58mm', 'a4'=>'180mm', default=>'80mm' };
 @endphp
+@include('pos.partials.print-paper', ['printPaper' => $print['paper']])
 <style>
 .hospital-receipt{width:{{ $paperWidth }};max-width:100%;margin:18px auto;overflow-wrap:anywhere;color:#111}.hospital-receipt-logo{display:block;max-width:32mm;max-height:24mm;object-fit:contain;margin:0 auto 8px}.hospital-receipt h1,.hospital-receipt h2{font-size:19px}.hospital-receipt dl{font-size:13px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.hospital-receipt .receipt-brand{text-align:{{ $print['center'] ? 'center':'start' }}}
-@media print{@page{size:{{ $print['paper'] === 'a4' ? 'A4 portrait':$print['paper'].' auto' }};margin:{{ $print['paper'] === 'a4' ? '15mm':'0' }}}main{width:{{ $paperWidth }}!important;max-width:{{ $paperWidth }}!important;padding:{{ $print['margin_mm'] }}mm!important;margin:0 auto!important}main>:not(.hospital-receipt){display:none!important}.hospital-receipt{width:100%;margin:0;border:0;border-radius:0;box-shadow:none;padding:0}.hospital-receipt .notice{padding:5px;font-size:11px}.hospital-receipt h1,.hospital-receipt h2{font-size:16px}.hospital-receipt dl{font-size:11px}}
+@media print{@page{@if($print['paper'] === 'a4') size:A4 portrait; @endif margin:{{ $print['paper'] === 'a4' ? '15mm':'0' }}}main{width:{{ $paperWidth }}!important;max-width:{{ $paperWidth }}!important;padding:{{ $print['margin_mm'] }}mm!important;margin:0 auto!important}main>:not(.hospital-receipt){display:none!important}.hospital-receipt{width:100%;margin:0;border:0;border-radius:0;box-shadow:none;padding:0}.hospital-receipt .notice{padding:5px;font-size:11px}.hospital-receipt h1,.hospital-receipt h2{font-size:16px}.hospital-receipt dl{font-size:11px}}
 </style>
 @include('fbr-pos.partials.collection-receipt-design')
 <article class="card hospital-receipt collection-print-receipt" data-paper="{{ $print['paper'] }}">

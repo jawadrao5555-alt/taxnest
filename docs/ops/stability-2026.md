@@ -127,3 +127,22 @@ events survive restarts until acknowledged. Never acknowledge before confirmed
 delivery. This does not configure a destination, contact any provider or prove
 that an alert was received. Test locally with
 `python3 scripts/ops/test-public-alert-outbox.py`.
+
+## Turn silent collection into explicit missing evidence
+
+Run a bounded coverage tick even when the probe produced no JSON line:
+
+    python3 scripts/ops/record-public-coverage.py /private/location-a.sqlite --max-gap-seconds 90 --since 2026-12-07T00:00:00+05:00 --as-of 2026-12-07T00:05:00+05:00
+
+The first call pins the gap limit and monitoring start in that journal. Later
+calls may omit `--since`, but `--as-of` must move forward. A silence longer than
+the limit creates one `coverage_missing` event at the threshold. The first later
+sample creates one `coverage_resumed` event. Historical gaps between retained
+samples are reconstructed the same way. Replays are idempotent, and changing the
+gap policy or moving the cutoff backwards fails closed.
+
+This command can initialize a new private journal before the first probe. It
+does not make an HTTP request, diagnose an outage or send an alert. The outbox
+above treats coverage events like other pending transitions. Schedule the probe,
+incident recorder and coverage tick on an authorized independent monitor; local
+tests are in `python3 scripts/ops/test-public-coverage-incidents.py`.

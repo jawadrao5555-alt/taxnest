@@ -29,3 +29,10 @@ fixtures. Both tenants reuse one event ID with different delivery states. The
 check rejects missing, duplicated, reassigned or reset entries without replay.
 These files exercise reconciliation only. They do not establish real database
 or upload recovery, scheduler isolation, writer fencing or standby readiness.
+
+The rehearsal also archives a closed synthetic SQLite database. After source
+removal it checks database integrity, tenant-scoped foreign keys, ledger rows
+and outbox states against the verified fixture inventory. A disposable schema
+write must fail specifically because the restored connection is read-only.
+This checks one SQLite connection. MariaDB grants, replication lag, fencing
+and failback still need independent evidence.

@@ -33,6 +33,7 @@ class RestoreTest(unittest.TestCase):
         result = self.run_fixture()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("tamper=detected", result.stdout)
+        self.assertIn("sqlite=verified write_probe=denied", result.stdout)
         self.assertIn("attachments=2 outbox=2 replay=disabled", result.stdout)
         self.assertRegex(result.stdout, r"synthetic_restore_ms=[0-9]+")
 
@@ -53,6 +54,30 @@ class RestoreTest(unittest.TestCase):
 
         reordered = self.run_fixture(marker, '(cd "$SOURCE" && sort outbox.txt -o outbox.txt)\n' + marker)
         self.assertEqual(reordered.returncode, 0, reordered.stderr)
+
+    def test_rejects_snapshot_drift_and_writable_restore(self):
+        marker = 'payload=(attachments.txt'
+        for sql, reason in [
+            ("UPDATE ledger SET amount=amount+1", "snapshot ledger mismatch"),
+            ("UPDATE outbox SET state='pending'", "snapshot outbox mismatch"),
+            ("DELETE FROM ledger", "snapshot integrity failure"),
+        ]:
+            with self.subTest(sql=sql):
+                mutation = f"""python3 - "$SOURCE/snapshot.sqlite" <<'MUTATE'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("PRAGMA foreign_keys = OFF")
+    db.execute({sql!r})
+MUTATE
+"""
+                result = self.run_fixture(marker, mutation + marker)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("PASS:", result.stdout)
+        result = self.run_fixture("?mode=ro", "?mode=rw")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unexpectedly allowed writes", result.stderr)
+        self.assertNotIn("PASS:", result.stdout)
 
     def test_rejects_inconsistent_authenticated_payloads(self):
         for old, new, reason in [

@@ -35,10 +35,11 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     cat <<'PLAN'
 DRY RUN — no files, database connections, credentials, or network calls.
 Would create a new private temporary directory containing only three fixed
-synthetic records, two attachments, an inert outbox and a migration marker; archive it with OpenSSL AES-256-CBC,
+synthetic records, a SQLite snapshot, two attachments, an inert outbox and a
+migration marker. Archive with OpenSSL AES-256-CBC,
 PBKDF2 and a random ephemeral key; decrypt into another temporary directory;
 compare checksums, migration marker, tenant assignments, amounts, attachment
-bytes and outbox states without dispatching any work.
+bytes and outbox states. Verify the restored SQLite connection rejects writes.
 Run with: bash scripts/ops/local-encrypted-backup-rehearsal.sh --local-synthetic --execute
 PLAN
     exit 0
@@ -76,7 +77,22 @@ cat >"$SOURCE/outbox.txt" <<'EOF'
 green event-1 alpha pending
 blue event-1 charlie acknowledged
 EOF
-payload=(attachments.txt blue.txt green.txt migration-state.txt outbox.txt records.ndjson)
+# Close the only writer before archiving. No application or worker is started.
+python3 - "$SOURCE/snapshot.sqlite" <<'PYDB'
+from contextlib import closing
+import sqlite3, sys
+
+with closing(sqlite3.connect(sys.argv[1])) as db:
+    db.executescript("""
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE ledger (tenant TEXT, id TEXT, amount INTEGER NOT NULL, PRIMARY KEY (tenant, id));
+        CREATE TABLE outbox (tenant TEXT, event TEXT, id TEXT, state TEXT NOT NULL,
+            PRIMARY KEY (tenant, event), FOREIGN KEY (tenant, id) REFERENCES ledger (tenant, id));
+        INSERT INTO ledger VALUES ('green','alpha',101), ('green','bravo',202), ('blue','charlie',303);
+        INSERT INTO outbox VALUES ('green','event-1','alpha','pending'), ('blue','event-1','charlie','acknowledged');
+    """)
+PYDB
+payload=(attachments.txt blue.txt green.txt migration-state.txt outbox.txt records.ndjson snapshot.sqlite)
 (cd "$SOURCE" && sha256sum "${payload[@]}" | LC_ALL=C sort > checksums.sha256)
 TAR="$WORK/synthetic-backup.tar"
 ARCHIVE="$WORK/synthetic-backup.tar.enc"
@@ -171,7 +187,8 @@ printf '%s\n' 'schema_version=synthetic-2026-09-16' 'environment=local-synthetic
 # Both tenants total 303. Even unchanged counts and totals must not hide a
 # swapped record, so compare each tenant's exact record identities and amounts.
 python3 - "$RESTORED/records.ndjson" <<'PY'
-import json, pathlib, sys
+from contextlib import closing
+import json, pathlib, sqlite3, sys
 
 expected = {"green": {"alpha": 101, "bravo": 202}, "blue": {"charlie": 303}}
 def unique_fields(pairs):
@@ -204,7 +221,28 @@ verify_inventory("attachments.txt", [b"green alpha green.txt", b"blue charlie bl
 for tenant in ("green", "blue"):
     if (root / (tenant + ".txt")).read_bytes() != f"Synthetic {tenant} attachment\n".encode():
         sys.exit("Synthetic attachment content mismatch")
-verify_inventory("outbox.txt", [b"green event-1 alpha pending", b"blue event-1 charlie acknowledged"])
+events = [b"green event-1 alpha pending", b"blue event-1 charlie acknowledged"]
+verify_inventory("outbox.txt", events)
+
+uri = (root / "snapshot.sqlite").resolve().as_uri() + "?mode=ro"
+with closing(sqlite3.connect(uri, uri=True)) as db:
+    db.execute("PRAGMA trusted_schema = OFF")
+    if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
+        sys.exit("Synthetic snapshot integrity failure")
+    ledger = [(tenant, key, amount) for tenant, rows in actual.items() for key, amount in rows.items()]
+    if db.execute("SELECT tenant,id,amount FROM ledger ORDER BY tenant,id").fetchall() != sorted(ledger):
+        sys.exit("Synthetic snapshot ledger mismatch")
+    if db.execute("SELECT tenant,event,id,state FROM outbox ORDER BY tenant,event").fetchall() != sorted(
+        tuple(line.decode().split()) for line in events
+    ):
+        sys.exit("Synthetic snapshot outbox mismatch")
+    try:
+        db.execute("CREATE TABLE restore_write_probe (id INTEGER)")
+    except sqlite3.OperationalError as error:
+        if getattr(error, "sqlite_errorname", None) != "SQLITE_READONLY" and str(error) != "attempt to write a readonly database":
+            raise
+    else:
+        sys.exit("Synthetic restore unexpectedly allowed writes")
 PY
 
 python3 - "$started_ns" <<'PYTIME'
@@ -212,5 +250,5 @@ import sys, time
 print("synthetic_restore_ms=%d" % ((time.monotonic_ns() - int(sys.argv[1])) // 1_000_000))
 PYTIME
 
-printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 attachments=2 outbox=2 replay=disabled migration=synthetic-2026-09-16 tamper=detected\n' \
+printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 attachments=2 outbox=2 replay=disabled sqlite=verified write_probe=denied migration=synthetic-2026-09-16 tamper=detected\n' \
     "$(sha256sum "$TRANSFERRED_ARCHIVE" | awk '{print $1}')"

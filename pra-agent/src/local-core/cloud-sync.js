@@ -56,22 +56,24 @@ class CloudSyncClient {
             });
             // A server response is untrusted input. Never allow an ACK for an
             // event that was not in this exact flight to mutate the outbox.
+            // Protocol IDs are strings. Coercing a number or a one-element
+            // array can falsely retire a queued sale or advance its lease.
             const acknowledged = response && Array.isArray(response.acknowledged_ids)
                 ? Array.from(new Set(response.acknowledged_ids
-                    .map(String).filter((id) => submittedIds.has(id))))
+                    .filter((id) => submittedIds.has(id))))
                 : [];
-            const mappings = {};
+            const mappings = Object.create(null);
             if (response && Array.isArray(response.results)) {
                 for (const result of response.results) {
-                    if (result && submittedIds.has(String(result.event_id))) mappings[String(result.event_id)] = result;
+                    if (result && submittedIds.has(result.event_id)) mappings[result.event_id] = result;
                 }
             }
             this.store.markSent(acknowledged, mappings);
             const rejected = response && Array.isArray(response.rejected) ? response.rejected : [];
-            const terminal = {};
+            const terminal = Object.create(null);
             for (const rejection of rejected) {
-                if (rejection && rejection.error === 'projection_rejected' && submittedIds.has(String(rejection.event_id))) {
-                    terminal[String(rejection.event_id)] = rejection;
+                if (rejection && rejection.error === 'projection_rejected' && submittedIds.has(rejection.event_id)) {
+                    terminal[rejection.event_id] = rejection;
                 }
             }
             this.store.markRejected(Object.keys(terminal), terminal);

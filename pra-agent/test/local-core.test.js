@@ -602,6 +602,43 @@ function fakeSafeStorage() {
             'cloud mapping must survive restart without changing local identity');
         fs.rmSync(syncDir, { recursive: true, force: true });
     });
+    await it('retries the same range after malformed cloud IDs and restart', async function () {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-invalid-ack-'));
+        let store = new EventStore(storeOptions(dir));
+        try {
+            const ids = ['12345678', 'event-reject', 'event-result', 'event-later'];
+            ids.forEach(id => store.append(event(id)));
+            const client = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 3,
+                request: async () => ({
+                    ok: true,
+                    acknowledged_ids: [12345678],
+                    rejected: [{ event_id: [ids[1]], error: 'projection_rejected' }],
+                    results: [{ event_id: [ids[2]], status: 'projected' },
+                        { event_id: ids[0], status: 'pending-domain' },
+                        { event_id: ids[1], status: 'pending-domain' }],
+                }),
+            });
+            assert.strictEqual((await client.sync()).sent, 0);
+            assert.strictEqual(store.status().rejected_count, 0);
+            assert.strictEqual(client.afterId, null, 'malformed result must not advance signed traversal');
+            store.close();
+            store = new EventStore(storeOptions(dir));
+            assert.deepStrictEqual(store.pending(4).map(e => e.id), ids);
+            const retry = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 3,
+                request: async wire => {
+                    assert.deepStrictEqual(wire.events.map(e => e.event_id), ids.slice(0, 3));
+                    return { ok: true, acknowledged_ids: ids.slice(0, 3) };
+                },
+            });
+            assert.strictEqual((await retry.sync()).sent, 3);
+            assert.deepStrictEqual(store.pending(4).map(e => e.id), [ids[3]]);
+        } finally {
+            store.close();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
     await it('never drains until the heartbeat gate registers this company/device', async function () {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-gated-sync-'));
         const store = new EventStore(storeOptions(root));

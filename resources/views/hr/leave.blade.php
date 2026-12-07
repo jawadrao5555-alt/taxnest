@@ -8,6 +8,7 @@
             <h2 id="new-leave-title">Request leave</h2>
             @if ($balance)
                 <p>{{ $balance['year'] }} annual leave balance: {{ $balance['remaining'] }} calendar days.</p>
+                <p>{{ $balance['year'] }} emergency leave balance: {{ $balance['emergency_remaining'] }} calendar days.</p>
                 <form method="POST" action="{{ route('hr.leave.store', ['organization' => $workspace->id]) }}">
                     @csrf
                     <input type="hidden" name="request_key" value="{{ old('request_key', \Illuminate\Support\Str::uuid()) }}">
@@ -20,7 +21,7 @@
                                 <option value="unpaid" @selected(old('category') === 'unpaid')>Unpaid</option>
                             </select>
                         </label>
-                        <label>Emergency request <input type="checkbox" name="emergency" value="1" @checked(old('emergency'))></label>
+                        <label>Use separate emergency leave balance <input type="checkbox" name="emergency" value="1" @checked(old('emergency'))></label>
                         <label>Note <textarea name="employee_note" maxlength="1000" rows="3">{{ old('employee_note') }}</textarea></label>
                     </div>
                     <button type="submit">Submit leave request</button>

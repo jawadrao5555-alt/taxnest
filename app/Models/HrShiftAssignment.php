@@ -26,6 +26,11 @@ final class HrShiftAssignment extends Model
         return $this->hasMany(HrAttendancePunch::class, 'shift_id');
     }
 
+    public function corrections(): HasMany
+    {
+        return $this->hasMany(HrAttendanceCorrection::class, 'shift_id');
+    }
+
     public function fieldDutyRequests(): HasMany
     {
         return $this->hasMany(HrFieldDutyRequest::class, 'shift_id');

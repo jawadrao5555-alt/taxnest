@@ -1,0 +1,8 @@
+{
+  "name": "@taxnest/glob-compat",
+  "version": "15.0.0-taxnest.1",
+  "description": "Callback and sync exports for legacy Electron packaging callers, backed by glob 15",
+  "main": "index.cjs",
+  "license": "UNLICENSED",
+  "dependencies": { "glob-upstream": "npm:glob@15.0.0" }
+}

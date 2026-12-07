@@ -147,12 +147,22 @@ class LiveOpsPlatformHealth
         $failedCount = null;
         $failedAvailability = 'unknown';
         $failedSamples = [];
+        $recentFailures = $lastFailure = $failureWindow = null;
         if (Schema::hasTable('failed_jobs')) {
             try {
-                $failedCount = (int) DB::table('failed_jobs')->count();
+                // Retained failure records are history, not the number of waiting jobs.
+                $since = now()->subDay();
+                $stats = DB::table('failed_jobs')->selectRaw(
+                    'COUNT(*) AS total, MAX(failed_at) AS latest, SUM(CASE WHEN failed_at >= ? THEN 1 ELSE 0 END) AS recent',
+                    [$since]
+                )->first();
+                $failedCount = (int) $stats->total;
+                $recentFailures = (int) $stats->recent;
+                $lastFailure = $stats->latest;
+                $failureWindow = $since->toIso8601String();
                 $failedAvailability = 'measured';
                 $failedSamples = DB::table('failed_jobs')
-                    ->orderByDesc('id')
+                    ->orderByDesc('failed_at')->orderByDesc('id')
                     ->limit(5)
                     ->get(['id', 'queue', 'failed_at', 'exception'])
                     ->map(function ($row) {
@@ -168,6 +178,7 @@ class LiveOpsPlatformHealth
                     })->all();
             } catch (\Throwable $e) {
                 $failedCount = null;
+                $recentFailures = $lastFailure = $failureWindow = null;
                 $failedAvailability = 'unknown';
             }
         }
@@ -194,6 +205,9 @@ class LiveOpsPlatformHealth
             'heartbeat_stale' => $stale,
             'heartbeat_availability' => $heartbeatAt ? 'measured' : 'unknown',
             'failed_jobs_count' => $failedCount,
+            'failed_jobs_last_24h' => $recentFailures,
+            'failed_jobs_window_start' => $failureWindow,
+            'latest_failure_at' => $lastFailure,
             'failed_jobs_availability' => $failedAvailability,
             'failed_job_samples' => $failedSamples,
             'stuck_jobs_count' => $stuckJobs,

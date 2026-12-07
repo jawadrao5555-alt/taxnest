@@ -648,10 +648,10 @@ window.addEventListener('popstate', function() {
                  Button only appears when there IS something pending (light footprint). --}}
             {{-- Task 524: button purani unassigned par bhi khulta hai (reachability),
                  magar numeric badge sirf FRESH ginti dikhata hai. --}}
-            <button x-show="pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition flex-shrink-0" title="{{ __('pos.pending_deliveries_hint') }}">
+            <button x-show="deliveryBefore || pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition flex-shrink-0" title="{{ __('pos.pending_deliveries_hint') }}">
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
                 <span class="hidden lg:inline">{{ __('pos.pending_deliveries') }}</span>
-                <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-amber-600 text-white text-[9px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length"></span>
+                <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-amber-600 text-white text-[9px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length + (deliveryBefore ? ' +' : '')"></span>
             </button>
 
             {{-- Delivery Board (Task 431): rider assign / delivered / settle in a modal
@@ -1232,10 +1232,10 @@ window.addEventListener('popstate', function() {
         @endif
 
         {{-- Pending Deliveries (Task 114) — mobile copy of the nav badge --}}
-        <button x-show="pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex md:hidden items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition" title="{{ __('pos.pending_deliveries_hint') }}">
+        <button x-show="deliveryBefore || pendingDeliveryBills().length > 0 || staleDeliveryBills().length > 0" x-cloak @click="openPendingDeliveries()" class="relative flex md:hidden items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition" title="{{ __('pos.pending_deliveries_hint') }}">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
             <span class="hidden sm:inline">{{ __('pos.pending_deliveries') }}</span>
-            <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 bg-amber-600 text-white text-[10px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length"></span>
+            <span x-show="pendingDeliveryBills().length > 0" class="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 bg-amber-600 text-white text-[10px] rounded-full flex items-center justify-center font-bold" x-text="pendingDeliveryBills().length + (deliveryBefore ? ' +' : '')"></span>
         </button>
 
         {{-- Waiter box RETIRED (Table-se-Bill, Jul 2026): waiter orders now live inside
@@ -1531,18 +1531,32 @@ window.addEventListener('popstate', function() {
             </template>
             @endif
 
-            <template x-if="selectedCustomer">
-                <div class="px-3 py-2 bg-blue-50 dark:bg-blue-900/10 border-b border-blue-100 dark:border-blue-900/20 flex flex-wrap items-start gap-x-2">
-                    <div class="w-8 h-8 rounded-full bg-blue-200 dark:bg-blue-800 flex items-center justify-center flex-shrink-0 mt-0.5"><span class="text-xs font-bold text-blue-700 dark:text-blue-300" x-text="selectedCustomer.name.charAt(0)"></span></div>
-                    <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5">
-                            <p class="text-xs font-semibold text-blue-800 dark:text-blue-200 truncate" x-text="orderCustomerName"></p>
+            <button type="button" data-order-customer-control x-show="!selectedCustomer || (!hasDeliveryPortion() && !typeFlowGate)" @click="showCustomerPicker = true"
+                    class="mx-3 my-1 self-start rounded-lg border px-2 py-1 text-xs font-semibold">
+                <span x-show="!selectedCustomer">{{ __('pos.add_customer_btn') }}</span>
+                <span x-show="selectedCustomer">{{ __('pos.select_customer') }}</span>
+            </button>
+            <template x-if="typeFlowGate && selectedCustomer && !hasDeliveryPortion()">
+                <div class="mx-3 my-1 flex flex-wrap items-center gap-2">
+                    <span x-show="orderType === 'takeaway' && orderCustomerPhone && !showCartCustomerDetails"
+                          data-takeaway-customer-phone class="text-xs font-semibold" dir="ltr" x-text="orderCustomerPhone"></span>
+                    <button type="button" data-toggle-cart-customer-details :aria-expanded="showCartCustomerDetails"
+                            aria-controls="pos-cart-customer-details" @click="showCartCustomerDetails = !showCartCustomerDetails"
+                            class="rounded-lg border px-2 py-1 text-xs font-semibold">
+                        <span x-show="!showCartCustomerDetails">{{ __('pos.show_cart_customer_details') }}</span>
+                        <span x-show="showCartCustomerDetails">{{ __('pos.hide_cart_customer_details') }}</span>
+                    </button>
+                </div>
+            </template>
+            <template x-if="selectedCustomer && (hasDeliveryPortion() || (typeFlowGate && showCartCustomerDetails))">
+                <div id="pos-cart-customer-details" :data-delivery-customer="hasDeliveryPortion() ? '' : null" class="px-3 py-2 bg-blue-50 dark:bg-blue-900/10 border-b border-blue-100 dark:border-blue-900/20 space-y-2">
+                    <div class="min-w-0">
+                        <div class="flex items-start gap-2">
+                            <p class="text-xs font-semibold text-blue-800 dark:text-blue-200 min-w-0 flex-1 break-words" x-text="orderCustomerName"></p>
+                            <button type="button" @click="showCustomerPicker = true" class="shrink-0 text-[10px] font-semibold underline">{{ __('pos.select_customer') }}</button>
                             <template x-if="customerStats && customerStats.is_frequent"><span class="freq-badge">VIP</span></template>
                         </div>
                         <p class="text-xs text-blue-600 dark:text-blue-400" x-text="orderCustomerPhone || window.TXT.no_phone"></p>
-                        <template x-if="selectedCustomer.address">
-                            <p class="text-xs text-blue-500 dark:text-blue-400 truncate" x-text="'📍 ' + selectedCustomer.address"></p>
-                        </template>
                         <template x-if="customerStats">
                             <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                                 {{-- Clickable (owner request, 1 Aug 2026 — ZFC): opens the customer history modal --}}
@@ -1558,63 +1572,58 @@ window.addEventListener('popstate', function() {
                             </div>
                         </template>
                     </div>
-                    <button type="button" data-save-attached-caller x-show="selectedCustomer && !selectedCustomer.id && selectedCustomer.phone" x-cloak
-                            @click="saveAttachedCallerCustomer()" class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 hover:bg-purple-200">
-                        {{ __('pos.caller_save_customer') }}
-                    </button>
-                    <button type="button" data-edit-customer-contact x-show="selectedCustomer && selectedCustomer.id" x-cloak
-                            @click="editCustomerContact(selectedCustomer)" :disabled="editingCustomerId !== null"
-                            class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 disabled:opacity-50">{{ __('pos.edit') }}</button>
-                    <button type="button" x-show="hasDeliveryPortion()" x-cloak data-edit-delivery-contact
-                            @click="openDeliveryContactEditor()" class="flex-shrink-0 rounded-lg bg-blue-100 px-2 py-1.5 text-xs font-bold text-blue-800">
-                        Edit delivery
-                    </button>
-                    <dialog x-ref="deliveryContactEditor" @keydown.stop aria-labelledby="delivery-contact-title"
-                            class="m-auto w-11/12 max-w-sm rounded-xl bg-white p-4 text-gray-900 shadow-xl backdrop:bg-black/60 dark:bg-gray-900 dark:text-white">
-                        <form @submit.prevent="saveDeliveryContact()" class="space-y-3">
-                            <h2 id="delivery-contact-title" class="font-bold">Delivery contact</h2>
-                            <p class="text-xs text-gray-500">Changes apply to this order.</p>
-                            <label class="block text-sm">Customer name
-                                <input x-model="deliveryContactDraft.name" maxlength="255" class="mt-1 block w-full rounded border-gray-300 dark:bg-gray-800">
-                            </label>
-                            <label class="block text-sm">Delivery contact number
-                                <input type="tel" x-model="deliveryContactDraft.phone" maxlength="20" autocomplete="off"
-                                       class="mt-1 block w-full rounded border-gray-300 dark:bg-gray-800">
-                            </label>
-                            <label class="block text-sm">Delivery address
-                                <textarea x-model="deliveryContactDraft.address" maxlength="500" rows="2"
-                                          class="mt-1 block w-full rounded border-gray-300 dark:bg-gray-800"></textarea>
-                            </label>
-                            <div class="flex justify-end gap-2">
-                                <button type="button" @click="$refs.deliveryContactEditor.close()" class="rounded border px-3 py-1">{{ __('pos.cancel') }}</button>
-                                <button type="submit" class="rounded bg-blue-700 px-3 py-1 text-white">{{ __('pos.save_btn') }}</button>
-                            </div>
-                        </form>
-                    </dialog>
-                    {{-- Task 1380 (owner video, Aug 2026): attached customer ko YAHIN se
-                         hatane ka rasta. Pehle clear ka ✕ sirf products column ke customer
-                         search box par tha, is liye call se bana customer is card par
-                         chipka reh jata tha (Takeaway/Dine In par switch karne se bhi).
-                         Delivery-address wale ✕ se alag pehchan: yeh card ke UPAR-DAAYEN
-                         kone par gol bordered button hai (address ka ✕ neeche dropdown ki
-                         qatar mein, red) — aur yeh poora customer record hatata hai.
-                         Card .tn-cart-main ke andar hai, is liye dono layouts (grid ON
-                         aur products-OFF wide cart) mein wahin dikhta hai. --}}
-                    {{-- Task 1381: attached customer ko wahin se call back — cashier ko
-                         Haaliya calls kholne ki zaroorat nahi. Sirf Caller ID wali shops
-                         par, aur sirf jab number mojood ho. --}}
-                    @if(\App\Services\PosFeatureService::callerIdLive($company))
-                    <button type="button" x-show="selectedCustomer && selectedCustomer.phone" x-cloak
-                            @click="callerDialBack({ phone: selectedCustomer.phone, name: selectedCustomer.name }, { attach: false })" :disabled="callerDialBusy"
-                            title="{{ __('pos.ti_call_back') }}" aria-label="{{ __('pos.ti_call_back') }}"
-                            class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-indigo-600 dark:text-indigo-300 bg-white/70 dark:bg-gray-900/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 disabled:opacity-60 transition">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
-                    </button>
-                    @endif
-                    <button type="button" @click="clearAttachedCustomer()" title="{{ __('pos.ti_remove_customer') }}" aria-label="{{ __('pos.ti_remove_customer') }}"
-                            class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-blue-500 dark:text-blue-300 bg-white/70 dark:bg-gray-900/40 border border-blue-200 dark:border-blue-800 hover:bg-red-500 hover:text-white hover:border-red-500 transition">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
-                    </button>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" data-save-attached-caller x-show="selectedCustomer && !selectedCustomer.id && selectedCustomer.phone" x-cloak
+                                @click="saveAttachedCallerCustomer()" class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 hover:bg-purple-200">
+                            {{ __('pos.caller_save_customer') }}
+                        </button>
+                        <button type="button" data-edit-customer-contact x-show="selectedCustomer && selectedCustomer.id" x-cloak
+                                @click="editCustomerContact(selectedCustomer)" :disabled="editingCustomerId !== null"
+                                class="flex-shrink-0 px-2 py-1.5 rounded-lg text-xs font-bold text-purple-800 dark:text-purple-200 bg-purple-100 dark:bg-purple-900/40 disabled:opacity-50">{{ __('pos.edit') }}</button>
+                        <button type="button" x-show="hasDeliveryPortion()" x-cloak data-edit-delivery-contact
+                                @click="openDeliveryContactEditor()" class="flex-shrink-0 rounded-lg bg-blue-100 px-2 py-1.5 text-xs font-bold text-blue-800">
+                            {{ __('pos.edit_order_delivery_address') }}
+                        </button>
+                        <dialog x-ref="deliveryContactEditor" @keydown.stop aria-labelledby="delivery-contact-title"
+                                class="m-auto w-11/12 max-w-sm rounded-xl bg-white p-4 text-gray-900 shadow-xl backdrop:bg-black/60 dark:bg-gray-900 dark:text-white">
+                            <form @submit.prevent="saveDeliveryContact()" class="space-y-3">
+                                <h2 id="delivery-contact-title" class="font-bold">{{ __('pos.edit_order_delivery_address') }}</h2>
+                                <p class="text-xs text-gray-500">{{ __('pos.order_delivery_address_hint') }}</p>
+                                <label class="block text-sm">{{ __('pos.order_delivery_address') }}
+                                    <textarea x-model="deliveryContactDraft.address" maxlength="500" rows="2"
+                                              class="mt-1 block w-full rounded border-gray-300 dark:bg-gray-800"></textarea>
+                                </label>
+                                <div class="flex justify-end gap-2">
+                                    <button type="button" @click="$refs.deliveryContactEditor.close()" class="rounded border px-3 py-1">{{ __('pos.cancel') }}</button>
+                                    <button type="submit" class="rounded bg-blue-700 px-3 py-1 text-white">{{ __('pos.save_btn') }}</button>
+                                </div>
+                            </form>
+                        </dialog>
+                        {{-- Task 1380 (owner video, Aug 2026): attached customer ko YAHIN se
+                             hatane ka rasta. Pehle clear ka ✕ sirf products column ke customer
+                             search box par tha, is liye call se bana customer is card par
+                             chipka reh jata tha (Takeaway/Dine In par switch karne se bhi).
+                             Delivery-address wale ✕ se alag pehchan: yeh card ke UPAR-DAAYEN
+                             kone par gol bordered button hai (address ka ✕ neeche dropdown ki
+                             qatar mein, red) — aur yeh poora customer record hatata hai.
+                             Card .tn-cart-main ke andar hai, is liye dono layouts (grid ON
+                             aur products-OFF wide cart) mein wahin dikhta hai. --}}
+                        {{-- Task 1381: attached customer ko wahin se call back — cashier ko
+                             Haaliya calls kholne ki zaroorat nahi. Sirf Caller ID wali shops
+                             par, aur sirf jab number mojood ho. --}}
+                        @if(\App\Services\PosFeatureService::callerIdLive($company))
+                        <button type="button" x-show="selectedCustomer && selectedCustomer.phone" x-cloak
+                                @click="callerDialBack({ phone: selectedCustomer.phone, name: selectedCustomer.name }, { attach: false })" :disabled="callerDialBusy"
+                                title="{{ __('pos.ti_call_back') }}" aria-label="{{ __('pos.ti_call_back') }}"
+                                class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-indigo-600 dark:text-indigo-300 bg-white/70 dark:bg-gray-900/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 disabled:opacity-60 transition">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
+                        </button>
+                        @endif
+                        <button type="button" @click="clearAttachedCustomer()" title="{{ __('pos.ti_remove_customer') }}" aria-label="{{ __('pos.ti_remove_customer') }}"
+                                class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-blue-500 dark:text-blue-300 bg-white/70 dark:bg-gray-900/40 border border-blue-200 dark:border-blue-800 hover:bg-red-500 hover:text-white hover:border-red-500 transition">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
                     {{-- Keep the editor on its own row so contact actions cannot shrink it. --}}
                     <template x-if="hasDeliveryPortion()">
                         <div class="mt-2 w-full min-w-0 flex-none space-y-2">
@@ -3094,7 +3103,7 @@ window.addEventListener('popstate', function() {
                 <div>
                     <h3 class="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
                         <svg class="w-5 h-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
-                        {{ __('pos.pending_deliveries_title') }} <span class="text-xs font-medium text-amber-600 ml-1" x-text="'(' + pendingDeliveryBills().length + ')'"></span>
+                        {{ __('pos.pending_deliveries_title') }} <span class="text-xs font-medium text-amber-600 ml-1" x-text="'(' + pendingDeliveryBills().length + (deliveryBefore ? ' loaded, more available)' : ')')"></span>
                     </h3>
                     <p class="text-[10px] text-gray-500 mt-0.5">{{ __('pos.pending_deliveries_hint') }}</p>
                 </div>
@@ -3103,12 +3112,12 @@ window.addEventListener('popstate', function() {
                          raat ko lambi list mein ek bill dhoondna. nofill guards per
                          the sale-screen autofill rule. --}}
                     <div class="relative">
-                        <input type="text" x-model="pdSearch" name="pdsearch_nofill" autocomplete="off"
+                        <input type="text" x-model="pdSearch" @input="deliveryPage = 0; bulkDeliveryIds = []" name="pdsearch_nofill" autocomplete="off"
                                data-lpignore="true" data-form-type="other" data-1p-ignore
                                placeholder="{{ __('pos.del_search_ph') }}"
                                class="w-28 sm:w-44 md:w-56 pl-7 pr-6 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-gray-800 dark:text-white text-[11px] focus:ring-amber-500 focus:border-amber-500">
                         <svg class="w-3.5 h-3.5 text-amber-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-                        <button type="button" x-show="pdSearch" x-cloak @click="pdSearch = ''" class="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs font-bold">×</button>
+                        <button type="button" x-show="pdSearch" x-cloak @click="pdSearch = ''; deliveryPage = 0; bulkDeliveryIds = []" class="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs font-bold">×</button>
                     </div>
                     <button @click="loadLocalBills()" :disabled="localBillsLoading" class="text-xs text-amber-600 hover:text-amber-800 font-semibold px-2 py-1 rounded hover:bg-amber-100 disabled:opacity-50" title="{{ __('pos.ti_refresh_list') }}">
                         <svg class="w-4 h-4" :class="localBillsLoading ? 'animate-spin' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
@@ -3117,13 +3126,22 @@ window.addEventListener('popstate', function() {
                 </div>
             </div>
             <div class="flex-1 overflow-y-auto">
+                <div class="flex flex-wrap gap-3 p-3 text-xs" aria-live="polite">
+                    <button type="button" x-show="deliveryBefore && finalDeliveryBills.length < 2000" :disabled="localBillsLoading || !!riderAssignBusyId"
+                            class="rounded bg-indigo-600 text-white p-2" @click="reviewDeliveryPages()">Load remaining final deliveries</button>
+                    <span x-show="deliveryBefore && finalDeliveryBills.length >= 2000">More final bills remain beyond this 2,000-bill review. Assign a reviewed group and refresh.</span>
+                    <span x-show="deliveryReview || bulkDeliveryIds.length">Review paused automatic refresh. Refresh to start over. Assignment does not receive cash.</span>
+                    <span x-text="pdFiltered(pendingDeliveryBills()).length + ' matching loaded deliveries · page ' + (deliveryPage + 1)"></span>
+                    <button type="button" x-show="deliveryPage > 0" @click="deliveryPage--">Previous 100</button>
+                    <button type="button" x-show="(deliveryPage + 1) * 100 < pdFiltered(pendingDeliveryBills()).length" @click="deliveryPage++">Next 100</button>
+                </div>
                 <template x-if="localBillsLoading && pendingDeliveryBills().length === 0">
                     <div class="p-12 text-center text-gray-400">
                         <svg class="w-8 h-8 mx-auto mb-2 animate-spin text-amber-400" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
                         <p class="text-sm">{{ __('pos.loading_provisional_bills') }}</p>
                     </div>
                 </template>
-                <template x-if="!localBillsLoading && pendingDeliveryBills().length === 0 && staleDeliveryBills().length === 0">
+                <template x-if="!localBillsLoading && !deliveryBefore && pendingDeliveryBills().length === 0 && staleDeliveryBills().length === 0">
                     <div class="p-12 text-center text-gray-400">
                         <svg class="w-12 h-12 mx-auto mb-3 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                         <p class="text-sm font-medium">{{ __('pos.no_pending_deliveries') }}</p>
@@ -3135,22 +3153,30 @@ window.addEventListener('popstate', function() {
                 <template x-if="!localBillsLoading && pdSearch.trim() !== '' && pdFiltered(pendingDeliveryBills()).length === 0 && pdFiltered(staleDeliveryBills()).length === 0">
                     <div class="p-10 text-center text-gray-400">
                         <p class="text-sm font-medium">{{ __('pos.del_no_match') }}</p>
-                        <button type="button" @click="pdSearch = ''" class="mt-2 text-xs font-bold text-amber-600 hover:text-amber-800 underline">{{ __('pos.clear_word') }}</button>
+                        <button type="button" @click="pdSearch = ''; deliveryPage = 0; bulkDeliveryIds = []" class="mt-2 text-xs font-bold text-amber-600 hover:text-amber-800 underline">{{ __('pos.clear_word') }}</button>
                     </div>
                 </template>
+                <details class="px-4 py-2 text-xs border-b">
+                    <summary class="cursor-pointer font-semibold">Why delivery and cash counts differ</summary>
+                    <p class="my-2">Matching loaded deliveries only. The dashboard also checks other dates and riders. Refresh before comparing. Assignment does not settle cash.</p>
+                    <template x-for="group in deliveryCashGroups()" :key="group.label">
+                        <p x-text="group.label + ' · ' + group.count + (group.cents ? ' · Rs. ' + (group.cents / 100).toFixed(2) : '')"></p>
+                    </template>
+                </details>
                 <div x-show="canAssignRider && bulkAssignableBills().length" class="flex flex-wrap items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
                     <button type="button" @click="toggleAllDeliveryBills()" :disabled="!!riderAssignBusyId" class="text-xs font-semibold text-blue-600"
-                            x-text="bulkAssignableBills().every(b => bulkDeliveryIds.includes(String(b.id))) ? window.TXT.sale_delivery_clear_selection : window.TXT.sale_delivery_select_all_shown"></button>
+                            x-text="bulkSelectedBills().length === bulkAssignableBills().length ? window.TXT.sale_delivery_clear_selection : 'Select all ' + bulkAssignableBills().length + ' eligible loaded matches across pages'"></button>
                     <span class="text-xs" x-text="bulkSelectedBills().length + ' selected'"></span>
                     <select x-model="bulkDeliveryRider" aria-label="{{ __('pos.sale_delivery_selected_rider') }}" class="text-xs rounded dark:bg-gray-800">
                         <option value="">{{ __('pos.no_rider_opt') }}</option>
                         <template x-for="r in deliveryRiders" :key="r.id"><option :value="r.id" x-text="r.name"></option></template>
                     </select>
-                    <button type="button" @click="assignSelectedDeliveries()" :disabled="!bulkDeliveryRider || !bulkSelectedBills().length || !!riderAssignBusyId"
+                    <button type="button" @click="assignSelectedDeliveries()" :disabled="localBillsLoading || !bulkDeliveryRider || !bulkSelectedBills().length || !!riderAssignBusyId"
                             class="px-2 py-1 rounded bg-blue-600 text-white text-xs disabled:opacity-50">{{ __('pos.sale_delivery_assign_selected') }}</button>
                 </div>
-                <template x-for="bill in pdFiltered(pendingDeliveryBills()).slice(0, 100)" :key="bill.id">
+                <template x-for="bill in pdFiltered(pendingDeliveryBills()).slice(deliveryPage * 100, (deliveryPage + 1) * 100)" :key="bill.id">
                     <div class="p-4 border-b border-gray-100 dark:border-gray-800">
+                        <p class="text-xs mb-1 text-gray-600 dark:text-gray-300" x-text="deliveryCashReason(bill) + (bill.delivery_due_cents ? ' · Rs. ' + (bill.delivery_due_cents / 100).toFixed(2) + ' outstanding' : '') + (Number(bill.rider_partial_paid) > 0 ? ' · partly paid' : '')"></p>
                         <div class="flex items-center justify-between mb-1.5">
                             <div class="flex items-center gap-2 flex-wrap">
                                 <input type="checkbox" x-show="canAssignRider && canBulkAssign(bill)" :value="String(bill.id)"
@@ -3875,8 +3901,19 @@ window.addEventListener('popstate', function() {
                     </div>
                 </template>
             </div>
+            <template x-if="selectedCustomer">
+                <div class="flex items-start justify-between gap-3 px-4 py-2" data-selected-customer-review>
+                    <div class="min-w-0 break-words text-sm">
+                        <p class="font-semibold" x-text="selectedCustomer.name"></p>
+                        <p x-text="selectedCustomer.phone"></p>
+                        <p x-text="selectedCustomer.address"></p>
+                        <button type="button" x-show="selectedCustomer.id" @click="loadCustomerHistory(selectedCustomer.id)" class="text-xs underline">{{ __('pos.ti_view_history') }}</button>
+                    </div>
+                        <button type="button" x-show="selectedCustomer.id" @click="editCustomerContact(selectedCustomer)" class="text-xs font-semibold text-blue-700 dark:text-blue-300">{{ __('pos.edit') }}</button>
+                </div>
+            </template>
             <div class="max-h-[40vh] overflow-y-auto">
-                <button @click="selectedCustomer = null; customerStats = null; showCustomerPicker = false" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 transition border-b border-gray-100 dark:border-gray-800">
+                <button @click="clearCustomerInput(); showCustomerPicker = false" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 transition border-b border-gray-100 dark:border-gray-800">
                     <div class="w-9 h-9 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center"><svg class="w-5 h-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg></div>
                     <span class="text-sm font-medium text-gray-600 dark:text-gray-400">{{ __('pos.walk_in_customer') }}</span>
                 </button>
@@ -4261,7 +4298,7 @@ window.addEventListener('popstate', function() {
     {{-- Closes via: X, Close button, "New Sale", OR the auto-close countdown (owner, 23 Jul 2026:  --}}
     {{-- per-company pos_receipt_autoclose_seconds, default 10s, 0 = persistent old behavior).      --}}
     {{-- Hover pauses the countdown; any click/keypress inside cancels it.                          --}}
-    <div x-show="showReceipt" x-cloak x-transition.opacity x-effect="if (!showReceipt) { cancelPendingPrints(); cancelReceiptAutoClose(); stopPraPoll(); }" class="fixed inset-0 bg-gradient-to-br from-green-900/80 via-black/70 to-emerald-900/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+    <div x-show="showReceipt" x-cloak x-transition.opacity x-effect="if (!showReceipt) { cancelReceiptAutoClose(); stopPraPoll(); }" class="fixed inset-0 bg-gradient-to-br from-green-900/80 via-black/70 to-emerald-900/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
         <div class="receipt-modal-enter relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col" style="max-height:92vh;" x-transition.scale.90
              @mouseenter="receiptClosePaused = true" @mouseleave="receiptClosePaused = false" @click="cancelReceiptAutoClose()">
             {{-- Auto-close countdown pill (visible only while the timer runs) --}}
@@ -4901,7 +4938,7 @@ $jsEnc = function ($value, $fallback = '[]') {
     return $json === false ? $fallback : $json;
 };
 @endphp
-<script src="/js/pos-phone-identity.js?v=20261031-b03"></script>
+<script src="/js/pos-phone-identity.js?v=order-customer-20261201"></script>
 <script src="/js/pos-print-attempt.js?v=20260909"></script>
 <script src="/js/pos-deal-allocation.js?v=20261030-b02"></script>
 <script>
@@ -5120,8 +5157,11 @@ function restaurantPos() {
         quickCustomerPhone: '',
         quickCustomerAddress: '',
         selectedCustomer: null,
+        showCartCustomerDetails: false,
         customerPhoneQuery: '',
         customerPhoneResults: [],
+        customerChoiceConfirmed: false,
+        customerPhoneLookupAmbiguous: false,
         editingCustomerId: null,
         customerPhoneDropdown: false,
         custHiIndex: 0,
@@ -5235,7 +5275,7 @@ function restaurantPos() {
         deliveryChargeInput: '',
         customerAddresses: [],
         selectedDeliveryAddress: '',
-        deliveryContactDraft: { customer: null, name: '', phone: '', address: '' },
+        deliveryContactDraft: { customer: null, address: '' },
         _deliveryAddressChoiceVersion: 0,
         _deliveryAddressGeneration: 0,
         _deliveryAddressLoad: null,
@@ -5410,6 +5450,9 @@ function restaurantPos() {
         // ginti ab rider app / khata se milti hai. F10 Local Bills modal inhe
         // KABHI nahi dikhata (woh sirf localBills parhta hai).
         finalDeliveryBills: [],
+        deliveryBefore: null,
+        deliveryReview: false,
+        deliveryPage: 0,
         showOldDeliveries: false, // Task 524: collapsed "Purani deliveries" group
         // Task 513: active riders + assign permission for the Pending Deliveries
         // popup's rider dropdown on UNASSIGNED bills (same pos.deliveries.assign
@@ -5614,7 +5657,6 @@ function restaurantPos() {
         // Print-chain session tracker — bumping the epoch invalidates in-flight iframe.onload /
         // afterprint callbacks so late-firing browser events (modal closed mid-sequence) cannot
         // enqueue stray prints. Mirrors restaurant POS engine.
-        printSessionId: 0,
         pendingPrintTimers: [],
         // Registry of attached postMessage listeners — lets us remove them on cancel
         // so long cashier sessions (100s of bills) don't leak window-level listeners.
@@ -5722,7 +5764,7 @@ function restaurantPos() {
                 this.clearCart();
                 this.cart=saved.items.map((item,index)=>({...item,item_name:item.name,item_type:item._manual?'manual':(item.type||'product'),cart_uid:'staff-'+row.id+'-'+index}));
                 this.orderType=saved.order_type||'takeaway'; this.selectedTable=saved.table_id?{id:saved.table_id}:null;
-                this.selectedCustomer={name:saved.customer_name||'',phone:saved.customer_phone||''};
+                this.selectedCustomer=(saved.customer_id || saved.customer_name || saved.customer_phone) ? {id:saved.customer_id||null,name:saved.customer_name||'',phone:saved.customer_phone||''} : null;
                 this.selectedDeliveryAddress=saved.delivery_address||''; this.deliveryCollectionMode=saved.delivery_collection_mode||null;
                 this.kitchenNotes=saved.kitchen_notes||''; this.incomingOrderId=saved.incoming_order_id||null;
                 this.incomingEditRevision=saved.expected_incoming_revision??null; this.recalledOrderId=saved.recalled_order_id||null;
@@ -6080,6 +6122,7 @@ function restaurantPos() {
             // Do NOT call this.restoreCart() here without explicit product approval.
             this.$watch('cart', () => { this.saveCart(); this.recalcDiscount(); }, { deep: true });
             this.$watch('kitchenNotes', () => { this.saveCart(); });
+            this.$watch('selectedCustomer', customer => { if (!customer) this.showCartCustomerDetails = false; });
             const staffResumeId = new URLSearchParams(window.location.search).get('staff_request');
             if (/^[1-9][0-9]*$/.test(staffResumeId || '')) this.$nextTick(() => this.resumeStaffRequest(staffResumeId));
             // Held-window search (owner, 26 Aug 2026): window band hote hi search
@@ -6152,7 +6195,7 @@ function restaurantPos() {
             // Failures are silent — badge just won't show until next refresh.
             setTimeout(() => this.loadLocalBills(), 1200);
             const refreshOpenDeliveries = () => {
-                if (this.showPendingDeliveries && !document.hidden && !this.localBillsLoading
+                if (this.showPendingDeliveries && !this.deliveryReview && !this.bulkDeliveryIds.length && !document.hidden && !this.localBillsLoading
                     && !this.riderSettleBusyId && !this.riderAssignBusyId && !this.deliveryFinalBusyId) {
                     this.loadLocalBills();
                 }
@@ -6245,7 +6288,7 @@ function restaurantPos() {
             // PWA auto-update guard: hold the auto-reload while a sale is mid-flight
             // (items in cart, pay modal open, submitting, or the persistent receipt
             // popup still on screen) — pwa-update toast retries afterwards.
-            window.tnPwaUpdateHold = () => (this.cart && this.cart.length > 0) || this.showPayModal || this.showReceipt || this.submitting;
+            window.tnPwaUpdateHold = () => (this.cart && this.cart.length > 0) || this.showPayModal || this.showReceipt || this.submitting || this.printChainBusy();
         },
         async _autoSyncTick(force = false) {
             if (this._autoSyncBusy) return;
@@ -6411,7 +6454,7 @@ function restaurantPos() {
                 const digits = String(p.phone || '').replace(/\D/g, '');
                 if (digits && seen.has(digits)) return;
                 if (digits) seen.add(digits);
-                this.allCustomers.push({ id: null, name: p.name, phone: p.phone, address: p.address || null, _pending: true });
+                this.allCustomers.push({ id: null, name: p.name, phone: p.phone, address: p.address || null, _offlineCustomerUuid: p.uuid });
             });
         },
         // Replay queued customers. Runs BEFORE the bills so a synced bill's
@@ -6439,7 +6482,7 @@ function restaurantPos() {
                         ok++;
                         // Promote the local placeholder to the real server row so
                         // the very next bill on this screen carries a real id.
-                        this._adoptSyncedCustomer(c.phone, data.customer);
+                        this._adoptSyncedCustomer(c.uuid, data.customer);
                         continue;
                     }
                     if (res.status === 419 || res.status === 401) {
@@ -6460,15 +6503,16 @@ function restaurantPos() {
             await this.refreshOfflineCustomerCount();
             return ok;
         },
-        _adoptSyncedCustomer(phone, server) {
-            const digits = String(phone || '').replace(/\D/g, '');
-            const same = c => c && String(c.phone || '').replace(/\D/g, '') === digits;
-            (this.allCustomers || []).forEach(c => {
-                if (same(c)) { c.id = server.id; c.name = server.name || c.name; delete c._pending; }
-            });
-            if (same(this.selectedCustomer)) {
-                this.selectedCustomer = { ...this.selectedCustomer, id: server.id, name: server.name || this.selectedCustomer.name };
-                delete this.selectedCustomer._pending;
+        _adoptSyncedCustomer(uuid, server) {
+            const matchesPlaceholder = customer => uuid && customer && !customer.id && customer._offlineCustomerUuid === uuid;
+            for (const customer of this.allCustomers || []) {
+                if (!matchesPlaceholder(customer)) continue;
+                customer.id = server.id;
+                delete customer._offlineCustomerUuid;
+            }
+            if (matchesPlaceholder(this.selectedCustomer)) {
+                this.selectedCustomer.id = server.id;
+                delete this.selectedCustomer._offlineCustomerUuid;
             }
         },
         // ── OFFLINE QUEUE VISIBILITY ───────────────────────────────────────
@@ -6760,6 +6804,7 @@ function restaurantPos() {
                 cash_received: payload.cash_received,
                 terminal_id: payload.terminal_id,
                 customer_name: payload.customer_name,
+                customer_id: payload.customer_id || null,
                 customer_phone: payload.customer_phone,
                 items: payload.items.map((item) => ({
                     name: item.name, quantity: Number(item.quantity), unit_price: Number(item.unit_price),
@@ -8949,9 +8994,10 @@ function restaurantPos() {
             // ke liye tayyar. Manual (bina recall) cart upar wale explicit-choice
             // prompt se guzarta hai — wahan silent discard ab bhi nahi hota.
             if (type !== 'dine_in' && (this.recalledOrderId || this.incomingOrderId) && this.cart.length) {
-                this.clearCart(); // held order DB/table par jyon-ka-tyon; sirf screen reset
+                if (!confirm(window.TXT.type_switch_start_new_sale)) return;
+                this.clearCart(); // Leave the existing held order attached to its original customer.
                 this.orderType = type;
-                if (type === 'delivery' && this.selectedCustomer && !this.customerAddresses.length) this.loadCustomerAddresses();
+                if (type === 'delivery' && this.selectedCustomer && !this.customerAddresses.length) this.loadCustomerAddresses(this.selectedDeliveryAddress || null);
                 this.showToast(window.TXT.type_switch_order_safe, 'info');
                 return;
             }
@@ -8977,7 +9023,7 @@ function restaurantPos() {
             this.orderType = type;
             // Item #1: entering Delivery with a customer already picked → pull their
             // saved addresses so the picker is ready without an extra click.
-            if (type === 'delivery' && this.selectedCustomer && !this.customerAddresses.length) this.loadCustomerAddresses();
+            if (type === 'delivery' && this.selectedCustomer && !this.customerAddresses.length) this.loadCustomerAddresses(this.selectedDeliveryAddress || null);
         },
 
         // ── Order-type flow rules (owner, Jul 2026) ────────────────────────────
@@ -10598,14 +10644,17 @@ function restaurantPos() {
         async lookupCustomerByPhone(phone) {
             try {
                 const res = await fetch('/pos/restaurant/api/customer-lookup?phone=' + encodeURIComponent(phone));
-                this.customerLookupResult = await res.json();
-            } catch(e) { this.customerLookupResult = null; }
+                const result = await res.json();
+                if (phone === this.customerSearch.trim()) this.customerLookupResult = result;
+            } catch(e) { if (phone === this.customerSearch.trim()) this.customerLookupResult = null; }
         },
 
         selectLookedUpCustomer() {
             if (!this.customerLookupResult || !this.customerLookupResult.found) return;
             const c = this.customerLookupResult.customer;
-            this.selectedCustomer = c;
+            this.selectedCustomer = { ...c };
+            this.customerAddresses = [];
+            this.selectedDeliveryAddress = '';
             if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
             this.customerStats = this.customerLookupResult.stats;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
@@ -10614,22 +10663,24 @@ function restaurantPos() {
             this.showToast(window.TXT.customer_prefix + c.name + (this.customerStats.is_frequent ? ' (VIP)' : ''), 'success');
         },
 
-        async selectCustomerWithStats(c) {
-            this.selectedCustomer = c;
+        async selectCustomerWithStats(c, resolvedStats = undefined) {
+            this.selectedCustomer = { ...c };
+            this.customerAddresses = [];
+            this.selectedDeliveryAddress = '';
             if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
-            this.customerStats = null;
+            this.customerStats = resolvedStats ?? null;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
             this.showCustomerPicker = false;
             this.showToast(window.TXT.customer_prefix + c.name, 'success');
-            if (c.phone) {
-                const selectedId = Number(c.id);
+            if (c.phone && resolvedStats === undefined) {
+                const selected = this.selectedCustomer;
                 try {
                     const res = await fetch('/pos/restaurant/api/customer-lookup?phone=' + encodeURIComponent(c.phone));
                     const data = await res.json();
                     // The cashier may choose another customer while this slower
                     // enrichment request is in flight. Never apply old stats or
                     // an old address to the newer selection.
-                    if (Number(this.selectedCustomer?.id) !== selectedId) return;
+                    if (this.selectedCustomer !== selected || Number(data.customer?.id) !== Number(c.id)) return;
                     if (data.found) {
                         this.customerStats = data.stats;
                         if (data.customer.address && !this.selectedCustomer.address) {
@@ -10643,33 +10694,10 @@ function restaurantPos() {
         onCustomerPhoneInput() {
             if (this.customerPhoneTimer) clearTimeout(this.customerPhoneTimer);
             const q = this.customerPhoneQuery.trim();
-            // Keep the attached customer stable while the cashier searches for a
-            // possible replacement. Detach only when the field is deliberately
-            // emptied or when another result/walk-in is explicitly selected.
-            if (this.selectedCustomer && q.length === 0) {
-                this.selectedCustomer = null;
-                this.customerStats = null;
-            }
-            if (q.length === 0) {
-                this.customerPhoneResults = [];
-                this.customerPhoneDropdown = false;
-                return;
-            }
-            // FILTER-AS-YOU-TYPE: instant local matches from the preloaded customer list
-            // from the VERY FIRST character (no server round-trip). The server search
-            // below then replaces these with stats-enriched results (orders/spend/VIP).
-            const lq = q.toLowerCase();
-            const local = (this.allCustomers || [])
-                .filter(c => (c.name && c.name.toLowerCase().includes(lq)) || (c.phone && String(c.phone).includes(q)))
-                .slice(0, 8);
+            this.customerPhoneResults = [];
+            this.customerPhoneDropdown = false;
             this.custHiIndex = 0;
-            if (local.length > 0) {
-                this.customerPhoneResults = local;
-                this.customerPhoneDropdown = true;
-            } else if (q.length < 2) {
-                this.customerPhoneResults = [];
-                this.customerPhoneDropdown = false;
-            }
+            this.customerChoiceConfirmed = false;
             if (q.length >= 2) {
                 this.customerPhoneTimer = setTimeout(() => this.searchCustomerByPhone(q), 150);
             }
@@ -10680,93 +10708,74 @@ function restaurantPos() {
             if (!this.customerPhoneDropdown || this.customerPhoneResults.length === 0) return;
             const n = this.customerPhoneResults.length;
             this.custHiIndex = ((this.custHiIndex + dir) % n + n) % n;
+            this.customerChoiceConfirmed = true;
             this.$nextTick(() => {
                 document.querySelector('[data-cust-row="' + this.custHiIndex + '"]')?.scrollIntoView({ block: 'nearest' });
             });
         },
 
         searchCustomerByPhone(q) {
-            // Expose the in-flight fetch as a promise so onCustomerPhoneEnter() can AWAIT the
-            // SAME search instead of dead-ending when the cashier presses Enter mid-search.
-            // This is what makes the keyboard "add new customer" path reliable (no mouse).
-            this._custSearchPromise = (async () => {
-                this.customerSearching = true;
+            const generation = (this._customerSearch?.generation || 0) + 1;
+            const lookup = { query: q, generation };
+            this._customerSearch = lookup;
+            this.customerSearching = true;
+            lookup.promise = (async () => {
+                let rows;
+                let requiresChoice = false;
                 try {
                     const res = await fetch('/pos/restaurant/api/customer-search?q=' + encodeURIComponent(q));
-                    const data = await res.json();
-                    // Stale-response guard: with the 150ms debounce a slow earlier fetch can
-                    // land AFTER a newer one — never let it clobber fresher results.
-                    if (q !== this.customerPhoneQuery.trim()) return;
-                    this.customerPhoneResults = data.customers || [];
-                    this.custHiIndex = 0;
-                    // Always show dropdown so the inline "add new" hint can appear when results === 0
-                    this.customerPhoneDropdown = true;
-                } catch(e) {
-                    // OFFLINE fallback (Task 100): server unreachable → keep local
-                    // matches from the baked (possibly partial) list instead of
-                    // blanking the dropdown the local pre-filter already opened.
-                    const lq = q.toLowerCase();
-                    const qd = this.phoneDigits(q);
-                    this.customerPhoneResults = (this.allCustomers || [])
-                        .filter(c => (c.name && c.name.toLowerCase().includes(lq)) || (c.phone && String(c.phone).includes(q)) || (qd.length >= 4 && c.phone && this.phoneDigits(c.phone).includes(qd)))
-                        .slice(0, 8);
-                    this.customerPhoneDropdown = this.customerPhoneResults.length > 0;
+                    if (!res.ok) throw new Error('Customer search failed');
+                    const result = await res.json();
+                    rows = result.customers || [];
+                    requiresChoice = !!result.ambiguous;
+                } catch (e) {
+                    requiresChoice = true; // The offline list may contain only part of the address book.
+                    const term = q.toLowerCase();
+                    rows = (this.allCustomers || []).filter(c =>
+                        c.name?.toLowerCase().includes(term) || window.TNPosPhone.matches(c.phone, q)
+                    ).slice(0, 8);
+                } finally {
+                    if (this._customerSearch?.generation === generation) this.customerSearching = false;
                 }
-                finally { this.customerSearching = false; }
+                if (this._customerSearch?.generation !== generation || q !== this.customerPhoneQuery.trim()) return;
+                const full = this.isPhoneLike(q) && window.TNPosPhone.canonical(q);
+                this.customerPhoneResults = full ? rows.filter(c => window.TNPosPhone.canonical(c.phone) === full) : rows;
+                this.customerPhoneLookupAmbiguous = requiresChoice;
+                this.custHiIndex = 0;
+                this.customerChoiceConfirmed = false;
+                this.customerPhoneDropdown = true;
             })();
-            return this._custSearchPromise;
+            return lookup.promise;
         },
 
         async onCustomerPhoneEnter() {
             const q = this.customerPhoneQuery.trim();
             if (this.showNewCustomerInline) { this.saveNewCustomer(); return; }
-            // GUIDED FLOW: the customer step stays OPTIONAL (empty Enter = walk-in, moves on).
-            // But when the cashier HAS typed a valid mobile number:
-            //   - match found → attach customer, move to items
-            //   - no match   → open the inline new-customer form (full keyboard: name → Enter
-            //     → address → Enter saves & moves to items). No mouse needed. Esc = skip.
-            if (this.guidedFlow) {
-                const validPhone = this.isPhoneLike(q);
-                // Enter must ALWAYS resolve to a decision (attach existing OR open the new-
-                // customer form) — never a silent no-op. Previously an in-flight search made
-                // Enter `return` and do nothing, forcing the cashier to grab the mouse.
-                // Instead: SETTLE the search first. If one is already running, AWAIT that same
-                // fetch (no duplicate); otherwise kick off a fresh one for the current number.
-                if (validPhone) {
-                    if (this.customerPhoneTimer) { clearTimeout(this.customerPhoneTimer); this.customerPhoneTimer = null; }
-                    if (this.customerSearching && this._custSearchPromise) {
-                        try { await this._custSearchPromise; } catch (e) {}
-                    } else if (this.customerPhoneResults.length === 0) {
-                        await this.searchCustomerByPhone(q);
-                    }
-                }
-                if (this.customerPhoneResults.length > 0) {
-                    this.selectCustomerFromPhone(this.customerPhoneResults[this.custHiIndex] || this.customerPhoneResults[0]);
-                    this.customerPhoneDropdown = false;
-                    this.flowStep = 'items';
-                    this.$nextTick(() => { this.$refs.searchInput?.focus(); });
-                    return;
-                }
-                if (validPhone) { this.openInlineNewCustomer(); return; }
-                this.customerPhoneDropdown = false;
-                this.flowStep = 'items';
-                this.$nextTick(() => { this.$refs.searchInput?.focus(); });
+            if (this.customerPhoneTimer) clearTimeout(this.customerPhoneTimer);
+            const before = this.selectedCustomer;
+            const current = this._customerSearch;
+            if (q.length >= 2) {
+                if (current?.query === q && this.customerSearching) await current.promise;
+                else if (!this.customerPhoneDropdown) await this.searchCustomerByPhone(q);
+                if (q !== this.customerPhoneQuery.trim() || this.selectedCustomer !== before) return;
+            }
+            const full = this.isPhoneLike(q) && window.TNPosPhone.canonical(q);
+            const matches = full
+                ? this.customerPhoneResults.filter(c => window.TNPosPhone.canonical(c.phone) === full)
+                : this.customerPhoneResults;
+            const chosen = this.customerChoiceConfirmed ? this.customerPhoneResults[this.custHiIndex] : null;
+            if (q && this.customerPhoneDropdown && matches.length) {
+                const picked = matches.includes(chosen) ? chosen : (full && matches.length === 1 && !this.customerPhoneLookupAmbiguous ? matches[0] : null);
+                if (!picked) return; // Name searches and shared phones require an explicit row choice.
+                this.selectCustomerFromPhone(picked);
+                if (this.guidedFlow) this.flowStep = 'items';
                 return;
             }
-            // NON-guided mode: empty box + Enter = walk-in too (owner, Jul 2026) — jump
-            // straight to product search instead of a dead key. Mirrors the guided branch.
-            if (!q) {
-                this.customerPhoneDropdown = false;
-                this.$nextTick(() => { this.$refs.searchInput?.focus(); });
-                return;
-            }
-            if (this.customerPhoneResults.length > 0) {
-                this.selectCustomerFromPhone(this.customerPhoneResults[this.custHiIndex] || this.customerPhoneResults[0]);
-            } else if (this.isPhoneLike(q)) {
-                this.openInlineNewCustomer();
-            } else {
-                this.showToast(window.TXT.enter_valid_mobile, 'error');
-            }
+            if (full) { this.openInlineNewCustomer(); return; }
+            if (q && !this.guidedFlow) { this.showToast(window.TXT.enter_valid_mobile, 'error'); return; }
+            this.customerPhoneDropdown = false;
+            if (this.guidedFlow) this.flowStep = 'items';
+            this.$nextTick(() => this.$refs.searchInput?.focus());
         },
 
         // Pizza Master (Aug 2026): cashiers type numbers WITH dashes/spaces (03001-1234567).
@@ -10801,7 +10810,10 @@ function restaurantPos() {
         },
 
         selectCustomerFromPhone(cr) {
-            this.selectedCustomer = { id: cr.id, name: cr.name, phone: cr.phone, address: cr.address };
+            this.selectedCustomer = {
+                id: cr.id, name: cr.name, phone: cr.phone, address: cr.address,
+                _offlineCustomerUuid: cr._offlineCustomerUuid,
+            };
             this.customerStats = cr.stats || null;
             this.customerPhoneQuery = cr.name + (cr.phone ? ' · ' + cr.phone : '');
             this.customerPhoneDropdown = false;
@@ -10815,18 +10827,16 @@ function restaurantPos() {
 
         get orderCustomerName() {
             const customer = this.selectedCustomer;
-            return (this.hasDeliveryPortion() && customer?.deliveryOrderName) || customer?.name || '';
+            return customer?.name || '';
         },
         get orderCustomerPhone() {
             const customer = this.selectedCustomer;
-            return (this.hasDeliveryPortion() && customer?.deliveryOrderPhone) || customer?.phone || '';
+            return customer?.phone || '';
         },
         openDeliveryContactEditor() {
             if (!this.selectedCustomer || !this.hasDeliveryPortion()) return;
             this.deliveryContactDraft = {
                 customer: this.selectedCustomer,
-                name: this.orderCustomerName,
-                phone: this.orderCustomerPhone,
                 address: this.selectedDeliveryAddress || '',
             };
             this.$refs.deliveryContactEditor.showModal();
@@ -10835,11 +10845,6 @@ function restaurantPos() {
             const draft = this.deliveryContactDraft;
             this.$refs.deliveryContactEditor.close();
             if (!this.selectedCustomer || draft.customer !== this.selectedCustomer || !this.hasDeliveryPortion()) return;
-            this.selectedCustomer = {
-                ...this.selectedCustomer,
-                deliveryOrderName: draft.name.trim(),
-                deliveryOrderPhone: draft.phone.trim(),
-            };
             const address = draft.address.trim();
             if (address && !this.customerAddresses.some(row => row.address === address)) {
                 this.customerAddresses.push({ id: null, label: null, address });
@@ -10916,6 +10921,8 @@ function restaurantPos() {
             // Name is OPTIONAL (owner request, Jul 2026): phone is the real identifier —
             // blank name = backend stores the phone number as the display name.
             const name = this.newCustomerName.trim();
+            const customer = this.selectedCustomer;
+            const order = this.cart;
             this.savingCustomer = true;
             try {
                 const res = await fetch('{{ route("pos.restaurant.customer-store") }}', {
@@ -10924,6 +10931,7 @@ function restaurantPos() {
                 });
                 const data = await res.json();
                 if (data.success) {
+                    if (this.cart !== order || this.selectedCustomer !== customer) return;
                     this.selectedCustomer = { id: data.customer.id, name: data.customer.name, phone: data.customer.phone, address: data.customer.address };
                     if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
                     this.customerStats = { total_orders: 0, total_spent: 0, is_frequent: false, last_order_date: null };
@@ -11610,6 +11618,7 @@ function restaurantPos() {
                     payment_method: (this.editingBillData && this.editingBillData.payment_method) || 'cash',
                     discount_type: this.discountType || 'percentage',
                     discount_value: this.discountAmount > 0 ? this.discountValue : 0,
+                    customer_id: this.selectedCustomer?.id || null,
                     customer_name: this.orderCustomerName || null,
                     customer_phone: this.orderCustomerPhone || null,
                     delivery_collection_mode: this.deliveryCollectionMode || (this.orderType === 'delivery' ? 'rider' : 'counter'), delivery_address: this.hasDeliveryPortion() ? ((this.selectedDeliveryAddress || '').trim() || null) : null,
@@ -11697,7 +11706,17 @@ function restaurantPos() {
             this.processPayment('cash');
         },
 
+        confirmDeliveryWithoutContact() {
+            if (!this.isRestaurantMode || this.orderType !== 'delivery' || this.payingHeldOrderId
+                || this.hasMixedService() || !this.cart.length) return true;
+            if (this.orderCustomerPhone?.trim() && this.selectedDeliveryAddress?.trim()) return true;
+            return window.confirm(@json(__('pos-checkout.delivery_without_contact_confirm')));
+        },
+
         async processPayment(method) {
+            if (this.submitting) return;
+            if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
+            if (this.submitting || !this.confirmDeliveryWithoutContact()) return;
             if (this.staffDiscount) {
                 if (!this.staffDiscount.employee_id || this.staffDiscount.reason.trim().length < 3 || this.saveAsProvisional) { this.showToast(window.TXT.sale_staff_payment_instructions, 'error'); return; }
                 if (this.staffDiscountRequest && this.staffDiscountRequest.status !== 'approved') { this.showToast(window.TXT.sale_staff_check_before_payment, 'error'); return; }
@@ -11705,7 +11724,6 @@ function restaurantPos() {
                 return await this.processPaymentManual(method, false, !this.payPrintReceipt);
             }
             if (!this.confirmRecalledAdditions()) return;
-            if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
             if (this.hasMixedService() && this.hasDeliveryPortion() && (!this.orderCustomerPhone || !this.selectedDeliveryAddress?.trim())) { this.showToast(window.TXT.fulfill_delivery_contact, 'error'); return; }
             if (this.submitting) return;
             if (this.incomingOrderId && this.recalledCartDirty() && !await this.saveIncomingOrder()) return;
@@ -11944,6 +11962,7 @@ function restaurantPos() {
                     order_type: this.orderType,
                     discount_type: this.discountType || 'percentage',
                     discount_value: this.discountAmount > 0 ? this.discountValue : 0,
+                    customer_id: this.selectedCustomer?.id || null,
                     customer_name: this.orderCustomerName || null,
                     customer_phone: this.orderCustomerPhone || null,
                     // Item #1: delivery-address snapshot — only rides on Delivery orders.
@@ -12098,6 +12117,17 @@ function restaurantPos() {
                     this.submitting = false;
                     return;
                 }
+                if (data.receipt_unavailable) {
+                    // Accepted before cleanup: acknowledge without KOT, receipt,
+                    // WhatsApp, waiter mutation or another payment attempt.
+                    this.setWaBill({});
+                    this.clearCart();
+                    this.showPayModal = false;
+                    this.submitting = false;
+                    this.saveAsProvisional = false;
+                    this.showToast(data.message, 'success');
+                    return;
+                }
                 // Mirror payHeldOrderDirect success path so receipt modal works.
                 console.log('[storeInvoice] OK response:', data);
                 this.staffDiscount = null; this.staffDiscountRequest = null;
@@ -12149,7 +12179,7 @@ function restaurantPos() {
                 // its id so the safety net can fire. A normally-printed waiter order
                 // reports kot_pending=false, so settling it prints nothing (unchanged).
                 const rescueKotOrderId = (data.kot_pending && data.kot_order_id) ? data.kot_order_id : null;
-                this.runAutoPrintChain(rescueKotOrderId, this.orderType, txnKotId, skipReceipt, false, !!data.kot_pending);
+                if (!data.replayed) { this.runAutoPrintChain(rescueKotOrderId, this.orderType, txnKotId, skipReceipt, false, !!data.kot_pending); }
                 // P7: settle the linked waiter order (atomic server-side claim) —
                 // frees the table and clears it from every cashier's Incoming list.
                 // FINAL bills only: a provisional is editable/deletable, so it must
@@ -12397,8 +12427,7 @@ function restaurantPos() {
             this.showReceipt = false;
         },
 
-        // Cancelable timer registry — prevents stray prints firing after the cashier closes
-        // the receipt modal mid-sequence. Mirrors restaurant POS engine.
+        // Track print work so POS navigation can wait for it to drain.
         queuePrintTimer(fn, delay) {
             const id = setTimeout(() => {
                 this.pendingPrintTimers = this.pendingPrintTimers.filter(t => t !== id);
@@ -12407,23 +12436,6 @@ function restaurantPos() {
             this.pendingPrintTimers.push(id);
             return id;
         },
-        cancelPendingPrints() {
-            // Bumping the session epoch invalidates any in-flight iframe.onload / afterprint
-            // callbacks captured under the prior epoch.
-            this.printSessionId++;
-            this.pendingPrintTimers.forEach(id => clearTimeout(id));
-            this.pendingPrintTimers = [];
-            // Remove any postMessage listeners attached by _printViaIframe — prevents
-            // long-session listener accumulation across many sales.
-            this.printMessageHandlers.forEach(h => {
-                try { window.removeEventListener('message', h); } catch (e) {}
-            });
-            this.printMessageHandlers = [];
-            ['print-receipt-frame', 'print-kot-frame'].forEach(id => {
-                const fr = document.getElementById(id);
-                if (fr) { fr.onload = null; }
-            });
-        },
 
         // Hidden-iframe print engine — postMessage-based chain.
         // Receipt template (`/pos/restaurant/receipt/...?auto_print=1&_signal=...`) calls
@@ -12431,16 +12443,12 @@ function restaurantPos() {
         // Parent waits for the signal before chaining the next print, so KOT NEVER fires
         // before the receipt dialog is dismissed (Chrome blocks parent JS during print).
         _printViaIframe(frameId, url, popupSpec, onAfterPrint) {
-            const sessionAtCall = this.printSessionId;
-            const isStale = () => sessionAtCall !== this.printSessionId;
             const signal = frameId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-            let frame = document.getElementById(frameId);
-            if (!frame) {
-                frame = document.createElement('iframe');
-                frame.id = frameId;
-                frame.style.cssText = 'position:fixed;width:0;height:0;border:none;left:-9999px;top:-9999px;';
-                document.body.appendChild(frame);
-            }
+            // A later print of the same type must not replace an in-flight document.
+            const frame = document.createElement('iframe');
+            frame.id = signal;
+            frame.style.cssText = 'position:fixed;width:0;height:0;border:none;left:-9999px;top:-9999px;';
+            document.body.appendChild(frame);
             const removeHandler = () => {
                 window.removeEventListener('message', messageHandler);
                 this.printMessageHandlers = this.printMessageHandlers.filter(h => h !== messageHandler);
@@ -12470,14 +12478,13 @@ function restaurantPos() {
                         if (ae && ae.tagName === 'IFRAME') ae.blur();
                         window.focus();
                     } catch (err) {}
-                    if (isStale()) return;
+                    frame.remove();
                     if (typeof onAfterPrint === 'function') onAfterPrint(result);
                 };
             })();
             const messageHandler = (e) => {
                 if (!e.data || e.data.type !== 'pos_print_done' || e.data.signal !== signal) return;
                 if (e.source !== frame.contentWindow || e.origin !== window.location.origin) return;
-                if (isStale()) { removeHandler(); return; }
                 this.queuePrintTimer(() => fireOnce({accepted: e.data.reason === 'afterprint'}), 50);
             };
             window.addEventListener('message', messageHandler);
@@ -12489,10 +12496,6 @@ function restaurantPos() {
                 + (url.includes('?') ? '&' : '?')
                 + '_t=' + Date.now()
                 + '&_signal=' + encodeURIComponent(signal);
-            frame.onload = () => {
-                if (isStale()) return;
-                // Iframe's own window.onload fires print() + posts the done signal.
-            };
             frame.src = cacheBustedUrl;
         },
 
@@ -12646,8 +12649,11 @@ function restaurantPos() {
             });
         },
 
-        async printReceipt(onAfterPrint) {
-            if (!this.lastTransactionId) { if (typeof onAfterPrint === 'function') onAfterPrint(); return; }
+        receiptPrintTarget() {
+            return { transactionId: this.lastTransactionId, offline: this.lastIsOffline, restaurant: this.isRestaurantMode };
+        },
+        async printReceipt(onAfterPrint, target = this.receiptPrintTarget()) {
+            if (!target.transactionId) { if (typeof onAfterPrint === 'function') onAfterPrint(); return; }
             // One invocation = one intentional print attempt. trySilentPrint's
             // internal network/5xx retries reuse this exact payload and UUID.
             const printAttemptUuid = this._newPrintAttemptUuid();
@@ -12656,29 +12662,27 @@ function restaurantPos() {
             // navigation us khali gap mein page badal kar print kaat sakti thi.
             this.printWorkInFlight++;
             try {
-                const printedTxnId = this.lastTransactionId;
+                const printedTxnId = target.transactionId;
                 return await this._printReceiptInner((result) => {
                     if (typeof onAfterPrint === 'function') onAfterPrint(result);
                     if (result?.accepted) this.closeReceiptAfterAcceptedPrint(printedTxnId);
-                }, printAttemptUuid);
+                }, printAttemptUuid, target);
             } finally {
                 this.printWorkInFlight--;
             }
         },
-        async _printReceiptInner(onAfterPrint, printAttemptUuid) {
+        async _printReceiptInner(onAfterPrint, printAttemptUuid, target) {
             // Keep the PRA badge/receipt iframe refresh running, but never hold the
             // physical receipt behind it. A pending receipt already carries the
             // explicit "being reported to PRA" clarifier; fiscal submission remains
             // unchanged and the exact finalized transaction is still what the
             // server renders when the agent fetches this job.
-            this.praPrintGrace().catch(() => {});
-            const txnId = this.lastTransactionId;
-            if (txnId && !this.lastIsOffline) {
-                await this.waitForFbrPosReceipt(txnId);
-                if (this.lastTransactionId !== txnId || !this.showReceipt) return;
-            }
-            const url = (this.isRestaurantMode ? '/pos/restaurant/receipt/' : '/pos/transaction/') + txnId + (this.isRestaurantMode ? '?auto_print=1' : '/receipt?auto_print=1');
-            console.log('[printReceipt] URL=', url, 'isRestaurantMode=', this.isRestaurantMode);
+            const { transactionId: txnId, offline, restaurant } = target;
+            if (this.lastTransactionId === txnId && this.showReceipt) this.praPrintGrace().catch(() => {});
+            if (!offline) await this.waitForFbrPosReceipt(txnId);
+            const url = restaurant
+                ? '/pos/restaurant/receipt/' + txnId + '?auto_print=1'
+                : '/pos/transaction/' + txnId + '/receipt?auto_print=1';
             const fallback = () => {
                 // Silent path failed → bill now depends on the popup/iframe route
                 // (invisible when blocked). Leave a trail (Task #63).
@@ -12686,12 +12690,6 @@ function restaurantPos() {
                 this._printViaIframe('print-receipt-frame', url, 'width=400,height=700', onAfterPrint);
             };
             if (this.silentBillPrint) {
-                // Task 655 review fix: AWAIT the enqueue attempt (trySilentPrint never
-                // rejects — it retries internally and resolves false on failure) so
-                // printReceipt()'s promise settles only after the receipt job has
-                // actually reached the queue (or fallen back). runAutoPrintChain's
-                // silent fast path awaits this before creating the KOT job —
-                // receipt-first → KOT-after holds even under network/agent latency.
                 const ok = await this.trySilentPrint({
                     type: 'bill',
                     transaction_id: txnId,
@@ -12717,13 +12715,12 @@ function restaurantPos() {
             const url = '/pos/restaurant/orders/' + id + '/kitchen-ticket?auto_print=1' + (delta ? '&delta=1' : '');
             const fallback = () => this._printViaIframe('print-kot-frame', url, 'width=350,height=600', onAfterPrint);
             if (this.silentKotPrint) {
-                this.trySilentPrint({ type: 'kot', restaurant_order_id: id, delta: delta }).then(ok => {
+                return this.trySilentPrint({ type: 'kot', restaurant_order_id: id, delta: delta }).then(ok => {
                     if (ok) {
                         this.showToast(window.TXT.kot_sent_to_printer, 'success');
                         if (typeof onAfterPrint === 'function') onAfterPrint();
                     } else { fallback(); }
                 });
-                return;
             }
             fallback();
         },
@@ -12736,13 +12733,12 @@ function restaurantPos() {
             const url = '/pos/transactions/' + txnId + '/kitchen-ticket?auto_print=1';
             const fallback = () => this._printViaIframe('print-kot-frame', url, 'width=350,height=600', onAfterPrint);
             if (this.silentKotPrint) {
-                this.trySilentPrint({ type: 'kot', transaction_id: txnId }).then(ok => {
+                return this.trySilentPrint({ type: 'kot', transaction_id: txnId }).then(ok => {
                     if (ok) {
                         this.showToast(window.TXT.kot_sent_to_printer, 'success');
                         if (typeof onAfterPrint === 'function') onAfterPrint();
                     } else { fallback(); }
                 });
-                return;
             }
             fallback();
         },
@@ -12960,8 +12956,8 @@ function restaurantPos() {
             }
             fallback();
         },
-        // Print invoice → KOT in strict order. Used by auto-print on successful pay.
-        // Receipt ALWAYS prints first; KOT chains after receipt's print dialog closes.
+        // Automatic printing starts after a saved sale. Browser dialogs run one
+        // after another. With two silent routes, KOT can go straight to the queue.
         //
         // ✅ FIX (May-07): MASTER SWITCH — `autoPrintEnabled` now gates EVERYTHING.
         // Previously KOT could auto-print even when receipt auto-print was OFF (because
@@ -13040,17 +13036,17 @@ function restaurantPos() {
         // kitchen ne KABHI nahi dekhin (line-level kot_printed_at se — hold ka
         // kot_sent_at jhooth bol sakta hai). Aisi surat mein dine-in ki blanket
         // bandish hat jati hai aur SIRF un-dekhi lines ki delta parchi nikalti hai.
-        runAutoPrintChain(orderId, orderType = null, txnKotId = null, skipReceiptOverride = false, askConfirmed = false, kotPending = false) {
+        runAutoPrintChain(orderId, orderType = null, txnKotId = null, skipReceiptOverride = false, askConfirmed = false, kotPending = false, receipt = this.receiptPrintTarget()) {
             // MASTER GATE — auto-print OFF means NOTHING fires automatically.
             // Telemetry (Task #63): silent-print shops expect paper on every sale —
             // record WHY the chain did nothing so a "bill never printed" report is
             // diagnosable from server logs (beacon is gated on silent print being
             // configured, so non-silent shops add no noise).
             if (!this.autoPrintEnabled) {
-                if (this.silentBillPrint) this.printBeacon('auto-chain-off', { transaction_id: this.lastTransactionId, order_id: orderId, type: orderType || '' });
+                if (this.silentBillPrint) this.printBeacon('auto-chain-off', { transaction_id: receipt.transactionId, order_id: orderId, type: orderType || '' });
                 return;
             }
-            const hasReceipt = !!this.lastTransactionId;
+            const hasReceipt = !!receipt.transactionId;
             // Pizza Master (11 Aug 2026): dine-in FINAL receipt auto-print is company-
             // optional — proof bill table par pehle diya ja chuka hota hai, final ka
             // auto-print kaghaz zaya karta tha. Receipt popup / manual print bahaal.
@@ -13116,8 +13112,8 @@ function restaurantPos() {
             // chalti hai, callbacks/idle signal kabhi stall nahi hote.
             if (this.printConfirmAsk && !askConfirmed && wantsReceipt) {
                 this.openPrintConfirm(
-                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, skipReceiptOverride, true, kotPending),
-                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, true, true, kotPending),
+                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, skipReceiptOverride, true, kotPending, receipt),
+                    () => this.runAutoPrintChain(orderId, orderType, txnKotId, true, true, kotPending, receipt),
                 );
                 return;
             }
@@ -13134,11 +13130,15 @@ function restaurantPos() {
             // Task 1379: the moment the chain sends the ticket, the popup's KOT
             // button stops being a first send and becomes a reprint — so a blocked
             // cashier loses it exactly when the server would start refusing it.
-            const fireKot = (cb) => {
-                this.lastKotPending = false;
-                return orderId
-                    ? this.printKitchenTicket(orderId, cb, kotDelta)
-                    : this.printTxnKitchenTicket(txnKotId, cb);
+            const fireKot = async () => {
+                if (this.lastTransactionId === receipt.transactionId) this.lastKotPending = false;
+                this.printWorkInFlight++;
+                try {
+                    if (orderId) await this.printKitchenTicket(orderId, null, kotDelta);
+                    else await this.printTxnKitchenTicket(txnKotId);
+                } finally {
+                    this.printWorkInFlight--;
+                }
             };
             this.$nextTick(() => {
                 if (wantsReceipt && wantsKot) {
@@ -13159,19 +13159,19 @@ function restaurantPos() {
                         // grace. Different printers make ordering moot; on a
                         // shared printer the agent still prints jobs in queue
                         // order. Silent-print stamping/dedupe rules unchanged.
-                        this.queuePrintTimer(async () => { fireKot(); await this.printReceipt(); }, 150);
+                        this.queuePrintTimer(() => { fireKot(); this.printReceipt(null, receipt); }, 150);
                         return;
                     }
                     this.queuePrintTimer(() => {
                         this.printReceipt(() => {
-                            this.queuePrintTimer(() => fireKot(), 80);
-                        });
+                            this.queuePrintTimer(fireKot, 80);
+                        }, receipt);
                     }, 150);
                 } else if (wantsReceipt) {
-                    this.queuePrintTimer(() => this.printReceipt(), 150);
+                    this.queuePrintTimer(() => this.printReceipt(null, receipt), 150);
                 } else if (wantsKot) {
                     // Pathological case: no transaction (so no receipt possible) but KOT requested.
-                    this.queuePrintTimer(() => fireKot(), 150);
+                    this.queuePrintTimer(fireKot, 150);
                 }
             });
         },
@@ -13192,6 +13192,10 @@ function restaurantPos() {
                 if (requestId === this.localBillsRequestId && data && data.success) {
                     this.localBills = data.bills || [];
                     this.finalDeliveryBills = data.final_deliveries || [];
+                    this.deliveryBefore = data.next_delivery_before || null;
+                    this.deliveryReview = false;
+                    this.deliveryPage = 0;
+                    this.bulkDeliveryIds = [];
                     this.deliveryRiders = data.riders || [];
                     this.canAssignRider = !!data.can_assign_rider;
                     if (data.business_today) this.bizToday = data.business_today;
@@ -13375,20 +13379,82 @@ function restaurantPos() {
             return !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
+        deliveryCashReason(bill) {
+            if (!bill.is_final) return 'Provisional delivery';
+            if (bill.rider_settlement_id) return 'Already settled';
+            if (bill.payment_method !== 'cash') return 'Non-cash or other payment';
+            if (bill.delivery_due_cents == null) return 'Refresh to check cash';
+            if (bill.delivery_due_cents <= 0) return 'No cash remaining';
+            if (bill.rider_id) return 'Assigned rider cash';
+            if (bill.dashboard_unassigned === true) return 'Included in dashboard unassigned cash';
+            if (bill.dashboard_unassigned === false) return 'Outside dashboard unassigned alert filters';
+            return 'Unassigned cash';
+        },
+        deliveryCashGroups() {
+            const groups = new Map();
+            for (const bill of this.pdFiltered(this.pendingDeliveryBills())) {
+                const label = this.deliveryCashReason(bill);
+                const group = groups.get(label) || { label, count: 0, cents: 0 };
+                group.count++;
+                group.cents += Number(bill.delivery_due_cents || 0);
+                groups.set(label, group);
+            }
+            return [...groups.values()];
+        },
+        async reviewDeliveryPages() {
+            if (!this.deliveryBefore || this.localBillsLoading || this.riderAssignBusyId) return;
+            const generation = ++this.localBillsRequestId;
+            let before = this.deliveryBefore;
+            const rows = [...this.finalDeliveryBills];
+            const seen = new Set(rows.map(b => String(b.id)));
+            this.localBillsLoading = true;
+            this.bulkDeliveryIds = [];
+            try {
+                while (before && rows.length < 2000) {
+                    const url = new URL(@json(route('pos.api.provisional-bills')), window.location.href);
+                    url.searchParams.set('delivery_before', before);
+                    const response = await this.fetchWithTimeout(url.href, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+                    if (!response.ok) throw new Error();
+                    const data = await response.json();
+                    if (generation !== this.localBillsRequestId || !this.showPendingDeliveries) return;
+                    if (!data.success || !Array.isArray(data.final_deliveries) || !('next_delivery_before' in data)) throw new Error();
+                    for (const bill of data.final_deliveries) {
+                        if (seen.has(String(bill.id)) || !(Number(bill.id) < Number(before))) throw new Error();
+                        seen.add(String(bill.id));
+                        rows.push(bill);
+                    }
+                    const next = data.next_delivery_before;
+                    if (next !== null && !(Number(next) > 0 && Number(next) < Number(before))) throw new Error();
+                    before = next;
+                }
+                this.finalDeliveryBills = rows;
+                this.deliveryBefore = before;
+                this.deliveryReview = true;
+                this.deliveryPage = 0;
+                this.bulkDeliveryIds = [];
+                if (before) this.showToast('Review limit reached. More final deliveries remain. Assign a reviewed group and refresh.');
+            } catch {
+                if (generation === this.localBillsRequestId) this.showToast('Could not complete review. Refresh and try again.');
+            } finally {
+                if (generation === this.localBillsRequestId) this.localBillsLoading = false;
+            }
+        },
         bulkAssignableBills() {
-            return this.pdFiltered(this.pendingDeliveryBills()).slice(0, 100).filter(b => this.canBulkAssign(b));
+            return this.pdFiltered(this.pendingDeliveryBills()).filter(b => this.canBulkAssign(b));
         },
         bulkSelectedBills() {
-            return this.bulkAssignableBills().filter(b => this.bulkDeliveryIds.includes(String(b.id)));
+            const selected = new Set(this.bulkDeliveryIds);
+            return this.bulkAssignableBills().filter(b => selected.has(String(b.id)));
         },
         toggleAllDeliveryBills() {
             const ids = this.bulkAssignableBills().map(b => String(b.id));
-            this.bulkDeliveryIds = ids.every(id => this.bulkDeliveryIds.includes(id)) ? [] : ids;
+            this.bulkDeliveryIds = this.bulkSelectedBills().length === ids.length ? [] : ids;
         },
         async assignSelectedDeliveries() {
             const bills = this.bulkSelectedBills();
             const riderId = this.bulkDeliveryRider;
-            if (!bills.length || !riderId || this.riderAssignBusyId) return;
+            if (!bills.length || !riderId || this.riderAssignBusyId || this.localBillsLoading) return;
+            if (bills.length > 2000) return this.showToast('Select at most 2,000 deliveries per assignment.');
             const rider = this.deliveryRiders.find(r => String(r.id) === String(riderId));
             if (!rider || !window.confirm('Assign ' + bills.length + ' deliveries to ' + rider.name + '?')) return;
             this.riderAssignBusyId = 'bulk';
@@ -13579,9 +13645,6 @@ function restaurantPos() {
             this.reprintSearch = '';
             this.reprintOrderType = '';
             this.reprintPayment = '';
-            // Self-heal: _printViaIframe's onAfterPrint is skipped when the print
-            // session goes stale (cancelPendingPrints) — never let a stuck busy
-            // id dead-lock the whole reprint feature for the session.
             this.reprintBusyId = null;
             this.showReprint = true;
             this.loadReprintBills();
@@ -13963,6 +14026,12 @@ function restaurantPos() {
         applyPaySuccess(data, orderId, method, savedTotal, payOrderType, skipReceipt, provisional, heldOrd) {
             orderId = (data && data.order_id) || orderId;
             this.heldOrders = this.heldOrders.filter(o => o.id !== orderId);
+            if (data.receipt_unavailable) {
+                this.setWaBill({});
+                this.showToast(data.message, 'success');
+                this.loadReprintBills();
+                return true;
+            }
             this.lastInvoiceNumber = data.invoice_number || ''; this.lastTransactionId = data.transaction_id || null;
             this.lastOrderId = orderId || null;
             // Task 1025: paid bill ki order type ka snapshot (payOrderType pehle hi
@@ -13999,7 +14068,7 @@ function restaurantPos() {
             // dekhi hi nahi" — dine-in finals par safety-net KOT isi se chalti hai.
             // Task 1379: same flag drives the popup's KOT button (first send vs reprint).
             this.lastKotPending = !!(data && data.kot_pending);
-            this.runAutoPrintChain(orderId, payOrderType, orderId ? null : (data.transaction_id || null), skipReceipt, false, !!(data && data.kot_pending));
+            if (!data.replayed) { this.runAutoPrintChain(orderId, payOrderType, orderId ? null : (data.transaction_id || null), skipReceipt, false, !!(data && data.kot_pending)); }
             // Refresh provisional badge count when this save was provisional.
             if (provisional || payOrderType === 'delivery') { this.loadLocalBills(); }
             // Refresh failed badge so cashier sees pending/failed state in real time.
@@ -14385,8 +14454,7 @@ function restaurantPos() {
         // Receipt popup auto-close countdown (owner, 23 Jul 2026). Rules:
         // - 0 / missing setting on old tabs = persistent popup (old behavior).
         // - Hover pauses (receiptClosePaused), any click/keypress cancels outright.
-        // - NEVER closes while the popup print chain is still running — closing fires
-        //   cancelPendingPrints() via x-effect and would kill a queued KOT print.
+        // - Let the print chain finish before automatically closing the preview.
         scheduleReceiptAutoClose() {
             this.cancelReceiptAutoClose();
             const secs = parseInt(this.receiptAutoCloseSecs, 10) || 0;
@@ -14421,8 +14489,9 @@ function restaurantPos() {
             const deadline = Date.now() + 18000;
             do {
                 const status = await this._fetchPraStatus(txnId, Math.min(2000, Math.max(1, deadline - Date.now())));
-                if (this.lastTransactionId !== txnId || !this.showReceipt) return;
-                if (status?.fbr_pos_ready) this.refreshReceiptIframe();
+                if (status?.fbr_pos_ready && this.lastTransactionId === txnId && this.showReceipt) {
+                    this.refreshReceiptIframe();
+                }
                 if (!status?.fbr_pos_pending) return;
                 await new Promise(resolve => setTimeout(resolve, Math.min(750, Math.max(0, deadline - Date.now()))));
             } while (Date.now() < deadline);
@@ -14525,7 +14594,7 @@ function restaurantPos() {
             // Task 183 (FBR Task 170 parity): restore the held order's type too —
             // a held DELIVERY order must not recall as the default 'takeaway'.
             else if (order.order_type) { this.orderType = order.order_type; }
-            this.selectedCustomer = order.customer_id ? { id: order.customer_id, name: order.customer_name || window.TXT.customer_word, phone: order.customer_phone || '' } : null;
+            this.selectedCustomer = (order.customer_id || order.customer_phone || order.customer_name) ? { id: order.customer_id || null, name: order.customer_name || window.TXT.customer_word, phone: order.customer_phone || '' } : null;
             this.customerPhoneQuery = this.selectedCustomer ? (this.selectedCustomer.phone || this.selectedCustomer.name) : '';
             // Task 183: restore the delivery-address snapshot. Same pin-then-merge
             // pattern as enterEditMode: the snapshot shows instantly; the saved
@@ -14590,7 +14659,7 @@ function restaurantPos() {
             try { await this.idbCustPut(rec); } catch (e) { return null; }
             this._markConnectivity(false);
             await this.refreshOfflineCustomerCount();
-            const cust = { id: null, name: rec.name, phone: rec.phone, address: rec.address, _pending: true };
+            const cust = { id: null, name: rec.name, phone: rec.phone, address: rec.address, _offlineCustomerUuid: rec.uuid };
             if (!Array.isArray(this.allCustomers)) this.allCustomers = [];
             const digits = String(phone || '').replace(/\D/g, '');
             if (!this.allCustomers.some(c => String(c.phone || '').replace(/\D/g, '') === digits)) {
@@ -14990,39 +15059,42 @@ function restaurantPos() {
         // v2 (Task 1101): shared by the popup AND the recent-calls panel rows.
         callerBillFrom(ev) {
             const phone = this.callerNumberOf(ev);
-            if (!phone) { return; }
-            const m = this.callerVerifiedMatch(ev);
-            const name = (m && m.name) || ev.name || '';
-            if (m && m.customer_id) {
-                this.selectCustomerWithStats({ id: m.customer_id, name: name, phone: phone, address: m.address || '' });
+            if (!phone) return false;
+            const active = this.selectedCustomer;
+            const match = window.TNPosPhone.verifiedCallerMatch(ev);
+            const key = window.TNPosPhone.canonical(phone);
+            const sameNumber = active && key && window.TNPosPhone.canonical(active.phone) === key;
+            if (sameNumber && (active.id || !match?.customer_id)) return true;
+            if (active && !sameNumber && !confirm(window.TXT.replace_order_customer)) return false;
+            const name = match?.name || ev?.name || '';
+            if (match?.customer_id) {
+                this.selectCustomerWithStats({ id: match.customer_id, name, phone, address: match.address || '' });
             } else {
-                // No saved customer — attach name/phone to the bill as-is (walk-in
-                // with phone); cashier can save the customer from the picker later.
-                this.selectedCustomer = { id: null, name: name || phone, phone: phone };
+                this.selectedCustomer = { id: null, name: name || phone, phone };
                 this.customerStats = null;
-                if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
-                this.customerPhoneQuery = (name ? name : '') + (name && phone ? ' · ' : '') + (phone || '');
+                this.customerPhoneQuery = name ? name + ' · ' + phone : phone;
+                this.customerPhoneResults = [];
+                this.customerPhoneDropdown = false;
+                this.customerAddresses = [];
+                this.selectedDeliveryAddress = '';
                 this.showToast(window.TXT.customer_prefix + (name || phone), 'success');
+                const selected = this.selectedCustomer;
+                if (!ev.match) {
+                    void window.TNPosPhone.lookupCaller('/pos/restaurant/api/customer-lookup', phone).then(data => {
+                        if (data && this.selectedCustomer === selected) {
+                            this.selectCustomerWithStats({ ...data.customer, phone }, data.stats ?? null);
+                        }
+                    });
+                }
+                if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
             }
-            // Explicit Bill/attach action follows the same policy for saved and
-            // unsaved callers. A passive incoming ring never changes the cart.
-            // Keep feature gating and the existing setOrderType transition.
-            if (this.guidedOrderTypes().includes('delivery') && this.orderType !== 'delivery') {
-                this.setOrderType('delivery');
-            }
+            return true;
         },
-        // ── Task 1381: POS se hi call back ──────────────────────────────────
-        // Number nikalne ka ek hi rasta (popup, recent-calls row aur attached
-        // customer card teenon isi ko poochte hain).
         callerNumberOf(ev) {
             return String(ev?.phone || '').trim();
         },
         callerVerifiedMatch(ev) {
-            const normalize = window.TNPosPhone?.canonical;
-            if (!normalize) return null;
-            const phone = normalize(this.callerNumberOf(ev));
-            const match = ev?.match;
-            return phone && match && match.matched_by !== 'name' && normalize(match.phone) === phone ? match : null;
+            return window.TNPosPhone.verifiedCallerMatch(ev);
         },
         /**
          * Counter ke paired phone ko tap-to-dial request bhejta hai. Auto-dial
@@ -15141,10 +15213,13 @@ function restaurantPos() {
         callerRepeatOrder(ev) {
             const m = this.callerVerifiedMatch(ev);
             if (!m || !m.customer_id) { return; }
+            const active = this.selectedCustomer;
+            const cart = this.cart;
             fetch('{{ route('pos.api.caller-last-order', [], false) }}?customer_id=' + m.customer_id, { headers: { 'Accept': 'application/json' } })
                 .then(r => r.json())
                 .then(data => {
                     if (!data || !data.ok) { this.showToast(window.TXT.caller_repeat_none, 'error'); return; }
+                    if (this.selectedCustomer !== active || this.cart !== cart || !this.callerBillFrom(ev)) return;
                     const skipped = Array.isArray(data.skipped) ? [...data.skipped] : [];
                     let added = 0;
                     (data.items || []).forEach(li => {
@@ -15165,7 +15240,6 @@ function restaurantPos() {
                     if (added === 0 && skipped.length === 0) { this.showToast(window.TXT.caller_repeat_none, 'info'); }
                     else if (skipped.length) { this.showToast(window.TXT.caller_repeat_skipped + skipped.join(', '), 'info'); }
                     else { this.showToast(window.TXT.caller_repeat_done, 'success'); }
-                    this.callerBillFrom(ev);
                     this.dismissCallerPopup();
                     this.showCallerLog = false;
                 })

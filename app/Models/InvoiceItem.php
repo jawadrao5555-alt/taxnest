@@ -27,6 +27,7 @@ class InvoiceItem extends Model
         'description',
         'quantity',
         'price',
+        'discount',
         'tax'
     ];
 
@@ -41,6 +42,7 @@ class InvoiceItem extends Model
         'tax_rate' => 'float',
         'quantity' => 'float',
         'price' => 'float',
+        'discount' => 'float',
         'tax' => 'float',
     ];
 

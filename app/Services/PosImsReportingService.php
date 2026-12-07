@@ -282,14 +282,20 @@ class PosImsReportingService
     }
 
     /** Record independently checked portal evidence; NEVER dispatch an invoice. */
-    public function reconcilePortal(int $companyId,int $id,int $actor,array $evidence): PosImsSubmission
+    public function reconcilePortal(int $companyId,int $id,int $actor,array $evidence,?string $reportDigest=null): PosImsSubmission
     {
-        return DB::transaction(function() use($companyId,$id,$actor,$evidence){
+        return DB::transaction(function() use($companyId,$id,$actor,$evidence,$reportDigest){
             Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
             $r=$this->locked($companyId,$id);
             abort_unless(in_array($r->state,['verification_required','local_accepted'],true) && $r->payload,409,
                 'Only an unresolved or locally acknowledged invoice can be reconciled. Never resend it.');
-            $evidence=Validator::make($evidence,[
+            $reportRules=[];
+            if ($reportDigest !== null) {
+                abort_unless($r->state==='local_accepted' && $r->environment==='production'
+                    && $r->fiscal_number && preg_match('/^[a-f0-9]{64}$/D',$reportDigest),409);
+                $reportRules=['discount'=>'required|numeric|min:0','further_tax'=>'required|numeric|min:0'];
+            }
+            $evidence=Validator::make($evidence,$reportRules+[
                 'environment'=>'required|in:sandbox,production','pos_id'=>'required|integer|min:1',
                 'usin'=>'required|string|max:100','invoice_date'=>'required|date_format:Y-m-d',
                 'invoice_type'=>'required|integer|in:1,3','sale_value'=>'required|numeric|min:0|decimal:0,2',
@@ -300,6 +306,9 @@ class PosImsReportingService
             $number=FbrPosFiscalResult::number($evidence['fiscal_number']);
             if (!$number) throw ValidationException::withMessages(['fiscal_number'=>'Enter the exact FBR invoice number shown in the portal.']);
             $p=$r->payload;
+            if ($reportDigest !== null) {
+                abort_unless(PosImsPortalBatch::agrees($evidence,$p),409,'The frozen IMS amounts changed. Preview again.');
+            }
             $identity=$evidence['environment']===$r->environment
                 && (int)$evidence['pos_id']===(int)$p['POSID'] && $evidence['usin']===$p['USIN']
                 && $evidence['invoice_date']===substr($p['DateTime'],0,10)
@@ -317,7 +326,8 @@ class PosImsReportingService
             $attempts=$r->attempts ?? [];
             $attempts[]=['at'=>now()->toIso8601String(),'state'=>'accepted','error_codes'=>[],
                 'source'=>'owner_verified_fbr_portal','actor_id'=>$actor,'previous_state'=>$r->state,
-                'fiscal_number'=>$number,'evidence'=>$evidence];
+                'fiscal_number'=>$number,'evidence'=>$evidence]
+                + ($reportDigest===null ? [] : ['method'=>'live_report_import','report_sha256'=>$reportDigest]);
             $r->fill(['state'=>'accepted','fiscal_number'=>$number,'attempts'=>$attempts])->save();
             return $r;
         });

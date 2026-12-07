@@ -222,6 +222,7 @@ Route::get('/sitemap.xml', function () {
     $urls = [
         ['loc' => url('/'),                'priority' => '1.0', 'changefreq' => 'weekly'],
         ['loc' => route('public.compare'), 'priority' => '0.8', 'changefreq' => 'monthly'],
+        ['loc' => route('upcoming-products.index'), 'priority' => '0.7', 'changefreq' => 'weekly'],
         ['loc' => url('/pos'),             'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => url('/fbr-pos-landing'), 'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => url('/digital-invoice'), 'priority' => '0.9', 'changefreq' => 'monthly'],
@@ -881,6 +882,9 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
     Route::prefix('tax-integrations/fbr-pos')->name('pos.tax-integrations.ims')->controller(\App\Http\Controllers\PosTaxIntegrationController::class)->group(function(){
         Route::get('/', 'ims');
+        Route::get('/portal-report', 'portalReport')->name('.report');
+        Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
+        Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
         Route::post('/capture', 'capture')->name('.capture');
         Route::get('/{id}', 'show')->whereNumber('id')->name('.show');
@@ -1248,6 +1252,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     // controller enforces the admin/manager allowlist with a true 403 so the
     // card can roll the row back instead of silently "succeeding".
     Route::post('/customers/alert-dismiss', [PosController::class, 'dismissInactiveRegular'])->name('pos.customers.alert-dismiss');
+    Route::post('/settings/customer-reminders', [PosController::class, 'updateInactiveRegularsVisibility'])->name('pos.settings.customer-reminders');
 
     // Category-native service operations. Hotel is deliberately excluded by
     // PosServiceWorkflowProfiles; its stays/folio workflow remains canonical.
@@ -1614,6 +1619,9 @@ Route::post('/admin/login', [AdminAuthController::class, 'login']);
 Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
 
 Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
+    Route::get('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'show'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding');
+    Route::post('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'store'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding.store');
+    Route::post('/companies/{company}/lab-ims-onboarding/route', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'changeRoute'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding.route');
     Route::get('/companies/{companyId}/pilot-fiscal-control', [\App\Http\Controllers\SaasAdmin\PilotFiscalControlController::class, 'show'])->whereNumber('companyId')->name('saas.admin.pilot-fiscal-control');
     Route::post('/companies/{companyId}/pilot-fiscal-control', [\App\Http\Controllers\SaasAdmin\PilotFiscalControlController::class, 'update'])->whereNumber('companyId')->name('saas.admin.pilot-fiscal-control.update');
     Route::get('/platform-expenses', [\App\Http\Controllers\SaasAdmin\PlatformExpenseController::class, 'index'])->name('saas.admin.platform-expenses');
@@ -1660,6 +1668,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/live-ops', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'index'])->name('saas.admin.live-ops');
     Route::post('/live-ops/diagnose', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'diagnose'])->name('saas.admin.live-ops.diagnose');
     Route::get('/live-ops/company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'showCompany'])->name('saas.admin.live-ops.company');
+    Route::get('/live-ops/product-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'productCompany'])
+        ->whereNumber('id')->name('saas.admin.live-ops.product-company');
     Route::get('/live-ops/fbr-reconciliation/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'fbrReconciliation'])
         ->whereNumber('id')->name('saas.admin.live-ops.fbr-reconciliation');
     Route::get('/live-ops/erp-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'erpCompany'])
@@ -3277,3 +3287,32 @@ Route::middleware('auth')->prefix('profile/greetings')->name('greetings.')->grou
     Route::post('/recipient', [\App\Http\Controllers\GreetingPreferencesController::class, 'recipient'])->name('recipient');
     Route::post('/preview', [\App\Http\Controllers\GreetingPreferencesController::class, 'preview'])->name('preview');
 });
+
+// Synthetic Lab IMS vendor boundary. It is not an Agent, DI, or fiscal route.
+Route::prefix('api/lab-ims/vendor/v1')->middleware(['throttle:60,1'])
+    ->withoutMiddleware($statelessMachine)
+    ->controller(\App\Http\Controllers\Api\Lab\VendorImsController::class)
+    ->group(function () {
+        Route::post('/invoices', 'store')->name('lab-ims.vendor.invoices.store');
+        Route::get('/invoices/{reference}', 'show')->whereUuid('reference')->name('lab-ims.vendor.invoices.show');
+    });
+
+Route::post('/admin/companies/{company}/branches/{branch}/lab-ims-vendor-credential/{action}', [
+    \App\Http\Controllers\Api\Lab\VendorImsController::class, 'changeGrant',
+])->whereNumber(['company', 'branch'])->whereIn('action', ['issue', 'rotate', 'revoke'])
+    ->middleware(['admin.auth', 'throttle:12,1'])->name('saas.admin.lab-ims.vendor-credential');
+
+// Real-capable path (disabled by default in both fiscal environments).
+Route::prefix('api/lab-ims/fiscal/v1')->middleware(['throttle:60,1,lab-ims-fiscal-api'])
+    ->withoutMiddleware($statelessMachine)
+    ->controller(\App\Http\Controllers\Api\Lab\VendorImsFiscalController::class)
+    ->group(function () {
+        Route::post('/invoices', 'store')->name('lab-ims.fiscal.vendor.invoices.store');
+        Route::get('/invoices/{reference}', 'show')->whereUuid('reference')->name('lab-ims.fiscal.vendor.invoices.show');
+    });
+
+Route::post('/admin/companies/{company}/branches/{branch}/lab-ims-fiscal/{environment}/vendor-credential/{action}', [
+    \App\Http\Controllers\Api\Lab\VendorImsFiscalController::class, 'changeGrant',
+])->whereNumber(['company', 'branch'])->whereIn('environment', ['sandbox', 'production'])
+    ->whereIn('action', ['issue', 'rotate', 'revoke'])
+    ->middleware(['admin.auth', 'throttle:12,1,lab-ims-fiscal-admin'])->name('saas.admin.lab-ims.fiscal.vendor-credential');

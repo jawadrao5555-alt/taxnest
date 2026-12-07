@@ -37,7 +37,7 @@ class LiveOpsAgentHealthReportFormatterTest extends TestCase
                     'agent_online' => false, 'agent_last_seen' => null, 'agent_version' => '1.8.0'],
                 'devices' => [
                     ['online' => true, 'last_seen_at' => '2026-10-21T09:00:00Z', 'agent_version' => '1.13.19'],
-                    ['online' => false, 'last_seen_at' => null, 'agent_version' => '1.8.0'],
+                    ['online' => false, 'last_seen_at' => '2026-10-21T08:55:00Z', 'agent_version' => '1.8.0'],
                 ],
             ],
         ]);
@@ -56,5 +56,23 @@ class LiveOpsAgentHealthReportFormatterTest extends TestCase
         $this->assertSame('UNKNOWN', $report['overall']);
         $this->assertStringContainsString('coverage unverified', $report['text']);
         $this->assertSame([], $report['actions_taken']);
+    }
+
+    public function test_an_online_company_with_unmeasured_counters_is_not_green(): void
+    {
+        $formatter = new LiveOpsOwnerReportFormatter;
+        $data = [
+            'company' => ['id' => 8, 'agent_enabled' => true, 'agent_online' => true],
+            'devices' => [['online' => true], ['online' => null]],
+        ];
+        $report = $formatter->format(['operation' => 'AGENT_HEALTH', 'data' => $data]);
+        $this->assertSame('UNKNOWN', $report['overall']);
+        $this->assertStringContainsString('Counter 2: UNKNOWN', $report['text']);
+
+        $data['devices'][] = ['online' => false];
+        $this->assertSame('ATTENTION', $formatter->format(['operation' => 'AGENT_HEALTH', 'data' => $data])['overall']);
+
+        $data['devices'] = [['online' => true], ['online' => true]];
+        $this->assertSame('GREEN', $formatter->format(['operation' => 'AGENT_HEALTH', 'data' => $data])['overall']);
     }
 }

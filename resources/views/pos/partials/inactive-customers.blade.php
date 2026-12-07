@@ -49,7 +49,17 @@
                 {{ __('pos.inactive_regulars_hint', ['min' => \App\Services\PosRepeatCustomerAlert::MIN_ORDERS, 'days' => \App\Services\PosRepeatCustomerAlert::INACTIVE_DAYS]) }}
             </p>
         </div>
-        <a href="{{ route('pos.customers', ['group' => 'gone-quiet']) }}" class="flex-shrink-0 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline">{{ __('pos.view_all_caps') }}</a>
+        <a href="{{ route('pos.customers') }}" class="flex-shrink-0 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline" data-ic-view-all>{{ __('pos.inactive_view_all_customers') }}</a>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 mb-2">
+        <button type="button" data-ic-dismiss-all data-confirm="{{ __('pos.ic_dismiss_all_confirm') }}" class="px-3 py-2 rounded-lg border text-xs font-semibold text-gray-800 dark:text-gray-200">
+            {{ __('pos.ic_dismiss_all') }}
+        </button>
+        @if(isset($company->pos_inactive_regulars_hidden))
+        <button type="button" data-ic-hide data-confirm="{{ __('pos.ic_hide_confirm') }}" class="px-3 py-2 rounded-lg border text-xs font-semibold text-gray-800 dark:text-gray-200">
+            {{ __('pos.ic_hide_card') }}
+        </button>
+        @endif
     </div>
     <div class="divide-y divide-gray-100 dark:divide-gray-800">
         @foreach($icRows as $ic)
@@ -76,7 +86,7 @@
         </div>
         @endforeach
     </div>
-    <p data-ic-error class="mt-2 text-[11px] text-red-600 dark:text-red-400" style="display:none">{{ __('pos.ic_dismiss_failed') }}</p>
+    <p data-ic-error role="alert" class="mt-2 text-[11px] text-red-600 dark:text-red-400" style="display:none">{{ __('pos.ic_update_failed') }}</p>
     <p data-ic-more-wrap class="mt-2 text-[11px] text-gray-400"@if($icMore <= 0) style="display:none"@endif>
         <a href="{{ route('pos.customers', ['group' => 'gone-quiet']) }}" data-ic-more data-tpl="{{ __('pos.inactive_more_note', ['count' => ':count']) }}" class="font-semibold text-sky-700 dark:text-sky-400 hover:underline">{{ __('pos.inactive_more_note', ['count' => $icMore]) }}</a>
     </p>
@@ -95,12 +105,12 @@
     var moreWrap = card.querySelector('[data-ic-more-wrap]');
     var errEl = card.querySelector('[data-ic-error]');
     var moreTpl = moreEl ? (moreEl.getAttribute('data-tpl') || '') : '';
+    var selector = '[data-ic-dismiss], [data-ic-dismiss-all], [data-ic-hide]';
+    var controls = card.querySelectorAll(selector);
+    var busy = false;
 
     function liveRows() {
-        return Array.prototype.filter.call(
-            card.querySelectorAll('[data-ic-row]'),
-            function (r) { return r.dataset.icDone !== '1'; }
-        );
+        return card.querySelectorAll('[data-ic-row]');
     }
 
     // Show only LIMIT rows; the ones behind them wait their turn.
@@ -121,28 +131,25 @@
                 moreWrap.style.display = 'none';
             }
         }
-        if (total <= 0 || shown === 0) card.style.display = 'none';
+        if (total <= 0) card.style.display = 'none';
     }
 
     card.addEventListener('click', function (e) {
-        var btn = e.target.closest ? e.target.closest('[data-ic-dismiss]') : null;
-        if (!btn || btn.disabled) return;
+        var btn = e.target.closest ? e.target.closest(selector) : null;
+        if (!btn || busy) return;
+        var hide = btn.hasAttribute('data-ic-hide');
+        var all = btn.hasAttribute('data-ic-dismiss-all');
         var row = btn.closest('[data-ic-row]');
-        if (!row) return;
-
-        var cid = parseInt(row.getAttribute('data-cid') || '0', 10);
-        if (!cid) return;
-
-        // Optimistic, but rolled back on anything short of a real success —
-        // a silent 403/419 must never look like "handled".
-        btn.disabled = true;
-        row.dataset.icDone = '1';
-        total = Math.max(0, total - 1);
+        var cid = row ? Number(row.dataset.cid) : null;
+        if (!hide && !all && !cid) return;
+        if (btn.dataset.confirm && !window.confirm(btn.dataset.confirm)) return;
+        busy = true;
+        controls.forEach(function (control) { control.disabled = true; });
         if (errEl) errEl.style.display = 'none';
-        refresh();
 
         var meta = document.querySelector('meta[name="csrf-token"]');
-        fetch(@json(route('pos.customers.alert-dismiss', [], false)), {
+        var endpoint = hide ? @json(route('pos.settings.customer-reminders', [], false)) : @json(route('pos.customers.alert-dismiss', [], false));
+        fetch(endpoint, {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -151,22 +158,32 @@
                 'X-Requested-With': 'XMLHttpRequest',
                 'X-CSRF-TOKEN': meta ? meta.content : '',
             },
-            body: JSON.stringify({ customer_id: cid }),
+            body: JSON.stringify(hide ? { hidden: true } : (all ? { all: true } : { customer_id: cid })),
         }).then(function (r) {
             return r.ok ? r.json().catch(function () { return null; }) : null;
         }).then(function (d) {
             if (!d || d.success !== true) throw new Error('dismiss failed');
-            if (typeof d.remaining === 'number') {
-                total = d.remaining;
-                refresh();
+            if (hide || d.remaining === 0) {
+                card.style.display = 'none';
+                return;
             }
-        }).catch(function () {
-            delete row.dataset.icDone;
-            btn.disabled = false;
-            total = total + 1;
-            card.style.display = '';
-            if (errEl) errEl.style.display = '';
+            // Another counter can change the list, or the row buffer can run out.
+            if (all || d.remaining !== total - 1) {
+                window.location.reload();
+                return;
+            }
+            row.remove();
+            total = d.remaining;
+            if (liveRows().length < Math.min(LIMIT, total)) {
+                window.location.reload();
+                return;
+            }
             refresh();
+        }).catch(function () {
+            if (errEl) errEl.style.display = '';
+        }).finally(function () {
+            busy = false;
+            controls.forEach(function (control) { control.disabled = false; });
         });
     });
 

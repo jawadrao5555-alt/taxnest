@@ -66,11 +66,12 @@ function buildUpdateHandoffScript({ exePath, srcDir, destDir, backupDir, logPath
     mark('Verifying Agent files'),
     `fc /b ${quote(pathJoin(srcDir, 'resources', 'app.asar'))} ${quote(pathJoin(destDir, 'resources', 'app.asar'))} >nul 2>&1`,
     'if not errorlevel 1 goto installed',
-    // Robocopy can skip a changed archive whose length and timestamp match.
-    // Force a copy of that archive only, then check the bytes again.
+    // Robocopy can still skip an archive whose length and timestamp match,
+    // even with /IS (e.g., a different metadata classification). This is a
+    // known byte mismatch, so overwrite just the archive without comparison.
     mark('Recopying Agent archive after verification mismatch'),
-    `robocopy ${quote(pathJoin(srcDir, 'resources'))} ${quote(pathJoin(destDir, 'resources'))} app.asar /IS /R:2 /W:2 /NP >>${log} 2>&1`,
-    'if errorlevel 8 goto restore',
+    `copy /b /y ${quote(pathJoin(srcDir, 'resources', 'app.asar'))} ${quote(pathJoin(destDir, 'resources', 'app.asar'))} >>${log} 2>&1`,
+    'if errorlevel 1 goto restore',
     `fc /b ${quote(pathJoin(srcDir, 'resources', 'app.asar'))} ${quote(pathJoin(destDir, 'resources', 'app.asar'))} >>${log} 2>&1`,
     'if errorlevel 1 goto restore',
     ':installed',

@@ -1,5 +1,9 @@
 'use strict';
 
+const DURABLY_RECEIVED = new Set([
+    'accepted', 'projected', 'rejected', 'retryable', 'pending-domain', 'blocked-dependency', 'reconciliation-required',
+]);
+
 // One in-process flight even when timer, network-resume and manual callers
 // request a drain together. fetch is injected so this remains plain Node.
 class CloudSyncClient {
@@ -14,6 +18,7 @@ class CloudSyncClient {
         if (!this.deviceUid) throw new Error('deviceUid is required');
         this.inFlight = null;
         this.lastResult = null;
+        this.afterId = null;
     }
 
     sync() {
@@ -24,7 +29,13 @@ class CloudSyncClient {
 
     async _sync() {
         if (this.store.status().read_only) return (this.lastResult = { ok: false, error: 'store_read_only' });
-        const events = this.store.pending(this.batchSize);
+        let events = this.store.pending(this.batchSize, undefined, this.afterId);
+        if (!events.length && this.afterId !== null) {
+            // Start a new traversal only in a separate request: wrapping
+            // within a batch would reorder a signed lease on the wire.
+            this.afterId = null;
+            events = this.store.pending(this.batchSize);
+        }
         if (!events.length) return (this.lastResult = { ok: true, sent: 0, pending: 0 });
         try {
             this.store.noteAttempt(events.map((e) => e.id));
@@ -64,6 +75,17 @@ class CloudSyncClient {
                 }
             }
             this.store.markRejected(Object.keys(terminal), terminal);
+            // The server persists and validates the whole inbox batch before
+            // reporting projection results. A pending review may be passed
+            // only when every event in this request is known to have reached
+            // that inbox. A lost/partial response must retry this same range
+            // before any later signed sequences are selected.
+            const acknowledgedSet = new Set(acknowledged);
+            if (response && response.ok === true && events.every(({ id }) =>
+                acknowledgedSet.has(id) || Object.hasOwn(terminal, id) ||
+                    DURABLY_RECEIVED.has(mappings[id]?.status))) {
+                this.afterId = events[events.length - 1].id;
+            }
             return (this.lastResult = { ok: true, sent: acknowledged.length,
                 rejected,
                 pending: this.store.status().pending_count });

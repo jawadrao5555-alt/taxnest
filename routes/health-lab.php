@@ -1,8 +1,12 @@
 <?php
 
 use App\Http\Controllers\Health\HealthLabCatalogueController;
+use App\Http\Controllers\Health\HealthLabCollectionCentreController;
 use App\Http\Controllers\Health\HealthLabOperationsController;
 use App\Http\Controllers\Health\HealthLabOrderController;
+use App\Http\Controllers\Health\HealthLabPanelController;
+use App\Http\Controllers\Health\LabImsReceiptController;
+use App\Http\Controllers\Health\LabTransferController;
 use App\Http\Controllers\Health\LabWorkspaceController;
 use App\Http\Middleware\HealthSubscriptionLock;
 use Illuminate\Support\Facades\Route;
@@ -15,12 +19,28 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
     Route::post('/lab/layout', [LabWorkspaceController::class, 'saveLayout'])->name('health.lab.layout');
 
     Route::prefix('lab')->name('health.lab.')->group(function () {
+        Route::middleware('health.can:billing.view')->group(function () {
+            Route::get('/ims-receipts', [LabImsReceiptController::class, 'index'])->name('ims-receipts');
+            Route::get('/ims-receipts/{reference}', [LabImsReceiptController::class, 'show'])
+                ->whereUuid('reference')->name('ims-receipts.show');
+        });
+        Route::get('/transfer', [LabTransferController::class, 'show'])->name('transfer');
+        Route::post('/transfer', [LabTransferController::class, 'submit'])->name('transfer.submit');
+
         Route::middleware('health.can:lab.operations.view')->group(function () {
             Route::get('/operations', [HealthLabOperationsController::class, 'index'])->name('operations');
             Route::get('/operations/export', [HealthLabOperationsController::class, 'export'])->name('operations.export');
         });
 
         Route::middleware('health.can:lab.catalogue.manage')->group(function () {
+            Route::get('/collection-centres', [HealthLabCollectionCentreController::class, 'index'])->name('collection-centres');
+            Route::post('/collection-centres', [HealthLabCollectionCentreController::class, 'store'])->name('collection-centres.store');
+            Route::get('/collection-centres/{centre}/edit', [HealthLabCollectionCentreController::class, 'edit'])->whereNumber('centre')->name('collection-centres.edit');
+            Route::patch('/collection-centres/{centre}', [HealthLabCollectionCentreController::class, 'update'])->whereNumber('centre')->name('collection-centres.update');
+            Route::get('/panels', [HealthLabPanelController::class, 'index'])->name('panels');
+            Route::post('/panels', [HealthLabPanelController::class, 'store'])->name('panels.store');
+            Route::get('/panels/{panel}/edit', [HealthLabPanelController::class, 'edit'])->whereNumber('panel')->name('panels.edit');
+            Route::patch('/panels/{panel}', [HealthLabPanelController::class, 'update'])->whereNumber('panel')->name('panels.update');
             Route::get('/catalogue', [HealthLabCatalogueController::class, 'index'])->name('catalogue');
             Route::post('/catalogue', [HealthLabCatalogueController::class, 'store'])->name('catalogue.store');
             Route::get('/catalogue/{test}/edit', [HealthLabCatalogueController::class, 'edit'])->whereNumber('test')->name('catalogue.edit');

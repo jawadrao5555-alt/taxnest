@@ -131,6 +131,11 @@ class BulkSubmitInvoiceJob implements ShouldQueue
 
         $invoice->load('items', 'company');
 
+        if ($error = \App\Services\DiInvoiceMath::discountSubmissionError($invoice)) {
+            self::recordResult($this->batchId, $this->invoiceId, 'skipped', $error, $invoice);
+            return;
+        }
+
         // Submission-time item validation (same as InvoiceController@submit).
         $itemsForValidation = $invoice->items->map(function ($item) {
             return [

@@ -210,9 +210,9 @@ class PosAgentPraStatusPollTest extends TestCase
         $blade = file_get_contents(resource_path('views/pos/universal.blade.php'));
         $this->assertNotFalse($blade);
 
-        $start = strpos($blade, 'async _printReceiptInner(onAfterPrint, printAttemptUuid)');
-        $end = strpos($blade, 'printKitchenTicket(', $start);
+        $start = strpos($blade, 'async _printReceiptInner(');
         $this->assertNotFalse($start);
+        $end = strpos($blade, 'printKitchenTicket(', $start);
         $this->assertNotFalse($end);
         $receiptPath = substr($blade, $start, $end - $start);
 

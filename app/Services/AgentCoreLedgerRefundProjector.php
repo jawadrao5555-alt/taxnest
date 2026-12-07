@@ -117,6 +117,8 @@ final class AgentCoreLedgerRefundProjector
         $values = array_intersect_key($data, array_flip(['name', 'phone', 'email', 'address', 'city', 'ntn', 'cnic']));
         $values['name'] = $name;
         if ($customer) {
+            // An offline edit may carry an older contact snapshot. Phone changes require the audited profile action.
+            unset($values['phone']);
             $customer->fill($values)->save();
         } else {
             $customer = PosCustomer::create($values + ['company_id' => $company->id, 'is_active' => true]);

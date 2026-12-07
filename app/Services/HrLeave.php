@@ -37,9 +37,19 @@ final class HrLeave
         $today = CarbonImmutable::now($membership->organization->timezone);
         $year = $today->format('Y');
         $policy = $this->policies->effectiveOn($organizationId, $today->toDateString());
-        $quota = (int) ($policy?->rules['annual_leave_days'] ?? 0);
+        $rules = $policy?->rules ?? [];
 
-        return ['year' => $year, 'remaining' => LeaveAndIncidentRules::remaining($quota, $this->approvedDays($organizationId, $employee->id, $year))];
+        return [
+            'year' => $year,
+            'remaining' => LeaveAndIncidentRules::remaining(
+                (int) ($rules['annual_leave_days'] ?? 0),
+                $this->approvedDays($organizationId, $employee->id, $year, emergency: false)
+            ),
+            'emergency_remaining' => LeaveAndIncidentRules::remaining(
+                (int) ($rules['emergency_leave_days'] ?? 0),
+                $this->approvedDays($organizationId, $employee->id, $year, emergency: true)
+            ),
+        ];
     }
 
     public function submit(int $organizationId, int $actorId, array $attributes): HrLeaveRequest
@@ -115,10 +125,18 @@ final class HrLeave
             $policy = null;
             if ($data['decision'] === 'approved' && $leave->category === 'annual') {
                 $policy = $this->policies->effectiveOn($organizationId, $leave->starts_on);
-                $quota = (int) ($policy?->rules['annual_leave_days'] ?? 0);
-                $used = $this->approvedDays($organizationId, $leave->employee_id, substr($leave->starts_on, 0, 4));
+                $emergency = (bool) $leave->emergency;
+                $rule = $emergency ? 'emergency_leave_days' : 'annual_leave_days';
+                $quota = (int) ($policy?->rules[$rule] ?? 0);
+                $used = $this->approvedDays(
+                    $organizationId,
+                    $leave->employee_id,
+                    substr($leave->starts_on, 0, 4),
+                    $emergency
+                );
                 if (LeaveAndIncidentRules::remaining($quota, $used) < $this->days($leave->starts_on, $leave->ends_on)) {
-                    throw ValidationException::withMessages(['decision' => 'This request exceeds the available annual leave balance.']);
+                    $balance = $emergency ? 'emergency leave' : 'annual leave';
+                    throw ValidationException::withMessages(['decision' => "This request exceeds the available {$balance} balance."]);
                 }
             }
             $leave->update([
@@ -146,12 +164,12 @@ final class HrLeave
         }, 3);
     }
 
-    private function approvedDays(int $organizationId, int $employeeId, string $year): int
+    private function approvedDays(int $organizationId, int $employeeId, string $year, bool $emergency): int
     {
         $from = "$year-01-01";
         $to = "$year-12-31";
         $approved = HrLeaveRequest::query()->where('organization_id', $organizationId)->where('employee_id', $employeeId)
-            ->where('category', 'annual')->where('status', 'approved');
+            ->where('category', 'annual')->where('emergency', $emergency)->where('status', 'approved');
 
         return $this->overlaps($approved, $from, $to)->get(['starts_on', 'ends_on'])
             ->sum(fn ($row) => $this->days(max($from, $row->starts_on), min($to, $row->ends_on)));

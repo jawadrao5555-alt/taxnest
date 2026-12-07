@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
 const Module = require('node:module');
 const test = require('node:test');
 const { processCloudPrintJob } = require('../src/printer-job');
@@ -24,6 +25,9 @@ class FakeWebContents extends EventEmitter {
   }
 
   async executeJavaScript(script) {
+    if (script.includes('taxnest-print-paper')) {
+      return this.owner.html.match(/name="taxnest-print-paper" content="([^"]+)"/)?.[1] ?? null;
+    }
     if (this.owner.fontsPending && !script.includes('measureReceipt')) return this.owner.fontsPending;
     if (script.includes('measureReceipt')) return this.owner.heightPx ?? 96;
     return 'fonts-ok';
@@ -47,7 +51,8 @@ class FakeBrowserWindow extends EventEmitter {
     return this.destroyed;
   }
 
-  loadFile() {
+  loadFile(file) {
+    this.html = fs.readFileSync(file, 'utf8');
     setImmediate(() => this.webContents.emit('did-finish-load'));
     return Promise.resolve();
   }
@@ -104,14 +109,16 @@ test('cloud tickets and bills request the selected printer paper defaults', asyn
     ['kot', 'Kitchen 80mm'],
     ['kot_void', 'Kitchen 58mm'],
     ['bill', 'Counter 80mm'],
+    ['bill', 'Counter 80mm'], // Reprint of the same marked receipt on the same queue.
     ['proof', 'Counter 58mm'],
     ['test', 'Kitchen 80mm'],
   ];
-  for (const [type, deviceName] of cases) {
+  const bill = '<meta name="taxnest-print-paper" content="80mm"><body>SALE RECEIPT B001<br>Item 1<br>TOTAL 500</body>';
+  for (const [index, [type, deviceName]] of cases.entries()) {
     const reports = [];
-    const job = { id: 1, type, target_printer: deviceName };
+    const job = { id: index + 1, type, target_printer: deviceName };
     const result = processCloudPrintJob(job, {
-      fetchContent: async () => ({ status: 200, data: '<html><body>Item 1</body></html>' }),
+      fetchContent: async () => ({ status: 200, data: type === 'bill' ? bill : '<html><body>Item 1</body></html>' }),
       printHtml: printer.printHtml,
       report: async (_, evidence) => reports.push(evidence),
     });
@@ -148,6 +155,41 @@ test('different printers use different windows and can spool concurrently', asyn
     { success: true, error: null },
     { success: true, error: null },
   ]);
+});
+
+test('only opted-in queues request custom paper for supported document types', async () => {
+  printer.setPaperProfiles({
+    'Fit kitchen': 58,
+    'Fit counter': 'driver',
+    'Counter 58mm': 'receipt',
+  });
+  for (const [paper, queue, width] of [
+    ['58mm', 'Counter 80mm', null],
+    ['80mm', 'Counter 80mm', null],
+    ['58mm', 'Counter 58mm', 58],
+    ['80mm', 'Counter 58mm', 80],
+    ['a4', 'Counter 58mm', null],
+    [null, 'Counter 58mm', null],
+    ['80mm', 'Fit kitchen', 58],
+    ['a4', 'Fit kitchen', null],
+    ['80mm', 'Fit counter', null],
+    ['80mm', undefined, null],
+  ]) {
+    const marker = paper ? `<meta name="taxnest-print-paper" content="${paper}">` : '';
+    const result = printer.printHtml(`${marker}<p>Receipt</p>`, queue);
+    await waitForPending(1);
+    const pending = pendingPrints.shift();
+    try {
+      assert.equal(pending.deviceName, queue);
+      assert.deepEqual(pending.options.pageSize, width ? { width: width * 1000, height: 29000 } : undefined);
+      assert.equal(pending.options.usePrinterDefaultPageSize, width ? undefined : true);
+    } finally {
+      pending.callback(true);
+      await result;
+    }
+    assert.equal(pending.owner.destroyed, !!width);
+    assert.equal(pendingPrints.length, 0);
+  }
 });
 
 test('same printer waits for its prior spool callback', async () => {

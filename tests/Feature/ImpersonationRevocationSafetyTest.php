@@ -29,6 +29,30 @@ class ImpersonationRevocationSafetyTest extends TestCase
         return [$admin, $company, $owner];
     }
 
+    public function test_di_environment_stays_separate_from_admin_access_mode(): void
+    {
+        $this->withoutVite();
+        [$admin, $company, $owner] = $this->fixtures();
+        $owner->forceFill(['email_verified_at' => now()])->save();
+        $company->forceFill(['onboarding_completed' => true, 'fbr_environment' => 'production'])->save();
+        $owner->unsetRelation('company');
+
+        foreach ([true, false] as $readonly) {
+            $response = $this->withSession($this->sessionFor($admin, $company, $readonly))
+                ->get('/dashboard')->assertOk()
+                ->assertSee('title="Exit impersonation"', false);
+            $this->assertMatchesRegularExpression(
+                '/data-di-fbr-environment[^>]*>\s*FBR Production\s*<\/div>/',
+                $response->getContent()
+            );
+            if ($readonly) {
+                $response->assertDontSee('title="Lock to view-only"', false);
+            } else {
+                $response->assertSee('title="Lock to view-only"', false);
+            }
+        }
+    }
+
     public function test_revoked_admin_role_cannot_continue_an_existing_manage_session(): void
     {
         [$admin, $company, $owner] = $this->fixtures();

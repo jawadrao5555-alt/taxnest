@@ -178,12 +178,31 @@ try {
   const cementRow = page.getByRole('row').filter({hasText: 'Synthetic cement buyer'});
   await cementRow.getByText('PKR 1,235.00', {exact: true}).waitFor();
   const cementEdit = cementRow.locator('a[href^="/invoice/"][href$="/edit"]');
-  await page.goto(base + await cementEdit.getAttribute('href'));
+  const editPath = await cementEdit.getAttribute('href');
+  await page.goto(base + editPath);
   await page.waitForFunction(() => window.Alpine && document.querySelector('form[x-data]')?._x_dataStack);
   assert.equal(await item('schedule_type').inputValue(), 'di_cement_retail_kg');
   await item('mrp').fill('600');
   await page.waitForFunction(() => Alpine.$data(document.querySelector('form[x-data]')).grandTotal() === '1280.00');
   assert.equal(Number(await item('tax').inputValue()), 270);
+
+  // Render synthetic responses on the real draft page. Never call the fiscal submit action.
+  await page.goto(base + editPath.replace(/\/edit$/, ''));
+  for (const width of [1366, 390]) {
+   await page.setViewportSize({width, height: 844});
+   for (const [environment, title] of [
+    ['sandbox', 'FBR Sandbox acknowledgement'],
+    ['production', 'FBR Production acknowledgement'],
+    [null, 'FBR submission successful'],
+   ]) {
+    await page.evaluate(env => window.openFbrSuccessModal({
+     fiscal_submission_environment: env, pdf_url: 'about:blank',
+    }), environment);
+    const heading = page.locator('#modalFbrTitle');
+    await heading.waitFor({state: 'visible'});
+    assert.equal((await heading.innerText()).trim(), title);
+   }
+  }
  }
  assert.deepEqual(errors,[]);
  console.log('DI '+mode+' real form interaction and draft save passed.');

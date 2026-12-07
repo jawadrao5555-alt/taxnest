@@ -19,6 +19,10 @@
             </form>
         </div>
 
+        @if(app()->environment(['local', 'testing']) && config('switch.lab_rehearsal_browser') === true && \App\Services\HealthAccessService::isOwner(auth(\App\Support\HealthPanel::GUARD)->user()))
+            <a href="{{ route('health.lab.transfer') }}" class="inline-block rounded-lg border border-gray-300 px-4 py-2 font-semibold dark:border-gray-600">Historical transfer rehearsal</a>
+        @endif
+
         @if($orders !== null)
             <div class="flex flex-wrap gap-3">
                 @if(in_array('lab.orders.manage', $healthCapabilities ?? [], true))
@@ -36,6 +40,15 @@
                 <label class="grow text-sm font-medium">
                     {{ __('lab_workflow.worklist_search') }}
                     <input name="q" value="{{ $search }}" maxlength="60" class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800" dir="ltr">
+                </label>
+                <label class="text-sm font-medium">
+                    {{ __('lab_workflow.worklist_stage') }}
+                    <select name="stage" class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800">
+                        <option value="">{{ __('lab_workflow.worklist_all') }}</option>
+                        @foreach($stages as $option)
+                            <option value="{{ $option }}" @selected($stage === $option)>{{ __('lab_workflow.worklist_'.$option) }}</option>
+                        @endforeach
+                    </select>
                 </label>
                 <button class="rounded-lg border border-gray-300 px-4 py-2 font-semibold dark:border-gray-600">{{ __('lab_workflow.search') }}</button>
             </form>
@@ -62,6 +75,9 @@
             'sm:grid-cols-3' => $layout === 'classic',
             'max-w-xl' => $layout === 'fast_reception',
         ])>
+            @if($imsReceiptsAvailable ?? false)
+                <a href="{{ route('health.lab.ims-receipts') }}" class="rounded-xl border border-gray-300 p-4 font-semibold dark:border-gray-700">{{ __('lab_ims_receipt.title') }}</a>
+            @endif
             @if($layout === 'fast_reception' && in_array('patients.view', $healthCapabilities ?? [], true) && in_array('patients.manage', $healthCapabilities ?? [], true))
                 <a href="{{ route('health.patients.create') }}" class="rounded-xl border border-teal-700 bg-teal-700 p-4 font-semibold text-white">{{ __('health.patient_register') }}</a>
             @endif

@@ -25,11 +25,18 @@ use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
-        web: [__DIR__.'/../routes/web.php', __DIR__.'/../routes/website-clients.php'],
+        web: [
+            __DIR__.'/../routes/web.php',
+            __DIR__.'/../routes/website-clients.php',
+            __DIR__.'/../routes/upcoming-products.php',
+        ],
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Keep pasted TSV/CSV edge delimiters for strict import validation.
+        $middleware->trimStrings(except: [fn ($request) => $request->is('health/lab/transfer')]);
+
         // Cloudflare in front of the origin: restore the real visitor IP from
         // CF-Connecting-IP (only when the peer is a genuine CF edge, or the
         // host's remoteip layer already restored it — spoof-safe either way).

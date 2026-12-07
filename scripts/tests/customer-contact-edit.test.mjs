@@ -9,7 +9,7 @@ const deliveryStart = s.indexOf('        get orderCustomerName()');
 const deliveryEnd = s.indexOf('        async editCustomerContact(', deliveryStart);
 const deliveryEditor = vm.runInNewContext('({' + s.slice(deliveryStart, deliveryEnd) + '})');
 
-test('delivery edit preloads contact, saves a bill-only snapshot and ignores stale edits', () => {
+test('delivery address edit preserves the selected customer identity and ignores stale edits', () => {
     const profile = { id: 1, name: 'Saved customer', phone: '03000000000', address: 'Saved address' };
     const editor = Object.create(deliveryEditor);
     Object.assign(editor, {
@@ -18,12 +18,12 @@ test('delivery edit preloads contact, saves a bill-only snapshot and ignores sta
         $refs: { deliveryContactEditor: { showModal() {}, close() {} } },
     });
     editor.openDeliveryContactEditor();
-    assert.equal(editor.deliveryContactDraft.phone, profile.phone);
+    assert.equal(editor.deliveryContactDraft.phone, undefined);
     assert.equal(editor.deliveryContactDraft.address, profile.address);
     Object.assign(editor.deliveryContactDraft, { name: 'Recipient', phone: '03111111111', address: 'New landmark' });
     editor.saveDeliveryContact();
-    assert.equal(editor.orderCustomerName, 'Recipient');
-    assert.equal(editor.orderCustomerPhone, '03111111111');
+    assert.equal(editor.orderCustomerName, profile.name);
+    assert.equal(editor.orderCustomerPhone, profile.phone);
     assert.equal(editor.selectedDeliveryAddress, 'New landmark');
     assert.equal(profile.phone, '03000000000');
     assert.equal(profile.address, 'Saved address');

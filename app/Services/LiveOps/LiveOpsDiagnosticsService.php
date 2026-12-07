@@ -949,6 +949,9 @@ class LiveOpsDiagnosticsService
                 'log_health_failure' => $app['log_health_failure'],
             ],
             'failed_jobs_count' => $queue['failed_jobs_count'],
+            'failed_jobs_last_24h' => $queue['failed_jobs_last_24h'] ?? null,
+            'latest_failure_at' => $queue['latest_failure_at'] ?? null,
+            'stuck_jobs_count' => $queue['stuck_jobs_count'] ?? null,
             'failed_jobs_availability' => $queue['failed_jobs_availability'],
             'failed_job_samples' => $queue['failed_job_samples'],
         ];
@@ -1357,9 +1360,18 @@ class LiveOpsDiagnosticsService
             $actions[] = 'Confirm taxnest-queue / queue:work is running. Do not restart from this diagnostic.';
         }
         if (($queue['failed_jobs_availability'] ?? '') === 'measured' && (int) ($queue['failed_jobs_count'] ?? 0) > 0) {
-            $attention[] = 'failed_jobs table has '.(int) $queue['failed_jobs_count'].' row(s).';
+            $recent = $queue['failed_jobs_last_24h'] ?? null;
+            $attention[] = sprintf(
+                'Retained failures: %d. Last 24 hours: %s. Latest failure: %s.',
+                $queue['failed_jobs_count'], $recent ?? 'unknown', $queue['latest_failure_at'] ?? 'unknown'
+            );
+            $actions[] = 'Review the affected queue and timestamps before retrying individual jobs. Check for completed exports or deliveries first.';
         } elseif (($queue['failed_jobs_availability'] ?? '') !== 'measured') {
             $unknown[] = 'failed_jobs table.';
+        }
+
+        if (($queue['stuck_jobs_count'] ?? 0) > 0) {
+            $attention[] = (int) $queue['stuck_jobs_count'].' queue records are older than ten minutes. Check scheduled delays and worker activity.';
         }
 
         $sched = $sections['scheduler_health'] ?? [];

@@ -512,10 +512,17 @@ class EventStore {
         });
     }
 
-    pending(limit, scope) {
+    pending(limit, scope, afterId = null) {
         const max = Number.isInteger(limit) ? Math.max(0, limit) : 100;
         const out = [];
+        // The anchor can be sent/rejected (and removed from the pending set),
+        // but if compaction removed the event itself start at the head again.
+        let passedAnchor = afterId === null || !this.events.has(afterId);
         for (const [id, event] of this.events) {
+            if (!passedAnchor) {
+                if (id === afterId) passedAnchor = true;
+                continue;
+            }
             const state = this.outbox.get(id);
             const scoped = !scope || Object.keys(scope).every((key) => event.scope[key] === String(scope[key]));
             if (state && state.state === 'queued' && scoped) {

@@ -147,12 +147,12 @@ async function startConnectLocalCapabilities({
                     if (current?.paired !== true || current.running !== true) return reply(503, { error: 'agent_scope_unavailable' });
                 }
                 const result = await relay.send(req.method, { invoice, recoveryId, ims });
-                if (ims) {
-                    let current;
-                    try { current = readState(); } catch { /* lost scope */ }
-                    if (current?.paired !== true || current.running !== true) return reply(502, { error:
-                        submit ? 'submission_outcome_unknown' : 'recovery_unavailable' });
-                }
+                // Pairing can lapse while either intake or IMS is awaiting the sandbox.
+                // A submission may already be persisted. Never retry or expose its receipt here.
+                let current;
+                try { current = readState(); } catch { /* lost scope */ }
+                if (current?.paired !== true || current.running !== true) return reply(502, { error:
+                    submit ? 'submission_outcome_unknown' : 'recovery_unavailable' });
                 return reply(result.status, result.body);
             } catch {
                 return reply(503, { error: 'agent_scope_unavailable' });

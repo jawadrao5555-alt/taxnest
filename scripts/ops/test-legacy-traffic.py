@@ -33,6 +33,20 @@ class TrafficTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.summarize([], day, date(2026, 12, 1))
 
+    def test_encoded_routes_cannot_hide_legacy_agents(self):
+        for path in ('/%61pi/agent', 'https://example.invalid/api/%41gent'):
+            self.assertEqual(classify(self.row.replace('/api/agent', path)),
+                             'api/agent write-or-other 409')
+        for path in ('//api/agent', '/api//agent', '/api%2Fagent', '/api/%252fagent',
+                     '/other/%2e%2e/api/agent', '/api/%ZZagent', '/api/%5Cagent'):
+            with self.subTest(path=path):
+                report, valid = self.summarize([self.row.replace('/api/agent', path)])
+                self.assertFalse(valid)
+                self.assertEqual(report['groups'], {'unparsed': 1})
+                self.assertNotIn('private', json.dumps(report))
+        self.assertEqual(classify(self.row.replace('private HTTP', '%2F%25private HTTP')),
+                         'api/agent write-or-other 409')
+
     def test_no_identifiers(self):
         self.assertEqual(classify('"POST /api/agent/claim?token=private HTTP/2.0" 409 12'), 'api/agent write-or-other 409')
         self.assertEqual(classify('"GET /pos/123 HTTP/1.1" 200 12'), 'pos read 200')

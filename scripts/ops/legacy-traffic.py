@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 def classify(line):
@@ -16,7 +16,21 @@ def classify(line):
         return "unparsed"
     method, target, status = match.groups()
     try:
-        path = urlsplit(target).path.lower()
+        # A leading // is a request path, not a URL authority. Ambiguous
+        # routing must invalidate migration evidence rather than hide traffic.
+        if target.startswith("//") or "#" in target:
+            return "unparsed"
+        parsed = urlsplit(target)
+        if not target.startswith("/") and not (
+                parsed.scheme in ("http", "https") and parsed.hostname):
+            return "unparsed"
+        if re.search(r"%(?![0-9a-fA-F]{2})|%2f", parsed.path, re.I):
+            return "unparsed"
+        path = unquote(parsed.path, errors="strict").lower()
+        if ("//" in path or "\\" in path or "%" in path
+                or any(part in (".", "..") for part in path.split("/"))
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)):
+            return "unparsed"
     except ValueError:
         return "unparsed"
     category = "other"

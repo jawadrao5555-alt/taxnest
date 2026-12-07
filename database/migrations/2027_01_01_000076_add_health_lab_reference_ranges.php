@@ -21,10 +21,26 @@ return new class extends Migration
                 $table->string('interpretation', 20)->nullable();
             });
         }
+        if (!Schema::hasColumn('health_lab_results', 'critical_acknowledged_at')) {
+            Schema::table('health_lab_results', function (Blueprint $table): void {
+                $table->timestamp('critical_acknowledged_at')->nullable();
+                $table->foreignId('critical_acknowledged_by')->nullable()
+                    ->constrained('users')->nullOnDelete();
+                $table->string('critical_acknowledger_name', 150)->nullable();
+            });
+        }
     }
 
     public function down(): void
     {
+        if (Schema::hasColumn('health_lab_results', 'critical_acknowledged_at')) {
+            Schema::table('health_lab_results', function (Blueprint $table): void {
+                $table->dropForeign(['critical_acknowledged_by']);
+                $table->dropColumn([
+                    'critical_acknowledged_at', 'critical_acknowledged_by', 'critical_acknowledger_name',
+                ]);
+            });
+        }
         if (Schema::hasColumn('health_lab_results', 'interpretation')) {
             Schema::table('health_lab_results', function (Blueprint $table): void {
                 $table->dropColumn('interpretation');

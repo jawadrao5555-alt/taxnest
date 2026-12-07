@@ -862,6 +862,86 @@ class HealthLabWorkflowTest extends TestCase
             'result_id' => $result->id,
             'result_version' => 1,
         ])->assertRedirect($show);
+        $this->assertDatabaseHas('notifications', [
+            'company_id' => $company->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'read' => false,
+        ]);
+        DB::table('notifications')->insert([
+            'company_id' => $foreign->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'title' => 'Synthetic foreign collision',
+            'message' => 'Must remain tenant isolated.',
+            'read' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->get($show)->assertOk()
+            ->assertSee('Verified critical result')
+            ->assertSee('Acknowledge critical result');
+        $this->get(route('health.dashboard'))->assertOk()
+            ->assertSee('Critical laboratory result requires acknowledgement')
+            ->assertSee($order->order_no)
+            ->assertDontSee($patient->name);
+
+        $acknowledgement = route('health.lab.orders.critical-acknowledgement', $args);
+        $acknowledgementData = ['result_id' => $result->id, 'result_version' => 1];
+        $this->actingAs($foreignOwner, 'health')->post($acknowledgement, $acknowledgementData)->assertNotFound();
+        $this->actingAs($technician, 'health')->post($acknowledgement, $acknowledgementData)->assertForbidden();
+        $this->actingAs($verifier, 'health')->postJson($acknowledgement, array_replace(
+            $acknowledgementData,
+            ['result_version' => 2]
+        ))->assertUnprocessable()->assertJsonValidationErrors('result');
+        $this->actingAs($verifier, 'health')->post($acknowledgement, $acknowledgementData)->assertRedirect($show);
+        $result->refresh();
+        $this->assertNotNull($result->critical_acknowledged_at);
+        $this->assertSame($verifier->id, $result->critical_acknowledged_by);
+        $this->assertSame($verifier->name, $result->critical_acknowledger_name);
+        $this->assertDatabaseHas('notifications', [
+            'company_id' => $company->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'read' => true,
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'company_id' => $foreign->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'read' => false,
+        ]);
+        $this->assertDatabaseHas('health_audit_events', [
+            'company_id' => $company->id,
+            'event' => 'lab.critical_acknowledged',
+        ]);
+        $this->post($acknowledgement, $acknowledgementData)->assertRedirect($show);
+        $this->assertSame(1, DB::table('notifications')->where('company_id', $company->id)
+            ->where('type', 'health_lab_critical_'.$result->id.'_revision_1')->count());
+        $this->assertSame(1, DB::table('health_audit_events')
+            ->where('company_id', $company->id)->where('event', 'lab.critical_acknowledged')->count());
+        $this->get($show)->assertOk()->assertSee('Acknowledged by '.$verifier->name);
+        $this->get(route('health.dashboard'))->assertOk()
+            ->assertDontSee('Critical laboratory result requires acknowledgement');
+
+        $this->actingAs($technician, 'health')->post(route('health.lab.orders.result', $args), [
+            'specimen_id' => $specimen->id,
+            'expected_revision' => 1,
+            'expected_version' => 1,
+            'value' => '15',
+            'amendment_reason' => 'Synthetic corrected reading',
+        ])->assertRedirect();
+        $normal = $item->results()->first();
+        $this->assertSame(2, $normal->revision);
+        $this->assertSame('normal', $normal->interpretation);
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', $args), [
+            'result_id' => $normal->id,
+            'result_version' => 1,
+        ])->assertRedirect($show);
+        $this->assertDatabaseMissing('notifications', [
+            'company_id' => $company->id,
+            'type' => 'health_lab_critical_'.$normal->id.'_revision_2',
+        ]);
+        $this->postJson($acknowledgement, [
+            'result_id' => $normal->id,
+            'result_version' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors('result');
         $this->get(route('health.lab.orders.report', $order))->assertOk();
     }
 

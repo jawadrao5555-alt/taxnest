@@ -152,6 +152,20 @@ class HealthLabOrderController extends HealthPanelController
         return redirect()->route('health.lab.orders.show', $order)->with('success', __('lab_workflow.result_verified'));
     }
 
+    public function acknowledgeCritical(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
+    {
+        $data = $request->validate([
+            'result_id' => ['required', 'integer', 'min:1'],
+            'result_version' => ['required', 'integer', 'min:1'],
+        ]);
+        $workflow->acknowledgeCriticalResult(
+            $this->user(), $order, $item, (int) $data['result_id'], (int) $data['result_version']
+        );
+
+        return redirect()->route('health.lab.orders.show', $order)
+            ->with('success', __('lab_workflow.critical_acknowledged'));
+    }
+
     public function label(int $order, int $item, int $specimen)
     {
         $record = $this->findOrder($order);

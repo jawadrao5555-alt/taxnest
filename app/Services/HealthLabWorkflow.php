@@ -14,6 +14,7 @@ use App\Models\HealthLabSpecimen;
 use App\Models\HealthLabTest;
 use App\Models\HealthLabTestPanel;
 use App\Models\HealthPatient;
+use App\Models\Notification;
 use App\Models\HealthVisit;
 use App\Models\User;
 use App\Services\HealthAudit\HealthAuditRecorder;
@@ -313,7 +314,61 @@ class HealthLabWorkflow
                 'verified_by' => $user->id,
                 'verifier_name' => mb_substr((string) $user->name, 0, 150),
             ]);
+            if (str_starts_with((string) $result->interpretation, 'critical_')) {
+                Notification::firstOrCreate([
+                    'company_id' => $order->company_id,
+                    'type' => $this->criticalNotificationType($result),
+                ], [
+                    'title' => __('lab_workflow.critical_notification_title'),
+                    'message' => __('lab_workflow.critical_notification_message', [
+                        'order' => $order->order_no,
+                        'test' => $item->test_code,
+                    ]),
+                    'read' => false,
+                    'metadata' => [
+                        'order_id' => $order->id,
+                        'order_item_id' => $item->id,
+                        'result_id' => $result->id,
+                    ],
+                ]);
+            }
             $this->record($user, $order, 'result_verified', $item->id);
+        }, 3);
+    }
+
+    public function acknowledgeCriticalResult(
+        User $user,
+        int $orderId,
+        int $itemId,
+        int $resultId,
+        int $version
+    ): void {
+        DB::transaction(function () use ($user, $orderId, $itemId, $resultId, $version): void {
+            [$order, $item] = $this->lockItem($user, $orderId, $itemId, 'lab.verify');
+            $result = $item->results()->first();
+            if (!$result || (int) $result->id !== $resultId || $result->version !== $version) {
+                $this->invalid('result', 'state_changed');
+            }
+            if (!$result->verified_at || !str_starts_with((string) $result->interpretation, 'critical_')) {
+                $this->invalid('result', 'critical_ack_unavailable');
+            }
+            if ((int) $result->entered_by === (int) $user->id) {
+                $this->invalid('result', 'independent_verifier');
+            }
+            if ($result->critical_acknowledged_at) {
+                return;
+            }
+
+            $result->update([
+                'critical_acknowledged_at' => now(),
+                'critical_acknowledged_by' => $user->id,
+                'critical_acknowledger_name' => mb_substr((string) $user->name, 0, 150),
+            ]);
+            Notification::query()
+                ->where('company_id', $order->company_id)
+                ->where('type', $this->criticalNotificationType($result))
+                ->update(['read' => true]);
+            $this->record($user, $order, 'critical_acknowledged', $item->id);
         }, 3);
     }
 
@@ -387,6 +442,11 @@ class HealthLabWorkflow
             'meta' => ['order_item_id' => $itemId],
             'sensitive' => true,
         ]);
+    }
+
+    private function criticalNotificationType(HealthLabResult $result): string
+    {
+        return 'health_lab_critical_'.$result->id.'_revision_'.$result->revision;
     }
 
     private function invalid(string $field, string $message): never

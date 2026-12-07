@@ -88,16 +88,38 @@
                 @if($latest)
                     <p class="font-semibold">{{ __('lab_workflow.'.($editing ? 'draft_result' : 'verified_result'), ['number' => $latest->revision]) }}</p>
                 @endif
+                @if($latest?->interpretation && !($latest->verified_at && str_starts_with((string) $latest->interpretation, 'critical_')))
+                    <p class="font-semibold {{ $latest->interpretation === 'normal' ? 'text-green-700 dark:text-green-300' : (str_starts_with((string) $latest->interpretation, 'critical_') ? 'text-red-700 dark:text-red-300' : 'text-amber-700 dark:text-amber-300') }}">
+                        {{ __('lab_workflow.interpretation_'.$latest->interpretation) }}
+                    </p>
+                @endif
+                @if($latest?->verified_at && str_starts_with((string) $latest->interpretation, 'critical_'))
+                    <div class="space-y-2 rounded-lg border border-red-400 bg-red-50 p-3 text-red-900 dark:border-red-700 dark:bg-red-950/40 dark:text-red-100" role="alert">
+                        <p class="font-bold">{{ __('lab_workflow.critical_alert') }}</p>
+                        <p class="whitespace-pre-wrap"><bdi dir="ltr">{{ $latest->value }} {{ $latest->unit }}</bdi> · {{ __('lab_workflow.interpretation_'.$latest->interpretation) }}</p>
+                        @if($latest->critical_acknowledged_at)
+                            <p>{{ __('lab_workflow.critical_acknowledged_by', [
+                                'name' => $latest->critical_acknowledger_name,
+                                'time' => $latest->critical_acknowledged_at->format('Y-m-d H:i'),
+                            ]) }}</p>
+                        @elseif(in_array('lab.verify', $caps, true) && (int) $latest->entered_by !== (int) $healthUser->id)
+                            <p>{{ __('lab_workflow.critical_pending') }}</p>
+                            <form method="POST" action="{{ route('health.lab.orders.critical-acknowledgement', [$order, $item]) }}">
+                                @csrf
+                                <input type="hidden" name="result_id" value="{{ $latest->id }}">
+                                <input type="hidden" name="result_version" value="{{ $latest->version }}">
+                                <button class="rounded-lg bg-red-700 px-4 py-2 font-semibold text-white">{{ __('lab_workflow.critical_acknowledge') }}</button>
+                            </form>
+                        @else
+                            <p>{{ __('lab_workflow.critical_pending') }}</p>
+                        @endif
+                    </div>
+                @endif
                 @if($editing && in_array('lab.verify', $caps, true))
                     <div class="space-y-2 rounded-lg bg-gray-100 p-3 dark:bg-gray-800">
                         <p class="whitespace-pre-wrap">{{ $latest->value }} {{ $latest->unit }}</p>
                         @if($latest->reference)
                             <p>{{ __('lab_workflow.reference') }} {{ $latest->reference }}</p>
-                        @endif
-                        @if($latest->interpretation)
-                            <p class="font-semibold {{ str_starts_with($latest->interpretation, 'critical_') ? 'text-red-700 dark:text-red-300' : ($latest->interpretation === 'normal' ? 'text-green-700 dark:text-green-300' : 'text-amber-700 dark:text-amber-300') }}">
-                                {{ __('lab_workflow.interpretation_'.$latest->interpretation) }}
-                            </p>
                         @endif
                         @if($latest->amendment_reason)
                             <p>{{ __('lab_workflow.amendment_reason') }} {{ $latest->amendment_reason }}</p>

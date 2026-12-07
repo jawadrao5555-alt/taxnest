@@ -33,23 +33,26 @@
     // "Touseef" wala usool: purana atka cash numaya hona chahiye).
     $rpOldest = max((int) $rpList->max('days'), $rpNoRiderCount > 0 ? (int) ($rpNoRider['days'] ?? 0) : 0);
     $rpStale = $rpOldest >= 1;
-    $rpCards = $rpList->count() + ($rpNoRiderCount > 0 ? 1 : 0);
 @endphp
 @if($rpList->isNotEmpty() || $rpNoRiderCount > 0)
 <div class="mb-4 rounded-xl border p-4 {{ $rpStale ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-700' : 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-700' }}">
     <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-3">
         <div class="flex-1 min-w-0">
             <h3 class="text-sm font-bold {{ $rpStale ? 'text-red-900 dark:text-red-200' : 'text-amber-900 dark:text-amber-200' }}">
-                {{ __('pos.rider_pending_title') }}
-                <span class="ml-1 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full {{ $rpStale ? 'bg-red-500' : 'bg-amber-500' }} text-white text-[11px] font-extrabold">{{ $rpCards }}</span>
+                {{ __('delivery_cash.pending') }}
             </h3>
             <p class="text-[11px] mt-0.5 {{ $rpStale ? 'text-red-700 dark:text-red-300' : 'text-amber-700 dark:text-amber-300' }}">
-                {{ __('pos.rider_pending_hint') }}
+                @if($rpList->isNotEmpty())
+                    {{ __('delivery_cash.rider') }}
+                @endif
+                @if($rpNoRiderCount > 0)
+                    {{ __('delivery_cash.hint') }}
+                @endif
             </p>
         </div>
         <div class="text-left sm:text-right flex-shrink-0">
-            <div class="text-xl font-extrabold {{ $rpStale ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpTotal) }}</div>
-            <div class="text-[10px] text-gray-500 dark:text-gray-400">{{ __('pos.rider_pending_bills_total', ['count' => $rpBills]) }}</div>
+            <div class="text-xl font-extrabold {{ $rpStale ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpTotal, 2) }}</div>
+            <div class="text-sm font-semibold text-gray-700 dark:text-gray-200">{{ __('pos.rider_pending_bills_total', ['count' => $rpBills]) }}</div>
         </div>
     </div>
     {{-- Har rider apna card — click par deliveries page par usi rider par. --}}
@@ -66,14 +69,14 @@
                     @endif
                 </span>
             </span>
-            <span class="text-sm font-extrabold flex-shrink-0 {{ $rp['days'] >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rp['owed']) }}</span>
+            <span class="text-sm font-extrabold flex-shrink-0 {{ $rp['days'] >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rp['owed'], 2) }}</span>
         </a>
         @endforeach
         @if($rpNoRiderCount > 0)
         <a href="{{ route('pos.deliveries') }}"
            class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border bg-white dark:bg-gray-800 {{ (int) ($rpNoRider['days'] ?? 0) >= 1 ? 'border-red-200 dark:border-red-700 hover:bg-red-50 dark:hover:bg-red-900/30' : 'border-amber-200 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/40' }} transition">
             <span class="min-w-0">
-                <span class="block text-[12px] font-bold text-gray-900 dark:text-white truncate">{{ __('pos.rider_pending_no_rider') }}</span>
+                <span class="block text-[12px] font-bold text-gray-900 dark:text-white truncate">{{ __('delivery_cash.unassigned') }}</span>
                 <span class="block text-[10px] text-gray-500 dark:text-gray-400">
                     {{ __('pos.rider_pending_no_rider_sub', ['count' => $rpNoRiderCount]) }}
                     @if((int) ($rpNoRider['days'] ?? 0) >= 1)
@@ -81,15 +84,8 @@
                     @endif
                 </span>
             </span>
-            <span class="text-sm font-extrabold flex-shrink-0 {{ (int) ($rpNoRider['days'] ?? 0) >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpNoRiderAmount) }}</span>
+            <span class="text-sm font-extrabold flex-shrink-0 {{ (int) ($rpNoRider['days'] ?? 0) >= 1 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400' }}">Rs. {{ number_format($rpNoRiderAmount, 2) }}</span>
         </a>
-        @if(\App\Services\PosShopCashSettlement::canReview((int) app('currentCompanyId'), auth('pos')->user())
-            && \Illuminate\Support\Facades\Schema::hasColumn('pos_rider_settlements', 'receipt_key'))
-            <a href="{{ route('pos.deliveries.shop-cash') }}" class="rounded bg-indigo-600 px-3 py-2 text-sm font-semibold text-white">
-                Review unassigned delivery cash at shop
-                <span class="block text-xs">Check dates, bills and cash received before confirming. The review may include other bills.</span>
-            </a>
-        @endif
         @endif
     </div>
 </div>

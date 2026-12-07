@@ -35,9 +35,10 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     cat <<'PLAN'
 DRY RUN — no files, database connections, credentials, or network calls.
 Would create a new private temporary directory containing only three fixed
-synthetic records and a migration marker; archive it with OpenSSL AES-256-CBC,
+synthetic records, two attachments, an inert outbox and a migration marker; archive it with OpenSSL AES-256-CBC,
 PBKDF2 and a random ephemeral key; decrypt into another temporary directory;
-compare checksums, migration marker, tenant assignments and amounts.
+compare checksums, migration marker, tenant assignments, amounts, attachment
+bytes and outbox states without dispatching any work.
 Run with: bash scripts/ops/local-encrypted-backup-rehearsal.sh --local-synthetic --execute
 PLAN
     exit 0
@@ -63,7 +64,20 @@ cat >"$SOURCE/records.ndjson" <<'EOF'
 {"fixture_id":"bravo","amount_minor":202,"tenant":"green"}
 {"fixture_id":"charlie","amount_minor":303,"tenant":"blue"}
 EOF
-(cd "$SOURCE" && sha256sum migration-state.txt records.ndjson | LC_ALL=C sort > checksums.sha256)
+# Fixed names only. The inventory is data, never a list of paths to open.
+printf '%s\n' 'Synthetic green attachment' >"$SOURCE/green.txt"
+printf '%s\n' 'Synthetic blue attachment' >"$SOURCE/blue.txt"
+cat >"$SOURCE/attachments.txt" <<'EOF'
+green alpha green.txt
+blue charlie blue.txt
+EOF
+# Deliberately reuse the event ID across tenants. Never replay either event.
+cat >"$SOURCE/outbox.txt" <<'EOF'
+green event-1 alpha pending
+blue event-1 charlie acknowledged
+EOF
+payload=(attachments.txt blue.txt green.txt migration-state.txt outbox.txt records.ndjson)
+(cd "$SOURCE" && sha256sum "${payload[@]}" | LC_ALL=C sort > checksums.sha256)
 TAR="$WORK/synthetic-backup.tar"
 ARCHIVE="$WORK/synthetic-backup.tar.enc"
 ENC_KEY="$WORK/encryption-key"
@@ -87,7 +101,7 @@ if len(sys.argv) == 4:
 print(tag)
 PY
 }
-tar -C "$SOURCE" -cf "$TAR" migration-state.txt records.ndjson checksums.sha256
+tar -C "$SOURCE" -cf "$TAR" "${payload[@]}" checksums.sha256
 openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$TAR" -out "$ARCHIVE" -pass "file:$ENC_KEY"
 archive_mac "$ARCHIVE" >"$ARCHIVE.hmac"
 verify_hmac() {
@@ -119,7 +133,7 @@ fi
 started_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
 verify_hmac "$TRANSFERRED_ARCHIVE" || { echo "ERROR: transferred ciphertext failed authentication." >&2; exit 1; }
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$TRANSFERRED_ARCHIVE" -out "$RESTORE/restored.tar" -pass "file:$ENC_KEY"
-expected_members=(checksums.sha256 migration-state.txt records.ndjson)
+mapfile -t expected_members < <(printf '%s\n' "${payload[@]}" checksums.sha256 | LC_ALL=C sort)
 mapfile -t members < <(tar -tf "$RESTORE/restored.tar" | LC_ALL=C sort)
 [[ "$(printf '%s\n' "${members[@]}")" == "$(printf '%s\n' "${expected_members[@]}")" ]] || {
     echo "ERROR: decrypted archive has an unexpected, nested, or traversal member." >&2
@@ -141,9 +155,9 @@ fi
     echo "ERROR: restored synthetic payload is incomplete." >&2
     exit 1
 }
-# Recompute only the two fixed payload names. Never follow paths supplied
+# Recompute only the fixed payload names. Never follow paths supplied
 # by a restored checksum list or accept incomplete or duplicated entries.
-(cd "$RESTORED" && sha256sum migration-state.txt records.ndjson | LC_ALL=C sort | cmp -s - checksums.sha256) || {
+(cd "$RESTORED" && sha256sum "${payload[@]}" | LC_ALL=C sort | cmp -s - checksums.sha256) || {
     echo "ERROR: synthetic checksum inventory mismatch." >&2
     exit 1
 }
@@ -176,6 +190,21 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     records[row["fixture_id"]] = row["amount_minor"]
 if actual != expected:
     sys.exit("Synthetic tenant reconciliation failed")
+
+# Compare to an independent fixture contract even when the source was already
+# inconsistent before encryption. Sorting retains duplicates and ignores order.
+root = pathlib.Path(sys.argv[1]).parent
+def verify_inventory(name, expected_rows):
+    rows = (root / name).read_bytes().splitlines()
+    if sorted(rows) != sorted(expected_rows):
+        sys.exit("Synthetic inventory mismatch: " + name)
+
+
+verify_inventory("attachments.txt", [b"green alpha green.txt", b"blue charlie blue.txt"])
+for tenant in ("green", "blue"):
+    if (root / (tenant + ".txt")).read_bytes() != f"Synthetic {tenant} attachment\n".encode():
+        sys.exit("Synthetic attachment content mismatch")
+verify_inventory("outbox.txt", [b"green event-1 alpha pending", b"blue event-1 charlie acknowledged"])
 PY
 
 python3 - "$started_ns" <<'PYTIME'
@@ -183,5 +212,5 @@ import sys, time
 print("synthetic_restore_ms=%d" % ((time.monotonic_ns() - int(sys.argv[1])) // 1_000_000))
 PYTIME
 
-printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 migration=synthetic-2026-09-16 tamper=detected\n' \
+printf 'PASS: authenticated local synthetic AES-256-CBC/PBKDF2 backup/restore completed after transfer and source removal; archive_sha256=%s records=3 attachments=2 outbox=2 replay=disabled migration=synthetic-2026-09-16 tamper=detected\n' \
     "$(sha256sum "$TRANSFERRED_ARCHIVE" | awk '{print $1}')"

@@ -22,3 +22,10 @@ and incorrect tenant assignments. It reports `synthetic_restore_ms` from final
 archive authentication through extraction and reconciliation. This excludes
 backup creation, transfer, negative tests and service startup. Measure real
 recovery objectives separately in an authorized isolated restore.
+
+The disposable archive includes two synthetic attachments and an inert outbox.
+The restore checks exact attachment bytes and tenant/record links against known
+fixtures. Both tenants reuse one event ID with different delivery states. The
+check rejects missing, duplicated, reassigned or reset entries without replay.
+These files exercise reconciliation only. They do not establish real database
+or upload recovery, scheduler isolation, writer fencing or standby readiness.

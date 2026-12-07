@@ -33,7 +33,26 @@ class RestoreTest(unittest.TestCase):
         result = self.run_fixture()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("tamper=detected", result.stdout)
+        self.assertIn("attachments=2 outbox=2 replay=disabled", result.stdout)
         self.assertRegex(result.stdout, r"synthetic_restore_ms=[0-9]+")
+
+    def test_reconciles_tenant_attachments_and_inert_outbox_before_success(self):
+        marker = 'payload=(attachments.txt'
+        for mutation, reason in [
+            ('cp blue.txt green.txt', 'attachment content mismatch'),
+            ("sed -i 's/alpha green.txt/alpha blue.txt/' attachments.txt", 'inventory mismatch: attachments.txt'),
+            ("sed -i 's/acknowledged/pending/' outbox.txt", 'inventory mismatch: outbox.txt'),
+            ("sed -i 's/blue event/green event/' outbox.txt", 'inventory mismatch: outbox.txt'),
+            ('head -n1 outbox.txt > first && cat first first > outbox.txt', 'inventory mismatch: outbox.txt'),
+        ]:
+            with self.subTest(mutation=mutation):
+                result = self.run_fixture(marker, '(cd "$SOURCE" && ' + mutation + ')\n' + marker)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("PASS:", result.stdout)
+
+        reordered = self.run_fixture(marker, '(cd "$SOURCE" && sort outbox.txt -o outbox.txt)\n' + marker)
+        self.assertEqual(reordered.returncode, 0, reordered.stderr)
 
     def test_rejects_inconsistent_authenticated_payloads(self):
         for old, new, reason in [

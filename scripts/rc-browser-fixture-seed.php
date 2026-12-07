@@ -275,7 +275,14 @@ $kotNoteOrder=RestaurantOrder::create(['company_id'=>$kotNoteShop->id,'order_num
     'subtotal'=>100,'tax_amount'=>0,'discount_amount'=>0,'total_amount'=>100]);
 $kotNoteOrder->items()->create(['item_type'=>'manual','item_name'=>'Synthetic Meal','quantity'=>1,'unit_price'=>100,'subtotal'=>100]);
 
+// Keep both viewport runs on the same synthetic trading day, even when
+// the suite crosses midnight or the default 06:00 cutoff. Leave real clocks,
+// production defaults and the separate rollover tests unchanged.
+$contactSeedAt = now(config('app.timezone'));
+$contactCutoffFor = require __DIR__.'/lib/contact-fixture-cutoff.php';
+$contactCutoff = $contactCutoffFor($contactSeedAt);
 $contactShop = $company('Synthetic Contact Search', 'contact-company@rc-browser.invalid', 'RCBROWSERCONTACT', 'pos', [
+    'pos_business_day_cutoff' => $contactCutoff,
     'business_category' => 'restaurant', 'pos_type' => 'restaurant', 'restaurant_mode' => true,
     'feature_flags' => PosFeatureService::defaultsForCategory('restaurant'),
     'pos_integration_mode' => 'pra', 'pos_setup_completed' => true, 'pos_guided_flow_enabled' => false,
@@ -284,6 +291,11 @@ $contactShop = $company('Synthetic Contact Search', 'contact-company@rc-browser.
 $contactOwner = $user($contactShop, 'Synthetic Contact Owner', 'contact-owner@rc-browser.invalid', 'company_admin', 'pos_admin');
 $contactForeign = $company('Synthetic Foreign Contact', 'foreign-contact@rc-browser.invalid', 'RCBROWSERCONTACTX', 'pos');
 $contactDay = \App\Services\PosBusinessDay::current($contactShop->id);
+// Exercise the actual resolver across the browser acceptance window.
+if (\App\Services\PosBusinessDay::cutoffFor($contactShop->id) !== $contactCutoff
+    || \App\Services\PosBusinessDay::forMoment($contactShop->id, $contactSeedAt->copy()->addHours(4)) !== $contactDay) {
+    throw new RuntimeException('Contact fixture changes trading day during browser acceptance');
+}
 $contactOldDay = \Illuminate\Support\Carbon::parse($contactDay)->subDays(2)->toDateString();
 // This historical fixture is already closed; retain the real pending-day guard.
 \App\Models\PosDayCloseReport::forceCreate([

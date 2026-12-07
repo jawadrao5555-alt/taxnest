@@ -62,27 +62,35 @@ class CloudSyncClient {
                 ? Array.from(new Set(response.acknowledged_ids
                     .filter((id) => submittedIds.has(id))))
                 : [];
+            const acknowledgedSet = new Set(acknowledged);
             const mappings = Object.create(null);
             if (response && Array.isArray(response.results)) {
                 for (const result of response.results) {
-                    if (result && submittedIds.has(result.event_id)) mappings[result.event_id] = result;
+                    if (!result || !submittedIds.has(result.event_id)) continue;
+                    if (Object.hasOwn(mappings, result.event_id)) throw new Error('ambiguous_cloud_response');
+                    mappings[result.event_id] = result;
                 }
             }
-            this.store.markSent(acknowledged, mappings);
             const rejected = response && Array.isArray(response.rejected) ? response.rejected : [];
             const terminal = Object.create(null);
             for (const rejection of rejected) {
                 if (rejection && rejection.error === 'projection_rejected' && submittedIds.has(rejection.event_id)) {
+                    if (Object.hasOwn(terminal, rejection.event_id) || acknowledgedSet.has(rejection.event_id) ||
+                        Object.hasOwn(mappings, rejection.event_id)) throw new Error('ambiguous_cloud_response');
                     terminal[rejection.event_id] = rejection;
                 }
             }
+            // Validate the complete untrusted receipt before mutating durable
+            // state. A partial mutation could otherwise retire a sale that the
+            // same response also rejects, or let a duplicate result decide
+            // whether a later signed lease range may be selected.
+            this.store.markSent(acknowledged, mappings);
             this.store.markRejected(Object.keys(terminal), terminal);
             // The server persists and validates the whole inbox batch before
             // reporting projection results. A pending review may be passed
             // only when every event in this request is known to have reached
             // that inbox. A lost/partial response must retry this same range
             // before any later signed sequences are selected.
-            const acknowledgedSet = new Set(acknowledged);
             if (response && response.ok === true && events.every(({ id }) =>
                 acknowledgedSet.has(id) || Object.hasOwn(terminal, id) ||
                     DURABLY_RECEIVED.has(mappings[id]?.status))) {

@@ -639,6 +639,53 @@ function fakeSafeStorage() {
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });
+    await it('rejects contradictory cloud receipts without retiring or skipping queued events', async function () {
+        const ambiguousResponses = [
+            ids => ({
+                ok: true,
+                results: [
+                    { event_id: ids[1], status: 'projected' },
+                    { event_id: ids[1], status: 'blocked-dependency' },
+                ],
+            }),
+            ids => ({
+                ok: true,
+                acknowledged_ids: [ids[0]],
+                rejected: [{ event_id: ids[0], error: 'projection_rejected' }],
+            }),
+        ];
+        for (const responseFor of ambiguousResponses) {
+            const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-ambiguous-receipt-'));
+            const store = new EventStore(storeOptions(root));
+            const ids = ['ambiguous-1', 'ambiguous-2', 'later-003'];
+            try {
+                ids.forEach(id => store.append(event(id)));
+                let call = 0;
+                const client = new CloudSyncClient({
+                    store, deviceUid: 'device-1', batchSize: 2,
+                    request: async wire => {
+                        call++;
+                        assert.deepStrictEqual(wire.events.map(e => e.event_id), ids.slice(0, 2));
+                        return call === 1 ? responseFor(ids) :
+                            { ok: true, acknowledged_ids: ids.slice(0, 2) };
+                    },
+                });
+                const ambiguous = await client.sync();
+                assert.strictEqual(ambiguous.ok, false);
+                assert.strictEqual(client.afterId, null);
+                assert.deepStrictEqual(store.pending(3).map(e => e.id), ids,
+                    'ambiguous receipts must leave the exact submitted range queued');
+                assert.strictEqual(store.status().rejected_count, 0);
+                assert.strictEqual(store.syncResult(ids[0]), null);
+                assert.strictEqual(store.syncResult(ids[1]), null);
+                const retry = await client.sync();
+                assert.strictEqual(retry.sent, 2);
+                assert.deepStrictEqual(store.pending(3).map(e => e.id), [ids[2]]);
+            } finally {
+                fs.rmSync(root, { recursive: true, force: true });
+            }
+        }
+    });
     await it('never drains until the heartbeat gate registers this company/device', async function () {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-gated-sync-'));
         const store = new EventStore(storeOptions(root));

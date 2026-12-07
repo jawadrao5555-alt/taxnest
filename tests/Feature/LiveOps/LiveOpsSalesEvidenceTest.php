@@ -109,10 +109,11 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertSame('Source unavailable', $missing['status']);
         $this->assertNull($missing['receipts']);
         DB::statement('CREATE TABLE pos_day_close_reports (id INTEGER PRIMARY KEY, company_id INTEGER, report_date DATE, cash_variance DECIMAL(12,2), total_invoices INTEGER, total_amount DECIMAL(12,2))');
-        DB::statement('CREATE TABLE pos_rider_settlements (company_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2))');
+        DB::statement('CREATE TABLE pos_rider_settlements (company_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, outstanding_after DECIMAL(12,2))');
         DB::table('pos_day_close_reports')->insert(['id' => 1, 'cash_variance' => -25, 'company_id' => $a, 'report_date' => $day, 'total_invoices' => 8, 'total_amount' => 801.25]);
         foreach ([[$a, $day, 'pra'], [$b, $day, 'pra'], [$a, null, 'pra'], [$a, $day, 'fbr'], [$a, now()->subDay()->toDateString(), 'pra']] as [$id,$date,$panel]) {
-            DB::table('pos_rider_settlements')->insert(['company_id' => $id, 'business_date' => $date, 'panel' => $panel, 'bill_count' => 3, 'total_amount' => 90]);
+            $allocation = collect(range(1, 50))->map(fn ($bill) => ['bill_id' => $bill, 'amount' => 1.8])->all();
+            DB::table('pos_rider_settlements')->insert(['company_id' => $id, 'business_date' => $date, 'panel' => $panel, 'bill_count' => 3, 'total_amount' => 90, 'allocation' => json_encode($allocation), 'outstanding_after' => 47]);
         }
         $this->makeTxn($b);
         $report = $service->run('COMPANY_DIAGNOSTIC', $args);
@@ -121,6 +122,13 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertEquals(8, $row['closed_bills']);
         $this->assertSame(1, $row['receipts']);
         $this->assertEquals(3, $row['bill_entries']);
+        $this->assertEquals(3, $row['fully_settled_bills']);
+        $this->assertSame(50, $row['allocation_entries']);
+        $this->assertSame('Complete', $row['settlement_detail_status']);
+        $this->assertNull($row['original_open_bills']);
+        $this->assertNull($row['selected_bills']);
+        $this->assertNull($row['current_dashboard_open_bills']);
+        $this->assertSame(1, $row['undated_receipts']);
         $this->assertEquals(90, $row['received']);
         $this->assertSame('date_range', $report['data']['printer']['job_coverage']['mode']);
         $html = view('saas-admin.live-ops.sales-evidence', compact('report'))->render();
@@ -130,6 +138,9 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $html = view('saas-admin.live-ops.sales-evidence', compact('report'))->render();
         $this->assertStringContainsString('Cash variance Rs. -25.00', $html);
         $this->assertStringContainsString('Rs. 90.00', $html);
+        $this->assertStringContainsString('bills receiving cash / fully settled', $html);
+        $this->assertStringContainsString('50 / 3 / Rs. 90.00', $html);
+        $this->assertStringContainsString('1 PRA receipt(s), Rs. 90.00, have no business date', $html);
         $this->assertStringContainsString('INVOICE_DIAGNOSTIC', $html);
         $this->assertStringContainsString('Saved sales, no retained completed rows', $html);
         $this->assertStringContainsString('name="date_from" value="'.$day.'"', $html);
@@ -138,5 +149,42 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertSame([], $multiple['closing']);
         $this->assertNull($multiple['closed_amount']);
         $this->assertSame('Multiple closes, review branches', $multiple['status']);
+
+        $daily = $service->run('DAILY_OPS', ['date_from' => $day, 'date_to' => $day]);
+        $plain = app(\App\Services\LiveOps\PlainDailyReport::class)->build($daily, []);
+        $this->assertStringContainsString('Partial cash can cause this', implode(' ', $plain['en']['items']));
+        $this->assertStringContainsString('جزوی رقم', implode(' ', $plain['ur']['items']));
+        $this->assertStringContainsString('Partial cash se aisa ho sakta hai', implode(' ', $plain['roman']['items']));
+        $this->assertStringContainsString('business date nahi hai', implode(' ', $plain['roman']['items']));
+    }
+
+    public function test_legacy_receipts_keep_the_totals_but_mark_allocation_history_unavailable(): void
+    {
+        $company = $this->makeCompany('Legacy settlement shop');
+        $day = now()->toDateString();
+        DB::statement('CREATE TABLE pos_rider_settlements (company_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2))');
+        DB::table('pos_rider_settlements')->insert([
+            'company_id' => $company,
+            'business_date' => $day,
+            'panel' => 'pra',
+            'bill_count' => 4,
+            'total_amount' => 125,
+        ]);
+
+        $report = app(LiveOpsDiagnosticsService::class)->run('COMPANY_DIAGNOSTIC', [
+            'company_id' => $company,
+            'date_from' => $day,
+            'date_to' => $day,
+        ]);
+        $row = $report['data']['sales_evidence'][0];
+        $this->assertSame(1, $row['receipts']);
+        $this->assertEquals(4, $row['fully_settled_bills']);
+        $this->assertEquals(125, $row['received']);
+        $this->assertNull($row['allocation_entries']);
+        $this->assertSame('Unavailable', $row['settlement_detail_status']);
+
+        $html = view('saas-admin.live-ops.sales-evidence', compact('report'))->render();
+        $this->assertStringContainsString('Allocation detail: Unavailable', $html);
+        $this->assertStringContainsString('1 / — / 4 / Rs. 125.00', $html);
     }
 }

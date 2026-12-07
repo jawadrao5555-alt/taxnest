@@ -12,12 +12,17 @@
     <p>{{ $report['scope']['date_from'] ?? '—' }} to {{ $report['scope']['date_to'] ?? '—' }} · Pakistan time</p>
     <p>Billing counts completed records still available. A saved close preserves the figures recorded at closing. Compare the two columns separately. Returns, branch scope and later changes can affect the comparison. A difference alone does not prove lost bills or missing cash.</p>
     <p>Agent and server health describe the latest observation. Check timestamps on error samples. A dash means no figure is available. Fleet results cover only the companies listed.</p>
-        <p>Receipts cover dated PRA panel settlements, including shop collections. A bill may appear more than once. Undated receipts are excluded. Receipts are not additional sales.</p>
+        <p>Receipts cover dated PRA panel settlements, including shop collections. “Bills receiving cash” counts valid allocation entries; “fully settled” is the receipt's bill count. A partial handover can make those figures different. A bill may appear more than once. Receipts are not additional sales.</p>
+        <p>The original open total, the cashier's selection, and the dashboard's current open count are different scopes and are not retained in this dated summary. The dashboard is current, branch/stream scoped and covers all open dates; this table is receipt history by settlement date. Do not infer a missing bill from unlike counts.</p>
         @if(!empty($report['data']['printer']['job_coverage']['truncated']))
             <p class="text-amber-300">Only part of the print history is shown. Select fewer dates.</p>
         @endif
     @foreach($shops as $shop)
         @continue(empty($shop['sales_evidence']))
+        @php
+            $undatedReceipts = collect($shop['sales_evidence'])->max('undated_receipts');
+            $undatedReceived = collect($shop['sales_evidence'])->first(fn ($day) => !empty($day['undated_receipts']))['undated_received'] ?? null;
+        @endphp
         <details class="rounded border border-gray-700 p-3" @if($detail) open @endif>
             <summary class="cursor-pointer font-semibold">{{ $shop['name'] }} · {{ ($shop['issues_line'] ?? null) === 'None' ? 'No flagged issue in available records' : ($shop['issues_line'] ?? 'Business dates') }}</summary>
             @isset($shop['printer'])
@@ -26,17 +31,24 @@
                 <p>Printing · {{ $shop['printer'] }} · {{ $shop['printer'] === 'UNKNOWN' ? '—' : $shop['print_jobs'] }} jobs. Physical output is unverified.</p>
                 <p>PRA currently {{ $shop['pra_enabled_now'] ? 'enabled' : 'disabled' }} · selected dates · {{ $shop['pra'] }}</p>
             @endisset
+            @if($undatedReceipts)
+                <p class="text-amber-300">{{ $undatedReceipts }} PRA receipt(s), {{ $money($undatedReceived) }}, have no business date. They are excluded from every dated row and must be reviewed separately.</p>
+            @endif
             <div class="overflow-x-auto">
                 <table class="w-full text-left">
                     <thead><tr><th>Date</th><th>Completed rows / gross</th><th>Saved bills / closing total</th>
-                        <th>Receipts / bill entries / received</th><th>Review</th></tr></thead>
+                        <th>Receipts / bills receiving cash / fully settled / received</th><th>Review</th></tr></thead>
                     <tbody>
                     @foreach($shop['sales_evidence'] as $day)
                         <tr class="border-t border-gray-700">
                             <td class="py-2 pr-3">{{ $day['day'] }}</td>
                             <td>{{ $day['rows'] ?? '—' }} / {{ $money($day['amount']) }}</td>
                             <td>{{ $day['closed_bills'] ?? '—' }} / {{ $money($day['closed_amount']) }}</td>
-                            <td>{{ $day['receipts'] ?? '—' }} / {{ $day['bill_entries'] ?? '—' }} / {{ $money($day['received']) }}</td>
+                            <td>{{ $day['receipts'] ?? '—' }} / {{ $day['allocation_entries'] ?? '—' }} / {{ $day['fully_settled_bills'] ?? '—' }} / {{ $money($day['received']) }}
+                                @if(($day['settlement_detail_status'] ?? 'Unavailable') !== 'Complete')
+                                    <div class="text-amber-300">Allocation detail: {{ $day['settlement_detail_status'] ?? 'Unavailable' }}</div>
+                                @endif
+                            </td>
                             <td>{{ $day['status'] }}</td>
                         </tr>
                         @if(!empty($day['closing']))

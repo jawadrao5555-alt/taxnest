@@ -130,6 +130,27 @@ final class PlainDailyReport
                 'کلوزنگ میں نقد رقم کا فرق درج ہے۔ دوبارہ وصولی سے پہلے گنی گئی نقدی کو رسیدوں سے ملائیں۔',
                 'Closing mein cash ka farq hai. Dobara wasooli se pehle gini hui raqam receipts se milayein.'];
         }
+        $settlementDifferences = $days->filter(static fn ($day) =>
+            isset($day['allocation_entries'], $day['fully_settled_bills'])
+            && (int) $day['allocation_entries'] !== (int) $day['fully_settled_bills']
+        )->count();
+        if ($settlementDifferences) {
+            $items[] = [
+                "$settlementDifferences shop/date settlement summaries show different counts for bills receiving cash and bills fully settled. Partial cash can cause this. The original selection and current dashboard count are different scopes and are unavailable here.",
+                "$settlementDifferences دکان/تاریخ کے حساب میں رقم لینے والے بلوں اور مکمل طے ہونے والے بلوں کی تعداد مختلف ہے۔ جزوی رقم کی وجہ سے ایسا ہو سکتا ہے۔ اصل انتخاب اور موجودہ ڈیش بورڈ کی تعداد الگ دائرہ ہے اور یہاں دستیاب نہیں۔",
+                "$settlementDifferences shop/tareekh settlement summaries mein cash lenay walay bills aur mukammal settle bills ki ginti mukhtalif hai. Partial cash se aisa ho sakta hai. Asal selection aur current dashboard count alag scope hain aur yahan available nahi.",
+            ];
+        }
+        $undatedSettlementReceipts = $cards->sum(static fn ($card) =>
+            collect($card['sales_evidence'] ?? [])->max('undated_receipts') ?? 0
+        );
+        if ($undatedSettlementReceipts) {
+            $items[] = [
+                "$undatedSettlementReceipts PRA settlement receipts have no business date and are excluded from dated rows. Review them separately before confirming a date total.",
+                "پی آر اے سیٹلمنٹ کی $undatedSettlementReceipts رسیدوں کی کاروباری تاریخ موجود نہیں، اس لیے وہ تاریخ وار حساب میں شامل نہیں۔ تاریخ کے کل کی تصدیق سے پہلے انہیں الگ دیکھیں۔",
+                "$undatedSettlementReceipts PRA settlement receipts ki business date nahi hai, is liye dated rows mein shamil nahi. Tareekh ka total confirm karne se pehle alag review karein.",
+            ];
+        }
         if (($data['fleet_scope']['review'] ?? 0) > 0 || ($data['overall']['status'] ?? '') === 'ATTENTION') {
             $items[] = [
                 'Admin flagged records for review. Open the affected shop or system details for the remaining checks.',

@@ -4,7 +4,7 @@
 
 ## Daily Ops as the starting point
 
-Select Pakistan dates once. The report shows eligible and listed shop counts, prioritises flagged shops, and separates the current system snapshot from business dates. Expand a shop to see dated receipts and available saved closing amounts, then open an existing gated diagnostic with the same shop and dates. Exact invoice lookup still requires a reference and follows its own lookup semantics. Specialist operations remain available. Cards are limited to configured products and the existing company cap.
+Select Pakistan dates once. The report shows eligible and listed shop counts, prioritises flagged shops, and separates the current system snapshot from business dates. Expand a shop to see dated receipts and available saved closing amounts, then open an existing gated diagnostic with the same shop and dates. Settlement evidence now labels allocation entries (bills that received cash) separately from the receipt's fully-settled bill count. It also discloses undated PRA receipts and an unavailable or bounded allocation history instead of treating those gaps as zero. The cashier's original selection and a later dashboard count are not reconstructed: the dashboard is a current branch/stream-scoped all-open-dates view, while this report is historical settlement-date evidence. Exact invoice lookup still requires a reference and follows its own lookup semantics. Specialist operations remain available. Cards are limited to configured products and the existing company cap.
 
 Slow request samples cover the whole host. The reader checks the dated Laravel file and next-day gzip rotation, newest dates first, with an 8 MiB decompressed budget and a half-second soft deadline. Only counts, maximum duration and HTTP 5xx counts leave the reader. GET print polling is separate. Missing history, a partial scan and a recorded sample cannot guarantee availability. No shell commands or new privileges.
 
@@ -13,7 +13,7 @@ Slow request samples cover the whole host. The reader checks the dated Laravel f
 | Operation | Evidence and work remaining |
 |---|---|
 | DAILY_OPS | This change compares retained completed rows and saved closes by day. Add pagination for omitted shops and align independently capped lists. |
-| COMPANY_DIAGNOSTIC | This change shows dated receipt counts, bill entries and amounts. Add per-receipt allocation, partial payments, reversals and unresolved balances. Separate current device state from historical events. |
+| COMPANY_DIAGNOSTIC | This change shows dated receipt counts, bounded allocation-entry totals, fully-settled bill counts, amounts and undated-receipt gaps. Add a redacted per-receipt drill-down, reversals and branch/rider unresolved balances. Do not reconstruct an original UI selection or historical open total when no immutable snapshot exists. Separate current device state from historical events. |
 | BILLING_SUMMARY | Counts retained completed rows. Add saved close comparison here too, with gross, returns, discounts, net and payment splits. |
 | BILLING_BY_COMPANY | Show the same distinction per branch and company. Disclose capped totals and provide pagination. |
 | PROBLEMATIC_COMPANIES | Separate no retained rows, saved sales, no activity and unavailable evidence. Avoid treating zero as proof of no business. |
@@ -27,7 +27,7 @@ Slow request samples cover the whole host. The reader checks the dated Laravel f
 
 ## Next acceptance work
 
-1. Reconcile delivery review, assignment, dashboard and shop cash by the same company, branch, permissions, filters and observation time. Show overlapping sets and exclusion reasons. Verify 97 eligible, 50 received, 47 left and a separate mixed case where only 10 qualify. Receipt entries can repeat. Never infer historical membership from current rows alone.
+1. Reconcile delivery review, assignment, dashboard and shop cash by the same company, branch, permissions, filters and observation time. Show overlapping sets and exclusion reasons. The dated summary can now demonstrate that bills receiving cash and fully-settled bills differ under partial payment, but 97 eligible, a 50-bill UI selection, 47 left and a later dashboard count of 10 still require an immutable scoped snapshot or authorized original evidence. Receipt entries can repeat. Never infer historical membership from current rows alone.
 2. Preserve evidence before normal retention removes it, subject to approved retention policy. Show unavailable periods and distinguish business date from event time. Separate expected cash from counted cash.
 3. Give recent diagnostics a gated, redacted history view and a scoped export. Keep proposal, approval, execution and verification separate. Display queued commands, expiry, outcomes and audit references.
 4. Apply consistent date, coverage and product identity labels to FBR reconciliation, DI invoices, ERP and product reports. Verify isolation and authorization across every drill-down.

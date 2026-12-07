@@ -27,12 +27,13 @@
         <h2 id="policy-history-title">Policy history</h2>
         <div class="table">
             <table>
-                <thead><tr><th scope="col">Version</th><th scope="col">Effective date</th><th scope="col">Grace</th><th scope="col">Absence cutoff</th><th scope="col">Annual leave</th><th scope="col">Emergency leave</th><th scope="col">Field duty</th></tr></thead>
+                <thead><tr><th scope="col">Version</th><th scope="col">Effective date</th><th scope="col">Published by</th><th scope="col">Grace</th><th scope="col">Absence cutoff</th><th scope="col">Annual leave</th><th scope="col">Emergency leave</th><th scope="col">Field duty</th></tr></thead>
                 <tbody>
                     @forelse ($versions as $version)
                         <tr>
                             <td>{{ $version->version }} @if ($version->id === $current?->id) (current) @endif</td>
                             <td>{{ $version->effective_from->toDateString() }}</td>
+                            <td>{{ $version->creator?->name ?? 'Former or system publisher' }}</td>
                             <td>{{ $version->rules['grace_minutes'] ?? 5 }} min</td>
                             <td>{{ $version->rules['absent_after_minutes'] ?? 30 }} min</td>
                             <td>{{ $version->rules['annual_leave_days'] ?? 0 }} days</td>
@@ -40,7 +41,7 @@
                             <td>{{ ($version->rules['manual_field_duty'] ?? false) ? 'Enabled' : 'Disabled' }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="7">No policy versions have been published.</td></tr>
+                        <tr><td colspan="8">No policy versions have been published.</td></tr>
                     @endforelse
                 </tbody>
             </table>

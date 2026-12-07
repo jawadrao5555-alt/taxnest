@@ -351,6 +351,8 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->profile($workspace, $employee, 'Fictional leave requester');
         $manager = $this->member($workspace, 'manager');
         $outsider = $this->member($other, 'manager');
+        $owner->update(['name' => 'Synthetic policy publisher']);
+        $outsider->update(['name' => 'Foreign policy publisher']);
         $base = '/hr/workspaces/'.$workspace->id;
         $policy = ['effective_from' => '2027-01-04', 'grace_minutes' => 5, 'absent_after_minutes' => 30,
             'annual_leave_days' => 2, 'emergency_leave_days' => 2];
@@ -360,7 +362,17 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->post($base.'/policy', $policy)->assertRedirect($base.'/policy');
         $this->post($base.'/policy', $policy)->assertRedirect($base.'/policy');
         $version = HrPolicyVersion::query()->sole();
-        $this->get($base.'/policy')->assertOk()->assertSee('Policy history')->assertSee('2 days');
+        $other->policyVersions()->create([
+            'version' => 1,
+            'effective_from' => '2027-01-04',
+            'rules' => ['annual_leave_days' => 99],
+            'created_by' => $outsider->id,
+        ]);
+        $this->get($base.'/policy')->assertOk()
+            ->assertSee('Policy history')->assertSee('2027-01-04')->assertSee('2 days')
+            ->assertSee('Synthetic policy publisher')
+            ->assertDontSee('Foreign policy publisher')
+            ->assertDontSee($owner->email);
 
         $leave = ['starts_on' => '2027-01-06', 'ends_on' => '2027-01-07', 'category' => 'annual', 'request_key' => (string) Str::uuid(),
             'employee_note' => 'Synthetic leave note', 'emergency' => '1'];

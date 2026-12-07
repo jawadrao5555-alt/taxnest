@@ -11,13 +11,14 @@ class HealthLabOrderItem extends Model
 {
     protected $fillable = [
         'company_id', 'health_lab_test_id', 'test_code', 'test_name', 'price_paisa', 'unit_cost_paisa',
-        'reference_range',
+        'reference_range', 'formula_definition',
     ];
 
     protected $casts = [
         'price_paisa' => 'integer',
         'unit_cost_paisa' => 'integer',
         'reference_range' => 'array',
+        'formula_definition' => 'array',
     ];
 
     protected $hidden = ['unit_cost_paisa'];
@@ -26,8 +27,8 @@ class HealthLabOrderItem extends Model
     {
         static::addGlobalScope(new CompanyScope);
         static::updating(function (self $item): void {
-            if ($item->isDirty(['unit_cost_paisa', 'reference_range'])) {
-                throw new \LogicException('The laboratory order cost and reference range are fixed at placement.');
+            if ($item->isDirty(['unit_cost_paisa', 'reference_range', 'formula_definition'])) {
+                throw new \LogicException('The laboratory order cost, reference range and formula are fixed at placement.');
             }
         });
     }

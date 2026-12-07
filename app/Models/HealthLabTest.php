@@ -8,13 +8,14 @@ use Illuminate\Database\Eloquent\Model;
 class HealthLabTest extends Model
 {
     protected $fillable = [
-        'company_id', 'code', 'name', 'price_paisa', 'unit_cost_paisa', 'reference_range', 'is_active',
+        'company_id', 'code', 'name', 'price_paisa', 'unit_cost_paisa', 'reference_range', 'formula_definition', 'is_active',
     ];
 
     protected $casts = [
         'price_paisa' => 'integer',
         'unit_cost_paisa' => 'integer',
         'reference_range' => 'array',
+        'formula_definition' => 'array',
         'is_active' => 'boolean',
     ];
 

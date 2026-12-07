@@ -1060,6 +1060,192 @@ class HealthLabWorkflowTest extends TestCase
         }
     }
 
+    public function test_derived_formula_freezes_sources_requires_verified_inputs_and_blocks_stale_reports(): void
+    {
+        $company = $this->makeWorkspace('lab', 'FORMULA-LAB');
+        $foreign = $this->makeWorkspace('lab', 'FORMULA-FOREIGN');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $technician = $this->staff($company, 'health_lab_tech');
+        $verifier = $this->staff($company, 'health_lab_supervisor');
+        $patient = $this->patient($company, 'FORMULA-001');
+        HealthLabTest::withoutGlobalScopes()->create([
+            'company_id' => $foreign->id,
+            'code' => 'FOREIGN',
+            'name' => 'Foreign source',
+            'price_paisa' => 100,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($owner, 'health');
+        foreach ([['A', 'Synthetic source A'], ['B', 'Synthetic source B']] as [$code, $name]) {
+            $this->post(route('health.lab.catalogue.store'), [
+                'code' => $code, 'name' => $name, 'price' => '10.00', 'is_active' => true,
+            ])->assertRedirect(route('health.lab.catalogue'));
+        }
+        $this->postJson(route('health.lab.catalogue.store'), [
+            'code' => 'BAD', 'name' => 'Foreign formula', 'price' => '10.00',
+            'formula_expression' => '{FOREIGN} + 1', 'formula_scale' => 2, 'is_active' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('formula_expression');
+
+        $this->post(route('health.lab.catalogue.store'), [
+            'code' => 'DERIVED', 'name' => 'Synthetic derived result', 'price' => '15.00',
+            'range_low' => '5', 'range_high' => '12', 'critical_low' => '2', 'critical_high' => '20',
+            'range_unit' => 'mmol/L',
+            'formula_expression' => '({A} + {B}) / 2', 'formula_scale' => 2, 'formula_unit' => 'mmol/L',
+            'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+        $tests = HealthLabTest::query()->whereIn('code', ['A', 'B', 'DERIVED'])->get()->keyBy('code');
+        $derived = $tests['DERIVED'];
+        $this->assertSame([['code' => 'A', 'test_id' => $tests['A']->id], ['code' => 'B', 'test_id' => $tests['B']->id]],
+            $derived->formula_definition['dependencies']);
+        $this->get(route('health.lab.catalogue'))->assertOk()
+            ->assertSee('Derived formula')->assertSee('({A} + {B}) / 2');
+
+        $this->postJson(route('health.lab.catalogue.store'), [
+            'code' => 'NESTED', 'name' => 'Nested formula', 'price' => '10.00',
+            'formula_expression' => '{DERIVED} + 1', 'formula_scale' => 2, 'is_active' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('formula_expression');
+        $this->postJson(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id,
+            'test_ids' => [$derived->id],
+            'request_key' => (string) Str::uuid(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+
+        $this->post(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id,
+            'test_ids' => $tests->pluck('id')->all(),
+            'request_key' => (string) Str::uuid(),
+        ])->assertRedirect();
+        $order = HealthLabOrder::query()->sole();
+        $items = $order->items()->get()->keyBy('test_code');
+        $formulaItem = $items['DERIVED'];
+        $this->assertSame($derived->formula_definition, $formulaItem->formula_definition);
+
+        $this->patch(route('health.lab.catalogue.update', $derived), [
+            'code' => 'DERIVED', 'name' => 'Synthetic derived result', 'price' => '15.00',
+            'formula_expression' => '{A} + {B}', 'formula_scale' => 3, 'formula_unit' => 'changed',
+            'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+        $this->assertSame('({A} + {B}) / 2', $formulaItem->fresh()->formula_definition['expression']);
+
+        $this->actingAs($technician, 'health');
+        foreach ($items as $item) {
+            $specimen = $item->specimens()->sole();
+            $this->post(route('health.lab.orders.collect', [$order, $item]), [
+                'specimen_id' => $specimen->id,
+            ])->assertRedirect();
+        }
+        $formulaSpecimen = $formulaItem->specimens()->sole();
+        $formulaRoute = route('health.lab.orders.formula', [$order, $formulaItem]);
+        $this->postJson(route('health.lab.orders.result', [$order, $formulaItem]), [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+            'value' => '99',
+        ])->assertUnprocessable()->assertJsonValidationErrors('value');
+        $this->postJson($formulaRoute, [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+        ])->assertUnprocessable()->assertJsonValidationErrors('formula');
+
+        foreach (['A' => '10', 'B' => '4'] as $code => $value) {
+            $item = $items[$code];
+            $specimen = $item->specimens()->sole();
+            $this->post(route('health.lab.orders.result', [$order, $item]), [
+                'specimen_id' => $specimen->id,
+                'expected_revision' => 0,
+                'expected_version' => 0,
+                'value' => $value,
+            ])->assertRedirect();
+            $draft = $item->results()->sole();
+            $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $item]), [
+                'result_id' => $draft->id,
+                'result_version' => 1,
+            ])->assertRedirect();
+            $this->actingAs($technician, 'health');
+        }
+
+        $calculation = [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+        ];
+        $this->post($formulaRoute, $calculation)->assertRedirect();
+        $formula = $formulaItem->results()->sole();
+        $this->assertSame('7.00', $formula->value);
+        $this->assertSame('mmol/L', $formula->unit);
+        $this->assertSame('normal', $formula->interpretation);
+        $snapshot = json_encode($formula->formula_snapshot, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString($patient->name, $snapshot);
+        $this->assertStringNotContainsString($patient->mrn, $snapshot);
+        $this->assertStringNotContainsString('date_of_birth', $snapshot);
+        $this->post($formulaRoute, array_replace($calculation, [
+            'expected_revision' => 1, 'expected_version' => 1,
+        ]))->assertRedirect();
+        $this->assertSame(1, $formulaItem->results()->count());
+        $this->assertSame(1, $formula->fresh()->version);
+
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $formulaItem]), [
+            'result_id' => $formula->id, 'result_version' => 1,
+        ])->assertRedirect();
+        $report = route('health.lab.orders.report', $order);
+        $this->get($report)->assertOk();
+
+        $this->actingAs($technician, 'health');
+        $sourceA = $items['A'];
+        $this->post(route('health.lab.orders.result', [$order, $sourceA]), [
+            'specimen_id' => $sourceA->specimens()->sole()->id,
+            'expected_revision' => 1, 'expected_version' => 1, 'value' => '14',
+            'amendment_reason' => 'Synthetic corrected source A',
+        ])->assertRedirect();
+        $sourceARevision = $sourceA->results()->first();
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $sourceA]), [
+            'result_id' => $sourceARevision->id, 'result_version' => 1,
+        ])->assertRedirect();
+        $this->get($report)->assertStatus(409);
+
+        $this->actingAs($technician, 'health')->post($formulaRoute, [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 1, 'expected_version' => 1,
+            'amendment_reason' => 'Source A was corrected',
+        ])->assertRedirect();
+        $formulaRevision = $formulaItem->results()->first();
+        $this->assertSame(2, $formulaRevision->revision);
+        $this->assertSame('9.00', $formulaRevision->value);
+
+        $sourceB = $items['B'];
+        $this->post(route('health.lab.orders.result', [$order, $sourceB]), [
+            'specimen_id' => $sourceB->specimens()->sole()->id,
+            'expected_revision' => 1, 'expected_version' => 1, 'value' => '6',
+            'amendment_reason' => 'Synthetic corrected source B',
+        ])->assertRedirect();
+        $sourceBRevision = $sourceB->results()->first();
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $sourceB]), [
+            'result_id' => $sourceBRevision->id, 'result_version' => 1,
+        ])->assertRedirect();
+        $this->postJson(route('health.lab.orders.verify', [$order, $formulaItem]), [
+            'result_id' => $formulaRevision->id, 'result_version' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors('result');
+
+        $this->actingAs($technician, 'health')->post($formulaRoute, [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 2, 'expected_version' => 1,
+            'amendment_reason' => 'Source B was corrected',
+        ])->assertRedirect();
+        $formulaRevision->refresh();
+        $this->assertSame(2, $formulaRevision->version);
+        $this->assertSame('10.00', $formulaRevision->value);
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $formulaItem]), [
+            'result_id' => $formulaRevision->id, 'result_version' => 2,
+        ])->assertRedirect();
+        $this->get($report)->assertOk();
+        $this->assertDatabaseHas('health_audit_events', [
+            'company_id' => $company->id,
+            'event' => 'lab.formula_calculated',
+        ]);
+    }
+
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company
     {
         $company = Company::create([

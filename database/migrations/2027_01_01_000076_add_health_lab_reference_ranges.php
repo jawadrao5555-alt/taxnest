@@ -14,6 +14,11 @@ return new class extends Migration
                     $table->json('reference_range')->nullable();
                 });
             }
+            if (!Schema::hasColumn($tableName, 'formula_definition')) {
+                Schema::table($tableName, function (Blueprint $table): void {
+                    $table->json('formula_definition')->nullable();
+                });
+            }
         }
 
         if (!Schema::hasColumn('health_lab_results', 'interpretation')) {
@@ -29,10 +34,20 @@ return new class extends Migration
                 $table->string('critical_acknowledger_name', 150)->nullable();
             });
         }
+        if (!Schema::hasColumn('health_lab_results', 'formula_snapshot')) {
+            Schema::table('health_lab_results', function (Blueprint $table): void {
+                $table->json('formula_snapshot')->nullable();
+            });
+        }
     }
 
     public function down(): void
     {
+        if (Schema::hasColumn('health_lab_results', 'formula_snapshot')) {
+            Schema::table('health_lab_results', function (Blueprint $table): void {
+                $table->dropColumn('formula_snapshot');
+            });
+        }
         if (Schema::hasColumn('health_lab_results', 'critical_acknowledged_at')) {
             Schema::table('health_lab_results', function (Blueprint $table): void {
                 $table->dropForeign(['critical_acknowledged_by']);
@@ -48,6 +63,11 @@ return new class extends Migration
         }
 
         foreach (['health_lab_order_items', 'health_lab_tests'] as $tableName) {
+            if (Schema::hasColumn($tableName, 'formula_definition')) {
+                Schema::table($tableName, function (Blueprint $table): void {
+                    $table->dropColumn('formula_definition');
+                });
+            }
             if (Schema::hasColumn($tableName, 'reference_range')) {
                 Schema::table($tableName, function (Blueprint $table): void {
                     $table->dropColumn('reference_range');

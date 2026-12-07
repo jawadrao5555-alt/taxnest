@@ -138,6 +138,29 @@
                 @endif
 
                 @if($canEnter && $specimen?->status === 'collected')
+                    @if($item->formula_definition)
+                        <div class="rounded-lg bg-gray-100 p-3 text-sm dark:bg-gray-800">
+                            <p class="font-semibold">{{ __('lab_workflow.derived_formula') }}</p>
+                            <p><bdi dir="ltr">{{ $item->formula_definition['expression'] }}</bdi></p>
+                        </div>
+                        <details @unless($latest?->verified_at) open @endunless>
+                            <summary class="font-semibold">{{ __('lab_workflow.'.($latest?->verified_at ? 'recalculate_formula' : 'calculate_formula')) }}</summary>
+                            <form method="POST" action="{{ route('health.lab.orders.formula', [$order, $item]) }}" class="mt-3 space-y-3">
+                                @csrf
+                                <input type="hidden" name="specimen_id" value="{{ $specimen->id }}">
+                                <input type="hidden" name="expected_revision" value="{{ $latest?->revision ?? 0 }}">
+                                <input type="hidden" name="expected_version" value="{{ $latest?->version ?? 0 }}">
+                                <p class="text-sm">{{ __('lab_workflow.formula_requires_verified_dependencies') }}</p>
+                                @if($latest?->verified_at || ($latest?->revision ?? 0) > 1)
+                                    <label class="block text-sm font-medium">
+                                        {{ __('lab_workflow.amendment_reason') }}
+                                        <input name="amendment_reason" maxlength="300" required class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800">
+                                    </label>
+                                @endif
+                                <button class="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white">{{ __('lab_workflow.calculate_formula') }}</button>
+                            </form>
+                        </details>
+                    @else
                     <details @unless($latest?->verified_at) open @endunless>
                         <summary class="font-semibold">{{ __('lab_workflow.'.($latest?->verified_at ? 'amend_result' : 'enter_result')) }}</summary>
                         <form method="POST" action="{{ route('health.lab.orders.result', [$order, $item]) }}" class="mt-3 space-y-3">
@@ -185,6 +208,7 @@
                             <button class="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white">{{ __('lab_workflow.save_result') }}</button>
                         </form>
                     </details>
+                    @endif
                 @endif
             </article>
         @endforeach

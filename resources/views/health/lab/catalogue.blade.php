@@ -104,6 +104,32 @@
                     @enderror
                 </div>
             </fieldset>
+            <fieldset class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <legend class="px-1 text-sm font-semibold">{{ __('lab_workflow.formula_settings') }}</legend>
+                <p class="text-xs text-gray-600 dark:text-gray-300">{{ __('lab_workflow.formula_hint') }}</p>
+                <label class="block text-sm font-medium">
+                    {{ __('lab_workflow.formula_expression') }}
+                    <textarea name="formula_expression" maxlength="500" rows="2" dir="ltr"
+                              class="mt-1 block w-full rounded-lg border-gray-300 bg-white font-mono dark:border-gray-600 dark:bg-gray-800">{{ old('formula_expression', data_get($editTest?->formula_definition, 'expression')) }}</textarea>
+                    @error('formula_expression')
+                        <span role="alert" class="block text-sm text-red-700 dark:text-red-400">{{ $message }}</span>
+                    @enderror
+                </label>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <label class="text-sm font-medium">
+                        {{ __('lab_workflow.formula_scale') }}
+                        <input name="formula_scale" type="number" min="0" max="6"
+                               value="{{ old('formula_scale', data_get($editTest?->formula_definition, 'scale', 2)) }}"
+                               class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800" dir="ltr">
+                    </label>
+                    <label class="text-sm font-medium">
+                        {{ __('lab_workflow.formula_unit') }}
+                        <input name="formula_unit" maxlength="50"
+                               value="{{ old('formula_unit', data_get($editTest?->formula_definition, 'unit')) }}"
+                               class="mt-1 block w-full rounded-lg border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-800">
+                    </label>
+                </div>
+            </fieldset>
             <label class="flex items-center gap-2 text-sm">
                 <input type="hidden" name="is_active" value="0">
                 <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $editTest?->is_active ?? true))>
@@ -123,6 +149,10 @@
                             @if(data_get($test->reference_range, 'demographic_rules'))
                                 · {{ trans_choice('lab_workflow.demographic_rule_count', count($test->reference_range['demographic_rules']), ['count' => count($test->reference_range['demographic_rules'])]) }}
                             @endif
+                        @endif
+                        @if($test->formula_definition)
+                            · {{ __('lab_workflow.derived_formula') }}
+                            <bdi dir="ltr">{{ $test->formula_definition['expression'] }}</bdi>
                         @endif
                         @unless($test->is_active) · {{ __('lab_workflow.inactive') }} @endunless
                     </span>

@@ -71,6 +71,8 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
                 ->middleware('health.can:lab.result')->name('orders.result');
             Route::post('/verify', [HealthLabOrderController::class, 'verify'])
                 ->middleware('health.can:lab.verify')->name('orders.verify');
+            Route::post('/formula', [HealthLabOrderController::class, 'calculateFormula'])
+                ->middleware('health.can:lab.result')->name('orders.formula');
             Route::post('/critical-acknowledgement', [HealthLabOrderController::class, 'acknowledgeCritical'])
                 ->middleware('health.can:lab.verify')->name('orders.critical-acknowledgement');
         });

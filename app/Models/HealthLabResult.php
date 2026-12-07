@@ -11,11 +11,13 @@ class HealthLabResult extends Model
         'company_id', 'health_lab_specimen_id', 'revision', 'version', 'value', 'unit',
         'reference', 'interpretation', 'amendment_reason', 'entered_by', 'verified_by', 'verifier_name', 'verified_at',
         'critical_acknowledged_at', 'critical_acknowledged_by', 'critical_acknowledger_name',
+        'formula_snapshot',
     ];
 
     protected $casts = [
         'verified_at' => 'datetime',
         'critical_acknowledged_at' => 'datetime',
+        'formula_snapshot' => 'array',
         'revision' => 'integer',
         'version' => 'integer',
     ];

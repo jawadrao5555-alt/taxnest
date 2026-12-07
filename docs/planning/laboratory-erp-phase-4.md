@@ -1,6 +1,6 @@
 # Phase 4: Results, verification and medical report designer
 
-Partial runtime draft. Result entry, independent verification, revisions and PDF reporting are already present in the shared Lab workflow. This branch adds validated generic and age/sex-specific numeric reference ranges plus an internal verified-critical-result notification and acknowledgement slice. Formulas and report designer remain pending.
+Partial runtime draft. Result entry, independent verification, revisions and PDF reporting are already present in the shared Lab workflow. This branch adds validated generic and age/sex-specific numeric reference ranges, internal verified-critical-result notification/acknowledgement and bounded direct derived-result formulas. The configurable report designer remains pending.
 
 ## Scope
 Result entry, validated ranges and formulas, separate verification, critical alerts, amendments, report designer and PDF.
@@ -27,5 +27,8 @@ Issue #344 test-first policy remains applicable. Draft tracking PR is not a revi
 - Tests without a configured range retain the existing free-text result, unit and reference workflow.
 - Company scope, order visibility, branch scope, result-entry permissions, independent verification and amendments continue to use the existing shared Lab controls.
 - Verifying a critical result creates one company-scoped internal notification without patient identity in its text. A different authorized verifier must acknowledge the exact latest revision; acknowledgement is idempotent, audited and clears that notification.
+- An authorized catalogue user may configure a bounded arithmetic formula using `{TEST-CODE}` references. The parser accepts only decimal literals, `+`, `-`, `*`, `/` and parentheses; it never executes PHP, SQL or user-supplied functions.
+- Formula source test IDs and expression are frozen on the order. Every direct source must be selected on that same tenant-scoped order and have a current independently verified numeric result. Nested derived tests are deliberately rejected in this slice.
+- Calculation stores exact source result IDs/revisions/versions and is idempotent for the same inputs. The derived result is still a draft requiring an independent verifier. Verification and PDF report generation fail closed if a source result changed after calculation.
 
-This slice does not send an external message, evaluate formulas or provide a report designer. Those remain explicit Phase 4 requirements.
+This slice does not send an external message, support nested derived formulas or provide a configurable report designer. Those remain explicit Phase 4 requirements.

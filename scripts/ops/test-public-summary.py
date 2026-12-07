@@ -98,6 +98,44 @@ class SummaryTest(unittest.TestCase):
         bad["checks"][0].update(ok=False, curl_exit=28)
         self.assertEqual(run(bad, args=args).returncode, 1)
 
+    def test_fully_silent_window_is_unknown_even_before_the_gap_limit(self):
+        for minutes in (1, 5):
+            args = ["--max-gap-seconds", "60", "--as-of", batch(minutes)["utc"],
+                    "--since", "2026-12-05T05:00:00+05:00"]
+            # Empty stdin, with no blank or malformed JSON record.
+            result = subprocess.run([sys.executable, str(SCRIPT), *args], text=True,
+                                    input="", capture_output=True)
+            self.assertEqual(result.returncode, 3)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["runs"], 0)
+            self.assertIsNone(report["first"])
+            self.assertIsNone(report["last"])
+            self.assertEqual([r["url"] for r in report["checks"]], list(TARGETS))
+            for row in report["checks"]:
+                self.assertIsNone(row["latest_ok"])
+                self.assertEqual(row["incidents"], [])
+                self.assertEqual((row["successes"], row["failures"], row["timeouts"]), (0, 0, 0))
+                self.assertTrue(all(v is None for v in row["seconds"].values()))
+            coverage = report["coverage"]
+            self.assertTrue(coverage["no_samples"])
+            self.assertIsNone(coverage["last_age_seconds"])
+            self.assertIsNone(coverage["first_delay_seconds"])
+            self.assertIsNone(coverage["stale"])
+            self.assertEqual(coverage["gaps"], [] if minutes == 1 else [
+                dict(after=batch(0)["utc"], until=batch(5)["utc"], seconds=300)])
+
+    def test_silence_requires_valid_explicit_bounds_and_never_masks_bad_data(self):
+        opts = ["--max-gap-seconds", "60", "--as-of", batch(5)["utc"]]
+        for args, data in [([], ""), (opts, ""), (opts + ["--since", batch(6)["utc"]], ""),
+                           (opts + ["--since", batch(5)["utc"]], ""),
+                           (opts + ["--since", "2026-12-05T00:00:00"], ""),
+                           (opts + ["--since", batch(0)["utc"]], "private-marker")]:
+            result = subprocess.run([sys.executable, str(SCRIPT), *args], text=True,
+                                    input=data, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("private-marker", result.stderr)
+
     def test_invalid_start_rejects_out_of_window_data_without_echo(self):
         opts = ["--max-gap-seconds", "60", "--as-of", batch(5)["utc"]]
         for args in [["--since", batch(0)["utc"]], *[

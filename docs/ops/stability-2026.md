@@ -57,7 +57,15 @@ Use an offset and supply only samples inside the window. Earlier samples are
 rejected. A late first sample beyond the same limit counts as a coverage gap.
 Without `--since`, coverage begins at the first observation.
 
-Exit 3 indicates a gap or stale evidence with no observed failures. Recorded
+If the entire input is empty, provide both bounds of a positive reporting
+window and the gap limit. The report sets `coverage.no_samples` to true and
+returns exit 3 even for short windows. Endpoint status, sample times and
+freshness are unknown (null). The whole interval appears in `gaps` only if
+it exceeds the limit. Check the collector and input file before drawing
+conclusions. Empty input without a complete window and malformed records
+still return exit 2.
+
+Exit 3 indicates missing or stale evidence with no observed failures. Recorded
 failures still return 1 even with gaps, so always inspect coverage. Invalid
 input returns 2. No notification is sent and no network request is made.
 

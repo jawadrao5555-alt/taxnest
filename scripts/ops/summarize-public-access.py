@@ -78,11 +78,14 @@ def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
                 samples[url][key].append(value)
         if pending:
             raise ValueError
-    if not seen:
+    if not seen and since is None:
         raise ValueError
-    report = dict(first=min(seen).isoformat(), last=max(seen).isoformat(), runs=len(seen),
+    stamps = sorted(seen)
+    report = dict(first=stamps[0].isoformat() if stamps else None,
+                last=stamps[-1].isoformat() if stamps else None, runs=len(seen),
                 checks=[dict(url=url, successes=len(seen) - failures[url], failures=failures[url],
-                             latest_ok=max(observations[url])[1], incidents=incidents(observations[url]),
+                             latest_ok=max(observations[url])[1] if stamps else None,
+                             incidents=incidents(observations[url]),
                              timeouts=timeouts[url], seconds={k: percentiles(v) for k, v in data.items()})
                         for url, data in samples.items()])
 
@@ -94,7 +97,23 @@ def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
     if end.utcoffset() is None:
         raise ValueError
     end = end.astimezone(timezone.utc)
-    stamps = sorted(seen)
+    start = None
+    if since is not None:
+        start = datetime.fromisoformat(since)
+        if start.utcoffset() is None:
+            raise ValueError
+        start = start.astimezone(timezone.utc)
+        if stamps and start > stamps[0]:
+            raise ValueError
+    if not stamps:
+        if start is None or start >= end:
+            raise ValueError
+        duration = (end - start).total_seconds()
+        gaps = [dict(after=start.isoformat(), until=end.isoformat(), seconds=duration)] if duration > max_gap_seconds else []
+        report["coverage"] = dict(since=start.isoformat(), as_of=end.isoformat(),
+                                  max_gap_seconds=max_gap_seconds, no_samples=True, gaps=gaps,
+                                  first_delay_seconds=None, last_age_seconds=None, stale=None)
+        return report
     age = (end - stamps[-1]).total_seconds()
     if age < 0:
         raise ValueError
@@ -105,11 +124,7 @@ def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
             gaps.append(dict(after=previous.isoformat(), until=current.isoformat(), seconds=elapsed))
     report["coverage"] = dict(as_of=end.isoformat(), max_gap_seconds=max_gap_seconds,
                               gaps=gaps, last_age_seconds=age, stale=age > max_gap_seconds)
-    if since is not None:
-        start = datetime.fromisoformat(since)
-        if start.utcoffset() is None or start > stamps[0]:
-            raise ValueError
-        start = start.astimezone(timezone.utc)
+    if start is not None:
         delay = (stamps[0] - start).total_seconds()
         report["coverage"].update(since=start.isoformat(), first_delay_seconds=delay)
         if delay > max_gap_seconds:
@@ -137,4 +152,4 @@ if __name__ == "__main__":
     if any(row["failures"] for row in report["checks"]):
         sys.exit(1)
     coverage = report.get("coverage", {})
-    sys.exit(3 if coverage.get("stale") or coverage.get("gaps") else 0)
+    sys.exit(3 if coverage.get("no_samples") or coverage.get("stale") or coverage.get("gaps") else 0)

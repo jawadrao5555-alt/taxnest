@@ -1,0 +1,74 @@
+'use strict';
+
+function printerNames(printers) {
+    return new Set((Array.isArray(printers) ? printers : [])
+        .map((printer) => String(printer && (printer.name || printer.Name) || '').trim().toLocaleLowerCase('en-US'))
+        .filter(Boolean));
+}
+
+function snapshotReadiness(snapshot, printers) {
+    const checks = {
+        snapshot: false,
+        menu: false,
+        taxes: false,
+        permissions: false,
+        printers: false,
+    };
+    const fail = (status) => ({ ready: false, status, checks });
+
+    if (!snapshot || !snapshot.bootstrap || !Number.isInteger(snapshot.bootstrap.revision) ||
+        snapshot.bootstrap.revision < 1 || !/^[a-f0-9]{64}$/.test(String(snapshot.bootstrap.hash || ''))) {
+        return fail('snapshot_required');
+    }
+    checks.snapshot = true;
+
+    const catalog = snapshot.catalog;
+    if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog) ||
+        !Array.isArray(catalog.products) || !Array.isArray(catalog.taxes)) {
+        return fail('snapshot_incomplete');
+    }
+    if (!catalog.products.length || catalog.products.some((product) =>
+        !product || typeof product !== 'object' || String(product.id || '').trim() === '')) {
+        return fail('menu_unavailable');
+    }
+    checks.menu = true;
+    checks.taxes = true;
+
+    const settings = snapshot.settings;
+    if (!settings || !Array.isArray(settings.allowed_actions) || !settings.allowed_actions.length ||
+        settings.allowed_actions.some((action) => typeof action !== 'string' || !action.trim())) {
+        return fail('permissions_unavailable');
+    }
+    checks.permissions = true;
+
+    const print = settings.print && typeof settings.print === 'object' ? settings.print : {};
+    if (print.silent_print_enabled === true) {
+        const required = [print.kot_printer];
+        if (print.counter_kot_enabled === true) required.push(print.counter_kot_printer);
+        if (required.some((name) => !String(name || '').trim())) return fail('printer_configuration_incomplete');
+        const installed = printerNames(printers);
+        if (!installed.size || required.some((name) => !installed.has(String(name).trim().toLocaleLowerCase('en-US')))) {
+            return fail('printer_unavailable');
+        }
+    }
+    checks.printers = true;
+    return { ready: true, status: 'ready', checks };
+}
+
+function localCoreReadinessStatus(input) {
+    const state = input || {};
+    if (!state.offlineMode) return { status: 'offline_mode_off', ready: false, checks: {} };
+    if (state.startupError || (state.journal && (state.journal.read_only || state.journal.storage_full))) {
+        return { status: 'storage_unavailable', ready: false, checks: {} };
+    }
+    if (!state.runtimeActive) return { status: 'awaiting_activation', ready: false, checks: {} };
+    if (!state.scope) return { status: 'cashier_login_required', ready: false, checks: {} };
+
+    const snapshot = snapshotReadiness(state.snapshot, state.printers);
+    if (!snapshot.ready) return { status: snapshot.status, ready: false, checks: snapshot.checks };
+    if (!state.coreTlsEnabled) return { status: 'native_waiter_off', ready: false, checks: snapshot.checks };
+    if (!state.listenerRunning) return { status: 'listener_unavailable', ready: false, checks: snapshot.checks };
+    return { status: 'listener_running', ready: true, checks: snapshot.checks };
+}
+
+module.exports = { snapshotReadiness, localCoreReadinessStatus };

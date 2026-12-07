@@ -47,18 +47,18 @@ class AdminLiveOpsController extends Controller
     {
         $this->gate();
 
-        $recentReports = Schema::hasTable('live_ops_diagnostic_reports')
-            ? LiveOpsDiagnosticReport::orderByDesc('id')->limit(20)->get()
-            : collect();
-        $recentRemediations = Schema::hasTable('live_ops_remediation_requests')
-            ? LiveOpsRemediationRequest::orderByDesc('id')->limit(20)->get()
-            : collect();
-        $recentCommands = Schema::hasTable('live_ops_agent_commands')
-            ? LiveOpsAgentCommand::orderByDesc('id')->limit(20)->get()
-            : collect();
-        $recentAudit = Schema::hasTable('live_ops_audit_events')
-            ? LiveOpsAuditEvent::orderByDesc('id')->limit(30)->get()
-            : collect();
+        [$recentReports, $reportsOmitted] = $this->latestRows(
+            LiveOpsDiagnosticReport::class, 'live_ops_diagnostic_reports', 20
+        );
+        [$recentRemediations, $remediationsOmitted] = $this->latestRows(
+            LiveOpsRemediationRequest::class, 'live_ops_remediation_requests', 20
+        );
+        [$recentCommands, $commandsOmitted] = $this->latestRows(
+            LiveOpsAgentCommand::class, 'live_ops_agent_commands', 20
+        );
+        [$recentAudit, $auditOmitted] = $this->latestRows(
+            LiveOpsAuditEvent::class, 'live_ops_audit_events', 30
+        );
 
         // Discover companies across products without changing diagnostic or remediation scope.
         $product = ProductCatalog::normalize($request->validate([
@@ -108,6 +108,12 @@ class AdminLiveOpsController extends Controller
             'recentRemediations' => $recentRemediations,
             'recentCommands' => $recentCommands,
             'recentAudit' => $recentAudit,
+            'historyCoverage' => [
+                'reports' => ['shown' => $recentReports->count(), 'limit' => 20, 'omitted' => $reportsOmitted],
+                'remediations' => ['shown' => $recentRemediations->count(), 'limit' => 20, 'omitted' => $remediationsOmitted],
+                'commands' => ['shown' => $recentCommands->count(), 'limit' => 20, 'omitted' => $commandsOmitted],
+                'audit' => ['shown' => $recentAudit->count(), 'limit' => 30, 'omitted' => $auditOmitted],
+            ],
             'operations' => config('live_ops.diagnostic_operations', []),
             'actions' => array_merge(
                 config('live_ops.remediation_actions.low', []),
@@ -115,6 +121,24 @@ class AdminLiveOpsController extends Controller
             ),
             'approvalPhrase' => LiveOpsRemediationService::APPROVAL_PHRASE,
         ]);
+    }
+
+    /**
+     * Read one row beyond the display limit so the dashboard can disclose a
+     * truncated retained history without running an unbounded count query.
+     */
+    private function latestRows(string $model, string $table, int $limit): array
+    {
+        if (! Schema::hasTable($table)) {
+            return [collect(), false];
+        }
+
+        $rows = $model::query()->orderByDesc('id')->limit($limit + 1)->get();
+
+        return [
+            $rows->take($limit)->values(),
+            $rows->count() > $limit,
+        ];
     }
 
     public function diagnose(

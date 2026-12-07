@@ -163,6 +163,9 @@
                 @empty
                     <li class="text-gray-500">No diagnostic reports yet. Run a diagnostic to see its result here.</li>
                 @endforelse
+                @if(data_get($historyCoverage, 'reports.omitted'))
+                    <li data-history-coverage="reports" class="text-amber-300">Earlier diagnostic reports omitted. Showing the latest {{ data_get($historyCoverage, 'reports.shown') }} retained records.</li>
+                @endif
             </ul>
         </div>
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-4">
@@ -176,6 +179,9 @@
                 @empty
                     <li class="text-gray-500">No remediation requests yet. Proposed actions will appear here before approval.</li>
                 @endforelse
+                @if(data_get($historyCoverage, 'remediations.omitted'))
+                    <li data-history-coverage="remediations" class="text-amber-300">Earlier remediation requests omitted. Showing the latest {{ data_get($historyCoverage, 'remediations.shown') }} retained records.</li>
+                @endif
             </ul>
         </div>
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-4">
@@ -186,6 +192,9 @@
                 @empty
                     <li class="text-gray-500">No agent commands yet. Commands will appear here when requested.</li>
                 @endforelse
+                @if(data_get($historyCoverage, 'commands.omitted'))
+                    <li data-history-coverage="commands" class="text-amber-300">Earlier agent commands omitted. Showing the latest {{ data_get($historyCoverage, 'commands.shown') }} retained records.</li>
+                @endif
             </ul>
         </div>
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-4">
@@ -196,6 +205,9 @@
                 @empty
                     <li class="text-gray-500">No audit events yet. Live Ops activity will appear here.</li>
                 @endforelse
+                @if(data_get($historyCoverage, 'audit.omitted'))
+                    <li data-history-coverage="audit" class="text-amber-300">Earlier audit events omitted. Showing the latest {{ data_get($historyCoverage, 'audit.shown') }} retained records.</li>
+                @endif
             </ul>
         </div>
     </div>

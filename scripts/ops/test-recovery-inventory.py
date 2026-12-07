@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+from datetime import datetime, timedelta, timezone
 
 
 SCRIPT = Path(__file__).with_name("verify-recovery-inventory.py")
@@ -16,19 +17,29 @@ SCOPES = (
 )
 
 
-def fixture() -> list[str]:
+def captured_at(hours_ago: int = 1) -> str:
+    value = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fixture(recovery_set: str = "daily-20261207", captured: str | None = None) -> list[str]:
+    captured = captured or captured_at()
     rows = []
     for index, scope in enumerate(SCOPES, 1):
         digest = f"{index:064x}"
         for location in ("source", "offsite"):
-            rows.append(f"{scope}\t{location}\t{index}\t{digest}\t{scope}.archive")
+            rows.append(
+                f"{recovery_set}\t{captured}\t{scope}\t{location}\t{index}\t{digest}\t{scope}.archive"
+            )
     return rows
 
 
 class InventoryTest(unittest.TestCase):
-    def run_inventory(self, rows: list[str]) -> subprocess.CompletedProcess[str]:
+    def run_inventory(
+        self, rows: list[str], max_age_hours: int = 24
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["python3", str(SCRIPT)],
+            ["python3", str(SCRIPT), "--max-age-hours", str(max_age_hours)],
             input="\n".join(rows) + "\n",
             text=True,
             capture_output=True,
@@ -38,12 +49,17 @@ class InventoryTest(unittest.TestCase):
     def test_accepts_complete_matching_inventory(self):
         result = self.run_inventory(fixture())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("covers 6 scopes", result.stdout)
+        self.assertIn("coherent recovery set daily-20261207 covers 6 scopes", result.stdout)
+        self.assertIn("age_minutes=", result.stdout)
 
     def test_requires_both_copies_of_every_scope(self):
         for scope in SCOPES:
             with self.subTest(scope=scope):
-                rows = [row for row in fixture() if not row.startswith(f"{scope}\toffsite\t")]
+                rows = [
+                    row
+                    for row in fixture()
+                    if row.split("\t")[2:4] != [scope, "offsite"]
+                ]
                 result = self.run_inventory(rows)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"missing {scope} evidence for: offsite", result.stderr)
@@ -60,7 +76,7 @@ class InventoryTest(unittest.TestCase):
             (0, lambda row: row.replace("application_config.archive", "../secret"), "unsafe inventory name"),
             (0, lambda row: row.replace("application_config.archive", "config//app"), "unsafe inventory name"),
             (0, lambda row: row.replace("\t1\t", "\t0\t", 1), "recovery member is empty"),
-            (0, lambda row: "\t".join(row.split("\t")[:3] + ["A" * 64] + row.split("\t")[4:]), "invalid sha256"),
+            (0, lambda row: "\t".join(row.split("\t")[:5] + ["A" * 64] + row.split("\t")[6:]), "invalid sha256"),
             (0, lambda row: row.replace("application_config", "mail", 1), "unknown recovery scope"),
             (1, lambda row: row.replace("\toffsite\t", "\tsource\t", 1), "duplicate application_config/source"),
         )
@@ -79,7 +95,61 @@ class InventoryTest(unittest.TestCase):
                 rows[0] = row
                 result = self.run_inventory(rows)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("expected five tab-separated fields", result.stderr)
+                self.assertIn("expected seven tab-separated fields", result.stderr)
+
+    def test_rejects_mixed_recovery_sets_and_capture_times(self):
+        rows = fixture()
+        rows[4] = rows[4].replace("daily-20261207", "daily-20261205", 1)
+        result = self.run_inventory(rows)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mixed recovery set identifiers", result.stderr)
+
+        rows = fixture()
+        second_time = captured_at(2)
+        fields = rows[4].split("\t")
+        fields[1] = second_time
+        rows[4] = "\t".join(fields)
+        result = self.run_inventory(rows)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mixed recovery capture times", result.stderr)
+
+    def test_rejects_stale_future_or_unidentified_sets(self):
+        result = self.run_inventory(fixture(captured=captured_at(48)), max_age_hours=24)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("older than the allowed 24 hours", result.stderr)
+
+        future = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        result = self.run_inventory(fixture(captured=future))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("capture time is in the future", result.stderr)
+
+        result = self.run_inventory(fixture(recovery_set="../daily"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid recovery set identifier", result.stderr)
+
+        noncanonical = fixture()
+        fields = noncanonical[0].split("\t")
+        fields[1] = "2026-12-07T1:02:03Z"
+        noncanonical[0] = "\t".join(fields)
+        result = self.run_inventory(noncanonical)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must be canonical UTC", result.stderr)
+
+    def test_requires_an_explicit_positive_age_policy(self):
+        rows = fixture()
+        result = subprocess.run(
+            ["python3", str(SCRIPT)],
+            input="\n".join(rows) + "\n",
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--max-age-hours", result.stderr)
+
+        result = self.run_inventory(rows, max_age_hours=0)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("max age hours must be between", result.stderr)
 
 
 if __name__ == "__main__":

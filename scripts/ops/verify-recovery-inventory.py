@@ -8,6 +8,7 @@ connects to a database, reads application secrets, or contacts storage.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 import re
 import sys
@@ -24,6 +25,8 @@ REQUIRED_SCOPES = {
 LOCATIONS = {"source", "offsite"}
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 TOKEN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+CAPTURED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+FUTURE_SKEW = timedelta(minutes=5)
 
 
 def fail(message: str) -> None:
@@ -45,16 +48,40 @@ def validate_name(value: str) -> None:
         fail(f"unsafe inventory name: {value!r}")
 
 
-def parse(lines: list[str]) -> dict[tuple[str, str], tuple[int, str, str]]:
+def parse_captured_at(value: str, line_number: int) -> datetime:
+    try:
+        captured_at = datetime.strptime(value, CAPTURED_AT_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        fail(f"line {line_number}: captured_at_utc must be canonical UTC YYYY-MM-DDTHH:MM:SSZ")
+    if captured_at.strftime(CAPTURED_AT_FORMAT) != value:
+        fail(f"line {line_number}: captured_at_utc must be canonical UTC YYYY-MM-DDTHH:MM:SSZ")
+    return captured_at
+
+
+def parse(
+    lines: list[str],
+) -> tuple[dict[tuple[str, str], tuple[int, str, str]], str, datetime]:
     records: dict[tuple[str, str], tuple[int, str, str]] = {}
+    recovery_set: str | None = None
+    captured_at: datetime | None = None
     for line_number, raw in enumerate(lines, 1):
         line = raw.rstrip("\n")
         if not line or line.startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) != 5:
-            fail(f"line {line_number}: expected five tab-separated fields")
-        scope, location, size_text, digest, name = fields
+        if len(fields) != 7:
+            fail(f"line {line_number}: expected seven tab-separated fields")
+        row_set, captured_at_text, scope, location, size_text, digest, name = fields
+        if not TOKEN.fullmatch(row_set) or len(row_set) > 96:
+            fail(f"line {line_number}: invalid recovery set identifier")
+        row_captured_at = parse_captured_at(captured_at_text, line_number)
+        if recovery_set is None:
+            recovery_set = row_set
+            captured_at = row_captured_at
+        elif row_set != recovery_set:
+            fail(f"line {line_number}: mixed recovery set identifiers")
+        elif row_captured_at != captured_at:
+            fail(f"line {line_number}: mixed recovery capture times")
         if scope not in REQUIRED_SCOPES:
             fail(f"line {line_number}: unknown recovery scope: {scope!r}")
         if location not in LOCATIONS:
@@ -71,10 +98,16 @@ def parse(lines: list[str]) -> dict[tuple[str, str], tuple[int, str, str]]:
         if key in records:
             fail(f"line {line_number}: duplicate {scope}/{location} record")
         records[key] = (size, digest, name)
-    return records
+    if recovery_set is None or captured_at is None:
+        fail("recovery inventory is empty")
+    return records, recovery_set, captured_at
 
 
-def validate(records: dict[tuple[str, str], tuple[int, str, str]]) -> None:
+def validate(
+    records: dict[tuple[str, str], tuple[int, str, str]],
+    captured_at: datetime,
+    max_age_hours: int,
+) -> timedelta:
     for scope in sorted(REQUIRED_SCOPES):
         missing = [location for location in sorted(LOCATIONS) if (scope, location) not in records]
         if missing:
@@ -83,6 +116,13 @@ def validate(records: dict[tuple[str, str], tuple[int, str, str]]) -> None:
         offsite = records[(scope, "offsite")]
         if source[:2] != offsite[:2]:
             fail(f"{scope} source/offsite size or sha256 mismatch")
+    now = datetime.now(timezone.utc)
+    if captured_at > now + FUTURE_SKEW:
+        fail("recovery capture time is in the future")
+    age = max(now - captured_at, timedelta())
+    if age > timedelta(hours=max_age_hours):
+        fail(f"recovery set is older than the allowed {max_age_hours} hours")
+    return age
 
 
 def main() -> int:
@@ -94,21 +134,30 @@ def main() -> int:
         nargs="?",
         help="TSV inventory path. Reads standard input when omitted.",
     )
+    parser.add_argument(
+        "--max-age-hours",
+        required=True,
+        type=int,
+        help="Fail when the coherent recovery set is older than this explicit recovery policy.",
+    )
     args = parser.parse_args()
     try:
+        if args.max_age_hours <= 0 or args.max_age_hours > 87600:
+            fail("max age hours must be between 1 and 87600")
         if args.inventory:
             with open(args.inventory, encoding="utf-8", newline="") as handle:
                 lines = handle.readlines()
         else:
             lines = sys.stdin.readlines()
-        records = parse(lines)
-        validate(records)
+        records, recovery_set, captured_at = parse(lines)
+        age = validate(records, captured_at, args.max_age_hours)
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     print(
-        "PASS: recovery inventory covers "
-        f"{len(REQUIRED_SCOPES)} scopes with matching source/offsite size and sha256"
+        "PASS: coherent recovery set "
+        f"{recovery_set} covers {len(REQUIRED_SCOPES)} scopes with matching "
+        f"source/offsite size and sha256; age_minutes={int(age.total_seconds() // 60)}"
     )
     return 0
 

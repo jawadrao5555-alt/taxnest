@@ -5,14 +5,21 @@ Start with scripts/ops/production-backup-restore.sh in dry-run mode. No standby 
 Before treating any copied archive set as recovery coverage, prepare a
 sanitized TSV inventory with one `source` and one `offsite` record for each of
 `database`, `uploads`, `application_config`, `web_config`, `tls_config` and
-`release`. Each line contains scope, location, byte count, lowercase SHA-256
-and a safe relative evidence name. Run
-`python3 scripts/ops/verify-recovery-inventory.py inventory.tsv`. The validator
-fails when a scope or offsite copy is absent, when the recorded source/offsite
-size or hash differs, or when metadata is ambiguous. The inventory contains no
-secrets or customer data. A passing inventory records coverage and transfer
-parity only. It does not replace archive integrity checks or an isolated
-restore with outbound services disabled.
+`release`. Each line contains recovery-set identifier, common capture time in
+canonical UTC, scope, location, byte count, lowercase SHA-256 and a safe
+relative evidence name. Run the validator with the maximum age allowed by the
+agreed recovery policy, for example
+`python3 scripts/ops/verify-recovery-inventory.py --max-age-hours 24 inventory.tsv`.
+The validator fails when components come from different recovery sets or
+capture times, when the set is stale or future-dated beyond a five-minute
+clock-skew allowance, when a scope or offsite copy is absent, when the recorded
+source/offsite size or hash differs, or when metadata is ambiguous. It
+therefore cannot silently combine a recent database
+with older uploads or configuration. The inventory contains no secrets or
+customer data. A passing inventory records coherent coverage, freshness and
+transfer parity only. It does not replace archive integrity checks or an
+isolated restore with outbound services disabled. The age limit must reflect
+an explicitly agreed recovery objective; this draft does not choose one.
 
 - [x] Repair the isolated backup rehearsal. Use independent random keys, printable OpenSSL password input and HMAC over actual ciphertext with key bytes read from disk. Run bash scripts/ops/local-encrypted-backup-rehearsal.sh --local-synthetic --execute. Verify tamper rejection and all three restored records. This does not verify a production backup.
 - [ ] Compare a second Pakistan failure domain with AWS and GCP for MariaDB compatibility, data location, private networking, encryption, recovery access and monthly cost. Agree recovery time and maximum acceptable data loss before purchasing.

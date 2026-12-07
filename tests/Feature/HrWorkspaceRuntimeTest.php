@@ -151,6 +151,56 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->get($url)->assertOk()->assertSee('Synthetic Operator');
     }
 
+    public function test_employee_cnic_is_encrypted_and_duplicate_checks_stay_inside_the_workspace(): void
+    {
+        $workspace = $this->workspace('Fictional secure directory');
+        $otherWorkspace = $this->workspace('Fictional independent directory');
+        $hr = $this->member($workspace, 'hr_admin');
+        $otherHr = $this->member($otherWorkspace, 'hr_admin');
+        $first = $this->member($workspace, 'employee');
+        $second = $this->member($workspace, 'employee');
+        $outside = $this->member($otherWorkspace, 'employee');
+        $url = '/hr/workspaces/'.$workspace->id;
+        $cnic = '35202-1234567-1';
+
+        $this->actingAs($hr, 'hr')->post($url.'/employees', [
+            'employee_number' => 'SEC-1', 'full_name' => 'Synthetic Private One',
+            'user_id' => $first->id, 'cnic' => $cnic,
+        ])->assertRedirect($url);
+
+        $employee = HrEmployee::query()->where('organization_id', $workspace->id)->sole();
+        $stored = DB::table('hr_employees')->where('id', $employee->id)->first();
+        $this->assertSame('3520212345671', $employee->cnic_encrypted);
+        $this->assertNotSame('3520212345671', $stored->cnic_encrypted);
+        $this->assertSame(64, strlen($stored->cnic_lookup_hash));
+        $this->get($url)->assertOk()->assertDontSee('3520212345671')->assertDontSee($cnic);
+
+        $this->postJson($url.'/employees', [
+            'employee_number' => 'SEC-2', 'full_name' => 'Synthetic Private Two',
+            'user_id' => $second->id, 'cnic' => '3520212345671',
+        ])->assertUnprocessable()->assertJsonValidationErrors('cnic');
+        $this->postJson($url.'/employees', [
+            'employee_number' => 'SEC-3', 'full_name' => 'Synthetic Invalid',
+            'user_id' => $second->id, 'cnic' => '35202-1234567-X',
+        ])->assertUnprocessable()->assertJsonValidationErrors('cnic');
+
+        $this->patch($url.'/employees/'.$employee->id, ['full_name' => 'Synthetic Private Updated', 'cnic' => ''])
+            ->assertRedirect($url);
+        $this->assertSame($stored->cnic_lookup_hash, $employee->refresh()->cnic_lookup_hash);
+        $this->assertSame('3520212345671', $employee->cnic_encrypted);
+
+        $otherUrl = '/hr/workspaces/'.$otherWorkspace->id;
+        $this->actingAs($otherHr, 'hr')->post($otherUrl.'/employees', [
+            'employee_number' => 'SEC-1', 'full_name' => 'Synthetic Other Tenant',
+            'user_id' => $outside->id, 'cnic' => $cnic,
+        ])->assertRedirect($otherUrl);
+        $this->assertDatabaseCount('hr_employees', 2);
+        $this->assertNotSame(
+            $employee->cnic_lookup_hash,
+            HrEmployee::query()->where('organization_id', $otherWorkspace->id)->sole()->cnic_lookup_hash,
+        );
+    }
+
     public function test_employee_attendance_is_scoped_uses_policy_snapshots_and_retries_are_safe(): void
     {
         $this->travelTo(CarbonImmutable::parse('2027-01-04 14:00:00', 'UTC'));

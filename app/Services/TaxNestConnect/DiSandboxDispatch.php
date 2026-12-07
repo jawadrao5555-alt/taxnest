@@ -111,9 +111,14 @@ final class DiSandboxDispatch
     public static function anotherSandboxInvoiceHas(string $number, int $nativeId): bool
     {
         // Existing native invoices predate Connect's unique claims. Never reinterpret their acknowledgement.
+        // Match the same case-insensitive authority identity used by referenceHash(). Database collations differ:
+        // SQLite and PostgreSQL can otherwise miss a lower-case historical spelling that MariaDB finds.
+        $canonical = strtoupper($number);
+
         return DB::table('invoices')->where('id', '!=', $nativeId)
             ->where(fn ($q) => $q->where('fiscal_submission_environment', 'sandbox')->orWhere('fbr_status', 'sandbox'))
-            ->where(fn ($q) => $q->where('fbr_invoice_number', $number)->orWhere('fbr_invoice_id', $number))->exists();
+            ->where(fn ($q) => $q->whereRaw('UPPER(fbr_invoice_number) = ?', [$canonical])
+                ->orWhereRaw('UPPER(fbr_invoice_id) = ?', [$canonical]))->exists();
     }
 
     public static function referenceHash(string $number): string

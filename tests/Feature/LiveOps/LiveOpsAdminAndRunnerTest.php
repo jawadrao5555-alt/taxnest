@@ -114,7 +114,13 @@ class LiveOpsAdminAndRunnerTest extends LiveOpsTestCase
         $admin = $this->actingAsAdmin();
         $schema = \Illuminate\Support\Facades\Schema::getFacadeRoot();
         $proxy = \Mockery::mock($schema);
-        $proxy->shouldReceive('hasTable')->with('live_ops_diagnostic_reports')->andReturn(false);
+        $proxy->shouldReceive('hasTable')->andReturnUsing(
+            static function (string $table) use ($schema): bool {
+                return $table === 'live_ops_diagnostic_reports'
+                    ? false
+                    : $schema->hasTable($table);
+            }
+        );
         \Illuminate\Support\Facades\Schema::swap($proxy);
         try {
             $admin->get('/admin/live-ops')->assertOk()

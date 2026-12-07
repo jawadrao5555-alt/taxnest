@@ -21,7 +21,15 @@ LANES = ("lab_ims", "fbr_di", "pra_eims")
 READY = "packet_ready_for_independent_review"
 
 
-def review(script, folder):
+def pinned_source(path):
+    with path.open("rb") as stream:
+        raw = stream.read(65537)
+    if len(raw) > 65536 or hashlib.sha256(raw).hexdigest() != DIGEST:
+        raise ValueError()
+    return raw.decode("utf-8")
+
+
+def review(source, folder):
     results = {}
     for lane in LANES:
         sheet = folder / (lane + ".json")
@@ -31,8 +39,11 @@ def review(script, folder):
                 raise ValueError()
             with sheet.open("rb") as stream:
                 raw = stream.read(2049)
+            # Execute the verified snapshot for every lane. Reopening the path
+            # after hashing could run a replacement with access to private input.
+            # Only pinned public-to-the-kit code goes in argv, never worksheets.
             proc = subprocess.run(
-                [sys.executable, "-I", "-B", str(script), "check",
+                [sys.executable, "-I", "-B", "-c", source, "check",
                  "--expected-sha", SHA, "--lane", lane],
                 input=raw, capture_output=True, timeout=10)
             if proc.returncode not in (0, 3):
@@ -49,20 +60,30 @@ def review(script, folder):
     return results
 
 
-def exercise(kit, script):
+def exercise(kit, source):
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         ims = (kit / "lab_ims.json").read_bytes()
         (folder / "lab_ims.json").write_bytes(ims)
         (folder / "fbr_di.json").write_bytes(ims)
-        first = review(script, folder)
+        copy = folder / "validator.py"
+        copy.write_bytes(source.encode("utf-8"))
+        snapshot = pinned_source(copy)
+        copy.write_text("raise SystemExit(2)", encoding="utf-8")
+        try:
+            pinned_source(copy)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("Replaced validator passed digest verification")
+        first = review(snapshot, folder)
         if [first[k]["conclusion"] for k in LANES] != [
                 "no_field_evidence", "invalid_or_unreadable", "missing"]:
             raise ValueError()
         (folder / "lab_ims.json").write_bytes(ims.replace(SHA.encode(), b"0" * 40))
         (folder / "fbr_di.json").write_bytes(b"PRIVATE_TEST_MARKER" * 200)
         (folder / "pra_eims.json").write_bytes((kit / "pra_eims.json").read_bytes())
-        second = review(script, folder)
+        second = review(snapshot, folder)
         if ([second[k]["conclusion"] for k in LANES] != [
                 "invalid_or_unreadable", "invalid_or_unreadable", "no_field_evidence"]
                 or "PRIVATE_TEST_MARKER" in json.dumps(second)):
@@ -74,14 +95,12 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     try:
         kit = Path(sys.argv[1])
-        script = kit / "scripts" / "connect-field-evidence.py"
-        if hashlib.sha256(script.read_bytes()).hexdigest() != DIGEST:
-            raise ValueError()
+        source = pinned_source(kit / "scripts" / "connect-field-evidence.py")
         if sys.argv[2] == "--self-test":
-            exercise(kit, script)
+            exercise(kit, source)
             print("Synthetic checks passed. No field acceptance.")
         else:
-            lanes = review(script, Path(sys.argv[2]))
+            lanes = review(source, Path(sys.argv[2]))
             print(json.dumps({"lanes": lanes, "release_authorized": False}, indent=2))
             sys.exit(0 if all(r["conclusion"] == READY for r in lanes.values()) else 3)
     except (OSError, ValueError):

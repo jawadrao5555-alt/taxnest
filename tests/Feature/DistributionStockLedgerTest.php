@@ -1,0 +1,316 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Company;
+use App\Models\Product;
+use App\Models\User;
+use App\Services\DistributionStockLedger;
+use Illuminate\Database\QueryException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use LogicException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\TestCase;
+
+class DistributionStockLedgerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_movements_use_exact_base_units_and_retries_keep_the_original_conversion(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('ONE');
+        $ledger = new DistributionStockLedger;
+        $key = (string) Str::uuid();
+        $receipt = $ledger->record($actor, $warehouse, $units['carton'], '1.25', $key);
+        $this->assertSame(30, $receipt->delta_base_units);
+        $this->assertSame(30, $receipt->balance_after_base_units);
+        $this->assertSame('1.250000', $receipt->quantity);
+        $this->assertSame('carton', $receipt->unit_code);
+        $this->assertSame(24, $receipt->base_units_per_unit);
+
+        $dispatch = $ledger->record($actor, $warehouse, $units['pack'], '-1', (string) Str::uuid());
+        $this->assertSame(-6, $dispatch->delta_base_units);
+        $this->assertSame(24, $dispatch->balance_after_base_units);
+        $piece = $ledger->record($actor, $warehouse, $units['piece'], '-3', (string) Str::uuid());
+        $this->assertSame(21, $piece->balance_after_base_units);
+
+        DB::table('distribution_item_units')->where('id', $units['carton'])->update(['base_units_per_unit' => 48]);
+        $retry = $ledger->record($actor, $warehouse, $units['carton'], '1.2500', strtoupper($key));
+        $this->assertSame($receipt->id, $retry->id);
+        $this->assertSame(24, $retry->base_units_per_unit);
+        $this->assertSame(30, $retry->balance_after_base_units);
+        $this->assertDatabaseCount('distribution_stock_movements', 3);
+        $this->assertDatabaseHas('distribution_stock_balances', [
+            'company_id' => $actor->company_id, 'warehouse_id' => $warehouse, 'item_id' => $item, 'quantity_base_units' => 21,
+        ]);
+
+        foreach ([fn () => $receipt->update(['quantity' => '2.000000']), fn () => $receipt->delete()] as $mutation) {
+            try {
+                $mutation();
+                $this->fail('Existing movements must remain append-only.');
+            } catch (LogicException $exception) {
+                $this->assertStringContainsString('append-only', $exception->getMessage());
+            }
+        }
+    }
+
+    public function test_invalid_and_conflicting_movements_leave_stock_unchanged(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('TWO');
+        $ledger = new DistributionStockLedger;
+        $key = (string) Str::uuid();
+        $ledger->record($actor, $warehouse, $units['piece'], '3', $key);
+
+        foreach (['0.4', '-0', '-4', '1E2', '0.0000001'] as $quantity) {
+            $this->assertInvalid(fn () => $ledger->record($actor, $warehouse, $units['piece'], $quantity, (string) Str::uuid()), 'quantity');
+        }
+        $this->assertInvalid(fn () => $ledger->record($actor, $warehouse, $units['piece'], '4', $key), 'request_key');
+        $this->assertInvalid(fn () => $ledger->record($actor, $warehouse, $units['piece'], '3', 'invalid'), 'request_key');
+        $secondWarehouse = DB::table('distribution_warehouses')->insertGetId([
+            'company_id' => $actor->company_id, 'code' => 'SECOND', 'name' => 'Synthetic second warehouse',
+        ]);
+        $this->assertInvalid(fn () => $ledger->record($actor, $secondWarehouse, $units['piece'], '3', $key), 'request_key');
+        $this->assertDatabaseCount('distribution_stock_movements', 1);
+        $this->assertDatabaseCount('distribution_stock_balances', 1);
+        $this->assertDatabaseHas('distribution_stock_balances', [
+            'company_id' => $actor->company_id, 'warehouse_id' => $warehouse, 'item_id' => $item, 'quantity_base_units' => 3,
+        ]);
+    }
+
+    public function test_tenant_constraints_and_role_checks_contain_each_movement(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('THREE');
+        [$other, $otherWarehouse, , $otherUnits] = $this->tenant('FOUR');
+        $staff = User::factory()->create(['company_id' => $actor->company_id, 'role' => 'employee', 'is_active' => true]);
+        $ledger = new DistributionStockLedger;
+        $key = (string) Str::uuid();
+        $ledger->record($actor, $warehouse, $units['piece'], '3', $key);
+        $ledger->record($other, $otherWarehouse, $otherUnits['piece'], '4', $key);
+        $inactive = User::factory()->create(['company_id' => $actor->company_id, 'role' => 'company_admin', 'is_active' => true]);
+        User::query()->whereKey($inactive->id)->update(['is_active' => false]);
+
+        foreach ([[$actor, $otherWarehouse, $units['piece'], 404], [$actor, $warehouse, $otherUnits['piece'], 404],
+            [$staff, $warehouse, $units['piece'], 403], [$inactive, $warehouse, $units['piece'], 403]] as [$user, $targetWarehouse, $unit, $status]) {
+            try {
+                $ledger->record($user, $targetWarehouse, $unit, '5', (string) Str::uuid());
+                $this->fail('An unauthorized movement was recorded.');
+            } catch (HttpException $error) {
+                $this->assertSame($status, $error->getStatusCode());
+            }
+        }
+        $this->assertDatabaseCount('distribution_stock_balances', 2);
+        $this->assertDatabaseCount('distribution_stock_movements', 2);
+
+        $this->expectException(QueryException::class);
+        DB::table('distribution_stock_balances')->insert([
+            'company_id' => $actor->company_id, 'warehouse_id' => $otherWarehouse, 'item_id' => $item, 'quantity_base_units' => 1,
+        ]);
+    }
+
+    public function test_rollback_of_new_schema_preserves_existing_inventory(): void
+    {
+        [$actor, $warehouse, , $units] = $this->tenant('FIVE');
+        $product = Product::create(['company_id' => $actor->company_id, 'name' => 'Synthetic registered product', 'hs_code' => '0000.0000']);
+        $legacyStock = ['company_id' => $actor->company_id, 'product_id' => $product->id, 'quantity' => 19];
+        DB::table('inventory_stocks')->insert($legacyStock);
+
+        (new DistributionStockLedger)->record($actor, $warehouse, $units['piece'], '2', (string) Str::uuid());
+        $this->assertDatabaseHas('inventory_stocks', $legacyStock);
+        $migration = require database_path('migrations/2027_01_01_000051_create_distribution_stock_ledger.php');
+        $migration->down();
+        try {
+            $this->assertFalse(Schema::hasTable('distribution_stock_transfers'));
+            $this->assertFalse(Schema::hasTable('distribution_stock_movements'));
+            $this->assertFalse(Schema::hasTable('distribution_stock_balances'));
+            $this->assertDatabaseHas('inventory_stocks', $legacyStock);
+        } finally {
+            $migration->up();
+        }
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+    }
+
+    public function test_stock_view_preserves_exact_balances_and_paginates_original_movements(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('READ-ONE');
+        $ledger = new DistributionStockLedger;
+        $empty = $ledger->stockAt($actor, $warehouse, $item);
+        $this->assertSame(0, $empty['quantity_base_units']);
+        $this->assertSame([], $empty['movements']);
+        $this->assertNull($empty['next_before_movement_id']);
+
+        $oldest = $ledger->record($actor, $warehouse, $units['carton'], '1.25', (string) Str::uuid());
+        $middle = $ledger->record($actor, $warehouse, $units['pack'], '-1', (string) Str::uuid());
+        $latest = $ledger->record($actor, $warehouse, $units['piece'], '-3', (string) Str::uuid());
+        DB::table('distribution_item_units')->where('id', $units['carton'])->update(['base_units_per_unit' => 48]);
+
+        $firstPage = $ledger->stockAt($actor, $warehouse, $item, 2);
+        $this->assertSame('MAIN', $firstPage['warehouse']['code']);
+        $this->assertSame('ITEM-01', $firstPage['item']['sku']);
+        $this->assertSame('piece', $firstPage['item']['base_unit']);
+        $this->assertSame(21, $firstPage['quantity_base_units']);
+        $this->assertSame([(int) $latest->id, (int) $middle->id], array_column($firstPage['movements'], 'id'));
+        $this->assertSame((int) $middle->id, $firstPage['next_before_movement_id']);
+
+        $ledger->record($actor, $warehouse, $units['piece'], '1', (string) Str::uuid());
+        $secondPage = $ledger->stockAt($actor, $warehouse, $item, 2, $firstPage['next_before_movement_id']);
+        $this->assertSame(22, $secondPage['quantity_base_units']);
+        $this->assertSame([(int) $oldest->id], array_column($secondPage['movements'], 'id'));
+        $this->assertSame('1.250000', $secondPage['movements'][0]['quantity']);
+        $this->assertSame(24, $secondPage['movements'][0]['base_units_per_unit']);
+        $this->assertSame(30, $secondPage['movements'][0]['balance_after_base_units']);
+        $this->assertArrayNotHasKey('request_key', $secondPage['movements'][0]);
+        $this->assertArrayNotHasKey('recorded_by', $secondPage['movements'][0]);
+        $this->assertNull($secondPage['next_before_movement_id']);
+        $this->assertDatabaseCount('distribution_stock_movements', 4);
+    }
+
+    public function test_stock_view_rejects_foreign_stock_inactive_actors_and_invalid_cursors(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('READ-TWO');
+        [$other, $otherWarehouse, $otherItem, $otherUnits] = $this->tenant('READ-THREE');
+        $staff = User::factory()->create(['company_id' => $actor->company_id, 'role' => 'employee', 'is_active' => true]);
+        $inactive = User::factory()->create(['company_id' => $actor->company_id, 'role' => 'company_admin', 'is_active' => true]);
+        User::query()->whereKey($inactive->id)->update(['is_active' => false]);
+        $ledger = new DistributionStockLedger;
+        $ownMovement = $ledger->record($actor, $warehouse, $units['piece'], '3', (string) Str::uuid());
+        $foreignMovement = $ledger->record($other, $otherWarehouse, $otherUnits['piece'], '9', (string) Str::uuid());
+
+        foreach ([
+            [$actor, $otherWarehouse, $item, 404],
+            [$actor, $warehouse, $otherItem, 404],
+            [$staff, $warehouse, $item, 403],
+            [$inactive, $warehouse, $item, 403],
+        ] as [$user, $targetWarehouse, $targetItem, $status]) {
+            $this->assertStockAccessDenied(fn () => $ledger->stockAt($user, $targetWarehouse, $targetItem), $status);
+        }
+        $bounded = $ledger->stockAt($actor, $warehouse, $item, 10, $foreignMovement->id);
+        $this->assertSame(3, $bounded['quantity_base_units']);
+        $this->assertSame([(int) $ownMovement->id], array_column($bounded['movements'], 'id'));
+        $this->assertInvalid(fn () => $ledger->stockAt($actor, $warehouse, $item, 101), 'page_size');
+        $this->assertInvalid(fn () => $ledger->stockAt($actor, $warehouse, $item, 10, 0), 'before_movement_id');
+
+        app()->instance('currentCompanyId', $other->company_id);
+        try {
+            $this->assertStockAccessDenied(fn () => $ledger->stockAt($actor, $warehouse, $item), 403);
+            $this->assertStockAccessDenied(fn () => $ledger->record($actor, $warehouse, $units['piece'], '5', (string) Str::uuid()), 403);
+        } finally {
+            app()->forgetInstance('currentCompanyId');
+        }
+        Company::query()->whereKey($actor->company_id)->update(['company_status' => 'suspended']);
+        $this->assertStockAccessDenied(fn () => $ledger->stockAt($actor, $warehouse, $item), 403);
+        $this->assertStockAccessDenied(fn () => $ledger->record($actor, $warehouse, $units['piece'], '5', (string) Str::uuid()), 403);
+        $this->assertDatabaseHas('distribution_stock_balances', [
+            'company_id' => $actor->company_id, 'warehouse_id' => $warehouse, 'item_id' => $item, 'quantity_base_units' => 3,
+        ]);
+        $this->assertDatabaseCount('distribution_stock_movements', 2);
+    }
+
+    public function test_transfer_moves_exact_stock_once_and_replays_both_original_movements(): void
+    {
+        [$actor, $source, $item, $units] = $this->tenant('TRANSFER-ONE');
+        $destination = DB::table('distribution_warehouses')->insertGetId([
+            'company_id' => $actor->company_id, 'code' => 'OTHER', 'name' => 'Synthetic destination',
+        ]);
+        $ledger = new DistributionStockLedger;
+        $ledger->record($actor, $source, $units['carton'], '2', (string) Str::uuid());
+        $key = (string) Str::uuid();
+
+        $result = $ledger->transfer($actor, $source, $destination, $units['carton'], '1.25', $key);
+        $this->assertSame(-30, $result['debit']->delta_base_units);
+        $this->assertSame(30, $result['credit']->delta_base_units);
+        $this->assertSame(18, $ledger->stockAt($actor, $source, $item)['quantity_base_units']);
+        $this->assertSame(30, $ledger->stockAt($actor, $destination, $item)['quantity_base_units']);
+
+        DB::table('distribution_item_units')->where('id', $units['carton'])->update(['base_units_per_unit' => 48]);
+        $retry = $ledger->transfer($actor, $source, $destination, $units['carton'], '1.2500', strtoupper($key));
+        $this->assertTrue($result['debit']->is($retry['debit']));
+        $this->assertTrue($result['credit']->is($retry['credit']));
+        $this->assertSame(24, $retry['credit']->base_units_per_unit);
+        $this->assertInvalid(fn () => $ledger->transfer($actor, $source, $destination, $units['carton'], '1', $key), 'request_key');
+        $this->assertInvalid(fn () => $ledger->transfer($actor, $destination, $source, $units['carton'], '1.25', $key), 'request_key');
+        $this->assertDatabaseCount('distribution_stock_transfers', 1);
+        $this->assertDatabaseCount('distribution_stock_movements', 3);
+        $this->assertSame(18, $ledger->stockAt($actor, $source, $item)['quantity_base_units']);
+        $this->assertSame(30, $ledger->stockAt($actor, $destination, $item)['quantity_base_units']);
+    }
+
+    public function test_transfer_checks_tenancy_and_rolls_back_when_either_side_cannot_post(): void
+    {
+        [$actor, $source, $item, $units] = $this->tenant('TRANSFER-TWO');
+        [, $otherWarehouse, , $otherUnits] = $this->tenant('TRANSFER-THREE');
+        $destination = DB::table('distribution_warehouses')->insertGetId([
+            'company_id' => $actor->company_id, 'code' => 'OTHER', 'name' => 'Synthetic destination',
+        ]);
+        $ledger = new DistributionStockLedger;
+        $ledger->record($actor, $source, $units['piece'], '3', (string) Str::uuid());
+        $key = (string) Str::uuid();
+
+        $this->assertInvalid(fn () => $ledger->transfer($actor, $source, $source, $units['piece'], '1', $key), 'destination_warehouse_id');
+        $this->assertInvalid(fn () => $ledger->transfer($actor, $source, $destination, $units['piece'], '-1', $key), 'quantity');
+        $this->assertInvalid(fn () => $ledger->transfer($actor, $source, $destination, $units['piece'], '0.4', $key), 'quantity');
+        $this->assertInvalid(fn () => $ledger->transfer($actor, $source, $destination, $units['piece'], '4', $key), 'quantity');
+        $this->assertStockAccessDenied(fn () => $ledger->transfer($actor, $source, $otherWarehouse, $units['piece'], '1', $key), 404);
+        $this->assertStockAccessDenied(fn () => $ledger->transfer($actor, $source, $destination, $otherUnits['piece'], '1', $key), 404);
+
+        // The source can post but the destination would overflow exact base units.
+        $destinationKey = ['company_id' => $actor->company_id, 'warehouse_id' => $destination, 'item_id' => $item];
+        DB::table('distribution_stock_balances')->insert($destinationKey + ['quantity_base_units' => PHP_INT_MAX]);
+        $this->assertInvalid(fn () => $ledger->transfer($actor, $source, $destination, $units['piece'], '1', $key), 'quantity');
+        $this->assertSame(3, $ledger->stockAt($actor, $source, $item)['quantity_base_units']);
+        $this->assertSame(PHP_INT_MAX, $ledger->stockAt($actor, $destination, $item)['quantity_base_units']);
+        $this->assertDatabaseCount('distribution_stock_transfers', 0);
+        $this->assertDatabaseCount('distribution_stock_movements', 1);
+
+        DB::table('distribution_stock_balances')->where($destinationKey)->delete();
+        $ledger->transfer($actor, $source, $destination, $units['piece'], '1', $key);
+        $this->assertSame(2, $ledger->stockAt($actor, $source, $item)['quantity_base_units']);
+        $this->assertSame(1, $ledger->stockAt($actor, $destination, $item)['quantity_base_units']);
+    }
+
+    private function assertStockAccessDenied(callable $read, int $status): void
+    {
+        try {
+            $read();
+            $this->fail('An unauthorized stock read succeeded.');
+        } catch (HttpException $error) {
+            $this->assertSame($status, $error->getStatusCode());
+        }
+    }
+
+    private function tenant(string $code): array
+    {
+        $company = Company::create([
+            'name' => 'Synthetic distribution '.$code, 'ntn' => 'SYNTH-'.$code,
+            'product_type' => 'di', 'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $actor = User::factory()->create(['company_id' => $company->id, 'role' => 'company_admin', 'is_active' => true]);
+        $warehouse = DB::table('distribution_warehouses')->insertGetId([
+            'company_id' => $company->id, 'code' => 'MAIN', 'name' => 'Synthetic warehouse',
+        ]);
+        $item = DB::table('distribution_items')->insertGetId([
+            'company_id' => $company->id, 'sku' => 'ITEM-01', 'name' => 'Synthetic item', 'base_unit' => 'piece',
+        ]);
+        $units = [];
+        foreach (['piece' => 1, 'pack' => 6, 'carton' => 24] as $unit => $factor) {
+            $units[$unit] = DB::table('distribution_item_units')->insertGetId([
+                'company_id' => $company->id, 'item_id' => $item, 'code' => $unit, 'base_units_per_unit' => $factor,
+            ]);
+        }
+
+        return [$actor, $warehouse, $item, $units];
+    }
+
+    private function assertInvalid(callable $operation, string $field): void
+    {
+        try {
+            $operation();
+            $this->fail('An invalid movement was recorded.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey($field, $error->errors());
+        }
+    }
+}

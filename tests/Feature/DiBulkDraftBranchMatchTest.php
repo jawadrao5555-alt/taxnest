@@ -154,6 +154,45 @@ class DiBulkDraftBranchMatchTest extends TestCase
         $this->assertSame($original->id, $invoice->fresh()->branch_id);
     }
 
+    public function test_mixed_discount_draft_totals_follow_the_saved_line_taxes(): void
+    {
+        $invoice = $this->draft('Lahore');
+        $discounted = $invoice->items()->sole();
+        $discounted->forceFill(['discount' => 25, 'tax' => 13.50])->save();
+        $regular = $discounted->replicate();
+        $regular->forceFill(['price' => 200, 'discount' => 0, 'tax' => 36, 'further_tax' => 8])->save();
+
+        $this->actingAs($this->user)->postJson($this->url('/save'), [
+            'invoices' => [[
+                'id' => $invoice->id,
+                'items' => [
+                    ['id' => $discounted->id, 'tax' => '99'],
+                    ['id' => $regular->id, 'tax' => '37'],
+                ],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('saved.0.items.0.tax', '13.5')
+            ->assertJsonPath('saved.0.items.1.tax', '37')
+            ->assertJsonPath('saved.0.total_amount', '333.5');
+
+        $this->postJson($this->url('/bulk-fix'), [
+            'field' => 'tax',
+            'match_value' => (string) $regular->fresh()->tax,
+            'value' => '38',
+        ])->assertOk()
+            ->assertJsonPath('changed_rows', 1)
+            ->assertJsonPath('rows.0.items.0.discount', '25')
+            ->assertJsonPath('rows.0.items.1.tax', '38')
+            ->assertJsonPath('rows.0.total_amount', '334.5');
+
+        $invoice->refresh();
+        $this->assertSame(275.0, (float) $invoice->total_value_excluding_st);
+        $this->assertSame(51.5, (float) $invoice->total_sales_tax);
+        $this->assertSame(334.5, (float) $invoice->net_receivable);
+        $this->assertSame('draft', $invoice->status);
+        $this->assertNull($invoice->fbr_invoice_number);
+    }
+
     public function test_review_page_renders_branch_column_and_match_button(): void
     {
         $this->branch('Lahore Outlet', 'Lahore');

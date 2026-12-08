@@ -2,7 +2,24 @@ import {scrolledPixelDetail} from './scrolled-pixel-detail.mjs';
 export async function diBoundedReadWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass}) {
  const f=t.diReadCases[v.width],path='/madadgar/di-read';
  const check=(ok,message)=>{if(!ok)throw Error(message);};
- await page.goto(baseUrl+'/dashboard',{waitUntil:'domcontentloaded'});
+ const checkDashboard=async (owner,width)=>{
+  await owner.goto(baseUrl+'/dashboard',{waitUntil:'domcontentloaded'});
+  const label=owner.locator('[data-di-fbr-environment]');
+  const expected=Number(width)===1366?'FBR Sandbox':'FBR Production';
+  check(await label.isVisible() && (await label.innerText()).trim()===expected,
+   'Wrong DI company environment at '+v.width+'px; expected '+expected);
+ };
+ await checkDashboard(page,v.width);
+ // Exercise both tenants at each viewport without sharing cookies or changing the active owner.
+ const otherWidth=v.width===1366?390:1366;
+ const other=await page.context().browser().newContext({viewport:v,serviceWorkers:'block'});
+ try {
+  await other.route('**/*',r=>loopback(new URL(r.request().url()).hostname)?r.continue():r.abort('blockedbyclient'));
+  const owner=await other.newPage();
+  await login(owner,{...t,login:t.diReadCases[otherWidth].login});
+  await checkDashboard(owner,otherWidth);
+ } finally {await other.close();}
+ pass('DI company environment labels passed for Sandbox and Production at '+v.width+'px');
  if(v.width<1024) await page.locator('button[onclick="toggleSidebar()"]').click();
  const link=page.getByRole('link',{name:'Madadgar: recorded totals',exact:true});
  await link.click();

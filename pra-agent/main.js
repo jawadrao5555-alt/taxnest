@@ -18,6 +18,7 @@ const { startAgent, stopAgent, getStatus, setHeartbeatExtraProvider, setLanBridg
 const { validateUpdateInfo } = require('./src/release-manifest');
 const { registerPortableUninstall } = require('./src/windows-uninstall');
 const { buildUpdateHandoffScript } = require('./src/update-handoff');
+const { canWriteUpdateDestination } = require('./src/update-install-access');
 const { buildRecoveryScript, registerRecovery } = require('./src/update-recovery');
 const { pruneCompletedRecovery } = require('./src/update-recovery-retention');
 const { shouldStopHandoff, nextHandoff } = require('./src/update-retry');
@@ -37,7 +38,7 @@ const { SnapshotSyncClient } = require('./src/local-core/snapshot-sync');
 const { createEventIngress } = require('./src/local-core/ingress');
 const { createSaleAcceptance } = require('./src/local-core/sale-acceptance');
 const { createBackup, recoverInterruptedRestore } = require('./src/local-core/backup');
-const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles } = require('./src/printer');
+const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles, getWindowsPrintHistory } = require('./src/printer');
 const { drainLocalKotQueue } = require('./src/local-kot');
 const { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, openFbrPosWindow, isSecondaryPosPrintSender } = require('./src/pos-window');
 const {
@@ -175,6 +176,19 @@ async function handleAgentUpdate(info, manual = false) {
       return;
     }
     if (Date.now() < attemptState.nextAt) return;
+    const destDir = path.dirname(process.execPath);
+    updStage = 'install_access';
+    if (!canWriteUpdateDestination(destDir)) {
+      updateInfo = {
+        available: true, downloading: false, latestBuild: info.version,
+        currentBuild: app.getVersion(), downloadUrl: DOWNLOAD_URL,
+        manualRequired: true, installerPermissionRequired: true,
+        error: 'Windows does not allow this Agent to update its installation folder. Use the official Windows installer with an administrator.',
+      };
+      lastUpdateAttempt = { target: info.version, stage: updStage, error: updateInfo.error, at: new Date().toISOString() };
+      sendUpdateState();
+      return;
+    }
     const backoff = UPDATE_BACKOFF_MS[Math.min(attemptState.count, UPDATE_BACKOFF_MS.length - 1)];
     updateAttempts.set(info.version, { count: attemptState.count + 1, nextAt: Date.now() + backoff });
     updateInProgress = true;
@@ -266,6 +280,9 @@ async function handleAgentUpdate(info, manual = false) {
 
     // Extract with PowerShell — zero extra npm dependencies.
     updStage = 'extract';
+    const extractStartedAt = Date.now();
+    updateInfo = { ...updateInfo, preparing: true };
+    sendUpdateState();
     await new Promise((resolve, reject) => {
       const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
       const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
@@ -275,6 +292,7 @@ async function handleAgentUpdate(info, manual = false) {
       ps.on('close', (code) => (code === 0 ? resolve() : reject(new Error(err || `Expand-Archive exited ${code}`))));
       ps.on('error', reject);
     });
+    console.log('[self-update] package extracted in %d ms', Date.now() - extractStartedAt);
 
     // Locate the folder holding the new exe (zip root folder = TaxNest-PRA-Agent).
     updStage = 'locate';
@@ -290,7 +308,6 @@ async function handleAgentUpdate(info, manual = false) {
     if (!srcDir) throw new Error(`${exeName} not found inside the update zip`);
 
     updStage = 'handoff';
-    const destDir = path.dirname(process.execPath);
     // Do not put the only rollback copy in TEMP: Windows cleanup or the next
     // download's sweep may remove it after an interrupted installation.
     const installKey = crypto.createHash('sha256').update(destDir.toLowerCase()).digest('hex').slice(0, 20);
@@ -327,7 +344,7 @@ async function handleAgentUpdate(info, manual = false) {
 
     console.log('[self-update] handing off to updater script, quitting…');
     lastUpdateAttempt = { target: info.version, stage: 'handoff', error: null, at: new Date().toISOString() };
-    updateInfo = { ...updateInfo, downloading: false, downloaded: true, progress: 100 };
+    updateInfo = { ...updateInfo, downloading: false, preparing: false, downloaded: true, progress: 100 };
     sendUpdateState();
 
     store.set('updateHandoffState', { ...nextHandoff(priorHandoff, info.version), resultPath, recoveryPath });
@@ -363,6 +380,7 @@ async function handleAgentUpdate(info, manual = false) {
     updateInfo = {
       ...updateInfo,
       downloading: false,
+      preparing: false,
       error: (e && e.message) || 'Update failed',
       autoRetrying: retryPending && autoUpdateEnabled(),
       manualRequired: !retryPending,
@@ -440,6 +458,8 @@ let coreTimer = null;
 let coreStartupError = null;
 let coreBackupTelemetry = { last_success_at: null, last_failure_code: null, last_failure_at: null, backup_count: 0, backup_bytes: 0 };
 let trustedPosScope = null;
+let secondaryCashier = null;
+const { secondarySaleSession } = require('./src/secondary-sale-session');
 let trustedScopeGeneration = 0;
 let lastPositiveCoreHeartbeat = null;
 function clearTrustedPosScope() { trustedScopeGeneration++; trustedPosScope = null; }
@@ -651,6 +671,7 @@ function openLocalCoreRuntime(config) {
       // completed print or retry a possible kitchen slip on inspection error.
       console.log('[local-kot] interrupted print inspection failed:', e && e.code || 'unknown');
     }
+    if (secondaryCashier) void secondaryCashier.refresh();
     scheduleLocalKotDrain(LOCAL_KOT_DRAIN_MS);
     if (runtime.interruptedKotOrders.length) {
       console.log('[local-kot] uncertain kitchen print outcomes:', runtime.interruptedKotOrders.length);
@@ -909,11 +930,20 @@ function openPos(slotNumber = 1) {
     const s = getPosSettings();
     if (slotNumber === 2) {
       // A second login must not replace the single paired Agent or Local Core scope.
-      openPosWindow(posConfig, {
+      const win = openPosWindow(posConfig, {
         slotNumber,
         shouldAskDownloadLocation: () => getPosSettings().askDownloadLocation,
         isQuitting: () => isQuitting,
       });
+      if (!win.secondarySaleSession) {
+        const origin = new URL(posConfig.serverUrl).origin;
+        win.secondarySaleSession = secondarySaleSession(win, origin, () => {
+          const config = getMigratedAgentConfig();
+          return coreRuntime && config && String(config.companyId) === coreRuntime.companyId &&
+            new URL(config.serverUrl).origin === origin && getPosSettings().offlineMode ? coreRuntime : null;
+        });
+      }
+      secondaryCashier = win.secondarySaleSession;
       return true;
     }
     openPosWindow(posConfig, {
@@ -926,7 +956,7 @@ function openPos(slotNumber = 1) {
       },
       onLoggedIn: async (ses, origin, isCurrent) => {
         const configured = await autoConfigureAgent(ses, origin, 'pos', isCurrent);
-        await refreshTrustedPosScope(ses, origin);
+        if (isCurrent()) await refreshTrustedPosScope(ses, origin);
         return configured;
       },
       // Keep-alive (v1.5.2): POS window hides on close and must only REALLY
@@ -1443,6 +1473,18 @@ ipcMain.handle('save-config', async (event, config) => {
   return { ok: true, printerActivated };
 });
 
+ipcMain.handle('get-windows-print-history', (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return null;
+  return getWindowsPrintHistory();
+});
+ipcMain.handle('open-windows-printer-settings', async (event) => {
+  if (process.platform !== 'win32' || !mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return false;
+  await shell.openExternal('ms-settings:printers');
+  return true;
+});
+
 // Task 1187: enumerate this PC's installed printers for the setup-form
 // Receipt Printer dropdown. Called on form load + manual refresh.
 ipcMain.handle('get-printers', async () => {
@@ -1575,7 +1617,18 @@ const acceptCoreSaleFromPos = createSaleAcceptance({
   },
   onAccepted: () => scheduleCoreSync(0),
 });
+const acceptSecondarySale = createSaleAcceptance({
+  isAuthorized: isSecondaryPosPrintSender,
+  storeProvider: () => coreRuntime && getPosSettings().offlineMode ? coreRuntime.store : null,
+  scopeProvider: () => secondaryCashier?.scope(),
+  onAccepted: () => scheduleCoreSync(0),
+});
 ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
+  if (isSecondaryPosPrintSender(event)) {
+    const scope = secondaryCashier?.scope();
+    if (!scope) return { ok: false, error: 'trusted_scope_unavailable' };
+    return acceptSecondarySale(event, { ...input, scope: { ...input?.scope, device_id: scope.device_id } });
+  }
   if (!trustedPosScope || trustedPosScope.webContents !== event.sender) return { ok: false, error: 'trusted_scope_unavailable' };
   const supplied = input && input.scope;
   if (!supplied || String(supplied.company_id) !== trustedPosScope.company_id ||

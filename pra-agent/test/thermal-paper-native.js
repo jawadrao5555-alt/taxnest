@@ -52,13 +52,13 @@ app.whenReady().then(async () => {
     }
   }
   // Real Agent settings DOM + real UI module, mocked IPC only (never starts Agent).
-  let saved;
-  ipcMain.handle('thermal-fixture-save', (_event,config) => {saved=config;return {ok:true};});
+  let onSave;
+  ipcMain.handle('thermal-fixture-save', (_event, config) => {onSave(config); return {ok: true};});
   const preload=path.join(out,'settings-preload.cjs');
   fs.writeFileSync(preload, `
     const {contextBridge,ipcRenderer}=require('electron');
     const api={
-      getConfig:async()=>({serverUrl:'http://127.0.0.1:8000/api/agent',apiKey:'fixture-only',receiptPrinter:'Counter',printerPaperProfiles:{'Kitchen <one>':58,Unavailable:80}}),
+      getConfig:async()=>({serverUrl:'http://127.0.0.1:8000/api/agent',apiKey:'fixture-only',receiptPrinter:'Counter',printerPaperProfiles:{'Kitchen <one>':58,Unavailable:'receipt',Office:'driver'}}),
       getPrinters:async()=>({printers:[{name:'Kitchen <one>'},{name:'Counter'}]}),
       saveConfig:config=>ipcRenderer.invoke('thermal-fixture-save',config),
       getAutoUpdate:async()=>true,
@@ -75,15 +75,37 @@ app.whenReady().then(async () => {
   await ui.loadFile(path.join(__dirname,'../index.html'));
   console.log('Settings fixture: loaded');
   await new Promise(resolve=>setTimeout(resolve,100));
-  await ui.webContents.executeJavaScript(`window.testProfiles=printerPaperProfiles;document.querySelector('details').open=true;`);
+  await ui.webContents.executeJavaScript(`document.getElementById('printerPaperModes').closest('details').open = true;`);
   console.log('Settings fixture: profiles loaded');
-  const state=await ui.webContents.executeJavaScript(`(()=>{const c=document.getElementById('printerPaperModes');const selects=c.querySelectorAll('select');if(selects.length!==3)throw Error('missing printer');selects[1].value='80';selects[1].dispatchEvent(new Event('change'));return {profiles:window.testProfiles,html:c.innerHTML};})()`);
-  assert.deepEqual(state.profiles,{'Kitchen <one>':58,Counter:80,Unavailable:80});
-  assert.ok(state.html.includes('&lt;one&gt;'),'printer names are text, not injected markup');
-  await ui.webContents.executeJavaScript(`document.getElementById('saveBtn').click()`);
-  await new Promise(resolve=>setTimeout(resolve,100));
-  assert.equal(saved.printerExplicit,false);
-  assert.deepEqual(saved.printerPaperProfiles,state.profiles);
+  const updateCounter = mode => ui.webContents.executeJavaScript(`(() => {
+    const container = document.getElementById('printerPaperModes');
+    const labels = [...container.querySelectorAll('label')];
+    const label = labels.find(element => element.firstChild.textContent === 'Counter');
+    if (labels.length !== 4 || !label) throw Error('missing configured or offline printer');
+    const counter = label.querySelector('select');
+    const previousLabel = counter.selectedOptions[0].textContent;
+    const untouched = !Object.hasOwn(printerPaperProfiles, 'Counter');
+    counter.value = ${JSON.stringify(mode)};
+    counter.dispatchEvent(new Event('change'));
+    return {previousLabel, untouched, profiles: printerPaperProfiles, html: container.innerHTML};
+  })()`);
+  async function saveSettings() {
+    const result = new Promise(resolve => { onSave = resolve; });
+    await ui.webContents.executeJavaScript(`document.getElementById('saveBtn').click()`);
+    return result;
+  }
+  const receipt = await updateCounter('receipt');
+  assert.match(receipt.previousLabel, /Windows/i);
+  assert.equal(receipt.untouched, true, 'opening Settings preserves an unconfigured queue');
+  assert.deepEqual(receipt.profiles, {'Kitchen <one>': 58, Counter: 'receipt', Unavailable: 'receipt', Office: 'driver'});
+  assert.ok(receipt.html.includes('&lt;one&gt;'),'printer names are text, not injected markup');
+  const saved = await saveSettings();
+  assert.equal(saved.printerExplicit, false);
+  assert.deepEqual(saved.printerPaperProfiles, receipt.profiles);
+  const driver = await updateCounter('driver');
+  assert.match(driver.previousLabel, /Receipt/i);
+  assert.deepEqual(driver.profiles, {...receipt.profiles, Counter: 'driver'});
+  assert.deepEqual((await saveSettings()).printerPaperProfiles, driver.profiles);
   assert.deepEqual(errors,[], 'Agent settings must render without JavaScript errors');
   console.log('Settings fixture: save assertions passed');
   fs.writeFileSync(path.join(out,'settings.png'),(await ui.webContents.capturePage()).toPNG());

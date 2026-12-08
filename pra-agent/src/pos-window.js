@@ -194,7 +194,9 @@ function openPosWindow(config, opts = {}) {
     existing.focus();
     // An explicit Open POS click must recover a previously failed cold start.
     if (existing.webContents.getURL().startsWith('file:') && targetUrl) {
-      existing.loadURL(targetUrl).catch(() => loadOfflinePage(existing, targetUrl, 'retry failed'));
+      existing.loadURL(targetUrl).catch(error => {
+        if (error.code !== 'ERR_ABORTED' && error.errno !== -3) loadOfflinePage(existing, targetUrl, 'retry failed');
+      });
     }
     runResumeCheck(existing);
     return existing;
@@ -203,7 +205,7 @@ function openPosWindow(config, opts = {}) {
   const onKioskToggleCb = typeof opts.onKioskToggle === 'function' ? opts.onKioskToggle : null;
   let kioskOn = !!opts.kiosk;
   const isOfflineEnabled =
-    typeof opts.isOfflineEnabled === 'function' ? opts.isOfflineEnabled : () => false;
+    slotNumber === 1 && typeof opts.isOfflineEnabled === 'function' ? opts.isOfflineEnabled : () => false;
 
   const posWindow = new BrowserWindow({
     width: 1366,
@@ -270,7 +272,9 @@ function openPosWindow(config, opts = {}) {
   // Agent AUTO-CONFIG (v1.5.0): once the cashier is logged in (any authed
   // /pos/ page loaded), let main.js pull the company's agent credentials
   // with the session cookie — zero manual agent setup on shop PCs.
-  wireCompanyLogin(posWindow, origin, 'pos', opts.onLoggedIn);
+  if (slotNumber === 1) {
+    wireCompanyLogin(posWindow, origin, 'pos', opts.onLoggedIn);
+  }
 
   // Offline Mode (Beta): register the passthrough-first https interception on
   // the persist:pos partition BEFORE the first load, and snapshot the sale
@@ -369,7 +373,9 @@ function openPosWindow(config, opts = {}) {
     slot.forceClose = false;
   });
 
-  posWindow.loadURL(targetUrl).catch(() => loadOfflinePage(posWindow, targetUrl, 'load failed'));
+  posWindow.loadURL(targetUrl).catch(error => {
+    if (error.code !== 'ERR_ABORTED' && error.errno !== -3) loadOfflinePage(posWindow, targetUrl, 'load failed');
+  });
 
   return posWindow;
 }

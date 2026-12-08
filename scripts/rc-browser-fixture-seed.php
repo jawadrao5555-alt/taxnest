@@ -5,10 +5,13 @@ use App\Models\AdminUser;
 use App\Models\AppUpdate;
 use App\Models\Company;
 use App\Models\HotelRoom;
+use App\Models\PricingPlan;
 use App\Models\RestaurantFloor;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\RestaurantTable;
+use App\Models\Subscription;
+use App\Models\SubscriptionInvoice;
 use App\Models\User;
 use App\Services\HealthModuleService;
 use App\Services\PosFeatureService;
@@ -18,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 require dirname(__DIR__).'/vendor/autoload.php';
 $app = require dirname(__DIR__).'/bootstrap/app.php';
@@ -44,7 +48,7 @@ if (DB::connection()->getDriverName() !== 'mysql'
     || config('database.connections.mysql.unix_socket') !== $socket) {
     $fail('connection is outside the browser-lab allowlist.');
 }
-foreach (['companies', 'users', 'admin_users', 'branches', 'hotel_rooms', 'pos_service_work_orders', 'health_patients', 'invoices', 'invoice_items', 'school_fee_receipts', 'school_fee_heads', 'hospital_invoices', 'hospital_payments', 'hospital_day_closes'] as $table) {
+foreach (['companies', 'users', 'admin_users', 'branches', 'hotel_rooms', 'pos_service_work_orders', 'health_patients', 'invoices', 'invoice_items', 'school_fee_receipts', 'school_fee_heads', 'hospital_invoices', 'hospital_payments', 'hospital_day_closes', 'website_clients', 'subscriptions', 'subscription_invoices'] as $table) {
     if (!Schema::hasTable($table)) {
         $fail("required migrated table is absent: {$table}");
     }
@@ -271,7 +275,14 @@ $kotNoteOrder=RestaurantOrder::create(['company_id'=>$kotNoteShop->id,'order_num
     'subtotal'=>100,'tax_amount'=>0,'discount_amount'=>0,'total_amount'=>100]);
 $kotNoteOrder->items()->create(['item_type'=>'manual','item_name'=>'Synthetic Meal','quantity'=>1,'unit_price'=>100,'subtotal'=>100]);
 
+// Keep both viewport runs on the same synthetic trading day, even when
+// the suite crosses midnight or the default 06:00 cutoff. Leave real clocks,
+// production defaults and the separate rollover tests unchanged.
+$contactSeedAt = now(config('app.timezone'));
+$contactCutoffFor = require __DIR__.'/lib/contact-fixture-cutoff.php';
+$contactCutoff = $contactCutoffFor($contactSeedAt);
 $contactShop = $company('Synthetic Contact Search', 'contact-company@rc-browser.invalid', 'RCBROWSERCONTACT', 'pos', [
+    'pos_business_day_cutoff' => $contactCutoff,
     'business_category' => 'restaurant', 'pos_type' => 'restaurant', 'restaurant_mode' => true,
     'feature_flags' => PosFeatureService::defaultsForCategory('restaurant'),
     'pos_integration_mode' => 'pra', 'pos_setup_completed' => true, 'pos_guided_flow_enabled' => false,
@@ -280,6 +291,11 @@ $contactShop = $company('Synthetic Contact Search', 'contact-company@rc-browser.
 $contactOwner = $user($contactShop, 'Synthetic Contact Owner', 'contact-owner@rc-browser.invalid', 'company_admin', 'pos_admin');
 $contactForeign = $company('Synthetic Foreign Contact', 'foreign-contact@rc-browser.invalid', 'RCBROWSERCONTACTX', 'pos');
 $contactDay = \App\Services\PosBusinessDay::current($contactShop->id);
+// Exercise the actual resolver across the browser acceptance window.
+if (\App\Services\PosBusinessDay::cutoffFor($contactShop->id) !== $contactCutoff
+    || \App\Services\PosBusinessDay::forMoment($contactShop->id, $contactSeedAt->copy()->addHours(4)) !== $contactDay) {
+    throw new RuntimeException('Contact fixture changes trading day during browser acceptance');
+}
 $contactOldDay = \Illuminate\Support\Carbon::parse($contactDay)->subDays(2)->toDateString();
 // This historical fixture is already closed; retain the real pending-day guard.
 \App\Models\PosDayCloseReport::forceCreate([
@@ -526,8 +542,13 @@ foreach ([1366, 390] as $width) {
     $deliveryCreditCases[$width]=['login'=>$creditOwner->email,'riderLogin'=>$creditRiderUser->email,'ids'=>$creditIds];
 }
 
+// These journeys compare freshly seeded orders with the active business day.
+// Keep the fixture's rollover outside the browser run when seeding near 06:00 PKT.
+$topSellingSeedHour = now(config('app.timezone'))->hour;
+$topSellingCutoff = $topSellingSeedHour >= 4 && $topSellingSeedHour < 8 ? '11:30' : '06:00';
 $topSellingCompany = $company('Synthetic Top Selling', 'top-selling-company@rc-browser.invalid', 'RCTOPSELL001', 'pos', [
     'business_category' => 'restaurant', 'pos_type' => 'restaurant', 'restaurant_mode' => true,
+    'pos_business_day_cutoff' => $topSellingCutoff,
     'feature_flags' => PosFeatureService::defaultsForCategory('restaurant'), 'pos_setup_completed' => true,
 ]);
 $topSellingOwner = $user($topSellingCompany, 'Synthetic Top Selling Owner', 'top-selling-owner@rc-browser.invalid', 'company_admin', 'pos_admin');
@@ -1141,7 +1162,10 @@ foreach([1366=>390,390=>1366] as $width=>$other){$praReadCases[$width]['foreignC
 
 $diReadCases=[];
 foreach([1366,390] as $width){
-    $readCompany=$company('Synthetic DI read '.$width,'di-read-company-'.$width.'@rc-browser.invalid','RCDIREAD'.$width,'di');
+    $readCompany=$company('Synthetic DI read '.$width,'di-read-company-'.$width.'@rc-browser.invalid','RCDIREAD'.$width,'di', [
+        // Synthetic labels only. Neither tenant has a fiscal connection or submits invoices.
+        'fbr_environment' => $width === 1366 ? 'sandbox' : 'production',
+    ]);
     $readOwner=$user($readCompany,'Synthetic DI read owner','di-read-owner-'.$width.'@rc-browser.invalid','company_admin');
     $readCashier=$user($readCompany,'Synthetic DI read cashier','di-read-cashier-'.$width.'@rc-browser.invalid','user','pos_cashier');
     foreach(['locked'=>$width===1366?321:654,'draft'=>999] as $status=>$total){
@@ -1238,7 +1262,7 @@ foreach ([1366,390] as $width) {
         'start_date' => now()->subDay(), 'end_date' => now()->addMonths(6), 'billing_cycle' => 'annual', 'final_price' => 1000]);
     $nextPlan = \App\Models\PricingPlan::create(['name' => 'Synthetic Selected '.$width, 'product_type' => 'di',
         'price' => 200, 'invoice_limit' => 50, 'is_trial' => false, 'is_public' => true]);
-    $billingSelectionCases[$width] = ['login' => $billingOwner->email, 'planId' => $nextPlan->id, 'original' => $oldPlan->name];
+    $billingSelectionCases[$width] = ['login' => $billingOwner->email, 'planId' => $nextPlan->id, 'original' => $oldPlan->name, 'originalPlanId' => $oldPlan->id];
     $publicPlans=[];
     foreach(['di','pos','fbrpos','erps'] as $signupProduct){
         // POS/FBR deliberately expose only their canonical sellable packages.
@@ -1246,6 +1270,13 @@ foreach ([1366,390] as $width) {
         $signupPlan=match($signupProduct){
             'pos'=>\App\Services\PosPlanComparisonService::plans()->first(),
             'fbrpos'=>\App\Services\FbrPosPlanComparisonService::plans()->first(),
+            'erps'=>\App\Models\PricingPlan::create([
+                'name' => 'Synthetic Signup ERP '.$width,
+                'product_type' => \App\Support\NestErps::PRODUCT_TYPE,
+                'erps_vertical' => \App\Support\NestErps::HEALTH,
+                'erp_website_price_visible' => true,
+                'price' => 1000, 'price_yearly' => 12000, 'invoice_limit' => 25, 'is_trial' => false, 'is_public' => true,
+            ]),
             default=>\App\Models\PricingPlan::create(['name'=>'Synthetic Signup '.$signupProduct.' '.$width,'product_type'=>$signupProduct,'price'=>1000,'price_yearly'=>12000,'invoice_limit'=>25,'is_trial'=>false,'is_public'=>true]),
         };
         if(!$signupPlan)$fail('canonical synthetic signup catalogue is empty for '.$signupProduct);
@@ -1253,6 +1284,55 @@ foreach ([1366,390] as $width) {
     }
     $billingSelectionCases[$width]['publicPlans']=$publicPlans;
 
+}
+$websiteBillingContrastJourneys = [];
+$posBillingPlans = [
+    'pos' => \App\Services\PosPlanComparisonService::plans(),
+    'fbrpos' => \App\Services\FbrPosPlanComparisonService::plans(),
+];
+foreach (['di' => '/login', 'pos' => '/pos/login', 'fbrpos' => '/fbr-pos/login', 'health' => '/health/login'] as $product => $loginPath) {
+    foreach (['light' => false, 'dark' => true] as $theme => $dark) {
+        $cases = [];
+        foreach ([1366, 390] as $width) {
+            $key = 'billing-contrast-'.$product.'-'.$theme.'-'.$width;
+            $posProduct = in_array($product, ['pos', 'fbrpos'], true);
+            // Quotes belong to a company, so keep each billable case isolated.
+            $tenant = $product === 'health' ? $health : $company(
+                'Synthetic Billing Contrast '.$product.' '.$theme.' '.$width,
+                $key.'@rc-browser.invalid',
+                'RCBC'.strtoupper($product).($dark ? 'D' : 'L').$width,
+                $product,
+                $posProduct ? [
+                    'is_internal_account' => false,
+                    'business_category' => 'retail', 'pos_type' => 'retail',
+                    'pos_setup_completed' => true, 'fbr_pos_enabled' => $product === 'fbrpos',
+                    'feature_flags' => PosFeatureService::defaultsForCategory('retail'),
+                ] : ['is_internal_account' => false, 'onboarding_completed' => true],
+            );
+            $account = $user($tenant, 'Synthetic Billing Contrast Owner', $key.'-owner@rc-browser.invalid',
+                'company_admin', $posProduct ? 'pos_admin' : '', null, $product === 'health' ? 'health_owner' : null);
+            $account->forceFill(['dark_mode' => $dark, 'pra_elaan_seen_at' => $now])->save();
+            $cases[$width] = ['login' => $account->email];
+            if ($product === 'health') {
+                continue;
+            }
+            $plan = PricingPlan::findOrFail($billingSelectionCases[$width]['publicPlans'][$product]['id']);
+            $original = $product === 'di'
+                ? PricingPlan::findOrFail($billingSelectionCases[$width]['originalPlanId'])
+                : ($posBillingPlans[$product]->firstWhere('id', '!=', $plan->id) ?? $plan);
+            Subscription::create([
+                'company_id' => $tenant->id, 'pricing_plan_id' => $original->id, 'active' => true,
+                'start_date' => now()->subDay(), 'end_date' => now()->addMonths(6),
+                'billing_cycle' => 'annual', 'final_price' => 1000,
+            ]);
+            $cases[$width] += ['planId' => $plan->id, 'planName' => $plan->name, 'originalPlanId' => $original->id];
+        }
+        $websiteBillingContrastJourneys[] = [
+            'name' => 'website-billing-contrast-'.$product.'-'.$theme, 'login' => $cases[1366]['login'],
+            'password' => $password, 'loginPath' => $loginPath, 'paths' => [],
+            'websiteBillingContrast' => ['product' => $product, 'dark' => $dark, 'cases' => $cases],
+        ];
+    }
 }
 \App\Models\GlobalHsMaster::updateOrCreate(['hs_code' => '99010000'], ['description' => 'Synthetic unreported packing fixture',
     'schedule_type' => 'standard', 'tax_rate' => 18, 'default_uom' => 'KG']);
@@ -1269,6 +1349,53 @@ foreach ([1366, 390] as $width) {
         'start_date' => now()->subDay(), 'end_date' => now()->addYearNoOverflow()]);
     $diBulkCases[$width] = ['login' => $bulkOwner->email, 'companyId' => $bulkCompany->id, 'planId' => $bulkPlan->id];
 }
+// Public client cards in this guarded fixture use fictional branding only.
+$clientLogo = 'iVBORw0KGgoAAAANSUhEUgAAAFAAAAAwCAIAAAAJh2qgAAAA60lEQVR4nO2auw0CMRBEfQiR0AMxKXVQBCllUAYpRVAHKTE9kJCYwCL0rC3dh52dl651mqe980fnIeecIrFaOsDcSJiddcugzf4wdY6x+DwfeIDdYUe2qSGtIezLtoAzI2GPtgWQvCrs17ZQyx9ulpYwO03rsMnxdgHV+wlVZyZchyXMjoTZCSc8zrLUBT7BTb2lDddhCbMjYXYWmKW7eF23oLo7v3sfGK7DEmZHwuxImB0JszPUrjx4/9WSKgfvcB2WMDsS/mFelvhzavlRh/06g+TGK+3RGWe2v2Ffzmba6saDFc3S7IQT/gJL8jBdHe4YfAAAAABJRU5ErkJggg==';
+$clientLogoPath = 'company-logos/rc-browser-showcase.png';
+if (!Storage::disk('public')->put($clientLogoPath, base64_decode($clientLogo, true))) {
+    $fail('could not materialize the synthetic profile logo.');
+}
+$clientPlans = [];
+foreach ([
+    ['Synthetic Retail Studio', 'pos', $clientLogoPath, $now, false],
+    ['Synthetic Invoice Studio', 'di', null, $now, false],
+    ['Synthetic Unpublished Studio', 'pos', null, null, false],
+    ['Synthetic Expired Studio', 'pos', $clientLogoPath, $now, true],
+] as $index => [$displayName, $product, $logoPath, $publishedAt, $expired]) {
+    $client = $company($displayName, "showcase-{$index}@rc-browser.invalid", "RCBROWSERCLIENT{$index}", $product, [
+        'is_internal_account' => false, 'logo_path' => $logoPath,
+    ]);
+    $plan = $clientPlans[$product] ??= PricingPlan::create([
+        'name' => 'Synthetic showcase package', 'product_type' => $product,
+        'price' => 1000, 'is_trial' => false, 'is_public' => false, 'invoice_limit' => 10,
+    ]);
+    $term = Subscription::create([
+        'company_id' => $client->id, 'pricing_plan_id' => $plan->id, 'billing_cycle' => 'annual',
+        'active' => true, 'final_price' => 1000, 'start_date' => $now->copy()->subWeek(),
+        'end_date' => $expired ? $now->copy()->subDay() : $now->copy()->addMonth(),
+    ]);
+    SubscriptionInvoice::create([
+        'company_id' => $client->id, 'subscription_id' => $term->id, 'status' => 'paid',
+        'amount' => 1000, 'paid_at' => $now->copy()->subWeek(), 'due_date' => $now->copy()->subWeek(),
+    ]);
+    DB::table('website_clients')->insert([
+        'company_id' => $client->id, 'display_name' => $displayName, 'product' => $product,
+        'sync_company_logo' => true, 'published_at' => $publishedAt, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+
+$liveOpsSchoolErp = $company('Synthetic Live Ops School ERP', 'live-ops-school-erp@rc-browser.invalid', 'RCLIVEOPSSCHOOL', 'erps', ['erps_vertical' => 'school']);
+$liveOpsProducts = [
+    ['name' => $amountCompany->name, 'product' => 'pos', 'check' => 'PRA fiscal attempts'],
+    ['name' => $fiscal->name, 'product' => 'fbrpos', 'check' => 'FBR POS fiscal attempts'],
+    ['name' => $previewDiCompany->name, 'product' => 'di', 'check' => 'Digital invoicing fiscal attempts'],
+    ['name' => $school->name, 'product' => 'fbrpos', 'check' => 'School fee receipts'],
+    ['name' => $hospital->name, 'product' => 'fbrpos', 'check' => 'Hospital payment receipts'],
+    ['name' => $health->name, 'product' => 'erps', 'check' => 'Healthcare federal submissions',
+        'branch' => $healthBranch, 'foreignBranch' => $healthOtherBranch],
+    ['name' => $liveOpsSchoolErp->name, 'product' => 'erps', 'check' => 'ERP module activity'],
+];
+
 $fixture = [
     'generated_at' => $now->toIso8601String(), 'synthetic' => true,
     'readOnlyJourneys' => array_merge([
@@ -1285,8 +1412,8 @@ $fixture = [
         ['name'=>'rider-realtime-map','login'=>$tableOwner->email,'password'=>$password,'loginPath'=>'/pos/login',
             'paths'=>['/pos/riders/tracking'],'markers'=>['Synthetic Live Rider'],
             'riderRealtime'=>['id'=>$riderLive->id,'token'=>$riderLiveToken]],
-        ['name'=>'admin-live-ops-readability','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/live-ops'],'markers'=>['Live Ops'],'liveOpsReadability'=>true],
-        ['name'=>'admin-company-directory-contrast','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies?search=Synthetic%20Contrast'],'expectedPaths'=>['/admin/companies'],'markers'=>['Synthetic Contrast Owner'],'companyDirectoryContrast'=>true],
+        ['name'=>'admin-live-ops-readability','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/live-ops'],'markers'=>['Live Ops'],'liveOpsReadability'=>true,'liveOpsProducts'=>$liveOpsProducts],
+        ['name'=>'admin-company-directory-contrast','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies?search=Synthetic%20Contrast'],'expectedPaths'=>['/admin/companies'],'markers'=>['Synthetic Contrast Owner'],'companyDirectoryContrast'=>true,'contrastProofCompanyId'=>$b01Cases[1366]['companyId']],
         ['name'=>'admin-dashboard-details','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/dashboard'],'markers'=>['Admin Dashboard'],'dashboardDetails'=>true,'previewDocuments'=>$adminPreviewDocuments,'invoicePreviewCsp'=>$adminPreviewCsp],
         ['name' => 'customer-amount-audit', 'login' => $amountOwner->email, 'password' => $password, 'loginPath' => '/pos/login',
             'paths' => ['/pos/customers/'.$amountCustomer->id.'/history'], 'markers' => ['Synthetic Amount Customer'],
@@ -1333,6 +1460,7 @@ $fixture = [
             'paths'=>[], 'manualOnly'=>true, 'fbrDiBulk'=>$diBulkCases],
         ['name'=>'billing-package-selection','login'=>$billingSelectionCases[1366]['login'],'password'=>$password,'loginPath'=>'/login',
             'paths'=>[], 'billingSelection'=>$billingSelectionCases],
+        ...$websiteBillingContrastJourneys,
         ['name'=>'kot-note-visibility','login'=>$kotNoteOwner->email,'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>['Current Order'],'kotNoteVisibility'=>['orderId'=>$kotNoteOrder->id]],
         ['name'=>'reviewed-device-proof','manualOnly'=>true,'login'=>$reviewedDeviceProofCases[1366]['login'],'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies'],'markers'=>[],'reviewedDeviceProof'=>$reviewedDeviceProofCases],
         ['name'=>'cashier-online-payment-policy','manualOnly'=>true,'login'=>$cashierPolicyCases[1366]['cashier'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>[],'cashierPolicy'=>$cashierPolicyCases],

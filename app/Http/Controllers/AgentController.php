@@ -240,7 +240,7 @@ class AgentController extends Controller
             $queue = is_array($diagnostics['queue'] ?? null) ? $diagnostics['queue'] : [];
             if (array_key_exists('pending_callbacks', $queue)) {
                 $pendingCallbacks = $queue['pending_callbacks'];
-                if (is_int($pendingCallbacks)
+                if ((is_int($pendingCallbacks) && $pendingCallbacks >= 0)
                     || (is_string($pendingCallbacks) && preg_match('/^\d+$/D', $pendingCallbacks))) {
                     $monitoring['pending_callbacks'] = min(100000, (int) $pendingCallbacks);
                 }

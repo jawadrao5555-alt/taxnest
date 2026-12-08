@@ -1,7 +1,6 @@
-title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
-audience: pos
+title: "TaxNest downloads aur browser POS login taxnest.pk par"
+audience: all
 type: improvement
 points:
-  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
-  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
-  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."
+  - "Naye Android apps aur updates taxnest.pk se download karein."
+  - "Browser mein PRA POS aur FBR POS login ke liye taxnest.pk use karein."

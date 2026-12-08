@@ -218,9 +218,18 @@ if ! gzip -dc -- "$dump" | LC_ALL=C awk '
     {
         statement = toupper($0)
         if (statement ~ /^[[:space:]]*(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE)([[:space:]]|`)/ || statement ~ /^[[:space:]]*\\[.]/) bad = 1
+        # MySQL and MariaDB execute versioned comments, including statements
+        # split over lines. A database switch there would escape the selected
+        # scratch database even though a plain line-start scan accepts it.
+        if (executable_comment != "") executable_comment = executable_comment " " statement
+        else if (match(statement, /\/\*M?![0-9]+/)) executable_comment = substr(statement, RSTART)
+        if (executable_comment != "") {
+            if (executable_comment ~ /(^|[[:space:];])(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE)([[:space:]]|`)/) bad = 1
+            if (executable_comment ~ /\*\//) executable_comment = ""
+        }
         if ($0 ~ /^CREATE TABLE `migrations`[[:space:]]*\(/) migrations = 1
     }
-    END { if (NR == 0 || bad || !migrations) exit 1 }
+    END { if (NR == 0 || bad || !migrations || executable_comment != "") exit 1 }
 ' >/dev/null; then
     echo "ERROR: database dump structure is unsafe or incomplete for scratch restore." >&2
     exit 1

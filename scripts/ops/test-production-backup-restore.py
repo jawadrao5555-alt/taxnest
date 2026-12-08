@@ -270,6 +270,23 @@ esac
                 self.assert_rejected(result, "database dump structure is unsafe or incomplete")
                 self.assertFalse(scratch_created)
 
+    def test_executable_comment_database_switch_cannot_reach_scratch_creation(self):
+        for switch in (
+            b"/*!40100 CREATE DATABASE `taxnest` */;",
+            b"/*!40100\n USE `taxnest` */;",
+            b"/*M!100100 DROP DATABASE `taxnest` */;",
+        ):
+            with self.subTest(switch=switch):
+                sql = (
+                    b"-- MariaDB dump 10.19\n" + switch + b"\n"
+                    b"CREATE TABLE `migrations` (`id` int);\n"
+                )
+                result, scratch_created = self.run_mock_restore(
+                    "migrations\t1\ninvoices\t2\n", sql=sql,
+                )
+                self.assert_rejected(result, "database dump structure is unsafe or incomplete")
+                self.assertFalse(scratch_created)
+
     def test_restore_rejects_incomplete_or_ambiguous_count_manifest_before_create(self):
         for inventory in (
             "",
@@ -304,6 +321,20 @@ esac
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(scratch_created)
                 self.assertIn("DONE", result.stdout)
+
+    def test_regular_mysqldump_versioned_session_directive_is_compatible(self):
+        sql = (
+            b"-- MariaDB dump 10.19\n"
+            b"/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;\n"
+            b"CREATE TABLE `invoices` (`id` int);\n"
+            b"CREATE TABLE `migrations` (`id` int);\n"
+        )
+        result, scratch_created = self.run_mock_restore(
+            "migrations\t1\ninvoices\t2\n", sql=sql,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(scratch_created)
+        self.assertIn("DONE", result.stdout)
 
     def test_restore_requires_database_event_scheduler_to_be_inert_before_create(self):
         for state in ("ON", "QUERY_ERROR", "unexpected"):

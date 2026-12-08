@@ -51,12 +51,12 @@ class AppVersionEndpointTest extends TestCase
             ->assertDontSee('https://taxnest.com.pk/downloads/taxnest-', false);
     }
 
-    public function test_public_pos_login_navigation_moves_from_taxnest_aliases(): void
+    public function test_public_auth_navigation_moves_from_taxnest_aliases(): void
     {
         $headers = ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document'];
 
         foreach (['taxnest.com.pk', 'www.taxnest.com.pk', 'www.taxnest.pk'] as $host) {
-            foreach (['/pos/login', '/fbr-pos/login'] as $path) {
+            foreach (['/login', '/register', '/admin/login', '/pos/login', '/pos/register', '/fbr-pos/login', '/fbr-pos/register'] as $path) {
                 $this->get("https://{$host}{$path}", $headers)
                     ->assertStatus(302)
                     ->assertRedirect('https://taxnest.pk'.$path);

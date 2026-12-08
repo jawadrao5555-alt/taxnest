@@ -138,8 +138,7 @@ final class DistributionStockLedger
         }
 
         $seen = [];
-        $result = [];
-        foreach ($lines as $index => $line) {
+        foreach ($lines as $line) {
             if (! is_array($line) || ! isset($line['unit_id']) || ! is_int($line['unit_id']) || $line['unit_id'] < 1
                 || ! isset($line['ordered'], $line['received'], $line['damaged'])
                 || ! is_string($line['ordered']) || ! is_string($line['received']) || ! is_string($line['damaged'])) {
@@ -150,8 +149,15 @@ final class DistributionStockLedger
                 throw ValidationException::withMessages(['lines' => 'A unit may appear only once in this preview.']);
             }
             $seen[$unitId] = true;
-            $unit = DB::table('distribution_item_units')->where('company_id', $companyId)
-                ->where('id', $unitId)->first(['item_id', 'code', 'base_units_per_unit']);
+        }
+        // Read the bounded conversion set together so a concurrent edit cannot
+        // mix old and new factors across lines in one advisory preview.
+        $units = DB::table('distribution_item_units')->where('company_id', $companyId)
+            ->whereIn('id', array_keys($seen))->get(['id', 'item_id', 'code', 'base_units_per_unit'])->keyBy('id');
+        $result = [];
+        foreach ($lines as $index => $line) {
+            $unitId = $line['unit_id'];
+            $unit = $units->get($unitId);
             abort_unless($unit, 404);
             $factor = (int) $unit->base_units_per_unit;
             if ($factor < 1) {

@@ -24,11 +24,19 @@ class DistributionStockLedgerTest extends TestCase
     {
         [$actor, $warehouse, $item, $units] = $this->tenant('PREVIEW-ONE');
         $ledger = new DistributionStockLedger;
+        $unitReads = 0;
+        DB::listen(function ($query) use (&$unitReads): void {
+            if (str_contains(strtolower($query->sql), 'distribution_item_units')
+                && str_starts_with(strtolower(ltrim($query->sql)), 'select')) {
+                $unitReads++;
+            }
+        });
         $preview = $ledger->previewGoodsReceipt($actor, $warehouse, [
             ['unit_id' => $units['carton'], 'ordered' => '2', 'received' => '1.25', 'damaged' => '0.25'],
             ['unit_id' => $units['pack'], 'ordered' => '1', 'received' => '1', 'damaged' => '0'],
             ['unit_id' => $units['piece'], 'ordered' => '1', 'received' => '2', 'damaged' => '0'],
         ]);
+        $this->assertSame(1, $unitReads);
         $this->assertSame([$item, $item, $item], array_column($preview, 'item_id'));
         $this->assertSame([24, 6, 1], array_column($preview, 'base_units_per_unit'));
         $this->assertSame([48, 6, 1], array_column($preview, 'ordered_base_units'));

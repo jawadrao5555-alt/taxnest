@@ -68,23 +68,23 @@ mean release-ready; the bulk review applies the rules above.
 | #430 | Draft / represented by released #433 | `a5f4c043f83d846da48b32192bc4ee982d3c286c` | Earlier consolidation of PRs #400–#430 |
 | #434 | Draft | `f5cbdfad4963695842a27efca8b02a1003b23075` | HR Phase 01 — foundation and employee directory |
 | #435 | Draft | `360a593c1017c05e4c41fa1f10d265f050f8696d` | HR Phase 02 — attendance and shift engine |
-| #436 | Draft | `be3acf86418dfcc99c8c872d5f4948953959094e` | HR Phase 03 — mobile apps and duty location |
-| #437 | Draft | `1aa8f8a7add6aa97929538094974eb8ac45a6205` | HR Phase 04 — leave, exits and incident review |
-| #438 | Draft | `333b4abb35cd33047e19eec1085f1f9e93244a52` | HR Phase 05 — payroll and bonus |
-| #439 | Draft | `67dc4a47f16ab7303ca34ece997a33fc8684c48a` | HR Phase 06 — biometric device integration |
-| #440 | Draft | `ebe3a39878012474003bdef6d7fcf0b28c41085a` | HR Phase 07 — subscriptions and TaxNest integrations |
+| #436 | Draft / helper on main; mobile and duty GPS missing | `be3acf86418dfcc99c8c872d5f4948953959094e` | HR Phase 03 — mobile apps and duty location |
+| #437 | Draft / helper on main; exit and incident workflows missing | `1aa8f8a7add6aa97929538094974eb8ac45a6205` | HR Phase 04 — leave, exits and incident review |
+| #438 | Draft / helper on main; payroll policy and acceptance pending | `333b4abb35cd33047e19eec1085f1f9e93244a52` | HR Phase 05 — payroll and bonus |
+| #439 | Draft / helper on main; biometric adapter missing | `67dc4a47f16ab7303ca34ece997a33fc8684c48a` | HR Phase 06 — biometric device integration |
+| #440 | Draft / helper on main; commercial entitlement missing | `ebe3a39878012474003bdef6d7fcf0b28c41085a` | HR Phase 07 — subscriptions and TaxNest integrations |
 | #441 | Draft / Android field acceptance tracker | `7881c8b7f07d90d57b05395352ac9e09a3959b72` | Android install and tutorial acceptance |
 | #442 | Draft / plan | `ab88b5f6da42bde12438b84ad213b5436e3f4efb` | FBR SRO 2271 and Annex-C verification |
 | #444 | Draft / phase 1 planning | `5b58fbce7c5cc0447bf1c05072dc6e71ed24f0ee` | Laboratory ERP Phase 1 |
 | #446 | Draft / phase 3 planning | `d4d98b14a616088c39b32af5efcce928b3b697f1` | Laboratory ERP Phase 3 |
-| #447 | Draft / prior-base CI green; report designer pending | `2d5d4cda927cbfea6676f5559da41e3c7e2e62b1` | Laboratory ERP Phase 4 |
+| #447 | Draft / new Lab code; behind main, CI and clinical acceptance pending | `01cfd915f1f6b8f8c3dcde091ef648317f12c9c3` | Laboratory ERP Phase 4 |
 | #448 | Draft / reusable panels represented on main; wider Phase 5 pending | `8ede7a0374110329c58f5699754a218d5735461b` | Laboratory ERP Phase 5 |
 | #449 | Draft / phase 6 planning | `4df8b7a5914b5793819f5d088ecc96a2fe9948b1` | Laboratory ERP Phase 6 |
 | #451 | Draft / phase 8 planning | `4dc2974a8992386c04e0b694936ca5257e6a938f` | Laboratory ERP Phase 8 |
 | #453 | Draft / phase 10 planning | `1c4002ee9f1152c052dd7b5023b8e652f077fcd0` | Laboratory ERP Phase 10 |
 | #456 | Draft / already merged duplicate | `475904fb6e0c5d9fa7e545fddf452fbc58489eb1` | DI Phase 4 — per-unit and mixed-rate invoices |
 | #472 | Draft / represented by #476 with later main adaptations | `e3a0ca361d30528a635ddbaaeccbce3949723033` | Product Company IDs and Agent pairing |
-| #478 | Draft / prior-base CI green; commercial and device acceptance pending | `ff9f95e3bb4b749b4d79efab4dea78fe69aa15d4` | TaxNest HR & Attendance commercial release |
+| #478 | Draft / current main, fresh CI and HR acceptance pending | `cd6a86b3ea3f252516e0e19eac119a8d6fac727f` | TaxNest HR & Attendance commercial release |
 | #481 | Draft / synthetic implementation superseded on main | `8eadf05bcdbdf52c3a2d9115ffa7677a6ced743d` | Enterprise 360 Monitor financial projection |
 | #485 | Draft / register | `f7ccccb88a97d7fc51cf11145f04cb61946f7dbf` | Advanced ERP development and release scopes |
 | #499 | Draft / roadmap | `7419cc0e079703e97f09cd2ad76b90a417a5fdd9` | TaxNest Connect roadmap and safety gates |
@@ -618,14 +618,14 @@ Collected from GitHub against `main` `fc7b0db62f0f2190546287a0a46c4cb2d1666e62`.
 | #442 | 37 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45239669796) |
 | #444 | 37 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341735161) |
 | #446 | 37 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341847414) |
-| #447 | 2 | behind | 20 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007964236) |
+| #447 | 2 | behind | 20 | [queued](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48077677055) |
 | #448 | 20 | dirty | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46477196318) |
 | #449 | 37 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341863161) |
 | #451 | 37 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341872457) |
 | #453 | 37 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341882323) |
 | #456 | 26 | dirty | 23 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909269), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909262), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909237) |
 | #472 | 26 | dirty | 30 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138430), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138484), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138439) |
-| #478 | 2 | behind | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007897404) |
+| #478 | 0 | blocked | 16 | [queued](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48078288749) |
 | #481 | 21 | dirty | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46239983345) |
 | #485 | 23 | behind | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46128167023) |
 | #499 | 17 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46674536807) |
@@ -724,6 +724,26 @@ Collected from GitHub against `main` `fc7b0db62f0f2190546287a0a46c4cb2d1666e62`.
   commit provenance is in the PR description. No source branch changed.
 - The candidate changes only this manifest. No conflict resolution or
   runtime rollback is needed. Revert the manifest commit to undo the edits.
+
+### Lab and HR source advances
+
+- #447 advanced to `01cfd915f1f6b8f8c3dcde091ef648317f12c9c3`.
+  The new commit guards formula orders against renamed source codes and changes
+  the order workflow and its regression test. It is two commits behind main.
+  Current-base CI, report designer, and clinical acceptance are still open.
+- #478 advanced to `cd6a86b3ea3f252516e0e19eac119a8d6fac727f`.
+  The new commit preserves employee identity across leave and payroll history.
+  Its diff against current main is 16 HR paths. The intervening POS and email
+  releases are baseline history. Fresh CI and HR acceptance remain pending.
+- #436–#440 add no missing helper code. The roadmap audits identify the
+  actual work for mobile/duty GPS, office exits/incidents, payroll policy,
+  biometric devices, and independent billing/entitlements.
+  Evidence: [#436](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7519721299),
+  [#437/#438](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7519755495),
+  [#439/#440](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7519791011).
+- No source slice is ready to integrate. Verified the refreshed 460-SHA
+  inventory and the 51 current source comparisons. This update affects only
+  the manifest. Revert this manifest commit if rollback is needed.
 
 ## Daily reconciliation checklist
 

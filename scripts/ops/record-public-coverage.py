@@ -58,9 +58,13 @@ def pin(db, key, value):
         raise ValueError
 
 
+def event_id(location_id, kind, value):
+    return hashlib.sha256(json.dumps([location_id, SCOPE, kind, value]).encode()).hexdigest()
+
+
 def add_event(db, location_id, kind, stamp, created):
     value = fixed(stamp)
-    key = hashlib.sha256(json.dumps([location_id, SCOPE, kind, value]).encode()).hexdigest()
+    key = event_id(location_id, kind, value)
     expected = (SCOPE, kind, value)
     saved = db.execute("SELECT url, kind, stamp FROM events WHERE id=?", (key,)).fetchone()
     if saved is not None:
@@ -121,16 +125,25 @@ def record(db, max_gap_seconds, as_of, since=None):
         if start >= end or (previous_sample is None and stamps and start > stamps[0]):
             raise ValueError
 
+        gap = timedelta(seconds=max_gap_seconds)
         previous = previous_sample or start
-        for current in stamps:
-            if (current - previous).total_seconds() > max_gap_seconds:
-                add_event(db, location_id, "coverage_missing",
-                          previous + timedelta(seconds=max_gap_seconds), created)
+        for index, current in enumerate(stamps):
+            threshold = previous + gap
+            if current > threshold:
+                add_event(db, location_id, "coverage_missing", threshold, created)
                 add_event(db, location_id, "coverage_resumed", current, created)
+            elif index == 0 and saved_check is not None and parse_stamp(saved_check[0]) > threshold:
+                # A sample collected on time can be ingested after a gap alert.
+                # Close that alert after its timestamp, even if the sample predates it.
+                key = event_id(location_id, "coverage_missing", fixed(threshold))
+                saved = db.execute("SELECT url, kind, stamp FROM events WHERE id=?", (key,)).fetchone()
+                if saved != (SCOPE, "coverage_missing", fixed(threshold)):
+                    raise ValueError
+                resumed_at = threshold + timedelta(microseconds=1)
+                add_event(db, location_id, "coverage_resumed", resumed_at, created)
             previous = current
-        if (end - previous).total_seconds() > max_gap_seconds:
-            add_event(db, location_id, "coverage_missing",
-                      previous + timedelta(seconds=max_gap_seconds), created)
+        if end - previous > gap:
+            add_event(db, location_id, "coverage_missing", previous + gap, created)
 
         if stamps:
             sample_value = fixed(stamps[-1])

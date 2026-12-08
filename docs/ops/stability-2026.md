@@ -138,7 +138,9 @@ The first call pins the gap limit and monitoring start in that journal. Later
 calls may omit `--since`, but `--as-of` must move forward. A silence longer than
 the limit creates one `coverage_missing` event at the threshold. The first later
 sample creates one `coverage_resumed` event. Historical gaps between retained
-samples are reconstructed the same way. Replays are idempotent, and changing the
+samples are reconstructed the same way. An on-time sample imported after a gap
+alert also closes that alert. Its recovery event sorts immediately after the
+missing event so sending or replaying both preserves their order. Replays are idempotent, and changing the
 gap policy or moving the cutoff backwards fails closed.
 
 This command can initialize a new private journal before the first probe. It

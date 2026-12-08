@@ -53,6 +53,17 @@ class CoverageIncidentTest(unittest.TestCase):
                          [("coverage_resumed", "2026-12-05T00:03:00.000000+00:00")])
         self.assertEqual(self.journal.stat().st_mode & 0o077, 0)
 
+    def test_delayed_on_time_sample_closes_an_already_reported_gap(self):
+        self.observe(observed(1))
+        missing = self.coverage("2026-12-05T00:02:10+00:00")
+        self.assertEqual([event["kind"] for event in missing], ["coverage_missing"])
+        self.observe(observed(2))
+
+        resumed = self.coverage("2026-12-05T00:02:15+00:00")
+        self.assertEqual([event["kind"] for event in resumed], ["coverage_resumed"])
+        self.assertGreater(resumed[0]["utc"], missing[0]["utc"])
+        self.assertEqual(self.coverage("2026-12-05T00:02:20+00:00"), [])
+
     def test_internal_gap_and_current_silence_are_reconstructed_once(self):
         self.observe(observed(1))
         self.observe(observed(4))

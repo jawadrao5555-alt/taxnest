@@ -298,6 +298,11 @@ esac
                 self.assert_rejected(result, "database dump structure is unsafe or incomplete")
                 self.assertFalse(scratch_created)
 
+        sql = b"-- MariaDB dump 10.19\nCREATE TABLE `migrations` (`id` int);\n  USE `taxnest`;\n"
+        result, scratch_created = self.run_mock_restore("migrations\t1\n", sql=sql)
+        self.assert_rejected(result, "database dump structure is unsafe or incomplete")
+        self.assertFalse(scratch_created)
+
     def test_qualified_table_target_cannot_escape_scratch_database(self):
         for target in (b"`other_db`.`invoices`", b"`other_db`.invoices"):
             with self.subTest(target=target):
@@ -319,6 +324,10 @@ esac
             b"INSERT INTO `other_db`.`invoices` VALUES (1);",
             b"UPDATE `other_db`.`invoices` SET `id`=1;",
             b"DELETE FROM `other_db`.`invoices`;",
+            b"DROP TABLE other_db.invoices;",
+            b"INSERT INTO other_db.invoices VALUES (1);",
+            b"UPDATE other_db.invoices SET `id`=1;",
+            b"DELETE FROM other_db.invoices;",
         ):
             with self.subTest(sql=unsafe):
                 sql = b"-- MariaDB dump 10.19\n" + unsafe + b"\nCREATE TABLE `migrations` (`id` int);\n"

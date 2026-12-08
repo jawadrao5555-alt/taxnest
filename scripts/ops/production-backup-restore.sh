@@ -221,12 +221,12 @@ if ! gzip -dc -- "$dump" | LC_ALL=C awk '
         # its beginning allows a switch after a valid CREATE TABLE to escape
         # the named scratch database. The backup format does not need such
         # switches, so fail closed before creating the scratch database.
-        if (statement ~ /(^|;[[:space:]]*)(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE)([[:space:]]|`)/ || statement ~ /^[[:space:]]*\\[.]/) bad = 1
+        if (statement ~ /(^[[:space:]]*|;[[:space:]]*)(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE)([[:space:]]|`)/ || statement ~ /^[[:space:]]*\\[.]/) bad = 1
         # A qualified table target ignores the database selected on the mysql
         # command line. The single-database backup never emits one; reject it
         # before scratch creation rather than writing to another schema.
-        if (statement ~ /(^|;[[:space:]]*)(CREATE|DROP|ALTER|TRUNCATE)[[:space:]]+(TEMPORARY[[:space:]]+)?TABLE[[:space:]]+(IF[[:space:]]+(NOT[[:space:]]+)?EXISTS[[:space:]]+)?`[^`]+`[[:space:]]*[.]/) bad = 1
-        if (statement ~ /(^|;[[:space:]]*)((INSERT|REPLACE)[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+`[^`]+`[[:space:]]*[.]/) bad = 1
+        if (statement ~ /(^[[:space:]]*|;[[:space:]]*)(CREATE|DROP|ALTER|TRUNCATE)[[:space:]]+(TEMPORARY[[:space:]]+)?TABLE[[:space:]]+(IF[[:space:]]+(NOT[[:space:]]+)?EXISTS[[:space:]]+)?(`[^`]+`|[A-Z_][A-Z0-9_]*)[[:space:]]*[.]/) bad = 1
+        if (statement ~ /(^[[:space:]]*|;[[:space:]]*)((INSERT|REPLACE)[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+(`[^`]+`|[A-Z_][A-Z0-9_]*)[[:space:]]*[.]/) bad = 1
         # Split CREATE TABLE targets are not emitted by this backup command.
         # Refuse them instead of allowing a schema qualifier on the next line.
         if (statement ~ /^[[:space:]]*CREATE[[:space:]]+(TEMPORARY[[:space:]]+)?TABLE([[:space:]]|$)/ && statement !~ /^[[:space:]]*CREATE[[:space:]]+(TEMPORARY[[:space:]]+)?TABLE[[:space:]]+(IF[[:space:]]+NOT[[:space:]]+EXISTS[[:space:]]+)?`[A-Z0-9_]+`[[:space:]]*\(/) bad = 1

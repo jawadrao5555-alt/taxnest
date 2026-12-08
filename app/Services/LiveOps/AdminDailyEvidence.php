@@ -43,7 +43,10 @@ final class AdminDailyEvidence
                     continue;
                 }
                 $companies = Company::query()->whereIn('product_type', NestErps::storedTypesFor($product))->select('id');
-                if ($product === 'erps' && str_starts_with($key, 'health.') && str_starts_with($table, 'health_')) {
+                // Shared tables (audit, notifications, support and backups) also
+                // contain other ERP verticals. A healthcare source must never
+                // count a school or future vertical as healthcare activity.
+                if ($product === 'erps' && str_starts_with($key, 'health.')) {
                     $hasVertical ??= Schema::hasColumn('companies', NestErps::VERTICAL_COLUMN);
                     if (! $hasVertical) {
                         continue;

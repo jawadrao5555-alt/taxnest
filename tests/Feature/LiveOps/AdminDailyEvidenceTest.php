@@ -5,9 +5,32 @@ namespace Tests\Feature\LiveOps;
 use App\Services\LiveOps\AdminDailyEvidence;
 use App\Services\LiveOps\ProbeHistory;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
 
 class AdminDailyEvidenceTest extends LiveOpsTestCase
 {
+    public function test_healthcare_shared_audit_evidence_excludes_other_erp_verticals(): void
+    {
+        Schema::table('companies', fn (Blueprint $table) => $table->string('erps_vertical')->nullable());
+        Schema::create('audit_logs', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->timestamp('created_at');
+        });
+        $health = $this->makeCompany('Health', ['product_type' => 'erps', 'erps_vertical' => 'health']);
+        $legacyHealth = $this->makeCompany('Legacy health', ['product_type' => 'health']);
+        $school = $this->makeCompany('School', ['product_type' => 'erps', 'erps_vertical' => 'school']);
+        foreach ([$health, $legacyHealth, $school] as $company) {
+            DB::table('audit_logs')->insert(['company_id' => $company, 'created_at' => now()]);
+        }
+
+        $date = now()->toDateString();
+        $source = app(AdminDailyEvidence::class)->read(['date_from' => $date, 'date_to' => $date])['sources']['health.platform_audit'];
+        $this->assertSame('Recorded', $source['state']);
+        $this->assertSame(2, $source['count']);
+    }
+
     public function test_shared_product_tables_are_inspected_once_per_report_and_counts_are_bounded(): void
     {
         $company = $this->makeCompany('Synthetic');

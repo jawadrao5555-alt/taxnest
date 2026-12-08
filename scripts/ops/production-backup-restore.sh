@@ -169,9 +169,12 @@ sevenzip="$(find_7zip)"
 [[ -t 0 ]] || { echo "ERROR: archive password must be entered interactively." >&2; exit 2; }
 work="$(mktemp -d "$backup_dir/.restore-work.XXXXXX")"; trap 'rm -rf -- "$work"' EXIT
 "$sevenzip" t -bb0 -- "$ARCHIVE"
-mapfile -t members < <("$sevenzip" l -slt -- "$ARCHIVE" | awk -F ' = ' '/^Path = / { print $2 }' | tail -n +2 | LC_ALL=C sort)
+if ! members="$("$sevenzip" l -slt -- "$ARCHIVE" | awk -F ' = ' '/^Path = / { print $2 }' | tail -n +2 | LC_ALL=C sort)"; then
+    echo "ERROR: could not list archive members." >&2
+    exit 1
+fi
 expected_members=(backup-manifest.tsv database.sql.gz)
-[[ "$(printf '%s\n' "${members[@]}")" == "$(printf '%s\n' "${expected_members[@]}")" ]] || {
+[[ "$members" == "$(printf '%s\n' "${expected_members[@]}")" ]] || {
     echo "ERROR: archive must contain exactly the two fixed relative backup members." >&2
     exit 1
 }

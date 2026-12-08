@@ -168,7 +168,7 @@ class RestoreArchiveBindingTest(unittest.TestCase):
         result = self.run_restore(archive=unsafe, companion=unsafe + ".sha256")
         self.assert_rejected(result, "canonical absolute path")
 
-    def run_mock_restore(self, inventory):
+    def run_mock_restore(self, inventory, listing_exit=0):
         archive_dir = self.root / "archive-fixture"
         archive_dir.mkdir(exist_ok=True)
         dump = archive_dir / "database.sql.gz"
@@ -184,7 +184,8 @@ class RestoreArchiveBindingTest(unittest.TestCase):
 case "$1" in
     i) echo 7zAES ;;
     t) exit 0 ;;
-    l) printf 'Path = synthetic.7z\nPath = backup-manifest.tsv\nPath = database.sql.gz\n' ;;
+    l) printf 'Path = synthetic.7z\nPath = backup-manifest.tsv\nPath = database.sql.gz\n'
+       exit "$LISTING_EXIT" ;;
     x) cp -- "$ARCHIVE_FIXTURE/"* "${3#-o}/" ;;
     *) exit 20 ;;
 esac
@@ -223,6 +224,7 @@ esac
                     **os.environ,
                     "PATH": f"{mock_bin}:{os.environ['PATH']}",
                     "ARCHIVE_FIXTURE": str(archive_dir),
+                    "LISTING_EXIT": str(listing_exit),
                     "SCRATCH_CREATED": str(marker),
                 },
                 stdin=terminal,
@@ -232,6 +234,12 @@ esac
             os.close(terminal)
             os.close(master)
         return result, marker.exists()
+
+    def test_failed_archive_listing_cannot_reach_scratch_creation(self):
+        result, scratch_created = self.run_mock_restore("invoices\t2\nmigrations\t1\n", listing_exit=1)
+        self.assert_rejected(result, "could not list archive members")
+        self.assertFalse(scratch_created)
+        self.assertNotIn("DONE", result.stdout)
 
     def test_restore_rejects_incomplete_or_ambiguous_count_manifest_before_create(self):
         for inventory in (

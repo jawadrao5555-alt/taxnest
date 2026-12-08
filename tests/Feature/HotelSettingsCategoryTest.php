@@ -126,7 +126,7 @@ class HotelSettingsCategoryTest extends TestCase
             ->assertDontSee('downloads/NestPOS-Print-Extension.zip', false);
         $this->get('/pos/browser-print-check?paper=58mm')->assertOk()
             ->assertSee('data-browser-print-check="58mm"', false)
-            ->assertSee('No sale, tax invoice, print queue or fiscal submission is created.')
+            ->assertSee(__('pos.cloud_browser_print_sample_notice'))
             ->assertDontSee($company->name)
             ->assertHeader('Cache-Control', 'private, no-store');
         $this->get('/pos/browser-print-check?paper=bad')->assertNotFound();

@@ -239,7 +239,11 @@ class AgentController extends Controller
             $monitoring['reported_at'] = now()->toIso8601String();
             $queue = is_array($diagnostics['queue'] ?? null) ? $diagnostics['queue'] : [];
             if (array_key_exists('pending_callbacks', $queue)) {
-                $monitoring['pending_callbacks'] = min(100000, max(0, (int) $queue['pending_callbacks']));
+                $pendingCallbacks = $queue['pending_callbacks'];
+                if (is_int($pendingCallbacks)
+                    || (is_string($pendingCallbacks) && preg_match('/^\d+$/D', $pendingCallbacks))) {
+                    $monitoring['pending_callbacks'] = min(100000, (int) $pendingCallbacks);
+                }
             }
             $lastSync = $this->safeAgentDiagnosticTime($queue['last_sync_at'] ?? null);
             if ($lastSync !== null) {

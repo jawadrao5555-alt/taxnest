@@ -315,6 +315,24 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
         $this->assertSame('2026-08-01T10:00:00+00:00', $counterB->monitoring['last_successful_sync_at']);
         $this->assertSame(1, $otherCounterA->monitoring['pending_callbacks']);
 
+        // Invalid diagnostics retain the last useful value for this device;
+        // they must not coerce to zero or affect another counter or tenant.
+        foreach (['private-marker', -2] as $invalidPendingCallbacks) {
+            $beat('test-agent-key-1209', [
+                'device_uid' => 'counter-a',
+                'version' => '1.9.0',
+                'agent_diagnostics' => [
+                    'queue' => ['pending_callbacks' => $invalidPendingCallbacks],
+                ],
+            ]);
+        }
+        $counterA->refresh();
+        $counterB->refresh();
+        $otherCounterA->refresh();
+        $this->assertSame(4, $counterA->monitoring['pending_callbacks']);
+        $this->assertSame(9, $counterB->monitoring['pending_callbacks']);
+        $this->assertSame(1, $otherCounterA->monitoring['pending_callbacks']);
+
         // A successful update clears only this counter's attempt. Omitting a
         // new sync timestamp retains its last known successful sync.
         $beat('test-agent-key-1209', [

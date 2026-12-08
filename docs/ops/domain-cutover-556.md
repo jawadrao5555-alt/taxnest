@@ -50,6 +50,7 @@ Repeat with next_after until null. Sum disjoint pages. Exit 1 means incomplete e
 Maintain a reviewed public path map. Exclude API, callbacks, auth/session flows, signed URLs, offline sync, ACME and non-GET/HEAD requests from blanket redirects. Trial each eligible mapping with 302 and short/no caching. Check the final page content and canonical link, escaped paths, repeated query keys, HTTP entry and HTTPS. Promote only verified mappings to 301/308. Permanent responses can remain cached after rollback.
 
     python3 scripts/ops/domain_redirect_check.py trial /download
+    python3 scripts/ops/domain_redirect_check.py trial /downloads/taxnest-pos.apk /downloads/taxnest-fbr-pos.apk /downloads/taxnest-waiter.apk /downloads/taxnest-rider.apk /downloads/taxnest-di.apk /downloads/taxnest-caller.apk /downloads/taxnest-caller-plus.apk
     python3 scripts/ops/domain_redirect_check.py permanent /download
     (cd scripts/ops && python3 -m unittest test_domain_redirect_check)
 

@@ -2,10 +2,16 @@ import json
 import unittest
 from unittest.mock import patch
 
-from domain_redirect_check import probe
+from domain_redirect_check import PUBLIC_APKS, probe
 
 
 class RedirectTest(unittest.TestCase):
+    def test_only_allowlisted_public_apks_can_be_probed(self):
+        self.assertEqual(len(PUBLIC_APKS), 7)
+        self.assertEqual(len(set(PUBLIC_APKS)), 7)
+        self.assertIn("/downloads/taxnest-caller-plus.apk", PUBLIC_APKS)
+        self.assertNotIn("/downloads/taxnest-agent.exe", PUBLIC_APKS)
+
     @patch("domain_redirect_check.subprocess.run")
     def test_exact_mapping_protocol_and_tls(self, run):
         target = "https://taxnest.pk/download?a=%2F&b=2"

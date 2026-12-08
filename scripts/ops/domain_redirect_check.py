@@ -5,6 +5,10 @@ import subprocess
 
 PRIMARY = "https://taxnest.pk"
 ALIASES = ("taxnest.com.pk", "www.taxnest.com.pk", "www.taxnest.pk")
+PUBLIC_APKS = tuple(
+    "/downloads/taxnest-" + app + ".apk"
+    for app in ("pos", "fbr-pos", "waiter", "rider", "di", "caller", "caller-plus")
+)
 
 
 def probe(url, protocol, expected, target=None):
@@ -32,7 +36,7 @@ def probe(url, protocol, expected, target=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["trial", "permanent"])
-    parser.add_argument("paths", nargs="+", choices=["/", "/download"])
+    parser.add_argument("paths", nargs="+", choices=["/", "/download", *PUBLIC_APKS])
     args = parser.parse_args()
     expected = {"302"} if args.phase == "trial" else {"301", "308"}
     failed = False

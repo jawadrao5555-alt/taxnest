@@ -1522,6 +1522,17 @@ async function deliveryContactSearchWorkflow(page,t,v) {
     const root=document.querySelector('[data-tn-sale-root]');const d=root&&window.Alpine?.$data(root);
     return d&&!d.localBillsLoading&&d.pendingDeliveryBills().length===2&&d.staleDeliveryBills().length===1;
   },null,{timeout:15000});
+  const pendingAction=page.locator('[data-tn-delivery-action="pending"]:visible').first();
+  const boardAction=page.locator('[data-tn-delivery-action="board"]:visible').first();
+  await pendingAction.waitFor({state:'visible'});
+  await boardAction.waitFor({state:'visible'});
+  const pendingLabel=pendingAction.locator('span').first();
+  const boardLabel=boardAction.locator('span').first();
+  if(!await pendingLabel.isVisible()||await pendingLabel.innerText()!=='Pending Deliveries')
+    throw new Error('Pending Deliveries label is not visibly distinct at '+v.width+'px');
+  if(!await boardLabel.isVisible()||await boardLabel.innerText()!=='Delivery Board')
+    throw new Error('Delivery Board label is not visibly distinct at '+v.width+'px');
+  await saveEvidenceScreenshot(page,'delivery-actions-distinct-'+v.width);
   let clicked=false;
   for(const button of await open.all())if(await button.isVisible()){await button.click();clicked=true;break;}
   if(!clicked)throw new Error('Actual delivery popup button unavailable');

@@ -389,6 +389,28 @@ class PosDeliveryBoardModalGuardTest extends TestCase
 
         foreach (['pos', 'fbr-pos'] as $surface) {
             $blade = file_get_contents(resource_path("views/{$surface}/universal.blade.php"));
+            $this->assertSame(2, substr_count($blade, 'data-tn-delivery-action="pending"'),
+                "{$surface} must expose stable desktop and mobile Pending Deliveries actions for browser acceptance.");
+            $this->assertSame(2, substr_count($blade, 'data-tn-delivery-action="board"'),
+                "{$surface} must expose stable desktop and mobile Delivery Board actions for browser acceptance.");
+
+            preg_match(
+                '/<button[^>]*data-tn-delivery-action="pending"[^>]*class="[^"]*md:hidden[^"]*"[^>]*>.*?<span([^>]*)>\{\{ __\(\'pos\.pending_deliveries\'\) \}\}<\/span>/s',
+                $blade,
+                $mobilePending
+            );
+            preg_match(
+                '/<button[^>]*data-tn-delivery-action="board"[^>]*class="[^"]*md:hidden[^"]*"[^>]*>.*?<span([^>]*)>\{\{ __\(\'pos\.deliveries_board\'\) \}\}<\/span>/s',
+                $blade,
+                $mobileBoard
+            );
+            $this->assertNotEmpty($mobilePending, "{$surface} mobile Pending Deliveries label must remain present.");
+            $this->assertNotEmpty($mobileBoard, "{$surface} mobile Delivery Board label must remain present.");
+            $this->assertStringNotContainsString('hidden', $mobilePending[1] ?? '',
+                "{$surface} mobile Pending Deliveries label must stay visible below the sm breakpoint.");
+            $this->assertStringNotContainsString('hidden', $mobileBoard[1] ?? '',
+                "{$surface} mobile Delivery Board label must stay visible below the sm breakpoint.");
+
             preg_match_all(
                 '/<button[^>]*onclick="tnOpenDeliveryBoard\(\)"[^>]*>(.*?)<\/button>/s',
                 $blade,

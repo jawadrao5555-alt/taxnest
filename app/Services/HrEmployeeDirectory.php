@@ -68,9 +68,16 @@ final class HrEmployeeDirectory
             $this->access->membership($organizationId, $actorUserId, 'employee.write', lock: true);
             $employee = HrEmployee::query()->where('organization_id', $organizationId)->lockForUpdate()->findOrFail($employeeId);
             if (array_key_exists('user_id', $data) && (int) $data['user_id'] !== (int) $employee->user_id) {
-                if ($employee->user_id && \App\Models\HrShiftAssignment::query()->where('organization_id', $organizationId)
-                    ->where('employee_id', $employeeId)->exists()) {
-                    throw ValidationException::withMessages(['user_id' => 'An account linked to a shift history cannot be replaced.']);
+                if ($employee->user_id && (
+                    DB::table('hr_shift_assignments')->where('organization_id', $organizationId)
+                        ->where('employee_id', $employeeId)->exists()
+                    || DB::table('hr_leave_requests')->where('organization_id', $organizationId)
+                        ->where('employee_id', $employeeId)->exists()
+                    || DB::table('hr_payroll_lines')->join('hr_payroll_periods', 'hr_payroll_periods.id', '=', 'hr_payroll_lines.period_id')
+                        ->where('hr_payroll_periods.organization_id', $organizationId)
+                        ->where('hr_payroll_lines.employee_id', $employeeId)->exists()
+                )) {
+                    throw ValidationException::withMessages(['user_id' => 'An account linked to attendance, leave or payroll history cannot be replaced.']);
                 }
                 $this->validateLinkedUser($organizationId, $data['user_id']);
             }

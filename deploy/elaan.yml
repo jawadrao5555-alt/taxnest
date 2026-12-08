@@ -1,7 +1,6 @@
-title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
-audience: pos
+title: "TaxNest mein email delivery ki jaanch behtar"
+audience: all
 type: improvement
 points:
-  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
-  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
-  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."
+  - "TaxNest Admin ab ek chunay hue email address par test bhej kar delivery check kar sakta hai."
+  - "Aapko apni email settings badalne ki zaroorat nahi."

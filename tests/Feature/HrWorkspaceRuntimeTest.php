@@ -267,6 +267,50 @@ final class HrWorkspaceRuntimeTest extends TestCase
         );
     }
 
+    public function test_employee_account_reassignment_preserves_leave_and_payroll_identity_history(): void
+    {
+        $workspace = $this->workspace('Fictional historical directory');
+        $outside = $this->workspace('Fictional other directory');
+        $owner = $this->member($workspace, 'owner');
+        $first = $this->member($workspace, 'employee');
+        $replacement = $this->member($workspace, 'employee');
+        $leaveProfile = $this->profile($workspace, $first, 'Leave history fixture');
+        $payrollProfile = $workspace->employees()->create(['employee_number' => 'PAY-1', 'full_name' => 'Payroll history fixture',
+            'user_id' => $this->member($workspace, 'employee')->id]);
+        $payrollUserId = $payrollProfile->user_id;
+        $base = '/hr/workspaces/'.$workspace->id;
+
+        $this->actingAs($first, 'hr')->post($base.'/leave', [
+            'request_key' => (string) Str::uuid(), 'starts_on' => '2027-02-01', 'ends_on' => '2027-02-01',
+            'category' => 'unpaid',
+        ])->assertRedirect();
+        $this->actingAs($owner, 'hr')->patchJson($base.'/employees/'.$leaveProfile->id, ['user_id' => $replacement->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('user_id');
+        $this->assertSame($first->id, $leaveProfile->refresh()->user_id);
+
+        $this->post($base.'/payroll', ['month' => '2027-02'])->assertRedirect();
+        $period = $workspace->payrollPeriods()->sole();
+        $this->post($base.'/payroll/'.$period->id.'/lines', [
+            'version' => 1, 'employee_id' => $payrollProfile->id, 'basic' => '100.00',
+            'allowances' => '0', 'overtime' => '0', 'deductions' => '0', 'bonus' => '0',
+        ])->assertRedirect();
+        $this->patchJson($base.'/employees/'.$payrollProfile->id, ['user_id' => $replacement->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('user_id');
+
+        $outsideOwner = $this->member($outside, 'owner');
+        $outsideProfile = $this->profile($outside, $outsideOwner, 'Other tenant history fixture');
+        $outside->payrollPeriods()->create(['month' => '2027-02-01'])->lines()->create([
+            'employee_id' => $outsideProfile->id, 'employee_number' => $outsideProfile->employee_number,
+            'employee_name' => $outsideProfile->full_name, 'basic_minor' => 100, 'allowances_minor' => 0,
+            'overtime_minor' => 0, 'deductions_minor' => 0, 'bonus_minor' => 0, 'net_minor' => 100,
+        ]);
+        $cleanProfile = $workspace->employees()->create(['employee_number' => 'CLEAN-1', 'full_name' => 'No history fixture',
+            'user_id' => $this->member($workspace, 'employee')->id]);
+        $this->patch($base.'/employees/'.$cleanProfile->id, ['user_id' => $replacement->id])->assertRedirect($base);
+        $this->assertSame($replacement->id, $cleanProfile->refresh()->user_id);
+        $this->assertSame($payrollUserId, $payrollProfile->refresh()->user_id);
+    }
+
     public function test_employee_attendance_is_scoped_uses_policy_snapshots_and_retries_are_safe(): void
     {
         $this->travelTo(CarbonImmutable::parse('2027-01-04 14:00:00', 'UTC'));

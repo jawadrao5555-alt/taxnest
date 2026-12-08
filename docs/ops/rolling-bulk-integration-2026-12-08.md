@@ -61,7 +61,7 @@ mean release-ready; the bulk review applies the rules above.
 | #394 | Draft | `f68330a7a6c642f940c4760f000403365e438837` | School/Hospital IMS and DI integration |
 | #395 | Draft | `39ec256c2c116b4cfe236d074b7a918bfe0905ed` | Standalone category UX, reporting and franchise safety |
 | #403 | Open / roadmap register | `b5a0e8ff41dd2b2cc5e17ac904122e6e86c55c13` | Audit follow-up and release evidence |
-| #417 | Draft | `e536ec10690c15387865f1143ad4a4d2807c18d0` | Restaurant POS, onboarding and Rider consolidation |
+| #417 | Draft / represented POS slices; wider acceptance pending | `e536ec10690c15387865f1143ad4a4d2807c18d0` | Restaurant POS, onboarding and Rider consolidation |
 | #423 | Draft / billing and lifecycle planning | `c3eccf1ab54affaa853e4993940b700fbf5d934a` | Bulk billing rollout and company lifecycle |
 | #428 | Draft / duplicate current main; exact CI green | `045652bf14a5a7bc62b510bb2fc8e7c6f124fc7e` | Two independent POS windows in TaxNest Agent |
 | #429 | Draft / scope register | `6ce9a3a2d1e9f24df213c9cf4a476a0238722ce7` | POS WhatsApp, receipt, KOT, numbering and QR Menu follow-ups |
@@ -77,14 +77,14 @@ mean release-ready; the bulk review applies the rules above.
 | #442 | Draft / plan | `ab88b5f6da42bde12438b84ad213b5436e3f4efb` | FBR SRO 2271 and Annex-C verification |
 | #444 | Draft / phase 1 planning | `5b58fbce7c5cc0447bf1c05072dc6e71ed24f0ee` | Laboratory ERP Phase 1 |
 | #446 | Draft / phase 3 planning | `d4d98b14a616088c39b32af5efcce928b3b697f1` | Laboratory ERP Phase 3 |
-| #447 | Draft / new commit in CI; report designer pending | `2d5d4cda927cbfea6676f5559da41e3c7e2e62b1` | Laboratory ERP Phase 4 |
+| #447 | Draft / exact CI green; report designer pending | `2d5d4cda927cbfea6676f5559da41e3c7e2e62b1` | Laboratory ERP Phase 4 |
 | #448 | Draft / reusable panels represented on main; wider Phase 5 pending | `8ede7a0374110329c58f5699754a218d5735461b` | Laboratory ERP Phase 5 |
 | #449 | Draft / phase 6 planning | `4df8b7a5914b5793819f5d088ecc96a2fe9948b1` | Laboratory ERP Phase 6 |
 | #451 | Draft / phase 8 planning | `4dc2974a8992386c04e0b694936ca5257e6a938f` | Laboratory ERP Phase 8 |
 | #453 | Draft / phase 10 planning | `1c4002ee9f1152c052dd7b5023b8e652f077fcd0` | Laboratory ERP Phase 10 |
 | #456 | Draft / already merged duplicate | `475904fb6e0c5d9fa7e545fddf452fbc58489eb1` | DI Phase 4 — per-unit and mixed-rate invoices |
 | #472 | Draft / core represented on main; conflicting residue | `e3a0ca361d30528a635ddbaaeccbce3949723033` | Product Company IDs and Agent pairing |
-| #478 | Draft / new commit in CI; commercial and device acceptance pending | `ff9f95e3bb4b749b4d79efab4dea78fe69aa15d4` | TaxNest HR & Attendance commercial release |
+| #478 | Draft / exact CI green; commercial and device acceptance pending | `ff9f95e3bb4b749b4d79efab4dea78fe69aa15d4` | TaxNest HR & Attendance commercial release |
 | #481 | Draft / synthetic implementation superseded on main | `8eadf05bcdbdf52c3a2d9115ffa7677a6ced743d` | Enterprise 360 Monitor financial projection |
 | #485 | Draft / register | `f7ccccb88a97d7fc51cf11145f04cb61946f7dbf` | Advanced ERP development and release scopes |
 | #499 | Draft / roadmap | `7419cc0e079703e97f09cd2ad76b90a417a5fdd9` | TaxNest Connect roadmap and safety gates |
@@ -618,14 +618,14 @@ Collected from GitHub against `main` `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 | #442 | 35 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45239669796) |
 | #444 | 35 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341735161) |
 | #446 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341847414) |
-| #447 | 0 | blocked | 20 | [in_progress](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007964236) |
+| #447 | 0 | clean | 20 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007964236) |
 | #448 | 18 | dirty | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46477196318) |
 | #449 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341863161) |
 | #451 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341872457) |
 | #453 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341882323) |
 | #456 | 24 | dirty | 23 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909269), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909262), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909237) |
 | #472 | 24 | dirty | 30 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138430), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138484), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138439) |
-| #478 | 0 | blocked | 16 | [in_progress](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007897404) |
+| #478 | 0 | clean | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007897404) |
 | #481 | 19 | dirty | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46239983345) |
 | #485 | 21 | behind | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46128167023) |
 | #499 | 15 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46674536807) |
@@ -651,6 +651,25 @@ Collected from GitHub against `main` `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 - This checkpoint changes the manifest only. No runtime conflict resolution
   or rollback is needed. Revert the manifest commit on the Draft branch if
   the recorded inventory needs to be rolled back.
+
+### Restaurant POS reconciliation
+
+- #417 at `e536ec10690c15387865f1143ad4a4d2807c18d0` remains Draft. Compared all 18 changed paths
+  against `main` `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`. 6 match exactly. Main already contains
+  the table-board refresh, address form and saved-address handling, report
+  scoping, and Reprint copy reviewed here. #433 and #477 trace the table-board
+  coverage. Keep the newer #509 customer-directory behavior: its card opens
+  all customers and the directory offers a separate Gone Quiet filter.
+- On that exact main commit, `node --test scripts/tests/restaurant-table-refresh.test.mjs
+  scripts/tests/delivery-address-state.test.mjs` passed all 32 tests.
+  The report confirms the targeted JavaScript behavior. Restaurant and B08
+  acceptance and signed Rider install-over remain open under #417.
+- The exact current Lab #447 and HR #478 commits listed above have now passed
+  eight required jobs each, including validate. Their feature and independently
+  verified acceptance requirements still gate integration.
+- Decision: preserve current main implementations. No source commits were replayed
+  and no source branches changed. This update affects only the manifest. If
+  needed, revert the manifest commit on the Draft bulk branch.
 
 ## Daily reconciliation checklist
 

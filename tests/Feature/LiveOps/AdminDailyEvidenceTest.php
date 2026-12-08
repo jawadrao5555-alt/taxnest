@@ -75,6 +75,35 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->assertStringNotContainsString('private', $html);
     }
 
+    public function test_shareable_summary_discloses_truncated_history_without_copying_event_details(): void
+    {
+        $report = ['scope' => ['date_from' => '2026-12-05', 'date_to' => '2026-12-05'],
+            'timestamp' => '2026-12-06T10:00:00Z', 'data' => ['fleet_scope' => ['eligible' => 0]]];
+        $day = ['day' => '2026-12-05', 'failed' => 0, 'missing' => 0, 'omitted' => 0];
+        $sample = ['date' => '2026-12-05', 'missing' => 0, 'omitted' => 0, 'events' => []];
+        $cases = [
+            ['history' => ['partial' => true, 'days' => [$day + ['private' => 'probe detail']]]],
+            ['history' => ['partial' => false, 'days' => [array_replace($day, ['omitted' => 3, 'private' => 'probe detail'])]]],
+            ['samples' => [array_replace($sample, ['omitted' => 2, 'private' => 'server detail'])]],
+            ['timeline' => ['Release record updated' => ['limited' => true, 'events' => ['private release detail']]]],
+        ];
+
+        foreach ($cases as $evidence) {
+            $summary = app(\App\Services\LiveOps\PlainDailyReport::class)->build($report, $evidence);
+            $this->assertStringContainsString('partial or truncated', implode(' ', $summary['en']['items']));
+            $this->assertStringContainsString('جزوی یا محدود', implode(' ', $summary['ur']['items']));
+            $this->assertStringContainsString('adhoora ya limited', implode(' ', $summary['roman']['items']));
+            $this->assertStringNotContainsString('private', json_encode($summary));
+        }
+
+        $complete = app(\App\Services\LiveOps\PlainDailyReport::class)->build($report, [
+            'history' => ['partial' => false, 'days' => [$day]],
+            'samples' => [$sample],
+            'timeline' => ['Release record updated' => ['limited' => false, 'events' => []]],
+        ]);
+        $this->assertStringNotContainsString('partial or truncated', implode(' ', $complete['en']['items']));
+    }
+
     public function test_scheduled_history_records_gaps_and_worker_recovery_without_mail_details(): void
     {
         $this->travelTo(now()->startOfDay()->addHour());

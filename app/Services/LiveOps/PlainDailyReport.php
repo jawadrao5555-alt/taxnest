@@ -86,6 +86,23 @@ final class PlainDailyReport
                 "$missing جانچوں کا نتیجہ دستیاب نہیں۔ سروس درست ہونے کی تصدیق سے پہلے متعلقہ رپورٹ دیکھیں۔",
                 "$missing checks ka result nahi mila. Service theek honay ki tasdeeq se pehle product report dekhein."];
         }
+        $historyLimited = (bool) ($evidence['history']['partial'] ?? false)
+            || collect($evidence['history']['days'] ?? [])->contains(
+                static fn ($day) => (int) ($day['omitted'] ?? 0) > 0
+            )
+            || collect($evidence['samples'] ?? [])->contains(
+                static fn ($sample) => (int) ($sample['omitted'] ?? 0) > 0
+            )
+            || collect($evidence['timeline'] ?? [])->contains(
+                static fn ($group) => is_array($group) && (bool) ($group['limited'] ?? false)
+            );
+        if ($historyLimited) {
+            $items[] = [
+                'Some history is partial or truncated. Older probe, server or event records may be omitted. Open the detailed coverage before ruling out a problem.',
+                'کچھ تاریخی ریکارڈ جزوی یا محدود ہے۔ جانچ، سرور یا واقعات کا پرانا ریکارڈ شامل نہ ہو سکا۔ مسئلہ خارج کرنے سے پہلے تفصیلی کوریج دیکھیں۔',
+                'Kuch purana record adhoora ya limited hai. Probe, server ya events ka purana record reh gaya ho sakta hai. Masla na honay ka faisla karne se pehle detailed coverage dekhein.',
+            ];
+        }
         $n = count($evidence['timeline']['Failed job']['events'] ?? []);
         if ($n) {
             $items[] = ["At least $n failed background jobs are on record. Check whether they succeeded later before retrying.",

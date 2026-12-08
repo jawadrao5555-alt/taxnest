@@ -81,6 +81,14 @@
     // per-company opt-out were retired — restaurant behavior is driven by feature flags.
     // Per-cashier toggle (owner rule Jul 2026): layout badge shows THIS user's effective state.
     $praEnabledLayout = $companyLayout && $posUserLayout && $posUserLayout->praReportingEnabled($companyLayout);
+    $desktopBillingScope = str_contains(request()->userAgent() ?? '', 'NestPOSDesktop/')
+        ? $posUserLayout?->posBillingScopeExplicit()
+        : null;
+    $desktopReportingStatus = match ($desktopBillingScope) {
+        'pra' => $praEnabledLayout ? 'on' : 'conflict',
+        'local' => $praEnabledLayout ? 'conflict' : 'off',
+        default => null,
+    };
     $inventoryEnabledLayout = \App\Services\PosFeatureService::moduleAvailable($companyLayout, 'inventory');
     $companyName = $companyLayout->name ?? 'My Business';
     $userName = $posUserLayout->name ?? 'User';
@@ -305,13 +313,13 @@
              Inter has display=swap so text renders in the system font meanwhile. --}}
         <link href="https://fonts.bunny.net/css?family=inter:300,400,500,600,700,800,900&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
         <noscript><link href="https://fonts.bunny.net/css?family=inter:300,400,500,600,700,800,900&display=swap" rel="stylesheet" /></noscript>
+        {{-- Keep the deferred chart dependency before the Alpine/Vite entry:
+             dashboard components can render as soon as Alpine starts. --}}
+        <script defer src="/vendor/chart.umd.min.js?v=4.4.0"></script>
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <link rel="stylesheet" href="{{ asset('css/taxnest-ui.css?v=1.1') }}">
         <script src="{{ asset('js/nestpos-local-core.js') }}?v=10" defer></script>
         @include('partials.alpine-runtime-loader')
-        {{-- Self-hosted Chart.js (perf, Jul 2026): third-party CDN cost an extra
-             DNS+TLS connection on every fresh load; .htaccess caches /vendor 30d. --}}
-        <script defer src="/vendor/chart.umd.min.js?v=4.4.0"></script>
         <script>document.documentElement.style.colorScheme=document.documentElement.classList.contains('dark')?'dark':'light';</script>
         <style>
             *, *::before, *::after { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
@@ -376,6 +384,15 @@
             [data-hotel-back-front-desk] { background-color: hsl(var(--accent-h), var(--accent-s), 32%) !important; }
 
             .topnav-bar { background: var(--nav-bg, linear-gradient(135deg, #1e1b4b 0%, #312e81 40%, #4c1d95 100%)); }
+            .topnav-bar[data-desktop-reporting="on"] { background: #1e3a8a; }
+            .topnav-bar[data-desktop-reporting="off"] { background: #334155; }
+            .desktop-reporting-status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 11px; font-weight: 700; color: white; }
+            .desktop-reporting-light { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; }
+            [data-desktop-reporting="on"] .desktop-reporting-light { background: #6ee7b7; }
+            [data-desktop-reporting="off"] .desktop-reporting-light { background: #fca5a5; }
+            @media (prefers-reduced-motion: no-preference) {
+                [data-desktop-reporting="on"] .desktop-reporting-light { animation: statusPulse 2s ease-in-out infinite; }
+            }
             .nav-pill { transition: all 0.15s ease; }
             .nav-pill:hover { background: var(--pill-hover); }
             .nav-pill.active { background: var(--pill-active); box-shadow: 0 0 0 1px rgba(255,255,255,0.1); }
@@ -626,7 +643,7 @@
         <x-pwa-init />
         <div class="flex flex-col h-full" x-data="{ profileOpen: false, mobileMenuOpen: false, themeOpen: false, currentTheme: '{{ $posTheme }}', guidedOn: {{ ($companyLayout->pos_guided_flow_enabled ?? true) ? 'true' : 'false' }} }" @keydown.escape.window="profileOpen = false; mobileMenuOpen = false; themeOpen = false">
 
-            <header data-tn-topnav="pra" @if(request()->routeIs('pos.invoice.create', 'pos.v2.invoice.create')) data-tn-sale-header @endif class="topnav-bar flex-shrink-0 relative z-50 {{ is_array(session('impersonation')) ? 'tn-impersonated-header' : '' }}" style="z-index: 140;">
+            <header data-tn-topnav="pra" @if($desktopReportingStatus) data-desktop-reporting="{{ $desktopReportingStatus }}" @endif @if(request()->routeIs('pos.invoice.create', 'pos.v2.invoice.create')) data-tn-sale-header @endif class="topnav-bar flex-shrink-0 relative z-50 {{ is_array(session('impersonation')) ? 'tn-impersonated-header' : '' }}" style="z-index: 140;">
                 <div class="tn-impersonation-header-row flex items-center justify-between px-3 sm:px-5 h-12">
 
                     <div class="tn-impersonation-header-left flex items-center gap-3 flex-shrink-0">
@@ -639,6 +656,17 @@
                                 <span class="text-[9px] text-white ml-1 hidden lg:inline font-medium">Enterprise</span>
                             </div>
                         </a>
+
+                        @if($desktopReportingStatus)
+                        <span class="desktop-reporting-status">
+                            <span class="desktop-reporting-light" aria-hidden="true"></span>
+                            {{ match ($desktopReportingStatus) {
+                                'on' => __('PRA Reporting ON'),
+                                'off' => __('PRA Reporting OFF'),
+                                default => __('Check billing settings'),
+                            } }}
+                        </span>
+                        @endif
 
                         {{-- Admin impersonation marker sits IN the bar (26 Aug 2026):
                              as a floating pill it covered the nav underneath it. --}}
@@ -810,7 +838,7 @@
 
                         @endif
 
-                        @if($whatsNewList->isNotEmpty())
+                        @if(isset($bellState))
                         {{-- What's New bell — opening history does NOT mark anything seen. --}}
                         <div class="relative" x-data="{ bellOpen: false, unseen: {{ (int) $whatsNewUnseenCount }}, unreadIds: {{ Js::from($whatsNewUnseenIds) }},
                                 }" @click.outside="bellOpen = false" @whats-new-seen.window="unreadIds = unreadIds.filter(id => Number(id) !== Number($event.detail.id)); unseen = unreadIds.length">
@@ -861,6 +889,9 @@
                                         </button>
                                     @endforeach
                                 </div>
+                                <a href="{{ route('pos.whats-new.history') }}" class="block px-4 py-3 text-sm font-semibold text-purple-700 dark:text-purple-300">
+                                    {{ __('pos.view_all_arrow') }}
+                                </a>
                             </div>
                         </div>
                         @endif
@@ -1313,6 +1344,7 @@
 
                 <div class="p-4 sm:p-6">
                     {{ $slot }}
+                    <x-software-version />
                 </div>
             </main>
         </div>

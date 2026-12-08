@@ -54,9 +54,9 @@ class SubscriptionAccessService
         };
     }
 
-    public static function hasAccess(Company $company): array
+    public static function hasAccess(Company $company, bool $existingHospitalBill = false, ?Subscription $lockedSubscription = null): array
     {
-        $subscription = Subscription::where('company_id', $company->id)
+        $subscription = $lockedSubscription ?? Subscription::where('company_id', $company->id)
             ->where('active', true)
             ->orderByDesc('id')
             ->first();
@@ -66,6 +66,10 @@ class SubscriptionAccessService
             return ['allowed' => false, 'reason' => 'No active subscription. Please subscribe to a plan.', 'override' => null];
         }
 
+        // Settling an existing hospital invoice consumes no new bill quota.
+        // Expiry, missing subscriptions and other access restrictions still apply.
+        $existingHospitalBill = $existingHospitalBill && $company->isHospitalCollectionPilot();
+        if ($subscription->hasLifecycleSnapshot() && !ProspectiveSubscriptionPolicy::snapshot($subscription)) return ['allowed'=>false,'reason'=>'Subscription policy evidence requires review.','override'=>null];
         $type = $subscription->override_type ?? 'none';
 
         // 1. Lifetime
@@ -83,7 +87,7 @@ class SubscriptionAccessService
                 return ['allowed' => false, 'reason' => 'Free invoice limit not configured.', 'override' => 'usage_free'];
             }
             $count = self::billableCount($company);
-            if ($count >= $limit) {
+            if (!$existingHospitalBill && $count >= $limit) {
                 return [
                     'allowed' => false,
                     'reason' => "Free invoice limit reached ({$count}/{$limit}). Please upgrade your plan.",
@@ -106,7 +110,7 @@ class SubscriptionAccessService
                 if ($subscription->free_invoice_limit !== null) {
                     $limit = (int) $subscription->free_invoice_limit;
                     $used = self::billableCount($company, $subscription->override_granted_at);
-                    if ($limit > 0 && $used >= $limit) {
+                    if (!$existingHospitalBill && $limit > 0 && $used >= $limit) {
                         return [
                             'allowed' => false,
                             'reason' => "Temporary invoice allowance reached ({$used}/{$limit}). Please subscribe to a plan.",
@@ -131,6 +135,10 @@ class SubscriptionAccessService
         // 4. Normal subscription check
         if (!$subscription->active) {
             return ['allowed' => false, 'reason' => 'Your subscription is inactive. Contact admin.', 'override' => null];
+        }
+
+        if ($policy=ProspectiveSubscriptionPolicy::display($subscription)) {
+            return ['allowed'=>$policy['phase']!=='expired','reason'=>$policy['phase']==='expired'?'Your plan has expired. New billing is locked; history and receipts remain available.':'Prospective '.$policy['phase'].' access.','override'=>null];
         }
 
         if ($subscription->end_date && Carbon::parse($subscription->end_date)->isPast()) {
@@ -158,7 +166,7 @@ class SubscriptionAccessService
             $limit = (int) ($plan->invoice_limit ?? 0);
             if ($limit > 0) {
                 $count = self::billableCount($company);
-                if ($count >= $limit) {
+                if (!$existingHospitalBill && $count >= $limit) {
                     return [
                         'allowed' => false,
                         'reason' => "Free trial invoice limit reached ({$count}/{$limit}). Please subscribe to a plan.",
@@ -208,11 +216,17 @@ class SubscriptionAccessService
         }
 
         $daysLeft = null;
-        if ($subscription->trial_ends_at) {
+        $trialUntil = $subscription->trial_ends_at;
+        if ($subscription->hasLifecycleSnapshot()) {
+            $policyView = ProspectiveSubscriptionPolicy::display($subscription);
+            $trialUntil = ($policyView['phase'] ?? null) === 'trial'
+                ? Carbon::parse($policyView['trial_ends_at'])->setTimezone(config('app.timezone')) : null;
+        }
+        if ($trialUntil) {
             // Calendar-day diff (same formula as paidEndingReminder):
             // expiring later TODAY = 0 days left → banner says "ends today".
-            $daysLeft = $subscription->trial_ends_at->isFuture()
-                ? (int) now()->startOfDay()->diffInDays($subscription->trial_ends_at->copy()->startOfDay())
+            $daysLeft = $trialUntil->isFuture()
+                ? (int) now()->startOfDay()->diffInDays($trialUntil->copy()->startOfDay())
                 : 0;
         }
 
@@ -318,6 +332,16 @@ class SubscriptionAccessService
     protected static function billableCount(Company $company, $since = null): int
     {
         // FBR POS bills live in their own table (fbr_pos_transactions).
+        if ($company->isHospitalCollectionPilot()) {
+            return \Illuminate\Support\Facades\DB::table('hospital_invoices')
+                ->where('company_id', $company->id)
+                ->when($since, fn ($q) => $q->where('created_at', '>=', $since))->count();
+        }
+        if ($company->isSchoolFeePilot()) {
+            return \Illuminate\Support\Facades\DB::table('school_fee_receipts')
+                ->where('company_id', $company->id)
+                ->when($since, fn ($q) => $q->where('created_at', '>=', $since))->count();
+        }
         if ($company->product_type === 'fbrpos') {
             return \App\Models\FbrPosTransaction::where('company_id', $company->id)
                 ->when($since, fn ($q) => $q->where('created_at', '>=', $since))

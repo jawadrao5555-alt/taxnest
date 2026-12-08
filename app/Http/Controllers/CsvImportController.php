@@ -17,6 +17,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CsvImportController extends Controller
 {
+    private const DISCOUNT_IMPORT_MESSAGE = 'Use Bulk Invoice Import to create discounted invoices. The legacy CSV importer accepts undiscounted rows only.';
+
     private const TEMPLATE_COLUMNS = [
         'invoice_date',
         'buyer_name',
@@ -118,6 +120,12 @@ class CsvImportController extends Controller
 
             $mapped = array_combine($header, array_map('trim', $data));
 
+            $discount = $mapped['discount'] ?? '';
+            if ($discount !== '' && (!is_numeric($discount) || (float) $discount !== 0.0)) {
+                fclose($handle);
+                return response()->json(['error' => self::DISCOUNT_IMPORT_MESSAGE], 422);
+            }
+
             if (empty(array_filter($mapped))) {
                 continue;
             }
@@ -161,9 +169,14 @@ class CsvImportController extends Controller
             'rows.*.quantity' => 'required|numeric|min:0.01',
             'rows.*.price' => 'required|numeric|min:0',
             'rows.*.tax' => 'required|numeric|min:0',
+            'rows.*.discount' => 'nullable|numeric|min:0|max:0',
             'rows.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services',
             'rows.*.tax_rate' => 'nullable|numeric|min:0|max:100',
             'rows.*.invoice_date' => 'nullable|string|max:32',
+        ], [
+            'rows.*.discount.numeric' => self::DISCOUNT_IMPORT_MESSAGE,
+            'rows.*.discount.min' => self::DISCOUNT_IMPORT_MESSAGE,
+            'rows.*.discount.max' => self::DISCOUNT_IMPORT_MESSAGE,
         ]);
 
         $companyId = app('currentCompanyId');

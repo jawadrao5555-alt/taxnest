@@ -1,9 +1,17 @@
 <x-fbr-pos-layout>
+@php
+    $teamCompany = Auth::guard('fbrpos')->user()?->company;
+    $unassignedLabel = match (true) {
+        $teamCompany?->isHospitalCollectionPilot() => __('hospital_workspace.no_branch'),
+        $teamCompany?->isSchoolFeePilot() => __('collection_audit.unassigned_campus'),
+        default => __('pos.main_branch'),
+    };
+@endphp
 <div class="max-w-6xl mx-auto">
     @include('fbr-pos.partials.back-link')
     <div class="flex items-center justify-between mb-6">
         <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ __('pos.team_management') }}</h1>
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ $teamCompany?->isHospitalCollectionPilot() ? __('hospital_workspace.team') : __('pos.team_management') }}</h1>
             <p class="text-sm text-gray-500 mt-1">{{ __('pos.team_management_sub') }}</p>
         </div>
     </div>
@@ -27,13 +35,13 @@
             </select>
             @if($branches->isNotEmpty())
             <select name="default_branch_id" class="border rounded-lg px-3 py-2 text-sm dark:bg-gray-700 dark:text-white">
-                <option value="">{{ __('pos.main_branch') }}</option>
+                <option value="">{{ $unassignedLabel }}</option>
                 @foreach($branches as $b)
                 <option value="{{ $b->id }}">{{ $b->name }}</option>
                 @endforeach
             </select>
             @endif
-            <button class="bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-semibold hover:bg-blue-700">{{ __('pos.create_account') }}</button>
+            <button type="submit" class="bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-semibold hover:bg-blue-700">{{ __('pos.create_account') }}</button>
         </form>
         @if(!($quota['allowed'] ?? true))
         <p class="mt-2 text-xs text-amber-600">{{ $quota['reason'] ?? '' }}</p>
@@ -60,7 +68,7 @@
                         @else{{ __('pos.role_cashier') }}@endif
                     </td>
                     @if($branches->isNotEmpty())
-                    <td class="dark:text-gray-300">{{ optional($branches->firstWhere('id', $member->default_branch_id))->name ?? __('pos.main_branch') }}</td>
+                    <td class="dark:text-gray-300">{{ optional($branches->firstWhere('id', $member->default_branch_id))->name ?? $unassignedLabel }}</td>
                     @endif
                     <td class="dark:text-gray-300">
                         @if(!$isAdminRow && isset($teamPasswords[$member->id]))
@@ -112,14 +120,14 @@
                             @endif
                             @if($branches->isNotEmpty())
                             <select name="default_branch_id" class="border rounded-lg px-3 py-2 text-sm dark:bg-gray-700 dark:text-white">
-                                <option value="">{{ __('pos.main_branch') }}</option>
+                                <option value="">{{ $unassignedLabel }}</option>
                                 @foreach($branches as $b)
                                 <option value="{{ $b->id }}" @selected((int) $member->default_branch_id === $b->id)>{{ $b->name }}</option>
                                 @endforeach
                             </select>
                             @endif
                             <div class="flex gap-2">
-                                <button class="bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-semibold hover:bg-blue-700">{{ __('pos.save_changes') }}</button>
+                                <button type="submit" class="bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-semibold hover:bg-blue-700">{{ __('pos.save_changes') }}</button>
                                 <button type="button" @click="editId = null" class="text-gray-500 hover:underline text-sm">{{ __('pos.cancel') }}</button>
                             </div>
                         </form>
@@ -134,3 +142,4 @@
     </div>
 </div>
 </x-fbr-pos-layout>
+

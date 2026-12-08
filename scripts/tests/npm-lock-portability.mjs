@@ -1,4 +1,13 @@
 #!/usr/bin/env node
+// Reviewed 5 Dec 2026: Agent 1.13.50 pins patched cross-spawn, minimatch and glob.
+// Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
+// Agent 1.13.48 retains the Windows compatibility facade and updates upstream tar to 8.0.5.
+// Agent 1.13.43 updates cross-spawn to 7.1.0 for GHSA-ghv9-86vm-4v8m. Other locked dependencies are unchanged.
+// Agent 1.13.42 changes only the two root release version fields.
+// Reviewed 28 November: Agent 1.13.41 advances only the two root release version fields.
+// Reviewed 27 November: Agent 1.13.40 advances only the two root release version fields.
+// Reviewed 19 November: Agent 1.13.39 changes only the two root version fields. Dependencies are unchanged.
+// Reviewed 12 November: Agent 1.13.37 changes only the two root release version fields.
 // Reviewed 7 November: only Agent root release versions advance 1.13.35 -> 1.13.36; dependencies unchanged.
 // Reviewed 5 November: only Agent root release versions advance 1.13.34 -> 1.13.35; dependency graph unchanged.
 /**
@@ -62,30 +71,31 @@ import { fileURLToPath } from 'node:url';
 // Reviewed 6 Oct 2026: source-map-js 1.2.2 and root selector-parser 7.1.6
 // address GHSA-68fv-2mgg-jv7q / GHSA-rj75-hqrm-r3gf. All other
 // graph entries, local-fork hashes and registry/integrity checks stay pinned.
+// Pin the reviewed picomatch security fork for GHSA-fc5q-39xc-vjpf.
 const LOCKS = [
   {
     lock: 'package-lock.json',
-    packages: 249,
-    resolved: 242,
-    graph: '12cbb9422d7c8aea18b891e515284094599ef3633ccf31a0656ff5fceee107ac',
+    packages: 245,
+    resolved: 238,
+    graph: '350f486f1b17b9a2f90012f80efb4cbb090878ddbda51f158151947ef0a52b57',
   },
   {
     lock: 'agent-realtime-gateway/package-lock.json',
     packages: 2,
     resolved: 1,
-    graph: 'fef81cf1c08874de4284235fe0f366fcccf2ed0de14deb2586e31fdd0f0877c4',
+    graph: '2f4ce6b438c9985a49dd42d10c20c50dac76fc5e9aab0f5262f47e73f05fabb7',
   },
   {
     lock: 'artifacts/mockup-sandbox/package-lock.json',
     packages: 318,
     resolved: 311,
-    graph: '0afcf5508dabc193fce98a83ba74efd4e9d2d603292028f60f21daf070c77ecc',
+    graph: '87b1b51d9abe6ba98ea93ffa586226b83330d2fbc2ba22283de7c9bd991fc2b0',
   },
   {
     lock: 'pra-agent/package-lock.json',
-    packages: 294,
-    resolved: 293,
-    graph: '65caad468f8c3c0cb6cd4077e71cd37ca90e38a096824607c67880dc45da90f6',
+    packages: 287,
+    resolved: 286,
+    graph: '6ae426f2bcf0031ac022cf6ba38c1c0997e75ce8ec1a4b3203f2d55b807070a7',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -122,14 +132,30 @@ const FORK_FILES = {
   "package.json": "41ae524edddcd03b8289de9cfb73051115fc6830cb1042c69ee7e204caf9e542"
 };
 const MINIMATCH_FILES = {
-  "PATCH.md": "8529440e52ee351a989ffddf25d51866d2939a3741450ce1c4560f753972ab76",
+  "PATCH.md": "3314cd00ffd6bc832f0d2e10dac9ba2aeaab714c71b35fdfd3e8b641cfef8c12",
   "index.cjs": "be7f390d0dc24f63701967225c9ac87d025882ea7dc07750f1f34547fab58545",
-  "package.json": "1efe89fb40dbc98a597241594aeacb7f07102259caaa06cc482fd705fd73a580"
+  "package.json": "72dfa69b8f55c6e6a303624d930d878fb7ad3abfc3e0702d79fc92acfb8dc6dd"
+};
+const GLOB_FILES = {
+  "index.cjs": "c1a6930e4a809c8e538f87f2a4579bf93db564f5b3629c84cb78ec51bbd27081",
+  "package.json": "e4cd4cfc50ef1d5012ee15569fb741a05c266facdeaa377fdf515303e52b5722"
+};
+const TAR_FILES = {
+  "index.cjs": "3c0a5bc20123c5828553fbaf3647964c816df483d8d33235781b6b37edec831b",
+  "package.json": "c8bb142501dfe00ec25a6d4f3a96d3dfda470504eaebb4caae0183741f654300"
 };
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
     return pkg.resolved === 'file:vendor/minimatch-compat' &&
-      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.1-taxnest.1';
+      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.10-taxnest.1';
+  }
+  if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/glob') {
+    return pkg.resolved === 'file:vendor/glob-compat' &&
+      pkg.name === '@taxnest/glob-compat' && pkg.version === '15.0.0-taxnest.1';
+  }
+  if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/tar') {
+    return pkg.resolved === 'file:vendor/tar-compat' &&
+      pkg.name === '@taxnest/tar-compat' && pkg.version === '8.0.5-taxnest.1';
   }
 
   const expected = lockPath === 'package-lock.json'
@@ -161,16 +187,18 @@ for (const [file, expected] of Object.entries(FORK_FILES)) {
   } catch { errors.push(`reviewed fork source missing: ${file}`); }
 }
 
-const minimatchRoot = path.join(root, 'pra-agent/vendor/minimatch-compat');
-try {
-  if (JSON.stringify(forkInventory(minimatchRoot).sort()) !== JSON.stringify(Object.keys(MINIMATCH_FILES).sort())) {
-    errors.push('reviewed minimatch facade source inventory differs');
-  }
-  for (const [file, expected] of Object.entries(MINIMATCH_FILES)) {
-    const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(minimatchRoot, file))).digest('hex');
-    if (actual !== expected) errors.push(`reviewed minimatch facade source hash mismatch: ${file}`);
-  }
-} catch { errors.push('reviewed minimatch facade source unreadable'); }
+for (const [name, files] of [['minimatch', MINIMATCH_FILES], ['glob', GLOB_FILES], ['tar', TAR_FILES]]) {
+  const source = path.join(root, 'pra-agent/vendor', `${name}-compat`);
+  try {
+    if (JSON.stringify(forkInventory(source).sort()) !== JSON.stringify(Object.keys(files).sort())) {
+      errors.push(`reviewed ${name} facade source inventory differs`);
+    }
+    for (const [file, expected] of Object.entries(files)) {
+      const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(source, file))).digest('hex');
+      if (actual !== expected) errors.push(`reviewed ${name} facade source hash mismatch: ${file}`);
+    }
+  } catch { errors.push(`reviewed ${name} facade source unreadable`); }
+}
 
 function withoutResolved(value) {
   if (Array.isArray(value)) return value.map(withoutResolved);

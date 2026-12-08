@@ -283,6 +283,33 @@ class AdminPagesSmokeTest extends TestCase
         $response->assertSee('Smoke DI Co');
         $response->assertSee('Smoke POS Co');
         $response->assertSee('Smoke FBR Co');
+        $response->assertSee(route('saas.admin.usage').'#local-collections');
+        $response->assertDontSee('Local ledger below');
+
+        $this->get('/admin/company-usage')->assertOk()
+            ->assertSee('id="local-collections"', false);
+    }
+
+    public function test_company_usage_accepts_legacy_end_only_filter_and_rejects_reversed_dates(): void
+    {
+        $this->actingAsAdmin()->get('/admin/company-usage?date_to=2024-02-29')
+            ->assertOk()->assertViewHas('filters', fn (array $filters): bool =>
+                $filters['date_to'] === '2024-02-29' && !isset($filters['date_from'])
+            );
+        $this->get('/admin/company-usage?period=custom&date_from=2024-03-01&date_to=2024-02-29')
+            ->assertSessionHasErrors('date_from');
+    }
+
+    public function test_company_usage_compares_the_same_calendar_period_in_each_year(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2024-02-29 12:00:00', config('app.timezone')));
+        $this->actingAsAdmin()->get('/admin/company-usage?period=two_year&date_from=invalid')
+            ->assertOk()
+            ->assertViewHas('filters', fn (array $filters): bool =>
+                $filters['date_from'] === '2024-01-01'
+                && $filters['date_to'] === '2024-02-29'
+                && $filters['comparison'] === ['date_from' => '2023-01-01', 'date_to' => '2023-02-28']
+            );
     }
 
     /** /admin/dashboard renders 200 even on a completely empty database. */

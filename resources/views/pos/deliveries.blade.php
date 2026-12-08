@@ -1,7 +1,4 @@
 <x-pos-layout>
-@if(\Illuminate\Support\Facades\Schema::hasColumn('pos_rider_settlements', 'receipt_key'))
-<div class="max-w-7xl mx-auto px-4 pt-4"><a href="{{ route('pos.deliveries.shop-cash') }}" class="inline-block rounded bg-indigo-600 text-white px-4 py-2 text-sm font-semibold">Receive unassigned delivery cash at shop</a></div>
-@endif
 {{-- Deliveries board (Jul 2026) — open to admins, managers AND cashiers
      (the cashier is who receives the rider's cash). Rider CRUD lives on
      /pos/riders (admin-only). --}}
@@ -34,7 +31,7 @@
 <link rel="stylesheet" href="{{ asset('vendor/leaflet/leaflet.css') }}?v=1">
 <script src="{{ asset('vendor/leaflet/leaflet.js') }}?v=1"></script>
 @endif
-<script src="{{ asset('js/rider-settlement-selection.js') }}?v=1"></script>
+<script src="{{ asset('js/rider-settlement-selection.js') }}?v=2"></script>
 <div data-tn-delivery-page class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6"
      x-data="{ settleSelectionVersion: 0, settleSelection(form) { this.settleSelectionVersion; return window.TnRiderSettlement.selection(form); }, selectSettlementBills(form, checked) { window.TnRiderSettlement.selectAll(form, checked); this.recalcSettle(form); }, confirmSettlement(form) { return window.TnRiderSettlement.confirmSelection(form, this.settleAmount, this.settleTotal, this.settlePrepaidPending(), message => window.confirm(message), {{ Js::from(__('pos.settle_selection_confirm')) }}); }, settleRider: null, settleTotal: 0, settleAmount: '', settlePrepaid: {}, settlePrepaidBusy: {}, retBill: null, retBulk: null, retCount: 0, recalcSettle(form) {
          let t = 0;
@@ -61,6 +58,7 @@
               const cashBox = form.querySelector('[data-settle-bill=\'' + billId + '\']');
               if (cashBox) cashBox.checked = !wanted;
               this.recalcSettle(form);
+              document.dispatchEvent(new Event('tn-delivery-updated'));
           } catch (e) {
               event.target.checked = !wanted;
               window.alert(e.message || {{ Js::from(__('pos.settle_already_paid_failed')) }});
@@ -90,7 +88,7 @@
     </div>
     @endif
 
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2">
+    <div class="flex flex-col sm:flex-row flex-wrap sm:items-center sm:justify-between gap-3 mb-2">
         <div class="flex items-center gap-3">
             {{-- Back (owner request Jul 2026): return to whatever screen the user came from;
                  direct-open fallback = POS dashboard. --}}
@@ -103,7 +101,8 @@
             </button>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ __('pos.deliveries') }}</h1>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+            @include('pos.partials.shop-cash-link')
             @if($trackingHints && $isAdminOrManager && \Illuminate\Support\Facades\Schema::hasTable('pos_customer_places'))
             <a href="{{ route('pos.riders.tracking.places') }}" class="px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-xs font-semibold hover:bg-gray-200 dark:hover:bg-gray-700">
                 📍 {{ __('pos.places_manage_link') }}
@@ -119,7 +118,7 @@
     <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">{{ __('pos.deliveries_page_intro') }}</p>
 
     @if(session('success'))
-    <div class="mb-4 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 text-sm">{{ session('success') }}</div>
+    <div data-tn-delivery-updated class="mb-4 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 text-sm">{{ session('success') }}</div>
     @endif
     @if(session('error'))
     <div class="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 text-sm">{{ session('error') }}</div>
@@ -235,7 +234,7 @@
                     @else
                     <div class="mb-4"></div>
                     @endif
-                    <form method="POST" action="{{ route('pos.riders.settle', $rider->id) }}" @submit="if (!confirmSettlement($event.target)) $event.preventDefault()" x-init="recalcSettle($el)" @change="if ($event.target.name === 'bill_ids[]') recalcSettle($event.target.closest('form'))">
+                    <form method="POST" action="{{ route('pos.riders.settle', $rider->id) }}" @submit="if (!confirmSettlement($event.target)) $event.preventDefault()" @formdata="window.TnRiderSettlement.packSelection($el, $event.formData, settleTotal)" x-init="recalcSettle($el)" @change="if ($event.target.name === 'bill_ids[]') recalcSettle($event.target.closest('form'))">
                         @csrf
                         <label class="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-purple-50 dark:bg-purple-900/30 text-sm font-semibold text-purple-900 dark:text-purple-100">
                             <input type="checkbox" data-settle-select-all

@@ -38,6 +38,10 @@ class FbrService
 
     public function submitPosDiPayload(array $payload, string $token, string $environment, ?int $companyId, bool $automatic = false): array
     {
+        if ($companyId && \App\Models\Company::find($companyId)?->isLocalCollectionPilot()) {
+            return ['state' => 'blocked', 'reference' => null, 'error_codes' => [\App\Models\Company::find($companyId)->isHospitalCollectionPilot() ? 'hospital_route_unverified' : 'school_route_unverified']];
+        }
+
         \App\Support\PraDiSandboxGate::enforce($companyId, $environment);
         $profile = $companyId ? \App\Models\PosDiSandboxProfile::where('company_id', $companyId)->first() : null;
         $url = PosTaxIntegrationEndpoints::checked('di', $environment, $profile?->{$environment.'_url'});
@@ -316,6 +320,7 @@ class FbrService
         $items = [];
         foreach ($invoice->items as $item) {
             $scheduleType = $item->schedule_type ?? 'standard';
+            $special = DiSpecialTax::rule($scheduleType);
             $rawSaleType = $item->sale_type ?: ScheduleEngine::mapSaleType($scheduleType);
             $is3rdSchedule = stripos($rawSaleType, '3rd Schedule') !== false;
             $isExempt = stripos($rawSaleType, 'exempt') !== false;
@@ -333,7 +338,9 @@ class FbrService
             $discount = $money['discount'];
             $totalValues = $money['totalValues'];
 
-            if ($isExempt) {
+            if ($special) {
+                $rateValue = $special['rate_label'];
+            } elseif ($isExempt) {
                 $rateValue = "Exempt";
             } else {
                 $rateNum = ($taxRate == intval($taxRate)) ? intval($taxRate) : round($taxRate, 2);
@@ -342,14 +349,18 @@ class FbrService
             }
 
             $hsCode = $item->hs_code ?? "";
-            $uomCode = $localOnly ? $this->normalizeUom($item->default_uom) : $this->getUomByHsCode($hsCode, $item->default_uom ?? 'U', $company);
+            $uomCode = match (true) {
+                $localOnly => $this->normalizeUom($item->default_uom),
+                $special !== null || (bool) $item->fbr_reference_checked => app(DiFbrReferences::class)->payloadUnit($company, $hsCode, $item->default_uom ?? 'U'),
+                default => $this->getUomByHsCode($hsCode, $item->default_uom ?? 'U', $company),
+            };
 
             $itemPayload = [
                 "uoM" => $uomCode,
                 "rate" => $rateValue,
                 "hsCode" => $hsCode,
                 "discount" => (float) round($discount, 2),
-                "extraTax" => (float) round(floatval($extraTaxVal), 2),
+                "extraTax" => $isReduced && (float) $extraTaxVal === 0.0 ? "" : (float) round(floatval($extraTaxVal), 2),
                 "quantity" => (float) round($quantity, 4),
                 "saleType" => $saleTypeNormalized,
                 "fedPayable" => (float) round($fedPayable, 2),
@@ -363,7 +374,17 @@ class FbrService
             ];
 
             $needsSro = ($is3rdSchedule && $taxRate < 18) || $isExempt || $isReduced;
-            if ($needsSro) {
+            if ($special) {
+                $itemPayload['sroScheduleNo'] = $special['schedule'];
+                $itemPayload['sroItemSerialNo'] = $special['serial'];
+            } elseif ($item->fbr_reference_checked) {
+                // Validate the exact selected pair before sending. Static or
+                // learned mappings would silently change its meaning.
+                if ($needsSro || filled($item->sro_schedule_no) || filled($item->serial_no)) {
+                    $itemPayload['sroScheduleNo'] = trim((string) $item->sro_schedule_no);
+                    $itemPayload['sroItemSerialNo'] = trim((string) $item->serial_no);
+                }
+            } elseif ($needsSro) {
                 $sroValue = $item->sro_schedule_no ?? "";
                 $serialNo = $item->serial_no ?? "";
 
@@ -384,7 +405,17 @@ class FbrService
                     ]);
                 }
 
-                if ($dbSroMapping && $dbSroMapping->sro_number) {
+                if ($env === 'sandbox' && $isReduced && ($sroValue !== '' || $serialNo !== '')) {
+                    // DSI has two independent lists. Only a matching HS rule can complete a partial pair.
+                    $mappedSro = trim((string) ($dbSroMapping->sro_number ?? ''));
+                    $mappedSerial = trim((string) ($dbSroMapping->serial_number_value ?? ''));
+                    if ($mappedSro !== '' && $mappedSerial !== ''
+                        && ($sroValue === '' || $sroValue === $mappedSro)
+                        && ($serialNo === '' || $serialNo === $mappedSerial)) {
+                        $sroValue = $mappedSro;
+                        $serialNo = $mappedSerial;
+                    }
+                } elseif ($dbSroMapping && $dbSroMapping->sro_number) {
                     $sroValue = $dbSroMapping->sro_number;
                     $serialNo = $dbSroMapping->serial_number_value ?? $serialNo;
                 } elseif ($isExempt) {
@@ -437,10 +468,21 @@ class FbrService
         ];
 
         if ($env === 'sandbox') {
-            $payload["scenarioId"] = $this->detectScenarioId($invoice, $payload);
+            $payload["scenarioId"] = $this->sandboxScenarioId($invoice);
         }
 
         return $payload;
+    }
+
+    /** The invoice preview and outbound DI payload must resolve the same sandbox scenario. */
+    public function sandboxScenarioId($invoice): ?string
+    {
+        if (($invoice->company->fbr_environment ?? 'sandbox') !== 'sandbox') {
+            return null;
+        }
+
+        $registration = $invoice->buyer_registration_type ?? $this->determineBuyerRegistrationType($invoice->buyer_ntn);
+        return $this->detectScenarioId($invoice, ['buyerRegistrationType' => $registration]);
     }
 
     /**
@@ -483,12 +525,17 @@ class FbrService
 
         $saleType = strtolower($firstItem->sale_type ?? '');
         $scheduleType = strtolower($firstItem->schedule_type ?? 'standard');
+        if ($special = DiSpecialTax::rule($scheduleType)) {
+            return $special['scenario'];
+        }
         $hsCode = trim($firstItem->hs_code ?? '');
         $taxRate = floatval($firstItem->tax_rate ?? 18);
         $buyerRegType = strtolower($payload['buyerRegistrationType'] ?? 'unregistered');
         $isRegistered = ($buyerRegType === 'registered');
         $buyerNtn = trim($invoice->buyer_ntn ?? '');
-        $buyerCnic = trim($invoice->buyer_cnic ?? '');
+        $buyerRole = ($invoice->document_type ?? 'Sale Invoice') === 'Sale Invoice'
+            ? ($invoice->sandbox_buyer_role ?? null)
+            : null;
         $isEndConsumer = !$isRegistered && empty($buyerNtn);
 
         $is3rdSchedule = (strpos($saleType, '3rd schedule') !== false || $scheduleType === 'third_schedule');
@@ -519,8 +566,16 @@ class FbrService
             return 'SN003';
         }
 
-        if ($is3rdSchedule) {
-            return $isRegistered ? 'SN008' : 'SN027';
+        if ($is3rdSchedule || $scheduleType === '3rd_schedule') {
+            $retailSale = $buyerRole === null ? !$isRegistered : $buyerRole === 'retail_consumer';
+            return $retailSale ? 'SN027' : 'SN008';
+        }
+
+        if ($buyerRole !== null && $scheduleType === 'standard') {
+            if ($buyerRole === 'retail_consumer') {
+                return 'SN026';
+            }
+            return $isRegistered ? 'SN001' : 'SN002';
         }
 
         if ($isRegistered) {
@@ -655,6 +710,15 @@ class FbrService
 
             $saleType = strtolower($item['saleType'] ?? '');
 
+            if (isset($payload['scenarioId']) && $saleType === 'goods at reduced rate') {
+                if (trim((string) ($item['sroScheduleNo'] ?? '')) === '') {
+                    $errors[] = ['code' => '0077', 'message' => "Item #{$sn}: Enter the SRO or schedule for this reduced-rate sale."];
+                }
+                if (trim((string) ($item['sroItemSerialNo'] ?? '')) === '') {
+                    $errors[] = ['code' => '0078', 'message' => "Item #{$sn}: Enter the item serial from the selected schedule."];
+                }
+            }
+
             // Zero-rated and exempt describe the tax treatment, not a free sale:
             // FBR rejects every zero-value line with error 0300.
             if (array_key_exists('valueSalesExcludingST', $item)
@@ -715,7 +779,7 @@ class FbrService
         return $errors;
     }
 
-    private function normalizeProvince(?string $province): string
+    public function normalizeProvince(?string $province): string
     {
         if (empty($province)) return "Punjab";
 
@@ -744,7 +808,7 @@ class FbrService
         return ucwords(strtolower(trim($province)));
     }
 
-    private function normalizeUom(?string $uom): string
+    public function normalizeUom(?string $uom): string
     {
         if (empty($uom)) return "Numbers, pieces, units";
 
@@ -1334,6 +1398,9 @@ class FbrService
                 throw new \Exception('FBR submission blocked: no frozen endpoint environment on canonical claim.');
             }
             $invoice->load('company');
+            if ($error = DiInvoiceMath::discountSubmissionError($invoice)) {
+                return ['status' => 'failed', 'failure_type' => 'payload_error', 'errors' => [$error], 'response_time_ms' => 0];
+            }
             // A fresh relationship reload reads mutable company configuration.
             // Pin every payload/token/URL resolver to the reservation snapshot.
             $invoice->company->setAttribute('fbr_environment', $frozenEnvironment);
@@ -1352,7 +1419,11 @@ class FbrService
             $invoice->save();
         };
 
-        $payloadErrors = array_merge(ScheduleEngine::validateFbrPayload($payload), DiInvoiceMath::snapshotErrors($invoice, $payload));
+        $payloadErrors = array_merge(
+            ScheduleEngine::validateFbrPayload($payload),
+            DiInvoiceMath::snapshotErrors($invoice, $payload),
+            $this->referenceSelectionErrors($invoice, $payload)
+        );
         if (!empty($payloadErrors)) {
             $clearHashOnFailure();
             $log = FbrLog::create([
@@ -1403,7 +1474,10 @@ class FbrService
         $schemaErrors = [];
         foreach ($payload['items'] as $idx => $pItem) {
             $itemNum = $idx + 1;
-            if (!is_string($pItem['rate'] ?? null) || (!str_ends_with($pItem['rate'], '%') && $pItem['rate'] !== '-' && $pItem['rate'] !== 'Exempt')) {
+            $special = DiSpecialTax::rule($invoice->items->values()[$idx]->schedule_type);
+            $rate = $pItem['rate'] ?? null;
+            if (!is_string($rate) || ($special ? $rate !== $special['rate_label']
+                : (!str_ends_with($rate, '%') && !in_array($rate, ['-', 'Exempt'], true)))) {
                 $schemaErrors[] = "Item {$itemNum}: rate must be string ending with '%', '-', or 'Exempt', got: " . json_encode($pItem['rate'] ?? null);
             }
             if (!is_numeric($pItem['quantity'] ?? null)) {
@@ -1485,6 +1559,19 @@ class FbrService
                 'failure_type' => 'token_error',
                 'response_time_ms' => 0,
             ];
+        }
+
+        if ($frozenEnvironment === 'production' && $this->hasSpecialTaxItems($invoice)) {
+            $validation = $this->verifyFbrPayload($payload, $company, $token);
+            if ($validation['status'] !== 'valid') {
+                $clearHashOnFailure();
+                return [
+                    'status' => 'failed',
+                    'failure_type' => 'pre_validation',
+                    'errors' => $validation['errors'] ?? [$validation['message']],
+                    'response_time_ms' => 0,
+                ];
+            }
         }
 
         $log = FbrLog::create([
@@ -1854,15 +1941,53 @@ class FbrService
         return $errors;
     }
 
+    private function referenceSelectionErrors($invoice, array $payload): array
+    {
+        $errors = [];
+        foreach ($invoice->items->values() as $index => $item) {
+            $special = DiSpecialTax::rule($item->schedule_type);
+            if (!$special && !$item->fbr_reference_checked) {
+                continue;
+            }
+            $date = \Illuminate\Support\Carbon::parse($payload['invoiceDate'])->toDateString();
+            $row = $payload['items'][$index];
+            if ($special && ($date < '2026-07-01'
+                || ($payload['invoiceType'] ?? '') !== 'Sale Invoice'
+                || !DiSpecialTax::matchesHs($special, $row['hsCode'] ?? null)
+                || !DiSpecialTax::isKilogram($row['uoM'] ?? null)
+                || (!empty($special['retail']) && ($row['fixedNotifiedValueOrRetailPrice'] ?? 0) <= 0))) {
+                $errors[] = 'Item '.($index + 1).': Check the document type, effective date, HS code, kilogram reporting unit and any required retail price.';
+                continue;
+            }
+            $lineErrors = app(DiFbrReferences::class)->errors($invoice->company, $date, $payload['sellerProvince'], $row);
+            foreach ($lineErrors as $error) {
+                $errors[] = 'Item '.($index + 1).': '.$error;
+            }
+        }
+        return $errors;
+    }
+
+    private function hasSpecialTaxItems($invoice): bool
+    {
+        return $invoice->items->contains(fn ($item) => DiSpecialTax::rule($item->schedule_type) !== null);
+    }
+
     public function validateOnly($invoice): array
     {
+        if ($error = DiInvoiceMath::discountSubmissionError($invoice)) {
+            return ['status' => 'invalid', 'errors' => [$error], 'payload' => []];
+        }
         $withheldErrors = $this->validateWithholdingAmounts($invoice);
         if ($withheldErrors) return ['status' => 'invalid', 'errors' => array_column($withheldErrors, 'message'), 'payload' => []];
         $payload = $this->buildPayload($invoice);
         $company = $invoice->company;
         $env = $company->fbr_environment ?? 'sandbox';
 
-        $payloadErrors = array_merge(ScheduleEngine::validateFbrPayload($payload), DiInvoiceMath::snapshotErrors($invoice, $payload));
+        $payloadErrors = array_merge(
+            ScheduleEngine::validateFbrPayload($payload),
+            DiInvoiceMath::snapshotErrors($invoice, $payload),
+            $this->referenceSelectionErrors($invoice, $payload)
+        );
         if (!empty($payloadErrors)) {
             return [
                 'status' => 'invalid',
@@ -1872,6 +1997,13 @@ class FbrService
         }
 
         $demoMode = \App\Models\SystemSetting::get('demo_mode', 'false') === 'true';
+        if ($this->hasSpecialTaxItems($invoice) && ($demoMode || !$this->getApiToken($company))) {
+            return [
+                'status' => 'error',
+                'message' => 'Configure an FBR connection to verify a fixed or mixed tax rate.',
+                'payload' => $payload,
+            ];
+        }
         if ($demoMode) {
             return [
                 'status' => 'valid',
@@ -1889,68 +2021,86 @@ class FbrService
             ];
         }
 
-        $validateUrl = $this->getValidateUrl($company);
+        return $this->verifyFbrPayload($payload, $company, $token);
+    }
+
+    private function verifyFbrPayload(array $payload, $company, string $token): array
+    {
+        $env = $company->fbr_environment ?? 'sandbox';
+        $unavailable = [
+            'status' => 'error',
+            'message' => "Local checks passed. FBR {$env} validation could not be confirmed. Try Validate FBR Payload again.",
+            'payload' => $payload,
+        ];
 
         try {
-            $jsonBody = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
-            $result = $this->sendToFbr($validateUrl, $token, $jsonBody, 0);
-            $responseBody = $result['body'];
-            $httpCode = $result['http_code'];
+            $jsonBody = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+            $result = $this->sendToFbr($this->getValidateUrl($company), $token, $jsonBody, 0, 'validate');
+        } catch (\Exception $e) {
+            return $unavailable;
+        }
 
-            $response = new class($responseBody, $httpCode) {
-                private $body;
-                private $status;
-                public function __construct($body, $status) { $this->body = $body; $this->status = $status; }
-                public function body() { return $this->body; }
-                public function json() { return json_decode($this->body, true); }
-                public function status() { return $this->status; }
-                public function successful() { return $this->status >= 200 && $this->status < 300; }
-            };
+        $httpCode = $result['http_code'];
+        $body = is_string($result['body']) ? json_decode($result['body'], true) : null;
+        if ($httpCode < 200 || $httpCode >= 500 || !is_array($body['validationResponse'] ?? null)) {
+            return $unavailable;
+        }
 
-            if ($response->successful()) {
-                $responseData = $response->json();
-                if (!is_array($responseData)) {
-                    return [
-                        'status' => 'invalid',
-                        'message' => "FBR {$env} returned non-JSON response",
-                        'errors' => [substr($response->body(), 0, 500)],
-                        'payload' => $payload,
-                    ];
-                }
-                $fbrResult = $this->parseFbrResponse($responseData);
+        $validation = $body['validationResponse'];
+        $items = $validation['invoiceStatuses'] ?? [];
+        if (!is_array($items) || !array_is_list($items)) {
+            return $unavailable;
+        }
 
-                if ($fbrResult['valid']) {
-                    return [
-                        'status' => 'valid',
-                        'message' => "FBR {$env} payload validated successfully",
-                        'payload' => $payload,
-                        'fbr_response' => $responseData,
-                    ];
-                }
-
-                return [
-                    'status' => 'invalid',
-                    'message' => "FBR {$env} rejected the payload",
-                    'errors' => $fbrResult['errors'],
-                    'payload' => $payload,
-                    'fbr_response' => $responseData,
-                ];
+        $seen = [];
+        $valid = $httpCode < 300 && count($items) === count($payload['items']);
+        $rejected = false;
+        foreach ([$validation, ...$items] as $index => $row) {
+            if (!is_array($row) || !is_string($row['statusCode'] ?? null)
+                || !is_string($row['status'] ?? null)
+                || !is_string($row['errorCode'] ?? '')
+                || !is_string($row['error'] ?? '')) {
+                return $unavailable;
             }
 
-            $errors = $this->extractErrorsFromResponse($response->body());
+            $status = strtolower(trim($row['status']));
+            $hasError = trim($row['errorCode'] ?? '') !== '' || trim($row['error'] ?? '') !== '';
+            $rejected = $rejected || $row['statusCode'] === '01' || $status === 'invalid' || $hasError;
+            $valid = $valid && $row['statusCode'] === '00' && $status === 'valid';
+
+            if ($index > 0) {
+                $serial = $row['itemSNo'] ?? '';
+                if ((!is_int($serial) && !is_string($serial)) || !ctype_digit((string) $serial)) {
+                    return $unavailable;
+                }
+                $serial = (int) $serial;
+                if ($serial < 1 || $serial > count($payload['items']) || isset($seen[$serial])) {
+                    return $unavailable;
+                }
+                $seen[$serial] = true;
+            }
+        }
+
+        if ($rejected) {
             return [
                 'status' => 'invalid',
                 'message' => "FBR {$env} rejected the payload",
-                'errors' => $errors,
+                'errors' => $this->safeFbrDiagnostics($validation) ?: ['FBR rejected the supplied data. Review the invoice details.'],
                 'payload' => $payload,
-            ];
-        } catch (\Exception $e) {
-            return [
-                'status' => 'valid',
-                'message' => "Payload structure validated locally. FBR {$env} endpoint unreachable.",
-                'payload' => $payload,
+                'fbr_response' => $body,
             ];
         }
+
+        if (!$valid) {
+            return $unavailable;
+        }
+
+        return [
+            'status' => 'valid',
+            'message' => "FBR {$env} payload validated successfully",
+            'payload' => $payload,
+            'fbr_response' => $body,
+        ];
     }
 
     private function classifyFailure(int $statusCode, string $body): string
@@ -2142,7 +2292,7 @@ class FbrService
      */
     private function parseFbrPosImsResponse(array $responseData): array
     {
-        $code = (string) ($responseData['Code'] ?? $responseData['code'] ?? '');
+        $code = FbrPosFiscalResult::code($responseData) ?? '';
         $invoiceNumber = FbrPosFiscalResult::fromResponse($responseData);
 
         if ($code === '100' && !empty($invoiceNumber)) {
@@ -2386,11 +2536,27 @@ class FbrService
 
     public function submitFbrPosTransaction(\App\Models\FbrPosTransaction $transaction): array
     {
+        if ($transaction->company && LabImsOnboarding::eligible($transaction->company)) {
+            return ['status' => 'blocked', 'errors' => ['Lab IMS uses the original authorized Desktop Agent only.']];
+        }
+        // Category receipts use the shared transport only through their saved payment route.
+        if ($transaction->company?->isLocalCollectionPilot()
+            && !CollectionFbrSubmission::canSubmit($transaction)) {
+            return ['status' => 'blocked', 'errors' => [$transaction->company->isHospitalCollectionPilot() ? __('pos.fbr_missing_hospital_route') : __('pos.fbr_missing_school_route')]];
+        }
+
         if (\App\Services\FbrPosAgentClaim::active($transaction) || $transaction->fbr_status === 'verification_pending') {
             return ['status' => 'blocked', 'errors' => ['An FBR POS agent already owns this dispatch; reconcile before retrying.']];
         }
         $company = $transaction->company;
         $posEnv = $company->fbr_pos_environment ?? $company->fbr_environment ?? 'sandbox';
+        if (!$transaction->fbr_invoice_number && $transaction->fbr_status !== 'submitted' && ($company->fbr_connection_mode ?? null) === 'fiscal_device'
+            && Schema::hasColumn('fbr_pos_transactions','fbr_requested_environment_snapshot')
+            && (!$transaction->fbr_requested_environment_snapshot || $transaction->fbr_requested_environment_snapshot !== $posEnv)) {
+            $transaction->update(['fbr_status'=>'verification_pending']);
+            return ['status'=>'blocked','errors'=>['Original requested IMS environment is missing or changed; reconcile before dispatch.']];
+        }
+
         // Keep code backward-compatible during rolling deploys where the new
         // nullable evidence column may not have migrated yet.
         $logEnvironment = Schema::hasColumn('fbr_pos_logs', 'environment')
@@ -2637,13 +2803,13 @@ class FbrService
                 ];
             }
 
-            $responseCode = trim((string) ($responseData['Code'] ?? $responseData['code'] ?? ''));
+            $responseCode = FbrPosFiscalResult::code($responseData) ?? '';
             $failedStatus = in_array($responseCode, ['', '100'], true) ? 'verification_pending' : 'failed';
             if ($failedStatus !== 'verification_pending') $clearHashOnFailure();
             $log->update([
                 'status' => 'failed',
                 'response_payload' => $responseData,
-                'response_code' => (string) ($responseData['Code'] ?? 'unknown'),
+                'response_code' => $responseCode !== '' ? $responseCode : 'unknown',
                 'error_message' => implode('; ', $fbrResult['errors']),
             ]);
             $transaction->update(array_merge([

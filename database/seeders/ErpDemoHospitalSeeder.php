@@ -19,6 +19,14 @@ use RuntimeException;
 
 class ErpDemoHospitalSeeder extends Seeder
 {
+    public const DEMO_ROLES = [
+        'reception' => 'health_receptionist', 'doctor' => 'health_doctor',
+        'cashier' => 'health_cashier', 'pharmacy' => 'health_pharmacist',
+        'lab' => 'health_lab_tech', 'nursing' => 'health_nurse',
+        'accounts' => 'health_accountant', 'auditor' => 'health_auditor',
+        'hr' => 'health_hr',
+    ];
+
     public function run(): void
     {
         $connection = DB::connection();
@@ -33,13 +41,24 @@ class ErpDemoHospitalSeeder extends Seeder
             throw new RuntimeException('Use a local, disposable MariaDB database named taxnest_erp_demo.');
         }
 
+        if ($localDemo) {
+            if (getenv('ERP_DEMO_ALLOW_LOCAL') !== '1') {
+                throw new RuntimeException('Explicit ERP_DEMO_ALLOW_LOCAL=1 is required for the disposable demo.');
+            }
+            $version = (string) ($connection->selectOne('select version() as version')->version ?? '');
+            if (!str_contains($version, 'MariaDB')) {
+                throw new RuntimeException('The disposable local Hospital demo requires MariaDB.');
+            }
+        }
+
         $password = getenv('ERP_DEMO_PASSWORD');
         if (!is_string($password) || strlen($password) < 16) {
             throw new RuntimeException('Set ERP_DEMO_PASSWORD locally to at least 16 characters.');
         }
 
         DB::transaction(function () use ($password): void {
-            if (Company::withoutGlobalScopes()->exists() || User::withoutGlobalScopes()->exists()) {
+            if (Company::withoutGlobalScopes()->exists() || User::withoutGlobalScopes()->exists()
+                || HealthDoctor::withoutGlobalScopes()->exists() || HealthPatient::withoutGlobalScopes()->exists()) {
                 throw new RuntimeException('The demo fixture requires an empty company and user database.');
             }
 
@@ -52,6 +71,9 @@ class ErpDemoHospitalSeeder extends Seeder
                 'company_status' => 'active',
                 'health_org_type' => 'hospital',
                 'health_modules' => HealthModuleService::MODULES,
+                'fbr_reporting_enabled' => false,
+                'fbr_universal_enabled' => false,
+                'fbr_pos_enabled' => false,
             ]);
 
             $plan = PricingPlan::create([
@@ -84,7 +106,21 @@ class ErpDemoHospitalSeeder extends Seeder
                 'is_active' => true,
             ]);
 
+            // Fictional, least-privilege logins for the acceptance checklist only.
+            // Same explicit local secret; never committed or printed by this seed.
+            $staff = [];
+            foreach (self::DEMO_ROLES as $alias => $role) {
+                $staff[$alias] = User::create([
+                    'name' => 'Demo '.ucfirst($alias),
+                    'email' => 'erp.'.$alias.'@example.test',
+                    'password' => Hash::make($password),
+                    'company_id' => $company->id,
+                    'role' => 'employee', 'health_role' => $role, 'is_active' => true,
+                ]);
+            }
+
             HealthDoctor::create([
+                'user_id' => $staff['doctor']->id,
                 'company_id' => $company->id,
                 'name' => 'Demo Doctor',
                 'consultation_fee' => 1000,

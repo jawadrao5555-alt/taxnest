@@ -64,3 +64,28 @@ test('actual alongside bridge normalizes nested response fields once and holds c
   }finally{fs.rmSync(directory,{recursive:true,force:true});}
  }
 });
+
+
+test('PRA IMS callback forwards only matching explicit central evidence', () => {
+ const ack = {Code: 100, FBRInvoiceNumber: '054321FK6N1234567'};
+ const evidence = {CentralSyncStatus: 'Verified', CentralReference: ack.FBRInvoiceNumber};
+ const normalized = {Code: '100', InvoiceNumber: ack.FBRInvoiceNumber};
+ const options = {includeCentral: true};
+ assert.deepEqual(resultOnly({...ack, ...evidence, BuyerCNIC: 'synthetic'}, options),
+   {...normalized, CentralStatus: 'verified', CentralReference: ack.FBRInvoiceNumber});
+ assert.deepEqual(resultOnly({...ack, ...evidence}), normalized);
+ assert.deepEqual(resultOnly({...ack, ...evidence, CentralStatus: 'uploaded'}, options), normalized);
+ assert.deepEqual(resultOnly({...ack, ...evidence, CentralReference: '054321FK6N7654321'}, options), normalized);
+ assert.deepEqual(resultOnly({FBRInvoiceNumber: ack.FBRInvoiceNumber, ...evidence}, options),
+   {InvoiceNumber: ack.FBRInvoiceNumber});
+});
+
+test('409 slows only conflicting claims, expires and never blocks another terminal',async()=>{
+ let now=0,calls=0;
+ const sync=createBridge({directory:os.tmpdir(),now:()=>now,axios:{post:async()=>{
+  calls++;throw Object.assign(new Error('conflict'),{response:{status:409}});
+ }}});
+ await sync(config);await sync(config);assert.equal(calls,1);
+ await sync({...config,deviceUid:'another'});assert.equal(calls,2);
+ now=61000;await sync(config);assert.equal(calls,3);
+});

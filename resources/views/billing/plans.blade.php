@@ -1,18 +1,27 @@
 <x-app-layout>
-    <div class="py-8">
+    <div class="py-8" data-company-billing>
         <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="mb-6">
                 <h2 class="font-bold text-xl text-gray-800 dark:text-gray-100 leading-tight">Billing & Plans</h2>
             </div>
 
+            @include('billing._policy-status', ['policySubscription' => $currentSubscription])
+
             @if(($pendingSelection ?? null) && ($pendingSelectionPlan ?? null))
             <section class="bg-white dark:bg-gray-900 border border-emerald-300 rounded-xl p-6 mb-6" aria-labelledby="selected-package-payment">
                 <h3 id="selected-package-payment" class="font-semibold text-lg">Selected: {{ $pendingSelectionPlan->name }}</h3>
-                <p class="text-sm mt-2">{{ \App\Models\Subscription::getCycleLabel($pendingSelection['cycle'] ?? 'annual') }} package total: PKR {{ number_format((float) $pendingSelection['net_quote'], 2) }}. Upload your receipt for review. Selecting a package does not activate or replace your subscription.</p>
+                @php
+                    $selectedCycle = $pendingSelection['cycle'] ?? 'annual';
+                @endphp
+                <p class="text-sm mt-2">{{ \App\Models\Subscription::getCycleLabel($selectedCycle) }} package total: PKR {{ number_format((float) $pendingSelection['net_quote'], 2) }}.</p>
+                @if(\App\Models\Subscription::getMonthsForCycle($selectedCycle) > 1)
+                    <p class="text-sm">Monthly equivalent: PKR {{ number_format($pendingSelection['net_quote'] / \App\Models\Subscription::getMonthsForCycle($selectedCycle), 2) }}.</p>
+                @endif
+                <p class="text-sm">Upload your receipt for review. Selecting a package does not activate or replace your subscription.</p>
                 <form method="POST" action="{{ route('payment-proof.store') }}" enctype="multipart/form-data" class="mt-4 space-y-3">
                     @csrf
                     <input type="hidden" name="pricing_plan_id" value="{{ $pendingSelectionPlan->id }}">
-                    <input type="hidden" name="billing_cycle" value="{{ $pendingSelection['cycle'] ?? 'annual' }}">
+                    <input type="hidden" name="billing_cycle" value="{{ $selectedCycle }}">
                     <div><label for="selected-package-amount" class="block text-sm">Amount you paid (PKR)</label><input id="selected-package-amount" name="amount" type="number" min="0" step="0.01" value="{{ old('amount') }}" class="rounded border-gray-300 dark:bg-gray-900"></div>
                     <div><label for="selected-package-method" class="block text-sm">Payment method</label><select id="selected-package-method" name="payment_method" class="rounded border-gray-300 dark:bg-gray-900"><option value="bank">Bank transfer</option><option value="jazzcash">JazzCash</option><option value="easypaisa">EasyPaisa</option><option value="other">Other</option></select></div>
                     <div><label for="selected-package-reference" class="block text-sm">Transaction reference</label><input id="selected-package-reference" name="reference" maxlength="120" value="{{ old('reference') }}" class="rounded border-gray-300 dark:bg-gray-900"></div>
@@ -66,7 +75,7 @@
                             <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100">Current Plan: {{ $currentSubscription->entitlementPlan()->name }}</h3>
                             <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
                                 {{ \App\Models\Subscription::getCycleLabel($usageData['billing_cycle']) }} billing
-                                &middot; Active until {{ \Carbon\Carbon::parse($currentSubscription->end_date)->format('d M Y') }}
+                                &middot; {{ !empty($usageData['is_expired']) ? 'Expired on' : 'Active until' }} {{ \Carbon\Carbon::parse($currentSubscription->end_date)->format('d M Y') }}
                             </p>
                         </div>
                         <div class="flex flex-col items-end gap-2">
@@ -254,10 +263,10 @@
                 months: { monthly: 1, quarterly: 3, semi_annual: 6, annual: 12 },
                 cycleLabels: { monthly: 'month', quarterly: '3 months', semi_annual: '6 months', annual: 'year' },
                 row(planId) { return (this.pricing[planId] || {})[this.cycle] || null; },
-                total(planId) { let r = this.row(planId); return r ? Math.round(r.final_price) : 0; },
-                perMonth(planId) { let r = this.row(planId); return r ? Math.round(r.monthly_effective) : 0; },
+                total(planId) { let r = this.row(planId); return r ? Number(r.final_price) : null; },
+                perMonth(planId) { let r = this.row(planId); return r ? Number(r.monthly_effective) : null; },
                 saving(planId) { let r = this.row(planId); return r ? Math.max(0, Math.round(r.total_before_discount - r.final_price)) : 0; },
-                fmt(n) { return Number(n).toLocaleString('en-US'); }
+                fmt(n) { return n === null ? 'Unavailable' : Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
             }">
                 {{-- Only explicitly configured DI periods appear on each plan. --}}
                 <div class="flex justify-center mb-8">
@@ -285,7 +294,7 @@
                         if (is_string($planFeatures)) $planFeatures = json_decode($planFeatures, true);
                         if (!is_array($planFeatures)) $planFeatures = [];
                     @endphp
-                    <div class="bg-white dark:bg-gray-900 rounded-xl shadow-sm border-2 transition relative
+                    <div class="tn-billing-plan rounded-xl shadow-sm border-2 relative
                         {{ $isFeatured ? 'border-emerald-500 ring-2 ring-emerald-500' : 'border-gray-200 dark:border-gray-800' }}
                         {{ $isCurrent ? 'border-emerald-500' : '' }}">
 
@@ -303,13 +312,13 @@
                             @if($hasOffer)
                             <span class="inline-block mt-2 px-2 py-0.5 bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300 rounded-full text-[11px] font-bold">{{ $plan->sale_badge }}</span>
                             @endif
-                            <div class="mt-4">
+                            <div class="mt-4" x-show="row({{ $plan->id }})">
                                 <span class="text-3xl font-bold text-gray-900 dark:text-gray-100">PKR <span x-text="fmt(perMonth({{ $plan->id }}))"></span></span>
                                 <span class="text-gray-500 dark:text-gray-400 text-sm">/mo</span>
-                                <p class="text-xs text-gray-400 mt-1">
+                                <p class="text-xs mt-1 tn-billing-muted">
                                     PKR <span x-text="fmt(total({{ $plan->id }}))"></span> billed every <span x-text="cycleLabels[cycle]"></span>
                                     <template x-if="saving({{ $plan->id }}) > 0">
-                                        <span class="text-emerald-600 font-semibold"> &middot; save PKR <span x-text="fmt(saving({{ $plan->id }}))"></span></span>
+                                        <span class="tn-billing-saving font-semibold"> &middot; save PKR <span x-text="fmt(saving({{ $plan->id }}))"></span></span>
                                     </template>
                                 </p>
                             </div>
@@ -327,7 +336,7 @@
                                 <input type="hidden" name="billing_cycle" :value="cycle">
                                 <p x-show="!row({{ $plan->id }})" class="text-amber-700 text-sm">This period is not configured for this package.</p>
                                 <button type="submit" :disabled="!row({{ $plan->id }})" class="w-full py-2.5 rounded-lg font-semibold text-sm transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed
-                                    {{ $isFeatured ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-gray-900 text-white hover:bg-gray-800' }}">
+                                    {{ $isFeatured ? 'tn-billing-action' : 'bg-gray-900 text-white hover:bg-gray-800' }}">
                                     {{ $isCurrent ? 'Select period & upload renewal receipt' : 'Select package & upload receipt' }}
                                 </button>
                             </form>
@@ -412,7 +421,7 @@
                                         'Customers, products & MIS reports' => fn ($p) => true,
                                         'Compliance scoring' => fn ($p) => true,
                                         'FBR Audit Pack (6-year archive)' => fn ($p) => true,
-                                        'White-label branding' => fn ($p) => \App\Services\DiFeatureService::planIncludes($p, 'white_label'),
+                                        'Invoice Branding' => fn ($p) => \App\Services\DiFeatureService::planIncludes($p, 'white_label'),
                                         'Public REST API & webhooks' => fn ($p) => \App\Services\DiFeatureService::planIncludes($p, 'public_api'),
                                         'Priority support' => fn ($p) => ($rankByPlanId[$p->id] ?? 0) >= 2,
                                         'Dedicated account manager' => fn ($p) => ($rankByPlanId[$p->id] ?? 0) >= 3,

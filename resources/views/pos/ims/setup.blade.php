@@ -2,6 +2,7 @@
 @section('title', 'PRA + FBR POS · IMS configuration')
 @section('content')
 <h2>{{ $company->name }}</h2>
+<p><a class="button" href="{{ route('pos.tax-integrations.ims.report') }}">Match FBR Live report</a> Check multiple local acknowledgements without sending invoices again.</p>
 <p>IMS reporting: <strong>{{ $profile?->enabled ? 'Enabled' : 'Disabled' }}</strong> · Selected environment: <strong>{{ strtoupper($profile?->environment ?? 'sandbox') }}</strong></p>
 <section class="card"><form method="post" action="{{ route('pos.tax-integrations.ims.save') }}">@csrf
     <label for="enabled">Enable FBR POS alongside PRA</label><select id="enabled" name="enabled"><option value="0" @selected(!old('enabled',$profile?->enabled))>Disabled</option><option value="1" @selected(old('enabled',$profile?->enabled))>Enabled · select IMS as federal reporting channel</option></select>

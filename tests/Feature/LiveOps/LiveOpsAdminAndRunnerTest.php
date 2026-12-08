@@ -3,6 +3,7 @@
 namespace Tests\Feature\LiveOps;
 
 use App\Models\AdminUser;
+use App\Models\PosAgentDevice;
 use App\Services\LiveOps\LiveOpsRemediationService;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +48,65 @@ class LiveOpsAdminAndRunnerTest extends LiveOpsTestCase
             ->assertOk()
             ->assertSee('Diagnostic report')
             ->assertSee('UI Shop');
+    }
+
+    public function test_scoped_agent_health_report_distinguishes_unknown_offline_and_online_counters(): void
+    {
+        $company = $this->makeCompany('Synthetic Counter Shop');
+        $other = $this->makeCompany('Other Counter Shop');
+        $counter = PosAgentDevice::create([
+            'company_id' => $company,
+            'device_uid' => 'unobserved-counter',
+        ]);
+        PosAgentDevice::create([
+            'company_id' => $other,
+            'device_uid' => 'other-counter',
+            'last_seen_at' => now()->subMinutes(5),
+        ]);
+        $this->actingAsAdmin();
+        $input = [
+            '_token' => csrf_token(),
+            'operation' => 'AGENT_HEALTH',
+            'company_id' => $company,
+        ];
+
+        $unobserved = $this->post('/admin/live-ops/diagnose', $input)
+            ->assertOk()
+            ->assertViewHas('agentHealthReport.overall', 'UNKNOWN')
+            ->assertSeeText('Counter 1: UNKNOWN')
+            ->assertDontSee('other-counter');
+        $this->assertFalse($unobserved->viewData('report')['data']['devices'][0]['online']);
+        $this->assertNull($unobserved->viewData('report')['data']['devices'][0]['last_seen_at']);
+
+        $counter->update(['last_seen_at' => now()->subMinutes(5)]);
+        $this->post('/admin/live-ops/diagnose', $input)
+            ->assertOk()
+            ->assertViewHas('agentHealthReport.overall', 'ATTENTION')
+            ->assertSeeText('Counter 1: OFFLINE');
+
+        $counter->update(['last_seen_at' => now()]);
+        $this->post('/admin/live-ops/diagnose', $input)
+            ->assertOk()
+            ->assertViewHas('agentHealthReport.overall', 'GREEN')
+            ->assertSeeText('Counter 1: ONLINE');
+    }
+
+    public function test_company_lookup_filters_by_product_and_links_to_scoped_reports(): void
+    {
+        $this->makeCompany('Synthetic PRA Lookup');
+        $fbr = $this->makeCompany('Synthetic FBR Lookup', ['product_type' => 'fbrpos']);
+        $di = $this->makeCompany('Synthetic DI Lookup', ['product_type' => 'di']);
+
+        $this->actingAsAdmin()->get('/admin/live-ops?search=Synthetic&product=fbrpos')
+            ->assertOk()
+            ->assertSee('Synthetic FBR Lookup')
+            ->assertSee(route('saas.admin.live-ops.fbr-reconciliation', $fbr))
+            ->assertDontSee('Synthetic PRA Lookup')
+            ->assertDontSee('Synthetic DI Lookup');
+        $this->get('/admin/live-ops?search=Synthetic&product=di')
+            ->assertOk()
+            ->assertSee(route('saas.admin.dashboard.detail', ['metric' => 'di_invoices', 'company_id' => $di]))
+            ->assertDontSee('Synthetic FBR Lookup');
     }
 
     public function test_empty_history_explains_each_section_without_enabling_actions(): void

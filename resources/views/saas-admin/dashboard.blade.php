@@ -8,19 +8,22 @@
         <p class="tn-dashboard-note">Company operations, payment review, and system visibility in one workspace.</p>
     </div>
 
+    <a href="{{ route('saas.admin.usage') }}#local-collections" class="mb-6 inline-block font-semibold underline">
+        School / Hospital local collections
+    </a>
     {{-- Agent Health (Task 635): same rule as /admin/companies (Task 629) —
          silent-print shops whose Desktop Agent is offline > 2 hours. Shown only
          when there is a problem so the dashboard stays clean on good days. --}}
     @if(($offlineAgentCount ?? 0) > 0)
-    <a href="{{ route('saas.admin.companies') }}" class="tn-alert block bg-red-900/20 border border-red-800/60 rounded-xl p-4 mb-6 hover:bg-red-900/30 transition">
+    <a href="{{ route('saas.admin.companies') }}#agent-health" class="block rounded-xl border border-rose-300 bg-rose-50 p-4 mb-6 text-rose-950 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-100 dark:hover:bg-rose-900 transition">
         <div class="flex items-center gap-3">
-            <svg class="w-6 h-6 text-red-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
+            <svg class="w-6 h-6 text-current shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
             <div class="min-w-0">
                 {{-- Owner-facing saas-admin has no locale system — force the 'rur'
                      (Roman Urdu) lang keys so the owner keeps the Roman Urdu text
                      while the deploy Roman-Urdu scan stays clean (Task 650). --}}
-                <p class="text-sm font-bold text-red-300">{{ __($offlineAgentCount === 1 ? 'pos.admin_agent_offline_title_one' : 'pos.admin_agent_offline_title_many', ['count' => $offlineAgentCount], 'rur') }}</p>
-                <p class="text-xs text-red-400/80 mt-0.5">{{ __('pos.admin_agent_offline_sub', [], 'rur') }}</p>
+                <p class="text-sm font-bold">{{ __($offlineAgentCount === 1 ? 'pos.admin_agent_offline_title_one' : 'pos.admin_agent_offline_title_many', ['count' => $offlineAgentCount], 'rur') }}</p>
+                <p class="text-xs mt-0.5">{{ __('pos.admin_agent_offline_sub', [], 'rur') }}</p>
             </div>
         </div>
     </a>
@@ -46,6 +49,11 @@
 <a data-dashboard-metric="fbrpos_companies" aria-label="Open fbrpos companies details" class="absolute z-10 inset-0 rounded-xl focus:ring-2 focus:ring-indigo-400 group-hover:ring-1 group-hover:ring-indigo-400" href="{{ route('saas.admin.dashboard.detail', 'fbrpos_companies') }}"></a>
             <p class="text-[10px] text-blue-500 uppercase tracking-wide mb-1">TaxNest FBR POS</p>
             <p class="text-xl font-bold text-blue-400">{{ $stats['fbrpos_companies'] }}</p>
+        </div>
+        <div class="relative group bg-gray-900 border border-gray-800 rounded-xl p-4">
+            <a data-dashboard-metric="erp_companies" aria-label="Open ERP companies details" class="absolute z-10 inset-0 rounded-xl focus:ring-2 focus:ring-indigo-400 group-hover:ring-1 group-hover:ring-indigo-400" href="{{ route('saas.admin.dashboard.detail', ['metric' => 'erp_companies'] + $erpDates) }}"></a>
+            <p class="text-[10px] text-gray-400 uppercase tracking-wide mb-1">{{ \App\Support\ProductCatalog::label($erpType) }}</p>
+            <p class="text-xl font-bold text-white">{{ number_format($stats['erp_companies']) }}</p>
         </div>
         <div class="relative group bg-gray-900 border border-amber-900/50 rounded-xl p-4">
 <a data-dashboard-metric="pending_companies" aria-label="Open pending companies details" class="absolute z-10 inset-0 rounded-xl focus:ring-2 focus:ring-indigo-400 group-hover:ring-1 group-hover:ring-indigo-400" href="{{ route('saas.admin.dashboard.detail', 'pending_companies') }}"></a>
@@ -94,7 +102,7 @@
 <a data-dashboard-metric="fbrpos_transactions" aria-label="Open fbrpos transactions details" class="absolute z-10 inset-0 rounded-xl focus:ring-2 focus:ring-indigo-400 group-hover:ring-1 group-hover:ring-indigo-400" href="{{ route('saas.admin.dashboard.detail', 'fbrpos_transactions') }}"></a>
             <p class="text-[10px] text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1">FBR POS Transactions</p>
             <p class="text-xl font-bold text-blue-400">{{ number_format($stats['fbrpos_transactions']) }}</p>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">PKR {{ number_format($stats['fbrpos_revenue'], 0) }} revenue</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">PKR {{ number_format($stats['fbrpos_revenue'], 0) }} retail ledger value (School/Hospital local payments excluded)</p>
         </div>
         <div class="relative group bg-gray-900 border border-gray-800 rounded-xl p-4">
 <a data-dashboard-metric="active_subscriptions" aria-label="Open active subscriptions details" class="absolute z-10 inset-0 rounded-xl focus:ring-2 focus:ring-indigo-400 group-hover:ring-1 group-hover:ring-indigo-400" href="{{ route('saas.admin.dashboard.detail', 'active_subscriptions') }}"></a>
@@ -107,6 +115,34 @@
             <p class="text-xl font-bold text-white">{{ $stats['total_users'] }}</p>
         </div>
     </div>
+
+    <section id="erp-financials" class="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-6" aria-labelledby="erp-financials-heading">
+        <h2 id="erp-financials-heading" class="text-lg font-bold">ERP invoicing and collections</h2>
+        <form action="{{ route('saas.admin.dashboard') }}#erp-financials" class="tn-dashboard-detail-filters flex flex-wrap gap-3 items-end my-3" method="GET">
+            @include('saas-admin.partials.erp-financial-dates', ['erpDates' => $erpDates])
+            <button class="tn-detail-primary">Apply ERP dates</button>
+            <a class="tn-detail-secondary" href="{{ route('saas.admin.dashboard') }}#erp-financials">All time</a>
+        </form>
+        @error('erp_from')<p role="alert">{{ $message }}</p>@enderror
+        @error('erp_to')<p role="alert">{{ $message }}</p>@enderror
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div class="border rounded-lg p-4 min-w-0">
+                <h3 class="font-semibold">{{ \App\Support\ProductCatalog::label($erpType) }} subscriptions</h3>
+                @include('saas-admin.partials.erp-financial-amounts', ['lane' => $erpTotals['subscription'], 'isSubscription' => true])
+            </div>
+            <div class="border rounded-lg p-4 min-w-0">
+                <h3 class="font-semibold">Healthcare company billing</h3>
+                @include('saas-admin.partials.erp-financial-amounts', ['lane' => $erpTotals['operations'], 'isSubscription' => false])
+            </div>
+            @if($erpTotals['school_fees'] !== null)
+                <div class="border rounded-lg p-4 min-w-0">
+                    <h3 class="font-semibold">School ERP fees</h3>
+                    @include('saas-admin.partials.erp-financial-amounts', ['lane' => $erpTotals['school_fees'], 'isSubscription' => false, 'reversalLabel' => 'Receipt reversals'])
+                </div>
+            @endif
+        </div>
+        <p class="text-sm mt-3"><a class="underline" href="{{ route('saas.admin.usage', ['product_scope' => $erpType] + $erpFilters) }}">View ERP company reports</a></p>
+    </section>
 
     <div class="tn-company-workspace">
         <div class="tn-company-tabs flex border-b border-gray-800 mb-0 overflow-x-auto">
@@ -121,6 +157,9 @@
             <button type="button" data-company-tab="fbrpos" aria-pressed="false" class="flex items-center gap-2 px-5 py-3 text-sm font-semibold border-b-2 transition shrink-0 whitespace-nowrap">
                 <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
                 FBR POS ({{ $stats['fbrpos_companies'] }})
+            </button>
+            <button type="button" data-company-tab="{{ $erpType }}" aria-pressed="false" class="flex items-center gap-2 px-5 py-3 text-sm font-semibold border-b-2 transition shrink-0 whitespace-nowrap">
+                {{ \App\Support\ProductCatalog::label($erpType) }} ({{ number_format($stats['erp_companies']) }})
             </button>
         </div>
 
@@ -146,7 +185,7 @@
                             <td class="px-4 py-3">
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="text-white font-medium hover:text-emerald-400 transition">{{ $company->name }}</a>
                                 <p class="text-[10px] text-gray-600 dark:text-gray-400">{{ $company->email ?? '' }}</p>
-                                <p class="text-xs">Company ID: {{ $company->id }} · <a href="{{ route('saas.admin.dashboard.detail',['metric'=>'di_invoices','company_id'=>$company->id]) }}">Reports</a></p>
+                                <p class="text-xs">Company ID: {{ \App\Services\CompanyProductId::display($company) }} · <a href="{{ route('saas.admin.dashboard.detail',['metric'=>'di_invoices','company_id'=>$company->id]) }}">Reports</a></p>
                             </td>
                             <td class="px-4 py-3 text-gray-400 text-xs hidden sm:table-cell">{{ $company->ntn ?? '—' }}</td>
                             <td class="px-4 py-3 text-gray-400 text-xs hidden md:table-cell">{{ $company->owner_name ?? '—' }}</td>
@@ -195,7 +234,7 @@
                             <td class="px-4 py-3">
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="text-white font-medium hover:text-purple-400 transition">{{ $company->name }}</a>
                                 <p class="text-[10px] text-gray-600 dark:text-gray-400">{{ $company->email ?? '' }}</p>
-                                <p class="text-xs">Company ID: {{ $company->id }} · <a href="{{ route('saas.admin.dashboard.detail',['metric'=>'pos_transactions','company_id'=>$company->id]) }}">Reports</a></p>
+                                <p class="text-xs">Company ID: {{ \App\Services\CompanyProductId::display($company) }} · <a href="{{ route('saas.admin.dashboard.detail',['metric'=>'pos_transactions','company_id'=>$company->id]) }}">Reports</a></p>
                             </td>
                             <td class="px-4 py-3 text-gray-400 text-xs hidden sm:table-cell">{{ $company->pra_pos_id ?? '—' }}</td>
                             <td class="px-4 py-3 text-gray-400 text-xs hidden md:table-cell">{{ $company->owner_name ?? '—' }}</td>
@@ -244,13 +283,17 @@
                             <td class="px-4 py-3">
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="text-white font-medium hover:text-blue-400 transition">{{ $company->name }}</a>
                                 <p class="text-[10px] text-gray-600 dark:text-gray-400">{{ $company->email ?? '' }}</p>
-                                <p class="text-xs">Company ID: {{ $company->id }} · <a href="{{ route('saas.admin.dashboard.detail',['metric'=>'fbrpos_transactions','company_id'=>$company->id]) }}">Reports</a></p>
+                                <p class="text-xs">Company ID: {{ \App\Services\CompanyProductId::display($company) }} · <a href="{{ route('saas.admin.dashboard.detail',['metric'=>'fbrpos_transactions','company_id'=>$company->id]) }}">Reports</a></p>
                             </td>
                             <td class="px-4 py-3 text-gray-400 text-xs hidden sm:table-cell">{{ $company->ntn ?? '—' }}</td>
                             <td class="px-4 py-3 text-gray-400 text-xs hidden md:table-cell">{{ $company->owner_name ?? '—' }}</td>
                             <td class="px-4 py-3 text-center text-gray-300 hidden sm:table-cell">{{ $company->users_count }}</td>
-                            <td class="px-4 py-3 text-center text-gray-300 hidden md:table-cell">{{ number_format($company->fbrpos_transaction_count ?? 0) }}</td>
-                            <td class="px-4 py-3 text-right text-blue-400 text-xs hidden lg:table-cell">PKR {{ number_format($company->fbrpos_revenue ?? 0, 0) }}</td>
+                            <td class="px-4 py-3 text-center text-gray-300 hidden md:table-cell">@if($company->isLocalCollectionPilot())
+                                <a class="underline" href="{{ route('saas.admin.usage', ['company_id' => $company->id]) }}#local-collections">Local ledger</a>
+                                @else
+                                {{ number_format($company->fbrpos_transaction_count ?? 0) }}
+                                @endif</td>
+                            <td class="px-4 py-3 text-right text-blue-400 text-xs hidden lg:table-cell">{{ $company->isLocalCollectionPilot() ? 'Retail archive only' : 'PKR '.number_format($company->fbrpos_revenue ?? 0, 0) }}</td>
                             <td class="px-4 py-3 text-center">
                                 <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}">{{ $company->status }}</span>
                             </td>
@@ -270,6 +313,7 @@
             </div>
             @endif
         </div>
+        @include('saas-admin.partials.erp-dashboard-companies')
     </div>
 
     <div class="tn-information-grid">

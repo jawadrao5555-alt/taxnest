@@ -10,6 +10,7 @@ use App\Models\FbrPosTransactionItem;
 use App\Models\Product;
 use App\Models\User;
 use App\Services\FbrService;
+use App\Services\PosSaleReplay;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
@@ -339,8 +340,11 @@ class FbrPosController extends Controller
         if (!$bill) {
             return response()->json(['success' => false, 'message' => __('pos.provisional_bill_not_found')], 404);
         }
+        $prospectiveQuota = \App\Services\ProspectiveSubscriptionPolicy::available()
+            && (\App\Services\PlanLimitService::getActiveSubscription($companyId)?->hasLifecycleSnapshot() ?? false);
         try {
-            \DB::transaction(function () use ($bill, $companyId) {
+            \DB::transaction(function () use ($bill, $companyId, $prospectiveQuota) {
+                if ($prospectiveQuota) Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
                 $locked = \App\Models\FbrPosTransaction::where('company_id', $companyId)
                     ->where('id', $bill->id)
                     ->where('invoice_mode', 'local')
@@ -353,6 +357,7 @@ class FbrPosController extends Controller
                     ->firstOrFail();
                 $items = \App\Models\FbrPosTransactionItem::where('transaction_id', $locked->id)
                     ->lockForUpdate()->get();
+                \App\Services\FbrProspectiveQuotaRetention::capture(collect([$locked]), 'single-delete');
                 app(\App\Services\OptionalLocalBillArchive::class)->capture($locked, 'fbrpos', $items);
                 \App\Services\InventoryService::restoreFbrTransaction(
                     (int) $companyId,
@@ -667,6 +672,12 @@ class FbrPosController extends Controller
 
     public function dashboard()
     {
+        if (Company::find(app('currentCompanyId'))?->isSchoolFeePilot()) {
+            return app(FbrPosSchoolFeeController::class)->dashboard();
+        }
+        if (Company::find(app('currentCompanyId'))?->isHospitalCollectionPilot()) {
+            return app(FbrPosHospitalController::class)->dashboard();
+        }
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
         $branchSvc = app(\App\Services\BranchContextService::class);
@@ -745,13 +756,7 @@ class FbrPosController extends Controller
         $allowedStyles = ['default', 'toast', 'lightspeed', 'clover', 'oscar', 'shopify'];
         $dashboardStyle = in_array($company->pos_dashboard_style, $allowedStyles) ? $company->pos_dashboard_style : 'default';
 
-        // Same pattern as DI dashboard: unread company notifications, 30-day auto-expiry.
-        $notifications = \App\Models\Notification::where('company_id', $companyId)
-            ->where('read', false)
-            ->where('created_at', '>=', now()->subDays(30))
-            ->orderBy('created_at', 'desc')
-            ->take(5)
-            ->get();
+        $notifications = \App\Models\Notification::forPosDashboard($company);
 
         // 💊 Pharmacy: "Expire ho rahi hain" tile — pharmacy mode + batch
         // tracking only, manager/owner only, branch-scoped like the report,
@@ -992,6 +997,8 @@ class FbrPosController extends Controller
      */
     public function performDayClose(int $companyId, string $date, ?int $userId, ?string $notes = null, ?array $cashRecon = null, bool $allowEmpty = false, ?array $actionOverride = null): ?FbrDayCloseReport
     {
+        // Never create a misleading retail zero-total Z-report for school cash.
+        if (Company::find($companyId)?->isLocalCollectionPilot()) return null;
         // Fast-path: already closed → return without locking
         $existing = FbrDayCloseReport::where('company_id', $companyId)
             ->where('report_date', $date)->first();
@@ -1114,7 +1121,10 @@ class FbrPosController extends Controller
                 $localSummary['provisional']['rider_guarded'] = $this->lastWashGuarded;
             }
             if ($ids->isNotEmpty()) {
-                \DB::transaction(function () use ($ids, $companyId) {
+                $prospectiveQuota = \App\Services\ProspectiveSubscriptionPolicy::available()
+                    && (\App\Services\PlanLimitService::getActiveSubscription($companyId)?->hasLifecycleSnapshot() ?? false);
+                \DB::transaction(function () use ($ids, $companyId, $prospectiveQuota) {
+                    if ($prospectiveQuota) Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
                     $deleteRows = FbrPosTransaction::where('company_id', $companyId)
                         ->whereIn('id', $ids)
                         ->where('invoice_mode', 'local')
@@ -1141,6 +1151,7 @@ class FbrPosController extends Controller
                             Auth::guard('fbrpos')->id()
                         );
                     }
+                    \App\Services\FbrProspectiveQuotaRetention::capture($deleteRows, 'day-close');
                     FbrPosTransactionItem::whereIn('transaction_id', $deleteRows->pluck('id'))->delete();
                     $this->lastWashDeleted = FbrPosTransaction::where('company_id', $companyId)
                         ->whereIn('id', $deleteRows->pluck('id'))
@@ -1388,6 +1399,12 @@ class FbrPosController extends Controller
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
+        if ($company?->isSchoolFeePilot()) {
+            return redirect()->away('/fbr-pos/school-fees');
+        }
+        if ($company?->isHospitalCollectionPilot()) {
+            return redirect()->away('/fbr-pos/hospital');
+        }
 
         // 💊 Pharmacy Mode (Task 1558) — Step 9, scale. A medical store runs a
         // 10,000-medicine catalogue; baking every row into the sale screen's
@@ -1893,6 +1910,9 @@ class FbrPosController extends Controller
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
+        // Never reinterpret tuition as retail goods or an exempt/zero-rate sale.
+        abort_if($company?->isSchoolFeePilot(), 422, __('pos.school_use_fee_desk'));
+        abort_if($company?->isHospitalCollectionPilot(), 422, __('pos.hospital_use_collection_desk'));
 
         // 🧹 Server-side empty-row scrub — defense-in-depth in case JS cleanEmptyItems missed any
         $rawItems = $request->input('items', []);
@@ -1950,7 +1970,7 @@ class FbrPosController extends Controller
             'discount_type' => 'nullable|in:percentage,fixed',
             'discount_value' => 'nullable|numeric|min:0',
             'terminal_id' => 'nullable|integer',
-            'customer_id' => 'nullable|integer',
+            'customer_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('pos_customers', 'id')->where('company_id', $companyId)],
             'promotion_id' => 'nullable|integer',
             'promotion_code' => 'nullable|string|max:50',
             'loyalty_points_redeemed' => 'nullable|integer|min:0',
@@ -2006,43 +2026,12 @@ class FbrPosController extends Controller
             ]);
         }
 
-        // ── IDEMPOTENCY REPLAY GUARD (Aug 2026) ──────────────────────────────────
-        // Mirrors PosController::store() offline_uuid pattern. The client generates
-        // one UUID per bill attempt and sends it on EVERY submit — online and any
-        // retry after a lost response. If a transaction with this UUID already exists
-        // for this company, return the existing bill's success payload immediately,
-        // BEFORE quota checks, ledger writes, or stock deductions. This is the
-        // primary protection against double-submit / network-retry duplicates.
-        //
-        // Schema guard: the column may not exist yet on a not-yet-migrated PROD.
-        // In that window the guard is simply skipped — no crash, no duplicate
-        // protection until the migration lands (consistent with PRA pattern).
+        // A UUID identifies one sale, including after authorized day-close deletion.
+        // Prefer live data so later fiscal acknowledgements and print details are preserved.
         $offlineUuid = trim((string) $request->input('offline_uuid', ''));
         $offlineUuidColumnExists = $offlineUuid !== '' && \Illuminate\Support\Facades\Schema::hasColumn('fbr_pos_transactions', 'offline_uuid');
-        if ($offlineUuidColumnExists) {
-            $existing = FbrPosTransaction::where('company_id', $companyId)
-                ->where('offline_uuid', $offlineUuid)
-                ->first();
-            if ($existing) {
-                $replayMsg = __('pos.invoice_already_synced', ['number' => $existing->invoice_number]);
-                if ($request->wantsJson()) {
-                    return response()->json([
-                        'success'          => true,
-                        'replayed'         => true,
-                        'transaction_id'   => $existing->id,
-                        'invoice_number'   => $existing->invoice_number,
-                        'total_amount'     => (float) $existing->total_amount,
-                        'fbr_invoice_number' => $existing->fbr_invoice_number,
-                        'fbr_status'       => $existing->fbr_status,
-                        'invoice_mode'     => $existing->invoice_mode,
-                        'change_due'       => (float) $existing->change_due,
-                        // Task 1271: replay = same bill → same WhatsApp extras.
-                        ...$existing->waBillPayload($company),
-                        'message'          => $replayMsg,
-                    ]);
-                }
-                return redirect()->route('fbrpos.show', $existing->id)->with('success', $replayMsg);
-            }
+        if ($offlineUuidColumnExists && ($replay = $this->replaySale($request, $company, $companyId, $offlineUuid))) {
+            return $replay;
         }
 
         // ── Task 1271: DRAFT SETTLEMENT (one-winner protocol) ────────────────────
@@ -2109,7 +2098,7 @@ class FbrPosController extends Controller
         // ungated: it must ALWAYS work to stop lost-response duplicates).
         $offlineQueuedAt = null;
         $offlineQueuedBy = null;
-        $offlineBranchId = null;
+        $offlineBranchId = $offlineUuidColumnExists ? PosSaleReplay::requestedBranch($request) : null;
         if ($offlineUuidColumnExists && $this->fbrPlanAllows('offline_enabled')) {
             if ($request->filled('offline_queued_at')) {
                 try {
@@ -2135,18 +2124,26 @@ class FbrPosController extends Controller
                         ->value('id');
                 }
             }
-            if ($request->filled('offline_branch_id')) {
-                $obId = (int) $request->input('offline_branch_id');
-                if ($obId > 0) {
-                    $offlineBranchId = \App\Models\Branch::where('company_id', $companyId)
-                        ->where('id', $obId)
-                        ->value('id');
-                }
-            }
+
         }
 
+        $prospectiveQuota = \App\Services\ProspectiveSubscriptionPolicy::available()
+            && (\App\Services\PlanLimitService::getActiveSubscription($companyId)?->hasLifecycleSnapshot() ?? false);
         try {
-            $transaction = DB::transaction(function () use ($request, $companyId, $company, $invoiceMode, $initialFbrStatus, $offlineUuid, $offlineUuidColumnExists, $offlineQueuedAt, $offlineQueuedBy, $offlineBranchId, $draftId) {
+            $transaction = DB::transaction(function () use ($request, $companyId, $company, $invoiceMode, $initialFbrStatus, $offlineUuid, $offlineUuidColumnExists, $offlineQueuedAt, $offlineQueuedBy, $offlineBranchId, $draftId, $prospectiveQuota) {
+                // Serialize UUID claims and new-policy capacity checks before any
+                // mutation. Use current reads after waiting for another checkout.
+                if ($prospectiveQuota || $offlineUuidColumnExists) {
+                    Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+                }
+                if ($offlineUuidColumnExists && ($replay = $this->replaySale($request, $company, $companyId, $offlineUuid, true))) {
+                    return $replay;
+                }
+                if ($prospectiveQuota) {
+                    $context = \App\Services\ProspectiveQuotaGuard::context($companyId);
+                    \App\Services\FbrProspectiveQuotaRetention::assertCapacity($companyId, $context);
+                }
+
                 // ── Task 1271: ATOMIC DRAFT CONSUME = THE CLAIM ──────────────
                 // Conditional DELETE first: DELETE has no affected-rows-on-
                 // unchanged-values gotcha, and the row lock serializes every
@@ -2155,7 +2152,9 @@ class FbrPosController extends Controller
                 // else → abort the WHOLE sale before any serial/fiscal work.
                 // A later failure in this closure rolls the delete back too —
                 // creation and consumption are one transactional protocol.
+                $draft = null;
                 if ($draftId > 0) {
+                    $draft = \App\Models\FbrPosDraft::where('company_id', $companyId)->whereKey($draftId)->lockForUpdate()->first();
                     $consumed = \App\Models\FbrPosDraft::where('company_id', $companyId)
                         ->where('id', $draftId)
                         ->lockFreeFor((int) (Auth::guard('fbrpos')->id() ?? 0))
@@ -2164,6 +2163,11 @@ class FbrPosController extends Controller
                         throw new \App\Exceptions\FbrDraftConflictException($draftId);
                     }
                 }
+
+                $selectedId = $request->filled('customer_id') ? (int) $request->customer_id : null;
+                $savedContact = $selectedId !== null && (int) ($draft->customer_id ?? 0) === $selectedId ? $draft : null;
+                \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone((int) $companyId, $selectedId, $request->input('customer_phone'), $savedContact, $offlineQueuedAt);
+                $customerPhone = $savedContact ? $savedContact->customer_phone : $request->customer_phone;
 
                 $subtotal = 0;
                 $totalTax = 0;
@@ -2942,7 +2946,7 @@ class FbrPosController extends Controller
                     'invoice_mode' => $invoiceMode,
                     'transaction_type' => 'sale',
                     'customer_name' => $request->customer_name,
-                    'customer_phone' => $request->customer_phone,
+                    'customer_phone' => $customerPhone,
                     'customer_ntn' => $request->customer_ntn,
                     'customer_id' => $request->customer_id,
                     'subtotal' => $subtotal,
@@ -3126,8 +3130,15 @@ class FbrPosController extends Controller
                     }
                 }
 
+                if ($offlineUuidColumnExists) {
+                    PosSaleReplay::remember('fbrpos', $transaction, $offlineUuid);
+                }
                 return $transaction;
             });
+
+            if ($transaction instanceof \Symfony\Component\HttpFoundation\Response) {
+                return $transaction;
+            }
 
             // Task 1271: WhatsApp Bill extras (FBR twin of the PRA pay JSON extras).
             // Never throws — nulls when feature off / provisional / no routable phone.
@@ -3145,6 +3156,7 @@ class FbrPosController extends Controller
                         'transaction_id' => $transaction->id,
                         'invoice_number' => $transaction->invoice_number,
                         'total_amount' => (float) $transaction->total_amount,
+                        'payment_method' => $transaction->payment_method,
                         'change_due' => (float) $transaction->change_due,
                         'invoice_mode' => 'local',
                         'fbr_status' => 'local',
@@ -3165,6 +3177,7 @@ class FbrPosController extends Controller
                         'transaction_id' => $transaction->id,
                         'invoice_number' => $transaction->invoice_number,
                         'total_amount' => (float) $transaction->total_amount,
+                        'payment_method' => $transaction->payment_method,
                         'change_due' => (float) $transaction->change_due,
                         'wa_phone' => $waExtras['wa_phone'],
                         'share_url' => $waExtras['share_url'],
@@ -3190,6 +3203,7 @@ class FbrPosController extends Controller
                         'transaction_id' => $transaction->id,
                         'invoice_number' => $transaction->invoice_number,
                         'total_amount' => (float) $transaction->total_amount,
+                        'payment_method' => $transaction->payment_method,
                         'change_due' => (float) $transaction->change_due,
                         'wa_phone' => $waExtras['wa_phone'],
                         'share_url' => $waExtras['share_url'],
@@ -3214,11 +3228,12 @@ class FbrPosController extends Controller
                         'transaction_id' => $transaction->id,
                         'invoice_number' => $transaction->invoice_number,
                         'total_amount' => (float) $transaction->total_amount,
+                        'payment_method' => $transaction->payment_method,
                         'change_due' => (float) $transaction->change_due,
                         'wa_phone' => $waExtras['wa_phone'],
                         'share_url' => $waExtras['share_url'],
                         'invoice_mode' => 'fbr',
-                        'fbr_status' => 'success',
+                        'fbr_status' => 'submitted',
                         'fbr_invoice_number' => $fbrResult['fbr_invoice_number'] ?? null,
                         'message' => __('pos.sale_submitted_fbr_json', ['number' => $transaction->invoice_number, 'fbr' => $fbrResult['fbr_invoice_number'] ?? '']),
                     ]);
@@ -3240,7 +3255,8 @@ class FbrPosController extends Controller
                 || str_contains($errorString, 'unexpected response')
                 || (isset($fbrResult['http_status']) && $fbrResult['http_status'] >= 500);
 
-            if ($isTransient) {
+            $verificationPending = $fbrResult['status'] === 'verification_pending';
+            if (!$verificationPending && $isTransient) {
                 \App\Jobs\RetryFbrPosSubmissionJob::dispatch($transaction->id)->delay(now()->addSeconds(10));
                 if ($request->wantsJson()) {
                     return response()->json([
@@ -3248,6 +3264,7 @@ class FbrPosController extends Controller
                         'transaction_id' => $transaction->id,
                         'invoice_number' => $transaction->invoice_number,
                         'total_amount' => (float) $transaction->total_amount,
+                        'payment_method' => $transaction->payment_method,
                         'change_due' => (float) $transaction->change_due,
                         'wa_phone' => $waExtras['wa_phone'],
                         'share_url' => $waExtras['share_url'],
@@ -3265,9 +3282,11 @@ class FbrPosController extends Controller
 
             // ✅ Sale was saved locally. FBR is a separate retry-able step — don't scare the cashier with red error.
             $isTokenIssue = str_contains(strtolower($fbrErrors), 'token');
-            $warningMsg = $isTokenIssue
-                ? __('pos.bill_saved_token_pending')
-                : __('pos.bill_saved_fbr_pending', ['error' => $fbrErrors]);
+            $warningMsg = match (true) {
+                $verificationPending => __('pos.fbr_verification_pending_no_retry'),
+                $isTokenIssue => __('pos.bill_saved_token_pending'),
+                default => __('pos.bill_saved_fbr_pending', ['error' => $fbrErrors]),
+            };
 
             if ($request->wantsJson()) {
                 return response()->json([
@@ -3275,11 +3294,12 @@ class FbrPosController extends Controller
                     'transaction_id' => $transaction->id,
                     'invoice_number' => $transaction->invoice_number,
                     'total_amount' => (float) $transaction->total_amount,
+                    'payment_method' => $transaction->payment_method,
                     'change_due' => (float) $transaction->change_due,
                     'wa_phone' => $waExtras['wa_phone'],
                     'share_url' => $waExtras['share_url'],
                     'invoice_mode' => 'fbr',
-                    'fbr_status' => 'failed',
+                    'fbr_status' => $verificationPending ? 'verification_pending' : 'failed',
                     'fbr_invoice_number' => null,
                     'message' => __('pos.bill_created_amount', ['number' => $transaction->invoice_number, 'amount' => number_format($transaction->total_amount, 2)]),
                     'warning' => $warningMsg,
@@ -3333,29 +3353,8 @@ class FbrPosController extends Controller
                 && str_contains($qe->getMessage(), 'fbr_txn_offline_uuid_unique');
 
             if ($isUniqueViolation && $offlineUuidColumnExists) {
-                $winner = FbrPosTransaction::where('company_id', $companyId)
-                    ->where('offline_uuid', $offlineUuid)
-                    ->first();
-                if ($winner) {
-                    $raceMsg = __('pos.invoice_already_synced', ['number' => $winner->invoice_number]);
-                    Log::info('FBR POS race-loser recovered', ['company' => $companyId, 'uuid' => $offlineUuid, 'winner_id' => $winner->id]);
-                    if ($request->wantsJson()) {
-                        return response()->json([
-                            'success'            => true,
-                            'replayed'           => true,
-                            'transaction_id'     => $winner->id,
-                            'invoice_number'     => $winner->invoice_number,
-                            'total_amount'       => (float) $winner->total_amount,
-                            'fbr_invoice_number' => $winner->fbr_invoice_number,
-                            'fbr_status'         => $winner->fbr_status,
-                            'invoice_mode'       => $winner->invoice_mode,
-                            'change_due'         => (float) $winner->change_due,
-                            // Task 1271: race-loser replay → same WhatsApp extras.
-                            ...$winner->waBillPayload($company),
-                            'message'            => $raceMsg,
-                        ]);
-                    }
-                    return redirect()->route('fbrpos.show', $winner->id)->with('success', $raceMsg);
+                if ($replay = $this->replaySale($request, $company, $companyId, $offlineUuid)) {
+                    return $replay;
                 }
             }
 
@@ -3365,6 +3364,9 @@ class FbrPosController extends Controller
                 return response()->json(['success' => false, 'message' => __('pos.failed_create_sale', ['error' => $qe->getMessage()])], 500);
             }
             return back()->withInput()->with('error', __('pos.failed_create_sale', ['error' => $qe->getMessage()]));
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            // Replay branch authorization failures must retain their HTTP status.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('FBR POS Store Error', ['error' => $e->getMessage()]);
             if ($request->wantsJson()) {
@@ -3372,6 +3374,36 @@ class FbrPosController extends Controller
             }
             return back()->withInput()->with('error', __('pos.failed_create_sale', ['error' => $e->getMessage()]));
         }
+    }
+
+    private function replaySale(Request $request, Company $company, int $companyId, string $offlineUuid, bool $lock = false): ?\Symfony\Component\HttpFoundation\Response
+    {
+        $query = FbrPosTransaction::where('company_id', $companyId)->where('offline_uuid', $offlineUuid);
+        $existing = ($lock ? $query->lockForUpdate() : $query)->first();
+        if (!$existing) {
+            $marker = PosSaleReplay::find('fbrpos', $companyId, $offlineUuid, $lock);
+            return $marker ? PosSaleReplay::respond($request, $marker, 'fbrpos.transactions') : null;
+        }
+
+        PosSaleReplay::assertBranch($existing->branch_id, $request);
+        $message = __('pos.invoice_already_synced', ['number' => $existing->invoice_number]);
+
+        return $request->wantsJson()
+            ? response()->json([
+                'success' => true,
+                'replayed' => true,
+                'transaction_id' => $existing->id,
+                'invoice_number' => $existing->invoice_number,
+                'total_amount' => (float) $existing->total_amount,
+                'payment_method' => $existing->payment_method,
+                'fbr_invoice_number' => $existing->fbr_invoice_number,
+                'fbr_status' => $existing->fbr_status,
+                'invoice_mode' => $existing->invoice_mode,
+                'change_due' => (float) $existing->change_due,
+                ...$existing->waBillPayload($company),
+                'message' => $message,
+            ])
+            : redirect()->route('fbrpos.show', $existing->id)->with('success', $message);
     }
 
     /**
@@ -3469,6 +3501,12 @@ class FbrPosController extends Controller
 
     public function transactions(Request $request)
     {
+        if (Company::find(app('currentCompanyId'))?->isSchoolFeePilot()) {
+            return app(FbrPosSchoolFeeController::class)->history($request);
+        }
+        if (Company::find(app('currentCompanyId'))?->isHospitalCollectionPilot()) {
+            return app(FbrPosHospitalController::class)->history($request);
+        }
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
         $tab = $request->get('tab', 'fbr');
@@ -4025,6 +4063,7 @@ class FbrPosController extends Controller
         }
 
         if ($request->isMethod('post')) {
+            abort_if($request->session()->get('impersonation.readonly'), 403);
             if ($request->has('pin_update')) {
                 if ($request->has('remove_pin')) {
                     $company->update(['confidential_pin' => null]);
@@ -4043,6 +4082,7 @@ class FbrPosController extends Controller
             // Pending-bill day-close policy (FBR mirror of PRA 'Khud Final', Aug 2026):
             // 'carry' = leave provisionals untouched (default) | 'finalize' = auto-promote at day close.
             if ($request->has('dayclose_pending_update')) {
+                abort_if($company->isLocalCollectionPilot(), 422);
                 $request->validate(['pending_policy' => 'required|in:carry,finalize']);
                 // Prod schema drift guard — never pretend to save into a missing column.
                 if (!\Illuminate\Support\Facades\Schema::hasColumn('companies', 'pos_dayclose_provisional_action')) {
@@ -4065,6 +4105,7 @@ class FbrPosController extends Controller
             // Gated on its own presence marker so a stale cached form that
             // predates this card can never silently flip the switch OFF.
             if ($request->has('peti_rate_update')) {
+                abort_if($company->isLocalCollectionPilot(), 422);
                 $request->validate([
                     // 0–100% — a margin above 100 or below 0 makes no business
                     // sense; the safety clamps (never below cost, never above
@@ -4784,6 +4825,15 @@ class FbrPosController extends Controller
 
         if (Auth::guard('fbrpos')->user()->role !== 'company_admin') {
             return response()->json(['success' => false, 'message' => __('pos.only_company_admin_test_connection')]);
+        }
+
+        if (($company->fbr_connection_mode ?? 'cloud') === 'fiscal_device') {
+            return response()->json([
+                'success' => $company->agentOnline(),
+                'message' => $company->agentOnline()
+                    ? __('pos.fbr_agent_connection_online')
+                    : __('pos.fbr_agent_connection_offline'),
+            ]);
         }
 
         $env = $company->fbr_pos_environment ?? 'sandbox';
@@ -7306,6 +7356,12 @@ class FbrPosController extends Controller
 
     public function dayCloseReport(Request $request)
     {
+        if (Company::find(app('currentCompanyId'))?->isSchoolFeePilot()) {
+            return app(FbrPosSchoolFeeController::class)->dayClose($request);
+        }
+        if (Company::find(app('currentCompanyId'))?->isHospitalCollectionPilot()) {
+            return app(FbrPosHospitalController::class)->dayClose($request);
+        }
         // Owner rule (5 Aug 2026, mirrored from PRA): Day Close is admin/manager
         // work by DEFAULT. A cashier reaches it only when the company switch or
         // a Team Custom Access tick re-opens it — dayCloseAllowed = single
@@ -7996,6 +8052,8 @@ class FbrPosController extends Controller
 
     public function closeAllPriorDays(Request $request)
     {
+        abort_if(Company::find(app('currentCompanyId'))?->isSchoolFeePilot(), 422, __('pos.school_close_blocked'));
+        abort_if(Company::find(app('currentCompanyId'))?->isHospitalCollectionPilot(), 422, __('pos.hospital_use_collection_desk'));
         // Same authority gate as the single close (owner rule 5 Aug 2026).
         $user = Auth::guard('fbrpos')->user();
         if ($user && !\App\Services\PosAccessService::dayCloseAllowed($user)) {
@@ -8123,6 +8181,12 @@ class FbrPosController extends Controller
 
     public function closeDayReport(Request $request)
     {
+        if (Company::find(app('currentCompanyId'))?->isSchoolFeePilot()) {
+            return app(FbrPosSchoolFeeController::class)->close($request);
+        }
+        if (Company::find(app('currentCompanyId'))?->isHospitalCollectionPilot()) {
+            return app(FbrPosHospitalController::class)->close($request);
+        }
         // Owner rule (5 Aug 2026, mirrored from PRA): cashier day-close only
         // via company switch / Custom Access tick.
         $dayCloseUser = Auth::guard('fbrpos')->user();
@@ -8541,6 +8605,7 @@ class FbrPosController extends Controller
 
         $supplierId = null;
         $product = DB::transaction(function () use ($request, $createFbrData, $companyId, $inventoryAllowed, $existingSupplier, &$supplierId) {
+            \App\Services\ProspectiveQuotaGuard::lockCompanyForInvoiceWork($companyId);
             $product = Product::create($createFbrData);
             $supplier = $this->quickAddSupplierIfRequested($request, $companyId, $inventoryAllowed) ?? $existingSupplier;
             $supplierId = $supplier?->id;
@@ -8645,6 +8710,7 @@ class FbrPosController extends Controller
 
         $supplierId = null;
         $created = DB::transaction(function () use ($request, $filled, $companyId, $taxType, $taxRate, $isThird, $hasThirdCol, $inventoryAllowed, $existingSupplier, &$supplierId) {
+            \App\Services\ProspectiveQuotaGuard::lockCompanyForInvoiceWork($companyId);
             $supplier = $this->quickAddSupplierIfRequested($request, $companyId, $inventoryAllowed) ?? $existingSupplier;
             $supplierId = $supplier?->id;
 
@@ -8830,6 +8896,7 @@ class FbrPosController extends Controller
         // ONE transaction for the whole edit: field save + min-stock/opening
         // + stock adjustment commit together or not at all.
         DB::transaction(function () use ($request, $product, $updateFbrData, $editStockSupplier, $inventoryAllowedUpd) {
+            \App\Services\ProspectiveQuotaGuard::lockCompanyForInvoiceWork((int) $product->company_id);
             $product->update($updateFbrData);
 
             // Retail Core (Aug 2026): optional opening stock + low-stock threshold.
@@ -8957,6 +9024,7 @@ class FbrPosController extends Controller
         $reason = trim((string) ($request->qty_reason ?? ''));
         $note = 'Stock correction (product edit form)' . ($reason !== '' ? ' — ' . $reason : '');
         DB::transaction(function () use ($companyId, $product, $newQty, $note, $userId, $branchId) {
+            \App\Services\ProspectiveQuotaGuard::lockCompanyForInvoiceWork($companyId);
             $stock = \App\Services\BranchStockService::stockRow($companyId, (int) $product->id, $branchId);
             $delta = round($newQty - (float) $stock->quantity, 3);
             if (abs($delta) < 0.0005) {
@@ -9047,13 +9115,14 @@ class FbrPosController extends Controller
             return true;
         }
         $sub = \App\Services\PlanLimitService::getActiveSubscription($companyId);
+        if ($sub && $sub->hasLifecycleSnapshot() && !\App\Services\ProspectiveSubscriptionPolicy::snapshot($sub)) return false;
         if (!$sub || !$sub->entitlementPlan()) {
             return true;
         }
-        if ($sub->hasActiveOverride()) {
+        if ($sub->hasActiveOverride() && (!$sub->hasLifecycleSnapshot())) {
             return true;
         }
-        return (bool) $sub->entitlementPlan()->inventory_enabled || (bool) $sub->entitlementPlan()->is_trial;
+        return (bool) $sub->entitlementPlan()->inventory_enabled || ((bool) $sub->entitlementPlan()->is_trial && (!$sub->hasLifecycleSnapshot()));
     }
 
     /**
@@ -9108,6 +9177,7 @@ class FbrPosController extends Controller
         $branchId = $branchId ?? $this->panelStockBranchId($companyId);
 
         return DB::transaction(function () use ($companyId, $supplier, $lines, $branchId) {
+            \App\Services\ProspectiveQuotaGuard::lockCompanyForInvoiceWork($companyId);
             $total = 0;
             foreach ($lines as $l) {
                 $total += round((float) $l['quantity'] * (float) $l['unit_price'], 2);
@@ -10419,26 +10489,15 @@ class FbrPosController extends Controller
     public function apiCustomerSearch(Request $request)
     {
         $companyId = app('currentCompanyId');
-        $q = $request->get('q', '');
+        $q = $request->validate(['q' => 'nullable|string|max:100'])['q'] ?? '';
 
         if (strlen($q) < 2) {
             return response()->json(['customers' => []]);
         }
 
-        // Pizza Master (Aug 2026): match phone on digits-only both sides (dashes/spaces tolerated).
-        // Phone-only grammar gate (same as client isPhoneLike): letters = name search, never phone.
-        $digits = preg_match('/^[0-9+()\s\-]+$/', trim($q)) ? preg_replace('/\D+/', '', $q) : '';
-        $customers = \App\Models\PosCustomer::where('company_id', $companyId)
-            ->where('is_active', true)
-            ->where(function ($query) use ($q, $digits) {
-                $query->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($q) . '%'])
-                    ->orWhereRaw('LOWER(phone) LIKE ?', ['%' . strtolower($q) . '%']);
-                if (strlen($digits) >= 4) {
-                    $query->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone,''),'-',''),' ',''),'(',''),')',''),'+','') LIKE ?", ['%' . $digits . '%']);
-                }
-            })
-            ->limit(8)
-            ->get(['id', 'name', 'phone', 'email', 'address', 'khata_balance']);
+        [$customers, $ambiguous] = \App\Services\PosCustomerPhoneIdentity::checkoutSearch(
+            (int) $companyId, trim($q), ['id', 'name', 'phone', 'email', 'address', 'khata_balance']
+        );
 
         $result = [];
         foreach ($customers as $c) {
@@ -10463,21 +10522,23 @@ class FbrPosController extends Controller
             ];
         }
 
-        return response()->json(['customers' => $result]);
+        return response()->json(['customers' => $result, 'ambiguous' => $ambiguous]);
     }
 
     public function apiCustomerLookup(Request $request)
     {
         $companyId = app('currentCompanyId');
-        $phone = $request->get('phone', '');
+        $phone = $request->validate(['phone' => 'nullable|string|max:30'])['phone'] ?? '';
 
         if (strlen($phone) < 4) {
             return response()->json(['found' => false]);
         }
 
-        $customer = \App\Models\PosCustomer::where('company_id', $companyId)
-            ->where('phone', $phone)
-            ->first();
+        $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
+        if ($matches->count() > 1) {
+            return response()->json(['found' => false, 'ambiguous' => true]);
+        }
+        $customer = $matches->first();
 
         if (!$customer) {
             $partials = \App\Models\PosCustomer::where('company_id', $companyId)
@@ -10517,30 +10578,17 @@ class FbrPosController extends Controller
 
         $request->validate([
             'name' => 'required|string|max:255',
-            'phone' => 'required|string|max:30',
+            'phone' => ['required', 'string', 'max:30', 'regex:/^[0-9+().\s-]+$/u'],
             'address' => 'nullable|string|max:500',
         ]);
-
-        $existing = \App\Models\PosCustomer::where('company_id', $companyId)
-            ->where('phone', $request->phone)
-            ->first();
-
-        if ($existing) {
-            if ($request->address && !$existing->address) {
-                $existing->update(['address' => $request->address]);
-            }
-            return response()->json(['success' => true, 'customer' => $existing, 'existing' => true]);
+        if (strlen(\App\Services\PosCustomerPhoneIdentity::searchDigits($request->phone)) < 3) {
+            return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
+        $result = \App\Services\PosCustomerPhoneIdentity::findOrCreateAtCheckout(
+            (int) $companyId, $request->phone, $request->only(['name', 'address'])
+        );
 
-        $customer = \App\Models\PosCustomer::create([
-            'company_id' => $companyId,
-            'name' => $request->name,
-            'phone' => $request->phone,
-            'address' => $request->address,
-            'type' => 'unregistered',
-        ]);
-
-        return response()->json(['success' => true, 'customer' => $customer]);
+        return response()->json($result, $result['success'] ? 200 : 409);
     }
 
     public function apiCustomerHistory($id)

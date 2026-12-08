@@ -1083,9 +1083,13 @@ class PosRiderController extends Controller
     /** Assign / reassign / unassign a rider on a delivery bill. */
     public function bulkAssign(Request $request)
     {
+        // Reject oversized payloads before expanding wildcard rules. Large selections
+        // require JSON so PHP form truncation cannot silently assign a prefix.
+        $limit = $request->isJson() ? 2000 : 100;
+        $request->validate(['bills' => "required|array|min:1|max:$limit"]);
         $data = $request->validate([
             'rider_id' => 'required|integer|min:1',
-            'bills' => 'required|array|min:1|max:100',
+            'bills' => "required|array|min:1|max:$limit",
             'bills.*.id' => 'required|integer|distinct|min:1',
             'bills.*.expected_rider_id' => 'present|nullable|integer|min:1',
             'bills.*.assignment_revision' => 'present|nullable|string|max:100',
@@ -1094,9 +1098,13 @@ class PosRiderController extends Controller
         $ids = array_column($data['bills'], 'id');
 
         return DB::transaction(function () use ($companyId, $ids, $data) {
-            $bills = PosTransaction::withoutGlobalScope('hide_archived')
-                ->where('company_id', $companyId)->whereIn('id', $ids)
-                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $query = PosTransaction::withoutGlobalScope('hide_archived')
+                ->where('company_id', $companyId)->whereIntegerInRaw('id', $ids);
+            if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+                app(\App\Services\BranchContextService::class)->applyToQuery($query);
+            }
+            $bills = $query->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $notify = new \ArrayObject();
             abort_unless($bills->count() === count($ids), 404);
 
             foreach ($data['bills'] as $bill) {
@@ -1109,11 +1117,18 @@ class PosRiderController extends Controller
                     'expected_rider_id' => $bill['expected_rider_id'],
                     'assignment_revision' => $bill['assignment_revision'],
                 ], [], [], ['HTTP_ACCEPT' => 'application/json']);
+                $assignment->attributes->set('bulkRiderNotifications', $notify);
                 $response = $this->assign($assignment, $bill['id']);
                 if ($response->getStatusCode() >= 400) {
                     throw ValidationException::withMessages(['bills' => $response->getData(true)['message']]);
                 }
             }
+
+            DB::afterCommit(static function () use ($notify) {
+                foreach ($notify as $id) {
+                    \App\Services\RiderPushService::queuePush($id);
+                }
+            });
 
             return response()->json(['success' => true, 'assigned_count' => count($ids)]);
         });
@@ -1267,7 +1282,17 @@ class PosRiderController extends Controller
             }
 
         };
-        if (DB::transactionLevel() > 0) {
+        // A rider push fetches the full current list. Coalesce bulk notifications
+        // inside this transaction only, including riders losing a reassigned bill.
+        $notify = $request->attributes->get('bulkRiderNotifications');
+        if ($notify instanceof \ArrayObject) {
+            if ($isNewAssignment) {
+                $notify[(int) $riderId] = (int) $riderId;
+            }
+            if ($oldRiderId && $oldRiderId !== (int) $riderId) {
+                $notify[$oldRiderId] = $oldRiderId;
+            }
+        } elseif (DB::transactionLevel() > 0) {
             DB::afterCommit($queuePush);
         } else {
             $queuePush();
@@ -1598,23 +1623,38 @@ class PosRiderController extends Controller
         $companyId = (int) app('currentCompanyId');
         $actor = auth('pos')->user();
         \App\Services\PosShopCashSettlement::authorize($companyId, $actor);
+        $filters = $request->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'reference' => 'nullable|string|max:100']);
+        $data = $filters;
         if ($request->isMethod('post')) {
-            $data = $request->validate([
-                'bill_ids' => 'required|array|min:1|max:200', 'bill_ids.*' => 'required|integer|min:1|distinct',
-                'expected_amount' => 'required|numeric|gt:0', 'receipt_key' => 'required|uuid',
-            ]);
-            $receipt = \App\Services\PosShopCashSettlement::receive($companyId, $actor, $data['bill_ids'], (float) $data['expected_amount'], $data['receipt_key']);
+            if ($request->has('settlement_preview')) {
+                $data = $request->validate(['settlement_preview' => 'required|string']);
+                $receipt = \App\Services\PosShopCashSettlement::receiveAll($companyId, $actor, $data['settlement_preview']);
+            } else {
+                $data = $request->validate([
+                    'bill_ids' => 'required|array|min:1|max:200', 'bill_ids.*' => 'required|integer|min:1|distinct',
+                    'expected_amount' => 'required|numeric|gt:0', 'receipt_key' => 'required|uuid',
+                ]);
+                $receipt = \App\Services\PosShopCashSettlement::receive($companyId, $actor, $data['bill_ids'], (float) $data['expected_amount'], $data['receipt_key']);
+            }
             if ($request->expectsJson()) return response()->json(['success' => true, 'receipt_id' => $receipt->id, 'amount' => $receipt->total_amount, 'bill_count' => $receipt->bill_count]);
-            return redirect()->route('pos.deliveries.shop-cash')->with('success', 'Cash receipt #' . $receipt->id . ': Rs. ' . number_format((float) $receipt->total_amount, 2) . ' received for ' . $receipt->bill_count . ' bills.');
+            return redirect()->route('pos.deliveries.shop-cash', $filters)->with('success', 'Cash receipt #' . $receipt->id . ': Rs. ' . number_format((float) $receipt->total_amount, 2) . ' received for ' . $receipt->bill_count . ' bills.');
         }
-        $data = $request->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'reference' => 'nullable|string|max:100']);
         $query = \App\Services\PosShopCashSettlement::eligible($companyId, $actor);
         if (!empty($data['from'])) $query->where('business_date', '>=', $data['from']);
         if (!empty($data['to'])) $query->where('business_date', '<=', $data['to']);
-        if (!empty($data['reference'])) $query->where('invoice_number', 'like', '%' . $data['reference'] . '%');
-        $bills = $query->orderBy('business_date')->orderBy('id')->paginate(50)->withQueryString();
+        if (($data['reference'] ?? '') !== '') {
+            // Keep the list, totals and bulk receipt limited to the literal reference.
+            $reference = strtr($data['reference'], ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $query->whereRaw("invoice_number LIKE ? ESCAPE '!'", ['%'.$reference.'%']);
+        }
 
-        return view('pos.shop-cash', ['bills' => $bills, 'receiptKey' => (string) Str::uuid()]);
+        $allPreview = $request->boolean('preview_all')
+            ? \App\Services\PosShopCashSettlement::previewAll($query, $companyId, $actor)
+            : null;
+        $summary = \App\Services\PosShopCashSettlement::cashSummary($query);
+        $bills = $query->orderBy('business_date')->orderBy('id')->paginate(50, ['*'], 'page', null, $summary['count'])->withQueryString();
+
+        return view('pos.shop-cash', ['filters' => $filters, 'summary' => $summary, 'bills' => $bills, 'allPreview' => $allPreview, 'receiptKey' => (string) Str::uuid()]);
     }
 
     public function settle(Request $request, $riderId)
@@ -1623,15 +1663,20 @@ class PosRiderController extends Controller
         $rider = PosRider::where('company_id', $companyId)->findOrFail($riderId);
 
         $settleAll = $request->boolean('settle_all');
+        $packedSelection = !$settleAll && $request->has('bill_selection');
+        if ($packedSelection) {
+            $request->validate(['bill_selection' => 'required|json', 'expected_outstanding' => 'required|numeric|gt:0']);
+            $request->merge(['bill_ids' => json_decode($request->input('bill_selection'))]);
+        }
         $request->validate([
             'bill_ids' => ($settleAll ? 'nullable' : 'required') . '|array|min:1',
-            'bill_ids.*' => 'integer',
+            'bill_ids.*' => $packedSelection ? 'required|integer|min:1|distinct' : 'integer',
             'received_amount' => 'nullable|numeric',
             'expected_outstanding' => 'nullable|numeric|min:0',
             'notes' => 'nullable|string|max:500',
         ]);
 
-        return DB::transaction(function () use ($request, $rider, $companyId, $settleAll) {
+        return DB::transaction(function () use ($request, $rider, $companyId, $settleAll, $packedSelection) {
             // Lock + re-verify each bill is genuinely open rider-cash for THIS rider.
             // Task 353: stream-scoped — a stream-locked manager can settle only
             // his own stream's cash (cross-stream bill_ids silently drop out and
@@ -1647,10 +1692,13 @@ class PosRiderController extends Controller
                     $q->whereNull('delivery_status')->orWhere('delivery_status', '!=', 'returned');
                 }));
             if (!$settleAll) {
-                $query->whereIn('id', array_map('intval', $request->input('bill_ids')));
+                $query->whereIntegerInRaw('id', $request->input('bill_ids'));
             }
             $bills = $query->orderBy('created_at')->orderBy('id')->lockForUpdate()->get();
 
+            if ($packedSelection && $bills->count() !== count($request->input('bill_ids'))) {
+                return $this->statusError($request, 'The selected rider bills changed. Refresh and try again.');
+            }
             if ($bills->isEmpty()) {
                 $msg = $settleAll ? 'No open cash bills on this rider\'s khata.' : 'No open cash bills matched the selection.';
                 if ($request->wantsJson()) {
@@ -1741,7 +1789,7 @@ class PosRiderController extends Controller
 
             if ($settledIds) {
                 PosTransaction::withoutGlobalScope('hide_archived')
-                    ->whereIn('id', $settledIds)
+                    ->whereIntegerInRaw('id', $settledIds)
                     ->update([
                         'rider_settlement_id' => $settlement->id,
                         'rider_settled_at' => now(),
@@ -1752,7 +1800,7 @@ class PosRiderController extends Controller
                 // delivered_at is deliberately NOT stamped — settle time ≠ actual
                 // delivery time ("Delivered in X min" chip skips NULL delivered_at).
                 PosTransaction::withoutGlobalScope('hide_archived')
-                    ->whereIn('id', $settledIds)
+                    ->whereIntegerInRaw('id', $settledIds)
                     ->whereIn('delivery_status', ['assigned', 'dispatched'])
                     ->update(['delivery_status' => 'delivered']);
             }
@@ -2091,9 +2139,16 @@ class PosRiderController extends Controller
             $txn = PosTransaction::withoutGlobalScope('hide_archived')
                 ->where('company_id', $companyId)
                 ->where('rider_id', $rider->id)
-                ->whereIn('delivery_status', ['assigned', 'dispatched'])
-                ->whereNull('rider_settlement_id')
+                ->whereIn('delivery_status', ['assigned', 'dispatched', 'delivered'])
                 ->lockForUpdate()->findOrFail($txnId);
+
+            if ($txn->delivery_status === 'delivered') {
+                if (!isset($data['received_amount'])) throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(PosTransaction::class, [$txnId]);
+                abort_unless(isset($data['received_amount']) && \App\Services\PosDeliveryAccount::assertReplay(
+                    (int) $companyId, (int) $txn->id, (int) $rider->id, (string) $data['received_amount']), 404);
+                return;
+            }
+            if ($txn->rider_settlement_id) throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(PosTransaction::class, [$txnId]);
 
             if (isset($data['received_amount'])) {
                 $revision = app(\App\Services\RiderBillPreviewService::class)->assignmentRevision($txn, $rider);

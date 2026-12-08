@@ -157,10 +157,11 @@
         <title>TaxNest FBR POS — {{ config('app.name', 'TaxNest') }}</title>
         {{-- Fonts: non-blocking loader — never link a font stylesheet directly (see partials/font-css). --}}
         @include('partials.font-css', ['fontFamilies' => 'inter:300,400,500,600,700,800,900'])
+        {{-- Deferred dependencies must execute before Alpine initializes components. --}}
+        <script src="/vendor/chart.umd.min.js?v=4.4.0" defer></script>
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <link rel="stylesheet" href="{{ asset('css/taxnest-ui.css?v=1.1') }}">
         @include('partials.alpine-runtime-loader')
-        <script src="/vendor/chart.umd.min.js?v=4.4.0" defer></script>
         <script>document.documentElement.style.colorScheme=document.documentElement.classList.contains('dark')?'dark':'light';</script>
         <style>
             *, *::before, *::after { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
@@ -537,7 +538,7 @@
                         </div>
 
                         <div data-tn-topnav-menu-cluster class="tn-topnav-menu-cluster flex items-center gap-2">
-                        @if($whatsNewList->isNotEmpty())
+                        @if(isset($bellState))
                         {{-- What's New bell — opening history does NOT mark anything seen. --}}
                         <div class="relative" x-data="{ bellOpen: false, unseen: {{ (int) $whatsNewUnseenCount }}, unreadIds: {{ Js::from($whatsNewUnseenIds) }},
                                 }" @click.outside="bellOpen = false" @whats-new-seen.window="unreadIds = unreadIds.filter(id => Number(id) !== Number($event.detail.id)); unseen = unreadIds.length">
@@ -588,6 +589,9 @@
                                         </button>
                                     @endforeach
                                 </div>
+                                <a href="{{ route('fbrpos.whats-new.history') }}" class="block px-4 py-3 text-sm font-semibold text-purple-700 dark:text-purple-300">
+                                    {{ __('pos.view_all_arrow') }}
+                                </a>
                             </div>
                         </div>
                         @endif
@@ -1194,6 +1198,7 @@
                 </div>
 
                 {{ $slot }}
+                <x-software-version />
             </main>
             {{-- NOTE: outer fbrPosHeader x-data div closes AFTER modals (~line 610) so localOpen/failedOpen + handlers stay in scope --}}
         <x-pwa-push scope="fbrpos" />

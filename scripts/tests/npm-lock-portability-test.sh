@@ -30,6 +30,8 @@ cp -R "$ROOT/tools/npm-patches/braces" "$tmp/tools/npm-patches/braces"
 
 mkdir -p "$tmp/pra-agent/vendor"
 cp -R "$ROOT/pra-agent/vendor/minimatch-compat" "$tmp/pra-agent/vendor/minimatch-compat"
+cp -R "$ROOT/pra-agent/vendor/tar-compat" "$tmp/pra-agent/vendor/tar-compat"
+cp -R "$ROOT/pra-agent/vendor/glob-compat" "$tmp/pra-agent/vendor/glob-compat"
 
 "$NODE_BIN" "$GUARD" --root "$tmp"
 
@@ -67,3 +69,20 @@ if "$NODE_BIN" "$GUARD" --root "$tmp" >/dev/null 2>&1; then
   exit 1
 fi
 echo "REVIEWED MINIMATCH FACADE SOURCE-INTEGRITY REGRESSION PASSED"
+
+cp "$ROOT/pra-agent/vendor/minimatch-compat/index.cjs" "$tmp/pra-agent/vendor/minimatch-compat/index.cjs"
+printf '\n// unauthorized facade change\n' >> "$tmp/pra-agent/vendor/tar-compat/index.cjs"
+if "$NODE_BIN" "$GUARD" --root "$tmp" >/dev/null 2>&1; then
+  echo "NPM LOCK GUARD FAILED to reject modified tar facade" >&2
+  exit 1
+fi
+echo "REVIEWED TAR FACADE SOURCE-INTEGRITY REGRESSION PASSED"
+
+
+cp "$ROOT/pra-agent/vendor/tar-compat/index.cjs" "$tmp/pra-agent/vendor/tar-compat/index.cjs"
+printf '\n// unauthorized facade change\n' >> "$tmp/pra-agent/vendor/glob-compat/index.cjs"
+if "$NODE_BIN" "$GUARD" --root "$tmp" >/dev/null 2>&1; then
+  echo "NPM LOCK GUARD FAILED to reject modified glob facade" >&2
+  exit 1
+fi
+echo "REVIEWED GLOB FACADE SOURCE-INTEGRITY REGRESSION PASSED"

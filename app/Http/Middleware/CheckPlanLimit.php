@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\Product;
 use App\Services\SubscriptionAccessService;
 use App\Services\PlanLimitService;
+use App\Services\PosSaleReplay;
 
 class CheckPlanLimit
 {
@@ -39,6 +40,20 @@ class CheckPlanLimit
 
         // Step 1: Override + access gate — runs BEFORE per-resource limit check.
         $company = Company::find($companyId);
+        // A replay only retrieves a saved receipt. Let the controller compare
+        // its immutable payload even if the trial/access cap was just reached.
+        if ($resource === 'invoices' && $request->is('fbr-pos/school-fees') && $company?->isSchoolFeePilot()) {
+            $requestKey = (string) $request->input('request_key', '');
+            if ($requestKey !== '' && \Illuminate\Support\Facades\DB::table('school_fee_receipts')
+                ->where('company_id', $companyId)->where('request_key', $requestKey)->exists()) {
+                return $next($request);
+            }
+        }
+        if ($resource === 'invoices' && $request->is('fbr-pos/hospital') && $company?->isHospitalCollectionPilot()) {
+            $key = (string) $request->input('request_key', '');
+            if ($key !== '' && \Illuminate\Support\Facades\DB::table('hospital_payments')
+                ->where('company_id', $companyId)->where('request_key', $key)->exists()) return $next($request);
+        }
         $subscription = null;
         if ($company) {
             $access = SubscriptionAccessService::hasAccess($company);
@@ -163,7 +178,7 @@ class CheckPlanLimit
                 }
                 // Active trial evaluates everything (owner rule) — only paid
                 // plans without the inventory feature are blocked.
-                if (!$plan->inventory_enabled && !$plan->is_trial) {
+                if (!$plan->inventory_enabled && (!$plan->is_trial || ($subscription->hasLifecycleSnapshot()))) {
                     $exceeded = true;
                     $limitName = 'inventory (not included in your plan)';
                     $limitKey = 'inventory';
@@ -187,17 +202,23 @@ class CheckPlanLimit
                     break;
                 }
                 if ($productType === 'fbrpos') {
-                    // REPLAY GUARD BEFORE QUOTA (offline-first invariant): a retry
-                    // of an already-saved bill (same offline_uuid) must reach the
-                    // controller's replay guard and get the saved bill back — never
-                    // a quota error for a bill that already exists.
-                    $offlineUuid = trim((string) $request->input('offline_uuid', ''));
-                    if ($offlineUuid !== ''
-                        && self::fbrOfflineUuidColumnExists()
-                        && \App\Models\FbrPosTransaction::where('company_id', $companyId)->where('offline_uuid', $offlineUuid)->exists()) {
-                        break;
+                    if ($company?->isSchoolFeePilot() || $company?->isHospitalCollectionPilot()) {
+                        $check = PlanLimitService::canCreateFbrPosBill($companyId);
+                    } else {
+                        // REPLAY GUARD BEFORE QUOTA (offline-first invariant): a retry
+                        // of an already-saved bill (same offline_uuid) must reach the
+                        // controller's replay guard and get the saved bill back — never
+                        // a quota error for a bill that already exists.
+                        $offlineUuid = trim((string) $request->input('offline_uuid', ''));
+                        if ($request->isMethod('POST') && $request->is('fbr-pos/store')
+                            && $offlineUuid !== '' && strlen($offlineUuid) <= 64
+                            && self::fbrOfflineUuidColumnExists()
+                            && (\App\Models\FbrPosTransaction::where('company_id', $companyId)->where('offline_uuid', $offlineUuid)->exists()
+                                || PosSaleReplay::find('fbrpos', (int) $companyId, $offlineUuid))) {
+                            break;
+                        }
+                        $check = PlanLimitService::canCreateFbrPosBill($companyId);
                     }
-                    $check = PlanLimitService::canCreateFbrPosBill($companyId);
                 } elseif ($productType === 'pos') {
                     break; // PRA POS: in-controller quota only (provisional-aware)
                 } else {

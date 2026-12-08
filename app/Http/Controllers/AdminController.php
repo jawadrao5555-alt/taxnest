@@ -297,6 +297,9 @@ class AdminController extends Controller
     public function approveCompany(Company $company)
     {
         \App\Models\AdminUser::requireBillingAdministrator();
+        if ($sale = \App\Models\SignupPackageRequest::forCompanyReview($company)) {
+            return redirect()->route('saas.admin.package-requests.show', $sale);
+        }
         $company->update(['company_status' => 'active', 'status' => 'approved']);
 
         // Owner rule (Jul 2026): approval activates the package the shop picked
@@ -1132,6 +1135,19 @@ class AdminController extends Controller
                 ? ($data['business_category'] ?? $company->business_category)
                 : $company->business_category,
         ];
+
+        // Keep both category fields coherent on an explicit authorized change.
+        // Runtime fail-closed detection reads either field during rolling upgrades.
+        if ($isSuperAdmin && $request->filled('business_category')) {
+            if (\Illuminate\Support\Facades\Schema::hasColumn('companies', 'pos_type')) {
+                $update['pos_type'] = $update['business_category'];
+            }
+            if ($company->product_type === 'fbrpos'
+                && in_array($update['business_category'], ['education', 'clinic', 'hospital'], true)
+                && \Illuminate\Support\Facades\Schema::hasColumn('companies', 'fbr_reporting_enabled')) {
+                $update['fbr_reporting_enabled'] = false;
+            }
+        }
 
         $flags = $oldFlags;
         if ($flagsPresent) {

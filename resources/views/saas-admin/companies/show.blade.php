@@ -12,7 +12,19 @@
             // Product label + colour come from the catalogue: a hand-written
             // map here used to leave a new product line grey and unnamed.
             $erpsVertical = \App\Support\NestErps::verticalOf($company);
+            $isErpWorkspace = \App\Support\NestErps::isProductType($company->product_type);
         @endphp
+        @if($canManageBilling)
+            <a class="text-sm text-indigo-400 underline" href="{{ route('saas.admin.companies.package-receipts', $company->id) }}">Package receipts</a>
+            @if(!$company->trashed() && $company->product_type === 'pos'
+                && \App\Services\PosAddonService::isPraCompany($company)
+                && \App\Services\HistoricalPosFederalAddon::available())
+                <a class="tn-admin-action rounded-lg px-3 py-2 text-sm font-semibold" href="{{ route('saas.admin.companies.historical-federal-addon', $company->id) }}">Historical federal add-on</a>
+            @endif
+        @endif
+        @if($canReviewWebsiteClient)
+            <a class="tn-website-client-action" href="{{ route('saas.admin.website-clients.create', ['company' => $company->id]) }}">Review for Our Clients</a>
+        @endif
         <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}">{{ $company->status }}</span>
         <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase {{ \App\Support\ProductCatalog::chipClass($company->product_type) }}">{{ \App\Support\ProductCatalog::label($company->product_type, $erpsVertical) }}</span>
         @if(!$company->trashed())
@@ -59,6 +71,9 @@
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-5">
             <h3 class="text-sm font-semibold text-white mb-3">Company Details</h3>
             <div class="space-y-2 text-sm">
+                @unless($company->product_company_id ?? null)
+                    <div class="flex justify-between gap-2"><span class="text-gray-400">Company ID</span><span class="text-white tabular-nums">{{ $company->id }}</span></div>
+                @endunless
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Name</span><span class="text-white font-medium text-right min-w-0 break-words">{{ $company->name }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Owner</span><span class="text-white text-right min-w-0 break-words">{{ $company->owner_name ?? '—' }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">NTN</span><span class="text-white text-right min-w-0 break-all">{{ $company->ntn ?? '—' }}</span></div>
@@ -69,6 +84,12 @@
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Address</span><span class="text-white text-right min-w-0 break-words">{{ $company->address ?? '—' }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Province</span><span class="text-white text-right min-w-0 break-words">{{ $company->province ?? '—' }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Franchise</span><span class="text-white text-right min-w-0 break-words">{{ $company->franchise->name ?? 'None' }}</span></div>
+                @if($company->product_company_id ?? null)
+                    <div class="flex justify-between gap-2"><span class="text-gray-400">Company ID</span><span class="font-mono font-semibold text-white">{{ $company->product_company_id }}</span></div>
+                @endif
+                @if($company->account_code ?? null)
+                    <div class="flex justify-between gap-2"><span class="text-gray-400">Legacy account code</span><span class="font-mono text-white">{{ $company->account_code }}</span></div>
+                @endif
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Created</span><span class="text-white text-right min-w-0">{{ $company->created_at->format('d M Y, h:i A') }}</span></div>
             </div>
         </div>
@@ -77,6 +98,7 @@
             <h3 class="text-sm font-semibold text-white mb-3">
                 @if($company->product_type === 'di') FBR Integration
                 @elseif($company->product_type === 'fbrpos') FBR POS Integration
+                @elseif($isErpWorkspace) ERP Workspace
                 @else PRA Integration
                 @endif
             </h3>
@@ -109,6 +131,26 @@
                     </span>
                     <span aria-hidden="true">→</span>
                 </a>
+                @elseif($isErpWorkspace)
+                @php
+                    $erpSubscription = $accountOverview['current'];
+                    $erpPlan = $erpSubscription?->entitlementPlan();
+                    $demoExpiry = ($erpPlan?->features['erp_demo_access'] ?? false) === true
+                        ? $erpSubscription->trial_ends_at
+                        : null;
+                @endphp
+                <div class="flex justify-between gap-2 min-w-0">
+                    <span class="text-gray-400 shrink-0">Workspace sign-in</span>
+                    <a class="text-indigo-400 underline font-semibold text-right min-w-0 break-words" href="{{ \App\Support\NestErps::loginPath($erpsVertical) }}">
+                        Open {{ \App\Support\NestErps::verticalLabel($erpsVertical) }} sign-in
+                    </a>
+                </div>
+                @if($demoExpiry)
+                <div class="flex justify-between gap-2 min-w-0">
+                    <span class="text-gray-400 shrink-0">Recorded demo expiry</span>
+                    <time class="text-white text-right min-w-0 break-words" datetime="{{ $demoExpiry->toIso8601String() }}">{{ $demoExpiry->format('d M Y, H:i T') }}</time>
+                </div>
+                @endif
                 @else
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">PRA Environment</span><span class="text-white text-right min-w-0 break-words">{{ ucfirst($company->pra_environment ?? 'N/A') }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">POS ID</span><span class="text-white text-right min-w-0 break-all">{{ $company->pra_pos_id ?? '—' }}</span></div>
@@ -326,7 +368,7 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                    <label class="block text-xs text-gray-400 mb-1">Company ID</label>
+                    <label class="block text-xs text-gray-400 mb-1">Agent Company ID (numeric)</label>
                     <div class="flex gap-2">
                         <input type="text" readonly value="{{ $company->id }}" x-ref="cid" class="w-full min-w-0 rounded-lg bg-gray-800 border-gray-700 text-gray-200 text-xs font-mono">
                         <button type="button" @click="copy($refs.cid, $el)" class="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs rounded-lg">Copy</button>
@@ -417,6 +459,7 @@
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Vertical</span><span class="text-teal-400 font-medium text-right min-w-0">{{ $extraStats['erps_vertical_label'] }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Billable Documents</span><span class="text-white font-medium text-right min-w-0">{{ number_format($extraStats['billable_documents'] ?? 0) }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">This Month</span><span class="text-white font-medium text-right min-w-0">{{ number_format($extraStats['billable_this_month'] ?? 0) }}</span></div>
+                <a class="text-sm underline" href="{{ route('saas.admin.usage', ['product_scope' => \App\Support\NestErps::PRODUCT_TYPE, 'company_id' => $company->id]) }}">View ERP billing totals</a>
                 @elseif($company->product_type === 'di')
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Total Invoices</span><span class="text-white font-medium text-right min-w-0">{{ number_format($extraStats['total_invoices']) }}</span></div>
                 <div class="flex justify-between gap-2 min-w-0"><span class="text-gray-400 shrink-0">Locked (FBR)</span><span class="text-emerald-400 font-medium text-right min-w-0">{{ number_format($extraStats['locked_invoices']) }}</span></div>
@@ -654,6 +697,9 @@
             }
         @endphp
 
+        @if(auth('admin')->user()?->isSuperAdmin() && ($upgradeVertical = \App\Services\ErpUpgradeQuote::targetVertical($company)))
+            <a href="{{ route('saas.admin.companies.erpUpgradeQuote', $company) }}" class="block text-sm text-indigo-300 underline mb-3">Preview {{ $upgradeVertical === \App\Support\NestErps::SCHOOL ? 'School' : 'Hospital' }} ERP price difference</a>
+        @endif
         @if($canManageCompanyLifecycle)
         <form method="POST" action="{{ route('saas.admin.companies.cloneProduct', $company->id) }}"
               onsubmit="return confirm('Create a separate account for this customer on the selected product(s)? Only the owner login is copied — team accounts are not.');">

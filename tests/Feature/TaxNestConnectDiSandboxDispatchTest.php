@@ -438,7 +438,9 @@ final class TaxNestConnectDiSandboxDispatchTest extends TestCase
         Http::fake(['*' => Http::response($this->accept())]);
         DB::table('invoices')->insert(['company_id' => $this->company->id, 'invoice_number' => 'D0001',
             'buyer_name' => 'Native receiver', 'fbr_status' => 'sandbox', 'status' => 'locked',
-            'fbr_invoice_number' => '9990017DI947005371', 'fbr_invoice_id' => '9990017DI947005371']);
+            // Historical imports may preserve a different case. Authority references and Connect's
+            // acknowledgement hash are case-insensitive, independent of the database collation.
+            'fbr_invoice_number' => '9990017di947005371', 'fbr_invoice_id' => '9990017di947005371']);
         $this->api->submit($this->grant, $this->payload());
         $id = DB::table('connect_di_sandbox_dispatches')->value('inbox_id');
         app(DiSandboxDispatch::class)->send($id);

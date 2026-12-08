@@ -22,8 +22,8 @@ class SubscriptionPayment extends Model
     {
         static::saving([\App\Services\TaxNestConnect\BankTransferClaim::class, 'payment']);
         static::deleting(function (self $payment): void {
-            if (($payment->receipt_snapshot['kind'] ?? null) === SubscriptionInvoice::CONNECT_USAGE) {
-                throw new \LogicException('Retain the reviewed Connect usage receipt. Record corrections separately.');
+            if (in_array($payment->receipt_snapshot['kind'] ?? null, [PaymentProof::CONNECT_PURCHASE, SubscriptionInvoice::CONNECT_USAGE], true)) {
+                throw new \LogicException('Retain issued Connect billing receipts. Record corrections separately.');
             }
         });
         static::updating(function (self $payment) {

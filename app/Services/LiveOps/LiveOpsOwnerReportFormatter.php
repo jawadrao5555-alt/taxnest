@@ -210,7 +210,7 @@ class LiveOpsOwnerReportFormatter
             'Company detail: %d of %d%s',
             (int) ($coverage['returned'] ?? 0),
             (int) ($coverage['total'] ?? 0),
-            $truncated ? ' (older/lower-ranked rows omitted; open a company diagnostic for detail)' : ''
+            $truncated ? ' (lower-ranked rows omitted; open a company diagnostic for detail)' : ''
         );
         $lines[] = sprintf(
             'Whole-scope total: Rs. %s across %d shops (%d bills)',

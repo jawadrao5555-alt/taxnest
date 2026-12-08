@@ -16,20 +16,14 @@
                     // NOTE: Blade {{-- --}} comments are NOT stripped inside @php
                     // blocks — one here compiled to invalid PHP and 500'd the page
                     // (white-screen preflight caught it). Use PHP comments only.
-                    // Release gate: SystemSetting AND the hosted file must both exist
-                    // (APKs are scp'd to live public/downloads, never committed —
-                    // repo is public; same pattern as rider/waiter apps) so the
-                    // download button can never 404.
-                    $tnCallerApkLive = trim((string) \App\Models\SystemSetting::get('caller_app_latest_version', '')) !== ''
-                        && is_file(public_path('downloads/taxnest-caller.apk'));
+                    $tnCallerApkLive = app(\App\Services\AndroidWebsiteRelease::class)->current('caller')['visible'];
                     // Task 1345: default download ab "clean" build hai (sirf SIM
                     // calls, Play Protect ki blocked chaar permissions se paak —
                     // is liye bina rukawat install hoti hai). WhatsApp wali
                     // ("plus") build ka apna gate hai aur woh apne alag hisse
                     // mein Play Protect band/chaalu karne ke qadam ke sath dikhti
                     // hai — default button jhoota WhatsApp ka wada na kare.
-                    $tnCallerPlusApkLive = trim((string) \App\Models\SystemSetting::get('caller_app_plus_latest_version', '')) !== ''
-                        && is_file(public_path('downloads/taxnest-caller-plus.apk'));
+                    $tnCallerPlusApkLive = app(\App\Services\AndroidWebsiteRelease::class)->current('caller_plus')['visible'];
                     // Unlimited gate (owner, 17 Aug 2026): Caller ID is plan-locked.
                     $tnCallerPlanAllowed = \App\Services\PosFeatureService::planAllows($company, 'caller_id_enabled');
                     // v2 (Task 1101): multi-device rows — legacy companies-row phone

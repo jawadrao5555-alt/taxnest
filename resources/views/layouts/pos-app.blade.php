@@ -191,14 +191,13 @@
     }
     // "New APK available" update banner — ONLY for the Android WebView shell.
     // The shell appends "TaxNestPOSApp/<versionName>" to its user agent; compare
-    // that against the latest released APK version (SystemSetting, admin-editable
-    // on the SaaS admin settings page). Old installs with the legacy hardcoded
+    // that against the version available at the public APK download. Old installs with the legacy hardcoded
     // "TaxNestPOSApp/1.0" suffix are matched too. Fail silent — never break POS.
     $apkBannerShow = false; $apkLatestVer = '';
     try {
         $uaApk = request()->userAgent() ?? '';
         if (preg_match('/TaxNestPOSApp\/(\d+(?:\.\d+)*)/', $uaApk, $mApk)) {
-            $apkLatestVer = trim((string) \App\Models\SystemSetting::get('pos_app_latest_version', ''));
+            $apkLatestVer = app(\App\Services\AndroidWebsiteRelease::class)->current('pos')['version'];
             if ($apkLatestVer !== '' && version_compare($mApk[1], $apkLatestVer, '<')) {
                 $apkBannerShow = true;
             }

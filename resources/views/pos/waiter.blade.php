@@ -83,14 +83,9 @@
             {{-- Waiter APK download (Aug 2026) — cookie-less public static file,
                  same pattern as Rider APK on rider-tracking page. --}}
             @php
-                // Task #463: show latest APK version next to the download button so
-                // waiters can tell if their installed app is outdated. Same key
-                // /api/app-version?app=waiter serves; empty = show nothing.
-                $waiterApkVersion = trim((string) \App\Models\SystemSetting::get('waiter_app_latest_version', ''));
-                // Task #470: mirror the /download page gating — hide the button
-                // entirely when the APK file isn't uploaded yet, so waiters never
-                // hit a 404 from a dead link.
-                $waiterApkExists = is_file(public_path('downloads/taxnest-waiter.apk'));
+                $waiterRelease = app(\App\Services\AndroidWebsiteRelease::class)->current('waiter');
+                $waiterApkVersion = $waiterRelease['version'];
+                $waiterApkExists = is_file($waiterRelease['path']);
             @endphp
             @if($waiterApkExists)
             <a href="{{ url('/downloads/taxnest-waiter.apk') }}"

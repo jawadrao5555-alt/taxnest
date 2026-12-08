@@ -37,58 +37,477 @@ mean release-ready; the bulk review applies the rules above.
 
 | PR | Source state | Exact source head | Title |
 |---:|---|---|---|
-| #228 | Open / evidence HOLD | `c43e31282964` | CCI pilot: list missing evidence cells without changing HOLD |
-| #237 | Explicit HOLD | `ab5c6d64350f` | POS online-transfer confirmation — redesign as optional per cashier |
-| #264 | Specification only | `c4b42f42da76` | Digital Invoicing quarterly, semi-annual and annual billing |
-| #266 | Specification only | `a9dc76e4bee4` | Smart UOM & Packing for product setup and DI sales |
-| #301 | Draft | `cc20a7674267` | Planning master: complete SaaS audit and nine ordered bulk workstreams |
-| #313 | Draft | `4ec7c80a4c1b` | Planning bulk B04: Digital Invoice integrity, reporting, billing cycles and Smart UOM |
-| #314 | Draft | `7942b795fb16` | Planning bulk B09: Future ERP queue and shared-platform readiness |
-| #316 | Draft | `681e2645cbde` | Planning bulk B01: Company lifecycle, subscriptions, payments and packages |
-| #318 | Draft | `7df57ac5de3a` | Planning bulk B05: FBR POS fiscal delivery, returns, reporting and pharmacy integrity |
-| #319 | Draft | `0c50c289a33d` | Planning bulk B06: Whole-SaaS diagnostics, Agent evidence and release reliability |
-| #320 | Draft | `cf808cd9ea05` | Planning bulk B07: Security, permissions, privacy, retention and recovery |
-| #321 | Draft | `007070b434b1` | Planning bulk B08: Onboarding, support, updates and accessibility |
-| #328 | Draft | `c182ff8d12a5` | Udhaar Book: parked customer-credit and rider settlement contract |
-| #337 | Draft | `cb3bcea0d0a3` | Admin and whole-SaaS diagnostics implementation kickoff |
-| #338 | Draft | `8202a804a75e` | FBR POS and Digital Invoice remaining integrity kickoff |
-| #373 | Draft | `5b2ba861ebb2` | Standalone FBR POS fiscal acknowledgement parity |
-| #374 | Draft | `c3a1f6936e48` | Shared quarterly and semi-annual billing rollout |
-| #375 | Draft / duplicate current main; exact CI green | `6369d675812d` | FBR POS APK and safe Caller ID setup advice |
-| #377 | Draft / duplicate current main; CI pending | `73fd862a9728` | Isolated TaxNest ERP hospital demo fixture |
-| #378 | Draft | `ca87b15f3c1e` | ERP fiscal flows for FBR POS, PRA POS and DI |
-| #381 | Draft / duplicate current main | `2fd6bdf32c65` | Refresh Rider delivery list after push and reconnect |
-| #394 | Draft | `f68330a7a6c6` | School/Hospital IMS and DI integration |
-| #395 | Draft | `39ec256c2c11` | Standalone category UX, reporting and franchise safety |
-| #403 | Open / roadmap register | `b5a0e8ff41dd` | Audit follow-up and release evidence |
-| #417 | Draft | `e536ec10690c` | Restaurant POS, onboarding and Rider consolidation |
-| #423 | Draft | `c3eccf1ab54a` | Bulk billing rollout and company lifecycle |
-| #428 | Draft / duplicate current main; exact CI green | `045652bf14a5` | Two independent POS windows in TaxNest Agent |
-| #429 | Draft | `6ce9a3a2d1e9` | POS WhatsApp, receipt, KOT, numbering and QR Menu follow-ups |
-| #430 | Draft / prior bulk | `a5f4c043f83d` | Earlier consolidation of PRs #400–#430 |
-| #434 | Draft | `f5cbdfad4963` | HR Phase 01 — foundation and employee directory |
-| #435 | Draft | `360a593c1017` | HR Phase 02 — attendance and shift engine |
-| #436 | Draft | `be3acf86418d` | HR Phase 03 — mobile apps and duty location |
-| #437 | Draft | `1aa8f8a7add6` | HR Phase 04 — leave, exits and incident review |
-| #438 | Draft | `333b4abb35cd` | HR Phase 05 — payroll and bonus |
-| #439 | Draft | `67dc4a47f16a` | HR Phase 06 — biometric device integration |
-| #440 | Draft | `ebe3a3987801` | HR Phase 07 — subscriptions and TaxNest integrations |
-| #441 | Draft | `7881c8b7f07d` | Android install and tutorial acceptance |
-| #442 | Draft / plan | `ab88b5f6da42` | FBR SRO 2271 and Annex-C verification |
-| #444 | Draft | `5b58fbce7c5c` | Laboratory ERP Phase 1 |
-| #446 | Draft | `d4d98b14a616` | Laboratory ERP Phase 3 |
-| #447 | Draft / exact CI green; report designer pending | `1fddbcba299b` | Laboratory ERP Phase 4 |
-| #448 | Draft | `8ede7a037411` | Laboratory ERP Phase 5 |
-| #449 | Draft | `4df8b7a5914b` | Laboratory ERP Phase 6 |
-| #451 | Draft | `4dc2974a8992` | Laboratory ERP Phase 8 |
-| #453 | Draft | `1c4002ee9f11` | Laboratory ERP Phase 10 |
-| #456 | Draft / already merged duplicate | `475904fb6e0c` | DI Phase 4 — per-unit and mixed-rate invoices |
-| #472 | Draft | `e3a0ca361d30` | Product Company IDs and Agent pairing |
-| #478 | Draft / exact CI green; acceptance pending | `d6d80f572e80` | TaxNest HR & Attendance commercial release |
-| #481 | Draft | `8eadf05bcdbd` | Enterprise 360 Monitor financial projection |
-| #485 | Draft / register | `f7ccccb88a97` | Advanced ERP development and release scopes |
-| #499 | Draft / roadmap | `7419cc0e0797` | TaxNest Connect roadmap and safety gates |
+| #228 | Open / evidence HOLD | `c43e312829645d2e7c05420499a6ab5f0a315651` | CCI pilot: list missing evidence cells without changing HOLD |
+| #237 | Explicit HOLD | `ab5c6d64350f01544bb632800c54b58c9a5460a6` | POS online-transfer confirmation — redesign as optional per cashier |
+| #264 | Specification only | `c4b42f42da76473a3ed71f96b7bfe77eaa2f08ad` | Digital Invoicing quarterly, semi-annual and annual billing |
+| #266 | Specification only | `a9dc76e4bee4edb84972d6e6242a9fb11c48da95` | Smart UOM & Packing for product setup and DI sales |
+| #301 | Draft | `cc20a767426717f792a02248c9bd230a9ba09ad9` | Planning master: complete SaaS audit and nine ordered bulk workstreams |
+| #313 | Draft | `4ec7c80a4c1beac8864ac144c063776e23e3bfeb` | Planning bulk B04: Digital Invoice integrity, reporting, billing cycles and Smart UOM |
+| #314 | Draft | `7942b795fb16328085c2ba2e3dbe1bb6c40ac070` | Planning bulk B09: Future ERP queue and shared-platform readiness |
+| #316 | Draft | `681e2645cbde404a1f4a282e6f8d9961bf1c70f0` | Planning bulk B01: Company lifecycle, subscriptions, payments and packages |
+| #318 | Draft | `7df57ac5de3a3df5140568ab945575741f22a3e7` | Planning bulk B05: FBR POS fiscal delivery, returns, reporting and pharmacy integrity |
+| #319 | Draft | `0c50c289a33d2be60bdb0da610a0ec841f3e9c22` | Planning bulk B06: Whole-SaaS diagnostics, Agent evidence and release reliability |
+| #320 | Draft | `cf808cd9ea0587a2241412968d38a36129a54e4f` | Planning bulk B07: Security, permissions, privacy, retention and recovery |
+| #321 | Draft | `007070b434b1931f773558d8016185ba99cdf466` | Planning bulk B08: Onboarding, support, updates and accessibility |
+| #328 | Draft | `c182ff8d12a575588555313cbeb7500fbb3eee7a` | Udhaar Book: parked customer-credit and rider settlement contract |
+| #337 | Draft | `cb3bcea0d0a3e6a97a0a2d5c665b7fd489a9bff8` | Admin and whole-SaaS diagnostics implementation kickoff |
+| #338 | Draft | `8202a804a75e36dba3c168c3f4a21ea80eb7f53b` | FBR POS and Digital Invoice remaining integrity kickoff |
+| #373 | Draft | `5b2ba861ebb2c441d412122fef19a1d7c0654261` | Standalone FBR POS fiscal acknowledgement parity |
+| #374 | Draft | `c3a1f6936e48f2ffc13acfc27d1977655a8472c3` | Shared quarterly and semi-annual billing rollout |
+| #375 | Draft / duplicate current main; exact CI green | `6369d675812de7f5802ccea79fba45d162009959` | FBR POS APK and safe Caller ID setup advice |
+| #377 | Draft / duplicate current main; CI pending | `73fd862a972862783963c348a92a1bd92a88ac94` | Isolated TaxNest ERP hospital demo fixture |
+| #378 | Draft | `ca87b15f3c1ec04358f263ff9c94abbaa0214b22` | ERP fiscal flows for FBR POS, PRA POS and DI |
+| #381 | Draft / duplicate current main | `2fd6bdf32c65d3527af5b0e474101385df00a022` | Refresh Rider delivery list after push and reconnect |
+| #394 | Draft | `f68330a7a6c642f940c4760f000403365e438837` | School/Hospital IMS and DI integration |
+| #395 | Draft | `39ec256c2c116b4cfe236d074b7a918bfe0905ed` | Standalone category UX, reporting and franchise safety |
+| #403 | Open / roadmap register | `b5a0e8ff41dd2b2cc5e17ac904122e6e86c55c13` | Audit follow-up and release evidence |
+| #417 | Draft | `e536ec10690c15387865f1143ad4a4d2807c18d0` | Restaurant POS, onboarding and Rider consolidation |
+| #423 | Draft | `c3eccf1ab54affaa853e4993940b700fbf5d934a` | Bulk billing rollout and company lifecycle |
+| #428 | Draft / duplicate current main; exact CI green | `045652bf14a5a7bc62b510bb2fc8e7c6f124fc7e` | Two independent POS windows in TaxNest Agent |
+| #429 | Draft | `6ce9a3a2d1e9f24df213c9cf4a476a0238722ce7` | POS WhatsApp, receipt, KOT, numbering and QR Menu follow-ups |
+| #430 | Draft / prior bulk | `a5f4c043f83d846da48b32192bc4ee982d3c286c` | Earlier consolidation of PRs #400–#430 |
+| #434 | Draft | `f5cbdfad4963695842a27efca8b02a1003b23075` | HR Phase 01 — foundation and employee directory |
+| #435 | Draft | `360a593c1017c05e4c41fa1f10d265f050f8696d` | HR Phase 02 — attendance and shift engine |
+| #436 | Draft | `be3acf86418dfcc99c8c872d5f4948953959094e` | HR Phase 03 — mobile apps and duty location |
+| #437 | Draft | `1aa8f8a7add6aa97929538094974eb8ac45a6205` | HR Phase 04 — leave, exits and incident review |
+| #438 | Draft | `333b4abb35cd33047e19eec1085f1f9e93244a52` | HR Phase 05 — payroll and bonus |
+| #439 | Draft | `67dc4a47f16ab7303ca34ece997a33fc8684c48a` | HR Phase 06 — biometric device integration |
+| #440 | Draft | `ebe3a39878012474003bdef6d7fcf0b28c41085a` | HR Phase 07 — subscriptions and TaxNest integrations |
+| #441 | Draft | `7881c8b7f07d90d57b05395352ac9e09a3959b72` | Android install and tutorial acceptance |
+| #442 | Draft / plan | `ab88b5f6da42bde12438b84ad213b5436e3f4efb` | FBR SRO 2271 and Annex-C verification |
+| #444 | Draft | `5b58fbce7c5cc0447bf1c05072dc6e71ed24f0ee` | Laboratory ERP Phase 1 |
+| #446 | Draft | `d4d98b14a616088c39b32af5efcce928b3b697f1` | Laboratory ERP Phase 3 |
+| #447 | Draft / exact CI green; report designer pending | `1fddbcba299b21d04d4615a4d32b9ef48905c2d1` | Laboratory ERP Phase 4 |
+| #448 | Draft | `8ede7a0374110329c58f5699754a218d5735461b` | Laboratory ERP Phase 5 |
+| #449 | Draft | `4df8b7a5914b5793819f5d088ecc96a2fe9948b1` | Laboratory ERP Phase 6 |
+| #451 | Draft | `4dc2974a8992386c04e0b694936ca5257e6a938f` | Laboratory ERP Phase 8 |
+| #453 | Draft | `1c4002ee9f1152c052dd7b5023b8e652f077fcd0` | Laboratory ERP Phase 10 |
+| #456 | Draft / already merged duplicate | `475904fb6e0c5d9fa7e545fddf452fbc58489eb1` | DI Phase 4 — per-unit and mixed-rate invoices |
+| #472 | Draft | `e3a0ca361d30528a635ddbaaeccbce3949723033` | Product Company IDs and Agent pairing |
+| #478 | Draft / exact CI green; acceptance pending | `d6d80f572e80eaf3789941f5b8e8a1bff0cc704b` | TaxNest HR & Attendance commercial release |
+| #481 | Draft | `8eadf05bcdbdf52c3a2d9115ffa7677a6ced743d` | Enterprise 360 Monitor financial projection |
+| #485 | Draft / register | `f7ccccb88a97d7fc51cf11145f04cb61946f7dbf` | Advanced ERP development and release scopes |
+| #499 | Draft / roadmap | `7419cc0e079703e97f09cd2ad76b90a417a5fdd9` | TaxNest Connect roadmap and safety gates |
 
+## Closed and merged source history (#500 and lower)
+
+This ledger prevents already-merged or deliberately closed work from being
+silently replayed into #563. “Merged to main history” records repository
+history, not an integration performed by this bulk. Title-derived labels are
+shown only when the PR title explicitly says duplicate, superseded, HOLD,
+Draft, planning or specification; they are not inferred from code.
+
+| PR | Repository disposition | Exact source head | Title |
+|---:|---|---|---|
+| #1 | Closed unmerged | `42c870b3e1bdaf316b3c70cce8c8e131a6760e89` | Add Cursor Cloud Agent handoff |
+| #2 | Merged to main history | `f913f4ec6336bcdad2d6391558b6b6891df611fe` | Add permanent Cloud Agent workflow handoff |
+| #3 | Merged to main history | `4f2dfbbc9495ef7b50bac4fa143a3b60deafd489` | Hide Daily Token label and Bill Serial on Daily-style prints |
+| #4 | Merged to main history | `22878f8d68c48f950b6d8731685f18f1209b1834` | Add GitHub Actions production deploy (Environment approval → VPS) |
+| #5 | Merged to main history | `d51414a7739c099f18758c177576db5a4ab43bf9` | Insert committed Elaan specs on live after Environment approval. |
+| #6 | Merged to main history | `4edccd7b8344c7b440a6e07b22d7100f7c0c43d1` | Enable squash auto-merge for cursor/ Cloud Agent PRs after checks. |
+| #7 | Merged to main history | `a1d4ab2fe8b853cd1de6064d97dea7cc32832eb2` | Treat an existing Elaan title as a successful no-op. |
+| #8 | Merged to main history | `e9a5f8da4fd2a94c8306f719fc7891c39418b3de` | Squash-merge CLEAN PRs when GitHub rejects auto-merge. |
+| #9 | Merged to main history | `ff8790c5b2ba5bc542d6aef62380d62653debf30` | Fix Cloud Agent npm registry resolution |
+| #10 | Merged to main history | `8622257bf22cb3576403a086f6d7276f87c35546` | Cloud Agent development environment parity |
+| #11 | Merged to main history | `23875c9f12ffc66a1346b135501fe101445657d4` | Treat existing Elaan titles as a successful insert no-op. |
+| #12 | Merged to main history | `64f77cdd27c7c7e434d83a74dac1f2152219ae3b` | Add a unique Elaan title for the next production deploy. |
+| #13 | Merged to main history | `f8b61fafa6716b46fa56f07b61351c45b3a3a7bd` | Add fail-closed local NestPOS Chrome UI smoke for Cloud Agents |
+| #14 | Merged to main history | `331ee1ae5e637a62e31360af463ba193c5c61355` | Make Cloud Agent default to end-to-end local issue resolution |
+| #15 | Merged to main history | `9402ebf3758dba7d1bd5d7bb0eea60a275e9b6c2` | Wire issue-to-live deploy verification and self-heal policy |
+| #16 | Merged to main history | `5040a402337e8e04ccd8c4aaca6db161df2230a4` | Fix auto-merge to Deploy Production handoff via workflow_dispatch |
+| #17 | Merged to main history | `8531c54476f95d42b2d51cfa21357d59d503bb1a` | Add inert pipeline proof marker for auto-merge deploy handoff |
+| #18 | Merged to main history | `3095bb87efeafed604670f78963ead59df444aa7` | Make Elaan freshness safe for same-SHA Deploy Production reruns |
+| #19 | Merged to main history | `0b269084858f5e7f635d98aaa2853a92bb10bc55` | Add unique Elaan title for next NEW-SHA production deploy |
+| #20 | Merged to main history | `bb7fc7acbdd844cd81fb880d0af2f57ccb8a9ed9` | Harden NestPOS live-verify login redirect diagnostics |
+| #21 | Merged to main history | `1e6dabac4e045d67872b904023a9b238b1611ed5` | Add unique Elaan title after AppUpdate #263 NEW-SHA reuse failure |
+| #22 | Merged to main history | `d10a184080c1015da99a6f7479acae6cbf4af150` | Complete Live Ops: diagnostics, owner-approved remediation, agent commands |
+| #23 | Merged to main history | `bb97dc62841eddb5dcde94e9bd5789515b30c238` | Complete Live Ops: agent hooks, auth audit, boundary tests |
+| #24 | Merged to main history | `b75133ca91a00d3081514c1492c24c2dd7d3c30b` | Docs: permanent TaxNest architecture knowledge base |
+| #25 | Merged to main history | `0096ef3c5a1436faaf0d9ec0499f1331e8809113` | Docs: final architecture mastery proof (code-traced) |
+| #26 | Closed unmerged | `4b2ab2f40ab11b726e252468a8b28ac73349fefb` | Exhaustive forensic architecture audit (docs only) |
+| #27 | Closed unmerged | `eead5199ddb0092407b2ba6217f87d96438f25a7` | Independent master challenger architecture audit (docs only) |
+| #28 | Merged to main history | `e352856cd48e56a7a57a752ac60d8a119cee6dfb` | Master security and architecture gap remediation |
+| #29 | Merged to main history | `d8c377e09cc60b8da52b6f8a5b899c6f02d4d251` | Fix production deployment stale SHA and concurrency safety |
+| #30 | Merged to main history | `cd6900286c03b64e0de6ea17569400e173cf5a04` | Fix Elaan freshness so a new deploy SHA cannot reuse a stale AppUpdate |
+| #31 | Merged to main history | `c800c0ae126e050b67fe3a57155bfd510757e5ac` | Allow expected live sw.js PWA stamp without weakening dirty-tree guard |
+| #32 | Merged to main history | `1cee55837fa2a2028b6cdf16bc4e0d4676c6867d` | feat: add single-sheet NestPOS inventory master Excel |
+| #33 | Merged to main history | `e05a71924bb4aac29b3ac30d857975748e71ccba` | ci: separate unattended production deploy from Live Ops approval |
+| #34 | Merged to main history | `a1985bc6831dc02310912e75b984b55c0b07a7b9` | ci: retrigger PR checks on ready_for_review so auto-merge can see drafts |
+| #35 | Merged to main history | `4862495c2de2716c38d42136d8b85f9140229986` | Add the permanent TaxNest Master Architecture and Review Guideline |
+| #36 | Merged to main history | `cfe33245bad19bb89d596c3857915804b636ab5f` | NestPOS Stock-In Excel Phase 2a (single-shop) |
+| #37 | Merged to main history | `8f73f5e7d4c23deed9614c527c323a9610c6f319` | Require owner approval to merge Cursor PRs and deploy production |
+| #38 | Merged to main history | `d614c0cab7156b9e6cd4cb7ed69ef7f14d90438f` | Fix Live Ops Diagnose SSH host-key pin on GitHub Actions |
+| #39 | Merged to main history | `981579f6de84acf0a44adcfac4f249e5360fc604` | feat: global Live Ops daily production health report |
+| #40 | Closed unmerged | `e7dc6dbfd3d48f9dea2e6a9b697ecda6fcbb1692` | Lock issue-to-live behind owner-controlled merge and deploy |
+| #41 | Closed unmerged | `80c4617f0da2eaaf7177bbaddd4872dafc70ab1f` | Accept Owner Merge & Deploy confirm aliases on main |
+| #42 | Merged to main history | `4e7f014617944094e61afb758c71dcf486806c1e` | Reduce NestPOS receipt delay after payment |
+| #43 | Merged to main history | `3389b03cc015083e8797d7ef05a358760691d88b` | Implement secure owner deployment approval relay |
+| #44 | Merged to main history | `88373971138c65f079cbab7691e0bb4aa0011b99` | Autonomous Live Ops owner-command engine (company names, daily report, ChatGPT bridge) |
+| #47 | Closed unmerged | `0c993200349178261e8be873f3618e7ba6befb21` | Fix owner deployment approval index name |
+| #48 | Merged to main history | `66c952dceac879b356512eb9e615a96b09dc57fd` | Fix owner deployment approval index name |
+| #49 | Merged to main history | `9c5c93cde082b2861fd57dee4390f6e2ee686a2a` | Protected deploy SW cache bump |
+| #50 | Merged to main history | `791be6efb4f04b758b7993b4e34144a64a32beda` | Add smart and email deployment approvals |
+| #51 | Merged to main history | `0108989ef3f36c8795afb94506ec0b1379e62fe3` | Prevent incapable agents from claiming shared KOT jobs |
+| #52 | Merged to main history | `e00d13fddf7f27df4e746708c72ace951bc79d4d` | Release shared KOT printer claim fix |
+| #53 | Merged to main history | `62a1617ba74f87230edce0b392d6c7ebabc3e798` | Add universal safe print failover |
+| #54 | Merged to main history | `5bfe832f6eb0f1b73fc54a297fe48924cc486bfd` | Make universal fixes and configuration safety mandatory |
+| #55 | Merged to main history | `c4f873db13d696d65a323c40dcb2396b16616727` | Reduce approval relay pickup latency |
+| #56 | Merged to main history | `79d3ebdaae32fe5bd2a66345797862cb55a6e0bd` | Protect ingredient units and customer announcement privacy |
+| #57 | Merged to main history | `dfd0dc011ea37207fd8e570111f088a13816bf16` | Harden NestPOS release paths and approval schema safety |
+| #58 | Closed unmerged | `ec801873300a7750dd0ef6f13a45bcd8b45e4f19` | Retry Owner Merge OIDC token curl on transient failures |
+| #59 | Merged to main history | `ec801873300a7750dd0ef6f13a45bcd8b45e4f19` | Retry Owner Merge OIDC token curl on transient failures |
+| #61 | Merged to main history | `aac4820f29cfa0432ff39e0fb1b4e51f305edb36` | Make owner releases single-approval and customer-safe |
+| #62 | Merged to main history | `3b9e08f9281287eb050221387da43e53a80f9458` | Harden approval-relay pickup and keep customer surfaces SHA-free |
+| #64 | Merged to main history | `91ab78a02a4d4af51b54129a921d5f38d22067df` | Fix zero-loss instant KOT printing |
+| #65 | Merged to main history | `01a952840cb38c486bfdf804a925407061f718ca` | Make KOT pickup fail-safe within one second |
+| #66 | Merged to main history | `c7aa6afa45b6786f7d84f48912295dc5d8732959` | Harden product recipes, approval, and Agent continuity |
+| #67 | Merged to main history | `bf0c3559ede75dbbd3b43d4a493d832489822a41` | Keep a missing Agent version tag from failing the Windows build |
+| #68 | Merged to main history | `1681340a0377bd4a5c4b8c3701c4c7d09e1141a4` | Make physical stock counts fail closed |
+| #69 | Merged to main history | `42bc9bb29261fd5a24d8e062d8d96eea06c7d866` | Keep physical stock-count scopes behind recipe access |
+| #70 | Merged to main history / duplicate-labelled | `6a27fc9ccfdc2134958da98de82e08b30ab890a1` | Reject ambiguous Inventory Master Excel duplicates |
+| #71 | Merged to main history | `aa86312768cbb5796bcf97e5a998588a3be1ea26` | Build accommodation-first Hotel Guest House V1 |
+| #72 | Merged to main history | `6cfd163c13c098e0a7d323e4fdbfb6fe8fb80e02` | Category-native service workflows and FBR proof safeguards |
+| #73 | Merged to main history | `6cfd163c13c098e0a7d323e4fdbfb6fe8fb80e02` | Fix category WSL verification labs |
+| #74 | Merged to main history | `be07ee62ed6e41f8eaed61433ffe82f9cf1fdf6a` | Link completed service work orders to POS sales |
+| #75 | Merged to main history | `03210dd9cb4f6cb75f11665332b4e14c02ead001` | Harden POS Custom Access deployment guard |
+| #76 | Merged to main history | `b1ff5f766dbb6385e63b6e1f4045776c1408034c` | Release PRA Agent v1.13.5 after build-input change |
+| #78 | Merged to main history | `193522fb2806a50703038c9e0491150372fb03e1` | Hotel / Guest House final delivery pass |
+| #79 | Merged to main history | `112325dbc087d150ffc3348ff25b919f8b3d034c` | Hotel occupancy pending-due counts for dashboard and day-close |
+| #80 | Merged to main history | `4c63e5d6bb2cfe28bf10b749cf049de332785b87` | Hotel / Guest House category-native Front Desk UI |
+| #81 | Merged to main history | `83488263e415a4c248eac536d2929948d4d41a78` | Hotel Front Desk stays dominant when restaurant_mode is ON |
+| #82 | Merged to main history | `a97b16acad97ef61a4df9c72603985da2240a3bf` | TaxNest full maturity hardening and category-native release candidate |
+| #83 | Merged to main history | `2fdd254322dd87c64472dbcaf1245f890f4261ec` | Allow trusted Replit release branches |
+| #84 | Merged to main history | `c1603bef2d76728d6be44d5d1c41ad3c6ec063eb` | Premium TaxNest UI: admin, POS and native workspaces |
+| #85 | Merged to main history | `733e84d6e6145d89d9f7418ce5927d0cb40b9017` | Fix waiter cashier edits and PRA mobile POS |
+| #86 | Merged to main history | `6faa215ae472aa39503e0000e905eb9841cbb58f` | Ready for review: platform UI foundations and POS localization |
+| #87 | Closed unmerged | `c85d00c0af93eebc0439f48de3d25f951d77c297` | Fix PRA and FBR receipt settings save blocker |
+| #88 | Merged to main history / superseded-labelled | `c85d00c0af93eebc0439f48de3d25f951d77c297` | Fix PRA and FBR receipt settings save blocker (supersedes #87) |
+| #89 | Merged to main history | `0577aee0aae38c0b9e439bf45e836a707bf17257` | Fix dead PRA/FBR POS top navigation at the root |
+| #90 | Merged to main history | `0b9fa6752a50ab85450c6d78a6368a486ceb6d93` | Add safe FBR POS central reconciliation diagnostics |
+| #91 | Merged to main history | `ee65e1f4ff2c1138c078446f7ec11bfe8aecdae7` | Bump PRA Agent to v1.13.7 |
+| #92 | Merged to main history | `8309c163e6eca343c59520c1cd958f3ce4ce2485` | Fix accepted accessibility regressions |
+| #93 | Merged to main history | `bb67282def725688243bacc86954f677c0b43b63` | Fix production accessibility follow-up |
+| #94 | Merged to main history | `0ef712ad0133387c1f2594224c84c5b7ae7484e7` | Redesign Menu & Inventory workbook flow |
+| #96 | Merged to main history | `7d97d9567b1f03323e1007ac88974bf33de3d6b7` | Keep production POS top navigation clickable above overlays |
+| #97 | Merged to main history | `a738f50e49f1b09ccd97986064f3cee2df46fefb` | Make POS top navigation browser-verifiable |
+| #98 | Closed unmerged | `16b3ca39577903031e269a65302593133adaec26` | Refresh stale POS top navigation after layout deploys |
+| #99 | Merged to main history | `16b3ca39577903031e269a65302593133adaec26` | Refresh stale POS top navigation after layout deploys |
+| #100 | Merged to main history | `e7b45ae577fb7db12769bb89a80b7c6a37c6e4ce` | Keep FBR Manage-as profile reachable on mobile |
+| #101 | Merged to main history | `b9839e038e95c6f2338c8fec3f075255b8f214d6` | Fix POS topnav dropdown clipping |
+| #102 | Merged to main history | `0d56b7960b0afbaf517e6f15de5d7ee2e69a10c8` | Fix Inventory Master current-workbook export |
+| #103 | Merged to main history | `2391d1d271523849160d6f9da733156bbaed5b31` | Fix POS navigation overlap and faint admin surfaces |
+| #105 | Merged to main history | `cea8193f711b2011308b274c490f09d9aef7e2d5` | Prevent kitchen print jobs from starving behind other printers |
+| #106 | Merged to main history | `c8b7f6d6f0809c9f37ed757fe5ae8d569e14d9ad` | Document safe recovery for manually merged release |
+| #107 | Merged to main history | `9bc80f8d617954233ab955a700ba07a89e5213c1` | Guard owner merge against near-expired approval |
+| #108 | Merged to main history | `b9220b37c3d27c3ace892deefd68bf610fc8349d` | Guard print jobs from delayed agent results |
+| #109 | Merged to main history | `191e80dedc5cb206f9697b556eaf67ffa176d8ef` | Bind print results to their active claim generation |
+| #110 | Merged to main history | `682dba67825629be8f0b333b31ed580cb7efbf3a` | Bump Windows Agent version for print claim release |
+| #111 | Merged to main history | `4fc5b295cd21678373eeccc9bdacd6dad86af857` | Show portable Windows Agent in Installed Apps |
+| #112 | Merged to main history | `89490546cd9af9f4c51f628017780b0c30470436` | Brand Agent startup and show version without broad process kills |
+| #113 | Merged to main history | `4804c1bc53be8e24e1f5a861f312508bb57c2c12` | Embed TaxNest icon in Windows PRA Agent |
+| #114 | Merged to main history | `4905967212cccac8430cf87100b851842553c0b6` | Prevent counter KOT copy from completing a missing kitchen slip |
+| #115 | Merged to main history | `dc96b0a486d0627410513ab1ddf67af2fc3f534b` | Recover interrupted local kitchen KOT safely after Agent restart |
+| #116 | Merged to main history | `a13ef373f5400ef75a0d6e05fd9e15e6cd93ee4e` | Guest House room board: direct reception actions |
+| #117 | Merged to main history / duplicate-labelled | `52ef5ca5b1713f7b7f9b6f717097f82ce39b1134` | Guest House: prevent duplicate assignments on same-room move |
+| #118 | Merged to main history | `3ce83a8d9fedbbc7ccb9a208d708aa072b9f9a5c` | Guest House reception board and category-scoped POS notices |
+| #119 | Merged to main history | `25710fec8def9d536e4ff72f965545244a3593b8` | Build visible Guest House reception dashboard from reference |
+| #120 | Merged to main history | `38365d7895da7682ddcd942aff62f48f51d1f501` | Fix ingredient unit edit validation and visible feedback (#45) |
+| #121 | Merged to main history | `a6b843eea74221f94405abe98b3d183ce2cb8cd1` | Use settled payable after discounts on POS success screens (#46) |
+| #122 | Merged to main history | `f57835c74babb3de6997abf1f1284bfd362a026e` | Separate Guest House manager and reception panels |
+| #123 | Merged to main history | `f518d425b72763e3db4ff90f002653e0b4b386ab` | Keep counter receipts local and prevent Agent update loops |
+| #124 | Merged to main history | `cb1f4face650b1e4d2b0440535d1d400a9afc298` | Complete simple Guest House desk, stay discounts and guided checkout |
+| #125 | Merged to main history | `42c9741e150ca618cea6474762e88f88a3e9b03f` | Release PR #123 Agent fixes as version 1.13.14 |
+| #126 | Merged to main history | `c864c08b724c91d821876ca2b2125d46a7c6cb98` | Keep Agent telemetry out of protected printer settings comparisons |
+| #127 | Merged to main history | `3a30a962734b5c990a5251fa0a0a0aa880a59275` | Keep reported Agent heartbeat state out of retained settings guards |
+| #128 | Merged to main history | `a276187c53edb955153b9fb04610915b237cf20b` | Target POS notices to applicable companies with audience preview |
+| #129 | Merged to main history | `403c1b72d9f7530988f8086619469ea22596fe12` | Simplify Guest House reception board and clarify payment balances |
+| #130 | Merged to main history | `89e37955b1105503abc9b988c5a131f9e59164ed` | Scope Agent IMS UI and verify Windows self-update installation |
+| #131 | Merged to main history | `69cdda533e2ff02490a7c02e9fcf1e7fe33fcf45` | Apply selected POS theme to Guest House reception |
+| #132 | Merged to main history | `5e40d468c2b86ff965cc726a2149bdae6f2b4cd1` | Allow owner to void erroneous unpaid Guest House stays |
+| #133 | Merged to main history | `fc3c013a05e35d2c2d2996c0afeb858bef196a83` | Print Guest House stay bill at check-in and make reprints easy |
+| #134 | Merged to main history | `a469ffef6824e9ff955d69100404d7e40c39e5be` | Guest House bill layout with A4/thermal options and Agent silent printing |
+| #135 | Merged to main history | `299f52cfabd542b3da99977f316f9cf773335f5b` | Include offline billing and restaurant core in POS tiers; reserve branch manager seats |
+| #136 | Merged to main history | `d4214f6216b1777e39431c0a5daa4898767e3e4f` | Align Starter add-on comparison with purchase eligibility |
+| #137 | Merged to main history | `0afe57872d939b09fbfc5070c6ce01a5e22381cd` | Manage Guest House rooms safely and clarify booking-time rates |
+| #138 | Merged to main history | `039811e11626b1457887c284a6e54ef6804a9c85` | Align paid add-ons with the selected PRA POS package |
+| #139 | Merged to main history | `eebc5ba1cbc810d6b5d91b8d338245b057d48217` | Persist dismissed POS survey between logins |
+| #140 | Merged to main history | `42614a2258a802e3ed9621d94d420fd6e1d910dd` | Mature three PRA POS packages at approved annual prices |
+| #141 | Merged to main history | `a1a25744c5842f715daa5941c0a0743016d3afdd` | Align WhatsApp Bill with Business and Unlimited package entitlement |
+| #142 | Merged to main history | `784274dd92aa1cc02ed5cf450664f8a5cde06499` | Show one subscription row per company and protect historical activation |
+| #143 | Merged to main history | `97329798a88f65b5d9aa30f369eabfaf7bfad2da` | Restrict franchise to company review and verified-payment commission ledger |
+| #144 | Merged to main history | `043af0a86e3380b3525f111e1138a0ae7e590d3d` | Fix active-panel branch context, manager fallback and month-end quota ledger |
+| #145 | Merged to main history | `7f99da200221686b43656b974bf12c73affd3072` | Notification reliability: stop routine popup queue and correct panel acknowledgements |
+| #146 | Merged to main history | `c06e56ab04e5c6045ce8886be1e85e27a9f2c874` | Release Agent v1.13.16 and resolve unpatched build dependency advisories |
+| #147 | Merged to main history | `4a54989f9e2d1896294e1c121bd04f2ec0f0be68` | Keep notification history wiring present when there are no notices |
+| #148 | Merged to main history / planning-labelled | `0898d92d128dda8951e434d7af27b754cde92450` | Give Guest House a simple category-specific settings hub |
+| #149 | Merged to main history | `fafb72c5bf817b056a44e51dd2f644c60f36033a` | Open occupied waiter tables after kitchen status changes |
+| #150 | Merged to main history | `c5468201d67bab54ff08a61abf6e9edba0ec9d94` | Show cashier assignment conflicts and allow explicit manager handoff |
+| #151 | Merged to main history | `ecb739762be397d49a8fc6c217a584b57411d241` | Explain print failures, retain attempt evidence and safely recover content downloads |
+| #152 | Merged to main history | `2f8364a791731f07a54e4f291b25ccd7a91ccd96` | Add reviewed owner correction for hotel stays, bills and payments |
+| #153 | Merged to main history | `e37d94bffa862d9f8c24ad605ba5607483ee632e` | Block Hotel fiscal-bill correction while credit-note eligibility is deferred |
+| #154 | Merged to main history | `9ebb2a2b429b8ba7ce7c4f71d63f36881cb58eb1` | Sort Hotel rooms naturally on reception boards and selectors |
+| #155 | Merged to main history | `335f35e0683e1af22d484d3ed926652dbac6cca1` | Show Hotel PRA reporting status and simplify tax modes into cards |
+| #156 | Merged to main history | `6363f3c3442062693520a680a546ff40dac02e99` | Hotel: review bill before explicit PRA/local confirmation in one dialog |
+| #158 | Merged to main history | `78d8786dfd99b09bd009e6cdc0d4c8d0cf347b35` | Recover transient GitHub validation and report safe approval errors |
+| #159 | Merged to main history | `80109e9533b5c8a94fc362adeb027cf19464bced` | Hotel credit-note review and gated issuance/refund settlement reporting |
+| #160 | Merged to main history | `1b66ed78f0f376b7e3e33845945d6617955fa039` | Hotel shared check-in/checkout dialog, actual settlements and guest management |
+| #161 | Merged to main history | `9846a2b182668a794642c7f0e7437a3fe68b876c` | Hotel Return buttons open scoped credit-note review instead of the generic rejection screen |
+| #162 | Merged to main history | `6db6a91b402bf273b96a05ea25354506ffcdec70` | Align Hotel Bills and Tax Reports with original invoices and rounded credit preview |
+| #163 | Merged to main history | `83cf421e506d62bbcc095dbb2489650b636482e4` | Add direct Hotel credit-note review beside Tax Report invoices |
+| #164 | Merged to main history | `a02bcad11f584f808ca97845dcfba35032c21308` | Keep Credit Note actions visible when Tax Reports is scrolled |
+| #165 | Merged to main history | `9ed1f32c710b210987021cf7dd219e1437baff8a` | Enable Hotel owners to activate credit notes and refunds separately |
+| #166 | Merged to main history | `16060c507bf80a2bd79ab24e3231b8953aa45dba` | Simplify Hotel credit notes to a full-invoice confirmation popup |
+| #167 | Merged to main history | `5f1f2122b3f3cf1794e2428e19096f01d4ab0d4b` | Simplify Hotel receipt popups and add optional browser print bridge |
+| #168 | Merged to main history | `222dd9f6b09b70585f2bdd66d839db1349969608` | Unify Hotel billing and tax reports with persistent receipt review |
+| #169 | Merged to main history / duplicate-labelled | `1d5adaf3b9fa9af24b7094ed4f9be9355f52fa8e` | Verify KOT bursts and duplicate-safe local drain recovery |
+| #170 | Merged to main history | `0c04598123773bedddbdd7de9c2e302c7a859f82` | Verify customer payable across receipts, history and exports |
+| #171 | Merged to main history | `ad1282b3d8a28140392a5bef44702584e44dc02a` | Verify ingredient unit edits through HTTP and desktop/mobile UI |
+| #172 | Merged to main history | `8566b9788089a60574cd4bb8bfdd22576410b4a2` | Fix Hotel receipt reopening, safe payment retry and fully paid checkout |
+| #173 | Merged to main history | `30fbc2c56f9aba32f74022caeebf77ba754bf0f2` | Hotel: available-only check-in rooms and checkout Close to Dashboard |
+| #174 | Merged to main history | `efcf93c117d43bae66a3912db6692dfaafc54c7c` | Recover Hotel payments after reload without a second collection |
+| #175 | Merged to main history | `94b3bff5b43a41d6e4c7786ec4300ac48b383984` | Complete Hotel room availability and receipt Close regression coverage |
+| #176 | Merged to main history | `d49aa65b82090dc75e35ae4540bfed9dc8c964cc` | DI: unify invoice, payload and PDF totals |
+| #177 | Merged to main history | `7bf157b9d2bc2fdfe81ceba13e89854b5eb2fd32` | DI: preserve quantity meaning when validating units |
+| #178 | Merged to main history | `d12108648dfb116ecbc34c1f86655278d0cc3e9f` | DI: separate withholding flag from monetary amount |
+| #179 | Merged to main history | `22e2bbbdbacc11b82fc0a33603e9153c25eef273` | DI: retain provided buyer CNIC when NTN is absent |
+| #180 | Merged to main history | `a3ade12a6412e6537e9c2645e43092a1062da983` | DI: reject conflicting API reference replays |
+| #181 | Merged to main history | `21ce6d5b3605bfd3cfda7096fc9a181b65dcfa68` | DI: persist redacted actionable rejection diagnostics |
+| #182 | Merged to main history | `cb2ac25368aa622460471b6175e372d71b844775` | DI: route retry command through canonical fiscal submission |
+| #183 | Merged to main history | `6df01ccdd9e99cef7eb1a14c7e7f03fd15d3ad3c` | DI: cover all fiscal fields in new integrity proofs |
+| #184 | Merged to main history / held-labelled | `515cd80fc685cf98ef1ce8ec291621d6beec2bf8` | DI: invoke fiscal submission and hold incomplete acknowledgements |
+| #186 | Closed unmerged | `ec3d8e479a3d22ebc060335594f11db3db3bd92f` | Smart DI bulk import: company format recognition and mapping integration (#185) |
+| #187 | Merged to main history | `034facc7be6846fff76553cb090ea34cd18187d3` | Fix empty approval dropdown diagnostics and reduce repeated GitHub requests |
+| #188 | Closed unmerged | `2a624bfa393047d29393c0b3258a81248ba5bc6f` | Smart DI source review, reconciliation and idempotent draft receipts (#185) |
+| #189 | Merged to main history | `b0732ff7a4ce055a15338846f47a92fcea645066` | Hotel: report Card as digital and keep PRA tax equal to saved bill |
+| #190 | Merged to main history | `ec3d8e479a3d22ebc060335594f11db3db3bd92f` | Smart DI bulk import: deploy company format recognition and mapping (#186) |
+| #191 | Merged to main history / duplicate-labelled | `c13bfd57e70305b265656a85902ec4760d7e40be` | Smart DI: release source review, reconciliation and duplicate-safe drafts (#188) |
+| #192 | Merged to main history | `ae8455d20e6dfc825e34154aa357dccc1ddc5737` | Smart DI: retain approved format versions and review changed headers (#185) |
+| #193 | Merged to main history | `73e46b3c1a779e1fd9a81aab553010255979b6cb` | Smart DI: review CCI empty-bottle deposit returns without blocking sale drafts (#185) |
+| #195 | Merged to main history | `0d2f75e9814c1a3d3ab58ff1aae055d1fa54aa08` | FBR POS: validate fiscal response identities and callback evidence |
+| #196 | Merged to main history | `b6fec2f7940dfff1623d5a49fcf73afae5ae55f5` | FBR POS: durable tenant invoice serials and first-allocation concurrency |
+| #197 | Merged to main history | `239932be933d6c018e4181f3864847da1fe9f2c9` | FBR POS: exclusive agent claims and stale retry protection |
+| #198 | Merged to main history | `31777324f26d575720971e292822ee766064bc98` | FBR POS: quarantine ambiguous transport outcomes before retry |
+| #199 | Merged to main history | `a9150288ba4dbc4e5bc1a4089743156401eec107` | FBR POS: owner-audited recovery for ambiguous or expired submissions |
+| #200 | Merged to main history | `3b16d6a289f8fb30ddd5929be4d6944dad2ab2fb` | FBR POS: preserve branch/terminal POS identity and assigned IMS agent |
+| #201 | Merged to main history | `4743e593fff1c2a08d7755994b6d6e22d4d229be` | Admin dashboard: clickable details for all 13 metrics |
+| #202 | Merged to main history | `bde234c5efb486d2289f96afbfb38af354d6a768` | FBR POS: mandatory fiscal receipt fields and seller snapshots |
+| #203 | Merged to main history / held-labelled | `6ce67ad76d2b420eb5fed2aa4e06b905ed0c09a3` | Smart DI: real CCI pilot evidence audit and actionable HOLD report |
+| #205 | Merged to main history | `f84d44abc27de17cf968403bd3f23a400fc874ad` | Add owner-authorized read-only billing, fiscal and tax reporting |
+| #206 | Merged to main history | `4f31a5c07d6ffb315e7cdd74a259c126b5fa836e` | Hotel credit notes: actual reasons, PRA evidence and refund balances |
+| #207 | Merged to main history | `53de751f81c729026198a6cab18982629a7980b2` | Admin invoice review: PDF popup, product isolation and readable selections |
+| #208 | Merged to main history | `2449b54de6083423f8c526ecc85fe996b45dc642` | Fix table item deletion doubling retained dishes and kitchen ADD |
+| #210 | Merged to main history | `a441c8fdb1bac64777c8d04a3365af7c474b8251` | Improve admin screen contrast and company directory readability |
+| #211 | Merged to main history | `9ac7f1e7ecb1314becb14aa0cc714fddb34d112b` | Release Agent 1.13.18 after immutable version collision |
+| #212 | Merged to main history | `e1aba0b44d6a7ed11f6c15e433a5c38616a26db8` | Fix admin invoice preview blocked by production CSP |
+| #213 | Merged to main history | `8f3bf35b64861b3e8a90abc7b881693307bb8673` | Agent: show actual version and packaging build date |
+| #214 | Merged to main history | `f871bc46a30df6e216a6d73b1fbbfbacaf6db680` | Caller ID: durable missed-ring recovery and package-aware delivery |
+| #215 | Merged to main history | `42fc3c6339fd248c8f57f0d9372dee9aaf38e239` | PRA POS: preserve delivery address from selection through preview and print |
+| #216 | Merged to main history | `012d72112a53f44059038128a5685b894ea8d315` | PRA POS: show every matching deal beyond the twelve-result search cap |
+| #217 | Merged to main history | `c8a16dc86b76d391dcad85eb0eb9389408a85fbc` | Rider: faster live GPS sync with safe offline recovery |
+| #218 | Merged to main history | `e13c29b3ae893edc7c8e2c990976c459003dc4d3` | PRA POS: optional WhatsApp auto-send with package gates and durable delivery status |
+| #219 | Merged to main history | `f0687b16e6d4f14359ff0c5c4581327c2620044a` | Notifications: persist read on open and target PRA, FBR or DI categories |
+| #220 | Merged to main history | `e6dadbcd6e37f32496506967c32a6db9b568e157` | Restaurant Top Selling: complete View All list and per-item order details |
+| #221 | Merged to main history | `68d267829c4b83f41590d4f6c6645636ba1e395c` | Website: correct PRA pricing, retired claims and privacy disclosures |
+| #222 | Merged to main history | `b6abf45a1f2fd9ef3551849e1c96fc1c0666004c` | Website: PRA package + add-on totals and cheaper included-package comparison |
+| #223 | Merged to main history | `b4008536351ea295fd48118fef6b12b9cc2b0ec2` | Website: four-product walkthroughs, example screens and demo/onboarding scope |
+| #224 | Merged to main history | `5a72cf99e70590b767389bdcb6a01eab73e4feec` | Android: prepare protected stable-key Rider and Caller beta builds |
+| #225 | Merged to main history | `ba3cc5d6eb00637e322a048de303ffac0e709168` | WhatsApp: show setup checklist and company delivery evidence |
+| #226 | Merged to main history | `9570c9bc5db7046639bed5363a2d57606d8d1145` | Reporting: guide OAuth acceptance and show scoped report-read evidence |
+| #227 | Merged to main history | `075a6df60cd9fe9e1ed1d77502f28dd3ca7afdb3` | Tutorials: record validated synthetic POS flows for owner review |
+| #229 | Closed unmerged | `b3bc407cd774326b6ee20cfe6c5a3cb25ff86b7c` | Admin Live Ops: readable controls and descriptive empty history |
+| #230 | Closed unmerged | `bd045c976b6a4cb8a90b57c32a037a6c7c59b6b0` | Admin suggestions: guard route and filtered view identity |
+| #231 | Closed unmerged | `640ce9b8adb30d003288e591be49b23dad1266ba` | Admin subscriptions: guard empty states and paginated company totals |
+| #232 | Closed unmerged | `46acb4779c9ed5537b2cfd806fecc6028d4bba48` | Admin Companies: accessible filter labels and keyboard/mobile checks |
+| #234 | Closed unmerged | `e8737cadb8ecebc2b56d43a0681eb4852d36ebc3` | Agent Health: complete fleet counts and readable heartbeat evidence |
+| #235 | Merged to main history | `a962dbdf9b7b9264f6a0f643f82cfd41e19cf89c` | Agent: release the redirect security patch as version 1.13.21 |
+| #236 | Merged to main history | `765284568ab5cb2cfe6528189d37a2ce9de1b0fb` | Delivery: make contact search visible and match formatted phone numbers |
+| #238 | Merged to main history | `565cdf51aa0ed27d25bc567be09d66e96bc712bf` | Notifications: explain Agent build dates in plain customer language |
+| #239 | Merged to main history | `1015f2414e0a0331023958fc5dd4da16fc963b31` | POS: keep notifications open while reading on the dashboard |
+| #240 | Merged to main history | `233d85cf2c57e49464bf696ad352e23bab3e29ea` | POS: select Delivery consistently for an unsaved caller's Bill |
+| #241 | Merged to main history | `dac941f2377fd31484bb72c3dbcbf65624ee73fc` | POS: make Dine In, Takeaway and Delivery controls readable |
+| #242 | Merged to main history | `0fbdd2a810389d3dd7be097d74d0f2a7711d8fd0` | POS: correct misleading F2 order-type instructions |
+| #243 | Closed unmerged | `561cbbf12024672d4a9410ca39939c53122a3c81` | POS: filter menu to show all exempt items together |
+| #244 | Closed unmerged | `2f7ff99f508035cabc994e6cf025c123aad64ac4` | POS: find previous bills by selected business date in Reprint |
+| #245 | Closed unmerged | `492f46ad3ab859e68df2dedcfb252d140b54aba4` | POS: filter Reprint by Dine In, Takeaway, Delivery and Cash/Card |
+| #246 | Merged to main history | `53a8717882ff0d29324a255741398baf1a206d1c` | POS: save an unsaved caller's name from Current Order |
+| #247 | Merged to main history | `d955149d87ff9b2cfeb54538715aa14eaf1fc683` | POS: keep search result prices beside their product names |
+| #248 | Closed unmerged | `29bbc5251ff0d493fb7c880c5745c3d3edc5176a` | POS: keep Caller ID history accessible below the expanded header |
+| #249 | Closed unmerged | `669676979e4941ff7d2192418208348340e34a1c` | POS: remove the separate Card Discount receipt line |
+| #250 | Closed unmerged | `e6316b1f718fae7e2b91db551ef6b99799023c7a` | Agent: show POS launch failures and offer explicit browser recovery |
+| #251 | Closed unmerged | `fc2c52a5e8bb33a29f86caa8246478c56aeb3232` | Agent: optionally choose a folder when saving PRA reports |
+| #252 | Closed unmerged / duplicate-labelled | `5bed637dae721da3ec1695099fd18a220694c1d9` | POS: correct saved customer name and phone without adding a duplicate |
+| #253 | Closed unmerged | `848d74968ef4ed1935936b62012cfc7900a20a79` | POS: keep fresh reports on the active business day after midnight |
+| #254 | Closed unmerged | `b7a557ae0b6cd172767b3c4526cd3245ec12fb34` | POS: scroll newly-added recalled-order items inside the cart |
+| #255 | Closed unmerged | `0dad50753cd59eba44df4653be6ec4301d66f76d` | POS: select all rider cash bills, omit pending orders and confirm settlement |
+| #256 | Closed unmerged | `7ef4aaebb67cd37ea00be9f96c936dccc7025641` | Agent: recover interrupted update installation without losing saved settings |
+| #257 | Closed unmerged | `afc6f8eb4c981dbb9c5118bce6838280c045f7d6` | POS: restore visible Table Setup setting controls |
+| #258 | Closed unmerged | `04e736b83616a20ab38f8f7c3dff25a997992779` | POS: stable complete category and item order in sales PDF |
+| #259 | Closed unmerged | `75136fc5f0cef20a0cc6c1cedb7f28c5a8b646eb` | POS: optional receipt fonts, item sizes and wider full names |
+| #260 | Closed unmerged | `ef0f6563b9366da0c367015df08911894e487d03` | POS: confirm new recalled-order additions before final payment |
+| #261 | Closed unmerged | `0df59a0af08fe0ef4cf0b5b01f0265f5482bbe05` | [DESIGN DRAFT] POS: staff/family discount with owner revision and approval |
+| #270 | Closed unmerged / planning-labelled | `21fe3d8247e9ef1e463bb77d7869961ce293eb21` | [Draft] Unified latest Agent download and secure company pairing (#268 #269) |
+| #272 | Merged to main history | `06d6475b40ad5fa4ac2c3cac6273c46688b69d7d` | POS: mixed Serve Here, Parcel and Delivery with counter/rider collection |
+| #273 | Closed unmerged | `e9319df287596c7566f09da0926b623bab6c9b7e` | [Design draft] Admin: billing decisions, Local/Reported filters and consent archive |
+| #274 | Merged to main history | `ebdda022b11fa78b2bc5b808b714739d9011dfe5` | Agent: unified verified download and confirmed company pairing (replaces #270) |
+| #275 | Merged to main history | `eb44f100a823933ab3a3b271929a39ecebfe0d85` | Agent: show FBR IMS preparation after company pairing |
+| #276 | Merged to main history | `eea249038c20f2f6927778606272d33ffce25c55` | POS: restore simple billing with Parcel item notes |
+| #277 | Merged to main history | `ca2328d1994e85b19a1e4008d1abfd9461a2692c` | Agent: restore IMS identity on FBR fiscal heartbeat |
+| #278 | Closed unmerged | `858161d4fb47d43b860fb864b0988725654104ce` | Admin reports: company IDs and relevant DI/PRA/FBR filters — scope |
+| #279 | Closed unmerged | `e688eb9739cb69dca8755a77b9324749d41731ff` | Notifications: correct system/category targeting and release scope — contract |
+| #280 | Closed unmerged | `0dabc5ed86473bd9591453ff94f8381ae1330c7c` | KOT: current design plus eight optional styles — owner contract |
+| #281 | Closed unmerged | `b345322eb018de43e0767c2a0d8c94ead2c25897` | Receipts: nine optional Local/Fiscal styles, preserve existing selections — contract |
+| #283 | Merged to main history | `e2e27978c823d16a8d43703828bcd52ab2eb882d` | POS: bold search names and right-align bold prices |
+| #284 | Merged to main history | `a6013b6c9256a6d4622b48159f2979de816e2d53` | POS: prevent mixed-delivery list and popup lazy-loading failures |
+| #286 | Merged to main history | `60166f3da7dc7641fa0990c4daefc7f0a6684f27` | Live Ops: honor explicit printer-history dates and disclose truncated records |
+| #287 | Merged to main history | `9f8b10c7c5b277e8757d049afca397052f3bab6e` | POS: keep valid online sale available when cache storage fails |
+| #288 | Closed unmerged | `252d4d0c2a9055083381ceea99c262fb2c1ae780` | POS: open Recent Bills in the existing preview popup |
+| #289 | Closed unmerged | `561cbbf12024672d4a9410ca39939c53122a3c81` | POS: exempt products filter (owner-requested replacement for #243) |
+| #291 | Closed unmerged | `a12d5bed254cc4c339df88b2f269ba330ed0cb23` | Prevent assigning incompatible packages to companies |
+| #292 | Closed unmerged | `6ea722ad16d1c1caae9163fd8e71d6c0d7cd1879` | Stop usage reads from fabricating company activity |
+| #293 | Closed unmerged | `f50f8812dd3c1076b04d79a849658d980cb58a5a` | Limit failed admin password attempts by identity and IP |
+| #294 | Closed unmerged | `1d6fb6995ed1506d3bb8c6243b69a28c7ffe286a` | Apply admin themes across workspace and make notices readable |
+| #302 | Merged to main history | `5760f700f6ce9f501cde15bb40f76a3edeb3b0d1` | Recover Admin GitHub approval reads and reject stale claims before validation |
+| #303 | Merged to main history | `4dcaea640981709e7e1a3999b1e8932cb4a98705` | PRA POS: consolidate 14 direct pending improvements |
+| #304 | Closed unmerged / planning-labelled | `e5ee1b364e1d9dfbd4d1c9336d195910b5a9f348` | Planning bulk B03: PRA checkout, KOT, receipts and Agent experience |
+| #305 | Merged to main history | `bd375fea53e54ae3f79c97b7c863754aea432ad9` | Agent: consolidate health, POS launch, downloads and update recovery |
+| #306 | Merged to main history | `cced1018e2601294a835ed5720653489e42cb15c` | Admin: consolidate themes, compatibility, usage, login and screen regressions |
+| #307 | Merged to main history | `7f71c78d8ae9203f849bc2c995c0971c067e5e1f` | PRA POS: keep sale and print notifications below the header |
+| #308 | Merged to main history | `9e2402f550991a9c69edd1904317b1fa195ad259` | Document owner-approved recovery for manually merged PR #307 |
+| #309 | Merged to main history | `cacf1b188e9304217f16dc3f9bb701f07a6262c2` | Live Ops: prove one invoice's saved tax calculation |
+| #311 | Merged to main history | `1e49d9403c1cfa786f53d1f1b85fc99ceb2584fa` | PRA POS: optional Local and Fiscal receipt details and layout |
+| #312 | Merged to main history | `d9af829edf5a7cea7a4e214763b2f03625d45f5a` | Admin reports, notification targeting and owner-consented local support copies |
+| #315 | Merged to main history | `4863c4cbcd220c798700ba8b92140d20a050da68` | PRA diagnostics: scoped print timeline and retained bill/order evidence (#310 phase 1) |
+| #317 | Merged to main history | `bff778298972e9327316d4936879f9c33dacccd1` | B02: PRA history, cash, deals, scheduled offers and stock |
+| #322 | Merged to main history | `aa9b9ece98b1787d482db835b195414fa5200e59` | Fix PR #317 release blockers and simplify customer notifications |
+| #323 | Merged to main history | `4c9237b3ad3e8ed9e1821039921015b995deeb58` | Fix release receipt database collation and JSON compatibility |
+| #324 | Merged to main history | `25a0e081c70194609a65bd886e29da7c4ada287f` | B03: preserve checkout drafts, normalize phone search and add print designs |
+| #325 | Merged to main history | `a28f67f0f7700f1c0faf8d04db88662575fc0f17` | B01: company subscription overview and reasoned suspension history |
+| #327 | Merged to main history | `c6bdb13ebf15127391f018c0d08ecaebf7383c2f` | B06: read-only Day Close cash evidence and explicit coverage gaps |
+| #329 | Merged to main history | `67fdb6162005e20054fc2a65f086023755cb7b98` | Customer issues bulk: reports, checkout, settings and app reliability |
+| #330 | Merged to main history | `dcf57ea6dc1c695b274d1e689fa5c7d19dc8490f` | Fix Agent silent printing to use selected printer paper defaults |
+| #331 | Merged to main history | `582bc3a37adfe4898d06943b12421eb776928f5d` | Add Sandbox and Production DI reporting alongside PRA POS |
+| #333 | Merged to main history | `cdb88843ab47ea30193376a7133c1a1d71e03fed` | fix(agent): optional content-sized thermal paper and timeout guard |
+| #334 | Merged to main history | `c36d420da3d38cffb36f7632ee0e8bd29e829d0d` | [P1] Fix Open POS loading and broken recovery retry |
+| #335 | Merged to main history | `22dcc52d5423ad453b59bd87dea8634f24fc01fa` | Move connections to Tax Integrations and add FBR POS alongside PRA |
+| #336 | Closed unmerged | `1a025fadc03082a9bcf3bf1b956a04cf10ceb7e5` | [IMPLEMENTATION KICKOFF] PRA POS remaining operations |
+| #339 | Merged to main history | `04e814a1fedb43b3e29093c9a0cd1a7b30ad9982` | Support SOAP IMS, detect shop PC services, and improve Agent recovery |
+| #340 | Merged to main history | `9801afa75d2083c26d6b79c09df260d28d7a847d` | Fix DI sandbox save feedback and letter-prefixed NTN submissions |
+| #341 | Merged to main history | `300b445767c27a60d7f571127c2338b5b9e78cd9` | Fix production deploy receipt parsing when SSH emits diagnostics |
+| #342 | Merged to main history | `bb78fd8b7e2ad3ee1b921edc97242022a45e49eb` | Allow PRA logins to prepare FBR IMS before enabling reporting |
+| #343 | Merged to main history | `065c484d6ed8b113392330a7bf483ef36488e9ac` | [P1] PRA automatic federal reporting and compact dual fiscal QR receipts |
+| #345 | Merged to main history | `16982f2ffb3dd97f4879aa860f3c326d045f305d` | Allow PRA alongside IMS setup without catalogue PCT, retaining DI HS validation |
+| #346 | Merged to main history | `0294b948204d8eddec251a8440ad41e01f45bb85` | Recover original restaurant bill facts for IMS and keep POS fee separate |
+| #347 | Merged to main history | `aba09e22d6b88329328c361dc57b45a291ad2b46` | Recover FBR portal-confirmed IMS references without resending the bill |
+| #348 | Merged to main history | `76b87635394dbb0c328d0f764078dfd5ac6cb39a` | Preserve closed Caller ID overlays and normalize explicit IMS acknowledgements |
+| #349 | Merged to main history | `ddede08a83b31e952bf5fbf77d6c0780a23c8679` | PRA operations: reconcile Day Close sources, print attempts and offline Agent evidence |
+| #350 | Merged to main history | `4128749361c0acd9e82635015048557ea7a32aa7` | PRA remaining operations: staff approval and consolidated acceptance |
+| #351 | Merged to main history | `c65125ef17bf4a59b593f85a4fc9b4f60c876b56` | Fix delivery rider settlement and add bulk assignment and Udhaar Book |
+| #352 | Closed unmerged | `ccda18ef5e7f9d43eedbcd16ccfd676908637cf1` | Add password recovery for the shared SaaS admin |
+| #353 | Closed unmerged | `29d3dd5ef2cb96553491468bd9e074d97e8a651c` | Add full and brief order views to POS Deliveries |
+| #354 | Merged to main history | `d26ddb2b0e5a4c97a3295b6278aaf396c93defcc` | Recognize production IMS number-only acknowledgement |
+| #355 | Closed unmerged | `0d0bbcaf25aeb79ecd6f089af7d5000097e1be81` | Add reusable restaurant DI sandbox scenario presets |
+| #356 | Closed unmerged | `872251f8a9c9d44b5c277cc5b10a00a2f8dc2a98` | Prefill production DI buyer details with walk-in fallbacks |
+| #357 | Merged to main history | `25bf8b7d8a3106e596d568d37224618a7845d9f9` | Bulk release: POS delivery details and Digital Invoice workflows |
+| #358 | Closed unmerged | `875855590b581e35e9b7c62ff3b83a13dc10e386` | Show production FBR DI QR on the existing POS receipt |
+| #359 | Merged to main history | `e67caaf6fff1184b3de52c7b52b18baed4f3388f` | Bulk draft: FBR QR, Digital Invoice, PRA operations and SaaS admin |
+| #360 | Merged to main history | `8d7b0af902bcc69bcf681e869a5ced424bc07eff` | Admin release history and owner approval for merged commits |
+| #361 | Merged to main history | `2b7e2718d997ab7711c3a66bb573e8038afd96b1` | Bump PRA Agent to 1.13.36 for the Auto Update release |
+| #362 | Merged to main history | `3e37199e5f9abbae43f132af730f8b1e67895a7c` | Admin billing: preserve paid time when renewing the same package |
+| #363 | Merged to main history | `eef00ba8c7afdcb19bc7ddf19117e19c9779def1` | [P1] Preserve purchased package terms and reviewed billing documents |
+| #364 | Merged to main history | `4314e82e2ae851911b411accbfd2e50d83d66491` | [P1] Scoped diagnostics: daily coverage, bill lookup and retained evidence |
+| #365 | Merged to main history | `9304514194916b553e4ac50ba5a58e8bec0afb00` | [P1] Security and onboarding: enforced permissions, recovery and support evidence |
+| #366 | Merged to main history | `1987fc2cbbd436ff9e57ebc518731cbbd6686356` | [P1 / TOP PRIORITY] Reveal missing KOT notes and enable them from the note editor |
+| #367 | Merged to main history | `736df381f4feed36226016b10356d46e51c40d9c` | DI billing cycles, frozen selling packings and medicine source chronology |
+| #368 | Merged to main history | `f62a316a4823a590985491fa4dc0173dc0b497b0` | Add searchable PR history to Deploy Approvals |
+| #369 | Merged to main history | `6c6043e3badf3ab1c454381f0a4b3ee4e2e2b3a0` | Show Full Access warning inline before Manage as Company |
+| #370 | Merged to main history | `89cfc7069a362ef19ed31f27d70cab5f3ad66be2` | Match the open Day Close summary to its bill totals |
+| #371 | Merged to main history | `f0312830159568e4348654471776f37d0e74256a` | Make delivery contact visible and editable on the order |
+| #372 | Merged to main history | `1d70d93789c96632e085f3231b5f41c47c787a5d` | Fix expired-plan wording and FBR Settings link in DI |
+| #376 | Closed unmerged | `9094ac650a0c944abc7736997918310dc58a4e95` | Separate landing hero layers and fit navigation at tablet widths |
+| #379 | Merged to main history / held-labelled | `45a4c638286c5af2aa5cc5d2debe19e9df9810f4` | Show saved amounts and verification holds in FBR POS checkout |
+| #380 | Merged to main history | `a8a77428e4fbe5fbeacb7ec363a1b70e564ff227` | Prepare signed Caller ID for Google Play internal testing |
+| #382 | Merged to main history | `1a7aa5891af2b77a1317c08da21893db8bd981c8` | Refresh waiter and kitchen screens on reconnect |
+| #383 | Merged to main history | `d7830e3daecf0543047f739977607c0f161a212d` | Keep PRA KOTs queued through restarts and separate add-on slips |
+| #384 | Merged to main history | `bb42ae50b500cb26447bccf1c6216c6052136703` | Unify PRA dashboard, reports and card detail layouts |
+| #385 | Merged to main history | `1a06ae81da990de452498c2e8e3886d4234bcdb7` | Restore original PRA dashboard cards above the Sales report view |
+| #386 | Merged to main history | `74bb69c2897e8731067325294781a41ecd6e3b2f` | Target product notifications and add a View All history |
+| #387 | Merged to main history | `c24853581d57c1ca7a6ad1b85c5e84180d2bec78` | Update PRA POS receipts from explicit central FBR confirmation |
+| #388 | Merged to main history | `825bf3a20b5d960e4ded178aa9e52053b64d7c38` | Bump Windows PRA Agent to v1.13.37 |
+| #389 | Closed unmerged | `72277f8427684986a75966ec0550408a94903988` | Skip PRA Agent release dispatch for test-only changes |
+| #391 | Merged to main history | `2b6bf41fa913b56a667716ab604e7a6bd0130af7` | School / Education: local cash collection pilot with fiscal submission blocked |
+| #392 | Merged to main history | `d43d08284bd3416b1ce110b5877ab011dea8d7cf` | Extend School and Hospital standalone local collections |
+| #393 | Merged to main history | `a5aedd4d377958af6d3ab868e4b1d0b3e3e564ad` | Reconcile School/Hospital workspaces and pending platform requirements |
+| #396 | Merged to main history | `a1f593896f2b17b7845e185c437410de6f3c1f42` | School POS + IMS: finalized receipt integration |
+| #397 | Merged to main history | `d7a2806b5b5b037200364bd595a2010578e8328f` | Hospital Basic + IMS: focused payment-receipt integration candidate |
+| #398 | Merged to main history | `d878a5d50a366fa122e12a4017230cd895578aa9` | Align School Settings label and admin fiscal status |
+| #399 | Merged to main history | `ec9678630bad510d391b94d0923888e535e9cbc6` | School and Hospital IMS settings and same-receipt retry |
+| #400 | Merged to main history | `fc16c0c5c6bd4128bf3cf84fb38fd8516a8f2f89` | Organize School and Hospital POS settings |
+| #401 | Closed unmerged | `16445f41f1549b6c9b4b21a04572251651324c8d` | Admin Dashboard: move collection detail and improve Agent Health |
+| #402 | Closed unmerged | `bae51874d3eb8c9352490ba0f41f3706b4e0dbaf` | Live Ops: support all TaxNest products and ERP modules |
+| #404 | Merged to main history | `cf54b49aa4152d591bd36bc08df0df72d2277d8e` | Use one FBR settings flow for every standalone POS category |
+| #405 | Merged to main history | `9dbca3a2ecd399ab5631a342f305b3fa4659323f` | Fix collection IMS queue writes and surface Hospital receipt actions |
+| #406 | Closed unmerged | `614d810e467c0bb6d3fed54c83bc5984df4a1ece` | Keep long PRA tax report PDF exports downloadable |
+| #407 | Merged to main history | `547a36469a5682698bd1627fd1e6dfc25f01c987` | Recover School and Hospital IMS fiscal numbers and receipt QR |
+| #408 | Closed unmerged | `60fbe725f5173d39b0c8a94aeff9f05712982a27` | Hospital: support walk-ins and audited local invoice corrections |
+| #409 | Merged to main history | `13878c658f9c34ced61ff4693961773f723e3f42` | Automatically show FBR fiscal number and QR on collection receipts |
+| #410 | Closed unmerged | `a34cc34d5df138dcb734142f93e0b45cbe3d3f24` | Match FBR POS PDF paper sizes and update collection receipt layouts |
+| #411 | Merged to main history | `e69e1038f3338cb995292c5e629996a99476d955` | Consolidated release: FBR receipts, Hospital corrections and PRA report PDFs |
+| #412 | Merged to main history | `00527367e718c1ec667456592416b2e300f4137f` | Move collection detail into Company Usage and improve Agent Health |
+| #413 | Merged to main history | `6d84611d2a9bcc846bbd1e75ce7683fe571eb5d0` | Live Ops bulk: multi-product company search and scoped report links |
+| #414 | Merged to main history | `ecf5308a167d2dae1dd1b817de869979a8a8ebf9` | Preserve number-only IMS responses for School and Hospital receipts |
+| #415 | Closed unmerged | `f1e1bd9fadb533629e94b475c71ca08aa551c320` | Open School and Hospital payment receipts in a popup and refresh fiscal QR promptly |
+| #416 | Merged to main history | `f1e1bd9fadb533629e94b475c71ca08aa551c320` | Open School and Hospital payment receipts in a popup and refresh fiscal QR promptly |
+| #418 | Merged to main history | `5a341af3e519b55012306d4db8813d77f1a1b827` | Recover transient Day Close verification responses and diagnose persistent failures |
+| #419 | Merged to main history | `8665bc99c1898a261394ce19bd5ce6effe597117` | Show the deployed cloud software version across TaxNest products |
+| #420 | Closed unmerged | `49a571d8bbfebe68a4d3c140b4bc46c1ac0fb4f8` | Top priority: DI sandbox scenarios, SRO and item serial lookup, and reduced-rate validation |
+| #421 | Merged to main history | `49a571d8bbfebe68a4d3c140b4bc46c1ac0fb4f8` | Top priority: DI sandbox scenarios, SRO and item serial lookup, and reduced-rate validation |
+| #422 | Merged to main history | `f15f9309f4b7be4bb454a2cd3561727500cfe090` | Review signup package sales, collect Cash or Card, and issue TaxNest receipts |
+| #431 | Merged to main history | `059a197dbf0c8aafcc2469694dd76c44d8b1b481` | Bulk backlog #1–#399 — platform, billing and admin |
+| #432 | Merged to main history | `16729f51bcfd2a6b67b0b864ceb817bfbb63cfe8` | Bulk backlog #1–#399 — POS, fiscal and current ERP |
+| #433 | Merged to main history | `7542c242b49405a4a34c142346d528754a857708` | Bulk release of #430 — POS, Agent, billing and administration |
+| #443 | Merged to main history | `e312561dd74a2a708e9363aaffd55d25c3d865c4` | Add searchable FBR tax references to Digital Invoices |
+| #445 | Closed unmerged | `0e9ab9e956315a96f55205bf61e701cbb2a57bab` | Laboratory ERP Phase 2: Patient registration, test catalogue and billing |
+| #450 | Closed unmerged | `8e7973f1620936bdf413c4437375159ebf63627d` | Laboratory ERP Phase 7: FBR IMS and taxation |
+| #452 | Closed unmerged | `054de1cbed2e0a5123dc2b212dc6155f4b0ba213` | Laboratory ERP Phase 9: Universal API and PathCare integration |
+| #454 | Merged to main history | `b5f9a3b65c95e7fcaa7d517c6285f016241e8983` | DI Phase 2 — FBR reference filtering and validation |
+| #455 | Merged to main history | `a6f698679bf0fd50f269a811049e3d0d05983e8a` | DI Phase 3 — Company product tax profiles and invoice autofill |
+| #457 | Closed unmerged | `c3def022ac6471fcb844422a42840921cda6eea6` | Research DI validate-only responses and submission acknowledgements |
+| #458 | Closed unmerged | `20aa5d8c40fb8903f1d153a0ddaa3f1e20f09fa9` | Clarify DI dashboard actions and FBR environment labels |
+| #459 | Merged to main history | `1d75172de1b901938219b0cb8851c3e1ea62a1d3` | Align public product pages with deployed TaxNest workflows |
+| #460 | Merged to main history | `16217a7c1b4b8b7ddf04aedad465da0cbb899099` | Fix false failure for valid FBR DI payload validation |
+| #461 | Merged to main history | `416f5d6830fb45ed8be6ff7a485393b8edc04f21` | Clarify DI dashboard and FBR environment labels |
+| #462 | Merged to main history | `0452a7c1912477ff4aeca2c3ab666afec2dee8bb` | Show FBR options on the PRA POS website and billing |
+| #463 | Closed unmerged | `501b40b8e478d1b3881fba29952f9546d6b1c435` | Laboratory ERP bulk release draft |
+| #464 | Closed unmerged | `c93455c20015e01b191f9b5d9b73596b52db53c6` | School ERP bulk release draft |
+| #465 | Closed unmerged | `e17ab725ef739a87aaa4f086db53a4c415f18b9a` | Hospital ERP bulk release draft |
+| #466 | Merged to main history | `4046f0b96963667033d71b285ea9f1309cdf6dec` | Add an approved Our Clients grid to the TaxNest website |
+| #467 | Closed unmerged | `dd409d3a05c78d6dca37be45333736d0753fbdc6` | Manage PRA POS federal add-on rates in Admin Plans |
+| #468 | Closed unmerged | `c3544fbd96b612040dbb4b1ee5c783185dfb234e` | Review live company candidates in Website Clients |
+| #469 | Closed unmerged | `3486f443f1eab3f25aa5979225c4f2ae3a5299f5` | Publish configurable ERP package prices from Admin Plans |
+| #470 | Closed unmerged | `1de50175a137211301be841f596abb44d88299f7` | Simplify the TaxNest homepage and move detailed comparison to its own page |
+| #471 | Closed unmerged | `623348923d53a0e9d96abd8ca55a356b24472ce2` | Improve contrast on product pages and billing controls |
+| #473 | Merged to main history | `62cffb339d38cec0410b24a3ac5d47ebfddca0df` | Release verified Laboratory, School and Hospital ERP foundations |
+| #475 | Closed unmerged | `827a274a55cf6370b26a9bb7b7dacb6d7106f9fb` | Release the compact homepage, Our Clients, and website readability together |
+| #476 | Merged to main history | `46e473d2da360c85357b4965c5a03d43495176ea` | Complete the TaxNest bulk release of pending work after #400 |
+| #477 | Merged to main history | `b61293573b97ee9d3c8ceaf424cbc7e16c745c33` | Fix reported POS workflows, website client visibility and Admin contrast |
+| #479 | Closed unmerged | `0bc0ad953f3c038a757c80f5f45fdc9ab60307b3` | Add scoped Laboratory collection, result and verification queues |
+| #480 | Closed unmerged | `6ec919dab15f7782086a91c7c2d8ba36d038bf14` | Add independent scoped product entitlements |
+| #482 | Closed unmerged | `f80fa7033f5cecdef35b3981124589cf38eded76` | Start Distribution ERP with an isolated exact stock ledger |
+| #483 | Closed unmerged | `740a2256debd294a330d70c076701fe0ba375077` | Start TaxNest Switch with a verified CSV preview manifest |
+| #484 | Closed unmerged | `f381cce7b655433baa9e81055d5226857d4dd5dd` | Add Upcoming Products and include Invoice Branding in all DI plans |
+| #486 | Merged to main history | `97fd90481c1609dc9f8fc3ed0242733b51487249` | Make the centered Our Clients reel full width and readable |
+| #487 | Merged to main history | `96a54ddfa126d152a6cf4a50ceb3e75b123cb318` | Fix reported PRA POS caller, delivery, printer, and update notice issues |
+| #488 | Closed unmerged | `1c7b635bbee458133de533cc5048ad2ecd4a18f6` | Fix PRA POS regular customer reminder dismissal and add visibility controls |
+| #489 | Merged to main history | `5cb3440c27b522c3e5109fe493672c289ceccf8a` | Release Upcoming Products, Invoice Branding, and PRA customer reminder controls together |
+| #490 | Closed unmerged | `431dc4d7c5e17325587f8450ba856aa3bbbfbcd7` | Critical: preserve restaurant POS customer identity and simplify order cart |
+| #491 | Closed unmerged | `429524c805559e4a451fcd7479d2b5f81323a6f0` | Bulk release: Restaurant POS customer integrity and ERP foundations |
+| #492 | Closed unmerged | `cbccb48a6d8f4193cba0f69b5cead0e3b1c4433d` | Bulk release: Restaurant POS customer integrity and ERP foundations |
+| #493 | Closed unmerged | `3f6cee51e79497c0b52673205b28b9c94a81cd28` | Fix universal thermal receipt splitting and VOID KOT rendering |
+| #495 | Merged to main history | `f1ba2c08e20449db4932c187d88321cd622add0b` | Bulk release: customer integrity, ERP foundations and thermal printing with Agent 1.13.42 |
+| #496 | Merged to main history | `8cd8e6d06755e4284d4cda8179f8003825132801` | Release Laboratory vendor FBR IMS integration with dispatch disabled by default |
+| #497 | Closed unmerged | `1ffef2092125172bd2fc2119d4e4c9d1e1bbe962` | Print and reprint accepted Lab IMS receipts from TaxNest |
+| #498 | Merged to main history | `3bf52787d182b580911caa8b758101b3e3e9b7b9` | Release Lab IMS receipts, reception billing and migration preview together |
+| #500 | Closed unmerged | `185f099ee8bfa7b7cdcb6f3cc92c45b2909aa202` | Clarify quiet customer lists and guard Windows Agent update permissions |
 ## Initial dependency order
 
 1. Reconcile roadmap/register PRs without copying duplicate implementation.

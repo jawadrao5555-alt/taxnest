@@ -233,6 +233,11 @@ class ScheduleEngine
         $scheduleTypes = [];
 
         foreach ($items as $index => $item) {
+            $discountErrors = DiInvoiceMath::discountErrors($item);
+            if ($discountErrors !== []) {
+                $errors[] = 'Item #' . ($index + 1) . ': ' . implode(' ', $discountErrors);
+                continue;
+            }
             $money = DiInvoiceMath::line($item);
             if (isset($item['tax']) && abs((float) $item['tax'] - $money['salesTaxApplicable']) > 0.005) {
                 $errors[] = 'Item #' . ($index + 1) . ': Tax amount does not match the rate and tax base. Recalculate this line.';
@@ -240,10 +245,7 @@ class ScheduleEngine
             $scheduleType = $item['schedule_type'] ?? 'standard';
             $scheduleTypes[] = $scheduleType;
             $taxRate = isset($item['tax_rate']) ? floatval($item['tax_rate']) : null;
-            $valueExcludingSt = round(
-                floatval($item['price'] ?? 0) * floatval($item['quantity'] ?? 1),
-                2
-            );
+            $valueExcludingSt = $money['valueSalesExcludingST'];
 
             // Zero-rated and exempt describe the tax treatment, not a free sale:
             // FBR rejects every zero-value line with error 0300.
@@ -253,7 +255,9 @@ class ScheduleEngine
 
             if ($taxRate === null) {
                 $taxFromAmount = isset($item['tax'], $item['price'], $item['quantity']) ? floatval($item['tax']) : 0;
-                $subtotal = (floatval($item['price'] ?? 0) * floatval($item['quantity'] ?? 1));
+                $subtotal = $money['discount'] > 0
+                    ? ($scheduleType === '3rd_schedule' ? $money['retailPrice'] : $valueExcludingSt)
+                    : (floatval($item['price'] ?? 0) * floatval($item['quantity'] ?? 1));
                 if ($subtotal > 0) {
                     $taxRate = ($taxFromAmount / $subtotal) * 100;
                 }
@@ -315,6 +319,10 @@ class ScheduleEngine
 
     public static function mapSaleType(string $scheduleType): string
     {
+        if ($special = DiSpecialTax::rule($scheduleType)) {
+            return $special['sale_type'];
+        }
+
         return match ($scheduleType) {
             'standard' => 'Goods at Standard Rate (default)',
             'reduced' => 'Goods at Reduced Rate',

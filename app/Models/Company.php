@@ -2,12 +2,70 @@
 
 namespace App\Models;
 
+use App\Services\CompanyProductId;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Company extends Model
 {
     use SoftDeletes;
+
+    private bool $savingProductIdentity = false;
+
+    public function save(array $options = [])
+    {
+        $needsIdentifier = array_key_exists('product_company_id', $this->getAttributes()) && !$this->product_company_id;
+        if ($this->savingProductIdentity
+            || ($this->exists && !$needsIdentifier && !$this->isDirty(CompanyProductId::CLASSIFICATION_COLUMNS))
+            || !CompanyProductId::available($this->getConnection())) {
+            return parent::save($options);
+        }
+
+        // The created hook saves the legacy account code quietly on this same
+        // instance. Let that nested save finish before assigning the display ID.
+        $this->savingProductIdentity = true;
+        try {
+            return $this->getConnection()->transaction(function () use ($options) {
+                if (!parent::save($options)) {
+                    return false;
+                }
+
+                $this->setAttribute('product_company_id', CompanyProductId::synchronize($this->getConnection(), (int) $this->getKey()));
+                $this->syncOriginalAttribute('product_company_id');
+
+                return true;
+            });
+        } finally {
+            $this->savingProductIdentity = false;
+        }
+    }
+
+    /** School collection is NOT an IMS retail invoice or a DI zero-rated sale. */
+    public function isSchoolFeePilot(): bool
+    {
+        return $this->product_type === 'fbrpos'
+            && ($this->pos_type === 'education' || $this->business_category === 'education');
+    }
+
+    /** Standalone hospital collections are not retail IMS or PRA invoices. */
+    public function isHospitalCollectionPilot(): bool
+    {
+        return $this->product_type === 'fbrpos'
+            && (in_array($this->pos_type, ['clinic', 'hospital'], true)
+                || in_array($this->business_category, ['clinic', 'hospital'], true));
+    }
+
+    public function isLocalCollectionPilot(): bool
+    {
+        return $this->isSchoolFeePilot() || $this->isHospitalCollectionPilot();
+    }
+
+    /** School and Hospital use the same standalone FBR POS Agent transport. */
+    public function getFbrReportingEnabledAttribute($value): bool
+    {
+        return (bool) $value;
+    }
+
 
     /**
      * Account code + business grouping (owner ruling, 5 Sep 2026).
@@ -578,7 +636,7 @@ class Company extends Model
 
         $prefs = $this->posReceiptPrefs($isPra ? 'pra' : 'local');
         $options = \App\Support\PosReceiptOptions::forBill($this, $transaction);
-        foreach (['show_business_name', 'show_address', 'show_mobile', 'show_email', 'show_ntn', 'show_cashier', 'show_footer', 'show_developed_by', 'show_verify_line'] as $key) {
+        foreach (\App\Support\PosReceiptOptions::LEGACY_DISPLAY_CONTROLS as $key) {
             $prefs[$key] = \App\Support\PosReceiptOptions::visible($options, $key, (bool) ($prefs[$key] ?? true));
         }
         return $prefs;
@@ -704,6 +762,10 @@ class Company extends Model
      */
     public function agentServesFbr(): bool
     {
+        if ($this->isLocalCollectionPilot()) {
+            $posId = preg_replace('/[^0-9]/', '', (string) ($this->fbr_pos_id ?? ''));
+            if ($posId === '' || (int) $posId === 0) return false;
+        }
         return (bool) $this->fbr_pos_enabled
             && ($this->fbr_connection_mode ?? 'cloud') === 'fiscal_device';
     }
@@ -729,7 +791,7 @@ class Company extends Model
             return false;
         }
 
-        if ($this->agentServesFbr() && $this->agent_enabled) {
+        if (($this->fbr_connection_mode ?? 'cloud') === 'fiscal_device' && $this->fbr_pos_enabled && $this->agent_enabled) {
             return true;
         }
 
@@ -777,6 +839,7 @@ class Company extends Model
      */
     public function fbrIntegrationUndecided(): bool
     {
+        if ($this->isLocalCollectionPilot()) return false;
         if (!\Illuminate\Support\Facades\Schema::hasColumn('companies', 'fbr_integration_decision')) {
             return false;
         }
@@ -820,7 +883,7 @@ class Company extends Model
         if ($posId === '' || (int) $posId === 0) {
             $missing[] = 'pos_id';
         }
-        if ($this->agentServesFbr()) {
+        if (($this->fbr_connection_mode ?? 'cloud') === 'fiscal_device') {
             if (!$this->agent_enabled) {
                 $missing[] = 'agent';
             }
@@ -1058,6 +1121,7 @@ class Company extends Model
      */
     public function agentHandlesPra(): bool
     {
+        if ($this->isLocalCollectionPilot()) return false;
         if (($this->pra_connection_mode ?? 'cloud') === 'fiscal_device') {
             return true;
         }

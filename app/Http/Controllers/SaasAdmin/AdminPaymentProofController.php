@@ -8,8 +8,15 @@ use App\Models\Company;
 use App\Models\Notification;
 use App\Models\PaymentProof;
 use App\Models\PricingPlan;
+use App\Services\CompanyProductId;
+use App\Services\PlanCompanyCompatibility;
+use App\Services\PlanSellabilityService;
+use App\Services\PosSignupBundle;
 use App\Services\SubscriptionAssignmentService;
+use App\Support\NestErps;
+use App\Support\ProductCatalog;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -23,32 +30,74 @@ class AdminPaymentProofController extends Controller
         if (!Schema::hasTable('payment_proofs')) {
             return view('saas-admin.payment-proofs', [
                 'proofs' => collect(),
-                'plans' => collect(),
                 'status' => 'pending',
                 'tableMissing' => true,
             ]);
         }
 
-        $companyId = $request->validate(['company_id' => ['nullable', 'integer', 'min:1']])['company_id'] ?? null;
+        $input = $request->validate([
+            'company_id' => ['nullable', 'string'],
+            'product' => ['nullable', 'string', ProductCatalog::validationRule()],
+        ]);
+        $companyReference = trim($input['company_id'] ?? '');
+        $product = ProductCatalog::normalize($input['product'] ?? null);
         $status = $request->get('status', 'pending');
 
-        $query = PaymentProof::with(['company', 'pricingPlan'])->when($companyId, fn ($q) => $q->where('company_id', $companyId))->orderByDesc('created_at');
+        $query = PaymentProof::with(['company', 'pricingPlan'])->orderByDesc('created_at');
+        if ($product !== null) {
+            $productCompanies = Company::withTrashed()->select('companies.id')
+                ->where(function ($companies) use ($product) {
+                    $companies->whereIn('product_type', NestErps::storedTypesFor($product));
+                    if ($product === ProductCatalog::DI) {
+                        $companies->orWhereNull('product_type')->orWhere('product_type', '');
+                    }
+                });
+            $query->whereIn('company_id', $productCompanies);
+        }
+        if ($companyReference !== '') {
+            if (ctype_digit($companyReference)) {
+                // Historical proofs can still carry the numeric ID after a company is removed.
+                $numericId = filter_var(ltrim($companyReference, '0'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                $numericId === false ? $query->whereRaw('1 = 0') : $query->where('company_id', $numericId);
+            } else {
+                $matchingCompanies = CompanyProductId::matching(Company::withTrashed(), $companyReference)->select('companies.id');
+                $query->whereIn('company_id', $matchingCompanies);
+            }
+        }
         if (in_array($status, ['pending', 'verified', 'rejected'], true)) {
             $query->where('status', $status);
         }
 
         $proofs = $query->paginate(20)->appends($request->all());
-        $plans = PricingPlan::where('is_trial', false)->orderBy('price')->get()
-            ->reject(fn (PricingPlan $plan) => \App\Services\PlanSellabilityService::isRetired($plan))
-            ->values();
+        $pendingSubscriptions = $proofs->getCollection()->filter(
+            fn (PaymentProof $proof) => $proof->status === 'pending' && $proof->kind() === 'subscription'
+        );
+        $plans = $pendingSubscriptions->isEmpty() ? collect() : PricingPlan::where('is_trial', false)->orderBy('price')->get()
+            ->reject(fn (PricingPlan $plan) => PlanSellabilityService::isRetired($plan));
+        $plansByProof = $pendingSubscriptions->mapWithKeys(
+            fn (PaymentProof $proof) => [$proof->id => $this->compatibleReviewPlans($proof, $plans)]
+        );
 
         return view('saas-admin.payment-proofs', [
             'proofs' => $proofs,
-            'plans' => $plans,
+            'plansByProof' => $plansByProof,
             'status' => $status,
-            'companyId' => $companyId,
+            'companyReference' => $companyReference,
+            'product' => $product,
             'tableMissing' => false,
         ]);
+    }
+
+    private function compatibleReviewPlans(PaymentProof $proof, Collection $plans): Collection
+    {
+        if (!$proof->company) {
+            return collect();
+        }
+
+        $requestedType = $proof->pricingPlan?->product_type;
+        return $plans->filter(fn (PricingPlan $plan) => PlanCompanyCompatibility::matches($proof->company, $plan)
+            && (!$requestedType || PlanCompanyCompatibility::productKey($requestedType) === PlanCompanyCompatibility::productKey($plan->product_type))
+            && (!$proof->distributor_quote_snapshot || (int) $proof->pricing_plan_id === (int) $plan->id));
     }
 
     public function approve(Request $request, $id)
@@ -103,19 +152,28 @@ class AdminPaymentProofController extends Controller
             return back()->with('error', 'Selected package belongs to a different product line than this payment proof.');
         }
 
-        // Cycle guard: same rule as customer submission — since 23 Aug 2026
-        // every product line is sold by the YEAR only (owner).
-        $allowedCycles = SubscriptionAssignmentService::cyclesForPlan($plan);
+        // Fresh purchases use configured periods; persisted reviewed quotes retain their terms.
         $requestedCycle = SubscriptionAssignmentService::normalizeCycle($request->billing_cycle);
-        if (!in_array($requestedCycle, $allowedCycles, true)) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['billing_cycle' => 'That billing cycle is not available for the selected package.']);
+        $persistedQuote = $proof->distributor_quote_snapshot;
+        if (isset($persistedQuote[PosSignupBundle::KEY])) {
+            $request->validate(['verified_received_amount' => 'decimal:0,2']);
+        }
+        $company = Company::findOrFail($proof->company_id);
+        $reviewPlan = $plan;
+        if (is_array($persistedQuote)) {
+            $error = \App\Services\DistributorDiscountService::validateSnapshot(
+                $persistedQuote, $company, $plan, $requestedCycle, checkBranchCapacity: true
+            );
+            if ($error) return back()->with('error', 'Cannot approve: ' . $error);
+            if (is_array($persistedQuote['plan_snapshot'] ?? null)) {
+                $reviewPlan = new PricingPlan;
+                $reviewPlan->forceFill($persistedQuote['plan_snapshot']);
+            }
+            $enforcedCycle = $requestedCycle;
+        } else {
+            $enforcedCycle = SubscriptionAssignmentService::cycleForPlan($plan, $request->billing_cycle);
         }
 
-        // Single source of truth: the cycle actually enforced by pricing (every
-        // product line is annual since 23 Aug 2026) — the proof row, the
-        // subscription and the customer notification must all carry THIS
-        // cycle, never raw input.
-        $enforcedCycle = SubscriptionAssignmentService::computePrice($plan, $requestedCycle)['cycle'];
         $verifiedReceived = round((float) $request->input('verified_received_amount'), 2);
 
         // Renewal ka jaiza: mutawaqqa total (base + paid slots) bmuqabla jo
@@ -123,13 +181,19 @@ class AdminPaymentProofController extends Controller
         // tak slots khamoshi se qaim rehte the — admin unhen isi qadam mein
         // rakh ya kam kar sakta hai (koi refund, koi khud-kar katauti nahi).
         $company = Company::find($proof->company_id);
-        $review = \App\Services\BranchAddonService::renewalReview($company, $plan, $enforcedCycle, $proof->amount);
+        $review = \App\Services\BranchAddonService::renewalReview($company, $reviewPlan, $enforcedCycle, $proof->amount, is_array($persistedQuote) ? $persistedQuote : null);
 
         $slotsChosen = null;
-        if ($review['applies'] && \App\Services\BranchAddonService::slotsColumnExists()) {
+        if (isset($persistedQuote[PosSignupBundle::KEY]) && $request->filled('extra_branch_slots')) {
+            return back()->with('error', 'Signup branch slots are fixed in the original quote.');
+        }
+        if ($review['applies'] && !isset($persistedQuote[PosSignupBundle::KEY]) && \App\Services\BranchAddonService::slotsColumnExists()) {
             $raw = $request->input('extra_branch_slots');
             if ($raw !== null && $raw !== '') {
                 $slotsChosen = (int) $raw;
+                if (is_array($persistedQuote) && $slotsChosen !== $review['slots']) {
+                    return back()->with('error', 'Frozen payment quote includes the original branch slots. Submit a fresh quote before changing them.');
+                }
 
                 // Renewal par slots sirf rakhe ya kam kiye ja sakte hain —
                 // barhane ka raasta shop ki apni extra-branch request hai
@@ -147,17 +211,17 @@ class AdminPaymentProofController extends Controller
 
         // Race-safe: lock the row, bail out if another admin already processed it.
         $result = DB::transaction(function () use ($proof, $plan, $enforcedCycle, $slotsChosen, $verifiedReceived) {
-            $locked = PaymentProof::where('id', $proof->id)->lockForUpdate()->first();
+            $attributedCompany = Company::whereKey($proof->company_id)->lockForUpdate()->first();
+            if (!$attributedCompany) return ['outcome'=>'invalid_distributor_snapshot','message'=>'Company no longer exists.'];
+            $locked = PaymentProof::where('company_id', $attributedCompany->id)->whereKey($proof->id)->lockForUpdate()->first();
             if (!$locked || $locked->status !== 'pending') {
                 return ['outcome' => 'already_processed'];
             }
-            $attributedCompany = Company::whereKey($locked->company_id)->lockForUpdate()->first();
-            if (!$attributedCompany) return ['outcome'=>'invalid_distributor_snapshot','message'=>'Company no longer exists.'];
             $discountSnapshot = $locked->distributor_quote_snapshot;
             $netReceived = $verifiedReceived;
             if ($discountSnapshot) {
                 $snapshotError = \App\Services\DistributorDiscountService::validateSnapshot(
-                    $discountSnapshot, $attributedCompany, $plan, $enforcedCycle
+                    $discountSnapshot, $attributedCompany, $plan, $enforcedCycle, checkBranchCapacity: true
                 );
                 if ($snapshotError) return ['outcome'=>'invalid_distributor_snapshot','message'=>$snapshotError];
                 $expectedNet = round((float) $discountSnapshot['net_quote'], 2);
@@ -168,6 +232,8 @@ class AdminPaymentProofController extends Controller
                     ];
                 }
             }
+
+            PosSignupBundle::guardSettlement($attributedCompany, $discountSnapshot, $netReceived);
 
             $slotsBefore = null;
             $slotsAfter = null;
@@ -199,7 +265,8 @@ class AdminPaymentProofController extends Controller
                 $plan->id,
                 $enforcedCycle,
                 paidRenewal: true,
-                approvedQuote: $discountSnapshot
+                approvedQuote: $discountSnapshot,
+                verifiedReceived: $netReceived
             );
 
             $proofAttrs = [
@@ -216,18 +283,43 @@ class AdminPaymentProofController extends Controller
                 // never recompute against a later agent allowance or policy.
                 $proofAttrs['distributor_net_amount'] = round($netReceived, 2);
             }
-            if (Schema::hasColumn('payment_proofs', 'franchise_id_at_verification')
-                && $attributedCompany->franchise_id) {
-                $franchise = \App\Models\Franchise::find($attributedCompany->franchise_id);
-                if ($franchise && $franchise->isActive()) {
-                    $proofAttrs['franchise_id_at_verification'] = $franchise->id;
-                    $proofAttrs['franchise_rate_at_verification'] = $franchise->commission_rate;
-                    $proofAttrs['franchise_attribution_conflict'] = (bool) $attributedCompany->agent_id;
+            \App\Services\AdminPackageSettlement::attributeFranchise($attributedCompany, $locked);
+            $locked->update($proofAttrs);
+            $document = \App\Services\VerifiedSubscriptionDocuments::record($locked, $sub, $netReceived);
+            if (isset($discountSnapshot[PosSignupBundle::KEY])) {
+                abort_unless($document, 503, 'Signup bundle document storage is unavailable.');
+                PosSignupBundle::activate($attributedCompany, $sub, $locked);
+            }
+            if ($document && Schema::hasTable('signup_package_requests')) {
+                $signup = \App\Models\SignupPackageRequest::where('company_id', $attributedCompany->id)
+                    ->where('status', 'pending')->lockForUpdate()->first();
+                if ($signup) {
+                    $matches = (int) $signup->pricing_plan_id === (int) $sub->pricing_plan_id
+                        && $signup->billing_cycle === $enforcedCycle
+                        && number_format((float) $signup->quoted_amount, 2, '.', '') === number_format($netReceived, 2, '.', '');
+                    $signup->forceFill([
+                        'status' => $matches ? 'approved' : 'rejected',
+                        'rejection_reason' => $matches ? null : 'Superseded by separately verified package payment.',
+                        'reviewer_admin_id' => $locked->verified_by, 'reviewed_at' => $locked->verified_at,
+                        'subscription_invoice_id' => $document->id,
+                    ])->save();
                 }
             }
-            $locked->update($proofAttrs);
-            \App\Services\VerifiedSubscriptionDocuments::record($locked, $sub, $netReceived);
+            \App\Services\AgentCommissionService::recordForProof($locked, atomic: true);
+            \App\Services\FranchiseCommissionService::recordForProof($locked, atomic: true);
 
+            // A verified payment must also unlock the company itself: mirror the
+            // admin grant flow (BOTH status columns), never reversing a deliberate
+            // suspension/rejection. Covers companies demoted to pending by the
+            // expired-grant reconciler before the admin got to this proof.
+            $company = $attributedCompany;
+            if ($company
+                && !in_array($company->status, ['suspended', 'rejected'], true)
+                && !in_array($company->company_status, ['suspended', 'rejected'], true)
+                && ($company->status !== 'approved' || $company->company_status !== 'active')) {
+                $company->update(['status' => 'approved', 'company_status' => 'active']);
+            }
+    
             return [
                 'outcome' => 'ok',
                 'subscription' => $sub,
@@ -250,22 +342,11 @@ class AdminPaymentProofController extends Controller
 
         $subscription = $result['subscription'];
 
-        // A verified payment must also unlock the company itself: mirror the
-        // admin grant flow (BOTH status columns), never reversing a deliberate
-        // suspension/rejection. Covers companies demoted to pending by the
-        // expired-grant reconciler before the admin got to this proof.
         $company = $company?->fresh();
-        if ($company
-            && !in_array($company->status, ['suspended', 'rejected'], true)
-            && !in_array($company->company_status, ['suspended', 'rejected'], true)
-            && ($company->status !== 'approved' || $company->company_status !== 'active')) {
-            $company->update(['status' => 'approved', 'company_status' => 'active']);
-        }
 
         // Agent commission: a verified proof is the "cleared payment" that
         // earns the introducing agent their Schedule A cut. Never breaks approval.
-        \App\Services\AgentCommissionService::recordForProof($proof->fresh());
-        \App\Services\FranchiseCommissionService::recordForProof($proof->fresh());
+        // Commission evidence was recorded in the locked approval transaction.
 
         AdminAuditLog::log(auth('admin')->id(), 'Payment proof approved', 'PaymentProof', $proof->id, array_filter([
             'company_id' => $proof->company_id,
@@ -427,8 +508,7 @@ class AdminPaymentProofController extends Controller
         }
 
         $verifiedReceived = round((float) $request->input('verified_received_amount'), 2);
-        $expected = (float) \App\Services\AiPageCreditService::packPrice($pages);
-        $result = DB::transaction(function () use ($proof, $pages, $verifiedReceived, $expected) {
+        $result = DB::transaction(function () use ($proof, $pages, $verifiedReceived) {
             $locked = PaymentProof::where('id', $proof->id)->lockForUpdate()->first();
             if (!$locked || $locked->status !== 'pending') {
                 return null;
@@ -457,6 +537,7 @@ class AdminPaymentProofController extends Controller
                 'reject_reason' => null,
             ]);
             $locked->refresh();
+            $expected = $locked->aiPagesQuotedPrice();
             \App\Services\VerifiedSubscriptionDocuments::recordAddon(
                 $locked,
                 \App\Services\PlanLimitService::getActiveSubscription($company->id),
@@ -466,7 +547,7 @@ class AdminPaymentProofController extends Controller
                 ['label' => 'AI Reader page top-up', 'pages' => $pages]
             );
 
-            return ['company' => $company, 'before' => $before, 'after' => $before + $pages];
+            return ['company' => $company, 'before' => $before, 'after' => $before + $pages, 'quoted_total' => $expected];
         });
 
         if (!$result) {
@@ -480,7 +561,7 @@ class AdminPaymentProofController extends Controller
             'balance_after' => $result['after'],
             'amount_claimed' => $proof->amount,
             'verified_received_amount' => $verifiedReceived,
-            'quoted_total' => $expected,
+            'quoted_total' => $result['quoted_total'],
         ]);
 
         $this->notifyCompany($proof->fresh(['company', 'pricingPlan']), 'approved');
@@ -548,12 +629,12 @@ class AdminPaymentProofController extends Controller
 
             // Re-check eligibility HERE, not just at submission. A request can
             // sit in the queue for days: in that window the shop may have
-            // downgraded to Starter, switched to FBR, or let the package lapse.
+            // changed to an ineligible package, switched to FBR, or let the package lapse.
             // Approving any of those would mint an entitlement the shop is not
             // entitled to — and, with no live package to date it against, one
             // with an invented expiry.
             \App\Services\PosAddonService::flushCache();
-            $eligibility = \App\Services\PosAddonService::purchaseEligibility($company);
+            $eligibility = \App\Services\PosAddonService::purchaseEligibility($company, $codes);
             if (!($eligibility['allowed'] ?? false)) {
                 return ['outcome' => 'not_eligible'];
             }
@@ -577,7 +658,8 @@ class AdminPaymentProofController extends Controller
                 $currentUntil = $sub->end_date instanceof \DateTimeInterface
                     ? $sub->end_date->format('Y-m-d')
                     : (string) $sub->end_date;
-                if ($snapshot['until'] !== $currentUntil) {
+                if ($snapshot['until'] !== $currentUntil
+                    || (isset($snapshot['subscription_id']) && (int) $snapshot['subscription_id'] !== (int) $sub->id)) {
                     return ['outcome' => 'subscription_changed'];
                 }
 
@@ -588,6 +670,14 @@ class AdminPaymentProofController extends Controller
             } else {
                 // Pre-snapshot proof: preserve the legacy review path.
                 $quote = \App\Services\PosAddonService::quote($codes, $cycle, $company, $sub);
+            }
+
+            if (array_intersect($quote['codes'], \App\Services\PosFederalAddonAccess::CODES)
+                && (!$snapshot || empty($snapshot['subscription_id'])
+                    || !\App\Services\PosFederalAddonAccess::hasPaidPackage($company)
+                    || !\App\Services\PosFederalAddonAccess::selectionAllowed($company, $quote['codes'])
+                    || $verifiedReceived < $quote['total'])) {
+                return ['outcome' => 'federal_review_required'];
             }
 
             \App\Services\PosAddonService::activate(
@@ -632,6 +722,7 @@ class AdminPaymentProofController extends Controller
                 'no_expiry' => 'This shop has no dated active package to attach the add-on to. Renew or fix the package first — an add-on must always expire with it.',
                 'subscription_changed' => 'This shop’s package changed after it submitted this add-on request. Reject this proof and ask the shop to submit a fresh request against its current package.',
                 'no_codes' => 'This payment proof no longer contains a valid feature selection. Reject it and ask the shop to submit a fresh request.',
+                'federal_review_required' => 'A federal add-on requires a valid paid term, one eligible channel and full payment of the saved quote.',
                 default => 'This payment proof was already processed.',
             });
         }
@@ -654,7 +745,7 @@ class AdminPaymentProofController extends Controller
         $this->notifyCompany($proof->fresh(['company', 'pricingPlan']), 'approved');
 
         $labels = array_map(
-            fn ($code) => \App\Services\PosAddonPricingService::ADDONS[$code]['label'] ?? $code,
+            fn ($code) => \App\Services\PosAddonPricingService::definitions()[$code]['label'] ?? $code,
             $quote['codes']
         );
 
@@ -888,7 +979,7 @@ class AdminPaymentProofController extends Controller
             if ($proof->isPosAddon()) {
                 $codes = $proof->addonCodeList();
                 $labels = array_map(
-                    fn ($code) => \App\Services\PosAddonPricingService::ADDONS[$code]['label'] ?? $code,
+                    fn ($code) => \App\Services\PosAddonPricingService::definitions()[$code]['label'] ?? $code,
                     $codes
                 );
                 $featureList = $labels ? implode(', ', $labels) : 'the requested features';

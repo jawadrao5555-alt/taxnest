@@ -444,7 +444,7 @@ html.dark body.admin-themed.tn-premium-shell,
     font: inherit; color-scheme: light;
 }
 .dark .tn-dashboard-detail-filters :is(input, select, option) { color-scheme: dark; }
-.tn-dashboard-detail-filters label { color: var(--tn-admin-text); font-weight: 600; }
+.tn-dashboard-detail-filters label { font-weight: 600; }
 .tn-dashboard-detail-filters :is(input, select):focus-visible,
 .tn-dashboard-detail :is(a, button):focus-visible,
 .tn-company-tabs button:focus-visible {
@@ -537,6 +537,7 @@ body.admin-themed.tn-premium-shell {
     --tn-brand: var(--admin-accent);
     --tn-brand-deep: var(--admin-accent-hover);
     --tn-brand-soft: var(--admin-canvas);
+    --tn-subtle: var(--tn-muted);
     --tn-admin-legacy-panel: var(--admin-sidebar, #111827);
     --tn-admin-legacy-raised: color-mix(in srgb, var(--tn-admin-legacy-panel) 84%, white);
 }
@@ -546,6 +547,11 @@ body.admin-themed main :is(.text-gray-400, .text-gray-500, .text-gray-600) {
 body.admin-themed main :is(h1, h2, h3).text-white { color: var(--tn-admin-text) !important; }
 body.admin-themed main :is(.bg-gray-900, .bg-gray-950, .bg-slate-900, .bg-slate-950):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel, .tn-audit-panel *)) {
     background-color: var(--tn-admin-legacy-panel) !important;
+}
+/* Plain headings, links and labels inherit the card ink. Keep the fallback
+   specificity low so explicit text and status colors can still take precedence. */
+:where(body.admin-themed main :is(.bg-gray-900, .bg-gray-950, .bg-slate-900, .bg-slate-950):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel, .tn-audit-panel *))) {
+    color: #f1f5f9;
 }
 body.admin-themed main :is(.bg-gray-800):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel, .tn-audit-panel *)) {
     background-color: var(--tn-admin-legacy-raised) !important;
@@ -572,6 +578,37 @@ body.admin-themed .tn-company-tabs button[aria-pressed="true"] {
     color: #ffffff !important;
     border-color: var(--admin-accent-hover) !important;
 }
+body.admin-themed main :is(a, button).bg-emerald-600.text-white:not(.admin-btn, .tn-admin-action) {
+    background-color: #047857 !important;
+    color: #ffffff !important;
+}
+body.admin-themed main :is(a, button).bg-emerald-600.text-white:not(.admin-btn, .tn-admin-action):hover {
+    background-color: #065f46 !important;
+}
+html:not(.dark) body.admin-themed main .bg-white :is(a, button).text-emerald-600 {
+    color: #047857 !important;
+}
+html:not(.dark) body.admin-themed main :is(a, button).bg-red-50.text-red-600 {
+    color: #b91c1c !important;
+}
+
+/* Package requests use pale foregrounds throughout. Pair the root section
+   with the same dark surface as its billing and review cards. */
+body.admin-themed main > section.text-gray-100 {
+    background-color: var(--tn-admin-legacy-panel);
+    border-radius: var(--tn-admin-radius);
+}
+
+/* Keep the subscription filters readable on the light workspace, apart
+   from the separate assignment form inside the dark card. */
+body.admin-themed main form[action$="/admin/subscriptions"] > label {
+    color: var(--tn-admin-text);
+}
+body.admin-themed main form[action$="/admin/subscriptions"] > button {
+    background-color: var(--admin-accent-hover, #4f46e5);
+    border-color: var(--admin-accent-hover, #4f46e5);
+    color: #ffffff;
+}
 
 /* Status colours describe the result, independently of the chosen palette.
    Opaque surfaces avoid pink-on-pink text when dark utility colours meet a light canvas. */
@@ -586,25 +623,78 @@ body.admin-themed .tn-admin-notice--success { background: #ecfdf5 !important; co
 body.admin-themed .tn-admin-notice--warning { background: #fffbeb !important; color: #78350f !important; border-color: #b45309 !important; }
 body.admin-themed .tn-admin-notice :is(div, ul, ol, h1, h2, h3, h4, p, li, span, a, svg, code, strong) { color: inherit !important; }
 body.admin-themed .tn-admin-notice a { text-decoration: underline; }
-body.admin-themed .tn-admin-plan-tabs button[aria-pressed="true"] {
-    background-color: var(--admin-accent-hover) !important;
-    color: #ffffff !important;
-    box-shadow: inset 0 -3px 0 #ffffff;
+/* Pair the ink and surface on opt-in actions, including hover states. The
+   dual focus ring gives an edge on both light canvases and legacy dark cards. */
+body.admin-themed main .tn-admin-action {
+    --tn-action-bg: #e2e8f0;
+    --tn-action-hover: #cbd5e1;
+    --tn-action-ink: #1e293b;
+    --tn-action-border: #64748b;
+    color: var(--tn-action-ink);
+    background-color: var(--tn-action-bg);
+    border: 1px solid var(--tn-action-border);
+    transition-property: none;
+}
+
+.dark body.admin-themed main :where(.tn-admin-action) {
+    --tn-action-bg: #334155;
+    --tn-action-hover: #475569;
+    --tn-action-ink: #f8fafc;
+    --tn-action-border: #94a3b8;
+}
+
+body.admin-themed main .tn-admin-action:hover {
+    background-color: var(--tn-action-hover);
+}
+
+body.admin-themed main .tn-admin-action:focus-visible {
+    outline: 2px solid #0f172a;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px #f8fafc;
+}
+
+body.admin-themed main .tn-admin-action--confirm {
+    --tn-action-bg: #065f46;
+    --tn-action-hover: #064e3b;
+}
+
+body.admin-themed main .tn-admin-action--caution {
+    --tn-action-bg: #92400e;
+    --tn-action-hover: #78350f;
+}
+
+body.admin-themed main .tn-admin-action--danger {
+    --tn-action-bg: #b91c1c;
+    --tn-action-hover: #991b1b;
+}
+
+body.admin-themed main :is(.tn-admin-action--confirm, .tn-admin-action--caution, .tn-admin-action--danger) {
+    --tn-action-ink: #ffffff;
+    --tn-action-border: transparent;
+}
+
+body.admin-themed main .tn-admin-plan-tabs button[aria-pressed="true"] {
+    --tn-action-bg: var(--admin-accent-hover);
+    --tn-action-hover: var(--admin-accent-hover);
+    --tn-action-ink: #ffffff;
+    --tn-action-border: transparent;
+    text-decoration: underline;
+    text-underline-offset: .25em;
 }
 body.admin-themed main :is(a, button).text-indigo-400 { color: var(--admin-accent-hover) !important; }
-body.admin-themed main :is(.bg-gray-900, .bg-gray-950, .bg-gray-800):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel, .tn-audit-panel *)) :is(a, button).text-indigo-400 {
+body.admin-themed main :is(.bg-gray-900, .bg-gray-950, .bg-gray-800, .bg-slate-900, .bg-slate-950):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel, .tn-audit-panel *)) :is(a, button).text-indigo-400 {
     color: var(--admin-accent-text) !important;
 }
 /* Shared premium CSS also paints main; use the same palette on that actual
    visible surface, rather than only on the shell behind it. */
 body.admin-themed .tn-admin-workspace,
 body.admin-themed main { background-color: var(--tn-admin-canvas) !important; }
-body.admin-themed main :is(input, select, textarea):is(.bg-gray-900, .bg-gray-800):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel *)) {
+body.admin-themed main :is(input, select, textarea):is(.bg-gray-900, .bg-gray-950, .bg-gray-800, .bg-slate-900, .bg-slate-950):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel *)) {
     color: #f1f5f9 !important;
     border-color: #94a3b8 !important;
     color-scheme: dark;
 }
-body.admin-themed main :is(input, textarea):is(.bg-gray-900, .bg-gray-800):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel *))::placeholder {
+body.admin-themed main :is(input, textarea):is(.bg-gray-900, .bg-gray-950, .bg-gray-800, .bg-slate-900, .bg-slate-950):not(:where(.tn-company-directory, .tn-company-directory *, .tn-company-panel *, .tn-metric-ledger *, .tn-channel-ledger *, .tn-information-grid *, .tn-audit-panel *))::placeholder {
     color: #cbd5e1 !important;
     opacity: 1;
 }
@@ -647,5 +737,55 @@ body.admin-themed main :is(input, textarea):is(.bg-gray-900, .bg-gray-800):not(:
 .tn-account-panel :is(summary,a,[role="region"]):focus-visible,
 .tn-account-action :is(summary,textarea,button):focus-visible {
     outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.tn-website-clients { color: var(--tn-admin-text); }
+.tn-website-client-panel {
+    background-color: var(--tn-admin-surface);
+    border-color: var(--tn-admin-line);
+}
+.tn-website-client-candidates > li { border-color: var(--tn-admin-line); }
+body.admin-themed main .tn-website-clients .tn-website-client-field {
+    min-height: 2.75rem;
+    border: 1px solid var(--tn-admin-muted);
+    background-color: var(--tn-admin-surface) !important;
+    color: var(--tn-admin-text) !important;
+    color-scheme: light;
+}
+.dark body.admin-themed main .tn-website-clients .tn-website-client-field { color-scheme: dark; }
+.tn-website-client-field[type="file"] { padding: .4rem .5rem; }
+.tn-website-client-field::file-selector-button {
+    margin-inline-end: .5rem;
+    padding: .25rem .625rem;
+    border: 1px solid var(--tn-admin-muted);
+    border-radius: .375rem;
+    background: var(--tn-admin-surface);
+    color: var(--tn-admin-text);
+    font: inherit;
+    cursor: pointer;
+}
+.tn-website-client-action {
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+    padding: .5rem .875rem;
+    border: 1px solid var(--tn-admin-muted);
+    border-radius: .5rem;
+    background-color: var(--tn-admin-surface);
+    color: var(--tn-admin-text);
+    font-size: .875rem;
+    font-weight: 600;
+}
+.tn-website-client-action--primary {
+    border-color: #08745c;
+    background-color: #08745c;
+    color: #fff;
+}
+.tn-website-client-action:hover { text-decoration: underline; }
+.tn-website-clients :is(input, select, button, a):focus-visible,
+.tn-website-client-action:focus-visible {
+    outline: 2px solid var(--tn-admin-text);
     outline-offset: 3px;
 }

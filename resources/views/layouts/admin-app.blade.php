@@ -9,9 +9,9 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="stylesheet" href="{{ asset('css/mobile.css?v=2.7') }}">
     <title>{{ $title ?? 'Admin Panel' }} - TaxNest Admin</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    {{-- Same-origin, locked assets: admin must stay usable without public CDNs. --}}
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
     <link rel="stylesheet" href="{{ asset('css/taxnest-ui.css?v=1.1') }}">
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <script src="/vendor/chart.umd.min.js?v=4.4.0"></script>
     <script>
         var adminThemes = {
@@ -99,6 +99,12 @@
                     Companies
                 </a>
 
+                @if(auth('admin')->user()?->isSuperAdmin())
+                    <a href="{{ route('admin.hr.index') }}" @if(request()->routeIs('admin.hr.*')) aria-current="page" @endif class="block rounded-lg px-3 py-2.5 text-sm transition {{ request()->routeIs('admin.hr.*') ? 'admin-active-link font-medium' : 'text-gray-300 hover:bg-gray-800 hover:text-gray-200' }}">
+                        HR Workspaces
+                    </a>
+                @endif
+
                 <a href="{{ route('saas.admin.companies.bin') }}" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm {{ $current === 'saas.admin.companies.bin' ? 'admin-active-link font-medium' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200' }} transition">
                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                     Bin
@@ -123,6 +129,14 @@
                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
                     Subscriptions
                 </a>
+                @if(auth('admin')->user()?->canManageBilling())
+                <a href="{{ route('saas.admin.package-requests.index') }}" class="block px-3 py-2 text-sm {{ request()->routeIs('saas.admin.package-requests.*') ? 'admin-active-link' : 'text-gray-300' }}">Signup package requests</a>
+                @endif
+
+                @if(auth('admin')->user()?->isSuperAdmin())
+                <a href="{{ route('saas.admin.platform-expenses') }}" class="block px-3 py-2.5 text-sm text-gray-300">Platform expense records</a>
+                <a href="{{ route('saas.admin.upcoming-products.index') }}" class="block px-3 py-2.5 text-sm {{ request()->routeIs('saas.admin.upcoming-products.*') ? 'admin-active-link' : 'text-gray-300' }}">Upcoming Products</a>
+                @endif
 
                 <a href="{{ route('saas.admin.franchises') }}" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm {{ $current === 'saas.admin.franchises' ? 'admin-active-link font-medium' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200' }} transition">
                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
@@ -567,6 +581,7 @@
                 </div>
                 @endif
                 {{ $slot }}
+                <x-software-version />
             </main>
         </div>
     </div>

@@ -7,7 +7,11 @@ use App\Models\Company;
 use App\Models\Invoice;
 use App\Models\PricingPlan;
 use App\Models\Subscription;
+use App\Models\User;
+use App\Services\DiInvoiceMath;
+use App\Services\FbrService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
@@ -152,4 +156,127 @@ class DiFinancialSnapshotTest extends TestCase
         $this->assertNull($invoice->fbr_invoice_number);
     }
 
+    public function test_api_preserves_discount_and_holds_submit_mode_as_a_draft(): void
+    {
+        Http::fake();
+        $this->subscription();
+        $payload = $this->payload('discount-submit');
+        $payload['mode'] = 'submit';
+        $payload['items'][0] = array_replace($payload['items'][0], [
+            'price' => 1000, 'discount' => 100, 'tax' => 162,
+        ]);
+
+        $response = $this->api()->postJson('/api/di/v1/invoices', $payload)
+            ->assertCreated()
+            ->assertJsonPath('invoice.invoice_status', 'draft')
+            ->assertJsonPath('invoice.total_sales_tax', 162)
+            ->assertJsonPath('invoice.total_amount', 1062)
+            ->assertJsonPath('invoice.fbr_invoice_number', null);
+        $this->assertStringContainsString('trade discount', $response->json('fbr_submission_hold_reason'));
+        $invoice = Invoice::withoutGlobalScopes()->with(['company', 'items'])->findOrFail($response->json('invoice.id'));
+        $this->assertSame(100.0, (float) $invoice->items->sole()->discount);
+        $this->assertFalse((bool) $invoice->is_fbr_processing);
+        $fiscal = app(FbrService::class)->buildPayload($invoice, true);
+        $this->assertSame(900.0, $fiscal['items'][0]['valueSalesExcludingST']);
+        $this->assertSame(100.0, $fiscal['items'][0]['discount']);
+        $this->assertSame(1062.0, $fiscal['items'][0]['totalValues']);
+        $this->assertSame([], DiInvoiceMath::snapshotErrors($invoice, $fiscal));
+
+        $payload['items'][0]['discount'] = '100.00';
+        $this->api()->postJson('/api/di/v1/invoices', $payload)->assertOk()
+            ->assertJsonPath('duplicate', true)
+            ->assertJsonPath('invoice.id', $invoice->id)
+            ->assertJsonPath('fbr_submission_hold_reason', $response->json('fbr_submission_hold_reason'));
+        $payload['items'][0]['discount'] = '101.00';
+        $this->api()->postJson('/api/di/v1/invoices', $payload)->assertConflict()
+            ->assertJsonPath('error', 'client_reference_conflict');
+        $this->assertSame(1, Invoice::withoutGlobalScopes()->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_api_mrp_remains_the_tax_base_after_trade_discount(): void
+    {
+        Http::fake();
+        $this->subscription();
+        $payload = $this->payload('discount-mrp');
+        $payload['items'][0] = array_replace($payload['items'][0], [
+            'price' => 1000, 'discount' => 100, 'tax' => 216, 'mrp' => 1200, 'schedule_type' => '3rd_schedule',
+        ]);
+        unset($payload['items'][0]['tax_rate']);
+
+        $response = $this->api()->postJson('/api/di/v1/invoices', $payload)
+            ->assertCreated()
+            ->assertJsonPath('invoice.total_amount', 1116)
+            ->assertJsonPath('invoice.total_sales_tax', 216);
+        $invoice = Invoice::withoutGlobalScopes()->with(['company', 'items'])->findOrFail($response->json('invoice.id'));
+        $fiscal = app(FbrService::class)->buildPayload($invoice, true);
+        $this->assertSame(900.0, $fiscal['items'][0]['valueSalesExcludingST']);
+        $this->assertSame(1200.0, $fiscal['items'][0]['fixedNotifiedValueOrRetailPrice']);
+        $this->assertSame(216.0, $fiscal['items'][0]['salesTaxApplicable']);
+        $this->assertSame([], DiInvoiceMath::snapshotErrors($invoice, $fiscal));
+        Http::assertNothingSent();
+    }
+
+    public function test_zero_discount_replays_a_reference_created_without_it(): void
+    {
+        $this->subscription();
+        $payload = $this->payload('no-discount');
+        $created = $this->api()->postJson('/api/di/v1/invoices', $payload)->assertCreated();
+        $payload['items'][0]['discount'] = '0.00';
+        $this->api()->postJson('/api/di/v1/invoices', $payload)->assertOk()
+            ->assertJsonPath('duplicate', true)
+            ->assertJsonPath('invoice.id', $created->json('invoice.id'));
+    }
+
+    public function test_panel_save_edit_duplicate_and_submit_keep_the_discounted_draft(): void
+    {
+        Http::fake();
+        $this->subscription();
+        $user = User::create([
+            'name' => 'Fictional owner', 'email' => 'trade-discount@di-test.invalid',
+            'password' => 'unused', 'role' => 'company_admin', 'is_active' => true,
+            'company_id' => $this->company->id,
+        ]);
+        $payload = $this->payload('panel-discount');
+        unset($payload['client_reference'], $payload['mode'], $payload['items'][0]['tax_rate']);
+        $payload['items'][0] = array_replace($payload['items'][0], [
+            'price' => 1000, 'discount' => 100, 'tax' => 162,
+        ]);
+
+        $this->actingAs($user)->get('/invoice/create')->assertOk()->assertSee('Trade Discount');
+        $this->post('/invoice/store', $payload)->assertRedirect('/invoices');
+        $invoice = Invoice::withoutGlobalScopes()->sole();
+        $this->assertSame(100.0, (float) $invoice->items()->sole()->discount);
+        $this->assertSame(1062.0, (float) $invoice->total_amount);
+        $this->assertSame(18.0, (float) $invoice->items()->sole()->tax_rate);
+        $this->get('/invoice/'.$invoice->id.'/edit')->assertOk()->assertSee('Trade Discount');
+
+        $payload['items'][0] = array_replace($payload['items'][0], ['discount' => 200, 'tax' => 144, 'further_tax' => 10]);
+        $this->put('/invoice/'.$invoice->id, $payload)->assertRedirect('/invoice/'.$invoice->id);
+        $this->assertSame(200.0, (float) $invoice->items()->sole()->discount);
+        $this->assertSame(954.0, (float) $invoice->fresh()->total_amount);
+
+        $this->post('/invoice/'.$invoice->id.'/duplicate')->assertRedirect();
+        $duplicate = Invoice::withoutGlobalScopes()->whereKeyNot($invoice->id)->sole();
+        $this->assertSame(200.0, (float) $duplicate->items()->sole()->discount);
+        $this->assertSame(10.0, (float) $duplicate->items()->sole()->further_tax);
+        $this->assertSame(954.0, (float) $duplicate->total_amount);
+
+        $this->postJson('/invoice/'.$invoice->id.'/submit')->assertUnprocessable()
+            ->assertJsonPath('status', 'error');
+        $this->assertSame('draft', $invoice->fresh()->status);
+        $this->assertFalse((bool) $invoice->fresh()->is_fbr_processing);
+        Http::assertNothingSent();
+    }
+
+    public function test_api_rejects_a_discount_that_clears_the_sale_value(): void
+    {
+        $this->subscription();
+        $payload = $this->payload('full-discount');
+        $payload['items'][0]['discount'] = 500;
+
+        $this->api()->postJson('/api/di/v1/invoices', $payload)->assertUnprocessable()
+            ->assertJsonValidationErrors('items.0.discount');
+        $this->assertSame(0, Invoice::withoutGlobalScopes()->count());
+    }
 }

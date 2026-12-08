@@ -1,3 +1,61 @@
+// Removing the last page route can hand an in-flight request to the context
+// guard twice. Keep one dispatcher for the page lifetime and retire only the
+// capture. Unmatched traffic must still pass through the context loopback guard.
+const dispatchers = new WeakMap();
+
+async function dispatcherFor(page) {
+  if (!dispatchers.has(page)) {
+    const state = {active:null};
+    dispatchers.set(page, page.route('**/*', route => {
+      const capture = state.active;
+      const request = route.request();
+      if (!capture || request.method() !== 'POST' || !capture.match(new URL(request.url()))) {
+        return route.fallback();
+      }
+      return capture.handler(route);
+    }).then(() => state));
+  }
+  return dispatchers.get(page);
+}
+
+// The app can navigate as soon as it consumes a successful checkout response.
+// Read the actual intercepted server response before forwarding it to Chromium;
+// CDP Network.getResponseBody otherwise can lose the old document's body.
+export async function capturePost(page, match, click) {
+  const dispatcher = await dispatcherFor(page);
+  if (dispatcher.active) throw Error('Overlapping POST capture on the same page');
+  let resolveCapture, rejectCapture;
+  const captured = new Promise((resolve, reject) => {
+    resolveCapture = resolve;
+    rejectCapture = reject;
+  });
+  const handler = async route => {
+    let sent = false;
+    try {
+      const response = await route.fetch({maxRedirects:0});
+      const result = {ok:response.ok(), body:await response.json()};
+      await route.fulfill({response});
+      sent = true;
+      resolveCapture(result);
+    } catch (error) {
+      rejectCapture(error);
+    } finally {
+      if (!sent) await route.abort().catch(() => {});
+    }
+  };
+  dispatcher.active = {match, handler};
+  try {
+    const [, , result] = await Promise.all([
+      page.waitForRequest(request => request.method() === 'POST' && match(new URL(request.url()))),
+      click(),
+      captured,
+    ]);
+    return result;
+  } finally {
+    dispatcher.active = null;
+  }
+}
+
 // Single-type bills with ordinary per-item Parcel notes; historical mixed snapshots stay server-compatible.
 export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
   const {baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass}=helpers;
@@ -25,8 +83,8 @@ export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
     if(await page.evaluate(()=>document.documentElement.scrollWidth)>v.width+2)throw Error('Sale screen has horizontal overflow');
   };
   const hold=async()=>{
-    const [r]=await Promise.all([page.waitForResponse(r=>r.url()===baseUrl+'/pos/restaurant/orders/hold'&&r.request().method()==='POST'),root().locator('[data-hold-order]').click()]);
-    const b=await r.json();if(!r.ok()||!b.success)throw Error('Simple note hold failed: '+JSON.stringify(b));return b.order;
+    const {ok,body:b}=await capturePost(page,url=>url.href===baseUrl+'/pos/restaurant/orders/hold',()=>root().locator('[data-hold-order]').click());
+    if(!ok||!b.success)throw Error('Simple note hold failed: '+JSON.stringify(b));return b.order;
   };
   for(const type of ['dine_in','delivery']) {
     const table=config.tables[String(v.width)][type==='dine_in'?'counter':'rider'];
@@ -73,8 +131,11 @@ export async function mixedFulfillmentWorkflow(page,t,v,helpers) {
     else await page.evaluate(id=>{const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));d.recallOrder(d.heldOrders.find(o=>o.id===id));},second.id);
     await openCart();await root().locator('[data-video="open-payment"]').click();
     if(await page.locator('[data-pay-delivery-collection]:visible').count())throw Error('New bill still asks for portion collection');
-    const [paid]=await Promise.all([page.waitForResponse(r=>/\/pos\/restaurant\/orders\/\d+\/pay$/.test(r.url())&&r.request().method()==='POST'),page.locator('[data-video="cash-payment"]:visible').click()]);
-    const result=await paid.json();if(!paid.ok()||!result.success||Number(result.total_amount)!==300)throw Error('Separate bill payment failed: '+JSON.stringify(result));
+    // The real checkout can replace the recalled held order before paying it.
+    // Capture only the same-origin payment endpoint, not a specific held ID.
+    const origin=new URL(baseUrl).origin;
+    const {ok:paid,body:result}=await capturePost(page,url=>url.origin===origin&&/^\/pos\/restaurant\/orders\/\d+\/pay$/.test(url.pathname),()=>page.locator('[data-video="cash-payment"]:visible').click());
+    if(!paid||!result.success||Number(result.total_amount)!==300)throw Error('Separate bill payment failed: '+JSON.stringify(result));
     const receipt=await page.request.get(baseUrl+'/pos/transaction/'+result.transaction_id+'/receipt');const text=await receipt.text();
     if(!receipt.ok()||!text.includes('Parcel'))throw Error('Receipt lost item note');
     const forged=await page.request.post(baseUrl+'/pos/restaurant/orders/hold',{headers:{'X-CSRF-TOKEN':await page.locator('meta[name="csrf-token"]').getAttribute('content'),'Accept':'application/json'},data:{order_type:'dine_in',items:[{item_type:'product',item_id:first.items[0].item_id,item_name:config.product,quantity:1,unit_price:100,fulfillment:'delivery',line_uid:'forged-portion'}],customer_phone:config.phone,delivery_address:'Synthetic rejected destination'}});

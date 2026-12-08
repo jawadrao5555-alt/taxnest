@@ -616,7 +616,7 @@ class MainActivity : AppCompatActivity() {
                     if (code == 401) {
                         ui.post { if (Prefs.token(this) == token) sessionExpired() }
                     } else if (code in 200..299 && body?.optBoolean("ok") == true) {
-                        applyMePayload(body)
+                        applyMePayload(body, token)
                     }
                 } finally {
                     ui.post {
@@ -637,7 +637,8 @@ class MainActivity : AppCompatActivity() {
      * paths share this. Call from a BACKGROUND thread — the DeliveryNotifier
      * pass runs here, then UI work hops to the main thread itself.
      */
-    private fun applyMePayload(body: JSONObject) {
+    private fun applyMePayload(body: JSONObject, expectedToken: String? = null) {
+        if (expectedToken != null && Prefs.token(this) != expectedToken) return
         val serverDuty = body.optBoolean("duty", false)
         val deliveries = body.optInt("open_deliveries", 0)
         val khata = body.optDouble("khata_owed", 0.0)
@@ -655,6 +656,8 @@ class MainActivity : AppCompatActivity() {
         // proximity on GPS callbacks even when the app is in the background.
         DeliveryArrivalCache.set(this, deliveriesArr)
         runOnUiThread {
+            // The account may change after the worker queued this render.
+            if (expectedToken != null && Prefs.token(this) != expectedToken) return@runOnUiThread
             // Server is the boss for duty state.
             if (Prefs.duty(this) != serverDuty) {
                 Prefs.setDuty(this, serverDuty)
@@ -1120,7 +1123,7 @@ class MainActivity : AppCompatActivity() {
                     else -> "other"
                 }
                 val cash = if (canEnterCash) cashEdit.text.toString().trim().toBigDecimalOrNull() else null
-                if (canEnterCash && (cash == null || cashDue == null || cash.signum() < 0 || cash.scale() !in 0..2 || cash > cashDue)) {
+                if (canEnterCash && (cash == null || cashDue == null || cash.signum() < 0 || cash.scale() !in 0..2 || (cash.signum() != 0 && cash.compareTo(cashDue) != 0))) {
                     showMsg(getString(R.string.delivery_cash_invalid))
                     return@setPositiveButton
                 }

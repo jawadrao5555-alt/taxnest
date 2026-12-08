@@ -5,10 +5,13 @@ use App\Models\AdminUser;
 use App\Models\AppUpdate;
 use App\Models\Company;
 use App\Models\HotelRoom;
+use App\Models\PricingPlan;
 use App\Models\RestaurantFloor;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\RestaurantTable;
+use App\Models\Subscription;
+use App\Models\SubscriptionInvoice;
 use App\Models\User;
 use App\Services\HealthModuleService;
 use App\Services\PosFeatureService;
@@ -18,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 require dirname(__DIR__).'/vendor/autoload.php';
 $app = require dirname(__DIR__).'/bootstrap/app.php';
@@ -44,7 +48,7 @@ if (DB::connection()->getDriverName() !== 'mysql'
     || config('database.connections.mysql.unix_socket') !== $socket) {
     $fail('connection is outside the browser-lab allowlist.');
 }
-foreach (['companies', 'users', 'admin_users', 'branches', 'hotel_rooms', 'pos_service_work_orders', 'health_patients', 'invoices', 'invoice_items'] as $table) {
+foreach (['companies', 'users', 'admin_users', 'branches', 'hotel_rooms', 'pos_service_work_orders', 'health_patients', 'invoices', 'invoice_items', 'school_fee_receipts', 'school_fee_heads', 'hospital_invoices', 'hospital_payments', 'hospital_day_closes', 'website_clients', 'subscriptions', 'subscription_invoices'] as $table) {
     if (!Schema::hasTable($table)) {
         $fail("required migrated table is absent: {$table}");
     }
@@ -271,7 +275,14 @@ $kotNoteOrder=RestaurantOrder::create(['company_id'=>$kotNoteShop->id,'order_num
     'subtotal'=>100,'tax_amount'=>0,'discount_amount'=>0,'total_amount'=>100]);
 $kotNoteOrder->items()->create(['item_type'=>'manual','item_name'=>'Synthetic Meal','quantity'=>1,'unit_price'=>100,'subtotal'=>100]);
 
+// Keep both viewport runs on the same synthetic trading day, even when
+// the suite crosses midnight or the default 06:00 cutoff. Leave real clocks,
+// production defaults and the separate rollover tests unchanged.
+$contactSeedAt = now(config('app.timezone'));
+$contactCutoffFor = require __DIR__.'/lib/contact-fixture-cutoff.php';
+$contactCutoff = $contactCutoffFor($contactSeedAt);
 $contactShop = $company('Synthetic Contact Search', 'contact-company@rc-browser.invalid', 'RCBROWSERCONTACT', 'pos', [
+    'pos_business_day_cutoff' => $contactCutoff,
     'business_category' => 'restaurant', 'pos_type' => 'restaurant', 'restaurant_mode' => true,
     'feature_flags' => PosFeatureService::defaultsForCategory('restaurant'),
     'pos_integration_mode' => 'pra', 'pos_setup_completed' => true, 'pos_guided_flow_enabled' => false,
@@ -280,6 +291,11 @@ $contactShop = $company('Synthetic Contact Search', 'contact-company@rc-browser.
 $contactOwner = $user($contactShop, 'Synthetic Contact Owner', 'contact-owner@rc-browser.invalid', 'company_admin', 'pos_admin');
 $contactForeign = $company('Synthetic Foreign Contact', 'foreign-contact@rc-browser.invalid', 'RCBROWSERCONTACTX', 'pos');
 $contactDay = \App\Services\PosBusinessDay::current($contactShop->id);
+// Exercise the actual resolver across the browser acceptance window.
+if (\App\Services\PosBusinessDay::cutoffFor($contactShop->id) !== $contactCutoff
+    || \App\Services\PosBusinessDay::forMoment($contactShop->id, $contactSeedAt->copy()->addHours(4)) !== $contactDay) {
+    throw new RuntimeException('Contact fixture changes trading day during browser acceptance');
+}
 $contactOldDay = \Illuminate\Support\Carbon::parse($contactDay)->subDays(2)->toDateString();
 // This historical fixture is already closed; retain the real pending-day guard.
 \App\Models\PosDayCloseReport::forceCreate([
@@ -378,6 +394,63 @@ $serviceWorker = $user($service, 'Synthetic Event Workflow Admin', 'service-work
 $serviceManager = $user($service, 'Synthetic Event Workflow Manager', 'service-manager@rc-browser.invalid', 'staff', 'pos_manager', ['dashboard', 'service_jobs']);
 $serviceDenied = $user($service, 'Synthetic Event Workflow Denied Waiter', 'service-denied@rc-browser.invalid', 'staff', 'pos_waiter');
 
+// School fees are a separate non-fiscal cash ledger, with fictional identifiers only.
+$school = $company('Synthetic RC School', 'school-company@rc-browser.invalid', 'RCSCHOOL001', 'fbrpos', [
+    'business_category' => 'education', 'pos_type' => 'education', 'fbr_pos_enabled' => true,
+    'fbr_reporting_enabled' => false, 'fbr_pos_environment' => 'sandbox',
+    'pos_setup_completed' => true, 'feature_flags' => PosFeatureService::defaultsForCategory('education'),
+]);
+$schoolUser = $user($school, 'Synthetic School Owner', 'school-fees@rc-browser.invalid', 'company_admin', 'pos_admin');
+\App\Models\Subscription::create(['company_id' => $school->id, 'active' => true,
+    'override_type' => 'lifetime', 'start_date' => now(), 'end_date' => now()->addYear()]);
+
+// Separate viewport tenant: final close is immutable and cannot be reopened
+// merely to repeat browser acceptance at another viewport.
+$schoolMobile = $company('Synthetic RC Mobile School', 'school-mobile-company@rc-browser.invalid', 'RCSCHOOL002', 'fbrpos', [
+    'business_category' => 'education', 'pos_type' => 'education', 'fbr_pos_enabled' => true,
+    'fbr_reporting_enabled' => false, 'fbr_pos_environment' => 'sandbox',
+    'pos_setup_completed' => true, 'feature_flags' => PosFeatureService::defaultsForCategory('education'),
+]);
+$schoolMobileUser = $user($schoolMobile, 'Synthetic Mobile School Owner', 'school-mobile-fees@rc-browser.invalid', 'company_admin', 'pos_admin');
+\App\Models\Subscription::create(['company_id' => $schoolMobile->id, 'active' => true,
+    'override_type' => 'lifetime', 'start_date' => now(), 'end_date' => now()->addYear()]);
+
+// Independent fictional hospital tenant per viewport; no health details or fiscal calls.
+$hospitalCases = [];
+foreach ([1366, 390] as $width) {
+    $hospital = $company('Synthetic RC Hospital '.$width, 'hospital-company-'.$width.'@rc-browser.invalid', 'RCHOSP'.$width, 'fbrpos', [
+        'business_category' => 'clinic', 'pos_type' => 'clinic', 'fbr_pos_enabled' => true,
+        'fbr_reporting_enabled' => false, 'fbr_pos_environment' => 'sandbox',
+        'pos_setup_completed' => true, 'feature_flags' => PosFeatureService::defaultsForCategory('clinic'),
+    ]);
+    $hospitalUser = $user($hospital, 'Synthetic Hospital Owner '.$width, 'hospital-cash-'.$width.'@rc-browser.invalid', 'company_admin', 'pos_admin');
+    \App\Models\Subscription::create(['company_id' => $hospital->id, 'active' => true,
+        'override_type' => 'lifetime', 'start_date' => now(), 'end_date' => now()->addYear()]);
+    $hospitalCases[$width] = $hospitalUser->email;
+}
+
+// Read-only compatibility fixtures from the old retail ledger. These are
+// fictional stored values, never submitted or represented as real FBR acceptance.
+$schoolLegacyInvoices = [];
+foreach ([1366 => [$school, $schoolUser], 390 => [$schoolMobile, $schoolMobileUser]] as $width => [$legacySchool, $legacyOwner]) {
+    $legacyId = DB::table('fbr_pos_transactions')->insertGetId([
+        'company_id' => $legacySchool->id, 'branch_id' => null,
+        'invoice_number' => 'SYN-SCHOOL-LEGACY-'.$width, 'invoice_mode' => 'fbr',
+        'subtotal' => 1000, 'tax_amount' => 180, 'tax_rate' => 18, 'total_amount' => 1180,
+        'payment_method' => 'cash', 'status' => 'completed', 'fbr_status' => 'submitted',
+        'fbr_invoice_number' => 'SYNTHETIC-LEGACY-'.$width, 'created_by' => $legacyOwner->id,
+        'fbr_response' => json_encode(['secret' => 'SYN-LEGACY-PRIVATE-RESPONSE']),
+        'customer_ntn' => 'SYN-LEGACY-PRIVATE-ID',
+        'created_at' => $now->copy()->subMonth(), 'updated_at' => $now->copy()->subMonth(),
+    ]);
+    DB::table('fbr_pos_transaction_items')->insert([
+        'transaction_id' => $legacyId, 'item_name' => 'Synthetic legacy test item',
+        'quantity' => 1, 'unit_price' => 1000, 'subtotal' => 1000, 'tax_rate' => 18, 'tax_amount' => 180, 'total' => 1180,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+    $schoolLegacyInvoices[$width] = $legacyId;
+}
+
 $fiscal = $company('Synthetic RC FBR Retail', 'fiscal-company@rc-browser.invalid', 'RCBROWSER003', 'fbrpos', [
     'business_category' => 'retail', 'pos_type' => 'retail', 'fbr_pos_enabled' => true,
     'pos_setup_completed' => true,
@@ -443,8 +516,39 @@ foreach ([1366, 390] as $width) {
     $bulkRiderCases[$width] = ['riderId' => $riderId, 'ids' => $ids];
 }
 
+// Independent synthetic delivery-credit tenants keep viewport recovery ledgers separate.
+$deliveryCreditCases = [];
+foreach ([1366, 390] as $width) {
+    $creditShop = $company('Synthetic Credit Shop '.$width, 'credit-shop-'.$width.'@rc-browser.invalid', 'RCCREDIT'.$width, 'pos', [
+        'business_category'=>'restaurant','pos_type'=>'restaurant','pos_setup_completed'=>true,
+        'feature_flags'=>array_merge(PosFeatureService::defaultsForCategory('restaurant'), ['delivery'=>true]),
+        'inventory_enabled'=>false,
+    ]);
+    $creditOwner = $user($creditShop, 'Synthetic Credit Owner '.$width, 'credit-owner-'.$width.'@rc-browser.invalid', 'company_admin', 'pos_admin');
+    $creditRiderUser = $user($creditShop, 'Synthetic Credit Rider '.$width, 'credit-rider-'.$width.'@rc-browser.invalid', 'staff', 'pos_rider');
+    $creditRider = \App\Models\PosRider::create(['company_id'=>$creditShop->id,'user_id'=>$creditRiderUser->id,'name'=>'Synthetic Credit Rider '.$width,'is_active'=>true]);
+    $creditIds=[];
+    foreach (['received','credit'] as $mode) {
+        $bill=DB::table('pos_transactions')->insertGetId([
+            'company_id'=>$creditShop->id,'created_by'=>$creditOwner->id,'invoice_number'=>'SYN-CREDIT-PRIVATE-'.$width.'-'.$mode,
+            'business_date'=>\App\Services\PosBusinessDay::current($creditShop->id),'status'=>'completed','invoice_mode'=>'local','pra_status'=>'local',
+            'customer_name'=>'Synthetic '.$mode.' customer '.$width,'customer_phone'=>'00000000000','payment_method'=>'cash','order_type'=>'delivery',
+            'subtotal'=>100,'tax_rate'=>0,'tax_amount'=>0,'total_amount'=>100,'rider_collection_amount'=>100,
+            'rider_id'=>$creditRider->id,'delivery_status'=>'dispatched','created_at'=>$now,'updated_at'=>$now,
+        ]);
+        DB::table('pos_transaction_items')->insert(['transaction_id'=>$bill,'item_name'=>'Synthetic private invoice item','quantity'=>1,'unit_price'=>100,'subtotal'=>100,'tax_amount'=>0,'created_at'=>$now,'updated_at'=>$now]);
+        $creditIds[$mode]=$bill;
+    }
+    $deliveryCreditCases[$width]=['login'=>$creditOwner->email,'riderLogin'=>$creditRiderUser->email,'ids'=>$creditIds];
+}
+
+// These journeys compare freshly seeded orders with the active business day.
+// Keep the fixture's rollover outside the browser run when seeding near 06:00 PKT.
+$topSellingSeedHour = now(config('app.timezone'))->hour;
+$topSellingCutoff = $topSellingSeedHour >= 4 && $topSellingSeedHour < 8 ? '11:30' : '06:00';
 $topSellingCompany = $company('Synthetic Top Selling', 'top-selling-company@rc-browser.invalid', 'RCTOPSELL001', 'pos', [
     'business_category' => 'restaurant', 'pos_type' => 'restaurant', 'restaurant_mode' => true,
+    'pos_business_day_cutoff' => $topSellingCutoff,
     'feature_flags' => PosFeatureService::defaultsForCategory('restaurant'), 'pos_setup_completed' => true,
 ]);
 $topSellingOwner = $user($topSellingCompany, 'Synthetic Top Selling Owner', 'top-selling-owner@rc-browser.invalid', 'company_admin', 'pos_admin');
@@ -541,6 +645,20 @@ foreach (['pra' => 'pos', 'fbr' => 'fbrpos'] as $panel => $product) {
             'pos_integration_mode' => $panel === 'fbr' ? 'fbr' : 'pra',
         ]);
         $categoryUser = $user($companyCategory, "Synthetic {$category} owner", "category-user-{$panel}-{$category}@rc-browser.invalid", 'company_admin', 'pos_admin');
+        if ($panel === 'fbr' && in_array($category, ['education', 'clinic'], true)) {
+            // Preserve the complete category actor matrix, but assert the native
+            // school desk rather than retail stock/service workflows. The
+            // dedicated school-fees journey performs cash and reprint mutations.
+            \App\Models\Subscription::create(['company_id' => $companyCategory->id, 'active' => true,
+                'override_type' => 'lifetime', 'start_date' => now(), 'end_date' => now()->addYear()]);
+            $categoryJourneys[] = [
+                'name' => "category-{$panel}-{$category}", 'login' => $categoryUser->email, 'password' => $password,
+                'loginPath' => '/fbr-pos/login', 'paths' => [$category === 'clinic' ? '/fbr-pos/hospital' : '/fbr-pos/school-fees'],
+                'expectedPaths' => [$category === 'clinic' ? '/fbr-pos/hospital' : '/fbr-pos/school-fees'], 'markers' => [$category === 'clinic' ? 'Hospital' : 'School fee collection'],
+                'mainMarkers' => [$category === 'clinic' ? 'Hospital' : 'School fee collection'],
+            ];
+            continue;
+        }
         if ($panel === 'pra' && $category === 'restaurant') {
             $inventoryOwner = $categoryUser;
         }
@@ -881,6 +999,29 @@ foreach([1366,390] as $width){
         'portal'=>['id'=>$portalRecord->id,'usin'=>$portalPayload['USIN'],'date'=>substr($portalPayload['DateTime'],0,10),
             'reference'=>'SYN-PORTAL-'.$width]];
 }
+$reviewedDeviceProofCases=[];
+foreach ([1366,390] as $proofWidth) {
+    $proofCompany=$company('Synthetic Device Review '.$proofWidth,'proof-company-'.$proofWidth.'@rc-browser.invalid','RCPROOF'.$proofWidth,'pos',['pra_reporting_enabled'=>false,'pos_setup_completed'=>true]);
+    DB::table('pos_agent_devices')->insert(['company_id'=>$proofCompany->id,'device_uid'=>'Synthetic-Browser-Device-'.$proofWidth,'created_at'=>now(),'updated_at'=>now()]);
+    $proofReviewer=AdminUser::create(['name'=>'Synthetic Proof Reviewer '.$proofWidth,'email'=>'proof-reviewer-'.$proofWidth.'@rc-browser.invalid','password'=>$password,'role'=>'super_admin']);
+    $proofSupport=AdminUser::create(['name'=>'Synthetic Proof Support '.$proofWidth,'email'=>'proof-support-'.$proofWidth.'@rc-browser.invalid','password'=>$password,'role'=>'support']);
+    $reviewedDeviceProofCases[$proofWidth]=['companyId'=>$proofCompany->id,'login'=>$proofReviewer->email,'support'=>$proofSupport->email];
+}
+$reviewedDeviceProofCases[1366]['foreignCompanyId']=$reviewedDeviceProofCases[390]['companyId'];
+$reviewedDeviceProofCases[390]['foreignCompanyId']=$reviewedDeviceProofCases[1366]['companyId'];
+$cashierPolicyCases=[];
+foreach ([1366,390] as $policyWidth) {
+    $policyCompany=$company('Synthetic Cashier Policy '.$policyWidth,'policy-company-'.$policyWidth.'@rc-browser.invalid','RCPOLICY'.$policyWidth,'pos',[
+        'pos_integration_mode'=>'pra','pra_reporting_enabled'=>false,'pos_setup_completed'=>true,'pos_tax_rate_cash'=>16,'pos_tax_rate_card'=>5]);
+    $policyPlan=\App\Models\PricingPlan::create(['name'=>'Synthetic cashier policy '.$policyWidth,'product_type'=>'pos','price'=>100,'invoice_limit'=>100]);
+    \App\Models\Subscription::create(['company_id'=>$policyCompany->id,'pricing_plan_id'=>$policyPlan->id,'active'=>true,'start_date'=>now()->subDay()->toDateString(),'end_date'=>now()->addDays(30)->toDateString()]);
+    $policyOwner=$user($policyCompany,'Synthetic Policy Owner','policy-owner-'.$policyWidth.'@rc-browser.invalid','company_admin','pos_admin');
+    $policyCashier=$user($policyCompany,'Synthetic Policy Cashier','policy-cashier-'.$policyWidth.'@rc-browser.invalid','user','pos_cashier');
+    $policyAdmin=$user($policyCompany,'Synthetic Policy Admin','policy-admin-'.$policyWidth.'@rc-browser.invalid','user','pos_admin');
+    $cashierPolicyCases[$policyWidth]=['owner'=>$policyOwner->email,'cashier'=>$policyCashier->email,'admin'=>$policyAdmin->email,'cashierId'=>$policyCashier->id];
+}
+$cashierPolicyCases[1366]['foreignId']=$cashierPolicyCases[390]['cashierId'];
+$cashierPolicyCases[390]['foreignId']=$cashierPolicyCases[1366]['cashierId'];
 $staffCases=[];
 foreach ([1366,390] as $staffWidth) {
     $staffCompany=$company('Synthetic Staff Approval '.$staffWidth,'staff-company-'.$staffWidth.'@rc-browser.invalid','RCSTAFF'.$staffWidth,'pos',[
@@ -961,6 +1102,155 @@ foreach ([1366,390] as $securityWidth) {
         }
     }
 }
+// Usage metadata is generated by the accounting service only; never call a provider.
+$expenseCases=[];
+foreach([1366,390] as $width){
+ $reviewer=AdminUser::create(['name'=>'Synthetic Expense Owner '.$width,'email'=>'expense-owner-'.$width.'@rc-browser.invalid','password'=>$password,'role'=>'super_admin']);
+ $support=AdminUser::create(['name'=>'Synthetic Expense Support '.$width,'email'=>'expense-support-'.$width.'@rc-browser.invalid','password'=>$password,'role'=>'support']);
+ $expenseCases[$width]=['login'=>$reviewer->email,'support'=>$support->email];
+}
+$pilotFiscalCases=[];
+foreach([1366,390] as $fiscalWidth){
+ $fiscalAdmin=AdminUser::create(['name'=>'Synthetic Fiscal Reviewer '.$fiscalWidth,'email'=>'pilot-fiscal-admin-'.$fiscalWidth.'@rc-browser.invalid','password'=>$password,'role'=>'super_admin']);
+ $fiscalSupport=AdminUser::create(['name'=>'Synthetic Fiscal Support '.$fiscalWidth,'email'=>'pilot-fiscal-support-'.$fiscalWidth.'@rc-browser.invalid','password'=>$password,'role'=>'support']);
+ $pilotFiscalCases[$fiscalWidth]=['login'=>$fiscalAdmin->email,'support'=>$fiscalSupport->email,'companies'=>[]];
+ foreach(['education'=>'school','clinic'=>'hospital'] as $fiscalCategory=>$fiscalLabel){
+  $fiscalCompany=$company('Synthetic fiscal '.$fiscalLabel.' '.$fiscalWidth,'pilot-fiscal-'.$fiscalLabel.'-'.$fiscalWidth.'@rc-browser.invalid','RCPFC'.$fiscalLabel.$fiscalWidth,'fbrpos',['pos_type'=>$fiscalCategory,'business_category'=>$fiscalCategory,'pos_setup_completed'=>true,'fbr_pos_enabled'=>true,'fbr_reporting_enabled'=>false,'pra_reporting_enabled'=>false]);
+  $fiscalOwner=$user($fiscalCompany,'Synthetic fiscal tenant','pilot-fiscal-owner-'.$fiscalLabel.'-'.$fiscalWidth.'@rc-browser.invalid','company_admin','pos_admin');
+  $pilotFiscalCases[$fiscalWidth]['companies'][]=['id'=>$fiscalCompany->id,'category'=>$fiscalLabel,'owner'=>$fiscalOwner->email];
+ }
+}
+$aiUsageCases=[];
+foreach ([1366,390] as $width) {
+    $reviewer=AdminUser::create(['name'=>'Synthetic AI reviewer '.$width,'email'=>'ai-reviewer-'.$width.'@rc-browser.invalid','password'=>$password,'role'=>'super_admin']);
+    $support=AdminUser::create(['name'=>'Synthetic AI support '.$width,'email'=>'ai-support-'.$width.'@rc-browser.invalid','password'=>$password,'role'=>'support']);
+    $aiUsageCases[$width]=['admin'=>$reviewer->email,'support'=>$support->email,'panels'=>[]];
+    foreach (['pos','fbrpos'] as $product) {
+        $category=$product==='pos'?'retail':'education';
+        $c=$company('Synthetic AI usage '.$product.' '.$width,'ai-company-'.$product.'-'.$width.'@rc-browser.invalid','RCAI'.$product.$width,$product,['pos_type'=>$category,'business_category'=>$category,'pos_setup_completed'=>true,'fbr_pos_enabled'=>$product==='fbrpos','pra_reporting_enabled'=>false,'fbr_reporting_enabled'=>false]);
+        $owner=$user($c,'Synthetic usage owner','ai-owner-'.$product.'-'.$width.'@rc-browser.invalid','company_admin','pos_admin');
+        $cashier=$user($c,'Synthetic usage cashier','ai-cashier-'.$product.'-'.$width.'@rc-browser.invalid','employee','pos_cashier');
+        DB::table('madadgar_budget_policies')->insert(['company_id'=>$c->id,'model'=>'gpt-4o-mini','currency'=>'USD','input_per_million'=>'1.000000','output_per_million'=>'1.000000','monthly_budget'=>'0.001000','configured_by'=>$reviewer->id,'created_at'=>now(),'updated_at'=>now()]);
+        \App\Services\MadadgarUsage::local($c,'local',3);
+        $event=\App\Services\MadadgarUsage::begin($c,100,600);
+        \App\Services\MadadgarUsage::finish($event,10,['prompt_tokens'=>12,'completion_tokens'=>8]);
+        $uncertain=\App\Services\MadadgarUsage::begin($c,100,600);
+        \App\Services\MadadgarUsage::finish($uncertain,11,null,'provider_transport_error');
+        try { \App\Services\MadadgarUsage::begin($c,100,600); throw new RuntimeException('Synthetic cap did not block'); }
+        catch (RuntimeException $e) { if($e->getMessage()!=='Madadgar company AI budget unavailable')throw $e; }
+        $aiUsageCases[$width]['panels'][]=['companyId'=>$c->id,'companyName'=>$c->name,'login'=>$owner->email,'cashier'=>$cashier->email,'prefix'=>$product==='pos'?'/pos':'/fbr-pos'];
+    }
+}
+// Synthetic frozen-close and recipe evidence; never dispatches PRA or an AI provider.
+$praReadCases=[];
+foreach([1366,390] as $width){
+ $flags=PosFeatureService::defaultsForCategory('restaurant');foreach(['inventory','recipes','kitchen','kot'] as $flag)$flags[$flag]=true;
+ $c=$company('Synthetic PRA reads '.$width,'pra-read-'.$width.'@rc-browser.invalid','RCPRAREAD'.$width,'pos',['business_category'=>'restaurant','pos_type'=>'restaurant','restaurant_mode'=>true,'pos_setup_completed'=>true,'pra_reporting_enabled'=>false,'feature_flags'=>$flags]);
+ $o=$user($c,'Synthetic read owner','pra-read-owner-'.$width.'@rc-browser.invalid','company_admin','pos_admin');
+ $cashier=$user($c,'Synthetic read cashier','pra-read-cashier-'.$width.'@rc-browser.invalid','user','pos_cashier');
+ $branches=[];foreach(['A','B'] as $label)$branches[$label]=DB::table('branches')->insertGetId(['company_id'=>$c->id,'name'=>'Synthetic Recipe '.$label,'is_active'=>true,'is_head_office'=>$label==='A','created_at'=>$now,'updated_at'=>$now]);
+ $o->forceFill(['default_branch_id'=>$branches['A']])->save();$cashier->forceFill(['default_branch_id'=>$branches['A']])->save();
+ DB::table('branch_user')->insert(['user_id'=>$cashier->id,'branch_id'=>$branches['A'],'access_level'=>'full','created_at'=>$now,'updated_at'=>$now]);
+ $product=\App\Models\PosProduct::forceCreate(['company_id'=>$c->id,'name'=>'SYNTHETIC-PRIVATE-RECIPE-'.$width,'price'=>100,'is_active'=>true,'is_tax_exempt'=>false]);
+ $ingredient=DB::table('ingredients')->insertGetId(['company_id'=>$c->id,'name'=>'SYNTHETIC-PRIVATE-INGREDIENT','unit'=>'kg','base_unit'=>'kg','cost_per_unit'=>10,'current_stock'=>11,'min_stock_level'=>0,'is_active'=>true,'created_at'=>$now,'updated_at'=>$now]);
+ DB::table('product_recipes')->insert(['company_id'=>$c->id,'product_id'=>$product->id,'ingredient_id'=>$ingredient,'quantity_needed'=>2,'waste_percent'=>10,'is_active'=>true,'created_at'=>$now,'updated_at'=>$now]);
+ DB::table('ingredient_stocks')->insert(['company_id'=>$c->id,'ingredient_id'=>$ingredient,'branch_id'=>$branches['A'],'quantity'=>4.4,'created_at'=>$now,'updated_at'=>$now]);
+ DB::table('pos_day_close_reports')->insert(['company_id'=>$c->id,'branch_id'=>$branches['A'],'report_date'=>now(config('reporting_connector.timezone','Asia/Karachi'))->toDateString(),'report_number'=>'SYN-READ-'.$width,'cash_amount'=>123,'expected_cash'=>123,'counted_cash'=>120,'cash_variance'=>-3,'closed_by'=>$o->id,'created_at'=>$now,'updated_at'=>$now]);
+ $praReadCases[$width]=['login'=>$o->email,'cashier'=>$cashier->email,'company'=>$c->id,'campus'=>$branches['A'],'otherCampus'=>$branches['B'],'product'=>$product->id];
+}
+foreach([1366=>390,390=>1366] as $width=>$other){$praReadCases[$width]['foreignCompany']=$praReadCases[$other]['company'];$praReadCases[$width]['foreignCampus']=$praReadCases[$other]['campus'];}
+
+$diReadCases=[];
+foreach([1366,390] as $width){
+    $readCompany=$company('Synthetic DI read '.$width,'di-read-company-'.$width.'@rc-browser.invalid','RCDIREAD'.$width,'di', [
+        // Synthetic labels only. Neither tenant has a fiscal connection or submits invoices.
+        'fbr_environment' => $width === 1366 ? 'sandbox' : 'production',
+    ]);
+    $readOwner=$user($readCompany,'Synthetic DI read owner','di-read-owner-'.$width.'@rc-browser.invalid','company_admin');
+    $readCashier=$user($readCompany,'Synthetic DI read cashier','di-read-cashier-'.$width.'@rc-browser.invalid','user','pos_cashier');
+    foreach(['locked'=>$width===1366?321:654,'draft'=>999] as $status=>$total){
+        \App\Models\Invoice::withoutEvents(fn()=>\App\Models\Invoice::withoutGlobalScopes()->create(['company_id'=>$readCompany->id,'invoice_number'=>'SYN-READ-'.$width.'-'.$status,'buyer_name'=>'SYNTHETIC-PRIVATE-BUYER-'.$width,'buyer_ntn'=>'','buyer_address'=>'Synthetic address','status'=>$status,'total_amount'=>$total,'total_value_excluding_st'=>$total,'total_sales_tax'=>0,'document_type'=>'Sale Invoice','created_at'=>$now,'updated_at'=>$now]));
+    }
+    $diReadCases[$width]=['login'=>$readOwner->email,'cashier'=>$readCashier->email,'company'=>$readCompany->id,'total'=>$width===1366?'321.00':'654.00','foreignTotal'=>$width===1366?'654.00':'321.00'];
+}
+foreach([1366=>390,390=>1366] as $width=>$other)$diReadCases[$width]['foreignCompany']=$diReadCases[$other]['company'];
+$privateProfileCases = [];
+foreach ([1366, 390] as $width) {
+    $profileCompany = $company('Synthetic private profile '.$width, 'private-profile-'.$width.'@rc-browser.invalid', 'RCPROFILE'.$width, 'di');
+    $profileOwner = $user($profileCompany, 'Synthetic profile owner', 'private-profile-owner-'.$width.'@rc-browser.invalid', 'company_admin');
+    $privateProfileCases[$width] = ['login'=>$profileOwner->email, 'companyName'=>$profileCompany->name, 'companyId'=>$profileCompany->id];
+}
+$greetingCases = [];
+foreach ([1366, 390] as $width) {
+    $greetCompany = $company('Synthetic greeting workspace '.$width, 'greeting-'.$width.'@rc-browser.invalid', 'RCGREET'.$width, 'di');
+    $greetOwner = $user($greetCompany, 'Synthetic greeting owner', 'greeting-owner-'.$width.'@rc-browser.invalid', 'company_admin');
+    $greetingCases[$width] = ['login'=>$greetOwner->email];
+}
+// Keep synthetic media in existing disposable storage, never mutate committed public/videos.
+File::ensureDirectoryExists(storage_path('app/public/rc-browser-tutorials'));
+File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.mp4'), 'synthetic file placeholder; never played');
+File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.vtt'), "WEBVTT\n\n00:00.000 --> 00:01.000\nSynthetic caption fixture\n");
+\App\Models\TutorialVideo::create(['slug'=>'rc-onboarding-synthetic','product'=>'di','title'=>'Synthetic searchable guide','description'=>'Synthetic accessibility acceptance only','video_url'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.mp4','category'=>'shuruat','is_published'=>true,'show_public'=>true,'controls_applied'=>true,'caption_path'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.vtt','caption_language'=>'en','transcript'=>'Synthetic transcript only','release_version'=>'synthetic-build','reviewed_on'=>'2026-01-01']);
+// Synthetic state fixtures only: no fiscal transport is invoked or configured.
+$diInventoryCases=[];
+foreach ([1366,390] as $width) {
+    $stockCompany=$company('Synthetic DI stock '.$width,'di-stock-'.$width.'@rc-browser.invalid','RCDISTOCK'.$width,'di',['inventory_enabled'=>true]);
+    $stockOwner=$user($stockCompany,'Synthetic stock owner','di-stock-owner-'.$width.'@rc-browser.invalid','company_admin');
+    $stockProduct=\App\Models\Product::withoutGlobalScopes()->create(['company_id'=>$stockCompany->id,'name'=>'Synthetic DI KG stock '.$width,'hs_code'=>'33049900','uom'=>'KG','is_active'=>true,'default_price'=>100,'default_tax_rate'=>0]);
+    DB::table('inventory_stocks')->insert(['company_id'=>$stockCompany->id,'product_id'=>$stockProduct->id,'branch_id'=>null,'quantity'=>'100.0000','min_stock_level'=>0,'avg_purchase_price'=>0,'last_purchase_price'=>0,'created_at'=>$now,'updated_at'=>$now]);
+    $stockCases=[];
+    foreach (['posted'=>['50.0000','production'],'sandbox'=>['25.0000','sandbox'],'hold'=>['10.1234','production']] as $kind=>[$quantity,$environment]) {
+        $invoice=\App\Models\Invoice::withoutGlobalScopes()->create(['company_id'=>$stockCompany->id,'invoice_number'=>'SYN-DI-STOCK-'.$width.'-'.$kind,'buyer_name'=>'Synthetic stock buyer','buyer_ntn'=>'','buyer_address'=>'Synthetic address','total_amount'=>round((float)$quantity*100,2),'total_value_excluding_st'=>round((float)$quantity*100,2),'total_sales_tax'=>0,'status'=>'draft','document_type'=>'Sale Invoice','inventory_enabled_snapshot'=>true,'inventory_environment_snapshot'=>$environment]);
+        $invoice->items()->create(['hs_code'=>'33049900','description'=>'Synthetic stock line','quantity'=>$quantity,'price'=>100,'tax'=>0,'default_uom'=>'KG','inventory_snapshot'=>['version'=>1,'company_id'=>$stockCompany->id,'product_id'=>$stockProduct->id,'branch_id'=>null,'base_uom'=>'KG','base_quantity'=>$quantity,'source_invoice_item_id'=>null]]);
+        \App\Services\DiFiscalSubmissionState::accepted($invoice,'SYNTHETIC-NOT-REGULATOR-'.$width.'-'.$kind,$environment,'synthetic_browser_fixture');
+        if($kind==='hold') {
+            // Simulate an acknowledged fixture whose local projection has not completed.
+            $invoice->inventory_posting_state='reconciliation_hold';
+            $invoice->save();
+            $invoice->refresh()->load('items'); // Sign durable DB defaults, not an incompletely hydrated factory model.
+            $invoice->integrity_hash=\App\Services\IntegrityHashService::generate($invoice);
+            $invoice->save();
+        } else \App\Services\DiInvoiceInventory::saveAccepted($invoice);
+        $stockCases[$kind]=['id'=>$invoice->id,'reference'=>$invoice->internal_invoice_number??$invoice->invoice_number,'ack'=>$invoice->fbr_invoice_number];
+    }
+    $diInventoryCases[$width]=['login'=>$stockOwner->email,'product'=>$stockProduct->id,'invoices'=>$stockCases];
+}
+foreach([1366=>390,390=>1366] as $width=>$other) {
+    $diInventoryCases[$width]['foreignInvoice']=$diInventoryCases[$other]['invoices']['posted']['id'];
+    $diInventoryCases[$width]['foreignProduct']=$diInventoryCases[$other]['product'];
+}
+
+// Deterministic company-read acceptance. Provider mode is local; credentials untouched.
+\App\Models\SystemSetting::set('madadgar_enabled','1');
+\App\Models\SystemSetting::set('madadgar_mode','local');
+$madadgarReadCases=[];
+foreach ([1366,390] as $width) {
+    $readSchool=$company('Synthetic scoped school '.$width,'read-school-'.$width.'@rc-browser.invalid','RCREAD'.$width,'fbrpos',['business_category'=>'education','pos_type'=>'education','fbr_pos_enabled'=>true,'fbr_reporting_enabled'=>false,'fbr_pos_environment'=>'sandbox','pos_setup_completed'=>true,'feature_flags'=>PosFeatureService::defaultsForCategory('education')]);
+    \App\Models\Subscription::create(['company_id'=>$readSchool->id,'active'=>true,'override_type'=>'lifetime','start_date'=>$now,'end_date'=>now()->addYear()]);
+    $readOwner=$user($readSchool,'Synthetic scoped owner','read-owner-'.$width.'@rc-browser.invalid','company_admin','pos_admin');
+    $readCashier=$user($readSchool,'Synthetic scoped cashier','read-cashier-'.$width.'@rc-browser.invalid','user','pos_cashier');
+    $readCampuses=[];
+    foreach (['A'=>12345,'B'=>99999] as $label=>$amount) {
+        $branch=DB::table('branches')->insertGetId(['company_id'=>$readSchool->id,'name'=>'Synthetic Read Campus '.$label,'is_active'=>true,'is_head_office'=>$label==='A','created_at'=>$now,'updated_at'=>$now]);
+        $readCampuses[$label]=$branch;
+        DB::table('school_fee_receipts')->insert(['company_id'=>$readSchool->id,'branch_id'=>$branch,'collected_by'=>$readOwner->id,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'student_reference'=>'SYNTHETIC-PRIVATE-READ-'.$label,'fee_head'=>'tuition','amount_paisa'=>$amount,'payment_method'=>'cash','collected_at'=>$now,'created_at'=>$now,'updated_at'=>$now]);
+    }
+    $readOwner->forceFill(['default_branch_id'=>$readCampuses['A']])->save();
+    $readCashier->forceFill(['default_branch_id'=>$readCampuses['A']])->save();
+    DB::table('branch_user')->insert(['user_id'=>$readCashier->id,'branch_id'=>$readCampuses['A'],'access_level'=>'full','created_at'=>$now,'updated_at'=>$now]);
+    $madadgarReadCases[$width]=['login'=>$readOwner->email,'cashier'=>$readCashier->email,'campus'=>$readCampuses['A'],'otherCampus'=>$readCampuses['B'],'company'=>$readSchool->id,'date'=>now()->toDateString()];
+}
+foreach([1366=>390,390=>1366] as $width=>$other)$madadgarReadCases[$width]['foreignCompany']=$madadgarReadCases[$other]['company'];
+
+$policyCases=[];
+foreach([1366,390] as $width){
+    $policyCompany=$company('Synthetic prospective policy '.$width,'policy-company-'.$width.'@rc-browser.invalid','RCPOLICY'.$width,'di',['is_internal_account'=>false,'onboarding_completed'=>true]);
+    $policyOwner=$user($policyCompany,'Synthetic policy owner','policy-owner-'.$width.'@rc-browser.invalid','company_admin');
+    $policyPlan=\App\Models\PricingPlan::create(['name'=>'Synthetic selected trial '.$width,'product_type'=>'di','price'=>1000,'invoice_limit'=>25,'is_trial'=>false,'is_public'=>true]);
+    $policySubscription=\App\Services\TrialSubscriptionService::ensureSelectedTrial($policyCompany->id,'di',$policyPlan->id);
+    $policyCases[$width]=['login'=>$policyOwner->email,'terms'=>\App\Services\ProspectiveSubscriptionPolicy::display($policySubscription),'plan'=>$policyPlan->name];
+}
+require __DIR__.'/lib/prospective-reminder-fixture.php';
 $billingSelectionCases = [];
 foreach ([1366,390] as $width) {
     $billingCompany = $company('Synthetic Billing Selection '.$width, 'billing-selection-'.$width.'@rc-browser.invalid', 'RCBILLSEL'.$width, 'di',
@@ -972,7 +1262,77 @@ foreach ([1366,390] as $width) {
         'start_date' => now()->subDay(), 'end_date' => now()->addMonths(6), 'billing_cycle' => 'annual', 'final_price' => 1000]);
     $nextPlan = \App\Models\PricingPlan::create(['name' => 'Synthetic Selected '.$width, 'product_type' => 'di',
         'price' => 200, 'invoice_limit' => 50, 'is_trial' => false, 'is_public' => true]);
-    $billingSelectionCases[$width] = ['login' => $billingOwner->email, 'planId' => $nextPlan->id, 'original' => $oldPlan->name];
+    $billingSelectionCases[$width] = ['login' => $billingOwner->email, 'planId' => $nextPlan->id, 'original' => $oldPlan->name, 'originalPlanId' => $oldPlan->id];
+    $publicPlans=[];
+    foreach(['di','pos','fbrpos','erps'] as $signupProduct){
+        // POS/FBR deliberately expose only their canonical sellable packages.
+        // Do not invent a plan that the actual signup correctly refuses to offer.
+        $signupPlan=match($signupProduct){
+            'pos'=>\App\Services\PosPlanComparisonService::plans()->first(),
+            'fbrpos'=>\App\Services\FbrPosPlanComparisonService::plans()->first(),
+            'erps'=>\App\Models\PricingPlan::create([
+                'name' => 'Synthetic Signup ERP '.$width,
+                'product_type' => \App\Support\NestErps::PRODUCT_TYPE,
+                'erps_vertical' => \App\Support\NestErps::HEALTH,
+                'erp_website_price_visible' => true,
+                'price' => 1000, 'price_yearly' => 12000, 'invoice_limit' => 25, 'is_trial' => false, 'is_public' => true,
+            ]),
+            default=>\App\Models\PricingPlan::create(['name'=>'Synthetic Signup '.$signupProduct.' '.$width,'product_type'=>$signupProduct,'price'=>1000,'price_yearly'=>12000,'invoice_limit'=>25,'is_trial'=>false,'is_public'=>true]),
+        };
+        if(!$signupPlan)$fail('canonical synthetic signup catalogue is empty for '.$signupProduct);
+        $publicPlans[$signupProduct]=['id'=>$signupPlan->id,'name'=>$signupPlan->name];
+    }
+    $billingSelectionCases[$width]['publicPlans']=$publicPlans;
+
+}
+$websiteBillingContrastJourneys = [];
+$posBillingPlans = [
+    'pos' => \App\Services\PosPlanComparisonService::plans(),
+    'fbrpos' => \App\Services\FbrPosPlanComparisonService::plans(),
+];
+foreach (['di' => '/login', 'pos' => '/pos/login', 'fbrpos' => '/fbr-pos/login', 'health' => '/health/login'] as $product => $loginPath) {
+    foreach (['light' => false, 'dark' => true] as $theme => $dark) {
+        $cases = [];
+        foreach ([1366, 390] as $width) {
+            $key = 'billing-contrast-'.$product.'-'.$theme.'-'.$width;
+            $posProduct = in_array($product, ['pos', 'fbrpos'], true);
+            // Quotes belong to a company, so keep each billable case isolated.
+            $tenant = $product === 'health' ? $health : $company(
+                'Synthetic Billing Contrast '.$product.' '.$theme.' '.$width,
+                $key.'@rc-browser.invalid',
+                'RCBC'.strtoupper($product).($dark ? 'D' : 'L').$width,
+                $product,
+                $posProduct ? [
+                    'is_internal_account' => false,
+                    'business_category' => 'retail', 'pos_type' => 'retail',
+                    'pos_setup_completed' => true, 'fbr_pos_enabled' => $product === 'fbrpos',
+                    'feature_flags' => PosFeatureService::defaultsForCategory('retail'),
+                ] : ['is_internal_account' => false, 'onboarding_completed' => true],
+            );
+            $account = $user($tenant, 'Synthetic Billing Contrast Owner', $key.'-owner@rc-browser.invalid',
+                'company_admin', $posProduct ? 'pos_admin' : '', null, $product === 'health' ? 'health_owner' : null);
+            $account->forceFill(['dark_mode' => $dark, 'pra_elaan_seen_at' => $now])->save();
+            $cases[$width] = ['login' => $account->email];
+            if ($product === 'health') {
+                continue;
+            }
+            $plan = PricingPlan::findOrFail($billingSelectionCases[$width]['publicPlans'][$product]['id']);
+            $original = $product === 'di'
+                ? PricingPlan::findOrFail($billingSelectionCases[$width]['originalPlanId'])
+                : ($posBillingPlans[$product]->firstWhere('id', '!=', $plan->id) ?? $plan);
+            Subscription::create([
+                'company_id' => $tenant->id, 'pricing_plan_id' => $original->id, 'active' => true,
+                'start_date' => now()->subDay(), 'end_date' => now()->addMonths(6),
+                'billing_cycle' => 'annual', 'final_price' => 1000,
+            ]);
+            $cases[$width] += ['planId' => $plan->id, 'planName' => $plan->name, 'originalPlanId' => $original->id];
+        }
+        $websiteBillingContrastJourneys[] = [
+            'name' => 'website-billing-contrast-'.$product.'-'.$theme, 'login' => $cases[1366]['login'],
+            'password' => $password, 'loginPath' => $loginPath, 'paths' => [],
+            'websiteBillingContrast' => ['product' => $product, 'dark' => $dark, 'cases' => $cases],
+        ];
+    }
 }
 \App\Models\GlobalHsMaster::updateOrCreate(['hs_code' => '99010000'], ['description' => 'Synthetic unreported packing fixture',
     'schedule_type' => 'standard', 'tax_rate' => 18, 'default_uom' => 'KG']);
@@ -989,6 +1349,53 @@ foreach ([1366, 390] as $width) {
         'start_date' => now()->subDay(), 'end_date' => now()->addYearNoOverflow()]);
     $diBulkCases[$width] = ['login' => $bulkOwner->email, 'companyId' => $bulkCompany->id, 'planId' => $bulkPlan->id];
 }
+// Public client cards in this guarded fixture use fictional branding only.
+$clientLogo = 'iVBORw0KGgoAAAANSUhEUgAAAFAAAAAwCAIAAAAJh2qgAAAA60lEQVR4nO2auw0CMRBEfQiR0AMxKXVQBCllUAYpRVAHKTE9kJCYwCL0rC3dh52dl651mqe980fnIeecIrFaOsDcSJiddcugzf4wdY6x+DwfeIDdYUe2qSGtIezLtoAzI2GPtgWQvCrs17ZQyx9ulpYwO03rsMnxdgHV+wlVZyZchyXMjoTZCSc8zrLUBT7BTb2lDddhCbMjYXYWmKW7eF23oLo7v3sfGK7DEmZHwuxImB0JszPUrjx4/9WSKgfvcB2WMDsS/mFelvhzavlRh/06g+TGK+3RGWe2v2Ffzmba6saDFc3S7IQT/gJL8jBdHe4YfAAAAABJRU5ErkJggg==';
+$clientLogoPath = 'company-logos/rc-browser-showcase.png';
+if (!Storage::disk('public')->put($clientLogoPath, base64_decode($clientLogo, true))) {
+    $fail('could not materialize the synthetic profile logo.');
+}
+$clientPlans = [];
+foreach ([
+    ['Synthetic Retail Studio', 'pos', $clientLogoPath, $now, false],
+    ['Synthetic Invoice Studio', 'di', null, $now, false],
+    ['Synthetic Unpublished Studio', 'pos', null, null, false],
+    ['Synthetic Expired Studio', 'pos', $clientLogoPath, $now, true],
+] as $index => [$displayName, $product, $logoPath, $publishedAt, $expired]) {
+    $client = $company($displayName, "showcase-{$index}@rc-browser.invalid", "RCBROWSERCLIENT{$index}", $product, [
+        'is_internal_account' => false, 'logo_path' => $logoPath,
+    ]);
+    $plan = $clientPlans[$product] ??= PricingPlan::create([
+        'name' => 'Synthetic showcase package', 'product_type' => $product,
+        'price' => 1000, 'is_trial' => false, 'is_public' => false, 'invoice_limit' => 10,
+    ]);
+    $term = Subscription::create([
+        'company_id' => $client->id, 'pricing_plan_id' => $plan->id, 'billing_cycle' => 'annual',
+        'active' => true, 'final_price' => 1000, 'start_date' => $now->copy()->subWeek(),
+        'end_date' => $expired ? $now->copy()->subDay() : $now->copy()->addMonth(),
+    ]);
+    SubscriptionInvoice::create([
+        'company_id' => $client->id, 'subscription_id' => $term->id, 'status' => 'paid',
+        'amount' => 1000, 'paid_at' => $now->copy()->subWeek(), 'due_date' => $now->copy()->subWeek(),
+    ]);
+    DB::table('website_clients')->insert([
+        'company_id' => $client->id, 'display_name' => $displayName, 'product' => $product,
+        'sync_company_logo' => true, 'published_at' => $publishedAt, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+
+$liveOpsSchoolErp = $company('Synthetic Live Ops School ERP', 'live-ops-school-erp@rc-browser.invalid', 'RCLIVEOPSSCHOOL', 'erps', ['erps_vertical' => 'school']);
+$liveOpsProducts = [
+    ['name' => $amountCompany->name, 'product' => 'pos', 'check' => 'PRA fiscal attempts'],
+    ['name' => $fiscal->name, 'product' => 'fbrpos', 'check' => 'FBR POS fiscal attempts'],
+    ['name' => $previewDiCompany->name, 'product' => 'di', 'check' => 'Digital invoicing fiscal attempts'],
+    ['name' => $school->name, 'product' => 'fbrpos', 'check' => 'School fee receipts'],
+    ['name' => $hospital->name, 'product' => 'fbrpos', 'check' => 'Hospital payment receipts'],
+    ['name' => $health->name, 'product' => 'erps', 'check' => 'Healthcare federal submissions',
+        'branch' => $healthBranch, 'foreignBranch' => $healthOtherBranch],
+    ['name' => $liveOpsSchoolErp->name, 'product' => 'erps', 'check' => 'ERP module activity'],
+];
+
 $fixture = [
     'generated_at' => $now->toIso8601String(), 'synthetic' => true,
     'readOnlyJourneys' => array_merge([
@@ -1005,8 +1412,8 @@ $fixture = [
         ['name'=>'rider-realtime-map','login'=>$tableOwner->email,'password'=>$password,'loginPath'=>'/pos/login',
             'paths'=>['/pos/riders/tracking'],'markers'=>['Synthetic Live Rider'],
             'riderRealtime'=>['id'=>$riderLive->id,'token'=>$riderLiveToken]],
-        ['name'=>'admin-live-ops-readability','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/live-ops'],'markers'=>['Live Ops'],'liveOpsReadability'=>true],
-        ['name'=>'admin-company-directory-contrast','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies?search=Synthetic%20Contrast'],'expectedPaths'=>['/admin/companies'],'markers'=>['Synthetic Contrast Owner'],'companyDirectoryContrast'=>true],
+        ['name'=>'admin-live-ops-readability','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/live-ops'],'markers'=>['Live Ops'],'liveOpsReadability'=>true,'liveOpsProducts'=>$liveOpsProducts],
+        ['name'=>'admin-company-directory-contrast','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies?search=Synthetic%20Contrast'],'expectedPaths'=>['/admin/companies'],'markers'=>['Synthetic Contrast Owner'],'companyDirectoryContrast'=>true,'contrastProofCompanyId'=>$b01Cases[1366]['companyId']],
         ['name'=>'admin-dashboard-details','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/dashboard'],'markers'=>['Admin Dashboard'],'dashboardDetails'=>true,'previewDocuments'=>$adminPreviewDocuments,'invoicePreviewCsp'=>$adminPreviewCsp],
         ['name' => 'customer-amount-audit', 'login' => $amountOwner->email, 'password' => $password, 'loginPath' => '/pos/login',
             'paths' => ['/pos/customers/'.$amountCustomer->id.'/history'], 'markers' => ['Synthetic Amount Customer'],
@@ -1031,6 +1438,21 @@ $fixture = [
         ['name' => 'service-work-orders-denied', 'login' => $serviceDenied->email, 'password' => $password, 'loginPath' => '/pos/login', 'paths' => ['/pos/work-orders', '/pos/work-orders/report.csv'], 'denied' => true],
     ], $categoryJourneys, $optionalArchiveJourneys),
     'transactionalJourneys' => [
+        ['name'=>'madadgar-company-reads','manualOnly'=>true,'login'=>$madadgarReadCases[1366]['login'],'password'=>$password,'loginPath'=>'/fbr-pos/login','paths'=>[],'madadgarReadCases'=>$madadgarReadCases],
+        ['name'=>'prospective-billing-policy','manualOnly'=>true,'login'=>$policyCases[1366]['login'],'password'=>$password,'loginPath'=>'/login','paths'=>[],'policyCases'=>$policyCases],
+        ['name'=>'pilot-fiscal-controls','manualOnly'=>true,'login'=>$pilotFiscalCases[1366]['login'],'password'=>$password,'loginPath'=>'/admin/login','paths'=>[],'pilotFiscalCases'=>$pilotFiscalCases],
+        ['name'=>'platform-expense-records','manualOnly'=>true,'login'=>$expenseCases[1366]['login'],'password'=>$password,'loginPath'=>'/admin/login','paths'=>[],'expenseCases'=>$expenseCases],
+        ['name'=>'ai-usage-budget','manualOnly'=>true,'login'=>$aiUsageCases[1366]['admin'],'password'=>$password,'loginPath'=>'/admin/login','paths'=>[],'aiUsageCases'=>$aiUsageCases],
+        ['name'=>'pra-bounded-reads','manualOnly'=>true,'login'=>$praReadCases[1366]['login'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>[],'praReadCases'=>$praReadCases],
+        ['name'=>'di-bounded-reads','manualOnly'=>true,'login'=>$diReadCases[1366]['login'],'password'=>$password,'loginPath'=>'/login','paths'=>[],'diReadCases'=>$diReadCases],
+        ['name'=>'private-profile-fields','manualOnly'=>true,'login'=>$privateProfileCases[1366]['login'],'password'=>$password,'loginPath'=>'/login','paths'=>[],'privateProfileCases'=>$privateProfileCases],
+        ['name'=>'opt-in-greetings-tutorials','manualOnly'=>true,'login'=>$greetingCases[1366]['login'],'password'=>$password,'loginPath'=>'/login','paths'=>[],'greetingCases'=>$greetingCases],
+        ['name'=>'di-inventory-projection','manualOnly'=>true,'login'=>$diInventoryCases[1366]['login'],'password'=>$password,'loginPath'=>'/login','paths'=>[],'diInventoryCases'=>$diInventoryCases],
+        ['name'=>'delivery-credit','login'=>$deliveryCreditCases[1366]['login'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/delivery-accounts'],'markers'=>['Synthetic credit customer'],'deliveryCredit'=>$deliveryCreditCases,'manualOnly'=>true],
+        ['name'=>'hospital-collections','login'=>$hospitalCases[1366],'mobileLogin'=>$hospitalCases[390],'password'=>$password,'loginPath'=>'/fbr-pos/login',
+            'paths'=>['/fbr-pos/hospital'],'markers'=>['Hospital'],'hospitalCollection'=>true,'manualOnly'=>true],
+        ['name'=>'school-fees','login'=>$schoolUser->email,'mobileLogin'=>$schoolMobileUser->email,'password'=>$password,'loginPath'=>'/fbr-pos/login',
+            'paths'=>['/fbr-pos/school-fees'],'markers'=>['School fee collection'],'schoolFee'=>true,'legacyInvoices'=>$schoolLegacyInvoices,'manualOnly'=>true],
         ['name'=>'restore-session-boundary','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login', 'paths'=>[], 'manualOnly'=>true, 'restoreSessionBoundary'=>true],
         ['name'=>'security-onboarding','login'=>$securityCases[1366]['incomplete'],'password'=>$password,
             'loginPath'=>'/login','paths'=>[], 'securityOnboarding'=>$securityCases],
@@ -1038,7 +1460,10 @@ $fixture = [
             'paths'=>[], 'manualOnly'=>true, 'fbrDiBulk'=>$diBulkCases],
         ['name'=>'billing-package-selection','login'=>$billingSelectionCases[1366]['login'],'password'=>$password,'loginPath'=>'/login',
             'paths'=>[], 'billingSelection'=>$billingSelectionCases],
+        ...$websiteBillingContrastJourneys,
         ['name'=>'kot-note-visibility','login'=>$kotNoteOwner->email,'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>['Current Order'],'kotNoteVisibility'=>['orderId'=>$kotNoteOrder->id]],
+        ['name'=>'reviewed-device-proof','manualOnly'=>true,'login'=>$reviewedDeviceProofCases[1366]['login'],'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies'],'markers'=>[],'reviewedDeviceProof'=>$reviewedDeviceProofCases],
+        ['name'=>'cashier-online-payment-policy','manualOnly'=>true,'login'=>$cashierPolicyCases[1366]['cashier'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>[],'cashierPolicy'=>$cashierPolicyCases],
         ['name'=>'staff-discount-approval','login'=>$staffCases[1366]['cashier'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/staff-discounts'],'markers'=>['Staff / family discount requests'],'staffDiscount'=>$staffCases],
         ...$surveyJourneys,
         ['name'=>'b01-company-account','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login',

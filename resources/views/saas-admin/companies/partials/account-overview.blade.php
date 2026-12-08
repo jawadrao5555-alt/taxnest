@@ -6,6 +6,21 @@
     $note = fn ($metadata, $key) => is_string($metadata[$key] ?? null) && trim($metadata[$key]) !== '' ? $metadata[$key] : 'Not recorded';
     $panelClass = 'tn-account-panel rounded-xl border p-4 sm:p-5';
 @endphp
+@include('billing._policy-status', ['policySubscription' => $sub])
+@if($company->isLocalCollectionPilot() && auth('admin')->user()?->isSuperAdmin())
+@php
+    $pilotFiscalConfigured = $company->fbrPosIntegrationConfigured();
+    $pilotFiscalLabel = match (true) {
+        $pilotFiscalConfigured && $company->fbr_reporting_enabled => 'IMS ON',
+        $pilotFiscalConfigured => 'OFF — local billing only',
+        default => 'OFF — IMS setup incomplete',
+    };
+@endphp
+<a class="block my-3 underline" href="{{ route('saas.admin.pilot-fiscal-control',$company->id) }}">{{ $company->isSchoolFeePilot() ? 'School' : 'Hospital' }} fiscal control: {{ $pilotFiscalLabel }}</a>
+@endif
+@if(auth('admin')->user()?->isSuperAdmin() && \App\Services\LabImsOnboarding::eligible($company))
+<a class="block my-3 underline" href="{{ route('saas.admin.lab-ims-onboarding', $company) }}">Lab IMS-only onboarding (sandbox setup only)</a>
+@endif
 <section id="company-account-overview" data-company-account data-company-control="{{ $account['control'] }}" data-subscription-allowed="{{ $account['access']['allowed'] === null ? 'unknown' : ($account['access']['allowed'] ? 'yes' : 'no') }}" class="mb-6 space-y-4 min-w-0">
     <div class="{{ $panelClass }}">
         <h2 class="text-lg font-bold">Subscription and access</h2>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\SaasAdmin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\Company;
 use App\Models\AdminUser;
 use App\Models\LiveOpsAgentCommand;
@@ -10,10 +11,19 @@ use App\Models\LiveOpsAuditEvent;
 use App\Models\LiveOpsDiagnosticReport;
 use App\Models\LiveOpsRemediationRequest;
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
+use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
+use App\Services\LiveOps\LiveOpsProductDiagnostics;
 use App\Services\LiveOps\LiveOpsRemediationService;
 use App\Services\FbrPosReconciliationService;
+use App\Services\CompanyProductId;
+use App\Services\Reporting\ErpAdminFinancialSummary;
+use App\Support\NestErps;
+use App\Support\ProductCatalog;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Super-admin Live Ops console — NestPOS PRA diagnostics + owner-approved remediation.
@@ -50,22 +60,24 @@ class AdminLiveOpsController extends Controller
             ? LiveOpsAuditEvent::orderByDesc('id')->limit(30)->get()
             : collect();
 
-        // Same filter shape as /admin/companies (search + status), scoped to NestPOS PRA.
+        // Discover companies across products without changing diagnostic or remediation scope.
+        $product = ProductCatalog::normalize($request->validate([
+            'product' => ['nullable', ProductCatalog::validationRule()],
+        ])['product'] ?? null);
         $search = trim((string) $request->query('search', $request->query('q', '')));
         $status = trim((string) $request->query('status', ''));
         $companies = collect();
-        if ($search !== '' || $status !== '') {
+        if ($search !== '' || $status !== '' || $product !== null) {
             $companies = Company::query()
-                ->whereIn('product_type', config('live_ops.product_types', ['pos']))
+                ->when($product !== null, fn ($q) => $q->whereIn('product_type',
+                    NestErps::storedTypesFor($product)))
                 ->when($status !== '', fn ($q) => $q->where('status', $status))
                 ->when($search !== '', function ($q) use ($search) {
                     $q->where(function ($w) use ($search) {
                         $w->where('name', 'like', '%'.$search.'%')
                             ->orWhere('owner_name', 'like', '%'.$search.'%')
-                            ->orWhere('ntn', 'like', '%'.$search.'%');
-                        if (ctype_digit($search)) {
-                            $w->orWhere('id', (int) $search);
-                        }
+                            ->orWhere('ntn', 'like', '%'.$search.'%')
+                            ->orWhere(fn ($companies) => CompanyProductId::matching($companies, $search));
                         if (Schema::hasColumn('companies', 'account_code')) {
                             $w->orWhere('account_code', 'like', '%'.$search.'%');
                         }
@@ -74,8 +86,9 @@ class AdminLiveOpsController extends Controller
                 ->orderBy('name')
                 ->limit(25)
                 ->get(array_values(array_filter([
-                    'id', 'name', 'status', 'agent_last_seen', 'agent_enabled', 'agent_version', 'owner_name',
+                    'id', 'name', 'status', 'product_type',
                     Schema::hasColumn('companies', 'account_code') ? 'account_code' : null,
+                    CompanyProductId::available((new Company)->getConnection()) ? 'product_company_id' : null,
                     Schema::hasColumn('companies', 'ntn') ? 'ntn' : null,
                 ])));
         }
@@ -83,6 +96,7 @@ class AdminLiveOpsController extends Controller
         return view('saas-admin.live-ops.index', [
             'search' => $search,
             'status' => $status,
+            'product' => $product,
             'q' => $search, // backward-compatible alias for older links
             'companies' => $companies,
             'recentReports' => $recentReports,
@@ -98,8 +112,11 @@ class AdminLiveOpsController extends Controller
         ]);
     }
 
-    public function diagnose(Request $request, LiveOpsDiagnosticsService $diagnostics)
-    {
+    public function diagnose(
+        Request $request,
+        LiveOpsDiagnosticsService $diagnostics,
+        LiveOpsOwnerReportFormatter $formatter,
+    ) {
         $this->gate();
         $validated = $request->validate([
             'operation' => 'required|string|max:64',
@@ -124,8 +141,13 @@ class AdminLiveOpsController extends Controller
             return back()->with('error', $e->getMessage());
         }
 
+        $agentHealthReport = $report['operation'] === 'AGENT_HEALTH' && $report['scope']['company_id'] !== null
+            ? $formatter->format($report)
+            : null;
+
         return view('saas-admin.live-ops.report', [
             'report' => $report,
+            'agentHealthReport' => $agentHealthReport,
         ]);
     }
 
@@ -145,6 +167,47 @@ class AdminLiveOpsController extends Controller
         return view('saas-admin.live-ops.report', ['report' => $report]);
     }
 
+    public function productCompany(Request $request, int $id, LiveOpsProductDiagnostics $diagnostics)
+    {
+        $this->gate();
+        $scope = $request->validate([
+            'product' => ['required', ProductCatalog::validationRule()],
+            'vertical' => ['nullable', 'string', Rule::in(NestErps::verticalKeys())],
+            'branch_id' => ['nullable', 'integer', 'min:1',
+                Rule::exists('branches', 'id')->where('company_id', $id)],
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        $product = ProductCatalog::normalize($scope['product']);
+        $company = Company::query()->whereIn('product_type', NestErps::storedTypesFor($product))->findOrFail($id);
+        $vertical = $diagnostics->vertical($company);
+        abort_if(isset($scope['vertical']) && $scope['vertical'] !== $vertical, 404);
+
+        $today = today(config('reporting_connector.timezone'));
+        $to = Carbon::parse($scope['date_to'] ?? $today->toDateString(), $today->timezone);
+        $from = Carbon::parse($scope['date_from'] ?? $to->copy()->subDays(6)->toDateString(), $today->timezone);
+        if ($from->gt($to) || $from->diffInDays($to) > 6) {
+            throw ValidationException::withMessages(['date_from' => 'Select up to seven calendar dates in order.']);
+        }
+        $filters = [
+            'date_from' => $from->toDateString(),
+            'date_to' => $to->toDateString(),
+        ];
+        if (isset($scope['branch_id'])) {
+            $filters['branch_id'] = (int) $scope['branch_id'];
+        }
+
+        return response()->view('saas-admin.live-ops.product-company', [
+            'company' => $company,
+            'product' => $product,
+            'vertical' => $vertical,
+            'branches' => Branch::withoutGlobalScope(\App\Models\Scopes\CompanyScope::class)
+                ->where('company_id', $id)->orderBy('name')->orderBy('id')->get(['id', 'name']),
+            'filters' => $filters,
+            'report' => $diagnostics->read($company, $filters),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     public function fbrReconciliation(int $id, FbrPosReconciliationService $reconciliation)
     {
         $this->gate();
@@ -156,6 +219,36 @@ class AdminLiveOpsController extends Controller
         }
 
         return view('saas-admin.live-ops.fbr-reconciliation', compact('diagnostic'));
+    }
+
+    public function erpCompany(Request $request, int $id, ErpAdminFinancialSummary $financials)
+    {
+        $this->gate();
+        $company = Company::query()->whereIn('product_type', NestErps::PRODUCT_TYPES)->findOrFail($id);
+        $period = $request->validate([
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+            'branch_id' => ['nullable', 'integer', 'min:1', Rule::exists('branches', 'id')->where('company_id', $company->id)],
+        ]);
+        $filters = [
+            'date_from' => $period['date_from'] ?? today()->startOfMonth()->toDateString(),
+            'date_to' => $period['date_to'] ?? today()->toDateString(),
+        ];
+        if ($filters['date_from'] > $filters['date_to']) {
+            throw ValidationException::withMessages(['date_from' => 'Choose a start date on or before the end date.']);
+        }
+        if (isset($period['branch_id'])) {
+            $filters['branch_id'] = (int) $period['branch_id'];
+        }
+
+        return response()->view('saas-admin.live-ops.erp-company', [
+            'company' => $company,
+            'branches' => Branch::withoutGlobalScope(\App\Models\Scopes\CompanyScope::class)
+                ->where('company_id', $company->id)->orderBy('name')->orderBy('id')->get(['id', 'name']),
+            'filters' => $filters,
+            'summary' => $financials->forCompanies(collect([$company]), $filters)->get($company->id),
+            'measuredAt' => now(),
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function propose(Request $request, LiveOpsRemediationService $remediation)

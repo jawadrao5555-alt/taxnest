@@ -96,7 +96,8 @@ class HealthModuleService
             'operations.view', 'operations.manage',
         ],
         'lab' => [
-            'lab.view', 'lab.collect', 'lab.result',
+            'lab.view', 'lab.orders.manage', 'lab.catalogue.manage',
+            'lab.collect', 'lab.result', 'lab.verify', 'lab.report', 'lab.operations.view', 'lab.costing.view',
         ],
         'accounts' => [
             // `accounts.approve` is the accountant's ceiling, not their right.
@@ -243,6 +244,7 @@ class HealthModuleService
                 return self::PLAN_FALLBACK_MODULES;
             }
 
+            if ($subscription->hasLifecycleSnapshot() && !ProspectiveSubscriptionPolicy::snapshot($subscription)) return [];
             $plan = $subscription->entitlementPlan();
 
             if (!$plan) {
@@ -250,7 +252,7 @@ class HealthModuleService
             }
 
             // A trial evaluates the whole product.
-            if ((bool) ($plan->is_trial ?? false)) {
+            if ((bool) ($plan->is_trial ?? false) && (!$subscription->hasLifecycleSnapshot())) {
                 return self::MODULES;
             }
 

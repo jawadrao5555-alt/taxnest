@@ -14,8 +14,9 @@ function localEndpoint(value) {
   } catch (_) { return false; }
 }
 const {resultOnly,describeResponse}=require('./ims-result');
-function createBridge({ axios, directory = path.join(os.homedir(), '.taxnest-pra-agent'), log = () => {} }) {
+function createBridge({ axios, directory = path.join(os.homedir(), '.taxnest-pra-agent'), log = () => {}, now = Date.now }) {
   let busy = false;
+  const retryAfter = new Map();
   return async function sync(config) {
     if (busy || !config?.deviceUid || !config?.serverUrl || !config?.apiKey) return;
     busy = true;
@@ -31,9 +32,19 @@ function createBridge({ axios, directory = path.join(os.homedir(), '.taxnest-pra
         // Finish the same callback before claiming any other invoice. Never repeat fiscal POST.
         try { await send(pending); fs.unlinkSync(filename); } catch (_) { return; }
       }
+      // Always deliver a saved result first. Only pause new claims for this
+      // pairing. A 409 can mean IMS is disabled or assigned to another device.
+      const time = now();
+      for (const [key, until] of retryAfter) {
+        if (until <= time) retryAfter.delete(key);
+      }
+      if (retryAfter.has(scope)) return;
       let data;
       try { data = (await axios.post(`${config.serverUrl}/pra-fbr-ims/claim`, { device_uid: config.deviceUid, supported_protocols: ['json','soap'] }, options)).data; }
-      catch (_) { return; } // absent/disabled on old servers is normal
+      catch (error) {
+        if (error?.response?.status === 409) retryAfter.set(scope, now() + 60000);
+        return;
+      }
       const invoice = data?.invoice;
       if (!invoice) return;
       if (!Number.isSafeInteger(invoice.id) || !/^[a-f0-9]{64}$/.test(invoice.claim || '')) return;
@@ -42,7 +53,7 @@ function createBridge({ axios, directory = path.join(os.homedir(), '.taxnest-pra
         try {
           const res = soap.endpoint(invoice.endpoint) ? await soap.submit(axios, invoice.endpoint, invoice.payload) : await axios.post(invoice.endpoint, invoice.payload, { timeout: 45000, maxRedirects: 0, headers: { 'Content-Type': 'application/json' } });
           body.response_fields = describeResponse(res.data);
-          body.response = resultOnly(res.data);
+          body.response = resultOnly(res.data, { includeCentral: true });
           body.diagnostic = body.response ? 'response_received' : 'unrecognized_response';
         } catch (error) {
           // Enum only: never persist raw response XML, headers, URLs or credentials.

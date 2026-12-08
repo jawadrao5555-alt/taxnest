@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Company;
 use App\Models\HealthDepartment;
+use App\Services\ErpPublicPricing;
 use App\Services\HealthAccessService;
 use App\Services\HealthModuleService;
 use App\Services\HealthPlatformService;
@@ -39,14 +40,13 @@ class HealthController extends Controller
      * Public hub for the Nest ERPS line (/nest-erps, and /healthcare which is
      * kept working for saved links).
      *
-     * Guest route on purpose: it is where a signed-out visitor (and the logout
-     * redirect) lands. The page lists the line's verticals and asks for an
-     * enquiry — it publishes no prices, because Nest ERPS is quoted per
-     * organisation until the owner sets public rates.
+     * The public catalogue follows the administrator's publication setting
+     * for each live ERP package.
      */
     public function landing()
     {
         return view('health.landing', [
+            'publicPlans' => ErpPublicPricing::websitePackages(),
             'modules' => HealthModuleService::MODULES,
             'moduleMeta' => HealthModuleService::MODULE_META,
         ]);

@@ -27,7 +27,7 @@ use Illuminate\Support\Str;
  *  - Every send lands in invoice_deliveries (channel/recipient/user/status)
  *    and shows as "Delivery History" on the invoice page.
  *  - Missing buyer contact is captured inline in the send modal and saved
- *    back to the matching CustomerProfile (NTN → CNIC → exact name; created
+ *    back to the matching CustomerProfile (NTN or CNIC; created
  *    from the invoice's buyer fields when nothing matches).
  */
 class InvoiceSendController extends Controller
@@ -204,7 +204,7 @@ class InvoiceSendController extends Controller
         }
     }
 
-    /** Match the invoice's buyer to a CustomerProfile: NTN → CNIC → exact name. */
+    /** Match the invoice buyer using verified profile identifiers only. */
     private function matchProfile(Invoice $invoice): ?CustomerProfile
     {
         $base = fn() => CustomerProfile::where('company_id', $invoice->company_id);
@@ -216,9 +216,6 @@ class InvoiceSendController extends Controller
         if (!empty($invoice->buyer_cnic)) {
             $p = $base()->where('cnic', $invoice->buyer_cnic)->first();
             if ($p) return $p;
-        }
-        if (!empty($invoice->buyer_name)) {
-            return $base()->where('name', $invoice->buyer_name)->first();
         }
         return null;
     }
@@ -237,8 +234,9 @@ class InvoiceSendController extends Controller
         try {
             $profile = $this->matchProfile($invoice);
             if ($profile) {
-                if (trim((string) $profile->{$field}) === $value) {
-                    return false; // unchanged — no-op
+                $current = trim((string) $profile->{$field});
+                if ($current === $value || ($field === 'phone' && $current !== '')) {
+                    return false; // Changing an existing phone belongs in Customer Profiles.
                 }
                 $profile->{$field} = $value;
                 $profile->save();
@@ -247,6 +245,14 @@ class InvoiceSendController extends Controller
 
             if (empty($invoice->buyer_name)) {
                 return false;
+            }
+
+            if ($field === 'phone') {
+                $matchingPhone = CustomerProfile::where('company_id', $invoice->company_id);
+                \App\Services\PosCustomerPhoneIdentity::constrain($matchingPhone, 'phone', $value, false);
+                if ($matchingPhone->exists()) {
+                    return false; // Avoid attaching or duplicating an unverified buyer.
+                }
             }
 
             CustomerProfile::create([

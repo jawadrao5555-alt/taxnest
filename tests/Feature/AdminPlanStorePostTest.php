@@ -121,6 +121,23 @@ class AdminPlanStorePostTest extends TestCase
         ], $overrides));
     }
 
+    public function test_explicit_shared_rate_configuration_prepares_prices_without_activating_them(): void
+    {
+        $this->actingAsAdmin()->post('/admin/plans', $this->validPayload([
+            'product_type' => 'fbrpos', 'configure_shared_cycle_rates' => '1',
+            'price_monthly' => 250, 'price_quarterly' => 700,
+        ]))->assertSessionHasNoErrors();
+        $plan = \App\Models\PricingPlan::where('name', 'Test Plan')->firstOrFail();
+        $this->assertEquals(250, $plan->price_monthly);
+        $this->assertEquals(700, $plan->price_quarterly);
+        $this->assertSame(['annual'], \App\Services\SubscriptionAssignmentService::cyclesForPlan($plan));
+        $this->actingAsAdmin()->put('/admin/plans/'.$plan->id, $this->validPayload([
+            'product_type' => 'fbrpos', 'price_monthly' => 1, 'price_quarterly' => 1,
+        ]))->assertSessionHasNoErrors();
+        $this->assertEquals(250, $plan->fresh()->price_monthly);
+        $this->assertEquals(700, $plan->fresh()->price_quarterly);
+    }
+
     // ── store ────────────────────────────────────────────────────────────
 
     /** Injected is_trial (and other stray fillable fields) must be ignored on create. */
@@ -149,6 +166,22 @@ class AdminPlanStorePostTest extends TestCase
 
         $plan = DB::table('pricing_plans')->where('name', 'DI Plan')->first();
         $this->assertNull($plan->price_monthly);
+    }
+
+    public function test_di_monthly_checkout_rate_can_be_set_explicitly_and_survives_an_unchecked_edit(): void
+    {
+        $id = $this->seedPlan(['product_type' => 'di', 'price' => 1500, 'price_monthly' => 1500]);
+        $payload = ['product_type' => 'di', 'price' => 1500, 'price_monthly' => 1750];
+
+        $this->actingAsAdmin()->put("/admin/plans/{$id}", $this->validPayload($payload + [
+            'configure_shared_cycle_rates' => '1',
+        ]))->assertSessionHasNoErrors();
+        $plan = \App\Models\PricingPlan::findOrFail($id);
+        $this->assertSame(1750.0, $plan->explicitCyclePrice('monthly'));
+
+        $payload['price_monthly'] = 1;
+        $this->actingAsAdmin()->put("/admin/plans/{$id}", $this->validPayload($payload))->assertSessionHasNoErrors();
+        $this->assertSame(1750.0, $plan->fresh()->explicitCyclePrice('monthly'));
     }
 
     /**

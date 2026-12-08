@@ -15,6 +15,10 @@ class AgentCoreLedgerRefundProjectorTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // This fixture rebuilds branches and reuses company IDs. Do not retain
+        // another test's branch/healing memo across that database boundary.
+        \App\Services\BranchStockService::flushMemo();
         Schema::dropAllTables();
 
         Schema::create('companies', function (Blueprint $table): void {
@@ -237,6 +241,17 @@ class AgentCoreLedgerRefundProjectorTest extends TestCase
         $this->assertDatabaseHas('agent_core_aggregate_mappings', [
             'local_type' => 'customer', 'local_aggregate_id' => 'customer-7f9a',
             'cloud_type' => 'pos_customer', 'cloud_id' => $upsert->result['customer_id'],
+        ]);
+
+        $rename = $projector->project(Company::findOrFail(1), $this->event('node-customer-renamed'), $this->wire(
+            'customer.upsert',
+            ['name' => 'Ali', 'phone' => '03340000222'],
+            'customer-7f9a'
+        ));
+        $this->assertSame('projected', $rename->status);
+        $this->assertSame($upsert->result['customer_id'], $rename->result['customer_id']);
+        $this->assertDatabaseHas('pos_customers', [
+            'id' => $upsert->result['customer_id'], 'name' => 'Ali', 'phone' => '03001234567',
         ]);
 
         $waiting = $projector->project(Company::findOrFail(1), $this->event('node-khata'), $this->wire(

@@ -119,7 +119,7 @@
                class="flex items-center gap-2.5 px-3.5 py-2 rounded-lg border bg-white dark:bg-gray-800 {{ $pbRiderBills > 0 ? 'border-amber-200 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/40' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700' }} transition">
                 <span class="text-xl font-extrabold {{ $pbRiderBills > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-400' }}">{{ $pbRiderBills }}</span>
                 <span class="text-left">
-                    <span class="block text-[11px] font-bold text-gray-800 dark:text-gray-200">{{ __('pos.pending_rider_settlement') }}</span>
+                    <span class="block text-[11px] font-bold text-gray-800 dark:text-gray-200">{{ __('delivery_cash.pending') }}</span>
                     <span class="block text-[10px] {{ $pbRiderBills > 0 ? 'font-bold text-amber-600 dark:text-amber-400' : 'text-gray-400' }}">
                         {{ $pbRiderBills > 0 ? 'Rs. ' . number_format($pbRiderAmount) : __('pos.pending_rider_settlement_sub') }}
                     </span>

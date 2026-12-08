@@ -187,6 +187,9 @@ final class ConnectExternalDeveloperTest extends TestCase
         $ticket = $this->verify($v->id, $three);
         $this->travel(9)->hours();
         $this->get(self::EXT.'/workspace')->assertForbidden();
+        $this->post(self::EXT.'/logout')->assertOk()->assertSee('You signed out.');
+        $this->assertDatabaseHas('connect_developer_vendors', ['id' => $v->id, 'session_hash' => null, 'session_expires_at' => null]);
+        $this->post(self::EXT.'/logout')->assertOk()->assertSee('You signed out.');
         $this->post(self::EXT.'/code', ['workspace_id' => $v->id, 'developer_email' => $email])->assertOk();
         $new = $this->verify($v->id, $this->code($v->id, $email));
         self::assertNotSame($ticket, $new);

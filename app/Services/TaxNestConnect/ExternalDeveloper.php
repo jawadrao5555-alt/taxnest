@@ -218,6 +218,15 @@ final class ExternalDeveloper
 
     public function logout(?string $ticket): void
     {
-        $this->session($ticket, fn ($v) => DB::table(self::TABLE)->where('id',$v->id)->update(['session_hash' => null, 'session_expires_at' => null, 'updated_at' => now()]));
+        $this->workspace->gate();
+        if (! $ticket || ! preg_match('/\A[a-f0-9]{64}\z/', $ticket)) {
+            return;
+        }
+
+        // Signing out is deliberately idempotent. An expired or newly-revoked
+        // session must still be removable from this browser without reopening
+        // its former company/branch scope.
+        DB::table(self::TABLE)->where('session_hash', hash('sha256', $ticket))
+            ->update(['session_hash' => null, 'session_expires_at' => null, 'updated_at' => now()]);
     }
 }

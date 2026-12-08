@@ -394,14 +394,31 @@ class PosDeliveryBoardModalGuardTest extends TestCase
             $this->assertSame(2, substr_count($blade, 'data-tn-delivery-action="board"'),
                 "{$surface} must expose stable desktop and mobile Delivery Board actions for browser acceptance.");
 
+            preg_match_all('/<button\\b[^>]*>.*?<\\/button>/s', $blade, $buttonMatches);
+            $mobilePendingButtons = array_values(array_filter(
+                $buttonMatches[0],
+                static fn (string $button): bool => str_contains($button, 'data-tn-delivery-action="pending"')
+                    && str_contains($button, 'md:hidden')
+            ));
+            $mobileBoardButtons = array_values(array_filter(
+                $buttonMatches[0],
+                static fn (string $button): bool => str_contains($button, 'data-tn-delivery-action="board"')
+                    && str_contains($button, 'md:hidden')
+            ));
+
+            $this->assertCount(1, $mobilePendingButtons,
+                "{$surface} must keep one mobile Pending Deliveries action.");
+            $this->assertCount(1, $mobileBoardButtons,
+                "{$surface} must keep one mobile Delivery Board action.");
+
             preg_match(
-                '/<button[^>]*data-tn-delivery-action="pending"[^>]*class="[^"]*md:hidden[^"]*"[^>]*>.*?<span([^>]*)>\{\{ __\(\'pos\.pending_deliveries\'\) \}\}<\/span>/s',
-                $blade,
+                '/<span([^>]*)>\\s*\\{\\{ __\\(\\'pos\\.pending_deliveries\\'\\) \\}\\}<\\/span>/s',
+                $mobilePendingButtons[0] ?? '',
                 $mobilePending
             );
             preg_match(
-                '/<button[^>]*data-tn-delivery-action="board"[^>]*class="[^"]*md:hidden[^"]*"[^>]*>.*?<span([^>]*)>\{\{ __\(\'pos\.deliveries_board\'\) \}\}<\/span>/s',
-                $blade,
+                '/<span([^>]*)>\\s*\\{\\{ __\\(\\'pos\\.deliveries_board\\'\\) \\}\\}<\\/span>/s',
+                $mobileBoardButtons[0] ?? '',
                 $mobileBoard
             );
             $this->assertNotEmpty($mobilePending, "{$surface} mobile Pending Deliveries label must remain present.");

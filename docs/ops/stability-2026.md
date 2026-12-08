@@ -127,6 +127,10 @@ events survive restarts until acknowledged. Never acknowledge before confirmed
 delivery. This does not configure a destination, contact any provider or prove
 that an alert was received. Test locally with
 `python3 scripts/ops/test-public-alert-outbox.py`.
+Before listing or acknowledging, the outbox checks every event against the
+fixed public targets, allowed transition types, UTC timestamp and its journal
+identity. A corrupt event stops the whole request without printing its content
+or creating a delivery ledger; restore or rebuild the private journal first.
 
 ## Turn silent collection into explicit missing evidence
 

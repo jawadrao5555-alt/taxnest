@@ -92,6 +92,41 @@ class OutboxTest(unittest.TestCase):
         self.outbox.touch(mode=0o644)
         self.invoke("pending", code=2)
 
+    def test_corrupt_journal_event_cannot_escape_into_alerts_or_receipts(self):
+        event = self.record(observed(1, 0))[0]
+        db = sqlite3.connect(self.journal)
+        try:
+            db.execute("UPDATE events SET url=? WHERE id=?", ("private-marker", event["id"]))
+            db.commit()
+        finally:
+            db.close()
+
+        _, pending = self.invoke("pending", code=2)
+        _, ack = self.invoke("ack", event["id"], receipt="receipt-a", code=2)
+        self.assertNotIn("private-marker", pending.stderr + ack.stderr)
+        self.assertFalse(self.outbox.exists())
+
+    def test_forged_event_identity_kind_or_time_is_rejected(self):
+        event = self.record(observed(1, 0))[0]
+        for field, value in (("id", "0" * 64), ("kind", "recovered"),
+                             ("stamp", "2026-12-05T00:01:00+05:00")):
+            with self.subTest(field=field):
+                db = sqlite3.connect(self.journal)
+                try:
+                    db.execute(f"UPDATE events SET {field}=? WHERE id=?", (value, event["id"]))
+                    db.commit()
+                finally:
+                    db.close()
+                self.invoke("pending", code=2)
+                self.assertFalse(self.outbox.exists())
+                db = sqlite3.connect(self.journal)
+                try:
+                    db.execute(f"UPDATE events SET id=?, url=?, kind=?, stamp=?", (
+                        event["id"], event["url"], event["kind"], event["utc"]))
+                    db.commit()
+                finally:
+                    db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

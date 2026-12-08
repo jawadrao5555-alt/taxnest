@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import sqlite3
 import sys
 
@@ -15,6 +16,8 @@ EVENT_ID = re.compile(r"[0-9a-f]{64}\Z")
 MAX_RECEIPT_LENGTH = 512
 JOURNAL_TABLES = {"samples", "events", "meta"}
 OUTBOX_TABLES = {"meta", "receipts"}
+TARGETS = runpy.run_path(str(Path(__file__).with_name("check-public-access.py")))["TARGETS"]
+COVERAGE_SCOPE = "monitoring://public-access-evidence"
 
 
 def private_file(path, must_exist=False):
@@ -39,7 +42,27 @@ def open_journal(path):
         db.close()
         raise ValueError
     int(location[0], 16)
+    try:
+        validate_events(db, location[0])
+    except Exception:
+        db.close()
+        raise
     return db
+
+
+def validate_events(db, location_id):
+    """A corrupt private journal must never become an alert payload or receipt."""
+    for event_id, url, kind, stamp in db.execute("SELECT id, url, kind, stamp FROM events"):
+        allowed_kinds = ("coverage_missing", "coverage_resumed") if url == COVERAGE_SCOPE else (
+            ("failed", "recovered") if url in TARGETS else ())
+        if not allowed_kinds or kind not in allowed_kinds or not EVENT_ID.fullmatch(event_id):
+            raise ValueError
+        at = datetime.fromisoformat(stamp)
+        if at.utcoffset() is None or at.astimezone(timezone.utc).isoformat(timespec="microseconds") != stamp:
+            raise ValueError
+        expected = hashlib.sha256(json.dumps([location_id, url, kind, stamp]).encode()).hexdigest()
+        if event_id != expected:
+            raise ValueError
 
 
 def open_outbox(path, destination):

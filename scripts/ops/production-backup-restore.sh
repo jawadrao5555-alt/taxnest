@@ -208,6 +208,23 @@ if ! gzip -t -- "$dump"; then
     echo "ERROR: database dump is not a complete gzip stream." >&2
     exit 1
 fi
+# The archive checksum and gzip CRC prove byte integrity, not that the bytes
+# are a database-relative mysqldump. In particular, a dump made with
+# --databases can contain USE/CREATE DATABASE and escape the named scratch DB.
+# Reject it before CREATE DATABASE. This preflight is deliberately strict;
+# only the format produced by the backup command above is supported.
+if ! gzip -dc -- "$dump" | LC_ALL=C awk '
+    NR == 1 && $0 !~ /^-- (MySQL|MariaDB) dump [0-9]/ { bad = 1 }
+    {
+        statement = toupper($0)
+        if (statement ~ /^[[:space:]]*(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE)([[:space:]]|`)/ || statement ~ /^[[:space:]]*\\[.]/) bad = 1
+        if ($0 ~ /^CREATE TABLE `migrations`[[:space:]]*\(/) migrations = 1
+    }
+    END { if (NR == 0 || bad || !migrations) exit 1 }
+' >/dev/null; then
+    echo "ERROR: database dump structure is unsafe or incomplete for scratch restore." >&2
+    exit 1
+fi
 exists="$(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='${SCRATCH_DB}'")"
 [[ "$exists" == 0 ]] || { echo "ERROR: scratch database already exists; refusing reuse or deletion." >&2; exit 2; }
 mysql --defaults-file="$DB_DEFAULTS" -e "CREATE DATABASE \`${SCRATCH_DB}\`"

@@ -168,11 +168,16 @@ class RestoreArchiveBindingTest(unittest.TestCase):
         result = self.run_restore(archive=unsafe, companion=unsafe + ".sha256")
         self.assert_rejected(result, "canonical absolute path")
 
-    def run_mock_restore(self, inventory, listing_exit=0, valid_dump=True):
+    def run_mock_restore(self, inventory, listing_exit=0, valid_dump=True, sql=None):
         archive_dir = self.root / "archive-fixture"
         archive_dir.mkdir(exist_ok=True)
         dump = archive_dir / "database.sql.gz"
-        dump.write_bytes(gzip.compress(b"", mtime=0) if valid_dump else b"truncated-gzip")
+        valid_sql = (
+            b"-- MariaDB dump 10.19  Distrib synthetic\n"
+            b"CREATE TABLE `invoices` (`id` int);\n"
+            b"CREATE TABLE `migrations` (`id` int);\n"
+        )
+        dump.write_bytes(gzip.compress(valid_sql if sql is None else sql, mtime=0) if valid_dump else b"truncated-gzip")
         digest = hashlib.sha256(dump.read_bytes()).hexdigest()
         (archive_dir / "backup-manifest.tsv").write_text(
             f"{inventory}{digest}  database.sql.gz\n", encoding="utf-8",
@@ -248,6 +253,16 @@ esac
         self.assert_rejected(result, "database dump is not a complete gzip stream")
         self.assertFalse(scratch_created)
         self.assertNotIn("DONE", result.stdout)
+
+    def test_empty_or_database_switching_dump_cannot_reach_scratch_creation(self):
+        for sql in (b"", b"-- MariaDB dump 10.19\nUSE `taxnest`;\nCREATE TABLE `migrations` (`id` int);\n",
+                    b"-- MariaDB dump 10.19\nCREATE DATABASE `taxnest`;\nCREATE TABLE `migrations` (`id` int);\n"):
+            with self.subTest(sql=sql):
+                result, scratch_created = self.run_mock_restore(
+                    "invoices\t2\nmigrations\t1\n", sql=sql,
+                )
+                self.assert_rejected(result, "database dump structure is unsafe or incomplete")
+                self.assertFalse(scratch_created)
 
     def test_restore_rejects_incomplete_or_ambiguous_count_manifest_before_create(self):
         for inventory in (

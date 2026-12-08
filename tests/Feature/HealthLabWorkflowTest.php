@@ -1111,6 +1111,22 @@ class HealthLabWorkflowTest extends TestCase
             'request_key' => (string) Str::uuid(),
         ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
 
+        // A catalogue rename must not freeze a formula whose displayed source
+        // code no longer identifies the selected test. Other tenants are never
+        // consulted while resolving the frozen dependency IDs.
+        $this->patch(route('health.lab.catalogue.update', $tests['A']), [
+            'code' => 'A-RENAMED', 'name' => 'Synthetic source A', 'price' => '10.00', 'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+        $this->postJson(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id,
+            'test_ids' => $tests->pluck('id')->all(),
+            'request_key' => (string) Str::uuid(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+        $this->assertDatabaseCount('health_lab_orders', 0);
+        $this->patch(route('health.lab.catalogue.update', $tests['A']), [
+            'code' => 'A', 'name' => 'Synthetic source A', 'price' => '10.00', 'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+
         $this->post(route('health.lab.orders.store'), [
             'patient_id' => $patient->id,
             'test_ids' => $tests->pluck('id')->all(),

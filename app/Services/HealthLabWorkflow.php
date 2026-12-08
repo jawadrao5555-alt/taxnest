@@ -124,6 +124,7 @@ class HealthLabWorkflow
                     foreach (HealthLabFormula::dependencies($test->formula_definition) as $dependency) {
                         $source = $selectedTests->get($dependency['test_id']);
                         if (!$source || (int) $source->company_id !== (int) $test->company_id
+                            || $source->code !== $dependency['code']
                             || $source->formula_definition !== null) {
                             $this->invalid('test_ids', 'formula_dependency_missing');
                         }

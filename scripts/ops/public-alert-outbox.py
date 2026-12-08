@@ -12,6 +12,7 @@ import sys
 
 DESTINATION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 EVENT_ID = re.compile(r"[0-9a-f]{64}\Z")
+MAX_RECEIPT_LENGTH = 512
 JOURNAL_TABLES = {"samples", "events", "meta"}
 OUTBOX_TABLES = {"meta", "receipts"}
 
@@ -76,7 +77,7 @@ def pending(journal, outbox):
 
 
 def verify_receipt(journal, event_id, receipt):
-    if not EVENT_ID.fullmatch(event_id) or not receipt or len(receipt) > 512:
+    if not EVENT_ID.fullmatch(event_id) or not receipt or len(receipt) > MAX_RECEIPT_LENGTH:
         raise ValueError
     if journal.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone() is None:
         raise ValueError
@@ -119,7 +120,13 @@ def main(argv=None):
     try:
         receipt_hash = None
         if args.command == "ack":
-            receipt = sys.stdin.read(513).rstrip("\r\n")
+            # Read past the maximum receipt and its optional CRLF so extra
+            # input cannot disappear when the terminal line ending is removed.
+            receipt = sys.stdin.read(MAX_RECEIPT_LENGTH + 3)
+            if receipt.endswith("\r\n"):
+                receipt = receipt[:-2]
+            elif receipt.endswith("\n"):
+                receipt = receipt[:-1]
             if "\r" in receipt or "\n" in receipt:
                 raise ValueError
             receipt_hash = verify_receipt(journal, args.event_id, receipt)

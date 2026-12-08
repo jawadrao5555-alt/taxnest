@@ -65,6 +65,19 @@ class OutboxTest(unittest.TestCase):
         self.invoke("ack", "0" * 64, receipt="", code=2)
         self.assertFalse(self.outbox.exists())
 
+    def test_receipt_accepts_exactly_one_line_up_to_the_length_limit(self):
+        event = self.record(observed(1, 0))[0]
+        receipt = "r" * 512
+        for malformed in (receipt + "r", receipt + "\nextra", receipt + "\r\nextra", "receipt\n\n"):
+            with self.subTest(length=len(malformed)):
+                self.invoke("ack", event["id"], receipt=malformed, code=2)
+                self.assertFalse(self.outbox.exists())
+
+        saved, _ = self.invoke("ack", event["id"], receipt=receipt + "\r\n")
+        self.assertTrue(saved["recorded"])
+        replay, _ = self.invoke("ack", event["id"], receipt=receipt)
+        self.assertFalse(replay["recorded"])
+
     def test_unrelated_or_shared_databases_are_rejected(self):
         self.record(observed(1, 0))
         db = sqlite3.connect(self.outbox)

@@ -12,6 +12,7 @@ const device = 'dev-' + 'ba'.repeat(12);
 const base = '/connect/local/v1/invoices/ims';
 const original = 'QA-PRINT-001';
 const idHeader = { 'x-connect-external-invoice-id': original };
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 function begin(server, { method = 'POST', path = base + '/print', headers = idHeader, body } = {}) {
     let req;
@@ -110,7 +111,7 @@ test('third-party original and reprint each need a separate operator confirmatio
         getScope: () => paired, scopeActive: value => value === paired, getPrinter: () => 'Assigned Counter',
         recover: (value, id) => { assert.equal(value, paired); return relay.send('GET', { recoveryId: id, ims: true }); },
         printers: async () => [{ name: 'Assigned Counter' }, { name: 'Other Counter' }],
-        qr: async value => { assert.equal(value, receipt.qr_payload); return 'data:image/png;base64,YQ=='; },
+        qr: async value => { assert.equal(value, receipt.qr_payload); return 'data:image/png;base64,' + png; },
         confirm: async (name, id, signal, fromLocal) => {
             assert.equal(name, 'Assigned Counter'); assert.equal(id, original);
             assert.equal(fromLocal, true); assert.equal(signal.aborted, false); dialogs++; return true;

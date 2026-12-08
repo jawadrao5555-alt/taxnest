@@ -50,7 +50,7 @@ The comparison table below records the latest mergeability and CI snapshot.
 | #320 | Draft | `cf808cd9ea0587a2241412968d38a36129a54e4f` | Planning bulk B07: Security, permissions, privacy, retention and recovery |
 | #321 | Draft | `007070b434b1931f773558d8016185ba99cdf466` | Planning bulk B08: Onboarding, support, updates and accessibility |
 | #328 | Draft | `c182ff8d12a575588555313cbeb7500fbb3eee7a` | Udhaar Book: parked customer-credit and rider settlement contract |
-| #337 | Draft | `cb3bcea0d0a3e6a97a0a2d5c665b7fd489a9bff8` | Admin and whole-SaaS diagnostics implementation kickoff |
+| #337 | Draft / planning tracker; workflow and three focused workstreams represented on main | `cb3bcea0d0a3e6a97a0a2d5c665b7fd489a9bff8` | Admin and whole-SaaS diagnostics implementation kickoff |
 | #338 | Draft | `8202a804a75e36dba3c168c3f4a21ea80eb7f53b` | FBR POS and Digital Invoice remaining integrity kickoff |
 | #373 | Draft | `5b2ba861ebb2c441d412122fef19a1d7c0654261` | Standalone FBR POS fiscal acknowledgement parity |
 | #374 | Draft | `c3a1f6936e48f2ffc13acfc27d1977655a8472c3` | Shared quarterly and semi-annual billing rollout |
@@ -58,8 +58,8 @@ The comparison table below records the latest mergeability and CI snapshot.
 | #377 | Draft / zero source diff; prior-base CI green | `73fd862a972862783963c348a92a1bd92a88ac94` | Isolated TaxNest ERP hospital demo fixture |
 | #378 | Draft | `ca87b15f3c1ec04358f263ff9c94abbaa0214b22` | ERP fiscal flows for FBR POS, PRA POS and DI |
 | #381 | Draft / zero source diff; prior-base CI green | `2fd6bdf32c65d3527af5b0e474101385df00a022` | Refresh Rider delivery list after push and reconnect |
-| #394 | Draft | `f68330a7a6c642f940c4760f000403365e438837` | School/Hospital IMS and DI integration |
-| #395 | Draft | `39ec256c2c116b4cfe236d074b7a918bfe0905ed` | Standalone category UX, reporting and franchise safety |
+| #394 | Draft / focused School and Hospital splits merged; preserved broader source and field acceptance pending | `f68330a7a6c642f940c4760f000403365e438837` | School/Hospital IMS and DI integration |
+| #395 | Draft / Hospital collections represented on main; wider category acceptance pending | `39ec256c2c116b4cfe236d074b7a918bfe0905ed` | Standalone category UX, reporting and franchise safety |
 | #403 | Open / roadmap register | `b5a0e8ff41dd2b2cc5e17ac904122e6e86c55c13` | Audit follow-up and release evidence |
 | #417 | Draft / represented POS slices; wider acceptance pending | `e536ec10690c15387865f1143ad4a4d2807c18d0` | Restaurant POS, onboarding and Rider consolidation |
 | #423 | Draft / planning; commercial rates and lifecycle decisions pending | `c3eccf1ab54affaa853e4993940b700fbf5d934a` | Bulk billing rollout and company lifecycle |
@@ -776,6 +776,13 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 - Rechecked all 460 source heads and dispositions. Two open heads contain current main and 49 are behind, including 15 with GitHub-reported conflicts. No implementation entered this bulk.
 - #563 head `f5c95e467f9d57abbecc1ac328358ae1a8f6721c` failed the Android build during a Maven Central download with HTTP 429. PHPUnit, browser, native MariaDB and the other independent jobs passed. The aggregate validation job also failed. [Attempt 2](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48121456967/attempts/2) completed all eight checks successfully, including the Android build and aggregate validation, on the original head. A new manifest head requires its own full run.
 - Scope remains documentation-only. Restore the prior manifest in a new commit if reconciliation needs rollback. Fix or revert the leave-quota change on #478 if its evidence fails. No source conflict required resolution.
+
+## Superseded implementation and dependency reconciliation — 9 December 2026
+
+- #337 is a planning tracker. Its Live Ops workflow blob matches main exactly. Its purchased-plan, diagnostics and security workstreams [#363](https://github.com/jawadrao5555-alt/taxnest/pull/363), [#364](https://github.com/jawadrao5555-alt/taxnest/pull/364) and [#365](https://github.com/jawadrao5555-alt/taxnest/pull/365) are merged ancestors of current main. The wider plan still needs acceptance. Keep the original source as history.
+- #394 is the preserved broader fiscal tracker. The School and Hospital IMS splits [#396](https://github.com/jawadrao5555-alt/taxnest/pull/396) and [#397](https://github.com/jawadrao5555-alt/taxnest/pull/397) are merged ancestors of current main. This proves ancestry of the focused implementation. Field acceptance, rollout status and any broader original work require their own evidence. Replaying the 52-path historical source would overlap the current implementation.
+- #395 contributes no identified unique Hospital outstanding-balance behavior. Four source blobs already match main. The controller retains the same company/campus-scoped balance calculation, and main retains the feature test for corrupt foreign payments. The later Hospital layout and team wiring differ. Preserve those newer paths. The remaining wider category work and external acceptance stay open.
+- The source table preserves all 460 exact heads. No source branch changed and no conflict was resolved. This commit changes the manifest only. Revert the manifest commit if the reconciliation needs rollback.
 
 ## Daily reconciliation checklist
 

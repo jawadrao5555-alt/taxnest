@@ -8,7 +8,7 @@ Target taxnest.pk for all new installs, public links, APIs and mail. Keep the le
 - [ ] Save both authoritative zones, TTLs, Apache config, mailboxes, aliases, certificates and client versions privately. Verify the HostCry archive and isolated DB/mail restore. Record rollback ownership and renewal dates.
 - [ ] Verify new mailbox delivery, replies, bounce handling, SPF/DKIM alignment and DMARC. Inventory old recipients before deciding on temporary mail routing. Do not assume aliases receive mail with Null MX.
 - [ ] Inventory Desktop, Rider, Caller, Waiter, PWA, DI integrations, callbacks, app updates and bookmarks. Move one outlet at a time. Reconcile browser-origin storage, unsent bills, KOT, cash and callbacks before changing hostname. Never clear old storage or redirect API POSTs blindly.
-- [ ] Verify each device on the new origin, including dormant counters when they return. Compare aggregate traffic and reconcile one real transaction per pilot. Restore the previous endpoint if errors increase, without submitting again.
+- [ ] On the approved test counter, verify the new origin with a synthetic, non-fiscal bill and KOT. Compare aggregate traffic and reconcile existing fiscal acknowledgements from read-only evidence. Record dormant counters separately and verify them when they return. Restore the previous endpoint if errors increase and preserve the queued records and acknowledgements.
 - [ ] Only retire compatibility routes after all dependencies are accounted for, mail and restores pass and a representative traffic window is clear. Preserve domain ownership and HTTPS redirects for residual links. Update the Phase 1 probe expectations at cutover. Record final evidence before closing.
 
 

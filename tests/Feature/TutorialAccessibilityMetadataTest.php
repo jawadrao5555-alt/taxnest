@@ -87,6 +87,10 @@ class TutorialAccessibilityMetadataTest extends TestCase
             ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
             ->assertDontSee($pending);
 
+        file_put_contents($file, "WEBVTT\n\n");
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+        file_put_contents($file, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n\n");
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
         file_put_contents($file, '');
         $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
         file_put_contents($file, 'not a WebVTT track');

@@ -257,10 +257,13 @@ class TutorialVideo extends Model
 
         // A file name alone is not caption evidence. A truncated or incorrect
         // upload must leave the visible "captions pending" status intact.
-        $header = @file_get_contents($file, false, null, 0, 16);
+        $sample = @file_get_contents($file, false, null, 0, 8192);
 
-        return is_string($header)
-            && preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|\r?\n|$)/', $header) === 1;
+        // A WEBVTT header with no spoken caption cues is still an empty
+        // track. Do not advertise it as accessible content to customers.
+        return is_string($sample)
+            && preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|\r?\n|$)/', $sample) === 1
+            && preg_match('/(?:^|\R)(?:\d{2}:)?\d{2}:\d{2}\.\d{3}[ \t]+-->[ \t]+(?:\d{2}:)?\d{2}:\d{2}\.\d{3}[^\r\n]*\R[^\S\r\n]*\S/m', $sample) === 1;
     }
 
     /**

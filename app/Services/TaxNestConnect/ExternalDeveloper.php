@@ -22,8 +22,20 @@ final class ExternalDeveloper
 
     public static function current(object $access): ?object
     {
-        return DB::table(self::TABLE)->where(['access_id' => $access->id, 'access_version' => $access->version])
-            ->whereIn('status', ['awaiting_admin', 'invited', 'active'])->lockForUpdate()->first(['id', 'status']);
+        $vendor = DB::table(self::TABLE)->where(['access_id' => $access->id, 'access_version' => $access->version])
+            ->whereIn('status', ['awaiting_admin', 'invited', 'active'])->lockForUpdate()->first(['id', 'status', 'review_by', 'accept_by']);
+        if ($vendor) {
+            $deadline = match ($vendor->status) {
+                'awaiting_admin' => $vendor->review_by,
+                'invited' => $vendor->accept_by,
+                default => null,
+            };
+            if ($vendor->status !== 'active' && (! $deadline || $deadline <= now()->toDateTimeString())) {
+                $vendor->status = 'expired';
+            }
+        }
+
+        return $vendor;
     }
 
     public static function close(string $id): void

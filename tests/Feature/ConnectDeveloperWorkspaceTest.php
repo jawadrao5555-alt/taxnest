@@ -304,6 +304,30 @@ final class ConnectDeveloperWorkspaceTest extends TestCase
         $this->assertDatabaseHas('connect_api_grants', ['generation' => 2, 'token_hash' => null]);
     }
 
+    public function test_expired_developer_request_has_no_confirmation_control_and_owner_can_request_a_new_credential(): void
+    {
+        [$company, $branch, $owner] = $this->tenant('health');
+        $developer = $this->account($company, $branch, 'health', false);
+        $base = self::URL.'health';
+        $scope = $this->scope($company, $branch);
+        $issue = ['action' => 'issue', 'generation' => '0'];
+        $this->login($owner, $branch);
+        $this->post($base.'/member', $scope + ['decision' => 'assign', 'version' => '0', 'developer_email' => $developer->email])->assertOk();
+        $this->login($developer, $branch);
+        $this->post($base.'/requests', $scope + $issue)->assertOk();
+        $request = DB::table(self::REQUESTS)->sole();
+        $confirm = $base.'/requests/'.$request->id.'/confirm';
+
+        $this->login($owner, $branch);
+        $this->get($base)->assertOk()->assertSee($confirm)->assertSee('Confirm issue request');
+        DB::table(self::REQUESTS)->where('id', $request->id)->update(['expires_at' => now()->subSecond()]);
+        $this->get($base)->assertOk()->assertSeeText('Issue · expired')->assertDontSee($confirm)->assertDontSee('Confirm issue request');
+        $this->post($confirm, $scope)->assertConflict();
+        $this->post($base.'/requests', $scope + $issue)->assertOk()->assertSee('awaiting admin');
+        $this->assertDatabaseHas(self::REQUESTS, ['id' => $request->id, 'status' => 'expired']);
+        $this->assertDatabaseCount('connect_api_grants', 0);
+    }
+
     public function test_disabled_and_production_gates_and_migration_refuses_to_destroy_consent(): void
     {
         [$c,$b,$owner] = $this->tenant('health');

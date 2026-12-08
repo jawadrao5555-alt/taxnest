@@ -225,6 +225,25 @@ final class ConnectExternalDeveloperTest extends TestCase
         $this->post(self::EXT.'/code', ['workspace_id' => $vendor->id, 'developer_email' => $email])->assertOk();
         Mail::assertSentCount(2);
         $this->assertDatabaseHas('connect_developer_vendors', ['id' => $vendor->id, 'session_hash' => null, 'accepted_at' => null]);
+        $this->act($owner, $branch);
+        $this->get(self::OWNER)->assertOk()->assertSee('External invitation status: expired')->assertDontSee($email);
+        $replacement = $this->invite($owner, $branch, $scope, 'replacement@example.test', 1);
+        $this->assertDatabaseHas('connect_developer_vendors', ['id' => $vendor->id, 'status' => 'revoked', 'email_cipher' => null]);
+        self::assertSame('awaiting_admin', $replacement->status);
+        Mail::assertSentCount(2);
+    }
+
+    public function test_invitation_whose_review_window_expired_is_shown_as_expired_to_its_owner(): void
+    {
+        [$owner, $branch, $scope] = $this->owner();
+        $vendor = $this->invite($owner, $branch, $scope, 'unreviewed@example.test');
+        DB::table('connect_developer_vendors')->where('id', $vendor->id)->update(['review_by' => now()->subSecond()]);
+
+        $this->get(self::OWNER)->assertOk()->assertSee('External invitation status: expired')->assertSee('Send a new invitation');
+        $this->assertDatabaseHas('connect_developer_vendors', ['id' => $vendor->id, 'status' => 'awaiting_admin']);
+        $this->admin();
+        $this->get(self::ADMIN)->assertOk()->assertDontSee('unreviewed@example.test');
+        Mail::assertNothingSent();
     }
 
     public function test_public_portal_cannot_open_in_unknown_or_production_runtimes_or_when_disabled(): void

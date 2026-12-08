@@ -99,6 +99,70 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->actingAs($employee, 'hr')->get('/hr/workspaces/'.$workspace->id)->assertForbidden();
     }
 
+    public function test_super_administrator_can_suspend_and_reactivate_a_workspace_without_changing_company_or_membership_state(): void
+    {
+        $this->withoutVite();
+        $company = Company::create([
+            'name' => 'Fictional linked shop', 'ntn' => '7000011', 'product_type' => 'pos',
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $owner = User::factory()->create(['company_id' => $company->id, 'role' => 'company_admin']);
+        $workspace = HrOrganization::create([
+            'name' => 'Fictional suspendable workspace', 'timezone' => 'Asia/Karachi',
+            'status' => 'active', 'linked_company_id' => $company->id,
+        ]);
+        $membership = $workspace->memberships()->create([
+            'user_id' => $owner->id, 'role' => 'owner', 'active' => true,
+        ]);
+        $subscription = Subscription::create([
+            'company_id' => $company->id, 'billing_cycle' => 'annual', 'start_date' => now()->toDateString(),
+            'end_date' => now()->addYear()->toDateString(), 'active' => true, 'final_price' => 19999,
+        ]);
+        $viewer = AdminUser::create([
+            'role' => 'viewer', 'name' => 'Fixture status viewer',
+            'email' => 'status-viewer@example.test', 'password' => 'SyntheticOnly123!',
+        ]);
+        $admin = AdminUser::create([
+            'role' => 'super_admin', 'name' => 'Fixture status approver',
+            'email' => 'status-approver@example.test', 'password' => 'SyntheticOnly123!',
+        ]);
+        $url = '/admin/hr-workspaces/'.$workspace->id.'/status';
+
+        $this->actingAs($viewer, 'admin')->patchJson($url, ['status' => 'suspended'])->assertForbidden();
+        $this->assertSame('active', $workspace->refresh()->status);
+
+        $this->actingAs($admin, 'admin')->get('/admin/hr-workspaces')
+            ->assertOk()->assertSee('Suspend workspace');
+        $this->patch($url, ['status' => 'suspended'])->assertRedirect('/admin/hr-workspaces');
+        $this->patch($url, ['status' => 'suspended'])->assertRedirect('/admin/hr-workspaces');
+
+        $this->assertSame('suspended', $workspace->refresh()->status);
+        $this->assertTrue($membership->refresh()->active);
+        $this->assertTrue($workspace->linkedCompany->is($company));
+        $this->assertDatabaseHas('subscriptions', [
+            'id' => $subscription->id, 'company_id' => $company->id,
+            'active' => true, 'final_price' => 19999,
+        ]);
+        $this->assertDatabaseCount('admin_audit_logs', 1);
+        $this->assertDatabaseHas('admin_audit_logs', [
+            'action' => 'hr_workspace_suspended', 'target_id' => $workspace->id,
+        ]);
+        $this->actingAs($owner, 'hr')->get('/hr/workspaces/'.$workspace->id)->assertForbidden();
+
+        $this->actingAs($admin, 'admin')->get('/admin/hr-workspaces')
+            ->assertOk()->assertSee('Reactivate workspace')->assertDontSee('Workspace sign-in');
+        $this->patch($url, ['status' => 'active'])->assertRedirect('/admin/hr-workspaces');
+        $this->patch($url, ['status' => 'active'])->assertRedirect('/admin/hr-workspaces');
+
+        $this->assertSame('active', $workspace->refresh()->status);
+        $this->assertTrue($membership->refresh()->active);
+        $this->assertDatabaseCount('admin_audit_logs', 2);
+        $this->assertDatabaseHas('admin_audit_logs', [
+            'action' => 'hr_workspace_reactivated', 'target_id' => $workspace->id,
+        ]);
+        $this->actingAs($owner, 'hr')->get('/hr/workspaces/'.$workspace->id)->assertOk();
+    }
+
     public function test_hr_login_requires_an_active_explicit_membership_and_shared_factor(): void
     {
         $workspace = $this->workspace('Fictional factory');

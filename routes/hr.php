@@ -70,6 +70,7 @@ Route::prefix('hr')->name('hr.')->group(function () {
 Route::prefix('admin/hr-workspaces')->middleware('admin.auth')->name('admin.hr.')->controller(HrProvisioningController::class)->group(function () {
     Route::get('/', 'index')->name('index');
     Route::post('/', 'create')->name('store');
+    Route::patch('{organization}/status', 'changeStatus')->whereNumber('organization')->name('status.update');
     Route::get('{organization}/members', 'members')->whereNumber('organization')->name('members.index');
     Route::post('{organization}/members', 'addMember')->whereNumber('organization')->name('members.store');
     Route::patch('{organization}/members/{member}', 'changeMembership')->whereNumber(['organization', 'member'])->name('members.update');

@@ -1458,6 +1458,12 @@ class LiveOpsDiagnosticsService
                 $unknown[] = $label.' process scan.';
             }
         }
+        foreach ($sections['server_health']['systemd'] ?? [] as $unitState) {
+            if (($unitState['availability'] ?? '') !== 'measured') {
+                $unknown[] = 'Service-manager status could not be read from this app host.';
+                break;
+            }
+        }
 
         $queue = $sections['queue_worker_health'] ?? [];
         if (($queue['heartbeat_availability'] ?? '') === 'unknown') {

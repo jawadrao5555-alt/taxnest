@@ -3,6 +3,7 @@
 namespace Tests\Feature\LiveOps;
 
 use App\Services\LiveOps\LiveOpsPlatformHealth;
+use App\Services\LiveOps\LiveOpsDiagnosticsService;
 
 class LiveOpsSystemdObservationTest extends LiveOpsTestCase
 {
@@ -32,5 +33,19 @@ class LiveOpsSystemdObservationTest extends LiveOpsTestCase
             ['unit' => 'httpd', 'active' => null, 'availability' => 'unknown'],
             $observe->invoke($health, 'httpd', 4, "unknown\n")
         );
+    }
+
+    public function test_unreadable_service_manager_reaches_daily_ops_unknown_summary(): void
+    {
+        $diagnostics = app(LiveOpsDiagnosticsService::class);
+        $compose = new \ReflectionMethod($diagnostics, 'composeOverallStatus');
+        $result = $compose->invoke($diagnostics, [
+            'database_health' => ['connection_ok' => true],
+            'server_health' => ['systemd' => [
+                'apache' => ['unit' => 'httpd', 'active' => null, 'availability' => 'unknown'],
+            ]],
+        ]);
+        $this->assertContains('Service-manager status could not be read from this app host.', $result['unknown']);
+        $this->assertNotSame('CRITICAL', $result['status']);
     }
 }

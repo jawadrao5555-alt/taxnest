@@ -1327,7 +1327,7 @@ class LiveOpsDiagnosticsService
                 'company_id' => $id,
                 'name' => $c->name,
                 'sales_evidence' => $evidence[$id],
-                'billing_amount' => round((float) ($b['gross_total'] ?? 0), 2),
+                'billing_amount' => round((float) ($b['net_total'] ?? $b['gross_total'] ?? 0), 2),
                 'bill_count' => (int) ($b['invoice_count'] ?? 0),
                 'successful_bills' => (int) ($b['pra_submitted'] ?? 0),
                 'failed_abnormal' => $praFailed,

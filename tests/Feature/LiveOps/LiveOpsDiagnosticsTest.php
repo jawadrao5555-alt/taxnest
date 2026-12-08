@@ -156,6 +156,31 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         $this->assertStringNotContainsString('Other tenant', json_encode($scoped));
     }
 
+    public function test_daily_ops_owner_cards_show_net_billing_for_each_shop(): void
+    {
+        $withReturn = $this->makeCompany('Daily Return Shop');
+        $salesOnly = $this->makeCompany('Daily Sale Shop');
+        $this->makeTxn($withReturn, ['total_amount' => 200, 'transaction_type' => 'sale']);
+        $this->makeTxn($withReturn, ['total_amount' => 50, 'transaction_type' => 'return']);
+        $this->makeTxn($salesOnly, ['total_amount' => 180, 'transaction_type' => 'sale']);
+
+        $report = app(LiveOpsDiagnosticsService::class)->run('DAILY_OPS', [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $cards = collect($report['data']['owner_company_cards'])->keyBy('company_id');
+
+        $this->assertSame(150.0, $cards[$withReturn]['billing_amount']);
+        $this->assertSame(180.0, $cards[$salesOnly]['billing_amount']);
+        $this->assertSame(1, $cards[$withReturn]['bill_count']);
+        $this->assertSame(380.0, $report['data']['billing_by_company']['totals']['gross_total']);
+        $this->assertSame(330.0, $report['data']['billing_by_company']['totals']['net_total']);
+
+        $plain = app(LiveOpsOwnerReportFormatter::class)->format($report);
+        $this->assertStringContainsString("Daily Return Shop\nBilling: Rs. 150\nBills: 1", $plain['text']);
+        $this->assertStringContainsString("Daily Sale Shop\nBilling: Rs. 180\nBills: 1", $plain['text']);
+    }
+
     public function test_billing_summary_keeps_whole_scope_totals_when_company_detail_is_capped(): void
     {
         config(['live_ops.limits.max_companies_in_report' => 1]);

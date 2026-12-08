@@ -204,6 +204,10 @@ if ! [[ "${checksum_line:0:64}" =~ ^[0-9a-f]{64}$ && "${checksum_line:64}" == " 
     exit 1
 fi
 (cd "$work" && printf '%s\n' "$checksum_line" | sha256sum -c - >/dev/null)
+if ! gzip -t -- "$dump"; then
+    echo "ERROR: database dump is not a complete gzip stream." >&2
+    exit 1
+fi
 exists="$(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='${SCRATCH_DB}'")"
 [[ "$exists" == 0 ]] || { echo "ERROR: scratch database already exists; refusing reuse or deletion." >&2; exit 2; }
 mysql --defaults-file="$DB_DEFAULTS" -e "CREATE DATABASE \`${SCRATCH_DB}\`"

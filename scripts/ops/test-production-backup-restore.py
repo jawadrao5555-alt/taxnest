@@ -168,11 +168,11 @@ class RestoreArchiveBindingTest(unittest.TestCase):
         result = self.run_restore(archive=unsafe, companion=unsafe + ".sha256")
         self.assert_rejected(result, "canonical absolute path")
 
-    def run_mock_restore(self, inventory, listing_exit=0):
+    def run_mock_restore(self, inventory, listing_exit=0, valid_dump=True):
         archive_dir = self.root / "archive-fixture"
         archive_dir.mkdir(exist_ok=True)
         dump = archive_dir / "database.sql.gz"
-        dump.write_bytes(gzip.compress(b"", mtime=0))
+        dump.write_bytes(gzip.compress(b"", mtime=0) if valid_dump else b"truncated-gzip")
         digest = hashlib.sha256(dump.read_bytes()).hexdigest()
         (archive_dir / "backup-manifest.tsv").write_text(
             f"{inventory}{digest}  database.sql.gz\n", encoding="utf-8",
@@ -238,6 +238,14 @@ esac
     def test_failed_archive_listing_cannot_reach_scratch_creation(self):
         result, scratch_created = self.run_mock_restore("invoices\t2\nmigrations\t1\n", listing_exit=1)
         self.assert_rejected(result, "could not list archive members")
+        self.assertFalse(scratch_created)
+        self.assertNotIn("DONE", result.stdout)
+
+    def test_corrupt_dump_cannot_reach_scratch_creation_even_with_matching_manifest_hash(self):
+        result, scratch_created = self.run_mock_restore(
+            "invoices\t2\nmigrations\t1\n", valid_dump=False,
+        )
+        self.assert_rejected(result, "database dump is not a complete gzip stream")
         self.assertFalse(scratch_created)
         self.assertNotIn("DONE", result.stdout)
 

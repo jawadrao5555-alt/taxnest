@@ -17,7 +17,15 @@ fi
 [[ "$(stat -c %a "$CONFIG")" =~ ^[0-6][0-0][0-0]$ ]] || { echo "ERROR: monitoring config is group/world readable." >&2; exit 2; }
 git -C "$ROOT" ls-files --error-unmatch -- "$CONFIG" >/dev/null 2>&1 && { echo "ERROR: monitoring config is tracked." >&2; exit 2; }
 for key in "${required[@]}"; do
-    grep -qE "^${key}=.+" "$CONFIG" || { echo "FAIL: missing $key" >&2; exit 1; }
+    count="$(grep -cE "^${key}=.+" "$CONFIG" || true)"
+    [[ "$count" == 1 ]] || {
+        if [[ "$count" == 0 ]]; then
+            echo "FAIL: missing $key" >&2
+        else
+            echo "FAIL: duplicate $key" >&2
+        fi
+        exit 1
+    }
 done
 grep -Eqi '^(.*PASSWORD|.*TOKEN|.*SECRET|.*PRIVATE_KEY)=' "$CONFIG" && { echo "FAIL: use secret references, not secret values, in monitoring config." >&2; exit 1; }
 echo "PASS: monitoring configuration names are complete; values were not displayed and no endpoint was contacted."

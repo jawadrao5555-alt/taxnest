@@ -149,4 +149,44 @@ class AppVersionApkBackedTest extends TestCase
             File::deleteDirectory($fixture);
         }
     }
+
+    public function test_downloads_withhold_only_the_missing_pos_or_rider_apk(): void
+    {
+        $this->withoutVite();
+        Cache::put('taxnest_agent_latest_release', ['available' => false], 600);
+        $public = app()->publicPath();
+        $fixture = storage_path('framework/testing/downloads-'.bin2hex(random_bytes(8)));
+        File::ensureDirectoryExists($fixture.'/downloads');
+        app()->usePublicPath($fixture);
+
+        try {
+            SystemSetting::set('pos_app_latest_version', '8.9.1');
+            SystemSetting::set('rider_app_latest_version', '8.9.2');
+            $riderPath = FakeApkBuilder::write($fixture.'/downloads/taxnest-rider.apk', '8.9.3');
+
+            $this->get('/download')->assertOk()
+                ->assertSeeText('POS download is temporarily unavailable.')
+                ->assertDontSee('/downloads/taxnest-pos.apk', false)
+                ->assertDontSee('v8.9.1')
+                ->assertSee('/downloads/taxnest-rider.apk', false)
+                ->assertSee('v8.9.3')
+                ->assertDontSeeText('Rider download is temporarily unavailable.');
+
+            File::delete($riderPath);
+            clearstatcache(true, $riderPath);
+            SystemSetting::set('pos_app_latest_version', '');
+            FakeApkBuilder::write($fixture.'/downloads/taxnest-pos.apk', '8.9.4');
+
+            $this->get('/download')->assertOk()
+                ->assertSeeText('Rider download is temporarily unavailable.')
+                ->assertDontSee('/downloads/taxnest-rider.apk', false)
+                ->assertDontSee('v8.9.2')
+                ->assertSee('/downloads/taxnest-pos.apk', false)
+                ->assertDontSee('v8.9.4')
+                ->assertDontSeeText('POS download is temporarily unavailable.');
+        } finally {
+            app()->usePublicPath($public);
+            File::deleteDirectory($fixture);
+        }
+    }
 }

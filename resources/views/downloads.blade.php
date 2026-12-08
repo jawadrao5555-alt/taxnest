@@ -18,14 +18,16 @@
     );
     $fbrPosApkVisible = $fbrPosApkVersion !== '' && is_file($fbrPosApkPath);
     $diApkPath = public_path('downloads/taxnest-di.apk');
-    $posApkSize = is_file($posApkPath) ? $fmtMb(filesize($posApkPath)) : null;
-    $posApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+    $posApkAvailable = is_file($posApkPath);
+    $posApkSize = $posApkAvailable ? $fmtMb(filesize($posApkPath)) : null;
+    $posApkVersion = $posApkAvailable ? \App\Services\ApkManifestReader::advertisedVersion(
         (string) \App\Models\SystemSetting::get('pos_app_latest_version', ''), $posApkPath
-    );
-    $riderApkSize = is_file($riderApkPath) ? $fmtMb(filesize($riderApkPath)) : null;
-    $riderApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
+    ) : '';
+    $riderApkAvailable = is_file($riderApkPath);
+    $riderApkSize = $riderApkAvailable ? $fmtMb(filesize($riderApkPath)) : null;
+    $riderApkVersion = $riderApkAvailable ? \App\Services\ApkManifestReader::advertisedVersion(
         (string) \App\Models\SystemSetting::get('rider_app_latest_version', ''), $riderApkPath
-    );
+    ) : '';
     // DI card: only show when both the APK file exists AND di_app_latest_version is set.
     // This lets us scp the file and owner-test before anything is customer-visible.
     $diApkVersion = \App\Services\ApkManifestReader::advertisedVersion(
@@ -151,7 +153,11 @@
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+{{ $posApkVersion ? ' · v' . $posApkVersion : '' }} · APK{{ $posApkSize ? ' · ' . $posApkSize : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Your complete POS panel on mobile — every team member signs in with their normal login (owner, admin, cashier, waiter, rider) and sees exactly their own screens. Always up to date automatically.</p>
                     <div class="mt-5">
-                        <a href="{{ url('downloads/taxnest-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @if($posApkAvailable)
+                            <a href="{{ url('downloads/taxnest-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @else
+                            <p class="text-sm text-gray-600">POS download is temporarily unavailable.</p>
+                        @endif
                     </div>
                 </div>
 
@@ -225,7 +231,11 @@
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 8+{{ $riderApkVersion ? ' · v' . $riderApkVersion : '' }} · APK{{ $riderApkSize ? ' · ' . $riderApkSize : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For delivery riders — duty on/off, assigned orders and live location sharing while on duty, so the shop can track deliveries on the map in real time.</p>
                     <div class="mt-5">
-                        <a href="{{ url('downloads/taxnest-rider.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @if($riderApkAvailable)
+                            <a href="{{ url('downloads/taxnest-rider.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @else
+                            <p class="text-sm text-gray-600">Rider download is temporarily unavailable.</p>
+                        @endif
                     </div>
                 </div>
             </div>

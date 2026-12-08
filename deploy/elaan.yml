@@ -1,7 +1,6 @@
-title: "Pending Deliveries aur Delivery Board ab alag pehchan mein"
-audience: pos
+title: "TaxNest mein email delivery ki jaanch behtar"
+audience: all
 type: improvement
 points:
-  - "Pending Deliveries se payment ka intezar karne wale delivery bills final karein."
-  - "Delivery Board se rider lagayein, delivery track karein aur rider ki cash settle karein."
-  - "Dono options ab desktop aur mobile par alag naam se nazar aate hain."
+  - "TaxNest Admin ab ek chunay hue email address par test bhej kar delivery check kar sakta hai."
+  - "Aapko apni email settings badalne ki zaroorat nahi."

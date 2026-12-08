@@ -11,6 +11,7 @@ APP_ROOT=""
 DB_DEFAULTS=""
 DB_NAME=""
 ARCHIVE=""
+ARCHIVE_SHA256=""
 SCRATCH_DB=""
 OFFSITE_TARGET=""
 APPROVED=0
@@ -22,6 +23,7 @@ Usage:
     --db-name taxnest --db-defaults-file /absolute/private.cnf [--offsite-target remote:relative/path] [--dry-run]
   bash scripts/ops/production-backup-restore.sh restore --app-root /absolute/taxnest \
     --db-defaults-file /absolute/private.cnf --archive /absolute/backup.7z \
+    --archive-sha256 /absolute/backup.7z.sha256 \
     --scratch-db taxnest_restore_rehearsal_YYYYMMDD [--dry-run]
 
 Execution additionally requires both --execute and
@@ -40,6 +42,7 @@ while [[ $# -gt 0 ]]; do
         --db-defaults-file) DB_DEFAULTS="${2:-}"; shift 2 ;;
         --db-name) DB_NAME="${2:-}"; shift 2 ;;
         --archive) ARCHIVE="${2:-}"; shift 2 ;;
+        --archive-sha256) ARCHIVE_SHA256="${2:-}"; shift 2 ;;
         --scratch-db) SCRATCH_DB="${2:-}"; shift 2 ;;
         --offsite-target) OFFSITE_TARGET="${2:-}"; shift 2 ;;
         --dry-run) DRY_RUN=1; shift ;;
@@ -108,7 +111,10 @@ if [[ "$MODE" == backup ]]; then
     (cd "$work" && "$sevenzip" a -t7z -mhe=on -p -bb0 -- "$archive.part" database.sql.gz backup-manifest.tsv)
     "$sevenzip" t -bb0 -- "$archive.part"
     mv -n -- "$archive.part" "$archive"
-    sha256sum "$archive" >"$archive.sha256"
+    # Store a location-independent companion. Restore requires this exact
+    # basename binding, so a checksum copied from another recovery object
+    # cannot be silently paired with this archive.
+    (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" >"$(basename "$archive").sha256")
     if [[ -n "$OFFSITE_TARGET" ]]; then
         command -v rclone >/dev/null || { echo "ERROR: archive remains local; rclone missing, no offsite copy attempted." >&2; exit 2; }
         rclone copyto -- "$archive" "$OFFSITE_TARGET/$(basename "$archive")"
@@ -119,8 +125,33 @@ if [[ "$MODE" == backup ]]; then
 fi
 
 [[ "$ARCHIVE" = /* && -f "$ARCHIVE" && ! -L "$ARCHIVE" ]] || { echo "ERROR: --archive must be an existing absolute non-symlink file." >&2; exit 2; }
+[[ "$ARCHIVE" == "$(realpath -e -- "$ARCHIVE")" && "$(basename "$ARCHIVE")" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.7z$ ]] || {
+    echo "ERROR: --archive must use its canonical absolute path and a safe .7z basename." >&2
+    exit 2
+}
+[[ "$ARCHIVE_SHA256" == "$ARCHIVE.sha256" && -f "$ARCHIVE_SHA256" && ! -L "$ARCHIVE_SHA256" ]] || {
+    echo "ERROR: --archive-sha256 must be the exact regular non-symlink companion: $ARCHIVE.sha256" >&2
+    exit 2
+}
+[[ "$ARCHIVE_SHA256" == "$(realpath -e -- "$ARCHIVE_SHA256")" ]] || {
+    echo "ERROR: --archive-sha256 must use its canonical absolute path." >&2
+    exit 2
+}
+mapfile -t checksum_lines <"$ARCHIVE_SHA256"
+[[ "${#checksum_lines[@]}" -eq 1 ]] || { echo "ERROR: archive checksum companion must contain exactly one line." >&2; exit 2; }
+checksum_line="${checksum_lines[0]}"
+expected_digest="${checksum_line:0:64}"
+checksum_separator="${checksum_line:64:2}"
+checksum_name="${checksum_line:66}"
+archive_name="$(basename "$ARCHIVE")"
+[[ "$expected_digest" =~ ^[0-9a-f]{64}$ && "$checksum_separator" == "  " && "$checksum_name" == "$archive_name" ]] || {
+    echo "ERROR: archive checksum companion must contain one lowercase SHA-256 bound to the exact archive basename." >&2
+    exit 2
+}
+actual_digest="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
+[[ "$actual_digest" == "$expected_digest" ]] || { echo "ERROR: archive SHA-256 does not match its companion." >&2; exit 1; }
 safe_name "$SCRATCH_DB" && [[ "$SCRATCH_DB" == taxnest_restore_rehearsal_* ]] || { echo "ERROR: scratch DB must start taxnest_restore_rehearsal_." >&2; exit 2; }
-echo "Restore rehearsal plan: archive=$ARCHIVE scratch-db=$SCRATCH_DB (live DB is never named or dropped)"
+echo "Restore rehearsal plan: archive=$ARCHIVE scratch-db=$SCRATCH_DB archive-sha256=verified (live DB is never named or dropped)"
 if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "DRY RUN — no password prompt, database connection, extraction, database creation, or network action. PROPOSED — NOT EXECUTED — OWNER APPROVAL REQUIRED"
     exit 0

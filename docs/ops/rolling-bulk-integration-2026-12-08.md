@@ -77,14 +77,14 @@ The comparison table below records the latest mergeability and CI snapshot.
 | #442 | Draft / plan | `ab88b5f6da42bde12438b84ad213b5436e3f4efb` | FBR SRO 2271 and Annex-C verification |
 | #444 | Draft / phase 1 planning | `5b58fbce7c5cc0447bf1c05072dc6e71ed24f0ee` | Laboratory ERP Phase 1 |
 | #446 | Draft / phase 3 planning | `d4d98b14a616088c39b32af5efcce928b3b697f1` | Laboratory ERP Phase 3 |
-| #447 | Draft / current main; fresh CI, report designer and clinical acceptance pending | `040be8e5338b76cd40d03c066861c5c75146138d` | Laboratory ERP Phase 4 |
+| #447 | Draft / current-main CI green; report designer and clinical acceptance pending | `040be8e5338b76cd40d03c066861c5c75146138d` | Laboratory ERP Phase 4 |
 | #448 | Draft / reusable panels represented on main; wider Phase 5 pending | `8ede7a0374110329c58f5699754a218d5735461b` | Laboratory ERP Phase 5 |
 | #449 | Draft / phase 6 planning | `4df8b7a5914b5793819f5d088ecc96a2fe9948b1` | Laboratory ERP Phase 6 |
 | #451 | Draft / phase 8 planning | `4dc2974a8992386c04e0b694936ca5257e6a938f` | Laboratory ERP Phase 8 |
 | #453 | Draft / phase 10 planning | `1c4002ee9f1152c052dd7b5023b8e652f077fcd0` | Laboratory ERP Phase 10 |
 | #456 | Draft / already merged duplicate | `475904fb6e0c5d9fa7e545fddf452fbc58489eb1` | DI Phase 4 — per-unit and mixed-rate invoices |
 | #472 | Draft / represented by #476 with later main adaptations | `e3a0ca361d30528a635ddbaaeccbce3949723033` | Product Company IDs and Agent pairing |
-| #478 | Draft / current main; fresh CI and HR acceptance pending | `dcb0900b0e2a7b4696db7f42321235a22c355599` | TaxNest HR & Attendance commercial release |
+| #478 | Draft / current-main CI green; HR quota concurrency and commercial acceptance pending | `84114fb36e0686e052ad244e44ff78919ce40199` | TaxNest HR & Attendance commercial release |
 | #481 | Draft / synthetic implementation superseded on main | `8eadf05bcdbdf52c3a2d9115ffa7677a6ced743d` | Enterprise 360 Monitor financial projection |
 | #485 | Draft / register | `f7ccccb88a97d7fc51cf11145f04cb61946f7dbf` | Advanced ERP development and release scopes |
 | #499 | Draft / roadmap | `7419cc0e079703e97f09cd2ad76b90a417a5fdd9` | TaxNest Connect roadmap and safety gates |
@@ -618,14 +618,14 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 | #442 | 38 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45239669796) |
 | #444 | 38 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341735161) |
 | #446 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341847414) |
-| #447 | 0 | blocked | 20 | [in_progress](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107555277) |
+| #447 | 0 | clean | 20 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107555277) |
 | #448 | 21 | dirty | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46477196318) |
 | #449 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341863161) |
 | #451 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341872457) |
 | #453 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341882323) |
 | #456 | 27 | dirty | 23 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909269), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909262), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909237) |
 | #472 | 27 | dirty | 30 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138430), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138484), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138439) |
-| #478 | 0 | blocked | 17 | [queued](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48111090934) |
+| #478 | 0 | clean | 17 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48138339109) |
 | #481 | 22 | dirty | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46239983345) |
 | #485 | 24 | behind | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46128167023) |
 | #499 | 18 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46674536807) |
@@ -768,6 +768,14 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 - #447 remains on `040be8e5338b76cd40d03c066861c5c75146138d`. Its PR verification notes now identify the actual head instead of the older dependency checkpoint. The configurable report designer and clinical acceptance are still outstanding. [Exact-head CI](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107555277) covers the current base.
 - Verified all 460 source heads and dispositions. The only moved source is #478. Two open sources are current, 49 are behind, and 15 of the 49 have GitHub-reported conflicts. No application slice qualified for integration.
 - This bulk update affects only the manifest. No source conflict required resolution. Restore the prior manifest with a new commit on the Draft branch if reconciliation must be rolled back. The HR change remains on its own source branch; if its new regression fails, fix or revert that source commit there and refresh its exact-head CI.
+
+## Leave quota and CI reconciliation — 9 December 2026
+
+- #478 advanced to `84114fb36e0686e052ad244e44ff78919ce40199` from `dcb0900b0e2a7b4696db7f42321235a22c355599`. Annual leave approvals now lock the employee in the same workspace before counting eligible approved days. The added synthetic regression checks two separate reviewers and rejects a second request after the last day is used. It exercises sequential requests. Static review found the existing workspace access check already locks the organization row before reviewers lock their individual requests. The added employee lock adds another lock on that path. Proving a previously unsafe path or a concurrency benefit still requires an overlapping MariaDB test. [Current full checks passed](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48138339109) apply to the new SHA. [Previous full checks](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48111090934) passed on the preceding SHA. [Roadmap evidence](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7528011653).
+- #447 `040be8e5338b76cd40d03c066861c5c75146138d` passed all eight [required checks](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107555277) on current main. The configurable report designer and clinical acceptance remain open.
+- Rechecked all 460 source heads and dispositions. Two open heads contain current main and 49 are behind, including 15 with GitHub-reported conflicts. No implementation entered this bulk.
+- #563 head `f5c95e467f9d57abbecc1ac328358ae1a8f6721c` failed the Android build during a Maven Central download with HTTP 429. PHPUnit, browser, native MariaDB and the other independent jobs passed. The aggregate validation job also failed. [Attempt 2](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48121456967/attempts/2) completed all eight checks successfully, including the Android build and aggregate validation, on the original head. A new manifest head requires its own full run.
+- Scope remains documentation-only. Restore the prior manifest in a new commit if reconciliation needs rollback. Fix or revert the leave-quota change on #478 if its evidence fails. No source conflict required resolution.
 
 ## Daily reconciliation checklist
 

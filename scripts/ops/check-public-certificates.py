@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 TARGETS = runpy.run_path(str(Path(__file__).with_name("check-public-access.py")))["TARGETS"]
 HOSTS = sorted({urlsplit(url).hostname for url in TARGETS})
 WARNING_DAYS = 14
+# OpenSSL's X509_V_ERR_CERT_HAS_EXPIRED can refer to any certificate in the chain.
+CERT_HAS_EXPIRED = 10
 
 
 def inspect(host, now):
@@ -25,8 +27,9 @@ def inspect(host, now):
                    days_left=int(remaining // 86400),
                    state="expired" if remaining <= 0 else
                    "renew_soon" if remaining <= WARNING_DAYS * 86400 else "valid")
-    except ssl.SSLCertVerificationError:
-        row["state"] = "verification_failed"
+    except ssl.SSLCertVerificationError as error:
+        row["state"] = ("certificate_expired" if getattr(error, "verify_code", None) == CERT_HAS_EXPIRED
+                        else "verification_failed")
     except (OSError, KeyError, TypeError, ValueError, OverflowError):
         pass
     return row

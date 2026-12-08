@@ -13,6 +13,21 @@ now = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 class CertificateTest(unittest.TestCase):
     @patch("socket.create_connection")
+    def test_distinguishes_expired_chain_from_other_verification_errors(self, connect):
+        expired = ssl.SSLCertVerificationError("private-expiry-detail")
+        expired.verify_code = 10
+        connect.side_effect = expired
+        self.assertEqual(probe["inspect"]("example.invalid", now), {
+            "host": "example.invalid", "expires_utc": None, "days_left": None,
+            "state": "certificate_expired",
+        })
+
+        mismatch = ssl.SSLCertVerificationError("private-hostname-detail")
+        mismatch.verify_code = 62
+        connect.side_effect = mismatch
+        self.assertEqual(probe["inspect"]("example.invalid", now)["state"], "verification_failed")
+
+    @patch("socket.create_connection")
     @patch("ssl.create_default_context")
     def test_verified_expiry_threshold_and_hostname(self, context, connect):
         wrap = context.return_value.wrap_socket

@@ -76,9 +76,9 @@ separately from the HTTP checks. Keep its JSON outside the HTTP history stream.
 It checks one verified TLS connection per configured hostname with system trust
 and hostname validation. It reports the leaf expiry in UTC and whole days left.
 Exit 1 means at least one host needs attention, including expiry within 14 days,
-verification failure or an unavailable reading. An already expired certificate
-will normally fail verification and have no trusted expiry value. Never disable
-verification to populate that field. One network cannot establish every edge
+verification failure or an unavailable reading. A certificate that expired anywhere
+in the chain is reported as `certificate_expired` with no trusted leaf expiry
+value. Never disable verification to populate that field. One network cannot establish every edge
 certificate. No alerts are sent. Run `python3 scripts/ops/test-public-certificates.py`
 for offline tests with simulated connections.
 

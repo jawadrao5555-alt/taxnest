@@ -70,6 +70,21 @@ final class NativePraSandboxOutcome
         if (! is_array($result) || ($result['binding'] ?? null) !== self::binding($inbox, $attempt)) {
             return null;
         }
+        if (! is_string($result['request_digest'] ?? null)
+            || ! is_string($attempt->request_encrypted ?? null)) {
+            return null;
+        }
+        try {
+            $request = Crypt::decryptString($attempt->request_encrypted);
+            $payload = json_decode($request, true, 32, JSON_THROW_ON_ERROR);
+        } catch (DecryptException | JsonException) {
+            return null;
+        }
+        if (! hash_equals($result['request_digest'], hash('sha256', $request))
+            || ! is_array($payload) || ($payload['USIN'] ?? null) !== $attempt->merchant_reference
+            || ($payload['POSID'] ?? null) !== (int) $attempt->pra_pos_id) {
+            return null;
+        }
         if (($result['status'] ?? null) === 'pra_accepted' && ($result['code'] ?? null) === '100'
             && ($number = FbrPosFiscalResult::number($result['number'] ?? null)) !== null
             && ($attempt->fiscal_key ?? null) === hash('sha256', strtoupper($number))) {

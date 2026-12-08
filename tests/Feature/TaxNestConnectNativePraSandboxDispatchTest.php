@@ -156,8 +156,10 @@ final class TaxNestConnectNativePraSandboxDispatchTest extends TestCase
         $first = (clone $holds)->orderBy('id')->first();
         $other = (clone $holds)->where('id', '!=', $first->id)->first();
         (clone $holds)->where('id', $first->id)->update(['request_encrypted' => $other->request_encrypted]);
+        self::assertSame('verification_pending', $recover('EXT-1')['status']);
         $this->denied(409, fn () => $print('EXT-1'));
         (clone $holds)->where('id', $first->id)->update(['request_encrypted' => $first->request_encrypted]);
+        self::assertSame($receipt, $recover('EXT-1'));
         $envelope = $first->outcome_encrypted;
         DB::table('connect_pra_attempts')->where('outcome_encrypted', null)->update(['outcome_encrypted' => $envelope]);
         self::assertSame('verification_pending', $recover('OTHER-timeout')['status']);

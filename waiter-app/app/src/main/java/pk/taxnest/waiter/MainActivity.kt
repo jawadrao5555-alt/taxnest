@@ -849,7 +849,13 @@ class MainActivity : Activity() {
             web.webChromeClient?.onHideCustomView()
             return
         }
-        if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
+        // A restored WebView may still have pre-migration pages behind the
+        // canonical page. Do not send Back to an old or external host.
+        val history = web.copyBackForwardList()
+        val previous = if (history.currentIndex > 0)
+            history.getItemAtIndex(history.currentIndex - 1)?.url else null
+        if (web.canGoBack() && CanonicalResumeUrl.isCanonical(previous, BASE_HOST))
+            web.goBack() else moveTaskToBack(true)
     }
 
     override fun onDestroy() {

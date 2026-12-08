@@ -1,6 +1,8 @@
 package pk.taxnest.waiter
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanonicalResumeUrlTest {
@@ -22,4 +24,10 @@ class CanonicalResumeUrlTest {
             "invalid url"
         )) assertEquals(saved, start, CanonicalResumeUrl.select(saved, "taxnest.pk", start))
     }
+    @Test fun restoredBackHistoryStaysOnCanonicalHost() {
+        assertTrue(CanonicalResumeUrl.isCanonical("https://taxnest.pk/pos/orders/42", "taxnest.pk"))
+        assertFalse(CanonicalResumeUrl.isCanonical("https://taxnest.com.pk/pos/orders/42", "taxnest.pk"))
+        assertFalse(CanonicalResumeUrl.isCanonical("https://outside.example/", "taxnest.pk"))
+    }
+
 }

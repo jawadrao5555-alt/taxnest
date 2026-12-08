@@ -351,6 +351,22 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
         $this->assertSame(1, $otherCounterA->monitoring['pending_callbacks']);
     }
 
+    public function test_monitoring_schema_failure_does_not_fail_agent_heartbeat(): void
+    {
+        $company = $this->makeCompany();
+        Schema::partialMock()->shouldReceive('hasColumn')
+            ->with('pos_agent_devices', 'monitoring')
+            ->andThrow(new \RuntimeException('transient schema lookup failure'));
+
+        $this->postJson('/api/agent/heartbeat', [
+            'device_uid' => 'counter-a',
+            'version' => '1.9.0',
+            'agent_diagnostics' => ['queue' => ['pending_callbacks' => 3]],
+        ], ['Authorization' => 'Bearer test-agent-key-1209'])->assertOk();
+
+        $this->assertNotNull($company->fresh()->agent_last_seen);
+    }
+
     public function test_authenticated_offline_sample_upload_is_durable_idempotent_and_preserves_settings(): void
     {
         (require database_path('migrations/2026_12_22_090000_create_pra_diagnostic_samples.php'))->up();

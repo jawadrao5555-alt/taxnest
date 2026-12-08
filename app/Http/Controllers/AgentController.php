@@ -164,14 +164,18 @@ class AgentController extends Controller
         if (!$uid || !self::deviceRoutingReady()) {
             return;
         }
-        $throttleKey = 'agent_device_beat_' . $company->id . '_' . md5($uid);
-        $hasDeviceMonitoring = \Illuminate\Support\Facades\Schema::hasColumn('pos_agent_devices', 'monitoring')
-            && (is_array($request->input('agent_diagnostics')) || $request->filled('update_target'));
-        if (empty($extra) && !$hasDeviceMonitoring
-            && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
-            return; // plain last-seen beat already written recently
-        }
         try {
+            // The registry is best-effort telemetry. A schema lookup can fail
+            // during a deploy or DB interruption; it must not fail the agent's
+            // heartbeat or its pending print/sync work.
+            $supportsMonitoring = \Illuminate\Support\Facades\Schema::hasColumn('pos_agent_devices', 'monitoring');
+            $throttleKey = 'agent_device_beat_' . $company->id . '_' . md5($uid);
+            $hasDeviceMonitoring = $supportsMonitoring
+                && (is_array($request->input('agent_diagnostics')) || $request->filled('update_target'));
+            if (empty($extra) && !$hasDeviceMonitoring
+                && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
+                return; // plain last-seen beat already written recently
+            }
             $attrs = ['last_seen_at' => now()] + $extra;
             if ($request->has('local_fbr_ims') && \Illuminate\Support\Facades\Schema::hasColumn('pos_agent_devices', 'local_fbr_ims')) {
                 $candidates = [];
@@ -195,7 +199,7 @@ class AgentController extends Controller
                 $attrs['name'] = mb_substr($pcName, 0, 60);
             }
             $previous = \App\Models\PosAgentDevice::where('company_id', $company->id)->where('device_uid', $uid)->first();
-            if (\Illuminate\Support\Facades\Schema::hasColumn('pos_agent_devices', 'monitoring')) {
+            if ($supportsMonitoring) {
                 $monitoring = $this->deviceMonitoringTelemetry($request, $previous?->monitoring);
                 if ($monitoring !== null) {
                     $attrs['monitoring'] = $monitoring;

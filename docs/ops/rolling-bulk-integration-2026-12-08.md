@@ -790,6 +790,12 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 - The bulk test correction asserts the report's selected company and transaction IDs and checks the sentinel only in saved calculation evidence. Existing tax math and privacy assertions remain. The logged synthetic payload reproduced the old failure and passed the structured check. Wrong company, wrong transaction and wrong amount variants each failed the structured check.
 - The source PR is preserved as merged history. This correction changes one test and this manifest. No application code, fixture values, release workflow or source branch changed. No conflict was resolved. The new exact head requires full CI. Revert just the test correction and its manifest note if reconciliation needs rollback.
 
+## POS quiet-customer fixture correction — 9 December 2026
+
+- Exact source #433 at `7542c242b49405a4a34c142346d528754a857708` merged as `87b726ab6017aadf867528fdecd2d195c1256517`, which already contains the random invoice fixture introduced by ancestor `97c9437bccc3556c07eaeeab081117bff5135550`. The full PHPUnit run on `e628b66413953c6f4dda281e4909570bf1a4a705` failed when that helper generated a duplicate local invoice number. [Failed PHPUnit job](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48179115255/job/147876984442).
+- Use a deterministic per-test sequence in the fixture helper. The same invoice format, unique database constraint and behavioral assertions remain. An isolated in-memory SQLite check reproduced the logged duplicate and inserted all 36 sequential fixtures plus the existing fixed fixture without a collision.
+- The previous #309 assertion correction remains in the bulk. Only the manifest and the quiet-customer test change in this increment. No source branch, runtime, conflict or deployment changes. Revert this fixture correction and its manifest note if reconciliation needs rollback. Full PHP and browser checks are required on the new exact head.
+
 ## Daily reconciliation checklist
 
 - Refresh `main`, open PR list and every moved source head.

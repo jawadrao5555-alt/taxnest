@@ -26,7 +26,8 @@ test('actual owner release predicate skips test-only but retains runtime, depend
 
 test('download source keeps independent gated APKs and safe Caller ID advice', () => {
   const view = readFileSync('resources/views/downloads.blade.php','utf8');
-  assert.match(view, /fbrPosApkVersion !== '' && is_file\(\$fbrPosApkPath\)/);
+  assert.match(view, /\$android\[\$key\] = \$apkReleases->current\(\$key\)/);
+  assert.match(view, /\$fbrPosApkVisible = \$android\['fbrpos'\]\['visible'\]/);
   assert.match(view, /@if\(\$fbrPosApkVisible\)/);
   assert.match(view, /@if\(\$callerPlusApkVisible\)\s*<div id="caller-whatsapp"/);
   assert.match(view, /If Play Protect blocks the installation, keep it on/);

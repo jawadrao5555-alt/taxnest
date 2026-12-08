@@ -96,6 +96,11 @@ class AndroidWebsiteRelease
                     throw ValidationException::withMessages(['apk' => 'Existing APK metadata could not be read.']);
                 }
                 if ($code === $current['code'] && $version === $current['version']) {
+                    $currentHash = $current['sha256'] ?? (string) hash_file('sha256', $current['path']);
+                    if (!hash_equals($currentHash, $sha256)) {
+                        throw ValidationException::withMessages(['apk' => 'This version is already published with different APK bytes. Increase the version and build code before publishing.']);
+                    }
+
                     return ['status' => 'already_current', 'version' => $current['version']];
                 }
                 $recovering = !$current['visible'] && $current['sha256'] === $sha256;

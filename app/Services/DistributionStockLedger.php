@@ -119,6 +119,78 @@ final class DistributionStockLedger
     }
 
     /**
+     * Read-only DS-02 preflight for a proposed goods receipt. Ordered amounts
+     * are supplied by the caller until purchase orders have a durable ledger;
+     * this result is never authority to post stock or a supplier payable.
+     * Conversion factors are current snapshots and must be rechecked under a
+     * write lock by any future posting operation.
+     *
+     * @param array<int, array{unit_id:int, ordered:string, received:string, damaged:string}> $lines
+     * @return array<int, array<string, int|string>>
+     */
+    public function previewGoodsReceipt(User $actor, int $warehouseId, array $lines): array
+    {
+        $companyId = $this->activeAdministratorCompanyId($actor);
+        abort_unless(DB::table('distribution_warehouses')->where('company_id', $companyId)
+            ->where('id', $warehouseId)->exists(), 404);
+        if (count($lines) < 1 || count($lines) > 100 || ! array_is_list($lines)) {
+            throw ValidationException::withMessages(['lines' => 'Choose between 1 and 100 receipt lines.']);
+        }
+
+        $seen = [];
+        $result = [];
+        foreach ($lines as $index => $line) {
+            if (! is_array($line) || ! isset($line['unit_id']) || ! is_int($line['unit_id']) || $line['unit_id'] < 1
+                || ! isset($line['ordered'], $line['received'], $line['damaged'])
+                || ! is_string($line['ordered']) || ! is_string($line['received']) || ! is_string($line['damaged'])) {
+                throw ValidationException::withMessages(['lines' => 'Each receipt line needs a unit and exact quantities.']);
+            }
+            $unitId = $line['unit_id'];
+            if (isset($seen[$unitId])) {
+                throw ValidationException::withMessages(['lines' => 'A unit may appear only once in this preview.']);
+            }
+            $seen[$unitId] = true;
+            $unit = DB::table('distribution_item_units')->where('company_id', $companyId)
+                ->where('id', $unitId)->first(['item_id', 'code', 'base_units_per_unit']);
+            abort_unless($unit, 404);
+            $factor = (int) $unit->base_units_per_unit;
+            if ($factor < 1) {
+                throw ValidationException::withMessages(['lines' => 'The unit conversion is unavailable.']);
+            }
+            try {
+                $ordered = $this->receiptBaseUnits($line['ordered'], $factor);
+                $received = $this->receiptBaseUnits($line['received'], $factor);
+                $damaged = $this->receiptBaseUnits($line['damaged'], $factor);
+            } catch (MathException $exception) {
+                throw ValidationException::withMessages(['lines' => 'Quantities must convert to exact whole base units.']);
+            }
+            if ($ordered < 1 || $damaged > $received) {
+                throw ValidationException::withMessages(['lines' => 'Ordered quantity must be positive and damage cannot exceed receipt.']);
+            }
+            $accepted = $received - $damaged;
+            $result[] = [
+                'line' => $index + 1, 'item_id' => (int) $unit->item_id,
+                'unit_id' => $unitId, 'unit_code' => $unit->code, 'base_units_per_unit' => $factor,
+                'ordered_base_units' => $ordered, 'received_base_units' => $received,
+                'damaged_base_units' => $damaged, 'accepted_base_units' => $accepted,
+                'received_variance_base_units' => $received - $ordered,
+                'variance_base_units' => $accepted - $ordered,
+                'status' => $accepted < $ordered ? 'partial' : ($accepted > $ordered ? 'over' : 'exact'),
+            ];
+        }
+        return $result;
+    }
+
+    private function receiptBaseUnits(string $quantity, int $factor): int
+    {
+        $value = $this->exactQuantity($quantity);
+        if ($value->isNegative()) {
+            throw ValidationException::withMessages(['lines' => 'Receipt quantities cannot be negative.']);
+        }
+        return $value->multipliedBy($factor)->toBigInteger()->toInt();
+    }
+
+    /**
      * Current balance and one newest-first page for a single warehouse and item.
      * The current balance can change between pages; the cursor advances through
      * the immutable movement rows without repeating newer movements.

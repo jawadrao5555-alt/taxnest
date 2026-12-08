@@ -54,6 +54,10 @@ class CloudSyncClient {
                     payload: e.payload,
                 })),
             });
+            // A failed application receipt can still echo submitted IDs. It
+            // does not prove the inbox committed the batch, so keep the same
+            // durable range for an exact retry after the lease is repaired.
+            if (response && response.ok === false) throw new Error('cloud_batch_rejected');
             // A server response is untrusted input. Never allow an ACK for an
             // event that was not in this exact flight to mutate the outbox.
             // Protocol IDs are strings. Coercing a number or a one-element

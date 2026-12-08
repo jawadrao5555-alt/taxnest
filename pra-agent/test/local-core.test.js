@@ -686,6 +686,38 @@ function fakeSafeStorage() {
             }
         }
     });
+    await it('keeps the exact offline range queued when the cloud explicitly rejects a batch', async function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-failed-receipt-'));
+        const store = new EventStore(storeOptions(root));
+        const ids = ['failed-receipt-1', 'failed-receipt-2', 'later-003'];
+        try {
+            ids.forEach(id => store.append(event(id)));
+            let calls = 0;
+            const client = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 2,
+                request: async wire => {
+                    calls++;
+                    assert.deepStrictEqual(wire.events.map(e => e.event_id), ids.slice(0, 2));
+                    return calls === 1
+                        ? { ok: false, error: 'scope_lease_invalid', acknowledged_ids: ids.slice(0, 2) }
+                        : { ok: true, acknowledged_ids: ids.slice(0, 2) };
+                },
+            });
+            assert.strictEqual((await client.sync()).ok, false);
+            assert.strictEqual(client.afterId, null);
+            assert.deepStrictEqual(store.pending(3).map(e => e.id), ids);
+            store.close();
+            const reopened = new EventStore(storeOptions(root));
+            try {
+                client.store = reopened;
+                assert.strictEqual((await client.sync()).sent, 2);
+                assert.deepStrictEqual(reopened.pending(3).map(e => e.id), [ids[2]]);
+            } finally { reopened.close(); }
+        } finally {
+            store.close();
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
     await it('never drains until the heartbeat gate registers this company/device', async function () {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-gated-sync-'));
         const store = new EventStore(storeOptions(root));

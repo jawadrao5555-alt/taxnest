@@ -56,9 +56,11 @@ class AppVersionEndpointTest extends TestCase
         $headers = ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document'];
 
         foreach (['taxnest.com.pk', 'www.taxnest.com.pk', 'www.taxnest.pk'] as $host) {
-            $this->get("https://{$host}/pos/login", $headers)
-                ->assertStatus(302)
-                ->assertRedirect('https://taxnest.pk/pos/login');
+            foreach (['/pos/login', '/fbr-pos/login'] as $path) {
+                $this->get("https://{$host}{$path}", $headers)
+                    ->assertStatus(302)
+                    ->assertRedirect('https://taxnest.pk'.$path);
+            }
         }
     }
 
@@ -75,6 +77,9 @@ class AppVersionEndpointTest extends TestCase
         $this->get('https://taxnest.pk/pos/login', $headers)->assertOk();
         $this->get('https://staging.example.test/pos/login', $headers)->assertOk();
 
+        $this->get('https://taxnest.com.pk/fbr-pos/login', $headers + [
+            'User-Agent' => 'Mozilla/5.0 (Linux; Android 14; wv)',
+        ])->assertOk();
         $this->post($url, [], $headers)->assertSessionHasErrors(['login', 'password']);
     }
 

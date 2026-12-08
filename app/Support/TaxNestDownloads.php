@@ -20,7 +20,7 @@ final class TaxNestDownloads
             : url($path);
     }
 
-    public static function posLoginTarget(): ?string
+    public static function posLoginTarget(string $path): ?string
     {
         $request = request();
 
@@ -35,7 +35,7 @@ final class TaxNestDownloads
             return null;
         }
 
-        return self::ORIGIN.'/pos/login';
+        return self::ORIGIN.$path;
     }
 
     public static function pageTarget(bool $hasPosSession): ?string

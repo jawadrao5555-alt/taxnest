@@ -24,6 +24,11 @@ class FbrPosAuthController extends Controller
         if (Auth::guard('fbrpos')->check()) {
             return $this->redirectToPortal();
         }
+        $target = \App\Support\TaxNestDownloads::posLoginTarget('/fbr-pos/login');
+        if ($target !== null) {
+            return redirect()->away($target, 302, ['Cache-Control' => 'no-store, private']);
+        }
+
         return view('fbr-pos.auth.login');
     }
 

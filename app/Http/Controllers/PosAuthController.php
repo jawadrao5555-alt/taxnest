@@ -23,7 +23,7 @@ class PosAuthController extends Controller
         if (Auth::guard('pos')->check()) {
             return $this->redirectToPortal(Auth::guard('pos')->user());
         }
-        $target = \App\Support\TaxNestDownloads::posLoginTarget();
+        $target = \App\Support\TaxNestDownloads::posLoginTarget('/pos/login');
         if ($target !== null) {
             return redirect()->away($target, 302, ['Cache-Control' => 'no-store, private']);
         }

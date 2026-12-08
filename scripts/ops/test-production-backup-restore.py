@@ -298,6 +298,36 @@ esac
                 self.assert_rejected(result, "database dump structure is unsafe or incomplete")
                 self.assertFalse(scratch_created)
 
+    def test_qualified_table_target_cannot_escape_scratch_database(self):
+        for target in (b"`other_db`.`invoices`", b"`other_db`.invoices"):
+            with self.subTest(target=target):
+                sql = (
+                    b"-- MariaDB dump 10.19\n"
+                    b"CREATE TABLE " + target + b" (`id` int);\n"
+                    b"CREATE TABLE `migrations` (`id` int);\n"
+                )
+                result, scratch_created = self.run_mock_restore(
+                    "invoices\t2\nmigrations\t1\n", sql=sql,
+                )
+                self.assert_rejected(result, "database dump structure is unsafe or incomplete")
+                self.assertFalse(scratch_created)
+
+        for unsafe in (
+            b"CREATE TABLE\n`other_db`.`invoices` (`id` int);",
+            b"DROP TABLE IF EXISTS `other_db`.`invoices`;",
+            b"ALTER TABLE `other_db`.`invoices` ADD COLUMN `x` int;",
+            b"INSERT INTO `other_db`.`invoices` VALUES (1);",
+            b"UPDATE `other_db`.`invoices` SET `id`=1;",
+            b"DELETE FROM `other_db`.`invoices`;",
+        ):
+            with self.subTest(sql=unsafe):
+                sql = b"-- MariaDB dump 10.19\n" + unsafe + b"\nCREATE TABLE `migrations` (`id` int);\n"
+                result, scratch_created = self.run_mock_restore(
+                    "invoices\t2\nmigrations\t1\n", sql=sql,
+                )
+                self.assert_rejected(result, "database dump structure is unsafe or incomplete")
+                self.assertFalse(scratch_created)
+
     def test_restore_rejects_incomplete_or_ambiguous_count_manifest_before_create(self):
         for inventory in (
             "",

@@ -1,6 +1,27 @@
 'use strict';
 
-(() => {
+const printHistoryLabels = {
+  submitting: 'Preparing print', accepted: 'Accepted by Windows', queued: 'In Windows queue',
+  cancelled: 'Cancelled in Windows', printing: 'Printing through Windows', paused: 'Paused in Windows', paper_out: 'Paper out', offline: 'Printer offline',
+  printer_error: 'Windows printer error', unknown: 'Windows result unknown', completed: 'Windows reports completed',
+  pre_spool_failed: 'Failed before Windows accepted the job', no_document: 'No document to print',
+};
+
+function physicalEvidenceNote(job) {
+  if (!job || job.paperConfirmed === true) return '';
+  const attempted = ['accepted', 'queued', 'printing', 'unknown', 'completed', 'cancelled'].includes(job.state);
+  if (!attempted) return '';
+  if (['unknown', 'completed', 'cancelled'].includes(job.state)) {
+    return 'Physical paper not confirmed. Check the printer tray before reprinting.';
+  }
+  return 'Physical paper not confirmed.';
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { physicalEvidenceNote, printHistoryLabels };
+}
+
+if (typeof document !== 'undefined') (() => {
   const byId = id => document.getElementById(id);
   const section = byId('printHistory');
   const status = byId('printHistoryStatus');
@@ -11,18 +32,13 @@
   const windowsButton = byId('openWindowsPrintQueues');
   const search = byId('printHistorySearch');
   const printers = byId('printMonitorPrinters');
-  const labels = {
-    submitting: 'Preparing print', accepted: 'Accepted by Windows', queued: 'In Windows queue',
-    cancelled: 'Cancelled in Windows', printing: 'Printing', paused: 'Paused in Windows', paper_out: 'Paper out', offline: 'Printer offline',
-    printer_error: 'Windows printer error', unknown: 'Result unknown', completed: 'Completed by Windows',
-    pre_spool_failed: 'Failed before Windows accepted the job', no_document: 'No document to print',
-  };
+  const labels = printHistoryLabels;
   const healthLabels = {
     waiting: 'Waiting for Windows print jobs.',
     inactive: 'Start the paired Agent to monitor its Windows print jobs.',
     unsupported: 'Windows print monitoring is available on Windows PCs.',
-    online: 'Windows PrintService history is available.',
-    event_log_unavailable: 'Windows PrintService history is disabled or unavailable. Live queue monitoring continues.',
+    online: 'Windows PrintService history is available. It does not confirm that paper left the printer.',
+    event_log_unavailable: 'Windows PrintService history is disabled or unavailable. Live queue monitoring continues, without physical paper confirmation.',
     queue_unavailable: 'The Windows queue could not be read. Last known job statuses are shown.',
     storage_error: 'Print history could not be saved on this PC.',
   };
@@ -53,7 +69,7 @@
     const query = search.value.trim().toLowerCase();
     const tabs = {
       pending: { button: pendingButton, label: 'Pending', jobs: [] },
-      completed: { button: completedButton, label: 'Completed', jobs: [] },
+      completed: { button: completedButton, label: 'Windows finished', jobs: [] },
       cancelled: { button: cancelledButton, label: 'Cancelled', jobs: [] },
     };
     for (const job of snapshot.jobs) {
@@ -94,6 +110,7 @@
       detail.className = 'last-sync';
       detail.textContent = [
         job.printer || 'No assigned printer', labels[job.state] || job.state,
+        physicalEvidenceNote(job),
         job.stage === 'content_fetch' && 'Document download',
         new Date(job.updatedAt || job.startedAt).toLocaleString(),
       ].filter(Boolean).join(' · ');

@@ -200,7 +200,15 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     stop() { stopped = true; },
     snapshot() {
       trim();
-      return { health, lastChecked, printers, jobs: jobs.map(({ document, ...job }) => ({ ...job })) };
+      // Windows can prove queue/spooler state, but it has no reliable receipt
+      // paper sensor.  Keep that boundary explicit for every persisted attempt
+      // so no UI or caller can treat a 307/COMPLETE signal as physical proof.
+      return {
+        health,
+        lastChecked,
+        printers,
+        jobs: jobs.map(({ document, ...job }) => ({ ...job, paperConfirmed: false })),
+      };
     },
   };
 }

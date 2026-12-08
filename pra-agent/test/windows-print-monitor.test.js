@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { createWindowsPrintMonitor, readWindowsPrintEvidence, statusFromWindows } = require('../src/windows-print-monitor');
+const { physicalEvidenceNote, printHistoryLabels } = require('../src/windows-print-history-ui');
 
 const session = { companyId: '7', serverUrl: 'https://example.invalid/api/agent', deviceUid: 'test-device' };
 const kitchen = { id: 17, transaction_id: 41, restaurant_order_id: 62, type: 'kot', target_printer: 'Kitchen' };
@@ -29,6 +30,7 @@ test('separate queues automatically complete each slip against its own Windows e
   data.jobs = [{ document: kotTag, printer: 'Kitchen', id: 501, flags: 0x40 }];
   data.completed = [{ document: billTag, printer: 'Counter', id: 502 }];
   await monitor.poll();
+  assert.ok(monitor.snapshot().jobs.every(job => job.paperConfirmed === false));
   assert.deepEqual(monitor.snapshot().jobs.map(job => [job.jobId, job.state, job.windowsJobId]), [
     [18, 'completed', 502], [17, 'paper_out', 501],
   ]);
@@ -39,6 +41,16 @@ test('separate queues automatically complete each slip against its own Windows e
   data.completed.push({ document: kotTag, printer: 'Kitchen', id: 501 });
   await monitor.poll();
   assert.equal(monitor.snapshot().jobs[1].state, 'completed');
+});
+
+test('Windows completion never claims physical paper and uncertain reprint requires a tray check', () => {
+  assert.equal(printHistoryLabels.completed, 'Windows reports completed');
+  assert.equal(physicalEvidenceNote({ state: 'accepted', paperConfirmed: false }), 'Physical paper not confirmed.');
+  for (const state of ['unknown', 'completed', 'cancelled']) {
+    assert.match(physicalEvidenceNote({ state, paperConfirmed: false }), /Check the printer tray before reprinting\./);
+  }
+  assert.equal(physicalEvidenceNote({ state: 'completed', paperConfirmed: true }), '');
+  assert.equal(physicalEvidenceNote({ state: 'pre_spool_failed', paperConfirmed: false }), '');
 });
 
 test('a vanished job, wrong queue, or reused Windows job ID cannot establish completion', async t => {

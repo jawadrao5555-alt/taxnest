@@ -57,7 +57,7 @@ mean release-ready; the bulk review applies the rules above.
 | #375 | Draft / duplicate current main | `6369d675812d` | FBR POS APK and safe Caller ID setup advice |
 | #377 | Draft / reconciled; CI pending | `f4c56d8037df` | Isolated TaxNest ERP hospital demo fixture |
 | #378 | Draft | `ca87b15f3c1e` | ERP fiscal flows for FBR POS, PRA POS and DI |
-| #381 | Draft | `0aaeb0099eaf` | Refresh Rider delivery list after push and reconnect |
+| #381 | Draft / duplicate current main | `2fd6bdf32c65` | Refresh Rider delivery list after push and reconnect |
 | #394 | Draft | `f68330a7a6c6` | School/Hospital IMS and DI integration |
 | #395 | Draft | `39ec256c2c11` | Standalone category UX, reporting and franchise safety |
 | #403 | Open / roadmap register | `b5a0e8ff41dd` | Audit follow-up and release evidence |
@@ -99,7 +99,7 @@ mean release-ready; the bulk review applies the rules above.
    tests exist.
 5. Explicit HOLD sources remain excluded until the owner changes the hold.
 
-## Hourly checkpoint — 8 December 2026, 08:35 PKT
+## Hourly checkpoint — 8 December 2026, 09:35 PKT
 
 - #375 reconciled to current main. Its original downloads change is already
   byte-identical on main, so its tree now has zero changed files. Keep as
@@ -110,6 +110,10 @@ mean release-ready; the bulk review applies the rules above.
 - #456 conflict rehearsal produced a tree identical to main. Merged #476 and
   #511 already carry its implementation and regression coverage. No empty
   reconciliation commit was pushed; SN021/SN022 field verification remains.
+- #381 reconciled its sole `applyMePayload` conflict by retaining main's token
+  argument, which is the stricter stale-account-response guard required by the
+  source PR itself. Its complete resolved tree is byte-identical to current
+  main, so it is duplicate/source history only. Fresh exact-head CI is pending.
 - #377 reconciled the already-superseded fixture and retains one bounded test
   isolation change (`RefreshDatabase` to `DatabaseMigrations`). Fresh exact
   CI and manual isolated MariaDB/browser acceptance remain gates.

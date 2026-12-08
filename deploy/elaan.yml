@@ -1,7 +1,7 @@
-title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
+title: "Pending Deliveries aur Delivery Board ab alag pehchan mein"
 audience: pos
 type: improvement
 points:
-  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
-  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
-  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."
+  - "Pending Deliveries se payment ka intezar karne wale delivery bills final karein."
+  - "Delivery Board se rider lagayein, delivery track karein aur rider ki cash settle karein."
+  - "Dono options ab desktop aur mobile par alag naam se nazar aate hain."

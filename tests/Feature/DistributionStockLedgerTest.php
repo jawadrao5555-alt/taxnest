@@ -70,6 +70,8 @@ class DistributionStockLedgerTest extends TestCase
             [array_replace($line, ['received' => '-1'])]), 'lines');
         $this->assertInvalid(fn () => $ledger->previewGoodsReceipt($actor, $warehouse,
             [array_replace($line, ['received' => '0.4'])]), 'lines');
+        $this->assertInvalid(fn () => $ledger->previewGoodsReceipt($actor, $warehouse,
+            [array_replace($line, ['received' => '1E2'])]), 'lines');
         $this->assertDatabaseCount('distribution_stock_movements', 0);
         $this->assertDatabaseCount('distribution_stock_balances', 0);
     }

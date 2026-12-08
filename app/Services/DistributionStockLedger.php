@@ -163,6 +163,13 @@ final class DistributionStockLedger
                 $damaged = $this->receiptBaseUnits($line['damaged'], $factor);
             } catch (MathException $exception) {
                 throw ValidationException::withMessages(['lines' => 'Quantities must convert to exact whole base units.']);
+            } catch (ValidationException $exception) {
+                // Keep preview validation on its public `lines` field even when
+                // the shared stock quantity parser rejects the input first.
+                if (isset($exception->errors()['lines'])) {
+                    throw $exception;
+                }
+                throw ValidationException::withMessages(['lines' => 'Enter exact nonnegative receipt quantities.']);
             }
             if ($ordered < 1 || $damaged > $received) {
                 throw ValidationException::withMessages(['lines' => 'Ordered quantity must be positive and damage cannot exceed receipt.']);

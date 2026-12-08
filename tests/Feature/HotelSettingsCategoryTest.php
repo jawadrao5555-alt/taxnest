@@ -114,6 +114,26 @@ class HotelSettingsCategoryTest extends TestCase
         $this->assertEquals($before, $company->fresh()->getAttributes());
     }
 
+    public function test_browser_paper_check_is_authenticated_non_fiscal_and_does_not_change_shop_settings(): void
+    {
+        [$company, $owner] = $this->fixture(['receipt_printer_size' => '58mm']);
+        $before = $company->fresh()->getAttributes();
+
+        $this->get('/pos/browser-print-check?paper=58mm')->assertRedirect();
+        $this->actingAs($owner, 'pos')->get('/pos/customize')->assertOk()
+            ->assertSee('data-cloud-browser-print-guide', false)
+            ->assertSee('/pos/browser-print-check?paper=58mm', false)
+            ->assertDontSee('downloads/NestPOS-Print-Extension.zip', false);
+        $this->get('/pos/browser-print-check?paper=58mm')->assertOk()
+            ->assertSee('data-browser-print-check="58mm"', false)
+            ->assertSee('No sale, tax invoice, print queue or fiscal submission is created.')
+            ->assertDontSee($company->name)
+            ->assertHeader('Cache-Control', 'private, no-store');
+        $this->get('/pos/browser-print-check?paper=bad')->assertNotFound();
+
+        $this->assertEquals($before, $company->fresh()->getAttributes());
+    }
+
     public function test_enabled_outlet_controls_are_separate_and_preserved(): void
     {
         $flags = PosFeatureService::defaultsForCategory('hotel');

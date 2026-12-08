@@ -72,16 +72,16 @@ safe_name() { [[ "$1" =~ ^[A-Za-z0-9_]+$ ]]; }
 capture_counts() {
     local database="$1" output="$2" tables table count
     if ! tables="$(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT table_name FROM information_schema.tables WHERE table_schema='${database}' AND table_type='BASE TABLE' ORDER BY table_name")"; then
-        echo "ERROR: could not list source database tables." >&2
+        echo "ERROR: could not list database tables for $database." >&2
         return 1
     fi
     if [[ -z "$tables" ]]; then
-        echo "ERROR: source database has no visible base tables." >&2
+        echo "ERROR: database $database has no visible base tables." >&2
         return 1
     fi
     : >"$output"
     while IFS= read -r table; do
-        [[ "$table" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ERROR: unexpected table identifier in source database." >&2; return 1; }
+        [[ "$table" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ERROR: unexpected table identifier in $database." >&2; return 1; }
         count="$(mysql --defaults-file="$DB_DEFAULTS" -N -B "$database" -e "SELECT COUNT(*) FROM \`${table}\`")"
         [[ "$count" =~ ^[0-9]+$ ]] || { echo "ERROR: could not obtain exact row count for $table." >&2; return 1; }
         printf '%s\t%s\n' "$table" "$count" >>"$output"
@@ -190,15 +190,26 @@ manifest="$work/backup-manifest.tsv"
     echo "ERROR: extracted archive has unexpected files or member placement." >&2
     exit 1
 }
-(cd "$work" && grep -E '^[0-9a-f]{64}  database\.sql\.gz$' "$manifest" | sha256sum -c - >/dev/null)
+checksum_line="$(tail -n 1 "$manifest")"
+if ! [[ "${checksum_line:0:64}" =~ ^[0-9a-f]{64}$ && "${checksum_line:64}" == "  database.sql.gz" ]] ||
+    ! head -n -1 "$manifest" | LC_ALL=C awk -F '\t' '
+        NF != 2 || $1 !~ /^[A-Za-z0-9_]+$/ || $2 !~ /^[0-9]+$/ || seen[$1]++ { exit 1 }
+        { print $0 }
+        END { if (!seen["migrations"]) exit 1 }
+    ' >"$work/counts-expected.tsv"; then
+    echo "ERROR: manifest must contain unique table counts, including migrations, followed by one dump checksum." >&2
+    exit 1
+fi
+(cd "$work" && printf '%s\n' "$checksum_line" | sha256sum -c - >/dev/null)
 exists="$(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='${SCRATCH_DB}'")"
 [[ "$exists" == 0 ]] || { echo "ERROR: scratch database already exists; refusing reuse or deletion." >&2; exit 2; }
 mysql --defaults-file="$DB_DEFAULTS" -e "CREATE DATABASE \`${SCRATCH_DB}\`"
 gzip -dc -- "$dump" | mysql --defaults-file="$DB_DEFAULTS" "$SCRATCH_DB"
-mysql --defaults-file="$DB_DEFAULTS" -N -B "$SCRATCH_DB" -e 'SELECT COUNT(*) FROM migrations' >/dev/null
-while IFS=$'\t' read -r table expected; do
-    [[ "$table" =~ ^[A-Za-z0-9_]+$ && "$expected" =~ ^[0-9]+$ ]] || continue
-    actual="$(mysql --defaults-file="$DB_DEFAULTS" -N -B "$SCRATCH_DB" -e "SELECT COUNT(*) FROM \`${table}\`")"
-    [[ "$actual" == "$expected" ]] || { echo "ERROR: row-count mismatch for $table (expected $expected, got $actual)." >&2; exit 1; }
-done <"$manifest"
+capture_counts "$SCRATCH_DB" "$work/counts-restored.tsv"
+LC_ALL=C sort -o "$work/counts-restored.tsv" "$work/counts-restored.tsv"
+LC_ALL=C sort -o "$work/counts-expected.tsv" "$work/counts-expected.tsv"
+cmp -s "$work/counts-expected.tsv" "$work/counts-restored.tsv" || {
+    echo "ERROR: restored table inventory or row counts differ from the backup manifest." >&2
+    exit 1
+}
 echo "DONE: scratch restore loaded; migration state and exact per-table row counts match. This script deliberately leaves the scratch database intact."

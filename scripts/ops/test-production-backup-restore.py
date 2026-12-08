@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Offline restore-input boundary tests; no database or archive tool is used."""
 
+import gzip
 import hashlib
 import os
 from pathlib import Path
+import pty
 import subprocess
 import tempfile
 import unittest
@@ -88,8 +90,8 @@ class RestoreArchiveBindingTest(unittest.TestCase):
 
         dump_called = self.root / "dump-called"
         for status, expected_error in (
-            ("1", "could not list source database tables"),
-            ("0", "source database has no visible base tables"),
+            ("1", "could not list database tables for taxnest_fixture"),
+            ("0", "database taxnest_fixture has no visible base tables"),
         ):
             with self.subTest(inventory_exit=status):
                 result = subprocess.run(
@@ -165,6 +167,102 @@ class RestoreArchiveBindingTest(unittest.TestCase):
         (self.root / "child").mkdir()
         result = self.run_restore(archive=unsafe, companion=unsafe + ".sha256")
         self.assert_rejected(result, "canonical absolute path")
+
+    def run_mock_restore(self, inventory):
+        archive_dir = self.root / "archive-fixture"
+        archive_dir.mkdir(exist_ok=True)
+        dump = archive_dir / "database.sql.gz"
+        dump.write_bytes(gzip.compress(b"", mtime=0))
+        digest = hashlib.sha256(dump.read_bytes()).hexdigest()
+        (archive_dir / "backup-manifest.tsv").write_text(
+            f"{inventory}{digest}  database.sql.gz\n", encoding="utf-8",
+        )
+        mock_bin = self.root / "bin"
+        mock_bin.mkdir(exist_ok=True)
+        for name, body in {
+            "7zz": """
+case "$1" in
+    i) echo 7zAES ;;
+    t) exit 0 ;;
+    l) printf 'Path = synthetic.7z\nPath = backup-manifest.tsv\nPath = database.sql.gz\n' ;;
+    x) cp -- "$ARCHIVE_FIXTURE/"* "${3#-o}/" ;;
+    *) exit 20 ;;
+esac
+""",
+            "mysql": """
+case "${*: -1}" in
+    "SELECT COUNT(*) FROM information_schema.schemata "*) echo 0 ;;
+    "CREATE DATABASE "*) touch "$SCRATCH_CREATED" ;;
+    taxnest_restore_rehearsal_fixture) cat >/dev/null ;;
+    "SELECT table_name FROM information_schema.tables "*) printf 'invoices\nmigrations\n' ;;
+    'SELECT COUNT(*) FROM `invoices`') echo 2 ;;
+    'SELECT COUNT(*) FROM `migrations`') echo 1 ;;
+    *) exit 21 ;;
+esac
+""",
+        }.items():
+            tool = mock_bin / name
+            tool.write_text(f"#!/bin/bash\nset -euo pipefail\n{body}\n", encoding="utf-8")
+            tool.chmod(0o700)
+        marker = self.root / "scratch-created"
+        marker.unlink(missing_ok=True)
+
+        master, terminal = pty.openpty()
+        try:
+            result = subprocess.run(
+                [
+                    "bash", str(SCRIPT), "restore",
+                    "--app-root", str(self.app),
+                    "--db-defaults-file", str(self.defaults),
+                    "--archive", str(self.archive),
+                    "--archive-sha256", str(self.companion),
+                    "--scratch-db", "taxnest_restore_rehearsal_fixture",
+                    "--execute", "--owner-approved-production-execution",
+                ],
+                env={
+                    **os.environ,
+                    "PATH": f"{mock_bin}:{os.environ['PATH']}",
+                    "ARCHIVE_FIXTURE": str(archive_dir),
+                    "SCRATCH_CREATED": str(marker),
+                },
+                stdin=terminal,
+                text=True, capture_output=True, check=False, timeout=10,
+            )
+        finally:
+            os.close(terminal)
+            os.close(master)
+        return result, marker.exists()
+
+    def test_restore_rejects_incomplete_or_ambiguous_count_manifest_before_create(self):
+        for inventory in (
+            "",
+            "invoices\t2\n",
+            "migrations\t1\ninvoices\tbroken\n",
+            "migrations\t1\ninvoices\t2\ninvoices\t2\n",
+        ):
+            with self.subTest(inventory=inventory):
+                result, scratch_created = self.run_mock_restore(inventory)
+                self.assert_rejected(result, "manifest must contain")
+                self.assertFalse(scratch_created)
+                self.assertNotIn("DONE", result.stdout)
+
+    def test_restore_cannot_confirm_different_table_inventory_or_count(self):
+        for inventory in (
+            "migrations\t1\n",
+            "migrations\t1\ninvoices\t2\nunrestored\t0\n",
+            "migrations\t1\ninvoices\t3\n",
+        ):
+            with self.subTest(inventory=inventory):
+                result, scratch_created = self.run_mock_restore(inventory)
+                self.assertTrue(scratch_created)
+                self.assert_rejected(result, "table inventory or row counts differ")
+                self.assertNotIn("DONE", result.stdout)
+
+    def test_restore_reports_success_when_full_inventory_matches(self):
+        result, scratch_created = self.run_mock_restore("migrations\t1\ninvoices\t2\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(scratch_created)
+        self.assertIn("DONE", result.stdout)
 
 
 if __name__ == "__main__":

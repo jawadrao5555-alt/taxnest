@@ -12,6 +12,10 @@ recorded companion. It does not prove archive structure or password validity,
 offsite retention, isolated restore success, current application compatibility,
 tenant/ledger/outbox reconciliation, writer fencing, recovery time or data loss.
 
+An executed scratch restore validates the checksum and complete, unique
+table-count manifest before creating the scratch database. It reports success
+only when the imported base table names and row counts all match the manifest.
+
 Before treating any copied archive set as recovery coverage, prepare a
 sanitized TSV inventory with one `source` and one `offsite` record for each of
 `database`, `uploads`, `application_config`, `web_config`, `tls_config` and

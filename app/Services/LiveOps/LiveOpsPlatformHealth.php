@@ -397,6 +397,15 @@ class LiveOpsPlatformHealth
         }
     }
 
+    public function resourceSample(): array
+    {
+        return [
+            'load' => $this->cpu()['load']['1m'] ?? null,
+            'memory' => $this->memory()['used_pct'] ?? null,
+            'disk' => $this->disk()['used_pct'] ?? null,
+        ];
+    }
+
     private function cpu(): array
     {
         $load = null;
@@ -559,20 +568,38 @@ class LiveOpsPlatformHealth
             return ['unit' => $unit, 'active' => null, 'availability' => 'unknown'];
         }
 
-        $cmd = [$bin, 'is-active', '--quiet', $unit];
+        // The exit code alone is ambiguous: a restricted PHP host can return 1
+        // when systemd's bus is unavailable, even while the service is healthy.
+        $cmd = [$bin, 'is-active', $unit];
         $proc = @proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, null, ['bypass_shell' => true]);
         if (!is_resource($proc)) {
             return ['unit' => $unit, 'active' => null, 'availability' => 'unknown'];
         }
-        foreach ($pipes as $p) {
-            fclose($p);
-        }
+        $status = stream_get_contents($pipes[1], 128);
+        fclose($pipes[1]);
+        // Drain but never include systemctl diagnostics in the owner report.
+        stream_get_contents($pipes[2], 512);
+        fclose($pipes[2]);
         $code = proc_close($proc);
+
+        return $this->systemctlObservation($unit, $code, (string) $status);
+    }
+
+    /** @return array{unit: string, active: ?bool, availability: string} */
+    private function systemctlObservation(string $unit, int $code, string $status): array
+    {
+        $status = trim($status);
+        if ($code === 0 && in_array($status, ['active', 'reloading'], true)) {
+            return ['unit' => $unit, 'active' => true, 'availability' => 'measured'];
+        }
+        if ($code === 3 && in_array($status, ['inactive', 'failed', 'activating', 'deactivating'], true)) {
+            return ['unit' => $unit, 'active' => false, 'availability' => 'measured'];
+        }
 
         return [
             'unit' => $unit,
-            'active' => $code === 0,
-            'availability' => 'measured',
+            'active' => null,
+            'availability' => 'unknown',
         ];
     }
 

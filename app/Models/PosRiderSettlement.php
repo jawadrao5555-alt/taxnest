@@ -22,18 +22,21 @@ class PosRiderSettlement extends Model
         'company_id', 'rider_id', 'settled_by', 'total_amount', 'bill_count', 'notes',
         'outstanding_after', 'allocation', 'panel',
         'receipt_kind', 'receipt_key', 'branch_id', 'business_date',
+        'scope_snapshot',
     ];
 
     protected $casts = [
         'total_amount' => 'decimal:2',
         'outstanding_after' => 'decimal:2',
         'allocation' => 'array',
+        'scope_snapshot' => 'array',
     ];
 
     protected static function booted(): void
     {
         static::updating(function ($receipt) {
             if ($receipt->getOriginal('receipt_kind') === 'shop') throw new \LogicException('Shop cash receipts are immutable.');
+            if ($receipt->isDirty('scope_snapshot')) throw new \LogicException('Settlement scope snapshots are immutable.');
         });
         static::deleting(function ($receipt) {
             if ($receipt->receipt_kind === 'shop') throw new \LogicException('Shop cash receipts are immutable.');

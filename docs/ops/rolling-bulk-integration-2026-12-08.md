@@ -84,7 +84,7 @@ The comparison table below records the latest mergeability and CI snapshot.
 | #453 | Draft / phase 10 planning | `1c4002ee9f1152c052dd7b5023b8e652f077fcd0` | Laboratory ERP Phase 10 |
 | #456 | Draft / already merged duplicate | `475904fb6e0c5d9fa7e545fddf452fbc58489eb1` | DI Phase 4 — per-unit and mixed-rate invoices |
 | #472 | Draft / represented by #476 with later main adaptations | `e3a0ca361d30528a635ddbaaeccbce3949723033` | Product Company IDs and Agent pairing |
-| #478 | Draft / current main; fresh CI and HR acceptance pending | `195ce5d9f2ebe92d1ba0fbfd57d38cea1316fbc0` | TaxNest HR & Attendance commercial release |
+| #478 | Draft / current main; fresh CI and HR acceptance pending | `dcb0900b0e2a7b4696db7f42321235a22c355599` | TaxNest HR & Attendance commercial release |
 | #481 | Draft / synthetic implementation superseded on main | `8eadf05bcdbdf52c3a2d9115ffa7677a6ced743d` | Enterprise 360 Monitor financial projection |
 | #485 | Draft / register | `f7ccccb88a97d7fc51cf11145f04cb61946f7dbf` | Advanced ERP development and release scopes |
 | #499 | Draft / roadmap | `7419cc0e079703e97f09cd2ad76b90a417a5fdd9` | TaxNest Connect roadmap and safety gates |
@@ -618,14 +618,14 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 | #442 | 38 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45239669796) |
 | #444 | 38 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341735161) |
 | #446 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341847414) |
-| #447 | 0 | blocked | 20 | [queued](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107555277) |
+| #447 | 0 | blocked | 20 | [in_progress](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107555277) |
 | #448 | 21 | dirty | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46477196318) |
 | #449 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341863161) |
 | #451 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341872457) |
 | #453 | 38 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341882323) |
 | #456 | 27 | dirty | 23 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909269), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909262), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909237) |
 | #472 | 27 | dirty | 30 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138430), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138484), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138439) |
-| #478 | 0 | blocked | 16 | [queued](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107550528) |
+| #478 | 0 | blocked | 17 | [queued](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48111090934) |
 | #481 | 22 | dirty | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46239983345) |
 | #485 | 24 | behind | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46128167023) |
 | #499 | 18 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46674536807) |
@@ -761,6 +761,13 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 - #434 and #435 source changes are represented in current HR runtime. Replaying them would duplicate older foundation and attendance code. Devices and field acceptance remain open. [roadmap evidence](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7519662906) and [roadmap evidence](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7519696318).
 - #423 remains a planning register with commercial rates and company lifecycle decisions outstanding. #429 records POS follow-ups already represented on main and still needs physical receipt/QR and compatibility evidence. [roadmap evidence](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7519683025) and [roadmap evidence](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7519699395).
 - Safe rollback is forward-only. Restore affected source blobs in a new commit on the relevant Draft if a regression is verified, while keeping its current main baseline. Restore a prior manifest version in a new bulk commit if the inventory needs to be reverted. A green CI run cannot certify clinical, mobile or physical device acceptance.
+
+## Source checkpoint — 8 December 2026
+
+- #478 moved to `dcb0900b0e2a7b4696db7f42321235a22c355599` after `195ce5d9f2ebe92d1ba0fbfd57d38cea1316fbc0`. The guarded source correction refreshes a future shift's saved policy on resave when the effective policy changes. The two-file source diff includes a regression for the saved policy version and workspace isolation. The [roadmap checkpoint](https://github.com/jawadrao5555-alt/taxnest/issues/403#issuecomment-7524160298) records whitespace verification and the protected locks for started or previously used shifts. [Full CI](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48111090934) is bound to the new head and current main. HR commercial, mobile and device acceptance remain open.
+- #447 remains on `040be8e5338b76cd40d03c066861c5c75146138d`. Its PR verification notes now identify the actual head instead of the older dependency checkpoint. The configurable report designer and clinical acceptance are still outstanding. [Exact-head CI](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48107555277) covers the current base.
+- Verified all 460 source heads and dispositions. The only moved source is #478. Two open sources are current, 49 are behind, and 15 of the 49 have GitHub-reported conflicts. No application slice qualified for integration.
+- This bulk update affects only the manifest. No source conflict required resolution. Restore the prior manifest with a new commit on the Draft branch if reconciliation must be rolled back. The HR change remains on its own source branch; if its new regression fails, fix or revert that source commit there and refresh its exact-head CI.
 
 ## Daily reconciliation checklist
 

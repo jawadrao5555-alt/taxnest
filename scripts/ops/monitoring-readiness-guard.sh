@@ -17,12 +17,15 @@ fi
 [[ "$(stat -c %a "$CONFIG")" =~ ^[0-6][0-0][0-0]$ ]] || { echo "ERROR: monitoring config is group/world readable." >&2; exit 2; }
 git -C "$ROOT" ls-files --error-unmatch -- "$CONFIG" >/dev/null 2>&1 && { echo "ERROR: monitoring config is tracked." >&2; exit 2; }
 for key in "${required[@]}"; do
-    count="$(grep -cE "^${key}=.+" "$CONFIG" || true)"
-    [[ "$count" == 1 ]] || {
+    count="$(grep -cE "^${key}=" "$CONFIG" || true)"
+    populated="$(grep -cE "^${key}=.+" "$CONFIG" || true)"
+    [[ "$count" == 1 && "$populated" == 1 ]] || {
         if [[ "$count" == 0 ]]; then
             echo "FAIL: missing $key" >&2
-        else
+        elif [[ "$count" != 1 ]]; then
             echo "FAIL: duplicate $key" >&2
+        else
+            echo "FAIL: empty $key" >&2
         fi
         exit 1
     }

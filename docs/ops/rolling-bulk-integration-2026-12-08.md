@@ -784,6 +784,12 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 - #395 contributes no identified unique Hospital outstanding-balance behavior. Four source blobs already match main. The controller retains the same company/campus-scoped balance calculation, and main retains the feature test for corrupt foreign payments. The later Hospital layout and team wiring differ. Preserve those newer paths. The remaining wider category work and external acceptance stay open.
 - The source table preserves all 460 exact heads. No source branch changed and no conflict was resolved. This commit changes the manifest only. Revert the manifest commit if the reconciliation needs rollback.
 
+## Live Ops diagnostic test correction — 9 December 2026
+
+- In-scope source #309 at `cacf1b188e9304217f16dc3f9bb701f07a6262c2` merged as `d49aef650a8c3726b5871c09be0b482c003ce816`. Its invoice diagnostic fixture assertion inspected the entire encoded report for the other company's sentinel amount. The full PHPUnit run on `006628397c29fda1da53f3dc62b9ce52df7823ba` found those digits in the unrelated artifact digest. [Failed PHPUnit job](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48157925312/job/147802285666).
+- The bulk test correction asserts the report's selected company and transaction IDs and checks the sentinel only in saved calculation evidence. Existing tax math and privacy assertions remain. The logged synthetic payload reproduced the old failure and passed the structured check. Wrong company, wrong transaction and wrong amount variants each failed the structured check.
+- The source PR is preserved as merged history. This correction changes one test and this manifest. No application code, fixture values, release workflow or source branch changed. No conflict was resolved. The new exact head requires full CI. Revert just the test correction and its manifest note if reconciliation needs rollback.
+
 ## Daily reconciliation checklist
 
 - Refresh `main`, open PR list and every moved source head.

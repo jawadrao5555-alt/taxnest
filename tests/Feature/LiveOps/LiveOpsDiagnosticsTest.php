@@ -136,7 +136,9 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         $this->assertTrue($report['data']['recalculation']['matches_saved_snapshot']);
         $this->assertTrue($report['data']['finding']['card_save_confirmed_from_saved_snapshot']);
         $this->assertFalse($report['data']['privacy']['customer_details_returned']);
-        $this->assertStringNotContainsString('9999', json_encode($report));
+        $this->assertSame($pizza, $report['data']['company']['id']);
+        $this->assertSame($bill, $report['data']['invoice']['transaction_id']);
+        $this->assertStringNotContainsString('9999', json_encode($report['data']['saved_calculation'], JSON_THROW_ON_ERROR));
     }
 
     public static function unavailableInvoiceEvidence(): array

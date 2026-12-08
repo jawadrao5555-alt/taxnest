@@ -56,6 +56,19 @@ monitor_config="$monitor_fixture/monitoring.env"
 } >"$monitor_config"
 chmod 600 "$monitor_config"
 bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null
+sed -i 's/^ALERT_ROUTE=.*/ALERT_ROUTE=   /' "$monitor_config"
+if bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null 2>&1; then
+    echo "FAIL: monitoring readiness accepted a whitespace-only alert route" >&2
+    exit 1
+fi
+sed -i 's/^ALERT_ROUTE=.*/ALERT_ROUTE=private-reference/' "$monitor_config"
+sed -i 's/^QUEUE_LAG_SOURCE=.*/QUEUE_LAG_SOURCE=\r/' "$monitor_config"
+if bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null 2>&1; then
+    echo "FAIL: monitoring readiness accepted an empty CRLF metric source" >&2
+    exit 1
+fi
+sed -i 's/^QUEUE_LAG_SOURCE=.*/QUEUE_LAG_SOURCE=private-reference/' "$monitor_config"
+bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null
 printf 'ALERT_ROUTE=\n' >>"$monitor_config"
 if bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null 2>&1; then
     echo "FAIL: monitoring readiness accepted a duplicate empty required key" >&2

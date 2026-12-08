@@ -18,7 +18,10 @@ fi
 git -C "$ROOT" ls-files --error-unmatch -- "$CONFIG" >/dev/null 2>&1 && { echo "ERROR: monitoring config is tracked." >&2; exit 2; }
 for key in "${required[@]}"; do
     count="$(grep -cE "^${key}=" "$CONFIG" || true)"
-    populated="$(grep -cE "^${key}=.+" "$CONFIG" || true)"
+    # A value made only of spaces (or a CR from an empty CRLF line) is not a
+    # usable private reference. Permit surrounding whitespace when a real
+    # non-whitespace character is present.
+    populated="$(grep -cE "^${key}=[[:space:]]*[^[:space:]]" "$CONFIG" || true)"
     [[ "$count" == 1 && "$populated" == 1 ]] || {
         if [[ "$count" == 0 ]]; then
             echo "FAIL: missing $key" >&2

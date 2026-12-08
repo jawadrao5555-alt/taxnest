@@ -127,23 +127,36 @@ def record(db, max_gap_seconds, as_of, since=None):
 
         gap = timedelta(seconds=max_gap_seconds)
         previous = previous_sample or start
+        latest_gap_event = db.execute(
+            "SELECT kind FROM events WHERE url=? AND kind IN ('coverage_missing', 'coverage_resumed') "
+            "ORDER BY stamp DESC, id DESC LIMIT 1", (SCOPE,)).fetchone()
+        gap_open = latest_gap_event == ("coverage_missing",)
         for index, current in enumerate(stamps):
             threshold = previous + gap
             if current > threshold:
-                add_event(db, location_id, "coverage_missing", threshold, created)
+                if not gap_open:
+                    add_event(db, location_id, "coverage_missing", threshold, created)
                 add_event(db, location_id, "coverage_resumed", current, created)
-            elif index == 0 and saved_check is not None and parse_stamp(saved_check[0]) > threshold:
+                gap_open = False
+            elif (index == 0 and saved_check is not None
+                  and parse_stamp(saved_check[0]) > threshold
+                  and current + gap >= parse_stamp(saved_check[0])
+                  and gap_open):
                 # A sample collected on time can be ingested after a gap alert.
-                # Close that alert after its timestamp, even if the sample predates it.
+                # Close that alert only when the late sample would have covered
+                # the previously checked instant. An older sample cannot prove
+                # that the monitor had recovered then.
                 key = event_id(location_id, "coverage_missing", fixed(threshold))
                 saved = db.execute("SELECT url, kind, stamp FROM events WHERE id=?", (key,)).fetchone()
                 if saved != (SCOPE, "coverage_missing", fixed(threshold)):
                     raise ValueError
                 resumed_at = threshold + timedelta(microseconds=1)
                 add_event(db, location_id, "coverage_resumed", resumed_at, created)
+                gap_open = False
             previous = current
-        if end - previous > gap:
+        if end - previous > gap and not gap_open:
             add_event(db, location_id, "coverage_missing", previous + gap, created)
+            gap_open = True
 
         if stamps:
             sample_value = fixed(stamps[-1])

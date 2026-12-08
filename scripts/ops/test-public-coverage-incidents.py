@@ -64,6 +64,29 @@ class CoverageIncidentTest(unittest.TestCase):
         self.assertGreater(resumed[0]["utc"], missing[0]["utc"])
         self.assertEqual(self.coverage("2026-12-05T00:02:20+00:00"), [])
 
+    def test_stale_late_sample_cannot_falsely_clear_or_duplicate_an_outage(self):
+        self.observe(observed(1))
+        missing = self.coverage("2026-12-05T00:02:10+00:00")
+        self.assertEqual([event["kind"] for event in missing], ["coverage_missing"])
+
+        stale = observed(2)
+        stale["utc"] = "2026-12-05T00:01:01+00:00"
+        self.observe(stale)
+        self.assertEqual(self.coverage("2026-12-05T00:02:15+00:00"), [])
+        self.assertEqual(self.coverage("2026-12-05T00:02:20+00:00"), [])
+
+        self.observe(observed(3))
+        resumed = self.coverage("2026-12-05T00:03:30+00:00")
+        self.assertEqual([event["kind"] for event in resumed], ["coverage_resumed"])
+        db = sqlite3.connect(self.journal)
+        try:
+            self.assertEqual(db.execute(
+                "SELECT kind FROM events WHERE url='monitoring://public-access-evidence' "
+                "ORDER BY stamp").fetchall(),
+                [("coverage_missing",), ("coverage_resumed",)])
+        finally:
+            db.close()
+
     def test_internal_gap_and_current_silence_are_reconstructed_once(self):
         self.observe(observed(1))
         self.observe(observed(4))

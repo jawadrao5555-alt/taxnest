@@ -514,6 +514,13 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
 
         $this->assertContains($daily['data']['overall']['status'], ['PARTIAL', 'ATTENTION', 'CRITICAL']);
         $this->assertFalse($daily['data']['coverage']['complete']);
+        $this->assertSame(0, $daily['data']['coverage']['fully_checked_features']);
+        $this->assertFalse($daily['data']['coverage']['retention_verified']);
+        $this->assertSame(20, $daily['data']['coverage']['registered_feature_families']);
+        $families = collect($daily['data']['coverage']['features'])->pluck('product')->unique()->all();
+        foreach (['pos', 'di', 'fbrpos', 'health', 'erp', 'admin', 'shared'] as $family) {
+            $this->assertContains($family, $families);
+        }
         $this->assertArrayHasKey('server_health', $daily['data']);
         $this->assertArrayHasKey('application_health', $daily['data']);
         $this->assertArrayHasKey('database_health', $daily['data']);

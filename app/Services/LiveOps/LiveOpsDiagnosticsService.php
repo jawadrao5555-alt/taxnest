@@ -1235,7 +1235,9 @@ class LiveOpsDiagnosticsService
             }
         }
         $operationalOverall = $overall;
-        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment();
+        // Fleet Daily Ops must expose the unmeasured SaaS families too; POS
+        // cards alone are not a platform-wide coverage assessment.
+        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment(null, null);
         if ($overall['status'] === 'GREEN') {
             $overall['status'] = 'PARTIAL';
         }

@@ -70,14 +70,22 @@ find_7zip() {
 }
 safe_name() { [[ "$1" =~ ^[A-Za-z0-9_]+$ ]]; }
 capture_counts() {
-    local database="$1" output="$2" table count
+    local database="$1" output="$2" tables table count
+    if ! tables="$(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT table_name FROM information_schema.tables WHERE table_schema='${database}' AND table_type='BASE TABLE' ORDER BY table_name")"; then
+        echo "ERROR: could not list source database tables." >&2
+        return 1
+    fi
+    if [[ -z "$tables" ]]; then
+        echo "ERROR: source database has no visible base tables." >&2
+        return 1
+    fi
     : >"$output"
     while IFS= read -r table; do
         [[ "$table" =~ ^[A-Za-z0-9_]+$ ]] || { echo "ERROR: unexpected table identifier in source database." >&2; return 1; }
         count="$(mysql --defaults-file="$DB_DEFAULTS" -N -B "$database" -e "SELECT COUNT(*) FROM \`${table}\`")"
         [[ "$count" =~ ^[0-9]+$ ]] || { echo "ERROR: could not obtain exact row count for $table." >&2; return 1; }
         printf '%s\t%s\n' "$table" "$count" >>"$output"
-    done < <(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT table_name FROM information_schema.tables WHERE table_schema='${database}' AND table_type='BASE TABLE' ORDER BY table_name")
+    done <<<"$tables"
 }
 backup_dir="$ROOT/storage/backups"
 [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { echo "ERROR: exact backup directory is absent or a symlink: $backup_dir" >&2; exit 2; }

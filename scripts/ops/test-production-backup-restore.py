@@ -74,6 +74,44 @@ class RestoreArchiveBindingTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("PROPOSED", result.stdout)
 
+    def test_backup_stops_before_dump_if_table_inventory_fails_or_is_empty(self):
+        mock_bin = self.root / "bin"
+        mock_bin.mkdir()
+        for name, body in {
+            "7zz": 'echo 7zAES',
+            "mysqldump": 'touch "$DUMP_CALLED"',
+            "mysql": 'exit "$INVENTORY_EXIT"',
+        }.items():
+            tool = mock_bin / name
+            tool.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+            tool.chmod(0o700)
+
+        dump_called = self.root / "dump-called"
+        for status, expected_error in (
+            ("1", "could not list source database tables"),
+            ("0", "source database has no visible base tables"),
+        ):
+            with self.subTest(inventory_exit=status):
+                result = subprocess.run(
+                    [
+                        "bash", str(SCRIPT), "backup",
+                        "--app-root", str(self.app),
+                        "--db-defaults-file", str(self.defaults),
+                        "--db-name", "taxnest_fixture",
+                        "--execute", "--owner-approved-production-execution",
+                    ],
+                    env={
+                        **os.environ,
+                        "PATH": f"{mock_bin}:{os.environ['PATH']}",
+                        "INVENTORY_EXIT": status,
+                        "DUMP_CALLED": str(dump_called),
+                    },
+                    stdin=subprocess.DEVNULL,
+                    text=True, capture_output=True, check=False,
+                )
+                self.assert_rejected(result, expected_error)
+                self.assertFalse(dump_called.exists())
+
     def test_valid_exact_companion_reaches_dry_run_only_after_digest_verification(self):
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)

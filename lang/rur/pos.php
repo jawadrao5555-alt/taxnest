@@ -1511,7 +1511,7 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'delivered_check' => 'Delivered ✓',
     'delivered_word' => 'Delivered',
     'deliveries' => 'Deliveries',
-    'deliveries_board' => 'Delivery Board',
+    'deliveries_board' => 'Deliveries Board',
     'deliveries_page_intro' => 'Assign riders on delivery bills, track dispatch → delivered, and settle cash when the rider hands it over. Cash bills stay on the rider\'s khata until settled.',
     'delivery' => 'Delivery',
     'delivery_address_divider' => '— Delivery address —',

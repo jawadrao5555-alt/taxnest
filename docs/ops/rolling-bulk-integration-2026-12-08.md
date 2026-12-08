@@ -4,9 +4,16 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+The owner corrected the scope on 8 December 2026: only source PRs numbered
+`#500` or lower may be considered for this bulk. Source PRs `#501` and
+above continue on their own existing branches, reviews and deployment path.
+They must not be copied, closed, replaced or delayed by this bulk.
+
 ## Release rules
 
-- Source PRs remain open and their exact heads stay recorded below.
+- In-scope source PRs remain open and their exact heads stay recorded below.
+- Reject every source PR numbered `#501` or higher, even when it is green or
+  otherwise compatible. Those PRs continue independently.
 - A source is integrated only after overlap, dependency, tenant/fiscal safety,
   duplicate work and current-main compatibility are reviewed.
 - Planning-only, superseded and explicit HOLD PRs remain in the register but
@@ -18,13 +25,12 @@ bulk PR. The bulk branch starts at production-verified main
 - Refresh this inventory before every bulk update. If a source head moves, the
   new SHA must be reviewed; it is never absorbed automatically.
 
-## Integrated in the first slice
+## Integrated slices
 
-| Source | Reviewed source head | Bulk decision |
-|---|---|---|
-| #562 | `51c9bcf885127c5bf21f3e364a6e24dc54f695b4` | Integrated the distinct Pending Deliveries / Delivery Board labels and corrected the mobile regression guard so `>` inside Alpine attributes cannot truncate button matching. Source PR preserved. |
+None yet. The initial #562 experiment was removed in full before release when
+the owner corrected the scope. #562 continues independently on its source PR.
 
-## Complete open-PR inventory
+## Complete in-scope open-PR inventory (#500 and lower)
 
 Status here describes the source PR at the initial inventory. “Open” does not
 mean release-ready; the bulk review applies the rules above.
@@ -82,55 +88,22 @@ mean release-ready; the bulk review applies the rules above.
 | #481 | Draft | `8eadf05bcdbd` | Enterprise 360 Monitor financial projection |
 | #485 | Draft / register | `f7ccccb88a97` | Advanced ERP development and release scopes |
 | #499 | Draft / roadmap | `7419cc0e0797` | TaxNest Connect roadmap and safety gates |
-| #501 | Draft | `bbd8bf2be7b5` | Connect sandbox API and Lab IMS bridge foundation |
-| #503 | Draft | `c4009e09eb02` | Connect third-party sandbox demo |
-| #504 | Draft | `3e31bba31f4b` | Connect super-admin sandbox operations |
-| #505 | Draft | `04e950c281bc` | Connect partner and reseller workspace |
-| #506 | Draft | `fbbfed12b4b2` | Connect Developer Portal and sandbox guide |
-| #507 | Draft | `91eb8d275687` | Connect white-label branding preview |
-| #508 | Draft | `2d70d7b64692` | Connect pricing and billing quote foundation |
-| #510 | Draft / aggregate | `3b4f95bd61f7` | Android download and tutorial acceptance |
-| #521 | Draft / aggregate | `529c4c1d3eef` | TaxNest Connect integration candidate |
-| #525 | Draft | `3082a03b367a` | Connect IMS invoice verification and recovery |
-| #526 | Draft | `c16086a745db` | Connect Local API, IMS recovery and receipt printing |
-| #527 | Draft | `a1fc539d9b12` | FBR DI sandbox submission and recovery |
-| #528 | Draft | `c1468058313f` | PRA sandbox submission and receipts |
-| #529 | Draft | `7307a7ef341a` | Connect commercial purchases and DI usage |
-| #530 | Draft | `07865c3f7f55` | Connect credential-boundary QA |
-| #532 | Draft / field test | `0b5de98fbab4` | One-time Rs.1 FBR POS sandbox test |
-| #533 | Draft / field test | `8ec65c64dd41` | Private IMS, DI and PRA field verification |
-| #534 | Draft | `0a78f91dba88` | Reseller onboarding and branch permission |
-| #535 | Draft | `ddfcfc825577` | Developer onboarding and sandbox access |
-| #536 | Draft | `66fe99df1a0d` | Commercial settlement, renewals and white-label |
-| #537 | Draft | `ad1b8f9858e7` | Custom domain enrollment and ownership |
-| #538 | Draft | `86c7caf5c17d` | Local API printing for IMS receipts |
-| #539 | Draft | `d69a93553301` | Receipt logo approval and fiscal originals |
-| #540 | Draft | `9c563ca00246` | Partner logo proposals and owner delegation |
-| #543 | Draft | `50708fe8a209` | IMS and central fiscal evidence boundary |
-| #544 | Draft | `bd4ef728f161` | Restricted portal access for billing and keys |
-| #545 | Draft | `b4639cb6c0a5` | School/Hospital native collection originals |
-| #553 | Draft / operational hold | `e410cf175ac2` | Phase 1 public monitoring and terminal recovery |
-| #554 | Draft / incomplete | `3ecae028a61a` | Phase 2 offline POS and kitchen continuity |
-| #555 | Draft / operational hold | `8bc82ccc73c7` | Phase 3 restore and standby failover |
-| #556 | Open / migration hold | `7c5fe52bbee3` | Retire taxnest.com.pk gradually |
-| #559 | Draft / release hold | `93d2e1f0d5ba` | Admin Live Ops sales, receipts and PRA evidence |
-| #562 | Draft / integrated | `51c9bcf88512` | Pending Deliveries and Delivery Board labels |
 
 ## Initial dependency order
 
-1. Shared security baseline from deployed #561 (already in branch base).
-2. Focused, low-risk current-main fixes such as #562.
-3. Operational phases #553 → #554 → #555, each only after its own acceptance
-   evidence; #556 cutover remains separate from preparation code.
-4. #559 Live Ops only after coverage/performance/release holds clear.
-5. Aggregate products (#478, #510, #521) after reconciling their source PRs
-   without duplicating already-merged work.
-6. Planning/specification PRs stay manifest-only until implementation and
+1. Reconcile roadmap/register PRs without copying duplicate implementation.
+2. Integrate focused, compatible implementation slices from #500-and-lower
+   sources only after their original failures and dependencies are verified.
+3. Reconcile HR and Laboratory aggregate sources after their ordered phases.
+4. Planning/specification PRs stay manifest-only until implementation and
    tests exist.
+5. Explicit HOLD sources remain excluded until the owner changes the hold.
 
 ## Daily reconciliation checklist
 
 - Refresh `main`, open PR list and every moved source head.
+- Reject source PR #501 and above; leave their branches and deployment flow
+  independent.
 - Record closed/merged/superseded sources before removing any code.
 - Compare touched paths and dependency order before integration.
 - Preserve tenant, fiscal, offline queue, printing and saved configuration

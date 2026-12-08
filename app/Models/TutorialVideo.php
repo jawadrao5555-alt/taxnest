@@ -242,6 +242,30 @@ class TutorialVideo extends Model
         return true; // absolute/external URL — trust it
     }
 
+    public function hasAvailableCaptions(): bool
+    {
+        $path = (string) $this->caption_path;
+        if (preg_match('~^/(?:videos|storage)/[a-zA-Z0-9_/-]+\.vtt$~D', $path) !== 1
+            || ! in_array($this->caption_language, ['en', 'ur'], true)) {
+            return false;
+        }
+
+        $file = public_path(ltrim($path, '/'));
+        if (! is_file($file) || ! is_readable($file)) {
+            return false;
+        }
+
+        // A file name alone is not caption evidence. A truncated or incorrect
+        // upload must leave the visible "captions pending" status intact.
+        $sample = @file_get_contents($file, false, null, 0, 8192);
+
+        // A WEBVTT header with no spoken caption cues is still an empty
+        // track. Do not advertise it as accessible content to customers.
+        return is_string($sample)
+            && preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|\r?\n|$)/', $sample) === 1
+            && preg_match('/(?:^|\R)(?:\d{2}:)?\d{2}:\d{2}\.\d{3}[ \t]+-->[ \t]+(?:\d{2}:)?\d{2}:\d{2}\.\d{3}[^\r\n]*\R[^\S\r\n]*\S/m', $sample) === 1;
+    }
+
     /**
      * Group an already-filtered collection by category, in display order.
      * Rows whose local MP4 is missing are dropped here so EVERY display

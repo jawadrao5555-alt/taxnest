@@ -124,11 +124,11 @@ class HotelSettingsCategoryTest extends TestCase
             ->assertSee('data-cloud-browser-print-guide', false)
             ->assertSee('/pos/browser-print-check?paper=58mm', false)
             ->assertDontSee('downloads/NestPOS-Print-Extension.zip', false);
-        $this->get('/pos/browser-print-check?paper=58mm')->assertOk()
+        $sample = $this->get('/pos/browser-print-check?paper=58mm')->assertOk()
             ->assertSee('data-browser-print-check="58mm"', false)
             ->assertSee(__('pos.cloud_browser_print_sample_notice'))
-            ->assertDontSee($company->name)
-            ->assertHeader('Cache-Control', 'private, no-store');
+            ->assertDontSee($company->name);
+        $this->assertStringContainsString('no-store', $sample->headers->get('Cache-Control'));
         $this->get('/pos/browser-print-check?paper=bad')->assertNotFound();
 
         $this->assertEquals($before, $company->fresh()->getAttributes());

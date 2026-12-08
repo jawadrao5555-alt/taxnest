@@ -225,6 +225,15 @@ if ! gzip -dc -- "$dump" | LC_ALL=C awk '
     echo "ERROR: database dump structure is unsafe or incomplete for scratch restore." >&2
     exit 1
 fi
+# A mysqldump created with --events can preserve enabled scheduled events.
+# Never import those definitions on a server that could execute them: the
+# recovery database must stay inert until an operator has separately verified
+# fencing, outbound integrations, and promotion readiness.
+if ! event_scheduler="$(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT @@GLOBAL.event_scheduler")" ||
+    [[ "$event_scheduler" != "OFF" && "$event_scheduler" != "DISABLED" ]]; then
+    echo "ERROR: database event scheduler must be OFF or DISABLED before scratch restore." >&2
+    exit 1
+fi
 exists="$(mysql --defaults-file="$DB_DEFAULTS" -N -B -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='${SCRATCH_DB}'")"
 [[ "$exists" == 0 ]] || { echo "ERROR: scratch database already exists; refusing reuse or deletion." >&2; exit 2; }
 mysql --defaults-file="$DB_DEFAULTS" -e "CREATE DATABASE \`${SCRATCH_DB}\`"

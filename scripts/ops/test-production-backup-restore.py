@@ -168,7 +168,8 @@ class RestoreArchiveBindingTest(unittest.TestCase):
         result = self.run_restore(archive=unsafe, companion=unsafe + ".sha256")
         self.assert_rejected(result, "canonical absolute path")
 
-    def run_mock_restore(self, inventory, listing_exit=0, valid_dump=True, sql=None):
+    def run_mock_restore(self, inventory, listing_exit=0, valid_dump=True, sql=None,
+                         event_scheduler="OFF"):
         archive_dir = self.root / "archive-fixture"
         archive_dir.mkdir(exist_ok=True)
         dump = archive_dir / "database.sql.gz"
@@ -197,6 +198,10 @@ esac
 """,
             "mysql": """
 case "${*: -1}" in
+    "SELECT @@GLOBAL.event_scheduler")
+        [[ "$EVENT_SCHEDULER" != "QUERY_ERROR" ]] || exit 22
+        printf '%s\\n' "$EVENT_SCHEDULER"
+        ;;
     "SELECT COUNT(*) FROM information_schema.schemata "*) echo 0 ;;
     "CREATE DATABASE "*) touch "$SCRATCH_CREATED" ;;
     taxnest_restore_rehearsal_fixture) cat >/dev/null ;;
@@ -231,6 +236,7 @@ esac
                     "ARCHIVE_FIXTURE": str(archive_dir),
                     "LISTING_EXIT": str(listing_exit),
                     "SCRATCH_CREATED": str(marker),
+                    "EVENT_SCHEDULER": event_scheduler,
                 },
                 stdin=terminal,
                 text=True, capture_output=True, check=False, timeout=10,
@@ -290,10 +296,24 @@ esac
                 self.assertNotIn("DONE", result.stdout)
 
     def test_restore_reports_success_when_full_inventory_matches(self):
-        result, scratch_created = self.run_mock_restore("migrations\t1\ninvoices\t2\n")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(scratch_created)
-        self.assertIn("DONE", result.stdout)
+        for state in ("OFF", "DISABLED"):
+            with self.subTest(event_scheduler=state):
+                result, scratch_created = self.run_mock_restore(
+                    "migrations\t1\ninvoices\t2\n", event_scheduler=state,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(scratch_created)
+                self.assertIn("DONE", result.stdout)
+
+    def test_restore_requires_database_event_scheduler_to_be_inert_before_create(self):
+        for state in ("ON", "QUERY_ERROR", "unexpected"):
+            with self.subTest(event_scheduler=state):
+                result, scratch_created = self.run_mock_restore(
+                    "migrations\t1\ninvoices\t2\n", event_scheduler=state,
+                )
+                self.assert_rejected(result, "event scheduler must be OFF or DISABLED")
+                self.assertFalse(scratch_created)
+                self.assertNotIn("DONE", result.stdout)
 
 
 if __name__ == "__main__":

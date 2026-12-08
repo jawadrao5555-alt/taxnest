@@ -11,6 +11,10 @@ const historyLimit = 3000;
 // Cold CIM and event-log initialization can exceed ten seconds. Bound the
 // whole read to one interval for uncertain jobs. poll() prevents overlap.
 const probeTimeoutMs = 30000;
+// The idle monitor probes every 60 seconds and a cold probe may take 30.
+// After two minutes without a successful read, retained queue names cannot
+// establish that the shop's printer is still available for offline pairing.
+const printerInventoryFreshMs = 2 * 60 * 1000;
 const documentPattern = /^TaxNest-[a-f0-9-]{36}$/i;
 const folded = value => String(value || '').trim().toLowerCase();
 const finalState = state => ['completed', 'cancelled', 'no_document', 'pre_spool_failed'].includes(state);
@@ -116,8 +120,10 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     }
   } catch (_) {}
   function trim() {
-    const cutoff = now() - retentionMs;
+    const observedAt = now();
+    const cutoff = observedAt - retentionMs;
     jobs = jobs.filter(job => job.startedAt >= cutoff).slice(0, historyLimit);
+    return observedAt;
   }
   function save() {
     trim();
@@ -202,7 +208,8 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     begin, submitted, poll,
     stop() { stopped = true; },
     snapshot() {
-      trim();
+      const observedAt = trim();
+      const inventoryAge = lastChecked === null ? Infinity : observedAt - lastChecked;
       // Windows can prove queue/spooler state, but it has no reliable receipt
       // paper sensor.  Keep that boundary explicit for every persisted attempt
       // so no UI or caller can treat a 307/COMPLETE signal as physical proof.
@@ -210,7 +217,8 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
         health,
         lastChecked,
         printers,
-        printerInventoryAvailable: !stopped && printerInventoryAvailable,
+        printerInventoryAvailable: !stopped && printerInventoryAvailable &&
+          inventoryAge >= 0 && inventoryAge <= printerInventoryFreshMs,
         jobs: jobs.map(({ document, ...job }) => ({ ...job, paperConfirmed: false })),
       };
     },

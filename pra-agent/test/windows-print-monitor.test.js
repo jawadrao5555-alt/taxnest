@@ -119,6 +119,23 @@ test('queue probe failure preserves last evidence and skipped jobs are never lab
   assert.equal(monitor.snapshot().printerInventoryAvailable, true);
 });
 
+test('stale Windows printer inventory cannot authorize offline LAN pairing', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'taxnest-print-freshness-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let clock = 1000000;
+  const monitor = createWindowsPrintMonitor({ directory, session, now: () => clock,
+    read: async () => ({ jobs: [], completed: [], cancelled: [],
+      printers: [{ Name: 'Kitchen', WorkOffline: false }], logAvailable: true }) });
+  await monitor.poll();
+  assert.equal(monitor.snapshot().printerInventoryAvailable, true);
+  clock += 120001;
+  assert.equal(monitor.snapshot().printerInventoryAvailable, false,
+    'a sleeping or stalled Windows monitor must not certify retained queue names');
+  await monitor.poll();
+  assert.equal(monitor.snapshot().printerInventoryAvailable, true,
+    'a new successful Windows probe can restore readiness');
+});
+
 test('the monitor avoids overlapping Windows probes and ignores responses after a pairing switch', async t => {
   const { options } = fixture(t);
   let resolve;

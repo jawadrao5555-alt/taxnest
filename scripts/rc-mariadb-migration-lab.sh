@@ -196,6 +196,8 @@ concurrency(){
     grep -Fqx "PASS: native bounded source export reuses exact branch scope, redaction and unchanged retained rows" "$EVIDENCE_DIR/diagnostic-source-observations.log" || fail diagnostic-bounded-source-export-missing-success-proof
     grep -Fqx "PASS: native healthcare bill follows exact tenant-scoped clinical, pharmacy and stock source IDs without changing rows" "$EVIDENCE_DIR/diagnostic-source-observations.log" || fail diagnostic-health-source-attribution-missing-success-proof
     grep -Fqx "PASS: native concurrent source observation is idempotent, scoped and preserves source rows" "$EVIDENCE_DIR/diagnostic-source-observations.log" || fail diagnostic-source-observations-missing-success-proof
+    clean_php php "$ROOT/tests/native/rc_live_ops_daily_evidence_load.php" | tee "$EVIDENCE_DIR/live-ops-daily-evidence-load.log"
+    grep -q '^PASS: native Daily Ops 7-day multi-product concurrent reads use an indexed bounded plan;' "$EVIDENCE_DIR/live-ops-daily-evidence-load.log" || fail live-ops-daily-evidence-load-missing-native-proof
     grep -Fqx "PASS: native concurrent reviewed payment retains one immutable invoice and receipt" "$EVIDENCE_DIR/paid-renewal.log" || fail paid-renewal-documents-missing-success-proof
     grep -Fqx "PASS: native concurrent refund evidence stays bounded, idempotent and append-only; reversal, billing records and second tenant preserved" "$EVIDENCE_DIR/subscription-financial-adjustments.log" || fail subscription-financial-adjustments-missing-success-proof
     clean_php php "$ROOT/tests/native/rc_elaan_scope.php"

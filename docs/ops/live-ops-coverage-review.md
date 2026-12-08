@@ -64,6 +64,8 @@ An isolated SQLite run used one synthetic shop, 5,001 same-day POS rows and 31 w
 
 Before release repeat on representative isolated MariaDB data across products, including sparse dates, concurrent reads and the widest allowed range. Check query plans and tail latency. Move costly scans out of the request if necessary. The soft deadline cannot interrupt an individual scan.
 
+The native release-candidate lab now provisions synthetic POS, DI, FBR POS and Healthcare evidence over the widest seven-day range. Three isolated workers each perform one warm read and three measured reads concurrently. The proof checks the exact bounded source states, redaction, a MariaDB index plan, p95 duration and query-count ceiling. This remains disposable synthetic evidence; it does not measure production data or establish external monitoring completeness.
+
 ## Verify sharing when clipboard permission is delayed
 
 Run `node --test scripts/tests/live-ops-summary-browser.test.mjs` in the isolated browser environment. The test uses synthetic translations and a simulated clipboard at 390 and 1280 pixels. It complements the PHP report and redaction tests. If the selected language or finding changes during a copy, the earlier text may already be on the clipboard. Copy the current preview again before sharing. A rejected write selects text manually only if the original preview is still displayed.

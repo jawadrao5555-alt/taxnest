@@ -1,0 +1,147 @@
+@media screen and (max-width: 767px) {
+    /* Keep the existing invoice and waiter controls in their original order. */
+    :is(.tn-di-mobile-actions, .tn-di-mobile-tabs, .tn-waiter-mobile-actions) {
+        flex-wrap: wrap;
+        gap: .5rem;
+        min-width: 0;
+    }
+
+    .tn-di-mobile-actions > :not(template):not([hidden]) {
+        margin-inline: 0;
+    }
+
+    :is(.tn-di-mobile-actions, .tn-di-mobile-tabs, .tn-waiter-mobile-actions) > :is(a, button),
+    .tn-di-mobile-actions > form > button,
+    .tn-di-mobile-primary,
+    [data-tn-waiter-document] [data-video^="waiter-"]:is(button, a),
+    .tn-waiter-mobile-dialog button,
+    .tn-waiter-mobile-quantity button {
+        min-height: 44px;
+        max-width: 100%;
+        line-height: 1.25;
+        overflow-wrap: anywhere;
+    }
+
+    .tn-di-mobile-actions > a {
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .tn-di-mobile-tabs > a {
+        padding-inline: .75rem;
+        white-space: normal;
+        text-align: start;
+    }
+
+    .tn-di-mobile-tabs > a > svg,
+    .tn-di-mobile-actions > :is(a, button) > svg {
+        flex: none;
+    }
+
+    .tn-di-mobile {
+        padding-block-start: .625rem;
+    }
+
+    .tn-di-mobile > div:not(.tn-di-mobile-heading) {
+        padding-inline: 0;
+    }
+
+    .tn-di-mobile .premium-card.p-6,
+    .tn-di-mobile-paper > div:first-child,
+    .tn-di-mobile-validation > div {
+        padding: .875rem;
+    }
+
+    .tn-di-mobile :is(input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea),
+    [data-tn-waiter-document] :is(input[type="search"], input[type="text"], select, textarea) {
+        min-height: 44px;
+        font-size: 16px;
+    }
+
+    .tn-di-mobile-form {
+        padding-block-end: 11rem;
+    }
+
+    .tn-di-mobile-summary {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .tn-di-mobile-summary .tn-di-mobile-totals {
+        flex: 1 0 100%;
+        flex-wrap: wrap;
+        gap: .25rem .875rem;
+    }
+
+    .tn-di-mobile-totals > :not(template):not([hidden]) {
+        margin-inline: 0;
+    }
+
+    .tn-di-mobile-heading,
+    .tn-waiter-mobile-heading {
+        border-inline-start: 3px solid #674b82;
+        padding: .75rem;
+    }
+
+    .tn-waiter-mobile-heading {
+        border-inline-start-color: #884e17;
+    }
+
+    html:not(.dark) :is(.tn-di-mobile-heading, .tn-waiter-mobile-heading) {
+        background: #f8f3e9;
+        border-radius: .75rem;
+    }
+
+    html:not(.dark) :is(.tn-di-mobile .premium-card, .tn-di-mobile-paper, .tn-waiter-mobile-order) {
+        background-color: #fffdf7;
+    }
+
+    html:not(.dark) .tn-di-mobile-summary {
+        background-color: #fffdf7;
+        border-top-color: #d0d9cd;
+    }
+
+    html:not(.dark) .tn-di-mobile-tabs > a[aria-current="page"]:not([href*="tab=failed"]) {
+        background: #674b82;
+        color: #fff;
+        box-shadow: none;
+    }
+
+    html:not(.dark) :is(.tn-di-mobile-primary, [data-tn-waiter-document] button[data-video="waiter-send-order"], [data-tn-waiter-document] button[data-video="waiter-my-orders"]) {
+        background: #0d493e;
+        color: #fff;
+    }
+
+    html:not(.dark) :is(.tn-di-mobile-primary, [data-tn-waiter-document] button[data-video="waiter-send-order"], [data-tn-waiter-document] button[data-video="waiter-my-orders"]):not(:disabled):hover {
+        background: #073b33;
+    }
+
+    :is(.tn-di-mobile, .tn-di-mobile-heading, .tn-di-mobile-summary, [data-tn-waiter-document]) :is(button, a, input, textarea, select):focus-visible {
+        outline: 2px solid #137363;
+        outline-offset: 2px;
+    }
+
+    .tn-waiter-mobile-table-status {
+        flex-wrap: wrap;
+        justify-content: end;
+        gap: .375rem;
+    }
+
+    .tn-waiter-mobile-quantity,
+    .tn-waiter-mobile-quantity > div {
+        flex-wrap: wrap;
+    }
+
+    .tn-waiter-mobile-icon-button {
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .tn-waiter-mobile-dialog {
+        padding: max(.5rem, env(safe-area-inset-top, 0px)) max(.5rem, env(safe-area-inset-right, 0px))
+            max(.5rem, env(safe-area-inset-bottom, 0px)) max(.5rem, env(safe-area-inset-left, 0px));
+    }
+
+    .tn-waiter-mobile-dialog > div.relative {
+        max-height: min(80vh, calc(100dvh - 2rem));
+    }
+}

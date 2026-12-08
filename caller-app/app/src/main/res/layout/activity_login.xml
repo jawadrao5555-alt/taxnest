@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true"
-    android:background="#EDF3F3">
+    android:background="@color/tn_canvas">
 
     <LinearLayout
         android:layout_width="match_parent"

@@ -6,7 +6,7 @@
                 <shape><solid android:color="#516E73" /><corners android:radius="12dp" /></shape>
             </item>
             <item>
-                <shape><solid android:color="@color/launcher_background" /><corners android:radius="12dp" /></shape>
+                <shape><solid android:color="@color/tn_primary" /><corners android:radius="12dp" /></shape>
             </item>
         </selector>
     </item>

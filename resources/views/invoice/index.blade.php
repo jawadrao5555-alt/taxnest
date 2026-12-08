@@ -1,7 +1,8 @@
 <x-app-layout>
-    <div class="py-8">
+    @include('partials.mobile-invoice-waiter-style')
+    <div class="py-8 tn-di-mobile">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6 tn-di-mobile-heading">
                 <div>
                     <nav class="flex items-center text-xs text-gray-500 dark:text-gray-400 mb-1.5">
                         <a href="{{ route('dashboard') }}" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition font-medium">Dashboard</a>
@@ -10,7 +11,7 @@
                     </nav>
                     <h2 class="font-extrabold text-2xl text-gray-900 dark:text-white leading-tight tracking-tight">Invoices</h2>
                 </div>
-                <div class="flex gap-2 items-center flex-wrap">
+                <div class="flex gap-2 items-center flex-wrap tn-di-mobile-actions">
                     {{-- Download ALL invoices as ZIP (works on any tab, no date filter) --}}
                     <a href="{{ route('invoices.bulk-pdf', ['all' => 1]) }}"
                        onclick="if(!confirm('Download ALL completed invoices as ZIP (latest 500)?\n\nNote: this may take 30-60 seconds.')){event.preventDefault();return false;} this.classList.add('opacity-60','pointer-events-none'); this.querySelector('span').textContent='Preparing ZIP...';"
@@ -385,26 +386,26 @@
                         </div>
                     </div>
 
-                    <a href="/invoice/create" class="btn-premium inline-flex items-center px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 border border-transparent rounded-xl font-bold text-xs text-white uppercase tracking-widest hover:from-emerald-700 hover:to-teal-700 transition shadow-lg shadow-emerald-500/20">
+                    <a href="/invoice/create" class="tn-di-mobile-primary btn-premium inline-flex items-center px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 border border-transparent rounded-xl font-bold text-xs text-white uppercase tracking-widest hover:from-emerald-700 hover:to-teal-700 transition shadow-lg shadow-emerald-500/20">
                         <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
                         New Invoice
                     </a>
                 </div>
             </div>
-            <div class="flex flex-wrap gap-2.5 mb-6">
-                <a href="/invoices?tab=draft" class="btn-premium inline-flex items-center px-5 py-2.5 rounded-xl text-sm font-bold transition {{ $tab === 'draft' ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/20' : 'bg-white dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-emerald-300 dark:hover:border-emerald-700' }}">
+            <div class="flex flex-wrap gap-2.5 mb-6 tn-di-mobile-tabs">
+                <a href="/invoices?tab=draft" @if($tab === 'draft') aria-current="page" @endif class="btn-premium inline-flex items-center px-5 py-2.5 rounded-xl text-sm font-bold transition {{ $tab === 'draft' ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/20' : 'bg-white dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-emerald-300 dark:hover:border-emerald-700' }}">
                     <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                     Draft
                     <span class="ml-2 px-2 py-0.5 rounded-full text-xs font-extrabold {{ $tab === 'draft' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' }}">{{ $draftCount }}</span>
                 </a>
                 @if($failedCount > 0)
-                <a href="/invoices?tab=failed" class="btn-premium inline-flex items-center px-5 py-2.5 rounded-xl text-sm font-bold transition {{ $tab === 'failed' ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-lg shadow-red-500/20' : 'bg-white dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-red-300 dark:hover:border-red-700' }}">
+                <a href="/invoices?tab=failed" @if($tab === 'failed') aria-current="page" @endif class="btn-premium inline-flex items-center px-5 py-2.5 rounded-xl text-sm font-bold transition {{ $tab === 'failed' ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-lg shadow-red-500/20' : 'bg-white dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-red-300 dark:hover:border-red-700' }}">
                     <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                     Failed
                     <span class="ml-2 px-2 py-0.5 rounded-full text-xs font-extrabold {{ $tab === 'failed' ? 'bg-white/20 text-white' : 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' }}">{{ $failedCount }}</span>
                 </a>
                 @endif
-                <a href="/invoices?tab=completed" class="btn-premium inline-flex items-center px-5 py-2.5 rounded-xl text-sm font-bold transition {{ $tab === 'completed' ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/20' : 'bg-white dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-emerald-300 dark:hover:border-emerald-700' }}">
+                <a href="/invoices?tab=completed" @if($tab === 'completed') aria-current="page" @endif class="btn-premium inline-flex items-center px-5 py-2.5 rounded-xl text-sm font-bold transition {{ $tab === 'completed' ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/20' : 'bg-white dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-emerald-300 dark:hover:border-emerald-700' }}">
                     <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                     Completed
                     <span class="ml-2 px-2 py-0.5 rounded-full text-xs font-extrabold {{ $tab === 'completed' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' }}">{{ $completedCount }}</span>

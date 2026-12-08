@@ -21,7 +21,7 @@
             android:layout_weight="1"
             android:textSize="14sp"
             android:textStyle="bold"
-            android:textColor="#101828" />
+            android:textColor="@color/tn_text" />
 
         <TextView
             android:id="@+id/amount"
@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:textSize="14sp"
             android:textStyle="bold"
-            android:textColor="#0A4D5C" />
+            android:textColor="@color/tn_primary" />
     </LinearLayout>
 
     <!-- Row 2: Customer name + Payment method -->
@@ -45,14 +45,14 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:textSize="13sp"
-            android:textColor="#344054" />
+            android:textColor="@color/tn_text" />
 
         <TextView
             android:id="@+id/paymentMethod"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textSize="12sp"
-            android:textColor="#667085" />
+            android:textColor="@color/tn_muted" />
     </LinearLayout>
 
     <!-- Row 3: Phone (tap-to-call) -->
@@ -64,7 +64,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
         android:textSize="13sp"
-        android:textColor="#1570EF"
+        android:textColor="@color/tn_accent"
         android:drawablePadding="4dp"
         android:paddingTop="2dp"
         android:paddingBottom="2dp" />
@@ -78,7 +78,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="3dp"
         android:textSize="12sp"
-        android:textColor="#1570EF"
+        android:textColor="@color/tn_accent"
         android:maxLines="2"
         android:ellipsize="end" />
 
@@ -109,7 +109,7 @@
             android:paddingBottom="3dp"
             android:textSize="11sp"
             android:textStyle="bold"
-            android:textColor="#344054"
+            android:textColor="@color/tn_text"
             android:background="#F2F4F7"
             android:visibility="gone" />
 
@@ -135,7 +135,7 @@
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:layout_marginTop="8dp"
-        android:backgroundTint="#1570EF"
+        android:backgroundTint="@color/tn_accent"
         android:textColor="#FFFFFF"
         android:textSize="13sp"
         android:textStyle="bold"
@@ -148,7 +148,7 @@
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:layout_marginTop="8dp"
-        android:backgroundTint="#475467"
+        android:backgroundTint="@color/tn_muted"
         android:contentDescription="@string/bill_preview_content_description"
         android:text="@string/bill_preview_btn"
         android:textColor="#FFFFFF"

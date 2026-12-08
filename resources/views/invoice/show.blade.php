@@ -1,7 +1,8 @@
 <x-app-layout>
+    @include('partials.mobile-invoice-waiter-style')
     @php $discountSubmissionHold = \App\Services\DiInvoiceMath::discountSubmissionError($invoice); @endphp
     <x-slot name="header">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0" aria-labelledby="invoice-heading">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0 tn-di-mobile-heading" aria-labelledby="invoice-heading">
             <div class="min-w-0">
                 <nav class="flex flex-wrap items-center text-xs text-gray-500 dark:text-gray-400 mb-1.5 min-w-0">
                     <a href="{{ route('dashboard') }}" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition font-medium">Dashboard</a>
@@ -21,7 +22,7 @@
                     @endif
                 </div>
             </div>
-            <div class="flex items-center flex-wrap gap-2 min-w-0" id="actionButtonsBlock" aria-label="Invoice actions">
+            <div class="flex items-center flex-wrap gap-2 min-w-0 tn-di-mobile-actions" id="actionButtonsBlock" aria-label="Invoice actions">
                 @if($invoice->status === 'draft')
                 {{-- DRAFT: Edit, Verify Integrity, Submit to FBR, Duplicate, Delete, WHT --}}
                 <a href="/invoice/{{ $invoice->id }}/edit" class="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition">Edit</a>
@@ -560,7 +561,7 @@
     @endif
 
 
-    <div class="py-8">
+    <div class="py-8 tn-di-mobile">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             @if($invoice->status === 'locked')
             @php $proofStatus = \App\Services\IntegrityHashService::verificationStatus($invoice); @endphp
@@ -689,7 +690,7 @@
                 </div>
             </div>
             @endif
-            <div class="premium-card overflow-hidden mb-8">
+            <div class="premium-card overflow-hidden mb-8 tn-di-mobile-paper">
                 <div class="p-6 border-b border-gray-100 dark:border-gray-800">
                     <div class="flex items-center justify-between mb-6">
                         <div>

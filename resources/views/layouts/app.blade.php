@@ -203,8 +203,8 @@
         {{-- Urdu-script UI font (Task 1287) — renders only when locale is 'ur'. --}}
         @include('partials.urdu-font')
         @include('partials.premium-ui')
-    <script src="/js/native-app-presentation.js?v=1"></script>
-<link rel="stylesheet" href="/css/native-app-presentation.css?v=1">
+    <script src="/js/native-app-presentation.js?v=2"></script>
+<link rel="stylesheet" href="/css/native-app-presentation.css?v=2">
 </head>
     <body class="tn-premium-shell h-screen overflow-hidden font-sans antialiased">
         @include('partials.consultant-banner')
@@ -292,6 +292,7 @@
                         </div>
                     </div>
                     @if($diUpdateCompany?->product_type === 'di')
+                        <p class="hidden tn-di-native-brand px-4 py-1 text-sm font-bold text-gray-900 dark:text-white sm:px-6">TaxNest Digital Invoices</p>
                         <div data-di-fbr-environment class="border-t border-gray-100 dark:border-gray-800 px-4 py-1 text-xs font-semibold text-gray-700 dark:text-gray-200 sm:px-6">
                             FBR {{ match ($diUpdateCompany->fbr_environment ?? 'sandbox') {
                                 'sandbox' => 'Sandbox', 'production' => 'Production', default => 'environment unknown',

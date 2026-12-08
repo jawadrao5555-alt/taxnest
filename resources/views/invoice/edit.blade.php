@@ -1,4 +1,5 @@
 <x-app-layout>
+    @include('partials.mobile-invoice-waiter-style')
     <x-slot name="header">
         <div class="flex items-center justify-between">
             <div>
@@ -11,7 +12,7 @@
                     <svg class="w-3.5 h-3.5 mx-1.5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
                     <span class="text-gray-800 dark:text-gray-200 font-semibold">Edit</span>
                 </nav>
-                <div class="flex items-center space-x-3">
+                <div class="flex items-center space-x-3 tn-di-mobile-actions">
                     <a href="/invoice/{{ $invoice->id }}" class="inline-flex items-center text-gray-500 dark:text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition text-sm font-medium">
                         <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
                         Back to Invoice
@@ -26,8 +27,8 @@
     @endif
 
 
-    <div class="py-8 pb-36">
-        <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="py-8 pb-36 tn-di-mobile tn-di-mobile-form">
+        <div class="tn-di-mobile-heading max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
             <form method="POST" action="/invoice/{{ $invoice->id }}" x-data="invoiceEditForm()" class="space-y-6">
                 @csrf
                 @method('PUT')
@@ -447,19 +448,19 @@
                     <p x-show="!complianceResult && !complianceLoading" class="text-sm text-gray-400 dark:text-gray-500">Click "Check Compliance" to preview compliance status before submitting.</p>
                 </div>
 
-                <div class="flex justify-end space-x-3">
+                <div class="flex justify-end space-x-3 tn-di-mobile-actions">
                     <a href="/invoice/{{ $invoice->id }}" class="px-6 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-300 font-medium hover:bg-gray-50 dark:hover:bg-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 transition">Cancel</a>
-                    <button type="submit" class="px-6 py-2.5 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition">Update Invoice</button>
+                    <button type="submit" class="tn-di-mobile-primary px-6 py-2.5 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition">Update Invoice</button>
                 </div>
             </form>
         </div>
     </div>
 
     <div x-data="{ get form() { return Alpine.$data(document.querySelector('form[x-data]')) } }"
-         class="fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 shadow-sm">
+         class="tn-di-mobile-summary fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 shadow-sm">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-3">
             <div class="flex flex-wrap items-center justify-between gap-3 text-sm">
-                <div class="flex items-center space-x-6">
+                <div class="flex items-center space-x-6 tn-di-mobile-totals">
                     <div>
                         <span class="text-gray-500 dark:text-gray-400">Value Excl. ST:</span>
                         <span class="font-semibold text-gray-800 dark:text-gray-100 ml-1" x-text="'PKR ' + form.totalExclST()"></span>

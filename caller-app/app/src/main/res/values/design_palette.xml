@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tn_primary">#0D493E</color>
+    <color name="tn_status_bar">#072E29</color>
+    <color name="tn_canvas">#F6F1E6</color>
+    <color name="tn_surface">#FFFDF7</color>
+    <color name="tn_outline">#D0DBCD</color>
+    <color name="tn_text">#132F2B</color>
+    <color name="tn_muted">#4E625D</color>
+    <color name="tn_accent">#25497C</color>
+    <color name="tn_accent_surface">#E4ECF8</color>
+</resources>

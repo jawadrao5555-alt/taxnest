@@ -1,6 +1,7 @@
 <x-app-layout>
+    @include('partials.mobile-invoice-waiter-style')
     <x-slot name="header">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between tn-di-mobile-heading tn-di-mobile-actions">
             <h2 class="font-bold text-xl text-gray-800 dark:text-gray-100 leading-tight">Invoice Preview — {{ $invoice->display_invoice_number }}</h2>
             <div class="flex items-center space-x-3">
                 <a href="/invoice/{{ $invoice->id }}" class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-100">Back to Invoice</a>
@@ -8,7 +9,7 @@
         </div>
     </x-slot>
 
-    <div class="py-8" x-data="{ showValidation: {{ session('validation_result') ? 'true' : 'false' }} }">
+    <div class="py-8 tn-di-mobile" x-data="{ showValidation: {{ session('validation_result') ? 'true' : 'false' }} }">
         <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
 
             @php $discountSubmissionHold = \App\Services\DiInvoiceMath::discountSubmissionError($invoice); @endphp
@@ -19,7 +20,7 @@
             @if(session('validation_result'))
             @php $vr = session('validation_result'); @endphp
             @php $vrBadge = \App\Services\HybridComplianceScorer::getRiskBadge($vr['risk_level']); @endphp
-            <div x-show="showValidation" class="bg-white dark:bg-gray-900 rounded-xl shadow-sm border {{ $vr['risk_level'] === 'CRITICAL' ? 'border-red-300' : 'border-emerald-200' }} overflow-hidden mb-8">
+            <div x-show="showValidation" class="bg-white dark:bg-gray-900 rounded-xl shadow-sm border {{ $vr['risk_level'] === 'CRITICAL' ? 'border-red-300' : 'border-emerald-200' }} overflow-hidden mb-8 tn-di-mobile-validation">
                 <div class="px-6 py-4 border-b {{ $vr['risk_level'] === 'CRITICAL' ? 'border-red-200 bg-red-50' : 'border-emerald-100 bg-emerald-50' }} flex items-center justify-between">
                     <h3 class="text-lg font-semibold {{ $vr['risk_level'] === 'CRITICAL' ? 'text-red-800' : 'text-emerald-800' }}">Validation Result</h3>
                     <div class="flex items-center space-x-3">
@@ -41,7 +42,7 @@
                         @endforeach
                     </div>
 
-                    <div class="flex items-center justify-between p-4 rounded-lg {{ $vr['fbr_status'] === 'blocked' ? 'bg-red-50' : 'bg-emerald-50' }}">
+                    <div class="flex items-center justify-between p-4 rounded-lg tn-di-mobile-actions {{ $vr['fbr_status'] === 'blocked' ? 'bg-red-50' : 'bg-emerald-50' }}">
                         <div>
                             <p class="text-sm font-medium {{ $vr['fbr_status'] === 'blocked' ? 'text-red-700' : 'text-emerald-700' }}">FBR Validation Status</p>
                             <p class="text-lg font-bold {{ $vr['fbr_status'] === 'blocked' ? 'text-red-800' : 'text-emerald-800' }}">{{ strtoupper($vr['fbr_status']) }}</p>
@@ -54,7 +55,7 @@
                         <form method="POST" action="/invoice/{{ $invoice->id }}/submit" class="inline">
                             @csrf
                             <input type="hidden" name="mode" value="smart">
-                            <button type="submit" class="inline-flex items-center px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition">Submit to PRAL</button>
+                            <button type="submit" class="tn-di-mobile-primary inline-flex items-center px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition">Submit to PRAL</button>
                         </form>
                         @endif
                     </div>
@@ -69,7 +70,7 @@
             </div>
             @endif
 
-            <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden mb-8">
+            <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden mb-8 tn-di-mobile-paper">
                 <div class="p-6 border-b border-gray-100">
                     <div class="flex items-center justify-between mb-6">
                         <div>
@@ -260,9 +261,9 @@
                 </div>
             </div>
 
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between tn-di-mobile-actions">
                 <a href="/invoice/{{ $invoice->id }}" class="inline-flex items-center px-4 py-2 border border-gray-300 rounded-xl text-gray-700 dark:text-gray-300 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800 dark:bg-gray-800 transition shadow-sm">Back to Invoice</a>
-                <div class="flex items-center space-x-3">
+                <div class="flex items-center space-x-3 tn-di-mobile-actions">
                     @if($invoice->status === 'draft')
                     <a href="/invoice/{{ $invoice->id }}/download" target="_blank" class="inline-flex items-center px-4 py-2 bg-gray-500 text-white rounded-xl text-sm font-medium hover:bg-gray-600 transition shadow-sm">
                         <svg class="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>

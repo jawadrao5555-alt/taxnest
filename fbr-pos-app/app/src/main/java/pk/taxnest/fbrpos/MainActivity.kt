@@ -180,7 +180,7 @@ class MainActivity : Activity() {
         val restored =
             if (savedInstanceState != null) web.restoreState(savedInstanceState) else null
         val startAt = if (restored != null) {
-            web.url?.takeIf { it.startsWith("http") } ?: START_URL
+            CanonicalResumeUrl.select(web.url, BASE_HOST, START_URL)
         } else {
             START_URL
         }
@@ -669,7 +669,7 @@ class MainActivity : Activity() {
      * instead of showing a blank window (or being killed by the platform).
      */
     private fun rebuildWebView(reason: String) {
-        val url = lastMainFrameUrl.takeIf { it.startsWith("http") } ?: START_URL
+        val url = CanonicalResumeUrl.select(lastMainFrameUrl, BASE_HOST, START_URL)
         cancelWatchdog()
         cancelProbeDeadline()
         // The dying view may still own a fullscreen overlay or an unanswered

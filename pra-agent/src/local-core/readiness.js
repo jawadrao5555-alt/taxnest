@@ -7,7 +7,7 @@ function printerNames(printers) {
         .filter(Boolean));
 }
 
-function snapshotReadiness(snapshot, printers) {
+function snapshotReadiness(snapshot, printers, deviceId) {
     const checks = {
         snapshot: false,
         menu: false,
@@ -47,6 +47,14 @@ function snapshotReadiness(snapshot, printers) {
         const required = [print.kot_printer];
         if (print.counter_kot_enabled === true) required.push(print.counter_kot_printer);
         if (required.some((name) => !String(name || '').trim())) return fail('printer_configuration_incomplete');
+        // The same Windows queue name can exist on several PCs. The local KOT
+        // drain refuses an assigned device mismatch, so pairing must not claim
+        // this PC can print while the cloud is unavailable.
+        const assigned = [print.kot_printer_device];
+        if (print.counter_kot_enabled === true) assigned.push(print.counter_kot_printer_device);
+        if (assigned.some((id) => id && String(id) !== String(deviceId || ''))) {
+            return fail('printer_device_mismatch');
+        }
         const installed = printerNames(printers);
         if (!installed.size || required.some((name) => !installed.has(String(name).trim().toLocaleLowerCase('en-US')))) {
             return fail('printer_unavailable');
@@ -65,7 +73,7 @@ function localCoreReadinessStatus(input) {
     if (!state.runtimeActive) return { status: 'awaiting_activation', ready: false, checks: {} };
     if (!state.scope) return { status: 'cashier_login_required', ready: false, checks: {} };
 
-    const snapshot = snapshotReadiness(state.snapshot, state.printers);
+    const snapshot = snapshotReadiness(state.snapshot, state.printers, state.scope && state.scope.device_id);
     if (!snapshot.ready) return { status: snapshot.status, ready: false, checks: snapshot.checks };
     if (!state.coreTlsEnabled) return { status: 'native_waiter_off', ready: false, checks: snapshot.checks };
     if (!state.listenerRunning) return { status: 'listener_unavailable', ready: false, checks: snapshot.checks };

@@ -64,6 +64,30 @@ test('a Windows queue explicitly set offline cannot make the assigned counter re
   assert.equal(snapshotReadiness(configured, [kitchen, { name: 'Counter', workOffline: false }]).ready, true);
 });
 
+test('a matching Windows queue on the wrong Agent cannot advertise offline KOT readiness', () => {
+  const assignedElsewhere = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: true, kot_printer: 'Kitchen', kot_printer_device: 'kitchen-agent',
+  } } });
+  const inventory = [{ name: 'Kitchen', workOffline: false }];
+  const base = { offlineMode: true, runtimeActive: true,
+    coreTlsEnabled: true, listenerRunning: true, journal: {}, printers: inventory,
+    snapshot: assignedElsewhere };
+  assert.equal(localCoreReadinessStatus({ ...base,
+    scope: { company_id: '1', branch_id: '2', device_id: 'counter-agent' },
+  }).status, 'printer_device_mismatch');
+  assert.equal(localCoreReadinessStatus({ ...base,
+    scope: { company_id: '1', branch_id: '2', device_id: 'kitchen-agent' },
+  }).ready, true);
+  const splitCopy = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: true, kot_printer: 'Kitchen', kot_printer_device: 'counter-agent',
+    counter_kot_enabled: true, counter_kot_printer: 'Counter', counter_kot_printer_device: 'other-agent',
+  } } });
+  assert.equal(localCoreReadinessStatus({ ...base, snapshot: splitCopy,
+    printers: [...inventory, { name: 'Counter' }],
+    scope: { company_id: '1', branch_id: '2', device_id: 'counter-agent' },
+  }).status, 'printer_device_mismatch');
+});
+
 test('LAN readiness and pairing do not trust retained printers after a failed Windows queue read', () => {
   const source = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
   const start = source.indexOf('function currentLocalCoreReadiness(');

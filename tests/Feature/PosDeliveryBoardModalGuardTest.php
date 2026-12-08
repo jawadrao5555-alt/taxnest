@@ -367,6 +367,74 @@ class PosDeliveryBoardModalGuardTest extends TestCase
             'Delivery Board modal/script block is no longer wrapped in @if($showDeliveriesBoardBtn).');
     }
 
+    public function test_pending_delivery_and_delivery_board_actions_have_distinct_labels(): void
+    {
+        $expected = [
+            'en' => ['pending' => 'Pending Deliveries', 'board' => 'Delivery Board'],
+            'ur' => ['pending' => 'پینڈنگ ڈیلیوریز', 'board' => 'ڈیلیوری بورڈ'],
+            'rur' => ['pending' => 'Pending deliveries', 'board' => 'Delivery Board'],
+        ];
+
+        foreach ($expected as $locale => $labels) {
+            $translations = require lang_path("{$locale}/pos.php");
+
+            $this->assertSame($labels['pending'], $translations['pending_deliveries']);
+            $this->assertSame($labels['board'], $translations['deliveries_board']);
+            $this->assertNotSame(
+                $translations['pending_deliveries'],
+                $translations['deliveries_board'],
+                "{$locale} must not show both sale-screen delivery actions with the same label."
+            );
+        }
+
+        foreach (['pos', 'fbr-pos'] as $surface) {
+            $blade = file_get_contents(resource_path("views/{$surface}/universal.blade.php"));
+            $this->assertSame(2, substr_count($blade, 'data-tn-delivery-action="pending"'),
+                "{$surface} must expose stable desktop and mobile Pending Deliveries actions for browser acceptance.");
+            $this->assertSame(2, substr_count($blade, 'data-tn-delivery-action="board"'),
+                "{$surface} must expose stable desktop and mobile Delivery Board actions for browser acceptance.");
+
+            preg_match_all('/<button\b[^>]*>.*?<\/button>/s', $blade, $buttonMatches);
+            $mobilePendingButtons = array_values(array_filter(
+                $buttonMatches[0],
+                static fn (string $button): bool => str_contains($button, 'data-tn-delivery-action="pending"')
+                    && str_contains($button, 'md:hidden')
+            ));
+            $mobileBoardButtons = array_values(array_filter(
+                $buttonMatches[0],
+                static fn (string $button): bool => str_contains($button, 'data-tn-delivery-action="board"')
+                    && str_contains($button, 'md:hidden')
+            ));
+
+            $this->assertCount(1, $mobilePendingButtons,
+                "{$surface} must keep one mobile Pending Deliveries action.");
+            $this->assertCount(1, $mobileBoardButtons,
+                "{$surface} must keep one mobile Delivery Board action.");
+            $this->assertStringContainsString(
+                "<span>{{ __('pos.pending_deliveries') }}</span>",
+                $mobilePendingButtons[0],
+                "{$surface} mobile Pending Deliveries label must stay visible below the sm breakpoint."
+            );
+            $this->assertStringContainsString(
+                "<span>{{ __('pos.deliveries_board') }}</span>",
+                $mobileBoardButtons[0],
+                "{$surface} mobile Delivery Board label must stay visible below the sm breakpoint."
+            );
+
+            preg_match_all(
+                '/<button[^>]*onclick="tnOpenDeliveryBoard\(\)"[^>]*>(.*?)<\/button>/s',
+                $blade,
+                $buttons
+            );
+
+            $this->assertCount(2, $buttons[0], "{$surface} must keep desktop and mobile Delivery Board buttons.");
+            foreach ($buttons[0] as $button) {
+                $this->assertStringContainsString("__('pos.deliveries_board')", $button);
+                $this->assertStringNotContainsString("__('pos.deliveries')", $button);
+            }
+        }
+    }
+
     // ── 3. Gating behavior (real sqlite verdicts) ───────────────────────────
 
     public function test_admin_of_delivery_feature_and_riders_plan_company_gets_the_button(): void

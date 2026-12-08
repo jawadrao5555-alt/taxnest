@@ -51,6 +51,33 @@ class AppVersionEndpointTest extends TestCase
             ->assertDontSee('https://taxnest.com.pk/downloads/taxnest-', false);
     }
 
+    public function test_public_pos_login_navigation_moves_from_taxnest_aliases(): void
+    {
+        $headers = ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document'];
+
+        foreach (['taxnest.com.pk', 'www.taxnest.com.pk', 'www.taxnest.pk'] as $host) {
+            $this->get("https://{$host}/pos/login", $headers)
+                ->assertStatus(302)
+                ->assertRedirect('https://taxnest.pk/pos/login');
+        }
+    }
+
+    public function test_existing_login_clients_and_parameterized_links_keep_their_origin(): void
+    {
+        $this->withoutVite();
+        $url = 'https://taxnest.com.pk/pos/login';
+        $headers = ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document'];
+
+        $this->get($url)->assertOk();
+        $this->get($url, $headers + ['User-Agent' => 'NestPOSDesktop'])->assertOk();
+        $this->get($url, $headers + ['User-Agent' => 'Mozilla/5.0 (Linux; Android 14; wv)'])->assertOk();
+        $this->get($url.'?signature=test', $headers)->assertOk();
+        $this->get('https://taxnest.pk/pos/login', $headers)->assertOk();
+        $this->get('https://staging.example.test/pos/login', $headers)->assertOk();
+
+        $this->post($url, [], $headers)->assertSessionHasErrors(['login', 'password']);
+    }
+
     public function test_unknown_app_is_404(): void
     {
         $this->getJson('/api/app-version?app=bogus')->assertStatus(404)->assertJson(['ok' => false]);

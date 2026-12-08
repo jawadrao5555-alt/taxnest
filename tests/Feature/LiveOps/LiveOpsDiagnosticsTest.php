@@ -99,6 +99,63 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         $this->assertSame(['total' => 2, 'returned' => 2, 'truncated' => false], $report['data']['coverage']);
     }
 
+    public function test_billing_summary_nets_positive_stored_returns_without_cross_tenant_leak(): void
+    {
+        config(['live_ops.limits.max_companies_in_report' => 1]);
+        $a = $this->makeCompany('Return shop');
+        $b = $this->makeCompany('Other tenant');
+
+        $this->makeTxn($a, [
+            'subtotal' => 100,
+            'tax_amount' => 16,
+            'total_amount' => 116,
+            'transaction_type' => 'sale',
+        ]);
+        $this->makeTxn($a, [
+            'subtotal' => 20,
+            'tax_amount' => 3.20,
+            'total_amount' => 23.20,
+            'transaction_type' => 'return',
+        ]);
+        $this->makeTxn($b, [
+            'subtotal' => 900,
+            'tax_amount' => 99,
+            'total_amount' => 999,
+            'transaction_type' => 'sale',
+        ]);
+
+        $report = app(LiveOpsDiagnosticsService::class)->run('BILLING_SUMMARY', [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+
+        $totals = $report['data']['totals'];
+        $this->assertSame(2, $totals['invoice_count']);
+        $this->assertSame(1, $totals['return_count']);
+        $this->assertEquals(1115.0, $totals['gross_total']);
+        $this->assertEquals(23.20, $totals['return_total']);
+        $this->assertEquals(1091.80, $totals['net_total']);
+        $this->assertEquals(980.0, $totals['net_subtotal']);
+        $this->assertEquals(111.80, $totals['tax_total']);
+        $this->assertSame(['total' => 2, 'returned' => 1, 'truncated' => true], $report['data']['coverage']);
+
+        $plain = app(LiveOpsOwnerReportFormatter::class)->format($report);
+        $this->assertStringContainsString('returns Rs. 23', $plain['text']);
+        $this->assertStringContainsString('Whole-scope total: Rs. 1,092', $plain['text']);
+
+        $scoped = app(LiveOpsDiagnosticsService::class)->run('BILLING_SUMMARY', [
+            'company_id' => $a,
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $this->assertSame(1, $scoped['data']['totals']['invoice_count']);
+        $this->assertSame(1, $scoped['data']['totals']['return_count']);
+        $this->assertEquals(116.0, $scoped['data']['totals']['gross_total']);
+        $this->assertEquals(23.20, $scoped['data']['totals']['return_total']);
+        $this->assertEquals(92.80, $scoped['data']['totals']['net_total']);
+        $this->assertStringNotContainsString('Other tenant', json_encode($scoped));
+    }
+
     public function test_billing_summary_keeps_whole_scope_totals_when_company_detail_is_capped(): void
     {
         config(['live_ops.limits.max_companies_in_report' => 1]);

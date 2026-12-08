@@ -247,6 +247,14 @@ class LiveOpsDiagnosticsService
         }
 
         $dateExpr = $this->billingDayExpr();
+        $hasTransactionType = Schema::hasColumn('pos_transactions', 'transaction_type');
+        $salePredicate = $hasTransactionType
+            ? "LOWER(COALESCE(t.transaction_type, 'sale')) <> 'return'"
+            : '1 = 1';
+        $returnPredicate = $hasTransactionType
+            ? "LOWER(COALESCE(t.transaction_type, 'sale')) = 'return'"
+            : '1 = 0';
+
         $q = DB::table('pos_transactions as t')
             ->join('companies as c', 'c.id', '=', 't.company_id')
             ->whereIn('c.product_type', config('live_ops.product_types', ['pos']))
@@ -277,10 +285,13 @@ class LiveOpsDiagnosticsService
         // slice cannot silently disappear from the fleet total.
         $aggregate = (clone $q)->selectRaw("
             COUNT(DISTINCT t.company_id) as company_count,
-            COUNT(*) as invoice_count,
-            COALESCE(SUM(t.total_amount),0) as gross_total,
-            COALESCE(SUM(t.subtotal),0) as net_subtotal,
-            COALESCE(SUM(t.tax_amount),0) as tax_total,
+            SUM(CASE WHEN {$salePredicate} THEN 1 ELSE 0 END) as invoice_count,
+            SUM(CASE WHEN {$returnPredicate} THEN 1 ELSE 0 END) as return_count,
+            COALESCE(SUM(CASE WHEN {$salePredicate} THEN t.total_amount ELSE 0 END),0) as gross_total,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN t.total_amount ELSE 0 END),0) as return_total,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.total_amount ELSE t.total_amount END),0) as net_total,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.subtotal ELSE t.subtotal END),0) as net_subtotal,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.tax_amount ELSE t.tax_amount END),0) as tax_total,
             SUM(CASE WHEN t.pra_status = 'submitted' THEN 1 ELSE 0 END) as pra_submitted,
             SUM(CASE WHEN t.pra_status = 'failed' THEN 1 ELSE 0 END) as pra_failed
         ")->first();
@@ -288,10 +299,13 @@ class LiveOpsDiagnosticsService
         $rows = (clone $q)->select(
             't.company_id',
             'c.name as company_name',
-            DB::raw('COUNT(*) as invoice_count'),
-            DB::raw('COALESCE(SUM(t.total_amount),0) as gross_total'),
-            DB::raw('COALESCE(SUM(t.subtotal),0) as net_subtotal'),
-            DB::raw('COALESCE(SUM(t.tax_amount),0) as tax_total'),
+            DB::raw("SUM(CASE WHEN {$salePredicate} THEN 1 ELSE 0 END) as invoice_count"),
+            DB::raw("SUM(CASE WHEN {$returnPredicate} THEN 1 ELSE 0 END) as return_count"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$salePredicate} THEN t.total_amount ELSE 0 END),0) as gross_total"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN t.total_amount ELSE 0 END),0) as return_total"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.total_amount ELSE t.total_amount END),0) as net_total"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.subtotal ELSE t.subtotal END),0) as net_subtotal"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.tax_amount ELSE t.tax_amount END),0) as tax_total"),
             DB::raw("SUM(CASE WHEN t.pra_status = 'submitted' THEN 1 ELSE 0 END) as pra_submitted"),
             DB::raw("SUM(CASE WHEN t.pra_status IN ('pending','failed','offline') THEN 1 ELSE 0 END) as pra_open"),
             DB::raw("SUM(CASE WHEN t.pra_status = 'local' OR t.pra_status IS NULL THEN 1 ELSE 0 END) as reporting_off_or_local"),
@@ -306,7 +320,10 @@ class LiveOpsDiagnosticsService
             'company_id' => (int) $r->company_id,
             'company_name' => $r->company_name,
             'invoice_count' => (int) $r->invoice_count,
+            'return_count' => (int) $r->return_count,
             'gross_total' => round((float) $r->gross_total, 2),
+            'return_total' => round((float) $r->return_total, 2),
+            'net_total' => round((float) $r->net_total, 2),
             'net_subtotal' => round((float) $r->net_subtotal, 2),
             'tax_total' => round((float) $r->tax_total, 2),
             'pra_submitted' => (int) $r->pra_submitted,
@@ -322,7 +339,10 @@ class LiveOpsDiagnosticsService
             'totals' => [
                 'company_count' => $companyCount,
                 'invoice_count' => (int) ($aggregate->invoice_count ?? 0),
+                'return_count' => (int) ($aggregate->return_count ?? 0),
                 'gross_total' => round((float) ($aggregate->gross_total ?? 0), 2),
+                'return_total' => round((float) ($aggregate->return_total ?? 0), 2),
+                'net_total' => round((float) ($aggregate->net_total ?? 0), 2),
                 'net_subtotal' => round((float) ($aggregate->net_subtotal ?? 0), 2),
                 'tax_total' => round((float) ($aggregate->tax_total ?? 0), 2),
                 'pra_submitted' => (int) ($aggregate->pra_submitted ?? 0),
@@ -342,7 +362,10 @@ class LiveOpsDiagnosticsService
         return [
             'company_count' => 0,
             'invoice_count' => 0,
+            'return_count' => 0,
             'gross_total' => 0.0,
+            'return_total' => 0.0,
+            'net_total' => 0.0,
             'net_subtotal' => 0.0,
             'tax_total' => 0.0,
             'pra_submitted' => 0,

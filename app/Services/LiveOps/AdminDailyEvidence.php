@@ -12,6 +12,13 @@ use Illuminate\Support\Facades\Schema;
 
 final class AdminDailyEvidence
 {
+    // Daily Ops-only specialist signals. These are retained activity counts,
+    // not the clinical or payroll detail exposed by company-scoped readers.
+    private const SPECIALIST_SOURCES = [
+        'health.lab_orders' => ['erps', 'health_lab_orders', 'created_at'],
+        'health.hr_punches' => ['erps', 'health_attendance_punches', 'punched_at'],
+    ];
+
     // Admin only. No tenant identities, exception text, credentials or fiscal payloads.
     public function read(array $scope): array
     {
@@ -22,7 +29,7 @@ final class AdminDailyEvidence
         $sources = [];
         $columnChecks = [];
         $deadline = microtime(true) + 2;
-        foreach (DiagnosticSourceEvidence::SOURCES as $key => $def) {
+        foreach (self::SPECIALIST_SOURCES + DiagnosticSourceEvidence::SOURCES as $key => $def) {
             [$product,$table,$stamp] = $def;
             $sources[$key] = ['state' => 'Not checked'];
             // Special ledger allocations and pilot sources require their dedicated company adapters.

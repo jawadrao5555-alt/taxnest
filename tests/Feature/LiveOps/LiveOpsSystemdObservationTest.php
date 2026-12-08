@@ -46,6 +46,8 @@ class LiveOpsSystemdObservationTest extends LiveOpsTestCase
             ]],
         ]);
         $this->assertContains('Service-manager status could not be read from this app host.', $result['unknown']);
+        $this->assertContains('Queue worker heartbeat (SystemSetting queue_last_heartbeat).', $result['unknown']);
+        $this->assertContains('Scheduler heartbeat (SystemSetting scheduler_last_heartbeat).', $result['unknown']);
         $this->assertNotSame('CRITICAL', $result['status']);
     }
 }

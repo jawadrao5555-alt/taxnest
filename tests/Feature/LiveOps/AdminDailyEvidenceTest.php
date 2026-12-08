@@ -10,6 +10,32 @@ use Illuminate\Database\Schema\Blueprint;
 
 class AdminDailyEvidenceTest extends LiveOpsTestCase
 {
+    public function test_daily_lab_and_hr_activity_is_healthcare_only_and_never_exposes_personnel_or_patient_fields(): void
+    {
+        Schema::table('companies', fn (Blueprint $table) => $table->string('erps_vertical')->nullable());
+        foreach (['health_lab_orders' => 'created_at', 'health_attendance_punches' => 'punched_at'] as $table => $stamp) {
+            Schema::create($table, function (Blueprint $table) use ($stamp) {
+                $table->id();
+                $table->unsignedBigInteger('company_id');
+                $table->timestamp($stamp);
+                $table->string('private_note')->nullable();
+            });
+        }
+        $health = $this->makeCompany('Health', ['product_type' => 'erps', 'erps_vertical' => 'health']);
+        $legacy = $this->makeCompany('Legacy health', ['product_type' => 'health']);
+        $school = $this->makeCompany('School', ['product_type' => 'erps', 'erps_vertical' => 'school']);
+        foreach ([$health, $legacy, $school] as $company) {
+            DB::table('health_lab_orders')->insert(['company_id' => $company, 'created_at' => now(), 'private_note' => 'private patient']);
+            DB::table('health_attendance_punches')->insert(['company_id' => $company, 'punched_at' => now(), 'private_note' => 'private staff']);
+        }
+
+        $date = now()->toDateString();
+        $sources = app(AdminDailyEvidence::class)->read(['date_from' => $date, 'date_to' => $date])['sources'];
+        $this->assertSame(['state' => 'Recorded', 'count' => 2, 'latest' => now()->toDateTimeString()], $sources['health.lab_orders']);
+        $this->assertSame(['state' => 'Recorded', 'count' => 2, 'latest' => now()->toDateTimeString()], $sources['health.hr_punches']);
+        $this->assertStringNotContainsString('private', json_encode($sources));
+    }
+
     public function test_healthcare_shared_audit_evidence_excludes_other_erp_verticals(): void
     {
         Schema::table('companies', fn (Blueprint $table) => $table->string('erps_vertical')->nullable());

@@ -1466,9 +1466,9 @@ class LiveOpsDiagnosticsService
         }
 
         $queue = $sections['queue_worker_health'] ?? [];
-        if (($queue['heartbeat_availability'] ?? '') === 'unknown') {
+        if (($queue['heartbeat_availability'] ?? 'unknown') === 'unknown') {
             $unknown[] = 'Queue worker heartbeat (SystemSetting queue_last_heartbeat).';
-        } elseif ($queue['heartbeat_stale'] === true) {
+        } elseif (($queue['heartbeat_stale'] ?? false) === true) {
             $attention[] = 'Queue worker heartbeat is stale.';
             $actions[] = 'Confirm taxnest-queue / queue:work is running. Do not restart from this diagnostic.';
         }
@@ -1488,9 +1488,9 @@ class LiveOpsDiagnosticsService
         }
 
         $sched = $sections['scheduler_health'] ?? [];
-        if (($sched['heartbeat_availability'] ?? '') === 'unknown') {
+        if (($sched['heartbeat_availability'] ?? 'unknown') === 'unknown') {
             $unknown[] = 'Scheduler heartbeat (SystemSetting scheduler_last_heartbeat).';
-        } elseif ($sched['heartbeat_stale'] === true) {
+        } elseif (($sched['heartbeat_stale'] ?? false) === true) {
             $attention[] = 'Scheduler heartbeat is stale.';
             $actions[] = 'Confirm crontab php artisan schedule:run.';
         }

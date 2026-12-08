@@ -54,30 +54,31 @@ final class SalesEvidence
             // The settlement UI can select several bills while a partial cash
             // handover fully settles only some of them. bill_count deliberately
             // stores the latter. Allocation history is the only retained source
-            // that tells us how many bills actually received cash; the original
-            // selection and a later dashboard count are not historical fields.
+            // that tells us how many bills actually received cash. A receipt
+            // scope snapshot is separate from its allocation and current counts.
             // Keep this diagnostic bounded and return an explicit limited state
             // instead of presenting a partial sample as an exact total.
-            if (Schema::hasColumn('pos_rider_settlements', 'allocation')) {
+            $hasAllocation = Schema::hasColumn('pos_rider_settlements', 'allocation');
+            if ($hasAllocation) {
+                $boundedAllocation = DB::raw('CASE WHEN LENGTH(allocation) <= '.self::SETTLEMENT_ALLOCATION_BYTES.' THEN allocation ELSE NULL END AS allocation');
                 $detailRows = DB::table('pos_rider_settlements')
                     ->whereIn('company_id', $ids)->where('panel', 'pra')
                     ->whereBetween('business_date', $range)
-                    ->select(['company_id', 'business_date', 'allocation'])
+                    ->select(['company_id', 'business_date', $boundedAllocation])
                     ->limit(self::SETTLEMENT_DETAIL_LIMIT + 1)->get();
                 $receiptDetailsLimited = $detailRows->count() > self::SETTLEMENT_DETAIL_LIMIT;
                 $receiptDetails = [];
                 foreach ($detailRows->take(self::SETTLEMENT_DETAIL_LIMIT) as $row) {
                     $key = $row->company_id.'|'.$row->business_date;
-                    $receiptDetails[$key] ??= ['allocation_entries' => 0, 'invalid_allocations' => 0, 'limited' => $receiptDetailsLimited];
-                    $allocation = json_decode((string) $row->allocation, true);
-                    if (! is_array($allocation)) {
-                        $receiptDetails[$key]['invalid_allocations']++;
+                    $receiptDetails[$key] ??= ['allocation_entries' => 0, 'allocation_status' => 'Complete'];
+                    [$allocationStatus, $allocationEntries] = $this->readAllocation($row->allocation, true);
+                    if ($allocationStatus !== 'Complete') {
+                        if ($receiptDetails[$key]['allocation_status'] === 'Complete' || $allocationStatus === 'Invalid allocation history') {
+                            $receiptDetails[$key]['allocation_status'] = $allocationStatus;
+                        }
                         continue;
                     }
-                    $receiptDetails[$key]['allocation_entries'] += count(array_filter(
-                        $allocation,
-                        static fn ($entry) => is_array($entry) && isset($entry['bill_id'], $entry['amount'])
-                    ));
+                    $receiptDetails[$key]['allocation_entries'] += $allocationEntries;
                 }
             }
 
@@ -107,8 +108,8 @@ final class SalesEvidence
                     $riderBalanceReason = 'Rider ID or receipt after-balance is not retained in this schema.';
                 }
                 $receiptSelect = [...$receiptColumns, ...array_diff($optional, ['allocation', 'scope_snapshot'])];
-                if (in_array('allocation', $optional, true)) {
-                    $receiptSelect[] = DB::raw('CASE WHEN LENGTH(allocation) <= '.self::SETTLEMENT_ALLOCATION_BYTES.' THEN allocation ELSE NULL END AS allocation');
+                if ($hasAllocation) {
+                    $receiptSelect[] = $boundedAllocation;
                 }
                 if (in_array('scope_snapshot', $optional, true)) {
                     $receiptSelect[] = DB::raw('CASE WHEN LENGTH(scope_snapshot) <= '.self::SETTLEMENT_SCOPE_BYTES.' THEN scope_snapshot ELSE NULL END AS scope_snapshot');
@@ -124,31 +125,7 @@ final class SalesEvidence
                 $receiptDrillDown = [];
                 foreach ($receiptRows->take(self::SETTLEMENT_RECEIPT_LIMIT) as $row) {
                     $key = $row->company_id.'|'.$row->business_date;
-                    $allocationStatus = in_array('allocation', $optional, true) ? 'Complete' : 'Unavailable';
-                    $allocationEntries = null;
-                    if ($allocationStatus === 'Complete') {
-                        $allocation = $row->allocation === null
-                            ? null : json_decode((string) $row->allocation, true, 16);
-                        if (! is_array($allocation) || ! array_is_list($allocation)
-                            || count($allocation) > self::SETTLEMENT_ALLOCATION_ENTRIES) {
-                            $allocationStatus = $row->allocation === null
-                                ? 'Unavailable or over size limit' : 'Invalid allocation history';
-                        } else {
-                            $billIds = [];
-                            foreach ($allocation as $entry) {
-                                $billId = is_array($entry) ? filter_var($entry['bill_id'] ?? null, FILTER_VALIDATE_INT) : false;
-                                if ($billId === false || $billId < 1 || ! is_numeric($entry['amount'] ?? null)
-                                    || isset($billIds[$billId])) {
-                                    $allocationStatus = 'Invalid allocation history';
-                                    break;
-                                }
-                                $billIds[$billId] = true;
-                            }
-                            if ($allocationStatus === 'Complete') {
-                                $allocationEntries = count($allocation);
-                            }
-                        }
-                    }
+                    [$allocationStatus, $allocationEntries] = $this->readAllocation($row->allocation ?? null, $hasAllocation);
                     $kind = in_array($row->receipt_kind ?? null, ['rider', 'shop'], true)
                         ? $row->receipt_kind : 'legacy';
                     $occurredAt = preg_match('/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d/', (string) $row->created_at)
@@ -215,7 +192,9 @@ final class SalesEvidence
                 $l = $live?->get($k);
                 $c = $closed?->get($k);
                 $r = $receipts?->get($k);
-                $receiptDetail = is_array($receiptDetails) ? ($receiptDetails[$k] ?? ['allocation_entries' => 0, 'invalid_allocations' => 0, 'limited' => $receiptDetailsLimited]) : null;
+                $receiptDetail = $receiptDetails[$k] ?? ['allocation_entries' => 0, 'allocation_status' => 'Complete'];
+                $settlementDetailStatus = $receiptDetails === null ? 'Unavailable'
+                    : ($receiptDetailsLimited ? 'Limited' : $receiptDetail['allocation_status']);
                 $receiptRows = is_array($receiptDrillDown) ? ($receiptDrillDown[$k] ?? []) : [];
                 $riderBalances = is_array($riderBalanceSnapshots) ? array_values($riderBalanceSnapshots[$k] ?? []) : [];
                 $riderBalanceGapCount = (int) ($riderBalanceGaps[$k] ?? 0);
@@ -242,11 +221,8 @@ final class SalesEvidence
                     // Compatibility: bill_entries remains available to existing
                     // consumers, while this name states its actual meaning.
                     'fully_settled_bills' => $r?->bill_entries,
-                    'allocation_entries' => $receiptDetail && ! $receiptDetail['limited'] && ! $receiptDetail['invalid_allocations']
-                        ? $receiptDetail['allocation_entries'] : null,
-                    'settlement_detail_status' => $receiptDetail === null ? 'Unavailable'
-                        : ($receiptDetail['limited'] ? 'Limited'
-                            : ($receiptDetail['invalid_allocations'] ? 'Invalid allocation history' : 'Complete')),
+                    'allocation_entries' => $settlementDetailStatus === 'Complete' ? $receiptDetail['allocation_entries'] : null,
+                    'settlement_detail_status' => $settlementDetailStatus,
                     'original_open_bills' => null,
                     'selected_bills' => null,
                     'current_dashboard_open_bills' => null,
@@ -275,6 +251,33 @@ final class SalesEvidence
         }
 
         return $out;
+    }
+
+    private function readAllocation(?string $raw, bool $columnExists): array
+    {
+        if (! $columnExists) {
+            return ['Unavailable', null];
+        }
+        if ($raw === null || strlen($raw) > self::SETTLEMENT_ALLOCATION_BYTES) {
+            return ['Unavailable or over size limit', null];
+        }
+        $allocation = json_decode($raw, false, 16);
+        if (! is_array($allocation) || count($allocation) > self::SETTLEMENT_ALLOCATION_ENTRIES) {
+            return ['Invalid allocation history', null];
+        }
+        $billIds = [];
+        foreach ($allocation as $entry) {
+            $billId = is_object($entry) ? filter_var($entry->bill_id ?? null, FILTER_VALIDATE_INT) : false;
+            $amount = $entry->amount ?? null;
+            if ($billId === false || $billId < 1 || ! is_numeric($amount)
+                || ! is_finite((float) $amount) || (float) $amount <= 0
+                || isset($billIds[$billId])) {
+                return ['Invalid allocation history', null];
+            }
+            $billIds[$billId] = true;
+        }
+
+        return ['Complete', count($allocation)];
     }
 
     /** Return fixed, numeric receipt scope only; never pass arbitrary JSON on. */

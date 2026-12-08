@@ -158,6 +158,15 @@ final class PlainDailyReport
                 "$settlementDifferences shop/tareekh settlement summaries mein cash lenay walay bills aur mukammal settle bills ki ginti mukhtalif hai. Partial cash se aisa ho sakta hai. Asal selection aur current dashboard count alag scope hain aur yahan available nahi.",
             ];
         }
+        $allocationGaps = $days->filter(static fn ($day) => (int) ($day['receipts'] ?? 0) > 0
+            && ($day['settlement_detail_status'] ?? 'Unavailable') !== 'Complete')->count();
+        if ($allocationGaps) {
+            $items[] = [
+                "The count of bills receiving cash is unavailable for $allocationGaps shop/date rows. Open the receipt details before comparing counts.",
+                "$allocationGaps دکان/تاریخ کے ریکارڈ میں نقد رقم لینے والے بلوں کی تعداد دستیاب نہیں۔ تعداد ملانے سے پہلے رسیدوں کی تفصیل دیکھیں۔",
+                "$allocationGaps shop/tareekh rows mein cash lenay walay bills ki ginti available nahi. Ginti milane se pehle receipts ki tafseel dekhein.",
+            ];
+        }
         $undatedSettlementReceipts = $cards->sum(static fn ($card) =>
             collect($card['sales_evidence'] ?? [])->max('undated_receipts') ?? 0
         );

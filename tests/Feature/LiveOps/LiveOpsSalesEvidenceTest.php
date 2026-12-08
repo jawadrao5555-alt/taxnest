@@ -248,6 +248,60 @@ class LiveOpsSalesEvidenceTest extends LiveOpsTestCase
         $this->assertStringContainsString('1 / — / 4 / Rs. 125.00', $html);
     }
 
+    public function test_allocation_summary_and_receipt_details_share_validation_across_dates_and_shops(): void
+    {
+        $company = $this->makeCompany('Allocation under review');
+        $other = $this->makeCompany('Independent shop');
+        $day = now()->toDateString();
+        $previous = now()->subDay()->toDateString();
+        DB::statement('CREATE TABLE pos_rider_settlements (id INTEGER PRIMARY KEY, company_id INTEGER, business_date DATE, panel VARCHAR(12), bill_count INTEGER, total_amount DECIMAL(12,2), allocation TEXT, created_at DATETIME)');
+        $entry = ['bill_id' => 42, 'amount' => 10];
+        $store = static function ($id, $date, $value): void {
+            DB::table('pos_rider_settlements')->insert([
+                'company_id' => $id, 'business_date' => $date, 'panel' => 'pra', 'bill_count' => 1,
+                'total_amount' => 10, 'allocation' => $value, 'created_at' => $date.' 12:00:00',
+            ]);
+        };
+        // One bill may appear on separate partial receipts. A duplicate
+        // within one receipt does not establish two paid entries.
+        $store($company, $day, json_encode([$entry, $entry]));
+        $store($company, $day, json_encode([$entry, ['bill_id' => 43]]));
+        $store($company, $day, json_encode((object) [0 => $entry]));
+        $store($company, $day, json_encode([['bill_id' => 42, 'amount' => '0.00']]));
+        $store($company, $previous, json_encode([$entry + ['note' => str_repeat('x', 65536)]]));
+        $store($other, $day, json_encode([$entry]));
+        $store($other, $day, json_encode([['bill_id' => '42', 'amount' => '10.00']]));
+
+        $service = app(LiveOpsDiagnosticsService::class);
+        $dates = ['date_from' => $previous, 'date_to' => $day];
+        [$oversize, $invalid] = $service->run('COMPANY_DIAGNOSTIC', $dates + ['company_id' => $company])['data']['sales_evidence'];
+        $this->assertSame('Unavailable or over size limit', $oversize['settlement_detail_status']);
+        $this->assertNull($oversize['allocation_entries']);
+        $this->assertSame($oversize['settlement_detail_status'], $oversize['settlement_receipts'][0]['allocation_status']);
+        $this->assertSame('Invalid allocation history', $invalid['settlement_detail_status']);
+        $this->assertNull($invalid['allocation_entries']);
+        $this->assertSame(4, $invalid['receipts']);
+        $this->assertEquals(40, $invalid['received']);
+        $this->assertSame(array_fill(0, 4, 'Invalid allocation history'), array_column($invalid['settlement_receipts'], 'allocation_status'));
+        [, $valid] = $service->run('COMPANY_DIAGNOSTIC', $dates + ['company_id' => $other])['data']['sales_evidence'];
+        $this->assertSame('Complete', $valid['settlement_detail_status']);
+        $this->assertSame(2, $valid['allocation_entries']);
+        $this->assertSame([1, 1], array_column($valid['settlement_receipts'], 'allocation_entries'));
+
+        $report = ['scope' => $dates, 'timestamp' => $day.'T13:00:00+05:00', 'data' => [
+            'fleet_scope' => ['eligible' => 2],
+            'owner_company_cards' => [
+                ['name' => 'Allocation under review', 'sales_evidence' => [$oversize, $invalid]],
+                ['name' => 'Independent shop', 'sales_evidence' => [$valid]],
+            ],
+        ]];
+        $summary = app(\App\Services\LiveOps\PlainDailyReport::class)->build($report, []);
+        $this->assertStringContainsString('unavailable for 2 shop/date rows', implode(' ', $summary['en']['items']));
+        $this->assertStringContainsString('2 دکان/تاریخ', implode(' ', $summary['ur']['items']));
+        $this->assertStringContainsString('2 shop/tareekh rows', implode(' ', $summary['roman']['items']));
+        $this->assertStringNotContainsString('Independent shop', json_encode($summary));
+    }
+
     public function test_receipt_drill_down_is_bounded_and_tenant_date_panel_scoped(): void
     {
         $company = $this->makeCompany('Bounded receipt shop');

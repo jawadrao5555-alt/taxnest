@@ -7,6 +7,7 @@ const { reviewedBrand, brandHeader } = require('../src/connect-receipt-brand');
 const { printSandboxAcknowledgement } = require('../src/connect-receipt-print');
 
 const canonical = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABQAAAAKAQMAAACOm+ylAAAAA1BMVEU4esm6amKaAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQI12NgIA4AAAAoAAHkd23bAAAAAElFTkSuQmCC', 'base64');
+const printPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const value = bytes => ({ name: 'West & Co', accent: '#1234ab', logo_sha256: createHash('sha256').update(bytes).digest('hex'), logo_png: bytes.toString('base64') });
 const accepted = { reference: '28bd21e0-bee3-43c4-b03e-fdb936b75e08', service: 'fbr_pos', environment: 'sandbox',
     status: 'ims_local_accepted', central_verification: 'unknown', reported: false, fiscal_number: 'QA-123456', qr_payload: 'QA-123456' };
@@ -35,7 +36,7 @@ test('two manual prints recover identical private art and fiscal number without 
         const result = await printSandboxAcknowledgement({ id: 'TEST-151', scopeActive: () => true, printer: 'Test',
             printers: async () => [{ name: 'Test' }], confirm: async () => true,
             recover: async () => { reads++; return { status: 200, body: { ...accepted, receipt_brand: value(canonical) } }; },
-            qr: async text => { assert.equal(text, accepted.fiscal_number); return 'data:image/png;base64,ZmFrZQ=='; },
+            qr: async text => { assert.equal(text, accepted.fiscal_number); return 'data:image/png;base64,' + printPng; },
             print: async html => { prints.push(html); return { success: true }; } });
         assert.equal(result, 'sent_to_printer');
     }
@@ -44,6 +45,6 @@ test('two manual prints recover identical private art and fiscal number without 
     assert.match(prints[0], /West &amp; Co/);
     assert.ok(prints[0].includes(accepted.reference));
     assert.match(prints[0], /Fiscal number QA-123456/);
-    assert.match(prints[0], /alt="Invoice QR" src="data:image\/png;base64,ZmFrZQ=="/);
+    assert.ok(prints[0].includes('alt="Invoice QR" src="data:image/png;base64,' + printPng + '"'));
     assert.doesNotMatch(prints[0], /https?:\/\//);
 });

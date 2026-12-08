@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\PosRiderSettlement;
 use App\Models\User;
+use App\Services\PosRiderKhataAlert;
 use App\Services\PosShopCashSettlement;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -243,5 +244,32 @@ class PosShopCashSettlementTest extends TestCase
         $this->assertEquals($summary()['amount'], $preview['amount']);
         PosShopCashSettlement::receiveAll($this->companyId, $this->actor, $preview['token']);
         $this->assertEquals(['count'=>0, 'amount'=>0], $summary());
+    }
+
+    public function test_dashboard_reminder_is_a_subset_of_shop_cash_for_mixed_bill_ages(): void
+    {
+        $this->actor->forceFill(['pos_role' => 'pos_manager'])->save();
+        $selected = [];
+        for ($i = 0; $i < 50; $i++) {
+            $selected[] = $this->bill();
+        }
+        for ($i = 0; $i < 37; $i++) {
+            $this->bill(['created_at' => now()->subDays(8)]);
+        }
+        for ($i = 0; $i < 10; $i++) {
+            $this->bill();
+        }
+        $this->bill(['company_id' => $this->companyId + 1]);
+        $eligible = PosShopCashSettlement::eligible($this->companyId, $this->actor);
+        $this->assertSame(97, (clone $eligible)->count());
+        $key = (string) Str::uuid();
+        $receipt = PosShopCashSettlement::receive($this->companyId, $this->actor, $selected, 6275, $key);
+        $retry = PosShopCashSettlement::receive($this->companyId, $this->actor, $selected, 6275, $key);
+        $this->assertSame($receipt->id, $retry->id);
+        $this->assertSame(1, DB::table('pos_rider_settlements')->count());
+        $this->assertEquals(['count' => 47, 'amount' => 5898.50], PosShopCashSettlement::cashSummary($eligible));
+        $reminder = PosRiderKhataAlert::unassigned($this->companyId);
+        $this->assertSame(10, $reminder['count']);
+        $this->assertEquals(1255, $reminder['amount']);
     }
 }

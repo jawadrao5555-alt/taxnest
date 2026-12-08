@@ -1,8 +1,7 @@
-title: "POS update: Bill aur KOT printing, Print History, aur delivery cash"
+title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
 audience: pos
 type: improvement
 points:
-  - "Bill aur KOT ki print request paid sale ke saath judi rahegi. Receipt preview band karne ya agli sale shuru karne par bhi pending print request chalti rahegi."
-  - "Windows Agent update 1.13.51 ke baad Printers & Print History mein Pending, Completed aur Cancelled jobs dekhein. Completed by Windows ka matlab Windows se completion report mili hai."
-  - "Deliveries mein Receive unassigned delivery cash at shop kholein. Ek bill select karein ya Review all matching bills se saare matching bills ka cash ek confirmation aur ek receipt mein record karein."
-  - "Rider ke Settle Cash mein ek ya saare eligible bills select kar sakte hain. Nayi Delivery par phone ya address missing ho to payment se pehle warning milegi."
+  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
+  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
+  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."

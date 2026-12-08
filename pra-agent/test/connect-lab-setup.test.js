@@ -11,6 +11,7 @@ const device = 'dev-' + 'ab'.repeat(12);
 const setup = 'tn_lab_setup_' + 'ae'.repeat(32);
 const receipt = { reference: '28bd21e0-bee3-43c4-b03e-fdb936b75e08', service: 'fbr_pos', environment: 'sandbox',
     status: 'ims_local_accepted', central_verification: 'unknown', reported: false, fiscal_number: 'QA-123456', qr_payload: 'QA-123456' };
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 test('setup validates the native install identity and sends only a bounded OFF heartbeat', async t => {
     assert.equal(setupDeviceId(device), '895ef34b-6fc8-544d-b220-902023cc3ae7');
@@ -53,7 +54,7 @@ test('manual print recovers evidence for one ID and targets only its configured 
     const deps = { id: 'EXT-1', scopeActive: () => true, printer,
         recover: async id => { calls.push(['get', id]); return { status: 200, body: receipt }; },
         printers: async () => [{ name: printer }], confirm: async (p, id) => { calls.push(['confirm', p, id]); return true; },
-        qr: async value => { calls.push(['qr', value]); return 'data:image/png;base64,YQ=='; },
+        qr: async value => { calls.push(['qr', value]); return 'data:image/png;base64,' + png; },
         print: async (html, name, kind) => {
             assert.match(html, /Sandbox IMS acknowledgement/); assert.match(html, /QA-123456/);
             assert.match(html, /Central verification: unknown/); calls.push(['print', name, kind]); return { success: true };
@@ -65,6 +66,10 @@ test('manual print recovers evidence for one ID and targets only its configured 
     assert.equal(await printSandboxAcknowledgement({ ...noPrint, printers: async () => [] }), 'printer_unavailable');
     assert.equal(await printSandboxAcknowledgement({ ...noPrint, confirm: async () => false }), 'cancelled');
     assert.equal(await printSandboxAcknowledgement({ ...noPrint, recover: async () => ({ status: 200, body: { ...receipt, qr_payload: '' } }) }), 'no_acknowledgement');
+    for (const image of ['data:image/png;base64,YQ==', 'data:image/png;base64,' + 'A'.repeat(65536),
+        'data:image/svg+xml;base64,' + png, 'data:image/png;base64,' + png + 'A']) {
+        assert.equal(await printSandboxAcknowledgement({ ...noPrint, qr: async () => image }), 'unavailable');
+    }
     let active = true;
     assert.equal(await printSandboxAcknowledgement({ ...noPrint, scopeActive: () => active,
         confirm: async () => { active = false; return true; } }), 'unavailable');

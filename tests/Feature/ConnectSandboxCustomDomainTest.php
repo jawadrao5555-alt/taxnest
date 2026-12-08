@@ -181,6 +181,11 @@ final class ConnectSandboxCustomDomainTest extends TestCase
         $p = $s->rotate($op, $a->id, $b, $row->id, 1);
         $this->dns->answers = [$this->txt($p['value'])];
         $s->verify($op, $a->id, $b, $row->id, 2);
+        self::assertTrue($s->matches($a, $b, self::HOST));
+        $a->forceFill(['company_status' => 'inactive'])->save();
+        self::assertFalse($s->matches($a, $b, self::HOST));
+        $a->forceFill(['company_status' => 'active'])->save();
+        self::assertTrue($s->matches($a, $b, self::HOST));
         $this->actingAs($staff, 'web')->getJson($path)->assertForbidden();
         $this->actingAs($this->admin('support'), 'admin')->getJson("/admin/taxnest-connect/companies/$a->id/branches/$b/domains")->assertForbidden();
         DB::table('scoped_product_entitlements')->where('scope_id', $a->id)->update(['revoked_at_epoch' => now()->timestamp]);

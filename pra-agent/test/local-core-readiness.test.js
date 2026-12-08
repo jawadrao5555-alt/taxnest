@@ -2,6 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { snapshotReadiness, localCoreReadinessStatus, pairingReadinessGate } = require('../src/local-core/readiness');
 
 function snapshot(overrides) {
@@ -46,6 +49,49 @@ test('an enabled print policy cannot silently omit its assigned queues', () => {
     counter_kot_enabled: false,
   } } });
   assert.equal(snapshotReadiness(incomplete, [{ name: 'Windows Default' }]).status, 'printer_configuration_incomplete');
+});
+
+test('a Windows queue explicitly set offline cannot make the assigned counter ready', () => {
+  const configured = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: true,
+    kot_printer: 'Kitchen',
+    counter_kot_enabled: true,
+    counter_kot_printer: 'Counter',
+  } } });
+  const kitchen = { name: 'Kitchen', workOffline: false };
+  assert.equal(snapshotReadiness(configured, [kitchen, { name: 'Counter', workOffline: true }]).status,
+    'printer_unavailable');
+  assert.equal(snapshotReadiness(configured, [kitchen, { name: 'Counter', workOffline: false }]).ready, true);
+});
+
+test('LAN readiness and pairing do not trust retained printers after a failed Windows queue read', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
+  const start = source.indexOf('function currentLocalCoreReadiness(');
+  const end = source.indexOf("ipcMain.handle('get-lan-status'", start);
+  const configured = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: true, kot_printer: 'Kitchen',
+  } } });
+  const history = { printerInventoryAvailable: true, printers: [{ name: 'Kitchen' }] };
+  let current = configured;
+  const context = vm.createContext({
+    coreRuntime: { domain: { snapshot: () => current } },
+    coreStartupError: null,
+    currentCoreLanScope: () => ({ company_id: '1', branch_id: '2' }),
+    getPosSettings: () => ({ offlineMode: true }),
+    getWindowsPrintHistory: () => history,
+    localCoreReadinessStatus,
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const readiness = () => context.currentLocalCoreReadiness({ coreTlsEnabled: true }, { running: true });
+  assert.equal(readiness().ready, true);
+  history.printerInventoryAvailable = false;
+  assert.equal(readiness().status, 'printer_unavailable');
+  assert.equal(pairingReadinessGate(readiness()).allowed, false);
+  current = snapshot();
+  assert.equal(readiness().ready, true);
+  current = configured;
+  history.printerInventoryAvailable = true;
+  assert.equal(pairingReadinessGate(readiness()).allowed, true);
 });
 
 test('a running listener is not advertised ready until store, scope, snapshot and printers pass', () => {

@@ -99,14 +99,24 @@ test('queue probe failure preserves last evidence and skipped jobs are never lab
   const tag = monitor.begin(kitchen);
   monitor.submitted(monitor.begin(bill), { outcome: 'no_document' });
   data.jobs = [{ document: tag, printer: 'Kitchen', id: 501, flags: 0x20 }];
+  data.printers = [{ Name: 'Kitchen' }];
+  assert.equal(monitor.snapshot().printerInventoryAvailable, false);
   await monitor.poll();
+  assert.equal(monitor.snapshot().printerInventoryAvailable, true);
   fail = true;
   await monitor.poll();
   assert.equal(monitor.snapshot().health, 'queue_unavailable');
+  assert.equal(monitor.snapshot().printerInventoryAvailable, false);
+  assert.equal(monitor.snapshot().printers[0].name, 'Kitchen');
   assert.deepEqual(monitor.snapshot().jobs.map(job => job.state), ['no_document', 'offline']);
   assert.equal(statusFromWindows({ state: 'queued' }, null, { flags: 0x2 | 0x80 }), 'printer_error');
   assert.equal(statusFromWindows({ state: 'queued' }, null, { flags: 0x80 }), 'completed');
   assert.equal(statusFromWindows({ state: 'queued' }, null, { flags: 0x100 }), 'unknown');
+  fail = false;
+  data.logAvailable = false;
+  await monitor.poll();
+  assert.equal(monitor.snapshot().health, 'event_log_unavailable');
+  assert.equal(monitor.snapshot().printerInventoryAvailable, true);
 });
 
 test('the monitor avoids overlapping Windows probes and ignores responses after a pairing switch', async t => {

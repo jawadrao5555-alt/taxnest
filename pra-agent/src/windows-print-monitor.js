@@ -103,6 +103,7 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
   let jobs = [];
   let health = 'waiting';
   let printers = [];
+  let printerInventoryAvailable = false;
   let lastPoll = null;
   let lastChecked = null;
   let running = false;
@@ -187,10 +188,12 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
         name: printer.Name, driver: printer.DriverName, port: printer.PortName,
         isDefault: printer.Default === true, workOffline: printer.WorkOffline === true,
       }));
+      printerInventoryAvailable = true;
       lastChecked = now();
       health = data.logAvailable ? 'online' : 'event_log_unavailable';
       if (changed) save();
     } catch (_) {
+      printerInventoryAvailable = false;
       if (!stopped) health = 'queue_unavailable';
     } finally { running = false; }
   }
@@ -207,6 +210,7 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
         health,
         lastChecked,
         printers,
+        printerInventoryAvailable: !stopped && printerInventoryAvailable,
         jobs: jobs.map(({ document, ...job }) => ({ ...job, paperConfirmed: false })),
       };
     },

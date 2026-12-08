@@ -1711,7 +1711,11 @@ function currentLocalCoreReadiness(settings, coreTlsStatus) {
   let snapshot = null;
   try { snapshot = coreRuntime?.domain?.snapshot() || null; } catch (e) {}
   let installedPrinters = [];
-  try { installedPrinters = getWindowsPrintHistory().printers || []; } catch (e) {}
+  try {
+    const history = getWindowsPrintHistory();
+    // Keep cached queues in Print History, but require a successful inventory read for LAN readiness.
+    if (history.printerInventoryAvailable === true) installedPrinters = history.printers;
+  } catch (e) {}
   return localCoreReadinessStatus({
     offlineMode: getPosSettings().offlineMode,
     startupError: coreStartupError,

@@ -2,7 +2,8 @@
 
 function printerNames(printers) {
     return new Set((Array.isArray(printers) ? printers : [])
-        .map((printer) => String(printer && (printer.name || printer.Name) || '').trim().toLocaleLowerCase('en-US'))
+        .filter((printer) => printer && printer.workOffline !== true && printer.WorkOffline !== true)
+        .map((printer) => String(printer.name || printer.Name || '').trim().toLocaleLowerCase('en-US'))
         .filter(Boolean));
 }
 

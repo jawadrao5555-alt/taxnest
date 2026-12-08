@@ -393,9 +393,20 @@
             <svg class="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
             Email Delivery Test
         </h2>
-        <p class="text-[11px] text-gray-500 mb-4">Payment-proof alerts and trial reminder emails depend on the server's SMTP settings. Click below to send a test email to your own address ({{ auth('admin')->user()->email }}) — if SMTP is misconfigured, the exact error appears here instead of failing silently.</p>
         <form method="POST" action="{{ route('saas.admin.settings.test-email') }}">
             @csrf
+            <div class="mb-4">
+                <label for="test_recipient" class="block text-sm font-medium text-gray-300 mb-1">Test recipient</label>
+                <input id="test_recipient" name="test_recipient" type="email" maxlength="254"
+                    value="{{ old('test_recipient') }}" placeholder="{{ auth('admin')->user()->email }}"
+                    aria-describedby="test-recipient-help{{ $errors->has('test_recipient') ? ' test-recipient-error' : '' }}"
+                    @error('test_recipient') aria-invalid="true" @enderror
+                    class="w-full max-w-md rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white">
+                <p id="test-recipient-help" class="mt-1 text-xs text-gray-400">Leave blank to send to your admin email. This address applies only to this test.</p>
+                @error('test_recipient')
+                    <p id="test-recipient-error" class="mt-1 text-xs text-red-400">{{ $message }}</p>
+                @enderror
+            </div>
             <button type="submit" class="px-5 py-2.5 rounded-lg text-sm font-semibold tn-admin-action tn-admin-action--caution transition">
                 Send Test Email
             </button>

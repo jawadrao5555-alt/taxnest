@@ -15,6 +15,74 @@ class AppVersionEndpointTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_public_download_aliases_use_temporary_fixed_destination_and_keep_query(): void
+    {
+        foreach (['taxnest.com.pk', 'www.taxnest.com.pk', 'www.taxnest.pk'] as $host) {
+            $this->get("https://{$host}/download?ref=a%2Fb&next=other.example")
+                ->assertStatus(302)
+                ->assertRedirect('https://taxnest.pk/download?ref=a%2Fb&next=other.example');
+            $this->assertNull(\App\Support\TaxNestDownloads::pageTarget(true));
+        }
+    }
+
+    public function test_downloads_do_not_redirect_the_primary_or_independent_hosts(): void
+    {
+        foreach (['taxnest.pk', 'staging.example.test', 'taxnest.pk.example.test'] as $host) {
+            $this->getJson("https://{$host}/api/app-version?app=caller")->assertOk();
+            $this->assertNull(\App\Support\TaxNestDownloads::pageTarget(false));
+        }
+    }
+
+    public function test_signed_in_pos_download_keeps_the_local_plan_check(): void
+    {
+        $this->withoutVite();
+        cache()->put('taxnest_agent_latest_release', [
+            'available' => true, 'tag' => 'test',
+            'exe' => ['size' => 1024], 'zip' => ['size' => 1024],
+        ], 60);
+        $this->actingAs(\App\Models\User::forceCreate([
+            'name' => 'Download test', 'email' => 'download@example.test',
+            'password' => bcrypt('test-only'),
+        ]), 'pos')
+            ->get('https://taxnest.com.pk/download')
+            ->assertOk()
+            ->assertSee('https://taxnest.com.pk/download/agent?type=exe', false)
+            ->assertSee('https://taxnest.com.pk/download/agent?type=zip', false)
+            ->assertDontSee('https://taxnest.com.pk/downloads/taxnest-', false);
+    }
+
+    public function test_public_auth_navigation_moves_from_taxnest_aliases(): void
+    {
+        $headers = ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document'];
+
+        foreach (['taxnest.com.pk', 'www.taxnest.com.pk', 'www.taxnest.pk'] as $host) {
+            foreach (['/login', '/register', '/admin/login', '/pos/login', '/pos/register', '/fbr-pos/login', '/fbr-pos/register'] as $path) {
+                $this->get("https://{$host}{$path}", $headers)
+                    ->assertStatus(302)
+                    ->assertRedirect('https://taxnest.pk'.$path);
+            }
+        }
+    }
+
+    public function test_existing_login_clients_and_parameterized_links_keep_their_origin(): void
+    {
+        $this->withoutVite();
+        $url = 'https://taxnest.com.pk/pos/login';
+        $headers = ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document'];
+
+        $this->get($url)->assertOk();
+        $this->get($url, $headers + ['User-Agent' => 'NestPOSDesktop'])->assertOk();
+        $this->get($url, $headers + ['User-Agent' => 'Mozilla/5.0 (Linux; Android 14; wv)'])->assertOk();
+        $this->get($url.'?signature=test', $headers)->assertOk();
+        $this->get('https://taxnest.pk/pos/login', $headers)->assertOk();
+        $this->get('https://staging.example.test/pos/login', $headers)->assertOk();
+
+        $this->get('https://taxnest.com.pk/fbr-pos/login', $headers + [
+            'User-Agent' => 'Mozilla/5.0 (Linux; Android 14; wv)',
+        ])->assertOk();
+        $this->post($url, [], $headers)->assertSessionHasErrors(['login', 'password']);
+    }
+
     public function test_unknown_app_is_404(): void
     {
         $this->getJson('/api/app-version?app=bogus')->assertStatus(404)->assertJson(['ok' => false]);
@@ -41,6 +109,26 @@ class AppVersionEndpointTest extends TestCase
             $this->assertTrue($res['ok']);
             $this->assertSame('9.9.9', $res['latest'], $app);
             $this->assertStringEndsWith($path, $res['apk_url'], $app);
+        }
+    }
+
+    public function test_update_links_move_only_taxnest_hosts_and_preserve_build_selection(): void
+    {
+        $hosts = [
+            'taxnest.com.pk' => 'taxnest.pk',
+            'www.taxnest.com.pk' => 'taxnest.pk',
+            'www.taxnest.pk' => 'taxnest.pk',
+            'taxnest.pk' => 'taxnest.pk',
+            'staging.example.test' => 'staging.example.test',
+        ];
+        $files = ['pos' => 'pos', 'fbrpos' => 'fbr-pos', 'waiter' => 'waiter',
+            'di' => 'di', 'rider' => 'rider', 'caller' => 'caller', 'caller_plus' => 'caller-plus'];
+        foreach ($hosts as $origin => $target) {
+            foreach ($files as $app => $file) {
+                $this->getJson("https://{$origin}/api/app-version?app={$app}")
+                    ->assertOk()
+                    ->assertJsonPath('apk_url', "https://{$target}/downloads/taxnest-{$file}.apk");
+            }
         }
     }
 

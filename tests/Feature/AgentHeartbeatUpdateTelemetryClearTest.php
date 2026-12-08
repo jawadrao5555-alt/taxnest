@@ -354,9 +354,16 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
     public function test_monitoring_schema_failure_does_not_fail_agent_heartbeat(): void
     {
         $company = $this->makeCompany();
-        Schema::partialMock()->shouldReceive('hasColumn')
-            ->with('pos_agent_devices', 'monitoring')
-            ->andThrow(new \RuntimeException('transient schema lookup failure'));
+        Schema::shouldReceive('hasColumn')->andReturnUsing(function (string $table, string $column): bool {
+            if ($table === 'pos_agent_devices' && $column === 'monitoring') {
+                throw new \RuntimeException('transient schema lookup failure');
+            }
+
+            return true;
+        });
+        Schema::shouldReceive('hasTable')->andReturnUsing(
+            fn (string $table): bool => $table === 'pos_agent_devices'
+        );
 
         $this->postJson('/api/agent/heartbeat', [
             'device_uid' => 'counter-a',

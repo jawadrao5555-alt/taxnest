@@ -8,12 +8,12 @@ use App\Models\HealthPatient;
 use App\Services\HealthModuleService;
 use App\Support\HealthPanel;
 use Database\Seeders\ErpDemoHospitalSeeder;
-use Illuminate\Foundation\Testing\DatabaseMigrations;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ErpDemoHospitalSeederTest extends TestCase
 {
-    use DatabaseMigrations;
+    use RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -24,6 +24,8 @@ class ErpDemoHospitalSeederTest extends TestCase
             \Illuminate\Support\Facades\DB::table($table)->delete();
         }
     }
+
+
     public function test_disposable_demo_has_all_modules_and_a_working_owner_login(): void
     {
         $password = bin2hex(random_bytes(16));

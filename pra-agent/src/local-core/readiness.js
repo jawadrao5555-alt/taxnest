@@ -43,7 +43,12 @@ function snapshotReadiness(snapshot, printers, deviceId) {
     checks.permissions = true;
 
     const print = settings.print && typeof settings.print === 'object' ? settings.print : {};
-    if (print.silent_print_enabled === true) {
+    // Older authenticated snapshots predate the explicit boolean. The KOT
+    // drain still treats a saved kitchen queue as automatic unless printing
+    // was explicitly disabled, so readiness must enforce the same contract.
+    const automaticPrinting = print.silent_print_enabled === true ||
+        (print.silent_print_enabled !== false && String(print.kot_printer || '').trim() !== '');
+    if (automaticPrinting) {
         const required = [print.kot_printer];
         if (print.counter_kot_enabled === true) required.push(print.counter_kot_printer);
         if (required.some((name) => !String(name || '').trim())) return fail('printer_configuration_incomplete');
@@ -88,3 +93,4 @@ function pairingReadinessGate(readiness) {
 }
 
 module.exports = { snapshotReadiness, localCoreReadinessStatus, pairingReadinessGate };
+

@@ -64,6 +64,22 @@ test('a Windows queue explicitly set offline cannot make the assigned counter re
   assert.equal(snapshotReadiness(configured, [kitchen, { name: 'Counter', workOffline: false }]).ready, true);
 });
 
+test('legacy saved KOT settings still validate the queue when the explicit silent-print flag is absent', () => {
+  const legacyConfigured = snapshot({ settings: { allowed_actions: ['*'], print: {
+    kot_printer: 'Legacy Kitchen', kot_printer_device: 'kitchen-agent',
+  } } });
+  const queue = { name: 'Legacy Kitchen', workOffline: false };
+  assert.equal(snapshotReadiness(legacyConfigured, [], 'kitchen-agent').status, 'printer_unavailable');
+  assert.equal(snapshotReadiness(legacyConfigured, [queue], 'counter-agent').status, 'printer_device_mismatch');
+  assert.equal(snapshotReadiness(legacyConfigured, [queue], 'kitchen-agent').ready, true);
+
+  const explicitlyManual = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: false, kot_printer: 'Retained old queue', kot_printer_device: 'other-agent',
+  } } });
+  assert.equal(snapshotReadiness(explicitlyManual, [], 'counter-agent').ready, true,
+    'explicitly disabled automatic printing must preserve the manual/offline-order configuration');
+});
+
 test('a matching Windows queue on the wrong Agent cannot advertise offline KOT readiness', () => {
   const assignedElsewhere = snapshot({ settings: { allowed_actions: ['*'], print: {
     silent_print_enabled: true, kot_printer: 'Kitchen', kot_printer_device: 'kitchen-agent',
@@ -138,3 +154,4 @@ test('pairing payload stays fail-closed when the renderer button is bypassed', (
   assert.deepEqual(pairingReadinessGate({ ready: true, status: 'listener_running' }),
     { allowed: true, error: null });
 });
+

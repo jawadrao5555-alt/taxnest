@@ -26,7 +26,8 @@ final class CommercialFinance
         $actor = AdminUser::requireBillingAdministrator();
         $company = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
         abort_unless($company->isActive() && $company->status === 'approved', 403);
-        $quote = DB::table('connect_billing_quotes')->where('company_id', $companyId)->where('reference', $reference)->lockForUpdate()->first();
+        $quote = DB::table('connect_billing_quotes')->where('company_id', $companyId)
+            ->where('reference', strtolower($reference))->lockForUpdate()->first();
         abort_unless($quote, 404);
         $terms = BillingQuoteSnapshot::verified($quote);
         $proof = PaymentProof::where('company_id', $companyId)->where('connect_quote_id', $quote->id)
@@ -37,7 +38,7 @@ final class CommercialFinance
             409, 'The reviewed original purchase and receipt are required.');
         $term = ScopedProductEntitlement::where('scope_type', 'company_installation')->where('scope_id', $companyId)
             ->where('product_key', 'taxnest_connect')->where('module_key', $terms['service'])
-            ->where('source_reference', 'connect-purchase:'.$reference)->lockForUpdate()->limit(2)->get();
+            ->where('source_reference', 'connect-purchase:'.$quote->reference)->lockForUpdate()->limit(2)->get();
         abort_unless($term->count() === 1, 409, 'A single original purchased term is required.');
         $term = $term->first();
 
@@ -97,7 +98,7 @@ final class CommercialFinance
                 'document_snapshot' => ['version' => 1, 'kind' => SubscriptionInvoice::CONNECT_USAGE, 'currency' => 'PKR',
                     'company' => $purchase->document_snapshot['company'], 'purchase' => ['label' => 'TaxNest Connect DI accepted overage',
                         'period' => ['start' => gmdate('Y-m-d', $term->starts_at_epoch), 'end' => gmdate('Y-m-d', $term->ends_at_epoch)]],
-                    'amount_due' => self::decimal($amount), 'remaining_balance' => self::decimal($amount), 'connect_quote' => ['reference' => $reference, 'snapshot_hash' => $quote->snapshot_hash],
+                    'amount_due' => self::decimal($amount), 'remaining_balance' => self::decimal($amount), 'connect_quote' => ['reference' => $quote->reference, 'snapshot_hash' => $quote->snapshot_hash],
                     'purchase_invoice_number' => $purchase->document_number, 'term_id' => (int) $term->id, 'service' => $terms['service'],
                     'term_start_epoch' => (int) $term->starts_at_epoch, 'term_end_epoch' => (int) $term->ends_at_epoch,
                     'invoice_allowance' => $terms['invoice_allowance'], 'overage_unit_minor' => $terms['overage_unit_minor'],

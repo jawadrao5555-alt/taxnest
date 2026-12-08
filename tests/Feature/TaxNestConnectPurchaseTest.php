@@ -344,7 +344,9 @@ final class TaxNestConnectPurchaseTest extends TestCase
             'amount_minor' => 1, 'subscription_invoice_id' => 999];
         $this->actingAs($admin, 'admin')->postJson($adminUrl.'/usage-invoices', $input)->assertNotFound();
         config(['taxnest-connect-billing.finance_enabled' => true, 'taxnest-connect-billing.di_metering_enabled' => false]);
-        $this->get($adminUrl.'/review')->assertOk()->assertSee('Issue an overage invoice');
+        $reference = basename($adminUrl);
+        $mixedCaseUrl = dirname($adminUrl).'/'.strtoupper($reference);
+        $this->get($mixedCaseUrl.'/review')->assertOk()->assertSee('Issue an overage invoice');
         $this->postJson($adminUrl.'/usage-invoices', array_replace($input, ['through_ordinal' => 3]))->assertConflict();
         $accrual = DB::table('connect_accepted_usage')->where('ordinal', 2);
         $accrual->update(['charge_minor' => 1]);
@@ -355,10 +357,11 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $log->update(['environment_used' => 'sandbox']);
         $this->postJson($adminUrl.'/usage-invoices', $input)->assertConflict();
         $log->update(['environment_used' => 'production']);
-        $number = $this->postJson($adminUrl.'/usage-invoices', $input)->assertOk()->assertJsonPath('total_minor', 250)->json('number');
+        $number = $this->postJson($mixedCaseUrl.'/usage-invoices', $input)->assertOk()->assertJsonPath('total_minor', 250)->json('number');
         $this->postJson($adminUrl.'/usage-invoices', $input)->assertOk()->assertJsonPath('number', $number);
         $this->postJson($adminUrl.'/usage-invoices', array_replace($input, ['request_id' => (string) Str::uuid()]))->assertConflict();
         $doc = \App\Models\SubscriptionInvoice::where('document_number', $number)->sole();
+        self::assertSame($reference, $doc->document_snapshot['connect_quote']['reference']);
         self::assertSame(2, $doc->document_snapshot['lines'][0]['ordinal']);
         self::assertCount(1, $doc->document_snapshot['lines']);
         self::assertSame(0, \App\Models\SubscriptionInvoice::packageCharge()->count());
@@ -373,7 +376,7 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $this->postJson($adminUrl.'/adjustments', $adjust)->assertConflict();
         $transfer = ['request_id' => (string) Str::uuid(), 'document_number' => $number, 'amount_minor' => 249,
             'transfer_on' => today()->toDateString(), 'bank_reference' => 'QA-TR-001'];
-        $upload = fn ($params, $bytes = self::FILE) => $this->post($adminUrl.'/usage-settlements', $params + [
+        $upload = fn ($params, $bytes = self::FILE) => $this->post($mixedCaseUrl.'/usage-settlements', $params + [
             'proof' => UploadedFile::fake()->createWithContent('transfer.pdf', $bytes)], ['Accept' => 'application/json']);
         $upload($transfer)->assertConflict();
         $transfer['amount_minor'] = 250;
@@ -382,7 +385,7 @@ final class TaxNestConnectPurchaseTest extends TestCase
         $receipt = $upload($transfer)->assertOk()->json('receipt_number');
         $upload($transfer)->assertOk()->assertJsonPath('receipt_number', $receipt);
         $upload($transfer, self::FILE.'x')->assertConflict();
-        $bytes = $this->get($adminUrl.'/usage-settlements/'.$number)->assertOk()->getContent();
+        $bytes = $this->get($mixedCaseUrl.'/usage-settlements/'.$number)->assertOk()->getContent();
         self::assertSame(self::FILE, $bytes);
         self::assertStringNotContainsString('%PDF', DB::table('connect_usage_settlements')->value('evidence_encrypted'));
         $this->assertDatabaseCount('subscription_payments', 2);

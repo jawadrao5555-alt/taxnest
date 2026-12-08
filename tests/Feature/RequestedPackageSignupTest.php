@@ -22,7 +22,7 @@ use Tests\TestCase;
  * configured periods for DI and annual for FBR POS and PRA POS.
  *
  * The dangerous half is the other one: a tampered, unknown, trial or
- * wrong-product name in the link must be ignored rather than recorded, so no
+ * wrong-product name must never be recorded (FBR POST rejects it; old DI behavior ignores it), so no
  * shop is ever activated on something it did not pick and pay for.
  */
 class RequestedPackageSignupTest extends TestCase
@@ -189,7 +189,7 @@ class RequestedPackageSignupTest extends TestCase
     }
 
     /** Post an FBR POS signup, optionally carrying a package name. */
-    private function fbrSignup(string $company, string $email, ?string $requestedPlan = null): Company
+    private function fbrSignup(string $company, string $email, ?string $requestedPlan = null, string $posType = 'restaurant'): Company
     {
         $payload = [
             'company_name' => $company,
@@ -198,15 +198,28 @@ class RequestedPackageSignupTest extends TestCase
             'email' => $email,
             'password' => 'secret-pass-123',
             'password_confirmation' => 'secret-pass-123',
-            'pos_type' => 'restaurant',
+            'pos_type' => $posType,
         ];
         if ($requestedPlan !== null) {
             $payload['requested_plan'] = $requestedPlan;
         }
 
-        $this->post('/fbr-pos/register', $payload)->assertSessionHasNoErrors();
+        $this->post('/fbr-pos/register', $payload)->assertSessionHasNoErrors()
+            ->assertRedirect($posType === 'education' ? '/fbr-pos/school-fees' : ($posType === 'clinic' ? '/fbr-pos/hospital' : '/fbr-pos/create'));
 
         return Company::where('name', $company)->firstOrFail();
+    }
+
+    private function rejectFbrPackage(string $plan): void
+    {
+        $before = Company::count();
+        $this->postJson('/fbr-pos/register', [
+            'company_name' => 'Synthetic Invalid Package', 'company_ntn' => '9876501',
+            'name' => 'Synthetic Owner', 'email' => 'invalid-package@example.test',
+            'password' => 'secret-pass-123', 'password_confirmation' => 'secret-pass-123',
+            'pos_type' => 'retail', 'requested_plan' => $plan,
+        ])->assertUnprocessable()->assertJsonValidationErrors('requested_plan');
+        $this->assertSame($before, Company::count());
     }
 
     /** Post a Digital Invoice signup, optionally carrying a package + cycle. */
@@ -255,6 +268,81 @@ class RequestedPackageSignupTest extends TestCase
 
     // ── Recording the request at signup ───────────────────────────────
 
+    public function test_hospital_signup_is_standalone_local_only_and_selects_its_own_product_package(): void
+    {
+        $this->get('/fbr-pos/register')->assertOk()->assertSee('Hospital / Clinic');
+        $hospital = $this->fbrSignup('Synthetic Clinic', 'clinic@example.test', 'Business', 'clinic');
+        $this->assertTrue($hospital->isHospitalCollectionPilot());
+        $this->assertFalse($hospital->isSchoolFeePilot());
+        $this->assertFalse($hospital->fbr_reporting_enabled);
+        $this->assertSame($this->plan('Business', 'fbrpos')->id, (int) $hospital->requested_plan_id);
+        $this->assertSame('clinic', $hospital->pos_type);
+    }
+
+    public function test_public_registration_rejects_cross_product_category_and_plan_payload_shapes(): void
+    {
+        foreach ([
+            ['/fbr-pos/register', ['product_type' => 'pos'], 'product_type'],
+            ['/pos/register', ['product_type' => 'fbrpos'], 'product_type'],
+            ['/fbr-pos/register', ['pos_type' => 'warehouse'], 'pos_type'],
+            ['/pos/register', ['pos_type' => 'pharmacy'], 'pos_type'],
+            ['/fbr-pos/register', ['pos_type' => 'clinic', 'business_category' => 'retail'], 'business_category'],
+            ['/fbr-pos/register', ['requested_plan' => ['Business']], 'requested_plan'],
+            ['/fbr-pos/register', ['pricing_plan_id' => $this->plan('Starter', 'pos')->id], 'pricing_plan_id'],
+            ['/pos/register', ['pricing_plan_id' => $this->plan('Business', 'fbrpos')->id], 'pricing_plan_id'],
+        ] as [$url, $payload, $error]) {
+            $this->postJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors($error);
+        }
+        $this->assertSame(0, Company::count());
+    }
+
+    public function test_fbr_legacy_plan_id_cannot_override_named_plan_or_select_retired_package(): void
+    {
+        $starter = PricingPlan::create(['name' => 'Starter', 'product_type' => 'fbrpos', 'price' => 2000, 'is_trial' => false]);
+        $base = ['company_name' => 'Synthetic Legacy Package', 'company_ntn' => '9876502',
+            'name' => 'Synthetic Owner', 'email' => 'legacy-package@example.test',
+            'password' => 'secret-pass-123', 'password_confirmation' => 'secret-pass-123', 'pos_type' => 'general'];
+        foreach ([
+            ['pricing_plan_id' => $starter->id, 'requested_plan' => 'Business'],
+            ['pricing_plan_id' => $this->plan('Pro', 'fbrpos')->id],
+            ['pricing_plan_id' => $this->plan('FBR Trial', 'fbrpos')->id],
+        ] as $selection) {
+            $this->postJson('/fbr-pos/register', $base + $selection)
+                ->assertUnprocessable()->assertJsonValidationErrors('pricing_plan_id');
+        }
+        $this->assertSame(0, Company::count());
+    }
+
+    public function test_school_signup_uses_existing_fbr_product_and_keeps_reporting_disabled(): void
+    {
+        $this->get('/fbr-pos/register')->assertOk()->assertSee('School / Education');
+        $school = $this->fbrSignup('Synthetic School', 'school@example.test', 'Business', 'education');
+
+        $this->assertSame('fbrpos', $school->product_type);
+        $this->assertSame('education', $school->pos_type);
+        $this->assertTrue($school->isSchoolFeePilot());
+        $this->assertTrue((bool) $school->fbr_pos_enabled);
+        $this->assertFalse((bool) $school->fbr_reporting_enabled);
+        $this->assertSame('sandbox', $school->fbr_pos_environment);
+        $this->assertSame('pending', $school->status);
+        $this->assertSame($this->plan('Business', 'fbrpos')->id, (int) $school->requested_plan_id);
+        $this->assertNotNull(Subscription::where('company_id', $school->id)->first());
+    }
+
+    public function test_existing_retail_signup_defaults_remain_unchanged(): void
+    {
+        $retail = $this->fbrSignup('Synthetic Retail', 'retail@example.test', 'Business', 'retail');
+
+        $this->assertSame('fbrpos', $retail->product_type);
+        $this->assertSame('retail', $retail->pos_type);
+        $this->assertFalse($retail->isSchoolFeePilot());
+        $this->assertTrue((bool) $retail->fbr_pos_enabled);
+        $this->assertFalse((bool) $retail->fbr_reporting_enabled);
+        $this->assertSame('sandbox', $retail->fbr_pos_environment);
+        $this->assertSame('pending', $retail->status);
+        $this->assertSame($this->plan('Business', 'fbrpos')->id, (int) $retail->requested_plan_id);
+    }
+
     public function test_fbr_signup_records_the_clicked_package(): void
     {
         $company = $this->fbrSignup('City Mart', 'city@example.com', 'Business');
@@ -272,11 +360,9 @@ class RequestedPackageSignupTest extends TestCase
     }
 
     /** A stale link to the retired FBR package must record nothing at all. */
-    public function test_fbr_signup_ignores_the_retired_package(): void
+    public function test_fbr_signup_rejects_the_retired_package(): void
     {
-        $company = $this->fbrSignup('Old Link Mart', 'oldlink@example.com', 'Pro');
-
-        $this->assertNull($company->requested_plan_id);
+        $this->rejectFbrPackage('Pro');
     }
 
     public function test_di_signup_records_the_package_and_configured_cycle(): void
@@ -315,8 +401,7 @@ class RequestedPackageSignupTest extends TestCase
     public function test_a_package_belonging_to_another_product_is_ignored(): void
     {
         // 'Starter' is a real paid package — just not an FBR POS one.
-        $fbr = $this->fbrSignup('Cross Product Mart', 'cross@example.com', 'Starter');
-        $this->assertNull($fbr->requested_plan_id, 'An FBR shop must never be recorded against a PRA POS package');
+        $this->rejectFbrPackage('Starter');
 
         // 'Pro Max' is a real PRA POS package name — never a DI one.
         $di = $this->diSignup('Cross Product Traders', 'cross2@example.com', 'Pro Max', 'annual');
@@ -326,8 +411,7 @@ class RequestedPackageSignupTest extends TestCase
 
     public function test_a_trial_package_is_ignored(): void
     {
-        $fbr = $this->fbrSignup('Trial Mart', 'trialmart@example.com', 'FBR Trial');
-        $this->assertNull($fbr->requested_plan_id);
+        $this->rejectFbrPackage('FBR Trial');
 
         $di = $this->diSignup('Trial Traders', 'trialtraders@example.com', 'DI Trial', 'annual');
         $this->assertNull($di->requested_plan_id);
@@ -335,8 +419,7 @@ class RequestedPackageSignupTest extends TestCase
 
     public function test_a_tampered_or_unknown_package_is_ignored(): void
     {
-        $fbr = $this->fbrSignup('Hacky Mart', 'hacky@example.com', "Business' OR 1=1 --");
-        $this->assertNull($fbr->requested_plan_id);
+        $this->rejectFbrPackage("Business' OR 1=1 --");
 
         $di = $this->diSignup('Ghost Traders', 'ghost@example.com', 'Package That Does Not Exist', 'annual');
         $this->assertNull($di->requested_plan_id);
@@ -344,29 +427,41 @@ class RequestedPackageSignupTest extends TestCase
 
     // ── The signup pages carry the pick into the form ─────────────────
 
-    public function test_signup_pages_carry_the_pick_into_hidden_fields(): void
+    public function test_signup_pages_carry_the_pick_and_fbr_exposes_an_explicit_package_choice(): void
     {
-        $this->get('/register?plan=Business&cycle=quarterly')
+        $response = $this->get('/register?plan=Business&cycle=quarterly')
             ->assertOk()
-            ->assertSee('name="requested_plan" value="Business"', false)
-            ->assertSee('name="requested_billing_cycle" value="quarterly"', false);
+            ->assertSee('name="requested_plan" required', false)
+            ->assertSee('value="Business" selected', false);
+
+        // DI now lets the visitor edit the cycle. Verify the selected option on
+        // the actual submitted control instead of expecting a hidden input.
+        $document = new \DOMDocument();
+        $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $xpath = new \DOMXPath($document);
+        $selected = $xpath->query('//form//select[@name="requested_billing_cycle" and @required]/option[@selected]');
+        $this->assertCount(1, $selected);
+        $this->assertSame('quarterly', $selected->item(0)->getAttribute('value'));
 
         $this->get('/fbr-pos/register?plan=Business')
             ->assertOk()
-            ->assertSee('name="requested_plan" value="Business"', false);
+            ->assertSee('name="requested_plan"', false)
+            ->assertSee('value="Business" selected', false)
+            ->assertSee('signup-package-choice', false);
 
         // A retired FBR package must not survive the trip into the form.
         $this->get('/fbr-pos/register?plan=Pro')
             ->assertOk()
-            ->assertDontSee('name="requested_plan"', false);
+            ->assertDontSee('value="Pro"', false)
+            ->assertSee('name="requested_plan"', false);
 
-        // Nothing picked → no hidden fields at all.
-        $this->get('/register')->assertOk()->assertDontSee('name="requested_plan"', false);
-        $this->get('/fbr-pos/register')->assertOk()->assertDontSee('name="requested_plan"', false);
+        // Nothing picked still requires an explicit compatible package; no selection is invented.
+        $this->get('/register')->assertOk()->assertSee('name="requested_plan" required', false)->assertSee(__('billing_policy.choose_plan'));
+        $this->get('/fbr-pos/register')->assertOk()->assertSee('name="requested_plan"', false)->assertSee(__('billing_policy.choose_plan'));
 
         // A trial / wrong-product name in the link is not echoed back either.
-        $this->get('/register?plan=DI+Trial')->assertOk()->assertDontSee('name="requested_plan"', false);
-        $this->get('/fbr-pos/register?plan=Starter')->assertOk()->assertDontSee('name="requested_plan"', false);
+        $this->get('/register?plan=DI+Trial')->assertOk()->assertSee('name="requested_plan" required', false)->assertDontSee('value="DI Trial"', false);
+        $this->get('/fbr-pos/register?plan=Starter')->assertOk()->assertDontSee('value="Starter"', false)->assertSee('name="requested_plan"', false);
     }
 
     public function test_pos_signup_page_carries_only_allow_listed_addons_into_the_form(): void
@@ -426,6 +521,7 @@ class RequestedPackageSignupTest extends TestCase
 
     public function test_approval_activates_the_explicitly_configured_di_period(): void
     {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(12, 0));
         $plan = $this->plan('Business', 'di');
         $company = $this->pendingCompany('di', $plan, 'quarterly');
 
@@ -436,11 +532,13 @@ class RequestedPackageSignupTest extends TestCase
         $this->assertSame('quarterly', $sub->billing_cycle);
         // Explicit quarterly total; no invented short-cycle discount.
         $this->assertSame(8700.0, (float) $sub->final_price);
-        $this->assertSame(3, (int) $sub->start_date->diffInMonths($sub->end_date), 'Expiry must match the configured cycle charged');
+        $this->assertSame('2026-11-29', $sub->start_date->toDateString());
+        $this->assertSame('2027-02-28', $sub->end_date->toDateString(), 'Quarterly expiry clamps to the last day of February');
     }
 
     public function test_approval_activates_a_di_package_annually_when_no_cycle_was_stored(): void
     {
+        $this->travelTo(now()->setDate(2028, 2, 29)->setTime(12, 0));
         $plan = $this->plan('Business', 'di');
         $company = $this->pendingCompany('di', $plan, null);
 
@@ -448,11 +546,13 @@ class RequestedPackageSignupTest extends TestCase
 
         $this->assertSame('annual', $sub->billing_cycle);
         $this->assertSame(33840.0, (float) $sub->final_price);
-        $this->assertSame(12, (int) $sub->start_date->diffInMonths($sub->end_date));
+        $this->assertSame('2028-02-29', $sub->start_date->toDateString());
+        $this->assertSame('2029-02-28', $sub->end_date->toDateString());
     }
 
     public function test_approval_activates_an_fbr_package_for_a_full_year(): void
     {
+        $this->travelTo(now()->setDate(2028, 2, 29)->setTime(12, 0));
         $plan = $this->plan('Business', 'fbrpos');
         $company = $this->pendingCompany('fbrpos', $plan, 'annual');
 
@@ -461,45 +561,18 @@ class RequestedPackageSignupTest extends TestCase
         $this->assertSame('annual', $sub->billing_cycle);
         // 23 Aug 2026: fbrpos price IS the yearly rate — never ×12 again.
         $this->assertSame(3000.0, (float) $sub->final_price);
-        $this->assertSame(12, (int) $sub->start_date->diffInMonths($sub->end_date));
+        $this->assertSame('2028-02-29', $sub->start_date->toDateString());
+        $this->assertSame('2029-02-28', $sub->end_date->toDateString());
     }
 
-    public function test_an_fbr_package_without_a_monthly_rate_falls_back_to_the_year(): void
+    public function test_missing_or_unactivated_short_request_requires_review_without_annual_fallback(): void
     {
-        // Retired monthly columns never affect the annual FBR POS charge.
-        $plan = $this->plan('Business', 'fbrpos');
-        $company = $this->pendingCompany('fbrpos', $plan, 'monthly');
-
-        $sub = SubscriptionAssignmentService::assignRequestedPlanOnApproval($company);
-
-        $this->assertSame('annual', $sub->billing_cycle);
-        $this->assertSame(3000.0, (float) $sub->final_price);
-    }
-
-    /** Even a populated retired monthly column must never be charged. */
-    public function test_an_fbr_package_is_charged_annually_when_the_row_prices_monthly(): void
-    {
-        $plan = $this->plan('Business', 'fbrpos');
-        $plan->update(['price_monthly' => 2599, 'price_quarterly' => 7349]);
-        $company = $this->pendingCompany('fbrpos', $plan->fresh(), 'monthly');
-
-        $sub = SubscriptionAssignmentService::assignRequestedPlanOnApproval($company);
-
-        $this->assertSame('annual', $sub->billing_cycle);
-        $this->assertSame(3000.0, (float) $sub->final_price);
-        $this->assertSame(12, (int) $sub->start_date->diffInMonths($sub->end_date));
-    }
-
-    public function test_pra_pos_approval_is_unchanged(): void
-    {
-        $plan = $this->plan('Starter', 'pos');
-        $company = $this->pendingCompany('pos', $plan, 'monthly');
-
-        $sub = SubscriptionAssignmentService::assignRequestedPlanOnApproval($company);
-
-        $this->assertSame('annual', $sub->billing_cycle, 'PRA POS approval must still be a full year');
-        $this->assertSame(30000.0, (float) $sub->final_price);
-        $this->assertSame(12, (int) $sub->start_date->diffInMonths($sub->end_date));
+        foreach (['fbrpos','pos'] as $type) {
+            $plan=$this->plan($type === 'pos' ? 'Starter' : 'Business',$type);
+            $plan->update(['price_monthly'=>2599]);
+            $company=$this->pendingCompany($type,$plan->fresh(),'monthly');
+            $this->assertNull(SubscriptionAssignmentService::assignRequestedPlanOnApproval($company));
+        }
     }
 
     public function test_retired_pos_plan_cannot_be_requested_or_assigned_through_a_service_bypass(): void

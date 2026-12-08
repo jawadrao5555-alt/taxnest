@@ -69,10 +69,18 @@
                             $signupSelectedPlan
                         );
                         $signupAllowedByPlan = ($plans ?? collect())->mapWithKeys(fn ($plan) => [
-                            (string) $plan->id => \App\Services\PosAddonService::purchasableCodesForPlan($plan),
+                            (string) $plan->id => \App\Services\PosAddonService::publicCodesForPlan($plan),
                         ])->all();
                         $signupAddonPrices = collect(\App\Services\PosAddonPricingService::catalog())
                             ->mapWithKeys(fn ($item, $code) => [$code => (int) $item['annual_price']])->all();
+
+                        $bundleEnabled = \App\Services\PosSignupBundle::available();
+                        $bundlePrices = $bundleEnabled ? \App\Services\PosSignupBundle::federalPrices() : [];
+                        $bundleBranchPlans = ($plans ?? collect())->filter(\App\Services\PosSignupBundle::branchEligible(...))->pluck('id')->map(fn ($id) => (string) $id)->values();
+                        $bundleBranchMax = \App\Services\BranchAddonService::MAX_QTY;
+                        $bundleBranchPrices = $bundleEnabled ? collect($cycleOptions ?? [])->mapWithKeys(fn ($label, $period) => [
+                            $period => array_map(fn ($quantity) => \App\Services\BranchAddonService::priceForMonths($quantity, \App\Services\BranchAddonService::monthsForCycle($period)), range(0, $bundleBranchMax)),
+                        ]) : [];
 
                         // Business-type picker data. The offered list, its family
                         // grouping and the words each type can be found by all come
@@ -91,7 +99,14 @@
                             );
                         }
                     @endphp
-                    <form method="POST" action="/pos/register" class="px-6 pb-6 pt-4 space-y-4" x-data="{ posType: '{{ old('pos_type', 'restaurant') }}', planId: '{{ old('pricing_plan_id', $preselectedPlanId ?? '') }}', cycle: @js(old('billing_cycle', 'annual')), prices: @js($planPrices ?? []), perLabels: @js($cyclePerLabels ?? []), addonCodes: @js($signupAddonQuote['codes']), addonAllowed: @js($signupAllowedByPlan), addonPrices: @js($signupAddonPrices), billableAddons() { return this.addonCodes.filter(code => (this.addonAllowed[this.planId] || []).includes(code)); }, addonTotal() { return this.billableAddons().reduce((sum, code) => sum + Number(this.addonPrices[code] || 0), 0); }, btFilter: '', btTerms: @js($praBusinessTypeTerms), btMatch(k) { const q = (this.btFilter || '').trim().toLowerCase(); if (! q) return true; const hay = this.btTerms[k] || ''; return q.split(/\s+/).every(w => hay.includes(w)); }, btGroupHas(keys) { return keys.some(k => this.btMatch(k)); }, get btAnyMatch() { return Object.keys(this.btTerms).some(k => this.btMatch(k)); }, priceOf(id) { const row = this.prices[id] || {}; const v = row[this.cycle]; return v === undefined ? '' : Number(v).toLocaleString('en-US'); }, get perLabel() { return this.perLabels[this.cycle] || ''; } }">
+                    <form method="POST" action="/pos/register" class="px-6 pb-6 pt-4 space-y-4" x-data="{ posType: '{{ old('pos_type', 'restaurant') }}', planId: '{{ old('pricing_plan_id', $preselectedPlanId ?? '') }}', cycle: @js(old('billing_cycle', request('billing_cycle', 'annual'))), prices: @js($planPrices ?? []), perLabels: @js($cyclePerLabels ?? []), addonCodes: @js($signupAddonQuote['codes']), addonAllowed: @js($signupAllowedByPlan), addonPrices: @js($signupAddonPrices), federal: @js(old('federal_signup_addon', '')), federalPrices: @js($bundlePrices), branchSlots: @js(old('signup_extra_branch_slots', 0)), branchPrices: @js($bundleBranchPrices), branchPlans: @js($bundleBranchPlans), branchMax: @js($bundleBranchMax),
+                        bundleTotal() {
+                            const federalDue = this.cycle === 'annual' ? Number(this.federalPrices[this.federal] || 0) : 0;
+                            const quantity = Math.min(this.branchMax, Math.max(0, Math.floor(Number(this.branchSlots) || 0)));
+                            const branchDue = this.branchPlans.includes(this.planId) ? Number(this.branchPrices[this.cycle]?.[quantity] || 0) : 0;
+                            return federalDue + branchDue;
+                        },
+                        billableAddons() { return this.addonCodes.filter(code => (this.addonAllowed[this.planId] || []).includes(code)); }, addonTotal() { return this.billableAddons().reduce((sum, code) => sum + Number(this.addonPrices[code] || 0), 0); }, btFilter: '', btTerms: @js($praBusinessTypeTerms), btMatch(k) { const q = (this.btFilter || '').trim().toLowerCase(); if (! q) return true; const hay = this.btTerms[k] || ''; return q.split(/\s+/).every(w => hay.includes(w)); }, btGroupHas(keys) { return keys.some(k => this.btMatch(k)); }, get btAnyMatch() { return Object.keys(this.btTerms).some(k => this.btMatch(k)); }, priceOf(id) { const row = this.prices[id] || {}; const v = row[this.cycle]; return v === undefined ? 'Unavailable' : Number(v).toLocaleString('en-US'); }, get perLabel() { return this.perLabels[this.cycle] || ''; } }">
                         @csrf
 
                         {{-- Package picker (owner rule Jul 2026): shop selects its plan at
@@ -101,16 +116,21 @@
                             <p class="text-xs font-semibold text-purple-300/50 uppercase tracking-wider">{{ __('pos.auth_select_package') }} <span class="normal-case font-normal">{{ __('pos.auth_pick_billing') }}</span></p>
                         </div>
 
-                        <input type="hidden" name="pricing_plan_id" :value="planId">
+                        <div x-show="planId" x-cloak>@include('billing._signup-policy')</div>
+                        <label for="required-signup-package" class="block text-white text-sm">{{ __('billing_policy.plan') }}</label>
+                        <select id="required-signup-package" name="pricing_plan_id" x-model="planId" required class="w-full rounded-xl border-gray-300">
+                            <option value="">{{ __('billing_policy.choose_plan') }}</option>
+                            @foreach(($plans ?? collect()) as $signupPlan)<option value="{{ $signupPlan->id }}" @selected(old('pricing_plan_id', $preselectedPlanId ?? '') == $signupPlan->id)>{{ $signupPlan->name }}</option>@endforeach
+                        </select>
 
                         {{-- Billing cycle. Annual-only since 23 Aug 2026 (owner), so the
                              picker only renders if a shorter cycle is ever sold again;
                              the card prices re-quote from the server-computed figures. --}}
                         <input type="hidden" name="billing_cycle" :value="cycle">
                         @if(count($cycleOptions ?? []) > 1)
-                        <div class="grid grid-cols-3 gap-1 p-1 rounded-xl" style="background: rgba(10,77,92,0.28); border: 1px solid rgba(125,211,252,0.22);">
+                        <div x-show="planId" x-cloak class="grid grid-cols-3 gap-1 p-1 rounded-xl" style="background: rgba(10,77,92,0.28); border: 1px solid rgba(125,211,252,0.22);">
                             @foreach(($cycleOptions ?? []) as $cycleKey => $cycleLabel)
-                            <button type="button" @click="cycle = @js($cycleKey)"
+                            <button type="button" x-show="(prices[planId] || {})[@js($cycleKey)] !== undefined" @click="cycle = @js($cycleKey)"
                                     class="text-[11px] font-semibold py-1.5 rounded-lg transition-all"
                                     :class="cycle === @js($cycleKey) ? 'bg-purple-600 text-white shadow' : 'text-purple-200/60 hover:text-white'">
                                 {{ $cycleLabel }}
@@ -160,10 +180,36 @@
                         </div>
                         @endif
 
-                        <p data-signup-quote-total x-show="planId" class="text-sm font-semibold text-white" aria-live="polite">
+                        @if($bundleEnabled)
+                        <fieldset x-show="planId" x-cloak class="rounded-xl px-3 py-3 space-y-2" style="background: rgba(10,77,92,0.28); border: 1px solid rgba(125,211,252,0.22);">
+                            <legend class="text-sm font-bold text-white">{{ __('pos_federal_addons.signup_heading') }}</legend>
+                            <p class="text-xs text-purple-100/80">{{ __('pos_federal_addons.signup_policy') }}</p>
+                            @if($bundlePrices)
+                            <label x-show="cycle === 'annual'" class="block text-xs font-semibold text-white">
+                                {{ __('pos_federal_addons.heading') }}
+                                <select name="federal_signup_addon" x-model="federal" :disabled="cycle !== 'annual'" class="block w-full rounded-xl border-gray-300 text-gray-900">
+                                    <option value="">{{ __('pos_federal_addons.none') }}</option>
+                                    @foreach($bundlePrices as $code => $amount)
+                                    <option value="{{ $code }}">{{ \App\Services\PosAddonPricingService::definitions()[$code]['label'] }} · {{ __('pos_federal_addons.annual', ['amount' => number_format($amount)]) }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            @endif
+                            <label x-show="branchPlans.includes(planId)" class="block text-xs font-semibold text-white">
+                                {{ __('pos_federal_addons.signup_branches') }}
+                                <input name="signup_extra_branch_slots" type="number" min="0" max="{{ $bundleBranchMax }}" step="1" x-model="branchSlots" :disabled="!branchPlans.includes(planId)" class="block w-full rounded-xl border-gray-300 text-gray-900">
+                            </label>
+                            <p x-show="bundleTotal() > 0" class="text-sm font-semibold text-white" aria-live="polite">
+                                {{ __('pos_federal_addons.signup_total') }}
+                                <span data-pra-bundle-total x-text="(Number((prices[planId] || {})[cycle] || 0) + bundleTotal()).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})"></span>
+                            </p>
+                        </fieldset>
+                        @endif
+
+                        <p data-signup-quote-total x-show="planId && !bundleTotal()" class="text-sm font-semibold text-white" aria-live="polite">
                             {{ __('pos.addons_grand_total') }}: PKR
-                            <span x-text="(Number((prices[planId] || {})[cycle] || 0) + addonTotal()).toLocaleString('en-US')"></span>
-                            <span x-text="perLabel"></span>
+                            <span x-text="(prices[planId] || {})[cycle] === undefined ? 'Unavailable' : (Number(prices[planId][cycle]) + addonTotal()).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})"></span>
+                            <span x-show="cycle === 'annual' || billableAddons().length === 0" x-text="perLabel"></span>
                         </p>
 
                         <div class="pt-1 pb-2" style="border-top: 1px solid rgba(255,255,255,0.08); margin-top: 8px; padding-top: 12px;">
@@ -286,7 +332,7 @@
                             <input id="password_confirmation" type="password" name="password_confirmation" required autocomplete="new-password" placeholder="{{ __('pos.auth_ph_reenter') }}" class="w-full rounded-xl text-sm text-white placeholder-purple-300/30 transition" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); padding: 11px 14px; outline: none;" onfocus="this.style.borderColor='rgba(139,92,246,0.5)'; this.style.boxShadow='0 0 0 3px rgba(139,92,246,0.15)';" onblur="this.style.borderColor='rgba(255,255,255,0.12)'; this.style.boxShadow='none';">
                         </div>
 
-                        <button type="submit" class="w-full py-3 rounded-xl text-sm font-bold text-white transition-all duration-200" style="background: linear-gradient(135deg, #7c3aed, #a855f7); box-shadow: 0 4px 20px rgba(124, 58, 237, 0.4);" onmouseover="this.style.boxShadow='0 6px 28px rgba(124, 58, 237, 0.55)'; this.style.transform='translateY(-1px)';" onmouseout="this.style.boxShadow='0 4px 20px rgba(124, 58, 237, 0.4)'; this.style.transform='translateY(0)';">
+                        <button :disabled="!planId || (prices[planId] || {})[cycle] === undefined" type="submit" class="w-full py-3 rounded-xl text-sm font-bold text-white transition-all duration-200" style="background: linear-gradient(135deg, #7c3aed, #a855f7); box-shadow: 0 4px 20px rgba(124, 58, 237, 0.4);" onmouseover="this.style.boxShadow='0 6px 28px rgba(124, 58, 237, 0.55)'; this.style.transform='translateY(-1px)';" onmouseout="this.style.boxShadow='0 4px 20px rgba(124, 58, 237, 0.4)'; this.style.transform='translateY(0)';">
                             {{ __('pos.auth_create_account') }}
                         </button>
 

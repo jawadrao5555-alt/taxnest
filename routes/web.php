@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Route;
 
 // Exact-guard authorization lives in the controller so the challenge cannot
 // redirect back into its own protected middleware. All writes retain web CSRF.
-Route::prefix('security/two-step/{panel}')->where(['panel' => 'di|pos|fbrpos|health|admin'])
+Route::prefix('security/two-step/{panel}')->where(['panel' => 'di|pos|fbrpos|health|schoolerp|admin|franchise|hr'])
     ->controller(\App\Http\Controllers\Auth\TwoStepController::class)->group(function () {
         Route::get('/', 'settings')->name('two-step.settings');
         Route::get('/challenge', 'challenge')->name('two-step.challenge');
@@ -127,6 +127,9 @@ Route::get('/share/invoice/{uuid}', [ShareController::class, 'show']);
 Route::get('/share/invoice/{uuid}/pdf', [ShareController::class, 'pdf'])->name('share.invoice.pdf');
 
 // Meta WhatsApp Cloud API status webhook (per-company; public + CSRF-exempt).
+Route::post('/api/diagnostics/backup-evidence/{source}', [\App\Http\Controllers\Diagnostics\BackupEvidenceController::class, 'store'])
+    ->whereUuid('source')->middleware('throttle:60,1')->withoutMiddleware($statelessMachine);
+
 Route::get('/webhooks/whatsapp/{company}', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])->whereNumber('company')->withoutMiddleware($statelessMachine);
 Route::post('/webhooks/whatsapp/{company}', [\App\Http\Controllers\WhatsAppWebhookController::class, 'receive'])->whereNumber('company')->withoutMiddleware($statelessMachine);
 
@@ -202,30 +205,8 @@ Route::get('/__diag/infrastructure', function () {
     return response()->json($info);
 })->middleware('auth:admin');
 
-Route::get('/', function () {
-    // Perf (Jul 2026): these 4 COUNTs over big tables cost ~250ms on EVERY
-    // landing hit — cache 10 min (marketing stats don't need to be live).
-    try {
-        $stats = \Illuminate\Support\Facades\Cache::remember('landing_stats', 600, function () {
-            return [
-                'total_invoices' => \App\Models\Invoice::where('status', 'locked')->count()
-                    // PRA writes 'submitted' (never 'success'); FBR POS writes 'success'.
-                    + \App\Models\PosTransaction::whereIn('pra_status', ['submitted', 'success'])->count()
-                    + \App\Models\FbrPosTransaction::whereIn('fbr_status', ['submitted', 'success'])->count(),
-                'total_companies' => \App\Models\Company::where('status', 'approved')->count(),
-            ];
-        });
-    } catch (\Throwable $e) {
-        // DB down: show zeros for THIS request only — never cache zeros for 10 min.
-        \Log::warning('Landing stats unavailable: ' . $e->getMessage());
-        $stats = ['total_invoices' => 0, 'total_companies' => 0];
-    }
-
-    return view('landing', [
-        'showLogin' => false,
-        'stats' => $stats,
-    ]);
-});
+Route::view('/', 'landing');
+Route::view('/compare', 'landing', ['comparisonPage' => true])->name('public.compare');
 
 Route::get('/contact', fn () => view('contact'))->name('contact');
 Route::view('/product-guide', 'product-guide')->name('product-guide');
@@ -240,6 +221,8 @@ Route::get('/data-deletion', fn () => view('data-deletion'))->name('data-deletio
 Route::get('/sitemap.xml', function () {
     $urls = [
         ['loc' => url('/'),                'priority' => '1.0', 'changefreq' => 'weekly'],
+        ['loc' => route('public.compare'), 'priority' => '0.8', 'changefreq' => 'monthly'],
+        ['loc' => route('upcoming-products.index'), 'priority' => '0.7', 'changefreq' => 'weekly'],
         ['loc' => url('/pos'),             'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => url('/fbr-pos-landing'), 'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => url('/digital-invoice'), 'priority' => '0.9', 'changefreq' => 'monthly'],
@@ -398,6 +381,7 @@ Route::middleware(['pos.auth'])->prefix('pos/local-bills')->group(function () {
 Route::middleware('web')->post('/branch/switch', [BranchSwitchController::class, 'switch'])->name('branch.switch');
 
 Route::middleware(['auth', 'company', 'rate_limit_company', 'company.approval'])->group(function () {
+    Route::match(['get','post'], '/madadgar/di-read', [\App\Http\Controllers\DiMadadgarReadController::class, 'show'])->name('di.madadgar.read')->middleware('throttle:20,1');
     Route::post('/survey/{id}/respond', [\App\Http\Controllers\PosSurveyController::class, 'respond'])->defaults('survey_guard', 'web')->name('di.survey.respond');
     Route::post('/survey/{id}/dismiss', [\App\Http\Controllers\PosSurveyController::class, 'dismiss'])->defaults('survey_guard', 'web')->name('di.survey.dismiss');
 
@@ -406,6 +390,7 @@ Route::middleware(['auth', 'company', 'rate_limit_company', 'company.approval'])
     Route::post('/onboarding/skip', [OnboardingController::class, 'skip']);
 
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/whats-new/history', [\App\Http\Controllers\AppUpdateController::class, 'history'])->defaults('announcement_panel', 'di')->name('di.whats-new.history');
     Route::post('/whats-new/seen', [\App\Http\Controllers\AppUpdateController::class, 'markSeen'])->name('di.whats-new.seen');
 
     // ── Tax Consultant Console (any DI web user can become a consultant) ──
@@ -426,6 +411,8 @@ Route::middleware(['auth', 'company', 'rate_limit_company', 'company.approval'])
     Route::post('/notifications/{id}/dismiss', [DashboardController::class, 'dismissNotification'])->name('notifications.dismiss');
     Route::post('/notifications/dismiss-all', [DashboardController::class, 'dismissAllNotifications'])->name('notifications.dismiss-all');
 
+    Route::get('/billing/checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'index'])->name('billing.package-checkout');
+    Route::post('/billing/checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'select'])->name('billing.package-checkout.select');
     Route::get('/billing/plans', [BillingController::class, 'plans'])->name('billing.plans');
     Route::get('/billing/documents/invoices/{invoice}', [\App\Http\Controllers\SubscriptionDocumentController::class, 'companyInvoice'])->whereNumber('invoice')->name('billing.documents.invoice');
     Route::get('/billing/documents/receipts/{payment}', [\App\Http\Controllers\SubscriptionDocumentController::class, 'companyReceipt'])->whereNumber('payment')->name('billing.documents.receipt');
@@ -458,6 +445,8 @@ Route::middleware(['auth', 'company', 'rate_limit_company', 'company.approval'])
 
     Route::middleware(['role:company_admin,employee'])->group(function () {
         Route::get('/invoice/create', [InvoiceController::class, 'create'])->name('invoice.create');
+        Route::get('/invoice/fbr-reference-options', \App\Http\Controllers\DiFbrReferenceController::class)
+            ->middleware('throttle:40,1')->name('invoice.fbr-reference-options');
         Route::post('/invoice/store', [InvoiceController::class, 'store'])->middleware('plan.limit:invoices');
         Route::get('/invoice/{invoice}/edit', [InvoiceController::class, 'edit']);
         Route::put('/invoice/{invoice}', [InvoiceController::class, 'update']);
@@ -474,6 +463,7 @@ Route::middleware(['auth', 'company', 'rate_limit_company', 'company.approval'])
         Route::post('/invoice/{invoice}/validate', [InvoiceController::class, 'validateInvoice']);
         Route::post('/invoice/{invoice}/validate-fbr', [InvoiceController::class, 'validateFbrPayload']);
         Route::post('/invoice/{invoice}/confirm-fbr', [InvoiceController::class, 'confirmFbrStatus']);
+        Route::post('/invoice/{invoice}/retry-inventory', [\App\Http\Controllers\InvoiceInventoryController::class, 'retry'])->name('invoice.retry-inventory');
         Route::post('/invoice/{invoice}/update-fbr-number', [InvoiceController::class, 'updateFbrNumber']);
         Route::post('/invoice/{invoice}/duplicate', [InvoiceController::class, 'duplicate'])->name('invoice.duplicate');
         Route::delete('/invoice/{invoice}', [InvoiceController::class, 'destroy'])->name('invoice.destroy');
@@ -833,6 +823,7 @@ Route::post('/api/pos-app/fcm-token/clear', [\App\Http\Controllers\PosAppPushCon
     ->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->name('pos.app.fcm-clear');
 
 Route::middleware(['pos.auth'])->prefix('pos/madadgar')->group(function () {
+    Route::get('/usage', [\App\Http\Controllers\MadadgarUsageController::class, 'show'])->name('pos.madadgar.usage');
     Route::get('/history', [\App\Http\Controllers\MadadgarController::class, 'history'])->name('pos.madadgar.history');
     Route::post('/message', [\App\Http\Controllers\MadadgarController::class, 'message'])->name('pos.madadgar.message')->middleware('throttle:20,1');
     Route::post('/escalate', [\App\Http\Controllers\MadadgarController::class, 'escalate'])->name('pos.madadgar.escalate')->middleware('throttle:10,1');
@@ -854,6 +845,7 @@ Route::post('/api/fbr-pos-app/fcm-token/clear', [\App\Http\Controllers\PosAppPus
 // Madadgar for the FBR panel — fbrpos.auth ONLY, NO company.approval (pending
 // companies may chat), ALL roles. Same throttles as the PRA group.
 Route::middleware(['fbrpos.auth'])->prefix('fbr-pos/madadgar')->group(function () {
+    Route::get('/usage', [\App\Http\Controllers\MadadgarUsageController::class, 'show'])->name('fbrpos.madadgar.usage');
     Route::get('/history', [\App\Http\Controllers\MadadgarController::class, 'history'])->name('fbrpos.madadgar.history');
     Route::post('/message', [\App\Http\Controllers\MadadgarController::class, 'message'])->name('fbrpos.madadgar.message')->middleware('throttle:20,1');
     Route::post('/escalate', [\App\Http\Controllers\MadadgarController::class, 'escalate'])->name('fbrpos.madadgar.escalate')->middleware('throttle:10,1');
@@ -890,6 +882,9 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
     Route::prefix('tax-integrations/fbr-pos')->name('pos.tax-integrations.ims')->controller(\App\Http\Controllers\PosTaxIntegrationController::class)->group(function(){
         Route::get('/', 'ims');
+        Route::get('/portal-report', 'portalReport')->name('.report');
+        Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
+        Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
         Route::post('/capture', 'capture')->name('.capture');
         Route::get('/{id}', 'show')->whereNumber('id')->name('.show');
@@ -935,6 +930,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::get('/dashboard/detail/{metric}', [PosController::class, 'dashboardDetail'])->name('pos.dashboard.detail');
     Route::post('/notifications/{id}/dismiss', [PosController::class, 'dismissNotification'])->name('pos.notifications.dismiss');
     Route::post('/notifications/dismiss-all', [PosController::class, 'dismissAllNotifications'])->name('pos.notifications.dismiss-all');
+    Route::get('/whats-new/history', [\App\Http\Controllers\AppUpdateController::class, 'history'])->defaults('announcement_panel', 'pra')->name('pos.whats-new.history');
     Route::post('/whats-new/seen', [\App\Http\Controllers\AppUpdateController::class, 'markSeen'])->name('pos.whats-new.seen');
     // Task 1022: POS survey popup (Caller ID elaan) — admin/manager gated in controller.
     Route::post('/survey/{id}/respond', [\App\Http\Controllers\PosSurveyController::class, 'respond'])->name('pos.survey.respond');
@@ -949,6 +945,8 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::post('/suggestions', [\App\Http\Controllers\FeatureSuggestionController::class, 'store'])->name('pos.suggestions.store')->middleware('throttle:10,1');
     Route::post('/payment-proof', [\App\Http\Controllers\PaymentProofController::class, 'store'])
         ->name('pos.payment-proof.store')->middleware('throttle:6,1');
+    Route::get('/billing/checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'index'])->name('pos.package-checkout');
+    Route::post('/billing/checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'select'])->name('pos.package-checkout.select');
     Route::post('/settings/theme', [PosController::class, 'updateTheme'])->name('pos.settings.theme');
     // Dark mode (owner video, 25 Aug 2026): per-USER preference, like the
     // language pick above — the Ctrl+K palette used to flip the class in the
@@ -1064,6 +1062,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::get('/transaction/{id}/pdf', [PosController::class, 'downloadInvoicePdf'])->name('pos.invoice.pdf');
     Route::post('/transaction/{id}/share-link', [PosController::class, 'generateShareLink'])->name('pos.invoice.share-link');
     Route::get('/reports', [PosController::class, 'reports'])->name('pos.reports');
+    Route::get('/reports/dashboard-overview', [PosController::class, 'dashboardSalesOverview'])->name('pos.reports.dashboard-overview');
     Route::get('/tax-reports', [PosController::class, 'taxReports'])->name('pos.tax-reports');
     Route::get('/reports/csv', [PosController::class, 'exportReportCsv'])->name('pos.reports.csv');
     // Staff Hazri (owner batch, 26 Jul 2026) — ADMIN/MANAGER-ONLY (403 in controller).
@@ -1084,6 +1083,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::get('/tax-reports/csv', [PosController::class, 'exportTaxReportCsv'])->name('pos.tax-reports.csv');
     Route::get('/tax-reports/pdf', [PosController::class, 'exportTaxReportPdf'])->name('pos.tax-reports.pdf');
     Route::get('/reports/analytics-pdf', [PosController::class, 'reportsAnalyticsPdf'])->name('pos.reports.analytics-pdf');
+    Route::get('/reports/items-pdf', [PosController::class, 'reportsItemsPdf'])->name('pos.reports.items-pdf');
     // Task 705: khufia key (Ctrl+Alt+Shift+L) — no visible UI by design.
     // Manager/owner: session-only "local check mode" toggle (cashier = 403).
     // LOCAL-scoped cashier: station identity switch to the owner-linked PRA
@@ -1252,6 +1252,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     // controller enforces the admin/manager allowlist with a true 403 so the
     // card can roll the row back instead of silently "succeeding".
     Route::post('/customers/alert-dismiss', [PosController::class, 'dismissInactiveRegular'])->name('pos.customers.alert-dismiss');
+    Route::post('/settings/customer-reminders', [PosController::class, 'updateInactiveRegularsVisibility'])->name('pos.settings.customer-reminders');
 
     // Category-native service operations. Hotel is deliberately excluded by
     // PosServiceWorkflowProfiles; its stays/folio workflow remains canonical.
@@ -1336,6 +1337,8 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::get('/customers/template', [PosController::class, 'downloadCustomerTemplate'])->name('pos.customers.template');
         Route::post('/customers/import', [PosController::class, 'importCustomers'])->name('pos.customers.import');
         Route::put('/customers/{id}', [PosController::class, 'updateCustomer'])->name('pos.customers.update');
+        Route::patch('/customers/{customer}/addresses/{address}', [PosController::class, 'updateSavedCustomerAddress'])
+            ->whereNumber(['customer', 'address'])->name('pos.customers.addresses.update');
         Route::delete('/customers/{id}', [PosController::class, 'deleteCustomer'])->name('pos.customers.delete');
         Route::post('/customers/{id}/toggle', [PosController::class, 'toggleCustomer'])->name('pos.customers.toggle');
         Route::get('/customers/{id}/history', [PosController::class, 'customerHistory'])->name('pos.customers.history');
@@ -1388,6 +1391,8 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
             Route::post('/inventory/stock-in/{id}/cancel', [PosStockInController::class, 'cancel'])->whereNumber('id')->name('pos.inventory.stock-in.cancel');
         });
         Route::get('/team', [PosController::class, 'posTeam'])->name('pos.team');
+        Route::get('/team/online-payment-policy', [\App\Http\Controllers\PosOnlinePaymentPolicyController::class, 'index'])->name('pos.team.online-payment-policy');
+        Route::put('/team/online-payment-policy/{id}', [\App\Http\Controllers\PosOnlinePaymentPolicyController::class, 'update'])->whereNumber('id')->name('pos.team.online-payment-policy.update');
         Route::post('/team/cashier', [PosController::class, 'storeCashier'])->name('pos.team.store-cashier');
         Route::put('/team/cashier/{id}', [PosController::class, 'updateCashier'])->name('pos.team.update-cashier');
         Route::post('/team/cashier/{id}/toggle', [PosController::class, 'toggleCashier'])->name('pos.team.toggle-cashier');
@@ -1614,6 +1619,18 @@ Route::post('/admin/login', [AdminAuthController::class, 'login']);
 Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
 
 Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
+    Route::get('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'show'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding');
+    Route::post('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'store'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding.store');
+    Route::post('/companies/{company}/lab-ims-onboarding/route', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'changeRoute'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding.route');
+    Route::get('/companies/{companyId}/pilot-fiscal-control', [\App\Http\Controllers\SaasAdmin\PilotFiscalControlController::class, 'show'])->whereNumber('companyId')->name('saas.admin.pilot-fiscal-control');
+    Route::post('/companies/{companyId}/pilot-fiscal-control', [\App\Http\Controllers\SaasAdmin\PilotFiscalControlController::class, 'update'])->whereNumber('companyId')->name('saas.admin.pilot-fiscal-control.update');
+    Route::get('/platform-expenses', [\App\Http\Controllers\SaasAdmin\PlatformExpenseController::class, 'index'])->name('saas.admin.platform-expenses');
+    Route::post('/platform-expenses', [\App\Http\Controllers\SaasAdmin\PlatformExpenseController::class, 'store'])->name('saas.admin.platform-expenses.store');
+    Route::post('/platform-expenses/{id}/reverse', [\App\Http\Controllers\SaasAdmin\PlatformExpenseController::class, 'reverse'])->whereNumber('id')->name('saas.admin.platform-expenses.reverse');
+    Route::get('/companies/{companyId}/device-proofs', [\App\Http\Controllers\SaasAdmin\ReviewedDeviceProofController::class, 'index'])->whereNumber('companyId')->name('saas.admin.device-proofs.index');
+    Route::post('/companies/{companyId}/device-proofs', [\App\Http\Controllers\SaasAdmin\ReviewedDeviceProofController::class, 'store'])->whereNumber('companyId')->name('saas.admin.device-proofs.store');
+    Route::post('/companies/{companyId}/device-proofs/{id}/revoke', [\App\Http\Controllers\SaasAdmin\ReviewedDeviceProofController::class, 'revoke'])->whereNumber(['companyId','id'])->name('saas.admin.device-proofs.revoke');
+
     Route::get('/companies/{companyId}/local-bill-records', [\App\Http\Controllers\SaasAdmin\AdminLocalBillRecordController::class, 'index'])->whereNumber('companyId')->name('saas.admin.local-bill-records');
     Route::put('/companies/{companyId}/local-bill-records', [\App\Http\Controllers\SaasAdmin\AdminLocalBillRecordController::class, 'update'])->whereNumber('companyId')->name('saas.admin.local-bill-records.update');
     Route::get('/companies/{companyId}/local-bill-records/{id}/download', [\App\Http\Controllers\SaasAdmin\AdminLocalBillRecordController::class, 'download'])->whereNumber(['companyId', 'id'])->middleware('throttle:20,1')->name('saas.admin.local-bill-records.download');
@@ -1624,6 +1641,22 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
 
     Route::get('/dashboard', [AdminDashboardController::class, 'index'])->name('saas.admin.dashboard');
     Route::get('/dashboard/invoices/{product}/{company}/{record}/{action}', [\App\Http\Controllers\SaasAdmin\AdminInvoicePreviewController::class, 'show'])->whereIn('product', ['di', 'pos', 'fbrpos'])->whereNumber(['company', 'record'])->whereIn('action', ['preview', 'download'])->name('saas.admin.invoice.document');
+    Route::prefix('companies/{companyId}/package-receipts')
+        ->where(['companyId' => '[0-9]+'])
+        ->controller(\App\Http\Controllers\SaasAdmin\HistoricalPackageReceiptController::class)
+        ->group(function () {
+            Route::get('/', 'index')->name('saas.admin.companies.package-receipts');
+            Route::post('/terms/{subscriptionId}', 'record')->whereNumber('subscriptionId')->name('saas.admin.companies.package-receipts.record');
+            Route::post('/terms/{subscriptionId}/payments/{paymentId}/attest', 'attest')->whereNumber(['subscriptionId', 'paymentId'])->name('saas.admin.companies.package-receipts.attest');
+            Route::post('/terms/{subscriptionId}/proofs/{proofId}', 'recover')->whereNumber(['subscriptionId', 'proofId'])->name('saas.admin.companies.package-receipts.recover');
+        });
+    Route::prefix('companies/{companyId}/historical-federal-addon')
+        ->where(['companyId' => '[0-9]+'])
+        ->controller(\App\Http\Controllers\SaasAdmin\HistoricalPosFederalAddonController::class)
+        ->group(function () {
+            Route::get('/', 'show')->name('saas.admin.companies.historical-federal-addon');
+            Route::post('/', 'record')->name('saas.admin.companies.historical-federal-addon.record');
+        });
     Route::get('/companies/{company}/billing/invoices/{invoice}', [\App\Http\Controllers\SubscriptionDocumentController::class, 'adminInvoice'])->whereNumber(['company', 'invoice'])->name('saas.admin.billing.documents.invoice');
     Route::get('/companies/{company}/billing/receipts/{payment}', [\App\Http\Controllers\SubscriptionDocumentController::class, 'adminReceipt'])->whereNumber(['company', 'payment'])->name('saas.admin.billing.documents.receipt');
     Route::post('/companies/{company}/billing/adjustments', [\App\Http\Controllers\SaasAdmin\AdminSubscriptionAdjustmentController::class, 'store'])
@@ -1635,8 +1668,12 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/live-ops', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'index'])->name('saas.admin.live-ops');
     Route::post('/live-ops/diagnose', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'diagnose'])->name('saas.admin.live-ops.diagnose');
     Route::get('/live-ops/company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'showCompany'])->name('saas.admin.live-ops.company');
+    Route::get('/live-ops/product-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'productCompany'])
+        ->whereNumber('id')->name('saas.admin.live-ops.product-company');
     Route::get('/live-ops/fbr-reconciliation/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'fbrReconciliation'])
         ->whereNumber('id')->name('saas.admin.live-ops.fbr-reconciliation');
+    Route::get('/live-ops/erp-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'erpCompany'])
+        ->whereNumber('id')->name('saas.admin.live-ops.erp-company');
     Route::post('/live-ops/propose', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'propose'])->name('saas.admin.live-ops.propose');
     Route::get('/live-ops/remediation/{actionId}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'showRemediation'])->name('saas.admin.live-ops.remediation');
     Route::post('/live-ops/remediation/{actionId}/approve', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'approve'])->name('saas.admin.live-ops.approve');
@@ -1709,6 +1746,7 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::post('/tutorial-videos/{id}/toggle-published', [\App\Http\Controllers\TutorialVideoAdminController::class, 'togglePublished'])->name('admin.tutorial-videos.toggle-published');
     Route::post('/tutorial-videos/{id}/toggle-public', [\App\Http\Controllers\TutorialVideoAdminController::class, 'togglePublic'])->name('admin.tutorial-videos.toggle-public');
     Route::post('/tutorial-videos/{id}/gate', [\App\Http\Controllers\TutorialVideoAdminController::class, 'setGate'])->name('admin.tutorial-videos.gate');
+    Route::post('/tutorial-videos/{id}/metadata', [\App\Http\Controllers\TutorialVideoAdminController::class, 'metadata'])->name('admin.tutorial-videos.metadata');
     Route::post('/tutorial-videos/{id}/role', [\App\Http\Controllers\TutorialVideoAdminController::class, 'setRole'])->name('admin.tutorial-videos.role');
 
     // POS Feature Suggestions review (owner request 20 Jul 2026)
@@ -1727,6 +1765,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::delete('/surveys/{id}', [\App\Http\Controllers\PosSurveyController::class, 'adminDestroy'])->name('admin.surveys.destroy');
 
     // Madadgar AI bot — chat logs + settings (owner request 22 Jul 2026)
+    Route::get('/companies/{companyId}/ai-usage', [\App\Http\Controllers\MadadgarUsageController::class, 'show'])->name('admin.company-ai-usage');
+    Route::post('/companies/{companyId}/ai-usage', [\App\Http\Controllers\MadadgarUsageController::class, 'configure'])->name('admin.company-ai-budget');
     Route::get('/madadgar-chats', [\App\Http\Controllers\MadadgarController::class, 'adminChats'])->name('admin.madadgar-chats');
     Route::post('/madadgar-settings', [\App\Http\Controllers\MadadgarController::class, 'adminSettings'])->name('admin.madadgar-settings');
 
@@ -1787,8 +1827,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::post('/groups/{id}/detach/{companyId}', [AdminGroupController::class, 'detach'])->name('saas.admin.groups.detach');
 
     Route::get('/companies', [AdminCompanyController::class, 'index'])->name('saas.admin.companies');
-    Route::get('/companies/create', [AdminCompanyController::class, 'create'])->name('saas.admin.companies.create');
-    Route::post('/companies', [AdminCompanyController::class, 'store'])->name('saas.admin.companies.store');
+    Route::get('/companies/create', [\App\Http\Controllers\SaasAdmin\AdminCompanyCreationController::class, 'create'])->name('saas.admin.companies.create');
+    Route::post('/companies', [\App\Http\Controllers\SaasAdmin\AdminCompanyCreationController::class, 'store'])->name('saas.admin.companies.store');
     Route::get('/companies/{id}', [AdminCompanyController::class, 'show'])->name('saas.admin.companies.show');
     Route::get('/companies/{id}/edit', [AdminCompanyController::class, 'edit'])->name('saas.admin.companies.edit');
     Route::put('/companies/{id}', [AdminCompanyController::class, 'update'])->name('saas.admin.companies.update');
@@ -1801,8 +1841,13 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     // transfer paid for outside the panel).
     Route::post('/companies/{id}/ai-pages', [AdminCompanyController::class, 'grantAiPages'])->name('saas.admin.companies.aiPages');
     Route::post('/companies/{id}/delete', [AdminCompanyController::class, 'softDelete'])->name('saas.admin.companies.delete');
-    Route::post('/companies/{id}/change-type', [AdminCompanyController::class, 'changeProductType'])->name('saas.admin.companies.changeType');
-    Route::post('/companies/{id}/clone-product', [AdminCompanyController::class, 'cloneToProduct'])->name('saas.admin.companies.cloneProduct');
+    Route::get('/companies/{id}/product-review', [\App\Http\Controllers\SaasAdmin\AdminProductTransitionController::class, 'productReview'])->name('saas.admin.companies.productReview');
+    Route::get('/companies/{company}/erp-upgrade-quote', \App\Http\Controllers\SaasAdmin\ErpUpgradeQuoteController::class)->name('saas.admin.companies.erpUpgradeQuote');
+    Route::post('/companies/{company}/erp-upgrade-quote', [\App\Http\Controllers\SaasAdmin\ErpUpgradeQuoteController::class, 'freeze'])->name('saas.admin.companies.erpUpgradeFreeze');
+    Route::post('/companies/{company}/erp-upgrade-quote/{upgrade}/settle', [\App\Http\Controllers\SaasAdmin\ErpUpgradeQuoteController::class, 'settle'])->whereNumber('upgrade')->name('saas.admin.companies.erpUpgradeSettle');
+    Route::post('/companies/{company}/erp-upgrade-quote/{upgrade}/activate', [\App\Http\Controllers\SaasAdmin\ErpUpgradeQuoteController::class, 'activate'])->whereNumber('upgrade')->name('saas.admin.companies.erpUpgradeActivate');
+    Route::post('/companies/{id}/change-type', [\App\Http\Controllers\SaasAdmin\AdminProductTransitionController::class, 'changeProductType'])->name('saas.admin.companies.changeType');
+    Route::post('/companies/{id}/clone-product', [\App\Http\Controllers\SaasAdmin\AdminProductTransitionController::class, 'cloneToProduct'])->name('saas.admin.companies.cloneProduct');
     Route::post('/companies/{id}/reveal-access-code', [AdminCompanyController::class, 'revealFbrAccessCode'])->name('saas.admin.companies.revealAccessCode');
     Route::post('/companies/{id}/reset-password', [AdminCompanyController::class, 'resetAdminPassword'])->name('saas.admin.companies.resetPassword');
 
@@ -1835,7 +1880,15 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::post('/sales', [AdminSaleController::class, 'store'])->name('saas.admin.sales.store');
     Route::post('/sales/{id}/toggle', [AdminSaleController::class, 'toggle'])->name('saas.admin.sales.toggle');
     Route::delete('/sales/{id}', [AdminSaleController::class, 'destroy'])->name('saas.admin.sales.destroy');
+    Route::prefix('package-requests')->name('saas.admin.package-requests.')->controller(\App\Http\Controllers\SaasAdmin\SignupPackageRequestController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('/{sale}', 'show')->name('show');
+        Route::post('/{sale}/confirm', 'confirm')->name('confirm');
+        Route::post('/{sale}/reject', 'reject')->name('reject');
+    });
+
     Route::get('/subscriptions', [AdminSubscriptionController::class, 'index'])->name('saas.admin.subscriptions');
+    Route::get('/subscriptions/quote', [AdminSubscriptionController::class, 'quote'])->name('saas.admin.subscriptions.quote');
     Route::post('/subscriptions/assign', [AdminSubscriptionController::class, 'assign'])->name('saas.admin.subscriptions.assign');
 
     // Agents/Partners program (super-admin only, guarded in controller).
@@ -1873,6 +1926,7 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::post('/system-control/{key}/toggle', [AdminSystemController::class, 'toggle'])->name('saas.admin.system.toggle');
     Route::get('/settings', [AdminSettingsController::class, 'index'])->name('saas.admin.settings');
     Route::post('/settings', [AdminSettingsController::class, 'update'])->name('saas.admin.settings.update');
+    Route::post('/settings/erp-registration', [AdminSettingsController::class, 'updateErpRegistration'])->name('saas.admin.settings.erp-registration');
     Route::post('/settings/test-email', [AdminSettingsController::class, 'sendTestEmail'])->middleware('throttle:5,1')->name('saas.admin.settings.test-email');
     Route::post('/settings/smtp', [AdminSettingsController::class, 'updateSmtp'])->name('saas.admin.settings.smtp');
     Route::post('/settings/whatsapp', [AdminSettingsController::class, 'updateWhatsApp'])->name('saas.admin.settings.whatsapp');
@@ -1978,10 +2032,15 @@ Route::post('/health/logout', [HealthAuthController::class, 'logout'])->name('he
 Route::post('/health/guest-language', [HealthController::class, 'guestLanguage'])->name('health.guest-language');
 
 Route::prefix('health')->middleware(['health.auth', 'company.approval'])->group(function () {
+    Route::get('/package-checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'index'])->name('health.package-checkout');
+    Route::post('/package-checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'select'])->name('health.package-checkout.select');
+    Route::post('/package-payment-proof', [\App\Http\Controllers\PaymentProofController::class, 'store'])->name('health.payment-proof.store')->middleware('throttle:6,1');
     Route::post('/survey/{id}/respond', [\App\Http\Controllers\PosSurveyController::class, 'respond'])->defaults('survey_guard', 'health')->name('health.survey.respond');
     Route::post('/survey/{id}/dismiss', [\App\Http\Controllers\PosSurveyController::class, 'dismiss'])->defaults('survey_guard', 'health')->name('health.survey.dismiss');
     Route::get('/', fn () => redirect()->route('health.dashboard'));
     Route::get('/dashboard', [HealthController::class, 'dashboard'])->name('health.dashboard');
+
+    require __DIR__.'/health-lab.php';
 
     // Per-user display preferences — every signed-in member owns their own.
     Route::post('/set-dark-mode', [HealthController::class, 'toggleDarkMode'])->name('health.set-dark-mode');
@@ -2583,7 +2642,7 @@ Route::prefix('health')->middleware(['health.auth', 'company.approval'])->group(
         ->name('health.my.earnings');
 });
 
-Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval'])->group(function () {
+Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval', \App\Http\Middleware\SchoolWorkspace::class])->group(function () {
     Route::post('/survey/{id}/respond', [\App\Http\Controllers\PosSurveyController::class, 'respond'])->defaults('survey_guard', 'fbrpos')->name('fbrpos.survey.respond');
     Route::post('/survey/{id}/dismiss', [\App\Http\Controllers\PosSurveyController::class, 'dismiss'])->defaults('survey_guard', 'fbrpos')->name('fbrpos.survey.dismiss');
     // Same shared users.dark_mode preference as PRA POS. This is deliberately
@@ -2592,13 +2651,61 @@ Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval'])->group
     Route::get('/dashboard', [FbrPosController::class, 'dashboard'])->name('fbrpos.dashboard');
     Route::post('/notifications/{id}/dismiss', [FbrPosController::class, 'dismissNotification'])->name('fbrpos.notifications.dismiss');
     Route::post('/notifications/dismiss-all', [FbrPosController::class, 'dismissAllNotifications'])->name('fbrpos.notifications.dismiss-all');
+    Route::get('/whats-new/history', [\App\Http\Controllers\AppUpdateController::class, 'history'])->defaults('announcement_panel', 'fbr')->name('fbrpos.whats-new.history');
     Route::post('/whats-new/seen', [\App\Http\Controllers\AppUpdateController::class, 'markSeen'])->name('fbrpos.whats-new.seen');
     Route::post('/payment-proof', [\App\Http\Controllers\PaymentProofController::class, 'store'])
         ->name('fbrpos.payment-proof.store')->middleware('throttle:6,1');
+    Route::get('/billing/checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'index'])->name('fbrpos.package-checkout');
+    Route::post('/billing/checkout', [\App\Http\Controllers\PackageCheckoutController::class, 'select'])->name('fbrpos.package-checkout.select');
     // Feature suggestion box (Task 1275) — admin/manager-only (in-controller
     // gate), 10/day cap; rows land product='fbrpos' in the shared admin view.
     Route::get('/suggestions', [\App\Http\Controllers\FeatureSuggestionController::class, 'fbrIndex'])->name('fbrpos.suggestions');
     Route::post('/suggestions', [\App\Http\Controllers\FeatureSuggestionController::class, 'fbrStore'])->name('fbrpos.suggestions.store')->middleware('throttle:10,1');
+    Route::get('/school-fees/legacy-retail', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'legacyIndex'])->name('fbrpos.school-fees.legacy');
+    Route::post('/school-fees/legacy-retail/unlock', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'legacyUnlock'])->middleware('throttle:10,1')->name('fbrpos.school-fees.legacy-unlock');
+    Route::get('/school-fees/legacy-retail/{id}', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'legacyShow'])->whereNumber('id')->name('fbrpos.school-fees.legacy-show');
+    Route::get('/hospital', [\App\Http\Controllers\FbrPosHospitalController::class, 'index'])->name('fbrpos.hospital.index');
+    Route::post('/hospital', [\App\Http\Controllers\FbrPosHospitalController::class, 'store'])->name('fbrpos.hospital.store')->middleware('plan.limit:invoices');
+    Route::get('/hospital/dashboard', [\App\Http\Controllers\FbrPosHospitalController::class, 'dashboard'])->name('fbrpos.hospital.dashboard');
+    Route::get('/hospital/history', [\App\Http\Controllers\FbrPosHospitalController::class, 'history'])->name('fbrpos.hospital.history');
+    Route::get('/hospital/patient-ledger', [\App\Http\Controllers\FbrPosHospitalController::class, 'patientLedger'])->name('fbrpos.hospital.patient-ledger');
+    Route::get('/hospital/day-close', [\App\Http\Controllers\FbrPosHospitalController::class, 'dayClose'])->name('fbrpos.hospital.day-close');
+    Route::post('/hospital/day-close', [\App\Http\Controllers\FbrPosHospitalController::class, 'close'])->name('fbrpos.hospital.close');
+    Route::post('/hospital/campus', [\App\Http\Controllers\FbrPosHospitalController::class, 'switchCampus'])->name('fbrpos.hospital.campus');
+    Route::get('/hospital/settings', [\App\Http\Controllers\HospitalWorkspaceSettingsController::class, 'index'])->name('fbrpos.hospital.settings');
+    Route::post('/hospital/settings/ims', [\App\Http\Controllers\CollectionImsController::class, 'save'])->name('fbrpos.hospital.ims-settings');
+    Route::post('/hospital/settings/ims/reporting', [\App\Http\Controllers\CollectionImsController::class, 'toggle'])->name('fbrpos.hospital.ims-toggle');
+    Route::post('/hospital/settings/ims/diagnostics', [\App\Http\Controllers\CollectionImsController::class, 'diagnostics'])->name('fbrpos.hospital.ims-diagnostics');
+    Route::post('/hospital/receipts/{id}/retry-ims', [\App\Http\Controllers\CollectionImsController::class, 'retry'])->whereNumber('id')->name('fbrpos.hospital.ims-retry');
+    Route::post('/hospital/settings/services', [\App\Http\Controllers\HospitalWorkspaceSettingsController::class, 'saveService'])->name('fbrpos.hospital.settings.services');
+    Route::post('/hospital/settings/campus', [\App\Http\Controllers\HospitalWorkspaceSettingsController::class, 'addCampus'])->name('fbrpos.hospital.settings.campus');
+    Route::get('/hospital/printing', [\App\Http\Controllers\HospitalReceiptSettingsController::class, 'index'])->name('fbrpos.hospital.printing');
+    Route::post('/hospital/printing', [\App\Http\Controllers\HospitalReceiptSettingsController::class, 'update'])->name('fbrpos.hospital.printing.update');
+    Route::get('/hospital/printing/preview', [\App\Http\Controllers\HospitalReceiptSettingsController::class, 'preview'])->name('fbrpos.hospital.printing.preview');
+    Route::get('/hospital/invoices/{id}', [\App\Http\Controllers\FbrPosHospitalController::class, 'invoice'])->whereNumber('id')->name('fbrpos.hospital.invoice');
+    Route::post('/hospital/invoices/{id}/correct', [\App\Http\Controllers\FbrPosHospitalController::class, 'correctLocalInvoice'])->whereNumber('id')->name('fbrpos.hospital.invoice.correct');
+    Route::post('/hospital/invoices/{id}/payments', [\App\Http\Controllers\FbrPosHospitalController::class, 'payment'])->whereNumber('id')->name('fbrpos.hospital.payment');
+    Route::get('/hospital/receipts/{id}', [\App\Http\Controllers\FbrPosHospitalController::class, 'receipt'])->whereNumber('id')->name('fbrpos.hospital.receipt');
+    Route::get('/school-fees/printing', [\App\Http\Controllers\SchoolReceiptSettingsController::class, 'index'])->name('fbrpos.school-fees.printing');
+    Route::post('/school-fees/printing', [\App\Http\Controllers\SchoolReceiptSettingsController::class, 'update'])->name('fbrpos.school-fees.printing.update');
+    Route::get('/school-fees/printing/preview', [\App\Http\Controllers\SchoolReceiptSettingsController::class, 'preview'])->name('fbrpos.school-fees.printing.preview');
+    Route::get('/school-fees/recover', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'recover'])->name('fbrpos.school-fees.recover');
+    Route::get('/school-fees/settings', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'settings'])->name('fbrpos.school-fees.settings');
+    Route::post('/school-fees/settings/fee-head', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'saveFeeHead'])->name('fbrpos.school-fees.fee-head');
+    Route::post('/school-fees/settings/campus', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'addCampus'])->name('fbrpos.school-fees.add-campus');
+    Route::post('/school-fees/settings/ims', [\App\Http\Controllers\CollectionImsController::class, 'save'])->name('fbrpos.school-fees.ims-settings');
+    Route::post('/school-fees/settings/ims/reporting', [\App\Http\Controllers\CollectionImsController::class, 'toggle'])->name('fbrpos.school-fees.ims-toggle');
+    Route::post('/school-fees/settings/ims/diagnostics', [\App\Http\Controllers\CollectionImsController::class, 'diagnostics'])->name('fbrpos.school-fees.ims-diagnostics');
+    Route::post('/school-fees/{id}/receipt/retry-ims', [\App\Http\Controllers\CollectionImsController::class, 'retry'])->whereNumber('id')->name('fbrpos.school-fees.ims-retry');
+    Route::get('/school-fees/student-ledger', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'studentLedger'])->name('fbrpos.school-fees.student-ledger');
+    Route::get('/school-fees/outstanding', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'outstanding'])->name('fbrpos.school-fees.outstanding');
+    Route::get('/school-fees/reports', [\App\Http\Controllers\SchoolFeeReportController::class, 'index'])->name('fbrpos.school-fees.reports');
+    Route::get('/school-fees/reports.csv', [\App\Http\Controllers\SchoolFeeReportController::class, 'csv'])->name('fbrpos.school-fees.reports.csv');
+    Route::get('/school-fees/reports.pdf', [\App\Http\Controllers\SchoolFeeReportController::class, 'pdf'])->name('fbrpos.school-fees.reports.pdf');
+    Route::get('/school-fees', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'index'])->name('fbrpos.school-fees.index');
+    Route::post('/school-fees', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'store'])->name('fbrpos.school-fees.store')->middleware('plan.limit:invoices');
+    Route::post('/school-fees/campus', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'switchCampus'])->name('fbrpos.school-fees.campus');
+    Route::get('/school-fees/{id}/receipt', [\App\Http\Controllers\FbrPosSchoolFeeController::class, 'receipt'])->whereNumber('id')->name('fbrpos.school-fees.receipt');
     Route::get('/create', [FbrPosController::class, 'create'])->name('fbrpos.create');
     Route::post('/store', [FbrPosController::class, 'store'])->name('fbrpos.store')->middleware('plan.limit:invoices');
     Route::get('/transactions', [FbrPosController::class, 'transactions'])->name('fbrpos.transactions');
@@ -2728,7 +2835,7 @@ Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval'])->group
     Route::get('/reports/export-csv', [FbrPosController::class, 'exportReportCsv'])->name('fbrpos.reports.export-csv');
 
     // 👥 Team management (FBR twin of /pos/team) — admin-only in controller.
-    Route::get('/team', [FbrPosController::class, 'fbrTeam'])->name('fbrpos.team');
+    Route::get('/team', [\App\Http\Controllers\PilotTeamController::class, 'index'])->name('fbrpos.team');
     Route::post('/team', [FbrPosController::class, 'fbrStoreTeamMember'])->name('fbrpos.team.store');
     Route::put('/team/{id}', [FbrPosController::class, 'fbrUpdateTeamMember'])->name('fbrpos.team.update');
     Route::post('/team/{id}/toggle', [FbrPosController::class, 'fbrToggleTeamMember'])->name('fbrpos.team.toggle');
@@ -3135,6 +3242,9 @@ Route::get('/api/fbr/item-sr-search', [\App\Http\Controllers\FbrReferenceControl
 Route::get('/api/fbr/hs-detail', [\App\Http\Controllers\FbrReferenceController::class, 'hsDetail'])->name('fbr.api.hs-detail');
 
 require __DIR__.'/auth.php';
+require __DIR__.'/school-erp.php';
+require __DIR__.'/school-erp-fees.php';
+require __DIR__.'/hr.php';
 
 // Owner Deployment Approval Relay. Browser routes are admin-session protected;
 // machine routes use a signed GitHub Actions OIDC JWT (never a shared secret).
@@ -3170,3 +3280,39 @@ Route::middleware(['admin.auth', 'throttle:60,1'])->group(function () {
     Route::get('/admin/reporting/connections', [\App\Http\Controllers\Reporting\OAuthController::class, 'connections']);
     Route::post('/admin/reporting/connections/{id}/revoke', [\App\Http\Controllers\Reporting\OAuthController::class, 'revoke'])->whereUuid('id');
 });
+
+Route::middleware('auth')->prefix('profile/greetings')->name('greetings.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\GreetingPreferencesController::class, 'index'])->name('index');
+    Route::post('/', [\App\Http\Controllers\GreetingPreferencesController::class, 'save'])->name('save');
+    Route::post('/recipient', [\App\Http\Controllers\GreetingPreferencesController::class, 'recipient'])->name('recipient');
+    Route::post('/preview', [\App\Http\Controllers\GreetingPreferencesController::class, 'preview'])->name('preview');
+});
+
+// Synthetic Lab IMS vendor boundary. It is not an Agent, DI, or fiscal route.
+Route::prefix('api/lab-ims/vendor/v1')->middleware(['throttle:60,1'])
+    ->withoutMiddleware($statelessMachine)
+    ->controller(\App\Http\Controllers\Api\Lab\VendorImsController::class)
+    ->group(function () {
+        Route::post('/invoices', 'store')->name('lab-ims.vendor.invoices.store');
+        Route::get('/invoices/{reference}', 'show')->whereUuid('reference')->name('lab-ims.vendor.invoices.show');
+    });
+
+Route::post('/admin/companies/{company}/branches/{branch}/lab-ims-vendor-credential/{action}', [
+    \App\Http\Controllers\Api\Lab\VendorImsController::class, 'changeGrant',
+])->whereNumber(['company', 'branch'])->whereIn('action', ['issue', 'rotate', 'revoke'])
+    ->middleware(['admin.auth', 'throttle:12,1'])->name('saas.admin.lab-ims.vendor-credential');
+
+// Real-capable path (disabled by default in both fiscal environments).
+Route::prefix('api/lab-ims/fiscal/v1')->middleware(['throttle:60,1,lab-ims-fiscal-api'])
+    ->withoutMiddleware($statelessMachine)
+    ->controller(\App\Http\Controllers\Api\Lab\VendorImsFiscalController::class)
+    ->group(function () {
+        Route::post('/invoices', 'store')->name('lab-ims.fiscal.vendor.invoices.store');
+        Route::get('/invoices/{reference}', 'show')->whereUuid('reference')->name('lab-ims.fiscal.vendor.invoices.show');
+    });
+
+Route::post('/admin/companies/{company}/branches/{branch}/lab-ims-fiscal/{environment}/vendor-credential/{action}', [
+    \App\Http\Controllers\Api\Lab\VendorImsFiscalController::class, 'changeGrant',
+])->whereNumber(['company', 'branch'])->whereIn('environment', ['sandbox', 'production'])
+    ->whereIn('action', ['issue', 'rotate', 'revoke'])
+    ->middleware(['admin.auth', 'throttle:12,1,lab-ims-fiscal-admin'])->name('saas.admin.lab-ims.fiscal.vendor-credential');

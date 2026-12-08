@@ -3,8 +3,22 @@
 // PC-local, exact queue names only. No inference from misleading driver names.
 function normalizePaperProfiles(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  return Object.fromEntries(Object.entries(value).filter(([name, width]) =>
-    name.length > 0 && name.length <= 512 && (width === 58 || width === 80)));
+  return Object.fromEntries(Object.entries(value).filter(([name, mode]) =>
+    name.length > 0 && name.length <= 512 && [58, 80, 'driver', 'receipt'].includes(mode)));
+}
+
+async function receiptPaperWidth(contents, deviceName, paperMode) {
+  // An absent queue profile historically means Windows supplies the paper size.
+  if (!deviceName || paperMode == null || paperMode === 'driver') return null;
+  const paper = await contents.executeJavaScript(
+    'document.querySelector(\'meta[name="taxnest-print-paper"]\')?.content ?? null',
+  );
+  if (paper === 'a4') return null;
+  // Only documents declaring their paper or queues with an explicit local
+  // profile use custom media. A receipt printer's name does not identify its roll.
+  if (paperMode === 58 || paperMode === 80) return paperMode;
+  if (paperMode === 'receipt' && (paper === '58mm' || paper === '80mm')) return Number.parseInt(paper, 10);
+  return null;
 }
 
 function measuredPageSize(width, heightPx) {
@@ -71,4 +85,4 @@ async function prepareThermalPaper(contents, width) {
   return pageSize;
 }
 
-module.exports = { normalizePaperProfiles, measuredPageSize, prepareThermalPaper };
+module.exports = { normalizePaperProfiles, receiptPaperWidth, measuredPageSize, prepareThermalPaper };

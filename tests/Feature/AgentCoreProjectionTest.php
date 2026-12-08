@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\PosController;
 use App\Models\Company;
 use App\Services\AgentCoreProjectorRegistry;
 use App\Services\AgentCoreReconciliationService;
 use App\Services\AgentCoreSaleProjector;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
@@ -205,6 +207,54 @@ class AgentCoreProjectionTest extends TestCase
         $this->send([$base])->assertForbidden();
 
         $this->assertSame(0, DB::table('agent_core_events')->count());
+    }
+
+    public function test_manual_sale_uses_event_scope_and_cannot_turn_a_conflict_into_replay(): void
+    {
+        $this->createRestaurantProjectionSchema();
+        Schema::table('pos_transactions', fn (Blueprint $table) => $table->string('offline_uuid')->nullable());
+        Schema::create('branches', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+        });
+        DB::table('branches')->insert(['id' => 10, 'company_id' => 1]);
+        DB::table('pos_transactions')->insert([
+            'id' => 990, 'company_id' => 1, 'branch_id' => 10, 'business_date' => '2026-10-06',
+            'offline_uuid' => 'synthetic-uuid-0001', 'invoice_number' => 'HTTP-990',
+            'payment_method' => 'cash', 'subtotal' => 5, 'tax_amount' => 0, 'total_amount' => 5,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $company = Company::query()->findOrFail(1)->forceFill(['product_type' => 'pos']);
+        $event = $this->event('manual-sale', 'sale.created', [
+            'schema' => 'pra.manual-immediate.v1',
+            'sale' => [
+                'offline_uuid' => 'synthetic-uuid-0001', 'payment_method' => 'cash', 'order_type' => 'takeaway',
+                'offline_queued_at' => '2000-01-01T00:00:00Z', 'offline_queued_by' => 999,
+                'offline_branch_id' => 999, 'save_as_provisional' => true,
+                'totals' => ['total_amount' => 5],
+            ],
+        ]);
+        $controller = Mockery::mock(PosController::class);
+        $controller->shouldReceive('storeInvoice')->once()->andReturnUsing(function (Request $request) use ($event) {
+            $this->assertSame(10, $request->attributes->get('agent_core_sale_branch_id'));
+            $this->assertSame(10, $request->input('offline_branch_id'));
+            $this->assertSame(20, $request->input('offline_queued_by'));
+            $this->assertSame($event['occurred_at'], $request->input('offline_queued_at'));
+            $this->assertFalse($request->input('save_as_provisional'));
+            $this->assertSame('takeaway', $request->input('order_type'));
+
+            return response()->json(['success' => false, 'message' => 'Offline sale does not match.'], 409);
+        });
+        $this->app->instance(PosController::class, $controller);
+
+        try {
+            app(AgentCoreSaleProjector::class)->project($company, 'counter-1', $event);
+            $this->fail('A conflicting request must not be acknowledged as the prior sale.');
+        } catch (ValidationException $exception) {
+            $this->assertSame(['Offline sale does not match.'], $exception->errors()['projection']);
+        }
+        $this->assertSame(1, DB::table('pos_transactions')->count());
+        $this->assertNull(auth('pos')->user());
     }
 
     public function test_http_order_settled_is_atomic_and_lost_ack_replays_one_sale_and_order(): void

@@ -412,6 +412,10 @@ function kdsScreen() {
             this.initAutoPrint();
             this.initAcknowledgedVoids();
             this.polling = setInterval(() => this.refreshOrders(), 15000);
+            window.addEventListener('online', () => this.refreshOrders());
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) this.refreshOrders();
+            });
             // Task 928: instant KDS refresh when a void/cancel happens on another
             // tab on the SAME device.  The POS sale screen writes pos_kds_void_signal
             // to localStorage after every successful order delete or item void; the
@@ -484,19 +488,20 @@ function kdsScreen() {
             } catch(e) {}
         },
 
+        _ordersRequestSerial: 0,
+        _ordersAppliedSerial: 0,
         async refreshOrders() {
+            const requestSerial = ++this._ordersRequestSerial;
             try {
-                // Task 931: snapshot void-order ids before the poll so we can detect
-                // new cancellations arriving mid-session and beep once for the cook.
-                const prevVoidIds = new Set(this.aggregateVoidOrders.map(o => o.id));
                 const res = await fetch('{{ route("pos.restaurant.live-orders") }}');
-                if (res.ok) {
-                    this.orders = await res.json();
-                    this.checkAutoPrint();
-                    // Play the urgent beep if any void order wasn't visible before this poll.
-                    const hasNew = this.aggregateVoidOrders.some(o => !prevVoidIds.has(o.id));
-                    if (hasNew) this.playUrgentBeep();
-                }
+                if (!res.ok) return;
+                const orders = await res.json();
+                if (!Array.isArray(orders) || requestSerial <= this._ordersAppliedSerial) return;
+                const prevVoidIds = new Set(this.aggregateVoidOrders.map(o => o.id));
+                this._ordersAppliedSerial = requestSerial;
+                this.orders = orders;
+                this.checkAutoPrint();
+                if (this.aggregateVoidOrders.some(o => !prevVoidIds.has(o.id))) this.playUrgentBeep();
             } catch (e) {}
         },
 
@@ -558,12 +563,12 @@ function kdsScreen() {
                         this.printedIds.push(o.id); this.savePrintedIds();
                         if (!this.printQueue.some(q => q.id === o.id && q.delta)) {
                             this._deltaFiredAt[o.id] = Date.now();
-                            this.printQueue.push({ id: o.id, delta: true });
+                            this.printQueue.push({ id: o.id, automatic: true, delta: true });
                         }
                         return;
                     }
                     if (!this.printQueue.some(q => q.id === o.id && !q.delta)) {
-                        this.printQueue.push({ id: o.id, delta: false });
+                        this.printQueue.push({ id: o.id, automatic: true, delta: false });
                     }
                     return;
                 }
@@ -578,7 +583,7 @@ function kdsScreen() {
                     const last = this._deltaFiredAt[o.id] || 0;
                     if (!this.printQueue.some(q => q.id === o.id && q.delta) && (Date.now() - last) > 30000) {
                         this._deltaFiredAt[o.id] = Date.now();
-                        this.printQueue.push({ id: o.id, delta: true });
+                        this.printQueue.push({ id: o.id, automatic: true, delta: true });
                     }
                 }
             });
@@ -610,7 +615,7 @@ function kdsScreen() {
             // (agent offline, feature disabled server-side, network) falls back to
             // the classic hidden-iframe print for THIS job only.
             if (this.silentKotPrint) {
-                const payload = { type: 'kot', restaurant_order_id: job.id, delta: !!job.delta };
+                const payload = { type: 'kot', restaurant_order_id: job.id, delta: !!job.delta, kds_auto: !!job.automatic };
                 // Pinned counter device: enqueue ONLY this counter's ticket (its
                 // printer). Un-pinned: server splits across counters by itself.
                 if (this.stationPinned) payload.station_id = Number(this.stationFilter);
@@ -633,7 +638,7 @@ function kdsScreen() {
             const frame = document.createElement('iframe');
             frame.id = 'kdsPrintFrame';
             const stationQ = this.stationPinned ? `&station=${encodeURIComponent(this.stationFilter)}` : '';
-            frame.src = `/pos/restaurant/orders/${job.id}/kitchen-ticket?auto_print=1${job.delta ? '&delta=1' : ''}${stationQ}&_signal=kds-${job.id}`;
+            frame.src = `/pos/restaurant/orders/${job.id}/kitchen-ticket?auto_print=1${job.delta ? '&delta=1' : ''}${stationQ}${job.automatic ? '&kds_auto=1' : ''}&_signal=kds-${job.id}`;
             host.appendChild(frame);
             // Fallback: if the iframe never signals (blocked dialog etc.), move on.
             this.printFallbackTimer = setTimeout(() => this.finishCurrentPrint(), 25000);

@@ -1,3 +1,20 @@
+import { verifyAdminControlContrast } from './lib/admin-controls-contrast.mjs';
+import {pilotFiscalControlWorkflow} from './lib/pilot-fiscal-control-browser.mjs';
+import { prospectivePolicyWorkflow } from './lib/prospective-policy-browser.mjs';
+import { platformExpenseWorkflow } from './lib/platform-expense-browser.mjs';
+import { praBoundedReadWorkflow } from './lib/pra-bounded-read-browser.mjs';
+import { diBoundedReadWorkflow } from './lib/di-bounded-read-browser.mjs';
+import { aiUsageWorkflow } from './lib/ai-usage-browser.mjs';
+import { privateProfileWorkflow } from './lib/private-profile-browser.mjs';
+import { initializeSyntheticPixels } from './lib/synthetic-pixel-capture.mjs';
+import { madadgarReadWorkflow } from './lib/madadgar-read-browser.mjs';
+import { greetingTutorialWorkflow } from './lib/greeting-tutorial-browser.mjs';
+import { diInventoryWorkflow } from './lib/di-inventory-browser.mjs';
+import { reviewedDeviceProofWorkflow } from './lib/reviewed-device-proof-browser.mjs';
+import { deliveryCreditWorkflow } from './lib/delivery-credit-browser.mjs';
+import { cashierPolicyWorkflow } from './lib/cashier-policy-browser.mjs';
+import { hospitalWorkflow } from './lib/hospital-browser.mjs';
+import { schoolFeeWorkflow } from './lib/school-fee-browser.mjs';
 import { fbrDiBulkWorkflow } from './lib/fbr-di-bulk-browser.mjs';
 import { kotNoteVisibilityWorkflow } from './lib/kot-note-visibility-browser.mjs';
 import { taxIntegrationsWorkflow } from './lib/tax-integrations-browser.mjs';
@@ -9,6 +26,7 @@ import { staffDiscountWorkflow } from './lib/pra-staff-discount-browser.mjs';
 import { restoreSessionBoundaryWorkflow } from './lib/restore-session-browser.mjs';
 import { securityOnboardingWorkflow } from './lib/security-onboarding-browser.mjs';
 import { billingSelectionWorkflow } from './lib/billing-selection-browser.mjs';
+import { websiteBillingContrastWorkflow } from './lib/website-billing-contrast-browser.mjs';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -86,10 +104,20 @@ async function dismiss(page) {
       await page.waitForTimeout(300);
       continue;
     }
-    const pra=page.locator('[data-pra-elaan-popup]:visible').first();
-    if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
+    // Dismiss higher modal layers before interacting with the overlays underneath.
     const survey=page.locator('[data-pos-survey]:visible').first();
     if (await dismissOverlay(survey,survey.locator(`xpath=.//button[contains(@*[name()="@click"], "svDismiss")]`).first(),'POS survey')) { await page.waitForTimeout(250); continue; }
+    const pra=page.locator('[data-pra-elaan-popup]:visible').first();
+    if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
+    // The pending-day check is asynchronous and may finish after Alpine mounts.
+    const dayClose = page.locator('[x-data="dayClosePendingPopup()"]').first();
+    if (await dayClose.count() && await page.evaluate(() => navigator.onLine)) {
+      await page.waitForFunction(() =>
+        performance.getEntriesByName(new URL('/pos/api/day-close-pending', location.href).href).length > 0,
+        null, { timeout: 5000 });
+      const later = dayClose.locator('button').first();
+      if (await dismissOverlay(dayClose, later, 'Pending Day Close')) continue;
+    }
     break;
   }
 }
@@ -1351,6 +1379,33 @@ async function liveOpsReadability(page,t,v) {
   } finally {await page.evaluate(({theme,dark})=>{applyAdminTheme(theme);document.documentElement.classList.toggle('dark',dark);},saved);}
 }
 
+async function liveOpsProductDiagnostics(page, t, v) {
+  for (const fixture of t.liveOpsProducts) {
+    await page.goto(baseUrl + '/admin/live-ops', {waitUntil:'domcontentloaded'});
+    const root = page.locator('.tn-live-ops');
+    await root.getByLabel('Company search', {exact:true}).fill(fixture.name);
+    await root.getByLabel('Product', {exact:true}).selectOption(fixture.product);
+    await root.getByRole('button', {name:'Search', exact:true}).click();
+    const row = root.getByRole('listitem').filter({has:page.getByText(fixture.name, {exact:true})});
+    await row.getByRole('link', {name:'Product diagnostics', exact:true}).click();
+    await root.getByRole('heading', {name:fixture.name, exact:true}).waitFor();
+    await root.getByRole('heading', {name:fixture.check, exact:true}).waitFor();
+    if (fixture.branch) {
+      await root.getByLabel('Branch or campus').selectOption(String(fixture.branch));
+      await root.getByRole('button', {name:'Run diagnostics', exact:true}).click();
+      await page.waitForURL(url => url.searchParams.get('branch_id') === String(fixture.branch));
+      await root.getByText('Collection observation Unsupported at branch scope', {exact:true}).first().waitFor();
+      const refused = new URL(page.url());
+      refused.searchParams.set('branch_id', fixture.foreignBranch);
+      const response = await page.request.get(refused.toString(), {headers:{Accept:'application/json'}});
+      if (response.status() !== 422) throw new Error('Product diagnostics accepted another company’s branch');
+    }
+    await checkUsability(page,t,new URL(page.url()).pathname,v);
+  }
+  await saveEvidenceScreenshot(page,'rc-'+v.width+'-live-ops-product-diagnostics');
+  pass(t.name+'/'+v.width+': product and company selection, seven diagnostic contexts, branch scope and foreign branch denial');
+}
+
 async function companyDirectoryContrast(page,t,v) {
   await page.goto(baseUrl+'/admin/companies?search=Synthetic%20Contrast',{waitUntil:'domcontentloaded'});
   await page.locator('.tn-directory-alert').waitFor({state:'visible'});
@@ -1497,8 +1552,19 @@ async function deliveryContactSearchWorkflow(page,t,v) {
 }
 
 async function workflow(page,t,v,diagnostics) {
+  if(t.madadgarReadCases)return madadgarReadWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
+  if(t.aiUsageCases)return aiUsageWorkflow(page,t,v,{baseUrl,login,loopback,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass});
+  if(t.praReadCases)return praBoundedReadWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass,dismiss,waitForOperationalSurface});
+  if(t.policyCases)return prospectivePolicyWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass,login,loopback,dismiss,waitForOperationalSurface});
+  if(t.pilotFiscalCases)return pilotFiscalControlWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
+  if(t.expenseCases)return platformExpenseWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
+  if(t.diReadCases)return diBoundedReadWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
+  if(t.privateProfileCases)return privateProfileWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
+  if(t.greetingCases)return greetingTutorialWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
+  if(t.diInventoryCases)return diInventoryWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.restoreSessionBoundary)return restoreSessionBoundaryWorkflow(page,t,v,{baseUrl,login,saveEvidenceScreenshot,pass});
   if(t.securityOnboarding)return securityOnboardingWorkflow(page,t,v,{baseUrl,login,saveEvidenceScreenshot,pass,loopback});
+  if(t.websiteBillingContrast)return websiteBillingContrastWorkflow(page,t,v,{baseUrl,dismiss,saveEvidenceScreenshot,pass});
   if(t.taxIntegrations)return taxIntegrationsWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
   if(t.b01Account)return b01CompanyAccountWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
   if(t.kotNoteVisibility)return kotNoteVisibilityWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass,openMobileCart,loopback,login,attachDiagnostics});
@@ -1507,8 +1573,15 @@ async function workflow(page,t,v,diagnostics) {
   if(t.deliveryContactSearch)return deliveryContactSearchWorkflow(page,t,v);
   if(t.whatsappAutoSend)return whatsappAutoSendWorkflow(page,t,v);
   if(t.riderRealtime)return riderRealtimeWorkflow(page,t,v);
-  if(t.liveOpsReadability)return liveOpsReadability(page,t,v);
-  if(t.companyDirectoryContrast)return companyDirectoryContrast(page,t,v);
+  if(t.liveOpsReadability) {
+    await liveOpsReadability(page,t,v);
+    return liveOpsProductDiagnostics(page,t,v);
+  }
+  if (t.companyDirectoryContrast) {
+    await companyDirectoryContrast(page, t, v);
+    await verifyAdminControlContrast(page, baseUrl, t.contrastProofCompanyId);
+    return pass(t.name+'/'+v.width+': Plans, Settings and pending payment actions contrast verified in six palettes, light/dark, keyboard and hover');
+  }
   if(t.fbrReconciliation) {
     for(const [decision,id] of Object.entries(t.fbrReconciliation[v.width])) {
       await page.goto(baseUrl+'/fbr-pos/fail-queue',{waitUntil:'domcontentloaded'});
@@ -1537,8 +1610,8 @@ async function workflow(page,t,v,diagnostics) {
   if(t.reportingConnector)return reportingConnectorWorkflow(page,t,v);
   if(t.dashboardDetails) {
     await page.goto(baseUrl+'/admin/dashboard',{waitUntil:'domcontentloaded'});
-    for(const key of ['di','pos','fbrpos']) {
-      const tab=page.locator(`.tn-company-tabs button`).filter({hasText:key==='di'?'Digital Invoice':key==='pos'?'PRA POS':'FBR POS'});
+    for(const key of ['di','pos','fbrpos','erps']) {
+      const tab=page.locator(`.tn-company-tabs button[data-company-tab="${key}"]`);
       await tab.click();
       if(await tab.getAttribute('aria-pressed')!=='true' || await page.locator('.tn-company-tabs button[aria-pressed="true"]').count()!==1) throw new Error('Selected admin company tab is not explicit: '+key);
       if(!await page.locator(`[data-company-panel="${key}"]`).isVisible() || await page.locator('[data-company-panel]:not([hidden])').count()!==1) throw new Error('Selected company tab does not show its own panel: '+key);
@@ -1547,11 +1620,13 @@ async function workflow(page,t,v,diagnostics) {
       const reportLink=panel.getByRole('link',{name:'Reports',exact:true}).first();
       if(!await reportLink.isVisible())throw new Error('Company report shortcut missing: '+key);
       const reportUrl=new URL(await reportLink.getAttribute('href'),baseUrl);
-      if(!reportUrl.searchParams.get('company_id') || !reportUrl.pathname.endsWith({di:'di_invoices',pos:'pos_transactions',fbrpos:'fbrpos_transactions'}[key]))throw new Error('Company report scope is incorrect: '+key);
+      const reportDestination={di:'di_invoices',pos:'pos_transactions',fbrpos:'fbrpos_transactions',erps:'company-usage'}[key];
+      if(!reportUrl.searchParams.get('company_id') || !reportUrl.pathname.endsWith(reportDestination)
+        || (key==='erps' && reportUrl.searchParams.get('product_scope')!=='erps'))throw new Error('Company report scope is incorrect: '+key);
 
     }
     const keys=await page.locator('[data-dashboard-metric]').evaluateAll(els=>els.map(el=>el.dataset.dashboardMetric));
-    if(keys.length!==13 || new Set(keys).size!==13) throw new Error('All 13 distinct dashboard links are required');
+    if(keys.length!==14 || new Set(keys).size!==14) throw new Error('All 14 distinct dashboard links are required');
     for(const key of keys) {
       await page.goto(baseUrl+'/admin/dashboard',{waitUntil:'domcontentloaded'});
       const link=page.locator(`[data-dashboard-metric="${key}"]`);
@@ -1638,7 +1713,12 @@ async function workflow(page,t,v,diagnostics) {
     return;
   }
   if(t.b02Deal)return b02DealWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
+  if(t.deliveryCredit)return deliveryCreditWorkflow(page,t,v,{baseUrl,login,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
+  if(t.reviewedDeviceProof)return reviewedDeviceProofWorkflow(page,t,v,{baseUrl,login,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
+  if(t.cashierPolicy)return cashierPolicyWorkflow(page,t,v,{baseUrl,login,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
   if(t.staffDiscount)return staffDiscountWorkflow(page,t,v,{baseUrl,login,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
+  if(t.hospitalCollection)return hospitalWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
+  if(t.schoolFee)return schoolFeeWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.fbrDiBulk)return fbrDiBulkWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass,diagnostics});
   if(t.billingSelection)return billingSelectionWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.smartImport)return smartImportWorkflow(page,t,v);
@@ -2349,39 +2429,86 @@ async function customerSurveyJourney(page,t,v) {
  pass(t.name+'/'+v.width+': real targeted rating/text response persists and does not repeat; native presentation keeps the same authenticated routes');
 }
 async function customerBulkNavigation(page,t,v) {
+ const chartAsset=baseUrl+'/vendor/chart.umd.min.js*';
+ await page.route(chartAsset,async route=>{await new Promise(resolve=>setTimeout(resolve,500));await route.continue();});
+ const chartsReady=()=>page.waitForFunction(()=>{
+  const canvases=[...document.querySelectorAll('#salesChart, #orderTypeChart')];
+  return canvases.length>0&&typeof window.Chart==='function'&&canvases.every(canvas=>!!window.Chart.getChart(canvas));
+ },null,{timeout:10000});
  const opened=await page.goto(baseUrl+'/pos/restaurant/dashboard',{waitUntil:'domcontentloaded'});
  if(!opened?.ok())throw new Error('Dashboard did not render for metric navigation');
  await waitForOperationalSurface(page);await dismiss(page);
+ await chartsReady();
  const root=page.locator('[data-dashboard-metrics]');await root.waitFor();
- const ledger=page.locator('#today-khata');
- if(await ledger.count() && await root.evaluate(el=>el.getBoundingClientRect().bottom)>await ledger.evaluate(el=>el.getBoundingClientRect().top))throw new Error('Metrics were not moved above ledger');
+ const reports=page.locator('[data-dashboard-report-section]');
+ if(await root.evaluate(el=>el.getBoundingClientRect().bottom)>await reports.evaluate(el=>el.getBoundingClientRect().top))throw new Error('Reports must appear below the themed dashboard');
+ await reports.scrollIntoViewIfNeeded();
+ await reports.locator('[data-report-summary]').waitFor();
+ await reports.locator('[data-report-products]').waitFor();
+ const returnToDashboard=async()=>{
+  await page.goto(baseUrl+'/pos/restaurant/dashboard',{waitUntil:'domcontentloaded'});
+  await waitForOperationalSurface(page);await dismiss(page);
+  await chartsReady();
+ };
  for(const metric of ['revenue','orders','customers']) {
   const link=page.locator('[data-dashboard-metric="'+metric+'"]');await link.waitFor();
-  const href=await link.getAttribute('href');if(!href)throw new Error('Metric detail link missing');
-  const r=await page.goto(href,{waitUntil:'domcontentloaded'});if(!r?.ok())throw new Error('Metric detail did not render');
-  if(metric==='revenue'&&!await page.locator('[data-report-summary]').count())throw new Error('Sales report shared summary missing');
-  if(metric==='revenue') {
+  const animatedValue=link.locator('[data-count-target]');
+  const cardValue=await animatedValue.count()
+   ? Number(await animatedValue.first().getAttribute('data-count-target'))
+   : Number((await link.locator('p').filter({hasText:/^(Rs\.\s*)?[\d,]+$/}).first().innerText()).replace(/[^\d.]/g,''));
+
+  await Promise.all([page.waitForURL('**/pos/dashboard/detail/'+metric+'?*'),link.click()]);
+  await page.locator('[data-pos-report-header]').waitFor();
+  const value=await page.locator('[data-pos-report-summary] strong').innerText();
+  if(Number(value.replace(/^PKR\s*/,'').replaceAll(',',''))!==cardValue)throw new Error('Dashboard metric value differs from its detail: '+metric);
+  await page.locator('[data-pos-report-results]').waitFor();
+  await returnToDashboard();
+ }
+ for(const [key,path] of [['sales','/pos/reports'],['tax','/pos/tax-reports'],['day-close','/pos/day-close']]) {
+  const link=page.locator('[data-pos-report-link="'+key+'"]');
+  await Promise.all([page.waitForURL(url=>url.pathname===path),link.click()]);
+  await page.locator('[data-pos-report-header]').waitFor();
+  await page.locator('[data-pos-report-filters]').waitFor();
+  if(key==='tax')await page.locator('[data-pos-report-results]').waitFor();
+  if(key==='sales') {
+   if(!await page.locator('[data-report-summary]').count())throw new Error('Sales report shared summary missing');
    const products=page.locator('[data-report-products]');
    if(await products.count()!==1)throw new Error('Sales needs one complete grouped product section');
    const ordered=await products.evaluate(el=>Array.from(document.querySelectorAll('canvas')).filter(c=>c.getClientRects().length).every(c=>c.getBoundingClientRect().bottom<=el.getBoundingClientRect().top));
    if(!ordered)throw new Error('Products appeared before report analytics');
    if(await products.locator('th.c').evaluate(el=>getComputedStyle(el).textAlign)!=='center')throw new Error('Product quantity is not centered');
   }
-  await page.goto(baseUrl+'/pos/restaurant/dashboard',{waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
+  await saveEvidenceScreenshot(page,'pra-shared-report-'+key+'-'+v.width+'.png');
+  await returnToDashboard();
  }
  await saveEvidenceScreenshot(page,'customer-bulk-metrics-'+v.width);
- pass(t.name+'/'+v.width+': metrics above ledger; real revenue/order/customer detail routes render without posting or printing');
+ await page.unroute(chartAsset);
+ pass(t.name+'/'+v.width+': delayed Chart dependency renders after every navigation; dashboard card totals match their detail; Sales, Tax and Day Close share the dashboard reporting layout');
 }
 async function one(browser,label,v,t) {
+  if(t.madadgarReadCases)t={...t,login:t.madadgarReadCases[v.width].login};
+  if(t.aiUsageCases)t={...t,login:t.aiUsageCases[v.width].admin};
+  if(t.praReadCases)t={...t,login:t.praReadCases[v.width].login};
+  if(t.policyCases)t={...t,login:t.policyCases[v.width].login};
+  if(t.pilotFiscalCases)t={...t,login:t.pilotFiscalCases[v.width].login};
+  if(t.expenseCases)t={...t,login:t.expenseCases[v.width].login};
+  if(t.diReadCases)t={...t,login:t.diReadCases[v.width].login};
+  if(t.privateProfileCases)t={...t,login:t.privateProfileCases[v.width].login};
+  if(t.greetingCases)t={...t,login:t.greetingCases[v.width].login};
+  if(t.diInventoryCases)t={...t,login:t.diInventoryCases[v.width].login};
   if(t.taxIntegrations)t={...t,login:t.taxIntegrations[v.width].login};
+  if(t.reviewedDeviceProof)t={...t,login:t.reviewedDeviceProof[v.width].login};
+  if(t.cashierPolicy)t={...t,login:t.cashierPolicy[v.width].cashier};
+  if(t.deliveryCredit)t={...t,login:t.deliveryCredit[v.width].login};
   if(t.staffDiscount)t={...t,login:t.staffDiscount[v.width].cashier};
   if(t.fbrDiBulk)t={...t,login:t.fbrDiBulk[v.width].login};
   if(t.billingSelection)t={...t,login:t.billingSelection[v.width].login};
+  if(t.websiteBillingContrast)t={...t,login:t.websiteBillingContrast.cases[v.width].login};
   if(t.surveyJourney) t={...t,login:t.surveyJourney.logins[v.width]};
   if(t.optionalArchive) t={...t, login:t.optionalArchive.cases[v.width].login};
   valid(t); const failuresBefore = failures;
   const c=await browser.newContext({viewport:v,serviceWorkers:'allow',...(t.nativeAgent?{userAgent:'Mozilla/5.0 (Linux; Android 14; Synthetic) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 '+t.nativeAgent}:{}),...(videoDirectory?{recordVideo:{dir:join(videoDirectory,'raw'),size:v}}:{})}); await c.route('**/*',r=>loopback(new URL(r.request().url()).hostname)?r.continue():r.abort('blockedbyclient')); const p=await c.newPage(), d=attachDiagnostics(p);
-  try { await login(p,t.notificationWorkflow?{...t,login:requested.length?(v.width<768?t.preflightMobileLogin:t.preflightLogin):(v.width<768?t.mobileLogin:t.login)}:t); await waitForOperationalSurface(p); if(!t.notificationWorkflow && !t.surveyJourney)await dismiss(p); if(t.submitSelector){await p.goto(baseUrl+t.submitPath,{waitUntil:'domcontentloaded'});await waitForOperationalSurface(p);await checkAdminContrast(p,t,v);p.once('dialog',x=>x.accept());await Promise.all([p.waitForURL(u=>!u.pathname.startsWith('/admin/companies/'),{timeout:30000}),p.locator(t.submitSelector).first().evaluate(n=>n.requestSubmit())]);} await workflow(p,t,v,d);if(t.surveyJourney)await customerSurveyJourney(p,t,v);if(t.bulkNavigation)await customerBulkNavigation(p,t,v);if(t.customerAmountAudit)await customerAmountAudit(p,t,v);for(const path of t.paths||[t.path])await surface(p,t,path,v);await sameProductCategorySurface(p,t,v);await categoryMismatch(p,t,v);if(d.pageErrors.length)fail(`${t.name}/${label}: page error ${d.pageErrors[0]}; console=${JSON.stringify(d.consoleErrors)}`);const expectedMismatch=t.categoryCoverage?.mismatchPath ? `${baseUrl}${t.categoryCoverage.mismatchPath}` : null;const hotelFallback=t.categoryCoverage?.category==='hotel';const intentionalMismatchFailure=x=>(expectedMismatch&&x.includes(expectedMismatch))||(hotelFallback&&(x.includes(`${baseUrl}/pos/hotel`)||x.includes(`${baseUrl}/pos/invoice/create`)));const consoleErrors=t.denied?[]:d.consoleErrors.filter(x=>!x.includes('ERR_BLOCKED_BY_CLIENT')&&!intentionalMismatchFailure(x));const failedRequests=t.denied?[]:d.failedRequests.filter(x=>!x.includes('ERR_BLOCKED_BY_CLIENT')&&!intentionalMismatchFailure(x));if(consoleErrors.length)fail(`${t.name}/${label}: console error ${consoleErrors[0]}`);if(failedRequests.length)fail(`${t.name}/${label}: failed request ${failedRequests[0]}`);const unexpectedHttp=t.denied?[]:d.httpErrors;if(unexpectedHttp.length)fail(`${t.name}/${label}: HTTP ${unexpectedHttp[0].status} ${unexpectedHttp[0].url}`);console.log(`DIAGNOSTICS: ${t.name}/${label}: ${d.summary()}`); }
+  try { await login(p,(t.schoolFee||t.hospitalCollection)&&v.width<768?{...t,login:t.mobileLogin}:t.notificationWorkflow?{...t,login:requested.length?(v.width<768?t.preflightMobileLogin:t.preflightLogin):(v.width<768?t.mobileLogin:t.login)}:t); await waitForOperationalSurface(p); if(!t.notificationWorkflow && !t.surveyJourney)await dismiss(p); if(t.submitSelector){await p.goto(baseUrl+t.submitPath,{waitUntil:'domcontentloaded'});await waitForOperationalSurface(p);await checkAdminContrast(p,t,v);p.once('dialog',x=>x.accept());await Promise.all([p.waitForURL(u=>!u.pathname.startsWith('/admin/companies/'),{timeout:30000}),p.locator(t.submitSelector).first().evaluate(n=>n.requestSubmit())]);} await workflow(p,t,v,d);if(t.surveyJourney)await customerSurveyJourney(p,t,v);if(t.bulkNavigation)await customerBulkNavigation(p,t,v);if(t.customerAmountAudit)await customerAmountAudit(p,t,v);for(const path of t.paths||[t.path])await surface(p,t,path,v);await sameProductCategorySurface(p,t,v);await categoryMismatch(p,t,v);if(d.pageErrors.length)fail(`${t.name}/${label}: page error ${d.pageErrors[0]}; console=${JSON.stringify(d.consoleErrors)}`);const expectedMismatch=t.categoryCoverage?.mismatchPath ? `${baseUrl}${t.categoryCoverage.mismatchPath}` : null;const hotelFallback=t.categoryCoverage?.category==='hotel';const intentionalMismatchFailure=x=>(expectedMismatch&&x.includes(expectedMismatch))||(hotelFallback&&(x.includes(`${baseUrl}/pos/hotel`)||x.includes(`${baseUrl}/pos/invoice/create`)));const consoleErrors=t.denied?[]:d.consoleErrors.filter(x=>!x.includes('ERR_BLOCKED_BY_CLIENT')&&!intentionalMismatchFailure(x));const failedRequests=t.denied?[]:d.failedRequests.filter(x=>!x.includes('ERR_BLOCKED_BY_CLIENT')&&!intentionalMismatchFailure(x));if(consoleErrors.length)fail(`${t.name}/${label}: console error ${consoleErrors[0]}`);if(failedRequests.length)fail(`${t.name}/${label}: failed request ${failedRequests[0]}`);const unexpectedHttp=t.denied?[]:d.httpErrors;if(unexpectedHttp.length)fail(`${t.name}/${label}: HTTP ${unexpectedHttp[0].status} ${unexpectedHttp[0].url}`);console.log(`DIAGNOSTICS: ${t.name}/${label}: ${d.summary()}`); }
   catch(e){fail(`${t.name}/${label}: ${e.message}`);} finally {
     await saveEvidenceScreenshot(p,`rc-${label}-${t.name}`).catch(()=>{});
     const video=p.video(); await c.close();
@@ -2398,6 +2525,7 @@ async function one(browser,label,v,t) {
   }
 }
 const {browser}=await launchLocalBrowser();
+initializeSyntheticPixels({flag:process.env.RC_SYNTHETIC_PIXEL_EVIDENCE,fixturePath,baseUrl,browser,sourceSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()});
 try { if(!requested.length) { const fiscal=cases.find(t=>t.name==='fiscal'), mobile=views.find(([,v])=>v.width===390); if(fiscal&&mobile) { await one(browser,'mobile-fiscal-preflight',mobile[1],fiscal); if(failures)throw new Error('FBR mobile fiscal preflight failed; pointer-access acceptance remains required'); } } for(const [label,v]of views)for(const t of cases){await one(browser,label,v,t);if((t.b01Account||t.mixedFulfillment||t.hotelSettingsWorkflow||t.tableOrderWorkflow||t.hotelWorkflow||t.deliveryContactSearch||t.b03AutoKot)&&failures)throw new Error("Settings/table-order/Hotel/B03 preflight failed; required browser acceptance remains failed");} for(const [label,v]of views)if(!requested.length||requestedIsolation)await healthIsolation(browser,label,v,fixture.isolation); if(!requested.length&&!di.length)throw new Error('DI pending role fixture missing'); for(const [label,v]of views)for(const t of di)if(!requested.length||requested.includes(t.name))await one(browser,label,v,t); } finally {await browser.close();}
 if(failures){console.error(`RC BROWSER ACCEPTANCE FAIL: ${failures} assertion(s) failed.`);process.exit(1);}
 if(videoDirectory) {
@@ -2520,21 +2648,43 @@ async function catalogSearchCompleteWorkflow(page,t,v) {
 async function deliveryAddressSnapshotWorkflow(page,t,v) {
   await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});
   await waitForOperationalSurface(page);await dismiss(page);
+  const addressPicker = page.locator('select[x-model="selectedDeliveryAddress"]');
+  const addressInput = page.locator('#tnNewAddrInput');
+  const addAddress = addressPicker.locator('..').getByRole('button', { name: '+ New', exact: true });
+  const openAddressEditor = async () => {
+    await addAddress.click();
+    await addressInput.waitFor({state:'visible'});
+    const usesCartWidth = await addressInput.evaluate(field => {
+      const cart = field.closest('[x-ref="cartList"]');
+      return cart && field.getBoundingClientRect().width >= cart.clientWidth * 0.85;
+    });
+    if (!usesCartWidth) throw new Error('Contact actions squeezed the delivery address editor');
+  };
   await page.evaluate(()=>{
     const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
     if(!d.guidedOrderTypes().includes('delivery'))throw new Error('Delivery fixture is missing its supported feature');
     d.orderType='takeaway';
     const originalCart=d.cart;
     d.callerBillFrom({phone:'03000000000'});
-    if(d.orderType!=='delivery'||d.selectedCustomer?.phone!=='03000000000'||d.cart!==originalCart)throw new Error('Unsaved caller Bill did not select Delivery without replacing cart');
+    if(d.orderType!=='takeaway'||d.selectedCustomer?.phone!=='03000000000'||d.cart!==originalCart)throw new Error('Unsaved caller Bill did not preserve Takeaway, caller phone and cart');
   });
-  await saveEvidenceScreenshot(page,'unsaved-caller-delivery-'+v.width+'.png');
+  await openMobileCart(page,v,['Current Order']);
+  const takeawayPhone = page.locator('[data-takeaway-customer-phone]');
+  await takeawayPhone.filter({hasText:/^03000000000$/}).waitFor({state:'visible'});
   const callerPhone='0300'+String(2000000+v.width);
   await page.evaluate(phone=>{
     const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    d.clearCustomerInput();
+    d.setOrderType('delivery');
+    const originalCart=d.cart;
     d.callerBillFrom({phone});
+    if(d.orderType!=='delivery'||d.selectedCustomer?.phone!==phone||d.cart!==originalCart)throw new Error('Caller Bill did not preserve the selected Delivery order and cart');
   },callerPhone);
   await openMobileCart(page,v,['Current Order']);
+  await openAddressEditor();
+  await saveEvidenceScreenshot(page,'walk-in-delivery-address-editor-'+v.width+'.png');
+  await addressInput.press('Escape');
+  await addressInput.waitFor({state:'hidden'});
   await page.locator('[data-save-attached-caller]:visible').click();
   const name=page.locator('[x-ref="newCustomerNameInput"]');await name.waitFor({state:'visible'});
   if(await name.inputValue()!=='')throw new Error('Caller phone was incorrectly prefilled as the customer name');
@@ -2555,9 +2705,15 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   });
   const data=await response.json();
   if(!response.ok()||!data.success||!data.customer?.id)throw new Error('Synthetic delivery customer setup failed');
-  await page.evaluate(customer=>{
-    const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));d.selectedCustomer=customer;
-  },data.customer);
+  const bookUrl=baseUrl+'/pos/api/customer-addresses?customer_id='+data.customer.id;
+  const [bookResponse]=await Promise.all([
+    page.waitForResponse(r=>r.url()===bookUrl&&r.request().method()==='GET'),
+    page.evaluate(customer=>{
+      window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).selectCustomerFromPhone(customer);
+    },data.customer),
+  ]);
+  const book=await bookResponse.json();
+  if(!bookResponse.ok()||!book.addresses?.some(entry=>entry.address===address))throw new Error('Saved default address missing from the real customer address book');
   await openMobileCart(page,v,['Current Order']);
   let contactPrompts=0;
   const correctedPhone='0300'+String(3000000+v.width);
@@ -2573,8 +2729,97 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   data.customer=corrected.customer;
   await page.waitForFunction(phone=>window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).selectedCustomer?.phone===phone,correctedPhone);
   await saveEvidenceScreenshot(page,'customer-contact-corrected-'+v.width+'.png');
+
+  await page.waitForFunction(defaultAddress=>{
+    const picker=document.querySelector('select[x-model="selectedDeliveryAddress"]');
+    return picker?.value===defaultAddress;
+  },address);
+  await openAddressEditor();
+  const addressError = page.locator('#tnNewAddrError');
+  const saveAddress = addressInput.locator('..').getByRole('button', { name: 'Save', exact: true });
+  const addressEndpoint = baseUrl+'/pos/api/customer-addresses';
+  let addressPosts = 0;
+  const countAddressPosts = request => {
+    if (request.url() === addressEndpoint && request.method() === 'POST') addressPosts++;
+  };
+  page.on('request', countAddressPosts);
+  await saveAddress.click();
+  await addressError.waitFor({ state: 'visible' });
+  if (!/required/i.test(await addressError.innerText()) || addressPosts !== 0) {
+    throw new Error('Blank delivery address did not show validation without posting');
+  }
+
+  const alternate = `Synthetic alternate delivery address ${v.width} near the main entrance\nSecond line with receiving instructions and gate reference`;
+  await page.locator('#tnNewAddrLabel').fill('Alternate entrance');
+  await addressInput.fill(alternate);
+  await addressError.waitFor({ state: 'hidden' });
+  const [savedAddressResponse] = await Promise.all([
+    page.waitForResponse(response => response.url() === addressEndpoint && response.request().method() === 'POST'),
+    saveAddress.click(),
+  ]);
+  page.off('request', countAddressPosts);
+  const savedAddress = await savedAddressResponse.json();
+  if (!savedAddressResponse.ok() || savedAddress.address?.address !== alternate || addressPosts !== 1) {
+    throw new Error('A single save did not persist the full address');
+  }
+  await addressInput.waitFor({ state: 'hidden' });
+  const preview = page.locator('p[x-text="selectedDeliveryAddress"]');
+  if (await addressPicker.inputValue() !== alternate || await preview.innerText() !== alternate) {
+    throw new Error('The saved address did not stay selected after its provisional picker option was replaced');
+  }
+  if (await preview.evaluate(element => element.scrollWidth > element.clientWidth || getComputedStyle(element).whiteSpace !== 'pre-wrap')) {
+    throw new Error('The selected full address could not wrap within the cart');
+  }
+  await addressPicker.selectOption(address);
+  await page.waitForFunction(value => document.querySelector('p[x-text="selectedDeliveryAddress"]')?.innerText === value, address);
+  await addressPicker.selectOption(alternate);
+  await page.waitForFunction(value => document.querySelector('p[x-text="selectedDeliveryAddress"]')?.innerText === value, alternate);
+  await addressPicker.selectOption(address);
+  // Capture the cart a cashier actually reviews, with a real line present
+  // and the customer section scrolled into view on the narrow viewport.
+  const lineLabel = 'Synthetic address proof';
+  await page.evaluate(label => {
+    const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    state.cart = [{cart_uid:'qa-address',item_id:null,item_type:'manual',item_name:label,quantity:1,unit_price:100,is_tax_exempt:true,special_notes:''}];
+  }, lineLabel);
+  await page.waitForFunction(()=>!window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).toast.show);
+  const deliveryCard = page.locator('[data-delivery-customer]');
+  const cartLine = page.locator('[x-ref="cartList"]').getByText(lineLabel, {exact:true});
+  await cartLine.waitFor({state:'visible'});
+  await deliveryCard.getByText(correctedPhone, {exact:true}).waitFor({state:'visible'});
+  await deliveryCard.scrollIntoViewIfNeeded();
+  if (!await deliveryCard.getByText(correctedPhone, {exact:true}).evaluate(phone=>{
+    const rect=phone.getBoundingClientRect();
+    return phone.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  })) throw new Error('Selected Delivery phone is clipped or covered in the cart');
+  await saveEvidenceScreenshot(page, 'order-customer-delivery-' + v.width);
+  await page.evaluate(() => {
+    const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    state.setOrderType('takeaway');
+  });
+  await deliveryCard.waitFor({ state: 'hidden' });
+  await takeawayPhone.filter({hasText:new RegExp('^'+correctedPhone+'$')}).waitFor({state:'visible'});
+  await cartLine.scrollIntoViewIfNeeded();
+  await saveEvidenceScreenshot(page, 'order-customer-takeaway-' + v.width);
+  const toggleDetails = page.locator('[data-toggle-cart-customer-details]');
+  const takeawayDetails = page.locator('#pos-cart-customer-details');
+  await toggleDetails.click();
+  await takeawayDetails.getByText(correctedPhone, {exact:true}).waitFor({state:'visible'});
+  await saveEvidenceScreenshot(page, 'order-customer-takeaway-review-' + v.width);
+  await toggleDetails.click();
+  await takeawayDetails.waitFor({state:'hidden'});
+  await takeawayPhone.waitFor({state:'visible'});
+  await page.evaluate(customer => {
+    const state = window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    if (state.selectedCustomer.id !== customer.id || state.selectedCustomer.phone !== customer.phone) {
+      throw new Error('Takeaway switch changed the selected customer snapshot');
+    }
+    state.setOrderType('delivery');
+  }, data.customer);
+  await deliveryCard.waitFor({ state: 'visible' });
+  if (await addressPicker.inputValue() !== address) throw new Error('Returning to Delivery lost the selected address');
+
   let release;const gate=new Promise(resolve=>release=resolve);
-  const bookUrl=baseUrl+'/pos/api/customer-addresses?customer_id='+data.customer.id;
   await page.route(bookUrl,async route=>{await gate;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({addresses:[{id:0,label:'Default',address}]})});});
   let moneyPosts=0;
   page.on('request',request=>{if(request.method()==='POST'&&request.url()===baseUrl+'/pos/invoice/store')moneyPosts++;});
@@ -2597,6 +2842,7 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   if(!savedResponse.ok()||!saved.success||!saved.transaction_id)throw new Error('Synthetic provisional delivery save failed: '+JSON.stringify(saved));
   const payload=savedResponse.request().postDataJSON();
   if(payload.delivery_address!==address)throw new Error('Selected delivery address missing from real bill payload');
+  if(payload.customer_id!==data.customer.id||payload.customer_phone!==correctedPhone)throw new Error('Selected customer snapshot missing from real bill payload');
   await page.unroute(bookUrl);
   await recentBillPreviewWorkflow(page,t,v,saved.transaction_id,address);
   await page.goto(baseUrl+'/pos/transaction/'+saved.transaction_id+'/receipt',{waitUntil:'domcontentloaded'});

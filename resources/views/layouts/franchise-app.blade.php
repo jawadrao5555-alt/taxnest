@@ -49,6 +49,9 @@
                     <span class="text-xs font-bold">PKR</span>
                     Commission statement
                 </a>
+                <a href="{{ route('two-step.settings', ['panel' => 'franchise']) }}" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800">
+                    Two-step login
+                </a>
             </nav>
 
             <div class="border-t border-gray-200 dark:border-gray-800 px-4 py-3">
@@ -71,6 +74,7 @@
                 @if(session('success'))<div class="mx-4 mt-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 rounded-lg px-4 py-3 text-sm">{{ session('success') }}</div>@endif
                 @if(session('error'))<div class="mx-4 mt-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700 text-red-800 dark:text-red-300 rounded-lg px-4 py-3 text-sm">{{ session('error') }}</div>@endif
                 {{ $slot }}
+                <x-software-version />
             </main>
         </div>
     </div>

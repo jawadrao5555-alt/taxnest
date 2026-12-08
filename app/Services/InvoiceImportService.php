@@ -83,6 +83,7 @@ class InvoiceImportService
         'invoice_gross', 'invoice_discount', 'invoice_vat', 'invoice_net',
         'invoice_date',
         'branch',
+        'discount',
     ];
 
     /**
@@ -177,7 +178,8 @@ class InvoiceImportService
         'hs_code' => '4-12 digit HS code',
         'description' => 'Item description / product name',
         'quantity' => 'Units sold (positive number)',
-        'price' => 'Unit price EXCLUDING sales tax',
+        'price' => 'Unit price before discount and excluding sales tax',
+        'discount' => 'Optional trade discount in PKR for the whole line, up to 2 decimal places',
         'tax' => 'Total sales tax AMOUNT for the row (0 for exempt)',
         'schedule_type' => 'Blank = auto-detected from HS code',
         'tax_rate' => 'Percent, e.g. 18. Blank = derived from tax amount',
@@ -228,6 +230,9 @@ class InvoiceImportService
         $header = array_map(fn ($h) => strtolower(trim((string) $h)), $grid[0] ?? []);
         if ($smart && count(array_filter($header)) !== count(array_unique(array_filter($header)))) {
             return ['error' => 'Duplicate source headers require review before Smart DI import.'];
+        }
+        if (count(array_keys($header, 'discount', true)) > 1) {
+            return ['error' => 'The discount column appears more than once. Keep one PKR line discount column.'];
         }
         $missing = array_diff(self::REQUIRED_COLUMNS, $header);
         if (!empty($missing)) {
@@ -484,7 +489,7 @@ class InvoiceImportService
 
         // Pass 2: fuzzy match for still-unmapped fields ("Customer Name.", "Qty Sold").
         foreach ($fields as $field) {
-            if (isset($suggestions[$field])) {
+            if (isset($suggestions[$field]) || $field === 'discount') {
                 continue;
             }
             $candidates = array_merge([self::normalizeHeaderKey($field)], self::FIELD_ALIASES[$field] ?? []);
@@ -996,6 +1001,11 @@ class InvoiceImportService
             $errors[] = 'description must be 255 characters or less';
         }
 
+        // Smart Source price already reflects the verified source discount.
+        if (!empty($data['_smart_source_system'])) {
+            unset($data['discount']);
+        }
+
         // --- Numbers ---
         $quantity = self::cleanNumber($data['quantity'] ?? '');
         if ($quantity === null || $quantity <= 0) {
@@ -1009,6 +1019,16 @@ class InvoiceImportService
             $errors[] = 'price must be a number (0 or more)';
         } else {
             $data['price'] = $this->numberToString($price);
+        }
+
+        $discountCents = 0;
+        if (trim((string) ($data['discount'] ?? '')) !== '') {
+            try {
+                $discountCents = InvoiceImportMoney::cents($data['discount']);
+                $data['discount'] = InvoiceImportMoney::decimal($discountCents);
+            } catch (\InvalidArgumentException) {
+                $errors[] = 'discount must be a PKR amount for the whole line with at most two decimal places';
+            }
         }
 
         $tax = self::cleanNumber($data['tax'] ?? '');
@@ -1036,6 +1056,8 @@ class InvoiceImportService
             if ($mrp === null || $mrp <= 0) {
                 $errors[] = 'mrp (retail price) must be a positive number when provided';
                 $mrp = null;
+            } else {
+                $data['mrp'] = $this->numberToString($mrp);
             }
         }
 
@@ -1081,15 +1103,22 @@ class InvoiceImportService
         $scheduleType = $scheduleType ?? 'standard';
         $data['schedule_type'] = $scheduleType;
         $data['_sale_type'] = ScheduleEngine::mapSaleType($scheduleType);
+        if ($discountCents !== 0 && $quantity !== null && $price !== null) {
+            $errors = array_merge($errors, DiInvoiceMath::discountErrors($data, $docType));
+        }
 
         // --- Tax rate: given, derived from amount, or schedule default ---
         $subtotal = ($quantity !== null && $price !== null) ? $quantity * $price : 0.0;
+        $netSubtotal = $discountCents > 0 ? DiInvoiceMath::line($data)['valueSalesExcludingST'] : $subtotal;
         // Match the deployed DI monetary policy: third-schedule sales value
         // remains the transaction amount, but VAT is based on retail MRP.
         // Preserve legacy missing-MRP fallback to unit price; Smart review
         // separately requires an evidence-backed explicit MRP.
         $taxBase = $scheduleType === '3rd_schedule' && $quantity !== null
-            ? $quantity * ($mrp ?? $price ?? 0.0) : $subtotal;
+            ? $quantity * ($mrp ?? $price ?? 0.0) : $netSubtotal;
+        if ($discountCents > 0 && $scheduleType === '3rd_schedule' && $mrp === null) {
+            $errors[] = 'An explicit MRP (retail price) is required for discounted Third Schedule lines.';
+        }
         if ($taxRate === null) {
             if ($tax !== null && $taxBase > 0) {
                 $taxRate = round(($tax / $taxBase) * 100, 2);
@@ -1108,13 +1137,18 @@ class InvoiceImportService
             if ($taxRate != 0.0) {
                 $errors[] = "{$label} items must have tax_rate = 0 (got {$data['tax_rate']})";
             }
-        } elseif ($taxRateGiven && $tax !== null && $taxBase > 0) {
+        } elseif (($taxRateGiven || $discountCents > 0) && $tax !== null && $taxBase > 0) {
             // Consistency: FBR item payloads are built from tax_rate; the header
             // totals come from the tax amount. A mismatch means Excel formula errors.
-            $expected = round($taxBase * $taxRate / 100, 2);
-            $tolerance = max(1.0, $expected * 0.01);
+            $expected = $discountCents > 0
+                ? DiInvoiceMath::line($data)['salesTaxApplicable']
+                : round($taxBase * $taxRate / 100, 2);
+            $tolerance = $discountCents > 0 ? 0.005 : max(1.0, $expected * 0.01);
             if (abs($tax - $expected) > $tolerance) {
                 $baseLabel = $scheduleType === '3rd_schedule' ? 'quantity x MRP' : 'quantity x price';
+                if ($discountCents > 0 && $scheduleType !== '3rd_schedule') {
+                    $baseLabel .= ' less discount';
+                }
                 $errors[] = "tax ({$data['tax']}) does not match tax_rate {$data['tax_rate']}% of {$baseLabel} (expected ~" . number_format($expected, 2, '.', '') . ')';
             }
         }
@@ -1426,6 +1460,7 @@ class InvoiceImportService
                             'quantity' => $item['quantity'],
                             'price' => $item['price'],
                             'tax' => $item['tax'],
+                            ...((float) ($item['discount'] ?? 0) > 0 ? ['discount' => $item['discount']] : []),
                         ]);
                     }
 
@@ -1570,8 +1605,9 @@ class InvoiceImportService
             ['hs_code', 'Required. 4-12 digit HS code (e.g. 15179090). Keep TEXT-formatted so leading zeros survive.'],
             ['description', 'Required. Item description.'],
             ['quantity', 'Required. Positive number.'],
-            ['price', 'Required. Unit price EXCLUDING sales tax.'],
-            ['tax', 'Required. TOTAL sales tax AMOUNT in rupees for the row (quantity x price x rate). Use 0 for exempt/zero-rated.'],
+            ['price', 'Required. Unit price before discount and excluding sales tax.'],
+            ['discount', 'Optional. Trade discount in PKR for the whole line. Use at most 2 decimal places. Discounted Third Schedule lines need an explicit MRP.'],
+            ['tax', 'Required. Total tax in rupees for the row. Apply the tax rate to (quantity x price minus discount), or to quantity x MRP for Third Schedule items. Use 0 for exempt or zero-rated goods.'],
             ['schedule_type', 'Optional. One of: ' . implode(', ', self::VALID_SCHEDULE_TYPES) . '. Blank = auto-detected from HS code, else standard.'],
             ['tax_rate', 'Optional. Percent (e.g. 18). Blank = derived from tax amount.'],
             ['mrp', 'Retail price — required for 3rd_schedule items (blank = defaults to price).'],

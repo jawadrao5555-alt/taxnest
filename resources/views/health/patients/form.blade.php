@@ -2,6 +2,9 @@
     use App\Models\HealthPatient;
 
     $editing = $patient !== null;
+    $fromLabIntake = $fromLabIntake ?? false;
+    $returnUrl = $editing ? route('health.patients.show', $patient->id)
+        : route($fromLabIntake ? 'health.lab.orders.create' : 'health.patients');
     // Whatever the duplicate check found on the last POST. Rendered as a list
     // reception must look at once before they may insist the person is new.
     $flagged = session('health_duplicates', []);
@@ -10,7 +13,7 @@
     <div class="max-w-4xl mx-auto px-4 sm:px-6 py-5 space-y-5">
 
         <div>
-            <a href="{{ $editing ? route('health.patients.show', $patient->id) : route('health.patients') }}"
+            <a href="{{ $returnUrl }}"
                class="text-xs font-bold text-teal-700 dark:text-teal-300 hover:underline">&larr; {{ __('health.back') }}</a>
             <h1 class="text-xl sm:text-2xl font-black tracking-tight mt-1">
                 {{ $editing ? __('health.patient_edit') : __('health.patient_register') }}
@@ -48,6 +51,9 @@
               class="space-y-5">
             @csrf
             @if($editing) @method('PUT') @endif
+            @if($fromLabIntake)
+                <input type="hidden" name="lab_intake" value="1">
+            @endif
             @if(!empty($flagged))
                 {{-- Set once the desk has read the list above; the server refuses
                      to create the second file without it. --}}
@@ -262,7 +268,7 @@
                 <button type="submit" class="px-6 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-black transition">
                     {{ $editing ? __('health.save') : __('health.patient_register') }}
                 </button>
-                <a href="{{ $editing ? route('health.patients.show', $patient->id) : route('health.patients') }}"
+                <a href="{{ $returnUrl }}"
                    class="px-4 py-3 rounded-xl text-sm font-bold text-gray-500 dark:text-gray-400 hover:underline">{{ __('health.cancel') }}</a>
             </div>
         </form>

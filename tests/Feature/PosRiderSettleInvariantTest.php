@@ -137,6 +137,27 @@ class PosRiderSettleInvariantTest extends TestCase
         return $controller->settle($request, $riderId);
     }
 
+    public function test_compact_rider_selection_settles_over_a_thousand_bills_in_one_receipt(): void
+    {
+        $rider = DB::table('pos_riders')->insertGetId(['company_id' => self::COMPANY, 'name' => 'Bulk rider']);
+        $ids = [];
+        for ($i = 0; $i < 1001; $i++) {
+            $ids[] = $this->makeBill($rider);
+        }
+        $unselected = $this->makeBill($rider);
+        $response = $this->settle($rider, [
+            'bill_selection' => json_encode($ids, JSON_THROW_ON_ERROR),
+            'expected_outstanding' => 500500,
+            'received_amount' => 500500,
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(1001, $response->getData(true)['bill_count']);
+        $this->assertSame(1, DB::table('pos_rider_settlements')->count());
+        $this->assertEquals(1001, DB::table('pos_transactions')->whereNotNull('rider_settlement_id')->count());
+        $this->assertNull($this->tx($unselected)->rider_settlement_id);
+    }
+
     private function tx(int $id): object
     {
         return DB::table('pos_transactions')->where('id', $id)->first();

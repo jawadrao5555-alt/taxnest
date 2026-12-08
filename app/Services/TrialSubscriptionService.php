@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Company;
 use App\Models\PricingPlan;
 use App\Models\Subscription;
+use App\Support\NestErps;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -26,6 +27,27 @@ class TrialSubscriptionService
      * Attach the standard trial subscription to a company. Idempotent: if the
      * company already has an active subscription, nothing new is created.
      */
+    public static function ensureSelectedTrial(int $companyId, string $productType, int $planId, bool $recordSignupRequest = false): Subscription
+    {
+        return DB::transaction(function () use ($companyId,$productType,$planId,$recordSignupRequest) {
+            $company=Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+            $existing=Subscription::where('company_id',$companyId)->where('active',true)->lockForUpdate()->first();
+            if($existing)return $existing;
+            if (\App\Support\NestErps::canonicalProductType($company->product_type) !== \App\Support\NestErps::canonicalProductType($productType)) throw \Illuminate\Validation\ValidationException::withMessages(['product_type'=>'Select the matching product trial.']);
+            $plan=PricingPlan::whereKey($planId)->lockForUpdate()->firstOrFail();
+            $snapshot=ProspectiveSubscriptionPolicy::trial($company,$plan);
+            $trialStart=\Carbon\Carbon::parse($snapshot['trial_starts_at'])->setTimezone(config('app.timezone'));
+            $trialEnd=\Carbon\Carbon::parse($snapshot['trial_ends_at'])->setTimezone(config('app.timezone'));
+            // Capture the requested paid package independently of the free 72-hour trial.
+            if ($recordSignupRequest && Schema::hasTable('signup_package_requests')) {
+                \App\Models\SignupPackageRequest::capture($company, $plan, 'signup');
+            }
+            return Subscription::create(['company_id'=>$companyId,'pricing_plan_id'=>$planId,'billing_cycle'=>'monthly',
+                'discount_percent'=>0,'final_price'=>0,'start_date'=>$trialStart,'end_date'=>$trialEnd,
+                'trial_ends_at'=>$trialEnd,'active'=>true,'purchase_snapshot'=>$snapshot['trial_purchase_snapshot'],'lifecycle_snapshot'=>$snapshot]);
+        });
+    }
+
     public static function ensureTrial(int $companyId, string $productType, int $days = 3): Subscription
     {
         return DB::transaction(function () use ($companyId, $productType, $days) {
@@ -49,9 +71,18 @@ class TrialSubscriptionService
 
             // A missing product seed retains the existing bounded, plan-less trial;
             // another product's feature/limit catalogue is never an entitlement.
-            $trialPlan = PricingPlan::whereIn('product_type', \App\Support\NestErps::storedTypesFor($productType))
-                ->where('is_trial', true)
-                ->orderBy('id')->lockForUpdate()->first();
+            $trialPlans = PricingPlan::whereIn('product_type', NestErps::storedTypesFor($productType))
+                ->where('is_trial', true);
+            if (NestErps::isProductType($productType) && Schema::hasColumn('pricing_plans', NestErps::VERTICAL_COLUMN)) {
+                $vertical = NestErps::verticalOf($company);
+                $trialPlans->where(function ($query) use ($vertical) {
+                    $query->where(NestErps::VERTICAL_COLUMN, $vertical);
+                    if ($vertical === NestErps::DEFAULT_VERTICAL) {
+                        $query->orWhereNull(NestErps::VERTICAL_COLUMN)->orWhere(NestErps::VERTICAL_COLUMN, '');
+                    }
+                });
+            }
+            $trialPlan = $trialPlans->orderBy('id')->lockForUpdate()->first();
 
             $attributes = [
                 'company_id' => $companyId,

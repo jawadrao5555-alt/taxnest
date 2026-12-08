@@ -117,6 +117,8 @@ final class AgentCoreLedgerRefundProjector
         $values = array_intersect_key($data, array_flip(['name', 'phone', 'email', 'address', 'city', 'ntn', 'cnic']));
         $values['name'] = $name;
         if ($customer) {
+            // An offline edit may carry an older contact snapshot. Phone changes require the audited profile action.
+            unset($values['phone']);
             $customer->fill($values)->save();
         } else {
             $customer = PosCustomer::create($values + ['company_id' => $company->id, 'is_active' => true]);
@@ -211,6 +213,7 @@ final class AgentCoreLedgerRefundProjector
         }
 
         return DB::transaction(function () use ($company, $event, $actor, $branchId, $parentId, $method, $rows, $sale, $data) {
+            \App\Services\ProspectiveQuotaGuard::lockCompanyForInvoiceWork((int) $company->id);
             $invoice = $this->returnInvoice($event);
             $existing = FbrPosTransaction::where('company_id', $company->id)
                 ->where('invoice_number', $invoice)->where('transaction_type', 'return')->first();
@@ -327,6 +330,7 @@ final class AgentCoreLedgerRefundProjector
         $returnId = $this->positiveId($stockData['return_transaction_id'] ?? null, 'payload.data.stock.return_transaction_id');
 
         return DB::transaction(function () use ($company, $event, $actor, $branchId, $returnId) {
+            \App\Services\ProspectiveQuotaGuard::lockCompanyForInvoiceWork((int) $company->id);
             $return = FbrPosTransaction::where('company_id', $company->id)
                 ->where('branch_id', $branchId)->where('transaction_type', 'return')
                 ->lockForUpdate()->find($returnId);

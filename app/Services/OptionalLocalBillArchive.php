@@ -95,6 +95,12 @@ class OptionalLocalBillArchive
             ->where('id', $bill->getKey())->lockForUpdate()->first();
         if (!$current) throw new RuntimeException('Optional support copy source disappeared.');
         $bill = $bill->newFromBuilder((array) $current);
+        // Legacy receipts may have been accepted before durable retry tracking.
+        // Seal their existing key in the same deletion transaction, independently
+        // of whether this bill qualifies for a SaaS or optional support copy.
+        if ($bill->status === 'completed' && $bill->offline_uuid) {
+            PosSaleReplay::remember($product, $bill, (string) $bill->offline_uuid);
+        }
         $prefix = $product === 'pos' ? 'pra' : 'fbr';
         $status = $bill->getAttribute($prefix.'_status');
         $mode = $bill->getAttribute('invoice_mode');

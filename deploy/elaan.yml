@@ -1,6 +1,7 @@
-title: "TaxNest updates ka poora record"
-audience: all
+title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
+audience: pos
 type: improvement
 points:
-  - "TaxNest admin team ab purani aur nayi updates ko issue number ya naam se dhoond sakti hai."
-  - "Har update ki tafseel aur us ke live hone ki tasdeeq alag nazar aati hai."
+  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
+  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
+  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."

@@ -18,7 +18,7 @@
     {{-- Agent Health (Task 629): silent-print shops whose Desktop Agent has been
          offline > 2 hours — cashiers there are on Chrome popup fallback right now. --}}
     @if(($offlineAgents ?? collect())->isNotEmpty())
-    <div class="tn-directory-alert bg-red-900/20 border border-red-800/60 rounded-xl p-4 mb-6">
+    <div id="agent-health" class="tn-directory-alert bg-red-900/20 border border-red-800/60 rounded-xl p-4 mb-6">
         <div class="flex items-center gap-2 mb-3">
             <svg class="w-5 h-5 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
             <h2 class="text-sm font-bold text-red-300">Agent Health — {{ $offlineAgents->count() }} {{ $offlineAgents->count() === 1 ? 'shop' : 'shops' }} with Desktop Agent offline &gt; 2 hours (silent print enabled)</h2>
@@ -44,7 +44,7 @@
 
     <div class="tn-directory-filters bg-gray-900 border border-gray-800 rounded-xl p-4 mb-6">
         <form method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <input type="text" name="search" aria-label="Search companies" value="{{ request('search') }}" placeholder="Search name, NTN, owner..." class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-4 py-2 focus:ring-2 focus:ring-indigo-500">
+            <input type="text" name="search" aria-label="Search companies" value="{{ is_string(request('search')) ? request('search') : '' }}" placeholder="Search name, Company ID, account code, NTN, owner..." class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-4 py-2 focus:ring-2 focus:ring-indigo-500">
             <select name="product_type" aria-label="Company product type" class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-4 py-2 focus:ring-2 focus:ring-indigo-500">
                 <option value="">All Types</option>
                 <option value="di" {{ request('product_type') === 'di' ? 'selected' : '' }}>TaxNest Digital Invoice</option>
@@ -85,6 +85,9 @@
                     <tr class="hover:bg-gray-800/50">
                         <td class="px-4 py-3">
                             <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="text-white font-medium hover:text-indigo-400 transition">{{ $company->name }}</a>
+                            @if($company->product_company_id ?? null)
+                                <span class="block font-mono text-xs text-gray-300" aria-label="Company ID {{ $company->product_company_id }}">{{ $company->product_company_id }}</span>
+                            @endif
                             @if($company->agentLongOffline())
                             <span class="inline-flex items-center gap-1 ml-1 px-1.5 py-0.5 rounded bg-red-900/40 text-red-400 text-xs font-bold" title="Desktop Agent offline > 2 hours — silent print shop on popup fallback. Last seen: {{ $company->agent_last_seen ? $company->agent_last_seen->format('d M, h:i A') : 'never' }}">
                                 <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span> Agent Offline
@@ -129,6 +132,9 @@
                                 @elseif($company->status === 'suspended' || $company->status === 'rejected')
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}#company-access-actions" class="px-2 py-1 bg-emerald-600/20 text-emerald-400 text-xs rounded hover:bg-emerald-600/40 transition">Activate</a>
                                 @endif
+                                @endif
+                                @if(auth('admin')->user()?->fresh()?->isSuperAdmin())
+                                <a href="{{ route('saas.admin.device-proofs.index', $company->id) }}" class="px-2 py-1 bg-indigo-600/20 text-indigo-400 text-xs rounded">Device evidence</a>
                                 @endif
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="px-2 py-1 bg-indigo-600/20 text-indigo-400 text-xs rounded hover:bg-indigo-600/40 transition">View</a>
                             </div>

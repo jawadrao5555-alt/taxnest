@@ -1,4 +1,5 @@
 <x-app-layout>
+    @php $discountSubmissionHold = \App\Services\DiInvoiceMath::discountSubmissionError($invoice); @endphp
     <x-slot name="header">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0" aria-labelledby="invoice-heading">
             <div class="min-w-0">
@@ -15,6 +16,9 @@
                         Back to Invoices
                     </a>
                     <h2 id="invoice-heading" class="font-extrabold text-2xl text-gray-900 dark:text-white leading-tight tracking-tight min-w-0 break-words">Invoice {{ $invoice->display_invoice_number }}</h2>
+                    @if(!empty($sandboxScenario))
+                        <span class="text-sm font-semibold text-violet-700 dark:text-violet-300">Sandbox scenario {{ $sandboxScenario }}</span>
+                    @endif
                 </div>
             </div>
             <div class="flex items-center flex-wrap gap-2 min-w-0" id="actionButtonsBlock" aria-label="Invoice actions">
@@ -28,6 +32,7 @@
                         Verify Integrity
                     </button>
                 </form>
+                @unless($discountSubmissionHold)
                 <div x-data="fbrSubmitEngine()" x-ref="submitRoot">
                     <button @click="showSubmitModal = true" class="inline-flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition">Submit to FBR</button>
                     <div x-show="showSubmitModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/50" @keydown.escape.window="if(showSubmitModal && !submitting) showSubmitModal = false">
@@ -102,6 +107,7 @@
                         </div>
                     </div>
                 </div>
+                @endunless
                 <script>
                 function fbrValidatorDraft() {
                     return {
@@ -534,6 +540,25 @@
             </div>
         </div>
     </x-slot>
+    @if($discountSubmissionHold)
+        <p class="max-w-7xl mx-auto my-4 p-4 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900">{{ $discountSubmissionHold }}</p>
+    @endif
+    @if($invoice->inventory_posting_state === 'posted')
+      <div id="di-inventory-posted" class="max-w-7xl mx-auto my-4 p-4 border rounded">Physical inventory posted using frozen base quantities.</div>
+    @endif
+    @if($invoice->inventory_posting_state === 'sandbox_no_stock')
+      <div id="di-inventory-sandbox" class="max-w-7xl mx-auto my-4 p-4 border rounded">Sandbox / test invoice: physical inventory was not changed.</div>
+    @endif
+    @if($invoice->inventory_posting_state === 'reconciliation_hold')
+      <div id="di-inventory-hold" role="alert" class="max-w-7xl mx-auto my-4 p-4 border border-amber-400 rounded bg-amber-50 text-gray-900">
+        <strong>Fiscal acceptance saved. Stock requires reconciliation.</strong>
+        <p>No duplicate fiscal submission is needed. Correct the local stock issue, then retry only the stock projection.</p>
+        @if(!session('impersonation.readonly') && in_array(auth()->user()?->role, ['company_admin','super_admin'], true) && (int)auth()->user()?->company_id === (int)$invoice->company_id)
+          <form method="POST" action="{{ route('invoice.retry-inventory', $invoice) }}">@csrf<button class="mt-2 underline" type="submit">Retry local stock posting only</button></form>
+        @endif
+      </div>
+    @endif
+
 
     <div class="py-8">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -796,10 +821,15 @@
                         </thead>
                         <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                             @foreach($invoice->items as $index => $item)
+                            @php $discountedLine = (float) $item->discount > 0 ? \App\Services\DiInvoiceMath::line($item) : null; @endphp
                             <tr>
                                 <td class="px-2 py-2 text-xs text-gray-500 dark:text-gray-400">{{ $index + 1 }}</td>
                                 <td class="px-2 py-2 text-xs font-mono text-gray-700 dark:text-gray-300">{{ $item->hs_code }}</td>
-                                <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 max-w-[200px] truncate" title="{{ $item->description }}">{{ $item->description }}</td>
+                                <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 max-w-[200px]">
+                                    <div class="truncate" title="{{ $item->description }}">{{ $item->description }}</div>
+                                    @include('invoice.partials.packing-description')
+                                    @include('invoice.partials.trade-discount-breakdown')
+                                </td>
                                 <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 text-right">{{ $item->quantity }}</td>
                                 <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 text-right whitespace-nowrap">{{ number_format($item->price, $item->selling_snapshot ? 6 : 2) }}</td>
                                 <td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 text-right whitespace-nowrap">{{ number_format($item->tax, 2) }}</td>
@@ -807,7 +837,7 @@
                                 @if($hasStWht)<td class="px-2 py-2 text-xs text-center">@if($item->st_withheld_at_source)<span class="text-emerald-600 font-medium">{{ $item->st_withheld_amount !== null ? number_format($item->st_withheld_amount, 2) : 'Amount required' }}</span>@else<span class="text-gray-400">—</span>@endif</td>@endif
                                 @if($hasPetLevy)<td class="px-2 py-2 text-xs text-gray-700 dark:text-gray-300 text-right whitespace-nowrap">{{ $item->petroleum_levy ? number_format($item->petroleum_levy, 2) : '—' }}</td>@endif
                                 @if($hasFurtherTax)<td class="px-2 py-2 text-xs text-orange-600 text-right whitespace-nowrap">{{ ($item->further_tax ?? 0) > 0 ? number_format($item->further_tax, 2) : '—' }}</td>@endif
-                                <td class="px-2 py-2 text-xs font-bold text-gray-900 dark:text-white text-right whitespace-nowrap">{{ number_format(($item->price * $item->quantity) + $item->tax + ($item->further_tax ?? 0), 2) }}</td>
+                                <td class="px-2 py-2 text-xs font-bold text-gray-900 dark:text-white text-right whitespace-nowrap">{{ number_format($discountedLine['totalValues'] ?? (($item->price * $item->quantity) + $item->tax + $item->di_federal_excise + ($item->further_tax ?? 0)), 2) }}</td>
                             </tr>
                             @endforeach
                         </tbody>
@@ -820,6 +850,13 @@
                                 <td colspan="{{ $footColspan }}" class="px-2 py-2 text-right text-xs text-gray-600 dark:text-gray-400">Total Sales Tax</td>
                                 <td class="px-2 py-2 text-right text-xs font-bold text-gray-800 dark:text-gray-100 whitespace-nowrap">PKR {{ number_format($invoice->total_sales_tax ?? $invoice->items->sum('tax'), 2) }}</td>
                             </tr>
+                            @php $totalFederalExcise = $invoice->items->sum('di_federal_excise'); @endphp
+                            @if($totalFederalExcise > 0)
+                            <tr>
+                                <td colspan="{{ $footColspan }}" class="px-2 py-2 text-right text-xs text-gray-600 dark:text-gray-400">Federal Excise Duty</td>
+                                <td class="px-2 py-2 text-right text-xs font-bold text-gray-800 dark:text-gray-100 whitespace-nowrap">PKR {{ number_format($totalFederalExcise, 2) }}</td>
+                            </tr>
+                            @endif
                             @php $totalFurtherTax = $invoice->items->sum('further_tax'); @endphp
                             @if($totalFurtherTax > 0)
                             <tr>
@@ -1264,7 +1301,7 @@
                     <svg class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                 </div>
                 <div>
-                    <h3 class="text-sm font-bold text-white">FBR Production Successful</h3>
+                    <h3 class="text-sm font-bold text-white" id="modalFbrTitle">FBR submission successful</h3>
                     <p class="text-emerald-200 text-xs" id="modalFbrNumber"></p>
                 </div>
             </div>
@@ -1548,6 +1585,10 @@ function handleFbrResponse(data) {
 let _whtAction = 'print';
 
 function openFbrSuccessModal(data) {
+    const environment = data.fiscal_submission_environment;
+    document.getElementById('modalFbrTitle').textContent = environment === 'sandbox'
+        ? 'FBR Sandbox acknowledgement'
+        : (environment === 'production' ? 'FBR Production acknowledgement' : 'FBR submission successful');
     _fbrPdfUrl = data.pdf_url || '/invoice/{{ $invoice->id }}/pdf';
     _lastFbrNumber = data.fbr_invoice_number || '';
     document.getElementById('modalFbrNumber').textContent = 'FBR #: ' + _lastFbrNumber;

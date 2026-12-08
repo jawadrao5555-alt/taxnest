@@ -210,14 +210,58 @@ try {
     $backupGap = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
         'company_name' => $company->name, 'source' => 'pos.backup_evidence', 'date_from' => $day,
     ], [$company->id]);
-    if ($backupGap['status'] !== 'UNAVAILABLE'
-        || $backupGap['availability_reason'] !== 'NO_TENANT_BOUND_RETAINED_SOURCE'
-        || $backupGap['collection_observation']['status'] !== 'UNAVAILABLE'
+    if ($backupGap['status'] !== 'NO_RETAINED_EVENTS'
+        || $backupGap['collection_observation']['status'] !== 'NO_RETAINED_EVENTS'
         || $backupGap['coverage']['complete'] !== false || $backupGap['coverage']['seven_day_complete'] !== false
         || $backupGap['rows'] !== [] || str_contains(strtolower(json_encode($backupGap)), 'healthy')) {
         throw new RuntimeException('Native backup evidence gap was not retained as explicit unavailable evidence');
     }
-    echo "PASS: native tenant backup evidence remains explicitly unavailable without global attribution or health claim\n";
+    echo "PASS: native tenant backup source has no retained events without global attribution or health claim\n";
+
+    $backupColumns=DB::select("SELECT COLUMN_NAME AS column_name, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, EXTRA AS extra FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='tenant_backup_evidence' AND column_name IN ('event_at','received_at','reported_retained_until','evidence_expires_at')");
+    if(count($backupColumns)!==4) throw new RuntimeException('Native backup time columns missing');
+    foreach($backupColumns as $column) {
+        $nullable=$column->column_name==='reported_retained_until';
+        if($column->data_type!=='datetime' || $column->is_nullable!==($nullable?'YES':'NO')
+            || !in_array($column->column_default,[null,'NULL'],true) || $column->extra!=='') {
+            throw new RuntimeException('Native backup time schema must require explicit DATETIME values without generated defaults');
+        }
+    }
+    $backupSource=(string) Str::uuid();
+    $backupToken=str_repeat('synthetic-producer-',3);
+    config(['backup_evidence.sources'=>[$backupSource=>['enabled'=>true,'token_sha256'=>hash('sha256',$backupToken),'company_ids'=>[$company->id]]]]);
+    $backupInput=['company_id'=>$company->id,'event_id'=>(string) Str::uuid(),'reported_status'=>'retained',
+        'event_at'=>\Illuminate\Support\Carbon::parse($stamp,config('app.timezone'))->toIso8601String(),
+        'reported_retained_until'=>now()->addDays(7)->toIso8601String()];
+    $backupService=app(\App\Services\Reporting\TenantBackupEvidence::class);
+    $firstBackup=$backupService->ingest($backupSource,$backupToken,$backupInput);
+    $storedBackup=DB::table('tenant_backup_evidence')->where('id',$firstBackup['id'])->first();
+    if($storedBackup->event_at!==$stamp || $storedBackup->received_at!==$firstBackup['received_at']
+        || $storedBackup->received_at===$storedBackup->event_at || str_starts_with($storedBackup->received_at,'0000-')) {
+        throw new RuntimeException('Native backup insert lost explicit original event/server receipt timestamps');
+    }
+    try {
+        DB::table('tenant_backup_evidence')->insert(['company_id'=>$company->id,'source_id'=>$backupSource,'event_id'=>(string)Str::uuid(),
+            'reported_status'=>'failed','event_at'=>$stamp,'evidence_expires_at'=>now()->addDays(90)->format('Y-m-d H:i:s'),'content_hash'=>str_repeat('0',64)]);
+        throw new RuntimeException('Native backup insert silently generated missing received_at');
+    } catch (\Illuminate\Database\QueryException $e) {
+        if((int)($e->errorInfo[1]??0)!==1364) throw $e;
+    }
+    echo "PASS: native backup DATETIME schema has no implicit defaults and requires explicit event/server receipt times\n";
+    if ($firstBackup!==$backupService->ingest($backupSource,$backupToken,$backupInput)) throw new RuntimeException('Native backup receipt replay changed');
+    try {
+        $backupService->ingest($backupSource,$backupToken,array_replace($backupInput,['reported_status'=>'failed','reported_retained_until'=>null]));
+        throw new RuntimeException('Changed native backup event accepted');
+    } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+        if($e->getStatusCode()!==409) throw $e;
+    }
+    $backupReport=app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
+        'company_name'=>$company->name,'source'=>'pos.backup_evidence','date_from'=>$day,
+    ],[$company->id]);
+    if($backupReport['status']!=='PARTIAL' || count($backupReport['rows'])!==1
+        || $backupReport['coverage']['seven_day_complete']!==false || $backupReport['backup_evidence']['restore_verified']!==false
+        || str_contains(json_encode($backupReport),$backupToken)) throw new RuntimeException('Native backup metadata scope/truth/redaction failed');
+    echo "PASS: native tenant backup source deduplicates metadata, rejects changed replay and never claims restore/completeness\n";
 
     $branchIds = [
         'selected' => DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'Synthetic selected '.$suffix,
@@ -228,6 +272,7 @@ try {
             'created_at' => $stamp, 'updated_at' => $stamp]),
     ];
     $branchSaleIds = [];
+    $branchPraLogIds = [];
     foreach ($branchIds as $key => $branchId) {
         $tenant = $key === 'foreign' ? $other->id : $company->id;
         $branchSaleIds[$key] = DB::table('pos_transactions')->insertGetId([
@@ -236,10 +281,15 @@ try {
             'subtotal' => 100, 'total_amount' => 100, 'payment_method' => 'cash',
             'created_at' => $stamp, 'updated_at' => $stamp,
         ]);
+        $branchPraLogIds[$key] = DB::table('pra_logs')->insertGetId([
+            'company_id' => $tenant, 'transaction_id' => $branchSaleIds[$key],
+            'request_payload' => '{"synthetic":"PRIVATE"}', 'created_at' => $stamp, 'updated_at' => $stamp,
+        ]);
     }
     $branchBefore = [
         'branches' => DB::table('branches')->whereIn('id', array_values($branchIds))->orderBy('id')->get()->toJson(),
         'sales' => DB::table('pos_transactions')->whereIn('id', array_values($branchSaleIds))->orderBy('id')->get()->toJson(),
+        'pra_logs' => DB::table('pra_logs')->whereIn('company_id', [$company->id, $other->id])->orderBy('id')->get()->toJson(),
     ];
     $branchScoped = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
         'company_name' => $company->name, 'source' => 'pos.sales', 'date_from' => $day,
@@ -249,8 +299,12 @@ try {
         'company_name' => $company->name, 'source' => 'pos.branches', 'date_from' => $day,
         'branch_id' => $branchIds['sibling'],
     ], [$company->id]);
-    $unsupportedBranch = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
+    $branchPra = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
         'company_name' => $company->name, 'source' => 'pra.fiscal', 'date_from' => $day,
+        'branch_id' => $branchIds['selected'],
+    ], [$company->id]);
+    $unsupportedBranch = app(\App\Services\Reporting\DiagnosticSourceEvidence::class)->read([
+        'company_name' => $company->name, 'source' => 'pos.backup_evidence', 'date_from' => $day,
         'branch_id' => $branchIds['selected'],
     ], [$company->id]);
     $branchExport = app(\App\Services\Reporting\DiagnosticSourceExport::class)->read([
@@ -269,6 +323,9 @@ try {
     if (array_column($branchScoped['rows'], 'id') !== [(int) $branchSaleIds['selected']]
         || $branchScoped['collection_observation']['status'] !== 'UNAVAILABLE_FOR_BRANCH_SCOPE'
         || array_column($branchRow['rows'], 'id') !== [(int) $branchIds['sibling']]
+        || $branchPra['status'] !== 'PARTIAL' || array_column($branchPra['rows'], 'id') !== [(int) $branchPraLogIds['selected']]
+        || $branchPra['collection_observation']['status'] !== 'UNAVAILABLE_FOR_BRANCH_SCOPE'
+        || str_contains(json_encode($branchPra), 'PRIVATE')
         || $unsupportedBranch['status'] !== 'BRANCH_SCOPE_UNAVAILABLE' || $unsupportedBranch['rows'] !== []
         || array_column($branchExport['rows'], 'id') !== [(int) $branchSaleIds['selected']]
         || $branchExport['export']['row_limit'] !== 1 || $branchExport['export']['truncated'] !== false
@@ -276,6 +333,7 @@ try {
         || $branchExport['export']['source_collection_complete'] !== false
         || str_contains(json_encode([$branchScoped, $branchRow, $unsupportedBranch, $branchExport]), 'Synthetic selected')
         || $branchBefore['branches'] !== DB::table('branches')->whereIn('id', array_values($branchIds))->orderBy('id')->get()->toJson()
+        || $branchBefore['pra_logs'] !== DB::table('pra_logs')->whereIn('company_id', [$company->id, $other->id])->orderBy('id')->get()->toJson()
         || $branchBefore['sales'] !== DB::table('pos_transactions')->whereIn('id', array_values($branchSaleIds))->orderBy('id')->get()->toJson()) {
         throw new RuntimeException('Native exact branch source scope or row preservation failed');
     }
@@ -353,7 +411,10 @@ try {
         return [$table => DB::table($table)->orderBy('id')->get()->toJson()];
     })->put('health_charges', DB::table('health_charges')->whereIn('company_id', [$health->id, $otherHealth->id])->orderBy('id')->get()->toJson())
         ->put('health_batch_movements', DB::table('health_batch_movements')->whereIn('company_id', [$health->id, $otherHealth->id])->orderBy('id')->get()->toJson());
-    if ($healthReport['version'] !== 5 || str_contains(json_encode($healthReport), 'PRIVATE') || $healthBefore->all() !== $healthAfter->all()) {
+    if ($healthReport['version'] !== 8) {
+        throw new RuntimeException('Native health source report version mismatch: expected 8, received '.(int) $healthReport['version']);
+    }
+    if (str_contains(json_encode($healthReport), 'PRIVATE') || $healthBefore->all() !== $healthAfter->all()) {
         throw new RuntimeException('Native health source report leaked or changed retained rows');
     }
     echo "PASS: native healthcare bill follows exact tenant-scoped clinical, pharmacy and stock source IDs without changing rows\n";

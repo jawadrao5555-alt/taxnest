@@ -113,6 +113,22 @@ class PosKitchenTicketLayoutTest extends TestCase
         ], $overrides))->render();
     }
 
+    public function test_void_kot_renders_whole_and_fractional_cancelled_quantities(): void
+    {
+        $html = $this->render($this->makeCompany('off'), $this->makeDineInOrder('GT2'), null, [
+            'void' => true,
+            'voidItems' => collect([
+                ['item_name' => 'Whole pizza', 'qty' => 2],
+                ['item_name' => 'Fractional side', 'qty' => 1.25, 'notes' => 'No sauce'],
+            ]),
+        ]);
+
+        $this->assertMatchesRegularExpression('/Whole pizza.*?<td class="qty">\s*2\s*<\/td>/s', $html);
+        $this->assertMatchesRegularExpression('/Fractional side.*?No sauce.*?<td class="qty">\s*1\.25\s*<\/td>/s', $html);
+        $this->assertStringNotContainsString('@__raw_block_', $html);
+        $this->assertStringNotContainsString('number_format($vq', $html);
+    }
+
     /** Dine-in order carrying a table (unsaved relation shim — no DB needed). */
     private function makeDineInOrder(string $tableNumber, array $attrs = []): RestaurantOrder
     {

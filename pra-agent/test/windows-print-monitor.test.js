@@ -1,0 +1,139 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { createWindowsPrintMonitor, readWindowsPrintEvidence, statusFromWindows } = require('../src/windows-print-monitor');
+
+const session = { companyId: '7', serverUrl: 'https://example.invalid/api/agent', deviceUid: 'test-device' };
+const kitchen = { id: 17, transaction_id: 41, restaurant_order_id: 62, type: 'kot', target_printer: 'Kitchen' };
+const bill = { id: 18, transaction_id: 41, type: 'bill', target_printer: 'Counter' };
+
+function fixture(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'taxnest-print-monitor-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let now = 1000000;
+  const data = { jobs: [], completed: [], cancelled: [], printers: [], logAvailable: true };
+  const options = { directory, session, now: () => now += 31000, read: async () => data };
+  return { options, data, monitor: createWindowsPrintMonitor(options) };
+}
+
+test('separate queues automatically complete each slip against its own Windows evidence', async t => {
+  const { monitor, data } = fixture(t);
+  const kotTag = monitor.begin(kitchen);
+  const billTag = monitor.begin(bill);
+  monitor.submitted(kotTag, { outcome: 'spool_accepted' });
+  monitor.submitted(billTag, { outcome: 'spool_accepted' });
+  data.jobs = [{ document: kotTag, printer: 'Kitchen', id: 501, flags: 0x40 }];
+  data.completed = [{ document: billTag, printer: 'Counter', id: 502 }];
+  await monitor.poll();
+  assert.deepEqual(monitor.snapshot().jobs.map(job => [job.jobId, job.state, job.windowsJobId]), [
+    [18, 'completed', 502], [17, 'paper_out', 501],
+  ]);
+  data.jobs[0].flags = 0x10;
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[1].state, 'printing');
+  data.jobs = [];
+  data.completed.push({ document: kotTag, printer: 'Kitchen', id: 501 });
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[1].state, 'completed');
+});
+
+test('a vanished job, wrong queue, or reused Windows job ID cannot establish completion', async t => {
+  const { monitor, data } = fixture(t);
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(tag, { outcome: 'spool_accepted' });
+  data.jobs = [{ document: tag, printer: 'Kitchen', id: 23, flags: 0 }];
+  await monitor.poll();
+  data.jobs = [];
+  data.completed = [
+    { document: tag, printer: 'Counter', id: 23 },
+    { document: tag, printer: 'Kitchen', id: 24 },
+  ];
+  data.logAvailable = false;
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'unknown');
+  assert.equal(monitor.snapshot().health, 'event_log_unavailable');
+  assert.equal(monitor.snapshot().jobs[0].windowsJobId, 23);
+});
+
+test('history survives restart and is scoped to the paired company and device', async t => {
+  const { monitor, data, options } = fixture(t);
+  const tag = monitor.begin(kitchen);
+  monitor.stop();
+  const restarted = createWindowsPrintMonitor(options);
+  assert.equal(restarted.snapshot().jobs[0].state, 'unknown');
+  data.completed = [{ document: tag, printer: 'Kitchen', id: 24 }];
+  await restarted.poll();
+  assert.equal(restarted.snapshot().jobs[0].state, 'completed');
+  for (const changed of [{ companyId: '8' }, { deviceUid: 'different' }]) {
+    const other = createWindowsPrintMonitor({ ...options, session: { ...session, ...changed } });
+    assert.deepEqual(other.snapshot().jobs, []);
+  }
+  assert.equal(createWindowsPrintMonitor({ ...options, session: {} }), null);
+});
+
+test('queue probe failure preserves last evidence and skipped jobs are never labeled Windows-complete', async t => {
+  const { options, data } = fixture(t);
+  let fail = false;
+  const monitor = createWindowsPrintMonitor({
+    ...options, read: async () => {
+      if (fail) throw new Error('Queue service unavailable');
+      return data;
+    },
+  });
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(monitor.begin(bill), { outcome: 'no_document' });
+  data.jobs = [{ document: tag, printer: 'Kitchen', id: 501, flags: 0x20 }];
+  await monitor.poll();
+  fail = true;
+  await monitor.poll();
+  assert.equal(monitor.snapshot().health, 'queue_unavailable');
+  assert.deepEqual(monitor.snapshot().jobs.map(job => job.state), ['no_document', 'offline']);
+  assert.equal(statusFromWindows({ state: 'queued' }, null, { flags: 0x2 | 0x80 }), 'printer_error');
+  assert.equal(statusFromWindows({ state: 'queued' }, null, { flags: 0x80 }), 'completed');
+  assert.equal(statusFromWindows({ state: 'queued' }, null, { flags: 0x100 }), 'unknown');
+});
+
+test('the monitor avoids overlapping Windows probes and ignores responses after a pairing switch', async t => {
+  const { options } = fixture(t);
+  let resolve;
+  let calls = 0;
+  const monitor = createWindowsPrintMonitor({
+    ...options, read: () => {
+      calls++;
+      return new Promise(done => { resolve = done; });
+    },
+  });
+  const tag = monitor.begin(kitchen);
+  const active = monitor.poll();
+  await monitor.poll();
+  assert.equal(calls, 1);
+  monitor.stop();
+  resolve({ completed: [{ document: tag, printer: 'Kitchen', id: 14 }], jobs: [] });
+  await active;
+  assert.equal(monitor.snapshot().jobs[0].state, 'submitting');
+});
+
+test('cancellation requires an explicit Windows record for the same document and queue', async t => {
+  const { monitor, data } = fixture(t);
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(tag, { outcome: 'spool_accepted' });
+  data.cancelled = [{ document: tag, printer: 'Counter', id: 14 }];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'unknown');
+  data.cancelled = [{ document: tag, printer: 'Kitchen', id: 14 }];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'cancelled');
+});
+
+test('Windows can read its disposable runner queue and completion channel', { skip: process.platform !== 'win32' }, async () => {
+  const result = await readWindowsPrintEvidence(true);
+  assert.ok(Array.isArray(result.printers));
+  assert.ok(Array.isArray(result.jobs));
+  assert.ok(Array.isArray(result.completed));
+  assert.ok(Array.isArray(result.cancelled));
+  assert.equal(typeof result.logAvailable, 'boolean');
+});

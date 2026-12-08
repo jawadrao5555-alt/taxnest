@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use App\Models\Company;
 use App\Models\AdminUser;
+use App\Models\PricingPlan;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -176,7 +177,7 @@ class PosAuthController extends Controller
         // disagree with what approval actually charges.
         $planPrices = [];
         foreach ($plans as $plan) {
-            foreach (\App\Services\RequestedPackageService::POS_CYCLES as $cycle) {
+            foreach (\App\Services\SubscriptionAssignmentService::cyclesForPlan($plan) as $cycle) {
                 $planPrices[$plan->id][$cycle] = (float) \App\Services\SubscriptionAssignmentService::computePrice($plan, $cycle)['final_price'];
             }
         }
@@ -186,10 +187,11 @@ class PosAuthController extends Controller
             'preselectedPlanId' => $preselected?->id,
             'requestedAddonQuote' => $requestedAddonQuote,
             'planPrices' => $planPrices,
-            'cycleOptions' => [
-                'annual' => __('pos.cycle_annual'),
-            ],
+            'cycleOptions' => collect($planPrices)->flatMap(fn ($prices) => array_keys($prices))->unique()->mapWithKeys(fn ($cycle) => [$cycle => __('pos.cycle_'.$cycle)])->all(),
             'cyclePerLabels' => [
+                'monthly' => __('pos.cycle_monthly'),
+                'quarterly' => __('pos.cycle_quarterly'),
+                'semi_annual' => __('pos.cycle_semi_annual'),
                 'annual' => __('pos.auth_per_year'),
             ],
         ]);
@@ -198,6 +200,9 @@ class PosAuthController extends Controller
     public function register(Request $request)
     {
         $request->validate([
+            'product_type' => 'nullable|string|in:pos',
+            'business_category' => 'nullable|string|same:pos_type',
+            'requested_plan' => 'nullable|string|max:255',
             'company_name' => 'required|string|max:255',
             // Unique INSIDE the PRA POS line only (owner ruling, 5 Sep 2026):
             // one taxpayer may run a hotel here and an outlet on FBR POS under
@@ -216,7 +221,8 @@ class PosAuthController extends Controller
             // PRA panel = service businesses only (see PosFeatureService::PANEL_CATEGORIES),
             // plus the 'general' catch-all for a service that fits none of them.
             'pos_type' => 'required|in:' . implode(',', array_merge(\App\Services\PosFeatureService::categories('pra'), ['general'])),
-            'pricing_plan_id' => 'required|integer|exists:pricing_plans,id',
+            'pricing_plan_id' => ['required', 'integer', \Illuminate\Validation\Rule::exists('pricing_plans', 'id')
+                ->where('product_type', 'pos')->where('is_trial', 0)],
             // Optional: a shop that skips the cycle picker (or posts a bad one)
             // is charged annually — see RequestedPackageService::cycleForPlan().
             'billing_cycle' => 'nullable|string|max:20',
@@ -226,6 +232,8 @@ class PosAuthController extends Controller
             'requested_addons' => 'nullable|array|max:12',
             'requested_addons.*' => 'required|string|max:64',
             'requested_addon_cycle' => 'nullable|string|max:20',
+            'federal_signup_addon' => 'nullable|string|in:'.implode(',', \App\Services\PosFederalAddonAccess::CODES),
+            'signup_extra_branch_slots' => 'nullable|integer|min:0|max:'.\App\Services\BranchAddonService::MAX_QTY,
             'distributor_reference_code' => 'nullable|string|max:30',
         ], \App\Services\LoginIdentifierResolver::cnicMessages('company_cnic'));
 
@@ -296,9 +304,13 @@ class PosAuthController extends Controller
             $request->input('billing_cycle')
         );
 
+        $federal = $request->input('federal_signup_addon');
+        $extraSlots = $request->integer('signup_extra_branch_slots');
+        $hasSignupBundle = filled($federal) || $extraSlots > 0;
+
         // Company, owner, credential ledger and zero-price trial are one unit.
         // Never sign in or consume the referral session after a partial signup.
-        $user = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $companyData) {
+        $user = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $companyData, $selectedPlan, $hasSignupBundle, $federal, $extraSlots) {
             $company = Company::create($companyData);
 
             $userData = [
@@ -326,7 +338,16 @@ class PosAuthController extends Controller
                 'ntn' => $request->company_ntn,
             ], $company->id, 'pos');
 
-            $this->startTrial($company->id, 'pos');
+            if ($hasSignupBundle) {
+                if (!\App\Services\PosSignupBundle::available()) {
+                    throw ValidationException::withMessages(['pra_signup_bundle' => 'Signup add-ons are temporarily unavailable.']);
+                }
+                $plan = PricingPlan::whereKey($selectedPlan->id)->lockForUpdate()->firstOrFail();
+                \App\Models\SignupPackageRequest::capture($company, $plan, 'signup', $federal ?: null, $extraSlots);
+            }
+
+            if (\App\Services\ProspectiveSubscriptionPolicy::available()) \App\Services\TrialSubscriptionService::ensureSelectedTrial($company->id,'pos',$selectedPlan->id, true);
+            else $this->startTrial($company->id, 'pos');
 
             return $user;
         });
@@ -351,7 +372,7 @@ class PosAuthController extends Controller
             $request->session()->forget(\App\Services\PosAddonService::SIGNUP_SESSION_KEY);
         }
 
-        return $this->redirectToPortal($user);
+        return $hasSignupBundle ? redirect()->route('pos.package-checkout') : $this->redirectToPortal($user);
     }
 
     /**

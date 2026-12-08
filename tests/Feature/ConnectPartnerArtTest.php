@@ -239,6 +239,30 @@ final class ConnectPartnerArtTest extends TestCase
         $this->ownerSession()->getJson(route('connect.receipt-brand.partner-owner'))->assertForbidden();
     }
 
+    public function test_reseller_profile_revocation_blocks_pending_art_and_new_branding_but_retains_original_reprint(): void
+    {
+        $this->flag();
+        $this->readConsent();
+        $d = $this->grant();
+        $approved = $this->propose($d);
+        $this->review($approved)->assertRedirect();
+        $original = $this->original('PROFILE-REVOKE-ORIGINAL');
+        $frozen = ReceiptBrand::frozen($original);
+        self::assertSame('Reviewed art', $frozen['name']);
+
+        $pending = $this->propose($d);
+        $this->actingAs($this->admin, 'admin');
+        app(ResellerAccess::class)->transition($this->a->id, 'revoke', 1);
+
+        $this->review($pending)->assertConflict();
+        $this->actingAs($this->a, 'franchise')
+            ->getJson(route('connect.reseller.art.form', $d))->assertNotFound();
+        self::assertNull($this->original('PROFILE-REVOKE-NEW')->receipt_brand_snapshot);
+        self::assertSame($frozen, ReceiptBrand::frozen($original));
+        $this->assertDatabaseHas(ReceiptBrand::TABLE, ['id' => $pending, 'state' => 'staged']);
+        Http::assertNothingSent();
+    }
+
     public function test_orphaned_partner_version_prevents_destructive_rollback(): void
     {
         $this->flag();

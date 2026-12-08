@@ -54,8 +54,8 @@ mean release-ready; the bulk review applies the rules above.
 | #338 | Draft | `8202a804a75e` | FBR POS and Digital Invoice remaining integrity kickoff |
 | #373 | Draft | `5b2ba861ebb2` | Standalone FBR POS fiscal acknowledgement parity |
 | #374 | Draft | `c3a1f6936e48` | Shared quarterly and semi-annual billing rollout |
-| #375 | Draft | `377ae7a02c44` | FBR POS APK and safe Caller ID setup advice |
-| #377 | Draft | `78f93fbacb06` | Isolated TaxNest ERP hospital demo fixture |
+| #375 | Draft / duplicate current main | `6369d675812d` | FBR POS APK and safe Caller ID setup advice |
+| #377 | Draft / reconciled; CI pending | `f4c56d8037df` | Isolated TaxNest ERP hospital demo fixture |
 | #378 | Draft | `ca87b15f3c1e` | ERP fiscal flows for FBR POS, PRA POS and DI |
 | #381 | Draft | `0aaeb0099eaf` | Refresh Rider delivery list after push and reconnect |
 | #394 | Draft | `f68330a7a6c6` | School/Hospital IMS and DI integration |
@@ -63,7 +63,7 @@ mean release-ready; the bulk review applies the rules above.
 | #403 | Open / roadmap register | `b5a0e8ff41dd` | Audit follow-up and release evidence |
 | #417 | Draft | `e536ec10690c` | Restaurant POS, onboarding and Rider consolidation |
 | #423 | Draft | `c3eccf1ab54a` | Bulk billing rollout and company lifecycle |
-| #428 | Draft | `6480552baaee` | Two independent POS windows in TaxNest Agent |
+| #428 | Draft / duplicate current main | `045652bf14a5` | Two independent POS windows in TaxNest Agent |
 | #429 | Draft | `6ce9a3a2d1e9` | POS WhatsApp, receipt, KOT, numbering and QR Menu follow-ups |
 | #430 | Draft / prior bulk | `a5f4c043f83d` | Earlier consolidation of PRs #400–#430 |
 | #434 | Draft | `f5cbdfad4963` | HR Phase 01 — foundation and employee directory |
@@ -77,14 +77,14 @@ mean release-ready; the bulk review applies the rules above.
 | #442 | Draft / plan | `ab88b5f6da42` | FBR SRO 2271 and Annex-C verification |
 | #444 | Draft | `5b58fbce7c5c` | Laboratory ERP Phase 1 |
 | #446 | Draft | `d4d98b14a616` | Laboratory ERP Phase 3 |
-| #447 | Draft | `a96f7f4a80ec` | Laboratory ERP Phase 4 |
+| #447 | Draft / reconciled; report designer pending | `1fddbcba299b` | Laboratory ERP Phase 4 |
 | #448 | Draft | `8ede7a037411` | Laboratory ERP Phase 5 |
 | #449 | Draft | `4df8b7a5914b` | Laboratory ERP Phase 6 |
 | #451 | Draft | `4dc2974a8992` | Laboratory ERP Phase 8 |
 | #453 | Draft | `1c4002ee9f11` | Laboratory ERP Phase 10 |
-| #456 | Draft | `475904fb6e0c` | DI Phase 4 — per-unit and mixed-rate invoices |
+| #456 | Draft / already merged duplicate | `475904fb6e0c` | DI Phase 4 — per-unit and mixed-rate invoices |
 | #472 | Draft | `e3a0ca361d30` | Product Company IDs and Agent pairing |
-| #478 | Draft / aggregate | `3acd07fa19f9` | TaxNest HR & Attendance commercial release |
+| #478 | Draft / reconciled; acceptance pending | `d6d80f572e80` | TaxNest HR & Attendance commercial release |
 | #481 | Draft | `8eadf05bcdbd` | Enterprise 360 Monitor financial projection |
 | #485 | Draft / register | `f7ccccb88a97` | Advanced ERP development and release scopes |
 | #499 | Draft / roadmap | `7419cc0e0797` | TaxNest Connect roadmap and safety gates |
@@ -98,6 +98,29 @@ mean release-ready; the bulk review applies the rules above.
 4. Planning/specification PRs stay manifest-only until implementation and
    tests exist.
 5. Explicit HOLD sources remain excluded until the owner changes the hold.
+
+## Hourly checkpoint — 8 December 2026, 08:35 PKT
+
+- #375 reconciled to current main. Its original downloads change is already
+  byte-identical on main, so its tree now has zero changed files. Keep as
+  duplicate/source history; do not integrate.
+- #428 reconciled six conflicts by retaining newer main behavior. The resolved
+  tree equals main and the Dual POS work is already covered by merged history.
+  Keep as duplicate/source history; do not integrate.
+- #456 conflict rehearsal produced a tree identical to main. Merged #476 and
+  #511 already carry its implementation and regression coverage. No empty
+  reconciliation commit was pushed; SN021/SN022 field verification remains.
+- #377 reconciled the already-superseded fixture and retains one bounded test
+  isolation change (`RefreshDatabase` to `DatabaseMigrations`). Fresh exact
+  CI and manual isolated MariaDB/browser acceptance remain gates.
+- #447 reconciled the deployed PKI 1.6.4 lock without dropping its 20 Phase 4
+  paths. Direct formulas remain bounded; the configurable medical report
+  designer and final exact-head CI remain gates.
+- #478 reconciled current main and added one bounded Super Admin-only,
+  audited/idempotent workspace suspend/reactivate slice. Full HR/mobile,
+  biometric, billing, site and acceptance gates remain.
+- No application slice was copied into #563 in this checkpoint. Source PRs
+  remain independent and Draft.
 
 ## Daily reconciliation checklist
 

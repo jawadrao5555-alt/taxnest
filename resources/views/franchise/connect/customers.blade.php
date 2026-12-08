@@ -3,6 +3,10 @@
         <h1 class="text-2xl font-bold">TaxNest Connect · Partner &amp; Reseller</h1>
         <p>View registration status for companies already assigned to your franchise. An assignment does not authorize fiscal reporting or access to invoice data.</p>
 
+        @if(\Illuminate\Support\Facades\Route::has('connect.reseller.portal') && \App\Services\TaxNestConnect\ResellerAccess::enabled()
+            && !session()->has('impersonation') && app(\App\Services\TaxNestConnect\ResellerAccess::class)->profile((int) auth('franchise')->id()))
+            <a class="underline" href="{{ route('connect.reseller.portal') }}">Open reseller workspace</a>
+        @endif
         <form method="GET" action="{{ route('franchise.connect.customers') }}" class="flex flex-wrap items-end gap-3">
             <label for="connect-review" class="grid gap-1">Registration status
                 <select id="connect-review" name="review" class="rounded border bg-white px-2 py-1 dark:bg-slate-900">

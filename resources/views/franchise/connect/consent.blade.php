@@ -2,7 +2,11 @@
     <main class="mx-auto max-w-4xl space-y-4 px-4 py-6 text-slate-900 dark:text-slate-100 sm:px-6">
         <a class="underline" href="{{ route('fbrpos.settings') }}">Back to settings</a>
         <h1 class="text-2xl font-bold">TaxNest Connect partner consent</h1>
-        <p>Record or revoke permission to share the name of an active branch with your assigned partner. Partner visibility stays off until the sandbox access policy and reassignment safeguards are verified. This does not enable reporting or share invoices, payment details or credentials.</p>
+        @if($assignmentKey)
+            <p>You can share selected branch names with your approved sandbox reseller. Your invoices, credentials, addresses and payment details stay private. Revoke consent here at any time.</p>
+        @else
+            <p>Record or revoke consent for the assigned partner. No branch names are disclosed until there is an active sandbox reseller assignment and you confirm the individual branches again.</p>
+        @endif
         @if($partner)
             <p>Assigned partner: <strong>{{ $partner->name }}</strong></p>
         @else
@@ -23,9 +27,10 @@
                                 <button class="rounded border px-3 py-1 font-semibold" type="submit">Revoke branch consent</button>
                             </form>
                         @endif
-                        @if($branch->is_active && $partner && (int) $shares->get($branch->id) !== (int) $partner->id)
+                        @if(\App\Services\TaxNestConnect\PartnerBranchConsent::enabled() && $branch->is_active && $partner && ($assignmentKey ? !$effective->contains($branch->id) : (int) $shares->get($branch->id) !== (int) $partner->id))
                             <form method="POST" action="{{ route('fbrpos.connect-partner.share', $branch->id) }}">
                                 @csrf
+                                @if($assignmentKey)<input type="hidden" name="assignment_key" value="{{ $assignmentKey }}">@endif
                                 <input type="hidden" name="partner_id" value="{{ $partner->id }}">
                                 <button class="rounded border px-3 py-1 font-semibold" type="submit">Record consent for {{ $partner->name }}</button>
                             </form>
@@ -38,7 +43,7 @@
         </ul>
         <section aria-labelledby="connect-consent-activity" class="space-y-2">
             <h2 id="connect-consent-activity" class="text-lg font-semibold">Recent consent activity</h2>
-            <p>The last 25 actions recorded for this company. These actions do not enable partner access.</p>
+            <p>The last 25 consent changes for this company.</p>
             @php($branchNames = $branches->pluck('name', 'id'))
             <ol class="divide-y rounded border">
                 @forelse($activity as $event)

@@ -2,6 +2,15 @@
 const connectLocalMode = process.env.TAXNEST_CONNECT_LOCAL_API_ENABLED === '1';
 const connectLocalToken = connectLocalMode ? process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN : undefined;
 const connectSandboxIntake = connectLocalMode && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_INTAKE_ENABLED === '1';
+const connectSandboxIms = connectSandboxIntake && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_ENABLED === '1';
+const connectSandboxImsRecovery = connectSandboxIms || (connectSandboxIntake && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_IMS_RECOVERY_ENABLED === '1');
+const connectSandboxPrint = connectSandboxImsRecovery && process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_PRINT_ENABLED === '1';
+const connectLabSetupUrl = process.env.TAXNEST_CONNECT_LAB_SETUP_AGENT_URL;
+const connectLabStaging = Object.freeze({
+  enabled: process.env.TAXNEST_CONNECT_LAB_STAGING_SETUP === '1',
+  origin: process.env.TAXNEST_CONNECT_LAB_STAGING_ORIGIN,
+  ip: process.env.TAXNEST_CONNECT_LAB_STAGING_IPV4,
+});
 const connectSandboxToken = connectSandboxIntake ? process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN : undefined;
 delete process.env.TAXNEST_CONNECT_LOCAL_API_TOKEN;
 delete process.env.TAXNEST_CONNECT_LOCAL_SANDBOX_TOKEN;
@@ -46,7 +55,7 @@ const { SnapshotSyncClient } = require('./src/local-core/snapshot-sync');
 const { createEventIngress } = require('./src/local-core/ingress');
 const { createSaleAcceptance } = require('./src/local-core/sale-acceptance');
 const { createBackup, recoverInterruptedRestore } = require('./src/local-core/backup');
-const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles } = require('./src/printer');
+const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles, getWindowsPrintHistory } = require('./src/printer');
 const { drainLocalKotQueue } = require('./src/local-kot');
 const { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, openFbrPosWindow, isSecondaryPosPrintSender } = require('./src/pos-window');
 const {
@@ -410,25 +419,92 @@ setPaperProfiles(store.get('printerPaperProfiles', {}));
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
-let connectLocalCapabilities = null;
+let connectPrintScope = null;
+let connectLocalStartup = Promise.resolve();
+const { makeConnectLocalListenerLifecycle } = require('./src/connect-local-listener-lifecycle');
+const connectLocalListener = makeConnectLocalListenerLifecycle(startConnectLocalCapabilitiesForScope);
 
-async function maybeStartConnectLocalCapabilities(scope) {
-  if (!connectLocalMode) return;
+function connectSetupWindow(event) {
+  const web = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+  return web && event.sender === web && event.senderFrame === web.mainFrame
+    && event.senderFrame.url === require('node:url').pathToFileURL(path.join(__dirname, 'index.html')).href;
+}
+
+ipcMain.handle('connect-lab-options', async event => {
+  if (!connectSetupWindow(event)) return null;
+  // The listener binds asynchronously. One read after startup returns its final capability.
+  await connectLocalStartup;
+  if (!connectSetupWindow(event)) return null;
+  const setup = require('./src/connect-lab-setup');
+  const id = setup.setupTarget(connectLabSetupUrl, connectLabStaging) ? setup.setupDeviceId(getDeviceUid()) : null;
+  return { id, pc: id ? os.hostname() : null, canPrint: !!connectPrintScope,
+    ...(id && connectLabStaging.enabled ? { setupOrigin: connectLabStaging.origin } : {}) };
+});
+
+ipcMain.handle('connect-lab-heartbeat', async (event, credential) => {
+  if (!connectSetupWindow(event)) return false;
+  return require('./src/connect-lab-setup').sendSetupHeartbeat(connectLabSetupUrl, getDeviceUid(), credential, connectLabStaging);
+});
+
+const printConnectReceipt = require('./src/connect-print-controller').createConnectReceiptPrinter({
+  getScope: () => connectPrintScope,
+  getPrinter: () => getMigratedAgentConfig()?.receiptPrinter,
+  scopeActive: scope => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return false;
+    const state = require('./src/agent').getLocalConnectState(scope);
+    return state.paired && state.running;
+  },
+  recover: (scope, recoveryId) => require('./src/connect-local-relay').makeSandboxIntakeRelay({
+    agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken, imsDeviceUid: scope.deviceUid,
+    imsCompanyId: String(scope.companyId), imsSubmit: false,
+  }).send('GET', { recoveryId, ims: true }),
+  printers: getLocalPrinters, qr: value => require('qrcode').toDataURL(value),
+  confirm: async (name, invoice, signal, localRequest) => (await dialog.showMessageBox(mainWindow, {
+    type: 'question', buttons: ['Cancel', 'Print one copy'], defaultId: 0, cancelId: 0, signal,
+    message: 'Print sandbox acknowledgement for ' + invoice + ' on ' + name + '?',
+    detail: (localRequest ? 'A local application requested this copy. ' : '')
+      + 'Check the printer before confirming a reprint. Each confirmation sends one copy.',
+  })).response === 1,
+  print: printHtmlSilent,
+});
+
+ipcMain.handle('connect-ims-print', async (event, id) =>
+  connectSetupWindow(event) ? printConnectReceipt(id) : 'unavailable');
+
+async function startConnectLocalCapabilitiesForScope(scope) {
+  if (!connectLocalMode) return null;
   const port = Number(process.env.TAXNEST_CONNECT_LOCAL_API_PORT);
-  if (!scope || !Number.isInteger(port) || port < 1024 || port > 65535) return;
+  if (!scope || !Number.isInteger(port) || port < 1024 || port > 65535) return null;
   try {
     const { startConnectLocalCapabilities } = require('./src/connect-local-capabilities');
     const { getLocalConnectState } = require('./src/agent');
     const listener = await startConnectLocalCapabilities({
       enabled: true, token: connectLocalToken, port, readState: () => getLocalConnectState(scope),
-      ...(connectSandboxIntake ? { intake: { agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken } } : {}),
+      ...(connectSandboxPrint ? { printReceipt: (id, signal) => printConnectReceipt(id, signal, true) } : {}),
+      ...(connectSandboxIntake ? { intake: { agentUrl: scope.serverUrl, sandboxToken: connectSandboxToken,
+        ...(connectSandboxImsRecovery ? { imsDeviceUid: scope.deviceUid, imsCompanyId: String(scope.companyId), imsSubmit: connectSandboxIms } : {}) } } : {}),
     });
-    if (isQuitting) listener.close();
-    else connectLocalCapabilities = listener;
+    if (isQuitting) {
+      listener.close();
+      return null;
+    }
+    return listener;
   } catch {
     // A disabled, invalid or occupied probe must not affect the regular Agent.
     console.warn('[connect-local] capability listener unavailable');
+    return null;
   }
+}
+
+function refreshConnectLocalCapabilities(scope) {
+  // Config/API-key rotation must replace the listener bound to the previous
+  // Agent scope. The lifecycle also closes a late listener from a stale start.
+  connectPrintScope = null;
+  connectLocalStartup = connectLocalListener.replace(scope).then(listener => {
+    if (listener && connectSandboxImsRecovery && !isQuitting) connectPrintScope = scope;
+    return listener;
+  });
+  return connectLocalStartup;
 }
 
 
@@ -1104,7 +1180,9 @@ const autoConfigureAgent = createCompanyConfigurator({
   onConfigured: config => {
     clearTrustedPosScope();
     stopAgent();
-    startAgent(withAppMeta(config), sendStatusUpdate, handleAgentUpdate);
+    const scope = withAppMeta(config);
+    startAgent(scope, sendStatusUpdate, handleAgentUpdate);
+    refreshConnectLocalCapabilities(scope);
     try {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('config-autofilled', { companyId: config.companyId });
@@ -1367,7 +1445,7 @@ if (!gotInstanceLock) {
       connectScope = withAppMeta(config);
       startAgent(connectScope, sendStatusUpdate, handleAgentUpdate);
     }
-    void maybeStartConnectLocalCapabilities(connectScope);
+    refreshConnectLocalCapabilities(connectScope);
 
     // NestPOS Desktop: open the POS screen when launched with --pos (desktop
     // icon) or when "open on startup" is ticked (shop PCs).
@@ -1438,7 +1516,8 @@ app.on('before-quit', () => {
   isQuitting = true;
   stopCoreRuntime(true);
   stopAgent();
-  if (connectLocalCapabilities) connectLocalCapabilities.close();
+  connectLocalListener.close();
+  connectPrintScope = null;
   // Free the LAN port so a restart (or an update swap) can bind it again.
   try { if (lanServer) lanServer.stop(); } catch (e) {}
 });
@@ -1477,7 +1556,9 @@ ipcMain.handle('save-config', async (event, config) => {
   };
   store.set('config', toStore);
   stopAgent();
-  startAgent(withAppMeta(toStore), sendStatusUpdate, handleAgentUpdate);
+  const scope = withAppMeta(toStore);
+  startAgent(scope, sendStatusUpdate, handleAgentUpdate);
+  refreshConnectLocalCapabilities(scope);
 
   // Task 1187: if the shopkeeper explicitly chose a real (non-virtual) printer,
   // activate silent receipt printing on the server right now so the very next
@@ -1504,6 +1585,18 @@ ipcMain.handle('save-config', async (event, config) => {
   }
 
   return { ok: true, printerActivated };
+});
+
+ipcMain.handle('get-windows-print-history', (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return null;
+  return getWindowsPrintHistory();
+});
+ipcMain.handle('open-windows-printer-settings', async (event) => {
+  if (process.platform !== 'win32' || !mainWindow || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) return false;
+  await shell.openExternal('ms-settings:printers');
+  return true;
 });
 
 // Task 1187: enumerate this PC's installed printers for the setup-form

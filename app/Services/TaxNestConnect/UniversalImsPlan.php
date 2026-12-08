@@ -2,6 +2,7 @@
 
 namespace App\Services\TaxNestConnect;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -57,14 +58,24 @@ final class UniversalImsPlan
      */
     public static function forLabDispatch(string $reference, array $input, array $approvedServiceMap): array
     {
+        return self::mappedPlan($reference, $input, $approvedServiceMap, true);
+    }
+
+    public static function forSettledSale(string $reference, array $input, array $approvedItems): array
+    {
+        return self::mappedPlan($reference, $input, $approvedItems, false);
+    }
+
+    private static function mappedPlan(string $reference, array $input, array $approvedServiceMap, bool $lab): array
+    {
         $invoice = self::normalize($input);
         unset($invoice['schema_version']);
         foreach ($invoice['lines'] as &$line) {
             $mapping = $approvedServiceMap[$line['item_code']] ?? null;
-            abort_unless($line['item_type'] === 'service' && is_array($mapping)
+            abort_unless(is_array($mapping) && $line['item_type'] === ($lab ? 'service' : ($mapping['type'] ?? null))
                 && $line['tax_rate'] === ($mapping['rate'] ?? null)
                 && ($line['pct_code'] === null || $line['pct_code'] === ($mapping['pct'] ?? null)), 422,
-                'A Lab service must match its approved branch classification and tax rate.');
+                'The item must match its approved branch classification and tax rate.');
             // Reuse the Lab planner's canonical name, PCT, receipt timestamp
             // and settlement checks. The caller cannot substitute item text.
             $line['service_code'] = $line['item_code'];
@@ -100,6 +111,7 @@ final class UniversalImsPlan
         }
         return [
             'transaction' => [
+                'created_at' => CarbonImmutable::parse($invoice['issued_at'])->setTimezone('Asia/Karachi'),
                 'subtotal' => $money($scaled($invoice['subtotal']) - $scaled($invoice['discount_amount'])),
                 'discount_amount' => '0.00',
                 'tax_amount' => $invoice['tax_amount'],

@@ -36,6 +36,9 @@ class InvoicePdfService
      */
     public static function buildData(Invoice $invoice, ?float $fallbackWhtRate = null): array
     {
+        // Ordinary and bulk PDF jobs must not bypass the scoped Connect proof/receipt gates.
+        abort_if($invoice->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE, 404);
+
         // 'branch' is eager-loaded because production runs with lazy loading
         // disabled and the template prints the branch trading name.
         $invoice->loadMissing('items', 'company', 'branch');
@@ -48,7 +51,9 @@ class InvoicePdfService
             $showWatermark = true;
         }
 
-        $subtotal = $invoice->total_value_excluding_st ?? $invoice->items->sum(fn($item) => round($item->price * $item->quantity, 2));
+        $subtotal = $invoice->total_value_excluding_st ?? $invoice->items->sum(fn ($item) => (float) $item->discount > 0
+            ? DiInvoiceMath::line($item)['valueSalesExcludingST']
+            : round($item->price * $item->quantity, 2));
         $totalTax = $invoice->total_sales_tax ?? $invoice->items->sum('tax');
 
         if ($invoice->status === 'locked' && $invoice->fbr_status === 'production') {

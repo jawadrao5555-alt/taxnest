@@ -1,17 +1,35 @@
+// Removing the last page route can hand an in-flight request to the context
+// guard twice. Keep one dispatcher for the page lifetime and retire only the
+// capture. Unmatched traffic must still pass through the context loopback guard.
+const dispatchers = new WeakMap();
+
+async function dispatcherFor(page) {
+  if (!dispatchers.has(page)) {
+    const state = {active:null};
+    dispatchers.set(page, page.route('**/*', route => {
+      const capture = state.active;
+      const request = route.request();
+      if (!capture || request.method() !== 'POST' || !capture.match(new URL(request.url()))) {
+        return route.fallback();
+      }
+      return capture.handler(route);
+    }).then(() => state));
+  }
+  return dispatchers.get(page);
+}
+
 // The app can navigate as soon as it consumes a successful checkout response.
 // Read the actual intercepted server response before forwarding it to Chromium;
 // CDP Network.getResponseBody otherwise can lose the old document's body.
 export async function capturePost(page, match, click) {
+  const dispatcher = await dispatcherFor(page);
+  if (dispatcher.active) throw Error('Overlapping POST capture on the same page');
   let resolveCapture, rejectCapture;
   const captured = new Promise((resolve, reject) => {
     resolveCapture = resolve;
     rejectCapture = reject;
   });
   const handler = async route => {
-    if (route.request().method() !== 'POST') {
-      await route.continue();
-      return;
-    }
     let sent = false;
     try {
       const response = await route.fetch({maxRedirects:0});
@@ -25,7 +43,7 @@ export async function capturePost(page, match, click) {
       if (!sent) await route.abort().catch(() => {});
     }
   };
-  await page.route(match, handler);
+  dispatcher.active = {match, handler};
   try {
     const [, , result] = await Promise.all([
       page.waitForRequest(request => request.method() === 'POST' && match(new URL(request.url()))),
@@ -34,7 +52,7 @@ export async function capturePost(page, match, click) {
     ]);
     return result;
   } finally {
-    await page.unroute(match, handler);
+    dispatcher.active = null;
   }
 }
 

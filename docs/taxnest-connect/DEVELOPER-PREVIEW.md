@@ -1,4 +1,6 @@
-# TaxNest Connect developer preview
+# Historical TaxNest Connect developer preview
+
+The current sandbox workspace is available at `/connect/developer/workspace/{panel}`. External developers use `/connect/developer/external` after branch-owner invitation and Super Admin review. The deployment setting is `TAXNEST_CONNECT_DEVELOPER_SANDBOX_MANAGEMENT` and defaults to false. Only local, testing and staging runtimes can use it. The preview below remains separate.
 
 Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `d67601cec2aa8b25e0573eefe4769d48ecc9cd56`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
 
@@ -32,19 +34,27 @@ Typical errors: `401` for an unusable grant, `404` for disabled feature or invis
 
 ## Intake is not acceptance
 
-Unbridged intake returns `received` with null fiscal number/QR, `reported: false`, and unknown central verification. A separately guarded Lab-only IMS sandbox pilot reuses the existing reviewed Agent transport and approved mapping; it is not a universal provider dispatcher. Local IMS acknowledgement and central verification are distinct. `ims_local_accepted` can return a number and QR while `central_verification` is `unknown` and `reported` is false. Label that as local evidence, not central reporting or a commercial usage event. Use only the saved accepted fiscal reference and the returned QR payload for the same invoice; a 202, queued status, or unknown result does not prove fiscal acceptance. Reprinting must not submit again.
+Unbridged intake returns `received` with null fiscal number/QR, `reported: false`, and unknown central verification. Reviewed Lab and external settled-sale sandbox profiles use the existing Agent transport and the approved branch mapping. Local IMS acknowledgement and central verification are distinct. `ims_local_accepted` can return a number and QR while `central_verification` is `unknown` and `reported` is false. Label that as local evidence, not central reporting or a commercial usage event. Use only the saved accepted fiscal reference and the returned QR payload for the same invoice; a 202, queued status, or unknown result does not prove fiscal acceptance. Reprinting must not submit again.
 
 Still to verify before external release: enabled-route, credential-lifecycle and tenant-isolation integration suites; real authorized Lab sandbox acknowledgement and exact receipt QR; provider-specific recovery; stable public contract, DI/PRA, external printing and production onboarding. Do not publish credentials or provider payloads in this guide.
 
 ### Lab IMS pilot shutdown
 
-Turning off the Connect fiscal pilot stops new Connect enqueues and pauses unclaimed Connect Agent work without stopping the separate Lab IMS queue. The global Connect switch also pauses unclaimed Connect work, but disables Connect API lookups. Neither switch recalls a claim already handed to the Agent. For an attempted invoice, reconcile its original reference; do not resend it. To stop new claims for the whole Lab sandbox branch, also disable its Lab IMS route. Before re-enabling the pilot, review unclaimed queued work: those same saved invoices may become eligible again, not new copies.
+Turning off the Connect fiscal pilot stops new Connect enqueues and pauses unclaimed Connect Agent work without stopping the separate Lab IMS queue. The global Connect switch also pauses unclaimed Connect work. A valid current grant can still read the scoped original of an attempted fiscal submission. Ordinary intake records remain unavailable while Connect is off. Neither switch recalls a claim already handed to the Agent. For an attempted invoice, reconcile its original reference; do not resend it. To stop new claims for the whole Lab sandbox branch, also disable its Lab IMS route. Before re-enabling the pilot, review unclaimed queued work: those same saved invoices may become eligible again, not new copies.
 
 ### Reviewed Lab IMS sandbox submission
 
 On the explicitly authorized Lab pilot branch only, POST a finalized, positive, fully settled `connect-ims-v1` invoice without the preview or intake-only mode. Use the approved service code and declared rate per line; vendor PCT is optional and must match the approved branch mapping if supplied. The existing Lab IMS plan uses the approved service labels and fiscal PCT, and the paired Desktop Agent sends the frozen original invoice. Goods and unmapped services cannot dispatch on this Lab pilot. Other tenants are not enabled by the schema change.
 
 Do not use an invoice ID previously saved in intake-only mode. Keep the first dispatch reference and use the read-only recovery lookup on timeout; even a fiscal number from a paired local acknowledgement is not independent central verification. Do not use production credentials or treat a synthetic result as FBR acceptance.
+
+### Reviewed external walk-in sale in sandbox
+
+A separate branch profile supports third-party, fully settled walk-in sales for standalone FBR POS companies. School fees, Hospital payments, partial receipts and other fiscal events remain outside this profile. No production route is enabled. Obtain independent approval for the fiscal event, fields, anonymous buyer treatment and each item classification. Configure only the authorized company and branch in `TAXNEST_CONNECT_IMS_SALE_PROFILES` (a JSON object keyed by company ID, then branch ID). Its default is empty.
+
+Each profile contains `event` equal to `settled_walk_in_sale`, `approval_reference`, the integer `reviewed_device_proof_id` of the current approved sandbox device, the exact string `pos_id` and `device_uid`, and an `items` object keyed by external item code. Each item has a `type` of `goods` or `service`, a reviewed `name`, a non-placeholder eight-digit `pct` and a decimal-string `rate`. The server checks the active branch binding and independently reviewed proof. An existing Lab authorization cannot enable this route.
+
+Use `GET /api/connect/v1/capabilities` with the current grant. When `ims_submission_supported` is true, send the original `connect-ims-v1` invoice with `X-Connect-Mode: ims-submit`, the scoped `X-Connect-Company-Id`, and `X-Connect-Device-Uid` equal to the enrolled device. The server chooses the destination from the trusted branch profile. If an acknowledgement is unclear, recover using the original external invoice ID. The paired Local API sends both identity headers on recovery so the server verifies the originally dispatched device. A paused or changed profile stops new claims. It does not authorize a replacement submission.
 
 ### Authorized Lab sandbox preflight
 

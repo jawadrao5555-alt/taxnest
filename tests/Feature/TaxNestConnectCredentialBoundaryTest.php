@@ -65,6 +65,36 @@ final class TaxNestConnectCredentialBoundaryTest extends TestCase
         $this->getJson($connect, $bearer($agentToken))->assertUnauthorized();
         $this->postJson('/api/connect/v1/invoices', [], $bearer($agentToken))->assertUnauthorized();
 
+        // Fail closed even if a Connect credential is accidentally copied into
+        // the Agent key columns: the reserved namespace must never authenticate
+        // on /api/agent through either supported header.
+        DB::table('companies')->where('id', $company->id)->update([
+            'agent_api_key' => $connectToken,
+            'agent_api_key_hash' => hash('sha256', $connectToken),
+        ]);
+        $this->getJson($agent, $bearer($connectToken))->assertUnauthorized();
+        $this->getJson($agent, ['X-Agent-Key' => $connectToken])->assertUnauthorized();
+        $this->getJson($connect, $bearer($connectToken))->assertOk();
+
+        $this->app->instance('env', 'production');
+        try {
+            $this->getJson($connect, $bearer($connectToken))->assertOk()
+                ->assertJsonPath('intake_only_supported', false)->assertJsonPath('intake_only_ready', false)
+                ->assertJsonPath('ims_preview_supported', false)->assertJsonPath('ims_submission_supported', false)
+                ->assertJsonPath('external_invoice_recovery_supported', true);
+            $this->postJson('/api/connect/v1/invoices', [], $bearer($connectToken) + ['X-Connect-Mode' => 'ims-preview'])->assertNotFound();
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+        $row = DB::table('connect_api_grants')->where('token_hash', hash('sha256', $connectToken));
+        $row->update(['generation' => 0]);
+        $this->getJson($connect, $bearer($connectToken))->assertUnauthorized();
+        $row->update(['generation' => 1]);
+        DB::table('branches')->where('id', $branch)->update(['is_active' => false]);
+        $this->getJson($connect, $bearer($connectToken))->assertUnauthorized();
+        $this->actingAs($admin, 'admin')
+            ->postJson("/admin/companies/{$company->id}/branches/{$branch}/connect/sandbox/credential/rotate")->assertForbidden();
+        self::assertSame(1, (int) $row->value('generation'));
         foreach (['connect_invoice_inbox', 'connect_ims_links', 'lab_ims_dispatch_links', 'fbr_pos_transactions'] as $table) {
             $this->assertDatabaseCount($table, 0);
         }

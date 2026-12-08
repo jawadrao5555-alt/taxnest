@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\Health\HealthLabCatalogueController;
+use App\Http\Controllers\Health\HealthLabCollectionCentreController;
 use App\Http\Controllers\Health\HealthLabOperationsController;
 use App\Http\Controllers\Health\HealthLabOrderController;
+use App\Http\Controllers\Health\HealthLabPanelController;
 use App\Http\Controllers\Health\LabImsReceiptController;
 use App\Http\Controllers\Health\LabTransferController;
 use App\Http\Controllers\Health\LabWorkspaceController;
@@ -31,6 +33,14 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
         });
 
         Route::middleware('health.can:lab.catalogue.manage')->group(function () {
+            Route::get('/collection-centres', [HealthLabCollectionCentreController::class, 'index'])->name('collection-centres');
+            Route::post('/collection-centres', [HealthLabCollectionCentreController::class, 'store'])->name('collection-centres.store');
+            Route::get('/collection-centres/{centre}/edit', [HealthLabCollectionCentreController::class, 'edit'])->whereNumber('centre')->name('collection-centres.edit');
+            Route::patch('/collection-centres/{centre}', [HealthLabCollectionCentreController::class, 'update'])->whereNumber('centre')->name('collection-centres.update');
+            Route::get('/panels', [HealthLabPanelController::class, 'index'])->name('panels');
+            Route::post('/panels', [HealthLabPanelController::class, 'store'])->name('panels.store');
+            Route::get('/panels/{panel}/edit', [HealthLabPanelController::class, 'edit'])->whereNumber('panel')->name('panels.edit');
+            Route::patch('/panels/{panel}', [HealthLabPanelController::class, 'update'])->whereNumber('panel')->name('panels.update');
             Route::get('/catalogue', [HealthLabCatalogueController::class, 'index'])->name('catalogue');
             Route::post('/catalogue', [HealthLabCatalogueController::class, 'store'])->name('catalogue.store');
             Route::get('/catalogue/{test}/edit', [HealthLabCatalogueController::class, 'edit'])->whereNumber('test')->name('catalogue.edit');

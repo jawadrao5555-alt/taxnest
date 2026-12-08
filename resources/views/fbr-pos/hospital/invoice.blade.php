@@ -9,6 +9,9 @@
 <section class="card"><h2>{{ __('hospital.more') }}</h2>
 <form id="hospital-payment" method="post" action="/fbr-pos/hospital/invoices/{{ $invoice->id }}/payments" data-closed="{{ ($closed || $balance === 0) ? 1 : 0 }}">
 @csrf<input type="hidden" name="unassigned" value="{{ !empty($hospitalUnassigned) ? 1 : 0 }}"><input type="hidden" name="request_key" value="{{ $requestKey }}"><input type="hidden" name="expected_branch_key" value="{{ $hospitalCampusId ?? 0 }}">@include('fbr-pos.hospital.payment-fields')
+@if($payments->isEmpty() && $balance > 0)
+@include('connect-developer.native-collection-confirm', ['connectBranch' => $hospitalCampusId ?? 0, 'connectPurpose' => \App\Services\TaxNestConnect\NativeCollectionBinding::HOSPITAL, 'connectRequestKey' => $requestKey])
+@endif
 </form></section>
 @if($canCorrect ?? false)
 <section class="card">

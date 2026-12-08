@@ -185,6 +185,36 @@
     <div id="errorBox" class="error-text" style="display:none;"></div>
   </div>
 
+  <div class="card" id="connectLabCard" hidden>
+    <h3>Lab sandbox setup</h3>
+    <p id="connectLabDevice"></p>
+    <label>Setup key from the signed-in Health owner
+      <input type="password" autocomplete="off" id="connectLabKey" maxlength="77">
+    </label>
+    <button type="button" class="btn" id="connectLabSend">Check this device with reporting OFF</button>
+    <p id="connectLabResult" role="status"></p>
+  </div>
+  <div class="card" id="connectPrintCard" hidden>
+    <h3>Sandbox IMS acknowledgement</h3>
+    <label>Original external invoice ID <input type="text" id="connectPrintId" maxlength="128"></label>
+    <button type="button" class="btn" id="connectPrint">Recover and print one copy</button>
+    <p id="connectPrintResult" role="status"></p>
+  </div>
+  <details class="card" id="printHistory">
+    <summary><strong>Printers &amp; Print History</strong></summary>
+    <p id="printHistoryStatus" class="last-sync" role="status"></p>
+    <div class="btn-row" style="margin:12px 0;">
+      <button class="btn btn-secondary" type="button" id="printPending" aria-pressed="true">Pending</button>
+      <button class="btn btn-secondary" type="button" id="printCompleted" aria-pressed="false">Completed</button>
+      <button class="btn btn-secondary" type="button" id="printCancelled" aria-pressed="false">Cancelled</button>
+      <button class="btn btn-secondary" type="button" id="openWindowsPrintQueues">Windows printer settings</button>
+    </div>
+    <details style="margin:12px 0;"><summary>Installed printers</summary><div id="printMonitorPrinters"></div></details>
+    <label for="printHistorySearch">Search by job ID, transaction, order or printer</label>
+    <input id="printHistorySearch" type="text" autocomplete="off">
+    <div id="printHistoryList" style="max-height:320px;overflow:auto;overflow-wrap:anywhere;"></div>
+  </details>
+
   <div class="card">
     <h3>Configuration</h3>
     <label>Server URL</label>
@@ -215,11 +245,10 @@
     </p>
 
     <details style="margin:12px 0;">
-      <summary>Lambi khali slip? Printer paper mode</summary>
-      <p style="font-size:12px;line-height:1.6;margin:10px 0;">Sirf thermal printer ke asal roll ka size chunein.
-        Lambai KOT / bill ke content se tay hogi. Har Windows printer ka apna option hai; KOT / bill kis printer par jata hai woh POS Printer Settings mein rahega.
-        Save &amp; Connect ke baad ek test slip check karein. Agar driver custom paper na le to Windows paper setting wapas chunein.
-        A4 printer ke liye Windows setting rakhein.</p>
+      <summary>Printer paper mode</summary>
+      <p style="font-size:12px;line-height:1.6;margin:10px 0;">Har printer par Windows ka paper size istemal hota hai jab tak aap doosra mode na chunein.
+        Thermal bill ki apni width aur lambai ke liye Receipt paper setting chunein. Kisi printer ka roll hamesha ek hi width ka ho to 58mm ya 80mm chun sakte hain.
+        A4 ke liye Windows paper setting rakhein. Tabdeeli ke baad Save &amp; Connect dabayein aur ek test slip dekhein.</p>
       <div id="printerPaperModes"></div>
     </details>
 
@@ -340,6 +369,7 @@
 </div>
 
 <script src="src/printer-paper-ui.js"></script>
+<script src="src/windows-print-history-ui.js"></script>
 <script>
   // First-run diagnostics: keep failures visible even if the main renderer
   // cannot attach its button handlers. Never display keys or raw config.
@@ -459,6 +489,36 @@
     });
   }
 
+  async function refreshConnectOptions() {
+    const options = await window.agentAPI.connectLabOptions();
+    $('connectLabCard').hidden = !options?.id;
+    $('connectPrintCard').hidden = !options?.canPrint;
+    if (options?.id) $('connectLabDevice').textContent = 'PC ' + options.pc + ' · Device setup ID ' + options.id
+      + (options.setupOrigin ? ' · Private sandbox ' + options.setupOrigin : '');
+  }
+  void refreshConnectOptions().catch(() => {});
+  $('connectLabSend').onclick = async () => {
+    const key = $('connectLabKey').value;
+    $('connectLabKey').value = '';
+    $('connectLabSend').disabled = true;
+    try {
+      const ok = await window.agentAPI.connectLabHeartbeat(key);
+      $('connectLabResult').textContent = ok ? 'Device seen in sandbox. Fiscal reporting remains OFF.'
+        : 'Setup unavailable. Check the reviewed device, branch and key expiry.';
+    } finally { $('connectLabSend').disabled = false; }
+  };
+  $('connectPrint').onclick = async () => {
+    $('connectPrint').disabled = true;
+    try {
+      const status = await window.agentAPI.printConnectAcknowledgement($('connectPrintId').value);
+      $('connectPrintResult').textContent = ({
+        sent_to_printer: 'Sent to the selected printer. Check the paper copy.',
+        print_outcome_unknown: 'Print outcome unknown. Check the printer before requesting another copy.',
+        cancelled: 'Print cancelled.', no_acknowledgement: 'No verified local acknowledgement is available.',
+        printer_unavailable: 'The configured receipt printer is unavailable.',
+      })[status] || 'Printing is unavailable for this device.';
+    } finally { $('connectPrint').disabled = false; }
+  };
   function renderStatus(s) {
     const mode = window.TaxNestImsVisibility.imsMode(s);
     $('imsDeviceInfo').textContent = 'This PC: ' + (s.deviceUid || 'Not paired') + ' · ' + (s.localIms || []).map(x=>x.url).join(' · ');

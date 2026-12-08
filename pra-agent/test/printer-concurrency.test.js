@@ -109,14 +109,16 @@ test('cloud tickets and bills request the selected printer paper defaults', asyn
     ['kot', 'Kitchen 80mm'],
     ['kot_void', 'Kitchen 58mm'],
     ['bill', 'Counter 80mm'],
+    ['bill', 'Counter 80mm'], // Reprint of the same marked receipt on the same queue.
     ['proof', 'Counter 58mm'],
     ['test', 'Kitchen 80mm'],
   ];
-  for (const [type, deviceName] of cases) {
+  const bill = '<meta name="taxnest-print-paper" content="80mm"><body>SALE RECEIPT B001<br>Item 1<br>TOTAL 500</body>';
+  for (const [index, [type, deviceName]] of cases.entries()) {
     const reports = [];
-    const job = { id: 1, type, target_printer: deviceName };
+    const job = { id: index + 1, type, target_printer: deviceName };
     const result = processCloudPrintJob(job, {
-      fetchContent: async () => ({ status: 200, data: '<html><body>Item 1</body></html>' }),
+      fetchContent: async () => ({ status: 200, data: type === 'bill' ? bill : '<html><body>Item 1</body></html>' }),
       printHtml: printer.printHtml,
       report: async (_, evidence) => reports.push(evidence),
     });
@@ -155,16 +157,26 @@ test('different printers use different windows and can spool concurrently', asyn
   ]);
 });
 
-test('a declared thermal receipt or A4 document keeps its paper choice through the silent print boundary', async () => {
-  printer.setPaperProfiles({'Fit kitchen': 58, 'Fit counter': 'driver'});
+test('only opted-in queues request custom paper for supported document types', async () => {
+  printer.setPaperProfiles({
+    'Fit kitchen': 58,
+    'Fit counter': 'driver',
+    'Counter 58mm': 'receipt',
+  });
   for (const [paper, queue, width] of [
-    ['80mm', 'Counter 80mm', 80],
+    ['58mm', 'Counter 80mm', null],
+    ['80mm', 'Counter 80mm', null],
+    ['58mm', 'Counter 58mm', 58],
+    ['80mm', 'Counter 58mm', 80],
+    ['a4', 'Counter 58mm', null],
+    [null, 'Counter 58mm', null],
     ['80mm', 'Fit kitchen', 58],
     ['a4', 'Fit kitchen', null],
     ['80mm', 'Fit counter', null],
     ['80mm', undefined, null],
   ]) {
-    const result = printer.printHtml(`<meta name="taxnest-print-paper" content="${paper}"><p>Receipt</p>`, queue);
+    const marker = paper ? `<meta name="taxnest-print-paper" content="${paper}">` : '';
+    const result = printer.printHtml(`${marker}<p>Receipt</p>`, queue);
     await waitForPending(1);
     const pending = pendingPrints.shift();
     try {
@@ -284,4 +296,27 @@ test('timeout before fonts settle cannot submit a late print or contaminate the 
   t.mock.timers.tick(1000);
   assert.equal(pendingPrints.length,0);
   assert.equal(win.isDestroyed(),true);
+});
+
+test('Connect uses exact queue and checks scope at driver handoff after waiting behind a previous bill', async () => {
+  reportedQueues = ['Counter 80mm'];
+  const holding = printer.printHtml('<html>earlier bill</html>', 'Counter 80mm', 'bill');
+  await waitForPending(1);
+  let active = true, checks = 0;
+  const next = printer.printHtml('<html>Connect receipt</html>', 'Counter 80mm', 'bill', async target => {
+    checks++; assert.equal(target, 'Counter 80mm'); return active;
+  });
+  active = false;
+  assert.equal(checks, 0);
+  pendingPrints.shift().callback(true);
+  assert.equal((await holding).success, true);
+  assert.equal((await next).preSpool, true);
+  assert.equal(checks, 1);
+  const renamed = await printer.printHtml('<html>Connect receipt</html>', 'counter 80mm', 'bill', () => assert.fail('renamed queue'));
+  assert.equal(renamed.preSpool, true);
+  assert.equal(pendingPrints.length, 0);
+  const authorized = printer.printHtml('<html>Connect receipt</html>', 'Counter 80mm', 'bill', async target => target === 'Counter 80mm');
+  await waitForPending(1);
+  const job = pendingPrints.shift(); assert.equal(job.deviceName, 'Counter 80mm');
+  job.callback(true); assert.equal((await authorized).success, true);
 });

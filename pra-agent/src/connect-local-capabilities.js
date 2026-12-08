@@ -14,6 +14,7 @@ async function startConnectLocalCapabilities({
     port = 0,
     readState,
     intake,
+    printReceipt,
 } = {}) {
     if (enabled !== true) {
         return null;
@@ -25,6 +26,7 @@ async function startConnectLocalCapabilities({
     }
 
     const relay = intake === undefined ? null : makeSandboxIntakeRelay(intake);
+    const canPrint = relay?.imsEnabled === true && typeof printReceipt === 'function';
     let activeRelays = 0;
     const expected = Buffer.from('Bearer ' + token);
     const server = createServer(async (req, res) => {
@@ -56,9 +58,12 @@ async function startConnectLocalCapabilities({
             return reply(403, { error: 'local_connection_required' });
         }
         const capabilities = req.method === 'GET' && req.url === endpoint;
-        const submit = relay && req.method === 'POST' && req.url === invoices;
-        const recover = relay && req.method === 'GET' && req.url === invoices + '/recovery';
-        if (!capabilities && !submit && !recover) {
+        const ims = relay?.imsEnabled === true && (req.url === invoices + '/ims' || req.url === invoices + '/ims/recovery');
+        const base = ims ? invoices + '/ims' : invoices;
+        const submit = relay && (!ims || relay.imsSubmit) && req.method === 'POST' && req.url === base;
+        const recover = relay && req.method === 'GET' && req.url === base + '/recovery';
+        const printing = canPrint && req.method === 'POST' && req.url === invoices + '/ims/print';
+        if (!capabilities && !submit && !recover && !printing) {
             return reply(404, { error: 'not_found' });
         }
 
@@ -118,7 +123,36 @@ async function startConnectLocalCapabilities({
                 if (state?.paired !== true || state.running !== true) {
                     return reply(503, { error: 'agent_scope_unavailable' });
                 }
-                const result = await relay(req.method, { invoice, recoveryId });
+                if (printing) {
+                    const controller = new AbortController();
+                    const onClose = () => controller.abort();
+                    res.once('close', onClose);
+                    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
+                    // Only return the result of the attended spool request. No printer name, receipt or remote diagnostics.
+                    const codes = { sent_to_printer: 200, no_acknowledgement: 409, cancelled: 409,
+                        unavailable: 503, printer_unavailable: 503, print_outcome_unknown: 502 };
+                    let outcome;
+                    try {
+                        outcome = await printReceipt(recoveryId, signal);
+                    } catch { /* A driver or connection may have failed after spooling. */ }
+                    finally { res.removeListener('close', onClose); }
+                    if (res.destroyed) return;
+                    if (typeof outcome !== 'string' || !Object.hasOwn(codes, outcome)) outcome = 'print_outcome_unknown';
+                    return reply(codes[outcome], { print_status: outcome });
+                }
+                if (ims && submit) {
+                    if (invoice.schema_version !== 'connect-ims-v1') return reply(422, { error: 'ims_invoice_required' });
+                    if (!(await relay.readiness()).ims) return reply(409, { error: 'ims_submission_unavailable' });
+                    const current = readState();
+                    if (current?.paired !== true || current.running !== true) return reply(503, { error: 'agent_scope_unavailable' });
+                }
+                const result = await relay.send(req.method, { invoice, recoveryId, ims });
+                // Pairing can lapse while either intake or IMS is awaiting the sandbox.
+                // A submission may already be persisted. Never retry or expose its receipt here.
+                let current;
+                try { current = readState(); } catch { /* lost scope */ }
+                if (current?.paired !== true || current.running !== true) return reply(502, { error:
+                    submit ? 'submission_outcome_unknown' : 'recovery_unavailable' });
                 return reply(result.status, result.body);
             } catch {
                 return reply(503, { error: 'agent_scope_unavailable' });
@@ -128,14 +162,32 @@ async function startConnectLocalCapabilities({
         }
 
         try {
-            const state = readState();
+            let state = readState();
+            let readiness = { intake: false, ims: false };
+            if (relay && state?.paired === true && state?.running === true && activeRelays < 4) {
+                activeRelays++;
+                try {
+                    readiness = await relay.readiness();
+                    // A delayed readiness response does not preserve obsolete device scope.
+                    state = readState();
+                } finally {
+                    activeRelays--;
+                }
+            }
             // Whitelist scalar state only. Never return the Agent's full configuration or diagnostics.
             return reply(200, {
                 version: 1,
                 agent_paired: state?.paired === true,
                 agent_running: state?.running === true,
-                fiscal_dispatch_supported: false,
-                ...(relay ? { sandbox_intake_supported: true, sandbox_recovery_supported: true } : {}),
+                fiscal_dispatch_supported: relay?.imsSubmit === true,
+                ...(canPrint ? { sandbox_ims_print_supported: true } : {}),
+                ...(relay?.imsEnabled ? { sandbox_ims_submission_supported: relay.imsSubmit, sandbox_ims_recovery_supported: true,
+                    sandbox_ims_submission_ready: readiness.ims && state?.paired === true && state.running === true } : {}),
+                ...(relay ? {
+                    sandbox_intake_supported: true,
+                    sandbox_recovery_supported: true,
+                    sandbox_intake_ready: readiness.intake && state?.paired === true && state?.running === true,
+                } : {}),
             });
         } catch {
             return reply(503, { error: 'agent_state_unavailable' });

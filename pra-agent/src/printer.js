@@ -11,7 +11,7 @@
 // NEVER load receipt HTML via a base64 data: URL — Chromium rejects URLs over
 // ~2 MB with ERR_INVALID_URL (-300), and receipts with embedded logos hit that
 // (live failure: Pizza Master, Jul 2026). Temp file + loadFile has no size cap.
-const { BrowserWindow } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const axios = require('axios');
 const fs = require('fs');
 const os = require('os');
@@ -20,6 +20,7 @@ const WebSocket = require('ws');
 const { printerLaneKey, processPrintSchedule } = require('./printer-queue');
 const { nextPollDelay } = require('./printer-poll-policy');
 const { processCloudPrintJob } = require('./printer-job');
+const { createWindowsPrintMonitor } = require('./windows-print-monitor');
 const { normalizePaperProfiles, receiptPaperWidth, prepareThermalPaper } = require('./thermal-paper');
 let paperProfiles = {};
 function setPaperProfiles(value) { paperProfiles = normalizePaperProfiles(value); }
@@ -36,6 +37,8 @@ let realtimeClient = null;
 let realtimeHealthy = false;
 let pollLoopNudge = null;
 let wakePollPending = false;
+let windowsPrintMonitor = null;
+let windowsPrintTimer = null;
 
 const printStatus = {
   printingEnabled: false,
@@ -109,12 +112,12 @@ async function reportPrinters() {
 // physical queues get independent hidden windows and may print in parallel —
 // a kitchen KOT must not wait behind its counter copy (or vice versa).
 const printChains = new Map();
-function printHtml(html, deviceName, jobType = 'bill') {
+function printHtml(html, deviceName, jobType = 'bill', beforeSpool = null, documentName = null) {
   const laneKey = printerLaneKey(deviceName);
   const previous = printChains.get(laneKey) || Promise.resolve();
   // Snapshot this job's explicitly selected mode; later settings changes affect new jobs.
-  const width = Object.hasOwn(paperProfiles, deviceName) ? paperProfiles[deviceName] : null;
-  const run = () => printHtmlUnlocked(html, deviceName, jobType, laneKey, width);
+  const paperMode = Object.hasOwn(paperProfiles, deviceName) ? paperProfiles[deviceName] : null;
+  const run = () => printHtmlUnlocked(html, deviceName, jobType, laneKey, paperMode, beforeSpool, documentName);
   const p = previous.then(run, run);
   const tail = p.catch(() => {});
   printChains.set(laneKey, tail);
@@ -126,7 +129,7 @@ function printHtml(html, deviceName, jobType = 'bill') {
 
 // Load HTML into the hidden window and print silently on `deviceName`.
 // Resolves { success, error }. Never rejects.
-function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printerLaneKey(deviceName), paperWidth = null) {
+function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printerLaneKey(deviceName), paperMode = null, beforeSpool = null, documentName = null) {
   return new Promise((resolve) => {
     let settled = false;
     let win;
@@ -195,17 +198,27 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
               const folded = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
               const matches = queues.filter(queue => folded(queue.name) === folded(deviceName));
               target = matches.find(queue => queue.name === deviceName)?.name;
-              if (!target && matches.length === 1) target = matches[0].name;
+              if (!beforeSpool && !target && matches.length === 1) target = matches[0].name;
               if (!target) return done(false, 'Assigned printer unavailable or ambiguous', true);
             } catch (_) {
               return done(false, 'Windows printer list could not be read', true);
             }
           }
           if (settled) return;
-          const width = await receiptPaperWidth(win.webContents, target, paperWidth);
+          const width = await receiptPaperWidth(win.webContents, target, paperMode);
           if (settled) return;
           customPaper = width !== null;
           const pageSize = customPaper ? await prepareThermalPaper(win.webContents, width) : null;
+          if (settled) return;
+          if (documentName) {
+            // Chromium uses the document title for the Windows spool job.
+            // Continue printing even if tagging fails; the monitor will require evidence.
+            await win.webContents.executeJavaScript('document.title = ' + JSON.stringify(documentName)).catch(() => {});
+            if (settled) return;
+          }
+          // A Connect receipt may have waited behind another job or an operator dialog.
+          // Recheck its original and the exact requested queue at the driver boundary.
+          if (beforeSpool && (!target || !(await beforeSpool(target)))) return done(false, 'Receipt authorization changed', true);
           if (settled) return;
           win.webContents.print(
             {
@@ -269,17 +282,20 @@ async function reportJobResult(job, success, error, sessionCfg, evidence = {}) {
 }
 
 async function processPrintJob(job, sessionCfg) {
+    const monitor = cfg === sessionCfg ? windowsPrintMonitor : null;
+    const documentName = monitor?.begin(job);
     const result = await processCloudPrintJob(job, {
       fetchContent: () => axios.get(
       `${sessionCfg.serverUrl}/print-jobs/${job.id}/content`,
       { params: {device_uid: sessionCfg.deviceUid || undefined, version: agentVersion}, headers: { Authorization: `Bearer ${sessionCfg.apiKey}`, ...(job.claim_token ? { 'X-Print-Claim-Token': job.claim_token } : {}) }, timeout: 15000, responseType: 'text' }
       ),
-      printHtml,
+      printHtml: (html, printer, type) => printHtml(html, printer, type, null, documentName),
       report: (job, evidence) => {
         const {success, error, ...details} = evidence;
         return reportJobResult(job, success, error, sessionCfg, details);
       },
     });
+    monitor?.submitted(documentName, result);
     if (result.outcome === 'no_document') {
       plog(`Job ${job.id}: no document; no print submitted`);
     } else if (result.success) {
@@ -379,6 +395,14 @@ function startPollLoop() {
 function startPrinting(config) {
   stopPrinting();
   cfg = config;
+  if (process.platform === 'win32') {
+    windowsPrintMonitor = createWindowsPrintMonitor({ directory: app.getPath('userData'), session: config });
+    if (windowsPrintMonitor) {
+      const monitor = windowsPrintMonitor;
+      windowsPrintTimer = setInterval(() => monitor.poll(), 5000);
+      monitor.poll();
+    }
+  }
   printStatus.printingEnabled = true;
   plog('Silent printing started');
 
@@ -403,6 +427,10 @@ function startPrinting(config) {
 }
 
 function stopPrinting() {
+  clearInterval(windowsPrintTimer);
+  windowsPrintTimer = null;
+  windowsPrintMonitor?.stop();
+  windowsPrintMonitor = null;
   if (printersInterval) { clearInterval(printersInterval); printersInterval = null; }
   if (pollLoopStop) { pollLoopStop(); pollLoopStop = null; }
   if (realtimeClient) { realtimeClient.stop(); realtimeClient = null; }
@@ -454,4 +482,10 @@ function nudgePrintPoll() {
   return false;
 }
 
-module.exports = { setPaperProfiles, startPrinting, stopPrinting, getPrintStatus, printHtml, getLocalPrinters, reportPrinters, nudgePrintPoll };
+function getWindowsPrintHistory() {
+  return windowsPrintMonitor?.snapshot() ?? {
+    health: process.platform === 'win32' ? 'inactive' : 'unsupported', lastChecked: null, printers: [], jobs: [],
+  };
+}
+
+module.exports = { getWindowsPrintHistory, setPaperProfiles, startPrinting, stopPrinting, getPrintStatus, printHtml, getLocalPrinters, reportPrinters, nudgePrintPoll };

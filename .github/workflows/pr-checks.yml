@@ -312,6 +312,12 @@ jobs:
           RC_BROWSER_STATE_ROOT=/tmp/taxnest-rc-browser-${{ github.run_id }}-${{ github.job }} \
             bash scripts/rc-playwright-install.sh
           node scripts/tests/local-browser-discovery-check.mjs
+      - name: Verify private Connect purchase pages and original receipt layouts
+        env:
+          RC_BROWSER_STATE_ROOT: /tmp/taxnest-rc-browser-${{ github.run_id }}-${{ github.job }}
+        run: |
+          bash scripts/rc-safe-run -- env PLAYWRIGHT_BROWSERS_PATH="$RC_BROWSER_STATE_ROOT/playwright-cache" node scripts/connect-receipt-brand-browser.mjs
+          bash scripts/rc-safe-run -- env PLAYWRIGHT_BROWSERS_PATH="$RC_BROWSER_STATE_ROOT/playwright-cache" node scripts/connect-finance-browser.mjs
       - name: Check online POS recovery with real service-worker navigation
         env:
           RC_BROWSER_STATE_ROOT: /tmp/taxnest-rc-browser-${{ github.run_id }}-${{ github.job }}
@@ -478,10 +484,14 @@ jobs:
           (cd agent-realtime-gateway && bash ../scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund)
       - name: Run TaxNest Connect demo CLI tests with egress blocked
         run: bash scripts/rc-safe-run -- node --test examples/taxnest-connect-demo/demo.test.mjs
+      - name: Verify redacted fiscal field evidence and exact-build Windows handoff
+        run: |
+          bash scripts/rc-safe-run -- python3 scripts/tests/connect-field-evidence-test.py
+          bash scripts/rc-safe-run -- node --test scripts/tests/connect-field-windows-bundle.test.cjs
       - name: Run PRA Agent JavaScript tests with egress blocked
         run: |
           mapfile -t tests < <(find pra-agent/test -maxdepth 1 -type f -name '*.test.js' ! -name 'local-core-internet-cut.test.js' -printf '%p\n' | sort)
-          bash scripts/rc-safe-run -- node --test --test-concurrency=1 "${tests[@]}"
+          bash scripts/rc-safe-run -- node --test --test-concurrency=1 "${tests[@]}" scripts/tests/agent-build-tar.test.mjs
           bash scripts/rc-safe-run -- node --test scripts/tests/notification-acknowledgement.test.mjs scripts/tests/notification-bell-unread.test.mjs scripts/tests/dashboard-notice-reading.test.mjs
           bash scripts/rc-safe-run -- node --test scripts/tests/hotel-settings-save.test.mjs scripts/tests/hotel-receipt-review.test.mjs scripts/tests/hotel-desk-preview.test.mjs scripts/tests/print-extension-bridge.test.mjs
           bash scripts/rc-safe-run -- node --test scripts/tests/pra-ims-fee-totals.test.mjs

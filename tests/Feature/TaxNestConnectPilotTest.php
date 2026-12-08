@@ -34,7 +34,7 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->universal = $universal;
         Http::fake();
         $this->withoutVite();
-        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-30T19:00:00+05:00'));
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-30T00:05:00+05:00'));
         $environment = 'sandbox';
 
         $device = 'synthetic-device-452';
@@ -99,6 +99,11 @@ final class TaxNestConnectPilotTest extends TestCase
 
         if ($universal) {
             $invoice = $this->invoice();
+            $explicit = $vendor + ['X-Connect-Mode' => 'ims-submit', 'X-Connect-Device-Uid' => $device, 'X-Connect-Company-Id' => (string) $company->id];
+            $this->postJson(self::API, $invoice, $vendor + ['X-Connect-Mode' => 'ims-submit'])->assertConflict();
+            $this->postJson(self::API, $invoice, array_replace($explicit, ['X-Connect-Device-Uid' => 'other-counter']))->assertConflict();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', true);
+            $this->postJson(self::API, ['external_invoice_id' => 'NO-SCHEMA'], $explicit)->assertUnprocessable();
             foreach ([
                 ['item_type' => 'goods'],
                 ['item_code' => 'QA-UNAPPROVED'],
@@ -111,13 +116,15 @@ final class TaxNestConnectPilotTest extends TestCase
             $this->postJson(self::API, [...$invoice, 'received_amount' => '100.00'], $vendor)->assertUnprocessable();
             config(['taxnest-connect.lab_ims_pilot' => false]);
             $this->postJson(self::API, $invoice, $vendor)->assertUnprocessable();
+            $this->postJson(self::API, $invoice, $explicit)->assertConflict();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', false);
             config(['taxnest-connect.lab_ims_pilot' => true]);
             $this->assertDatabaseCount('connect_invoice_inbox', 0);
             $this->assertDatabaseCount('connect_ims_links', 0);
             $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
         }
 
-        $reference = $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)
+        $reference = $this->postJson(self::API, $this->invoice(), $universal ? $explicit : $vendor)->assertStatus(202)
             ->assertJsonPath('status', 'pending')->assertJsonPath('reported', false)
             ->assertJsonPath('fiscal_number', null)->json('reference');
         $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertJsonPath('reference', $reference);
@@ -167,6 +174,15 @@ final class TaxNestConnectPilotTest extends TestCase
         }
         $dispatchLink->update(['source' => 'connect']);
         $poll = $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 1);
+        $mirror = FbrPosTransaction::findOrFail($connectLink->transaction_id);
+        $this->assertSame('2026-11-29 23:55:00', $mirror->created_at->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-29', (string) $mirror->business_date);
+        $this->assertSame('2026-11-29 23:55:00', $poll->json('invoices.0.payload.DateTime'));
+        $this->assertSame($connectLink->mirror_invoice_number, $poll->json('invoices.0.payload.USIN'));
+        $this->assertNotSame($this->invoice()['external_invoice_id'], $poll->json('invoices.0.payload.USIN'));
+        $this->assertEquals(100, $poll->json('invoices.0.payload.TotalSaleValue'));
+        $this->assertEquals(10, $poll->json('invoices.0.payload.Items.0.Discount'));
+        $this->assertEquals(0, $poll->json('invoices.0.payload.Discount'));
         config(['taxnest-connect.lab_ims_pilot' => false]);
 
         if ($universal) {
@@ -254,6 +270,35 @@ final class TaxNestConnectPilotTest extends TestCase
         }
         $this->assertSame($beforeRecovery, $this->fiscalState());
 
+        // A stored Code 100 and matching hash still cannot turn an echoed nonfiscal ID into a QR.
+        $uncertainOriginal = array_replace($receipt, [
+            'status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
+        ]);
+        $mirrorRow = DB::table('fbr_pos_transactions')->where('id', $connectLink->transaction_id);
+        $nativeEvidence = DB::table('fbr_pos_submission_evidence')->where('transaction_id', $connectLink->transaction_id);
+        foreach ([$this->invoice()['external_invoice_id'], $connectLink->mirror_invoice_number, $reference,
+            (string) $mirror->fbr_pos_id_snapshot] as $echo) {
+            $mirrorRow->update(['fbr_invoice_number' => $echo]);
+            $nativeEvidence->update(['fiscal_number_fingerprint' => hash('sha256', $echo)]);
+            $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertainOriginal);
+        }
+        $mirrorRow->update(['fbr_invoice_number' => $number]);
+        $nativeEvidence->update(['fiscal_number_fingerprint' => hash('sha256', $number)]);
+        $otherTransaction = DB::table('fbr_pos_transactions')->where('id', $regularSale->id);
+        $otherBefore = (array) $otherTransaction->first(['fbr_invoice_number', 'fbr_pos_id_snapshot', 'fbr_requested_environment_snapshot']);
+        $otherTransaction->update(['fbr_invoice_number' => $number, 'fbr_pos_id_snapshot' => $mirror->fbr_pos_id_snapshot,
+            'fbr_requested_environment_snapshot' => 'sandbox']);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertainOriginal);
+        $otherTransaction->update(['fbr_requested_environment_snapshot' => 'production']);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+        $otherTransaction->update($otherBefore);
+        $originalRoute = DB::table('lab_ims_dispatch_links')->where('id', $connectLink->dispatch_link_id);
+        $originalRoute->update(['device_uid' => 'synthetic-reassigned-device']);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($uncertainOriginal);
+        $originalRoute->update(['device_uid' => $device]);
+        $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertOk()->assertExactJson($receipt);
+        $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+
         // A malformed correlation must never release otherwise valid fiscal evidence.
         $correlation = static fn () => DB::table('connect_ims_links')->where('reference', $reference);
         $savedLink = (array) $correlation()->first();
@@ -267,6 +312,21 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->postJson(self::API, $this->invoice(), $vendor)->assertStatus(202)->assertExactJson($uncertain);
         $this->assertDatabaseCount('connect_ims_links', 0);
         $this->getJson($pollUrl, $agent)->assertJsonPath('count', 0);
+        // Restoring a stale inbox snapshot and losing BOTH correlations must
+        // never authorize a second native mirror or provider attempt.
+        $nativeRow = (array) DB::table('lab_ims_dispatch_links')->find($savedLink['dispatch_link_id']);
+        self::assertArrayHasKey('company_id', $nativeRow);
+        DB::table('lab_ims_dispatch_links')->where('id', $nativeRow['id'])->delete();
+        $stale = DB::table('connect_invoice_inbox')->where('reference', $reference);
+        $stale->update(['status' => 'received']);
+        $this->postJson(self::API, $this->invoice(), $universal ? array_replace($explicit, $vendor) : $vendor)
+            ->assertStatus(202)->assertExactJson($uncertain);
+        $this->assertDatabaseCount('connect_ims_links', 0);
+        $this->assertDatabaseCount('lab_ims_dispatch_links', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 2);
+        $this->getJson($pollUrl, $agent)->assertOk()->assertJsonPath('count', 0);
+        $stale->update(['status' => 'queued']);
+        DB::table('lab_ims_dispatch_links')->insert($nativeRow);
         DB::table('connect_ims_links')->insert($savedLink);
         self::assertSame($digest, $correlation()->value('frozen_digest'));
         self::assertSame(1, $correlation()->update(['frozen_digest' => str_repeat('0', 64)]));
@@ -304,6 +364,26 @@ final class TaxNestConnectPilotTest extends TestCase
         $this->assertDatabaseCount('connect_ims_links', 1);
         $this->assertDatabaseCount('lab_ims_fiscal_vendor_invoices', 0);
         $this->assertDatabaseCount('fbr_pos_transactions', 2);
+        // The Lab owner can read the same original through the protected
+        // portal, even while dispatch is paused, without a vendor credential.
+        if ($universal) {
+            config(['connect-developer.preview' => true, 'taxnest-connect.enabled' => false]);
+            $ownerUser = \App\Models\User::create(['name' => 'Synthetic Lab owner', 'email' => 'qa-portal-525@example.test',
+                'password' => 'fictional', 'company_id' => $company->id, 'health_role' => 'health_owner', 'is_active' => true]);
+            $this->actingAs($ownerUser, 'health')->withSession([\App\Services\BranchContextService::SESSION_KEY => $branch]);
+            \App\Support\QrImage::fake();
+            try {
+                $this->post('/connect/developer/lab-sandbox/original', [
+                    'selected_branch' => (string)$branch, 'external_invoice_id' => $this->invoice()['external_invoice_id'],
+                ])->assertOk()->assertSee($number)->assertSee('Central verification unconfirmed')->assertDontSee($rotated)
+                    ->assertSee('Saved sandbox fiscal QR');
+                self::assertSame([$number], \App\Support\QrImage::recorded());
+            } finally {
+                \App\Support\QrImage::resetFake();
+            }
+            config(['taxnest-connect.enabled' => true]);
+            $this->actingAs($owner, 'admin');
+        }
         $this->postJson($grantUrl.'revoke')->assertOk();
         $this->getJson(self::API.'/'.$reference, $vendor)->assertUnauthorized();
         $this->getJson($recoveryUrl, $vendor + $recoveryHeader)->assertUnauthorized();
@@ -331,11 +411,11 @@ final class TaxNestConnectPilotTest extends TestCase
     {
         $invoice = [
             'external_invoice_id' => 'QA-452-001',
-            'issued_at' => '2026-11-30T18:00:00+05:00',
+            'issued_at' => '2026-11-29T18:55:00+00:00',
             'currency' => 'PKR',
-            'lines' => [['service_code' => 'QA-SVC', 'quantity' => '1.000', 'unit_price' => '100.00',
-                'discount_amount' => '0.00', 'tax_amount' => '16.00', 'line_total' => '116.00']],
-            'subtotal' => '100.00', 'discount_amount' => '0.00', 'tax_amount' => '16.00',
+            'lines' => [['service_code' => 'QA-SVC', 'quantity' => '1.000', 'unit_price' => '110.00',
+                'discount_amount' => '10.00', 'tax_amount' => '16.00', 'line_total' => '116.00']],
+            'subtotal' => '110.00', 'discount_amount' => '10.00', 'tax_amount' => '16.00',
             'invoice_total' => '116.00', 'received_amount' => '116.00', 'payment_method' => 'cash',
         ];
         if ($this->universal) {

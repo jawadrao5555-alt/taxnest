@@ -55,7 +55,8 @@ final class NativeDiSandboxPlan
                 throw new DomainException('The original Connect invoice cannot be verified.', previous: $e);
             }
 
-            $payload = UniversalInvoice::normalize($payload);
+            $payload = ($payload['schema_version'] ?? null) === DiSandboxInvoice::VERSION
+                ? DiSandboxInvoice::normalize($payload) : UniversalInvoice::normalize($payload);
             $maps = config('taxnest-connect.di_sandbox_item_maps');
             $map = is_array($maps) ? ($maps[$company->id][$branch->id] ?? null) : null;
             if (! is_array($map) || $map === []) {

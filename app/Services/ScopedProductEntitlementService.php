@@ -23,20 +23,22 @@ final class ScopedProductEntitlementService
         string $product,
         string $module,
         ?DateTimeInterface $at = null,
+        bool $currentRead = false,
     ): bool {
-        if (!$this->validKey($product) || !$this->validKey($module) || !$this->isActive($this->persistedScope($scope))) {
+        if (!$this->validKey($product) || !$this->validKey($module) || !$this->isActive($this->persistedScope($scope, lock: $currentRead))) {
             return false;
         }
 
         $epoch = ($at ?? now())->getTimestamp();
 
-        return $this->scopeQuery($scope)
+        $grants = $this->scopeQuery($scope)
             ->where('product_key', $product)
             ->where('module_key', $module)
             ->where('starts_at_epoch', '<=', $epoch)
             ->where('ends_at_epoch', '>', $epoch)
-            ->where(fn (Builder $query) => $query->whereNull('revoked_at_epoch')->orWhere('revoked_at_epoch', '>', $epoch))
-            ->exists();
+            ->where(fn (Builder $query) => $query->whereNull('revoked_at_epoch')->orWhere('revoked_at_epoch', '>', $epoch));
+
+        return $currentRead ? $grants->lockForUpdate()->first(['id']) !== null : $grants->exists();
     }
 
     public function grant(

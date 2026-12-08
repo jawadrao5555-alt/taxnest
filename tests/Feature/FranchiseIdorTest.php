@@ -17,8 +17,8 @@ use Tests\TestCase;
  * The portal exposes a dashboard, companies, commission statement and the
  * constrained review route. Every query is constrained
  * to `companies.franchise_id = auth('franchise')->id()` (directly, or through
- * the id list that constraint produces). The review action remains the only
- * record-scoped write. Connect's record-scoped read stays tenant-bound.
+ * the id list that constraint produces). The Connect artwork proposal also
+ * requires a current branch delegation and separate final administration review.
  *
  * Run:
  *   php vendor/bin/phpunit tests/Feature/FranchiseIdorTest.php --testdox
@@ -111,7 +111,7 @@ class FranchiseIdorTest extends TestCase
         $this->assertEquals([$this->companyX->id], Company::where('franchise_id', $this->x->id)->pluck('id')->all());
     }
 
-    public function test_company_id_routes_are_limited_to_review_and_read_only_connect_detail(): void
+    public function test_record_routes_are_limited_to_company_review_connect_reads_and_delegated_artwork(): void
     {
         $franchiseRoutes = collect(Route::getRoutes()->getRoutes())
             ->filter(fn ($r) => str_starts_with($r->uri(), 'franchise/'));
@@ -119,11 +119,18 @@ class FranchiseIdorTest extends TestCase
         $this->assertNotEmpty($franchiseRoutes);
 
         $withParams = $franchiseRoutes->filter(fn ($r) => !empty($r->parameterNames()));
+        // GET and POST are registered separately for the same artwork URI.
+        // Keep every verb visible so an extra write or read cannot hide behind a duplicate key.
+        $methodsByUri = $withParams->groupBy(fn ($route) => $route->uri())->map(fn ($routes) =>
+            $routes->flatMap(fn ($route) => $route->methods())->unique()->sort()->values()->all()
+        )->sortKeys()->all();
         $this->assertSame([
             'franchise/companies/{companyId}/approve' => ['POST'],
             'franchise/connect/customers/{companyId}' => ['GET', 'HEAD'],
-        ], $withParams->mapWithKeys(fn ($r) => [$r->uri() => $r->methods()])->sortKeys()->all());
-        $this->assertCount(2, $withParams);
+            'franchise/connect/reseller/artwork/{delegation}' => ['GET', 'HEAD', 'POST'],
+            'franchise/connect/reseller/companies/{company}' => ['GET', 'HEAD'],
+        ], $methodsByUri);
+        $this->assertCount(5, $withParams);
 
         $foreign = $this->asX()->post("/franchise/companies/{$this->companyY->id}/approve");
         $this->assertContains($foreign->getStatusCode(), [302, 404]);

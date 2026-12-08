@@ -882,6 +882,9 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
     Route::prefix('tax-integrations/fbr-pos')->name('pos.tax-integrations.ims')->controller(\App\Http\Controllers\PosTaxIntegrationController::class)->group(function(){
         Route::get('/', 'ims');
+        Route::get('/portal-report', 'portalReport')->name('.report');
+        Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
+        Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
         Route::post('/capture', 'capture')->name('.capture');
         Route::get('/{id}', 'show')->whereNumber('id')->name('.show');
@@ -1618,6 +1621,9 @@ Route::post('/admin/login', [AdminAuthController::class, 'login']);
 Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
 
 require __DIR__.'/connect-admin.php';
+require __DIR__.'/connect-resellers.php';
+require __DIR__.'/connect-partner-art.php';
+require __DIR__.'/taxnest-connect-receipt-branding.php';
 
 Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'show'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding');
@@ -1669,6 +1675,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/live-ops', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'index'])->name('saas.admin.live-ops');
     Route::post('/live-ops/diagnose', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'diagnose'])->name('saas.admin.live-ops.diagnose');
     Route::get('/live-ops/company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'showCompany'])->name('saas.admin.live-ops.company');
+    Route::get('/live-ops/product-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'productCompany'])
+        ->whereNumber('id')->name('saas.admin.live-ops.product-company');
     Route::get('/live-ops/fbr-reconciliation/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'fbrReconciliation'])
         ->whereNumber('id')->name('saas.admin.live-ops.fbr-reconciliation');
     Route::get('/live-ops/erp-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'erpCompany'])
@@ -3312,6 +3320,10 @@ Route::post('/admin/companies/{company}/branches/{branch}/connect/sandbox/creden
     \App\Http\Controllers\Api\TaxNestConnectController::class, 'changeGrant',
 ])->whereNumber(['company', 'branch'])->whereIn('action', ['issue', 'rotate', 'revoke'])
     ->middleware(['admin.auth', 'throttle:12,1,connect-admin'])->name('connect.admin.credential');
+
+require __DIR__.'/taxnest-connect-sandbox.php';
+require __DIR__.'/taxnest-connect-ims-receipt.php';
+require __DIR__.'/taxnest-connect-domains.php';
 
 Route::prefix('api/connect/v1')->middleware(['throttle:60,1,connect-sandbox-api'])
     ->withoutMiddleware($statelessMachine)

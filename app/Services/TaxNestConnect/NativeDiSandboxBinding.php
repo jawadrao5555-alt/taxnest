@@ -159,6 +159,12 @@ final class NativeDiSandboxBinding
 
         // Narrowly trust only the native engine's direct authoritative
         // acknowledgement, not a sandbox simulator, manual mark, or override.
+        if ($inbox->fiscal_submission_state === DiFiscalSubmissionState::REJECTED
+            && $inbox->fiscal_submission_provenance === 'explicit_regulator_rejection'
+            && $inbox->native_status === 'failed' && $inbox->fbr_status === 'failed' && ! $inbox->is_fbr_processing
+            && $inbox->fbr_invoice_number === null && $inbox->fbr_invoice_id === null) {
+            return array_replace($result, ['status' => 'rejected']);
+        }
         $number = $inbox->fbr_invoice_number;
         if ($inbox->fiscal_submission_state !== DiFiscalSubmissionState::ACCEPTED
             || $inbox->fiscal_submission_provenance !== 'fbr_authoritative_acknowledgement'

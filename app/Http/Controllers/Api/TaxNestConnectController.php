@@ -32,14 +32,17 @@ final class TaxNestConnectController extends Controller
         abort_unless(config('taxnest-connect.enabled') === true, 404);
         abort_unless($request->isJson(), 415);
         abort_unless(strlen($request->getContent()) <= 32768, 413);
-        abort_unless(in_array($request->header('X-Connect-Mode'), [null, 'intake-only', 'ims-preview'], true), 422);
+        abort_unless(in_array($request->header('X-Connect-Mode'), [null, 'intake-only', 'ims-preview', 'ims-submit'], true), 422);
         if ($request->header('X-Connect-Mode') === 'ims-preview') {
             return response()->json($intake->previewIms($request->bearerToken(), $request->json()->all()))
                 ->header('Cache-Control', 'private, no-store');
         }
 
+        $devices = $request->headers->all('x-connect-device-uid');
+        $companies = $request->headers->all('x-connect-company-id');
         return response()->json($intake->submit($request->bearerToken(), $request->json()->all(),
-            $request->header('X-Connect-Mode') === 'intake-only'), 202)
+            $request->header('X-Connect-Mode') === 'intake-only', $request->header('X-Connect-Mode') === 'ims-submit',
+            count($devices) === 1 ? $devices[0] : null, count($companies) === 1 ? $companies[0] : null), 202)
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -47,7 +50,8 @@ final class TaxNestConnectController extends Controller
     {
         try {
             $response = response()->json($intake->recover($request->bearerToken(),
-                $request->headers->all('x-connect-external-invoice-id')));
+                $request->headers->all('x-connect-external-invoice-id'), $request->headers->all('x-connect-company-id'),
+                $request->headers->all('x-connect-device-uid')));
         } catch (HttpExceptionInterface $e) {
             $response = response()->json(['error' => match ($e->getStatusCode()) {
                 401 => 'Unauthorized.',

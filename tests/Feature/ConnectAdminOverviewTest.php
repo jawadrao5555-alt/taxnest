@@ -233,6 +233,33 @@ final class ConnectAdminOverviewTest extends TestCase
         $this->assertDatabaseCount('fbr_pos_transactions', 0);
     }
 
+    public function test_workspace_navigation_follows_runtime_flags_and_matching_company_branch(): void
+    {
+        $this->actingAs($this->admin('super_admin'), 'admin');
+        config(['taxnest-connect.enabled' => true]);
+        $company = Company::create(['name' => 'Navigation fixture', 'ntn' => '4000010', 'product_type' => 'erps',
+            'status' => 'approved', 'company_status' => 'active']);
+        $other = Company::create(['name' => 'Independent fixture', 'ntn' => '4000011', 'product_type' => 'erps']);
+        $id = DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'A', 'code' => 'NV1', 'is_active' => true]);
+        $foreign = DB::table('branches')->insertGetId(['company_id' => $other->id, 'name' => 'B', 'code' => 'NV2', 'is_active' => true]);
+        $url = self::URL.'?company='.$company->id.'&branch=';
+        $this->get($url.$id)->assertOk()->assertDontSee('aria-label="Connect workspaces"', false);
+        config(['taxnest-connect-billing.enabled' => true, 'connect-developer.sandbox_management' => true,
+            'taxnest-connect-domains.enabled' => true, 'taxnest-connect-partner.enabled' => true,
+            'taxnest-connect-partner.reseller_sandbox' => true, 'taxnest-connect-branding.receipts_enabled' => true]);
+        $this->get($url.$id)->assertOk()->assertSee(route('admin.connect.billing.quotes.manage', $company->id))
+            ->assertSee(route('admin.connect.domains.index', [$company->id, $id]))
+            ->assertSee(route('connect.developer.workspace.admin.index'))->assertSee(route('connect.reseller.admin'))
+            ->assertDontSee('Review receipt logos');
+        $this->get($url.$foreign)->assertOk()->assertDontSee('Negotiated quotes and purchase review')->assertDontSee('Custom domain enrollment');
+        $this->app->detectEnvironment(fn () => 'production');
+        try {
+            $this->get($url.$id)->assertOk()->assertDontSee('aria-label="Connect workspaces"', false);
+        } finally {
+            $this->app->detectEnvironment(fn () => 'testing');
+        }
+    }
+
     private function fixtureTables(): void
     {
         $scope = static function (Blueprint $table): void {

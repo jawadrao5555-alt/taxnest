@@ -570,6 +570,37 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->patchJson($base.'/leave/'.$own->id.'/review', ['decision' => 'approved'])->assertForbidden();
     }
 
+    public function test_separate_reviewers_cannot_spend_the_same_last_annual_leave_day(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 07:00:00', 'UTC'));
+        $workspace = $this->workspace('Fictional quota office');
+        $owner = $this->member($workspace, 'owner');
+        $reviewer = $this->member($workspace, 'manager');
+        $employee = $this->member($workspace, 'employee');
+        $this->profile($workspace, $employee, 'Fictional quota requester');
+        $base = '/hr/workspaces/'.$workspace->id;
+
+        $this->actingAs($owner, 'hr')->post($base.'/policy', [
+            'effective_from' => '2027-01-04', 'grace_minutes' => 5,
+            'absent_after_minutes' => 30, 'annual_leave_days' => 1,
+        ])->assertRedirect();
+        foreach (['2027-01-06', '2027-01-08'] as $date) {
+            $this->actingAs($employee, 'hr')->post($base.'/leave', [
+                'request_key' => (string) Str::uuid(), 'starts_on' => $date,
+                'ends_on' => $date, 'category' => 'annual',
+            ])->assertRedirect();
+        }
+        [$first, $second] = HrLeaveRequest::query()->orderBy('id')->get()->all();
+        $this->actingAs($owner, 'hr')->patch($base.'/leave/'.$first->id.'/review', [
+            'decision' => 'approved',
+        ])->assertRedirect();
+        $this->actingAs($reviewer, 'hr')->patchJson($base.'/leave/'.$second->id.'/review', [
+            'decision' => 'approved',
+        ])->assertUnprocessable()->assertJsonValidationErrors('decision');
+        $this->assertSame('approved', $first->refresh()->status);
+        $this->assertSame('requested', $second->refresh()->status);
+    }
+
     public function test_leave_retry_must_keep_the_exact_employee_note(): void
     {
         $workspace = $this->workspace('Fictional leave retry office');

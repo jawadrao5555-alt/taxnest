@@ -129,6 +129,11 @@ final class HrLeave
 
             $policy = null;
             if ($data['decision'] === 'approved' && $leave->category === 'annual') {
+                // Reviewers lock different request rows. Serialize their balance
+                // checks on the same employee so two approvals cannot both spend
+                // the last available day from the same policy quota.
+                HrEmployee::query()->where('organization_id', $organizationId)
+                    ->lockForUpdate()->findOrFail($leave->employee_id);
                 $policy = $this->policies->effectiveOn($organizationId, $leave->starts_on);
                 $emergency = (bool) $leave->emergency;
                 $rule = $emergency ? 'emergency_leave_days' : 'annual_leave_days';

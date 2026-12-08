@@ -129,7 +129,8 @@ class HotelSettingsCategoryTest extends TestCase
             ->assertSee(__('pos.cloud_browser_print_sample_notice'))
             ->assertDontSee($company->name);
         $this->assertStringContainsString('no-store', $sample->headers->get('Cache-Control'));
-        $this->get('/pos/browser-print-check?paper=bad')->assertNotFound();
+        $this->get('/pos/browser-print-check?paper=bad')->assertRedirect('/pos/dashboard');
+        $this->getJson('/pos/browser-print-check?paper=bad')->assertNotFound();
 
         $this->assertEquals($before, $company->fresh()->getAttributes());
     }

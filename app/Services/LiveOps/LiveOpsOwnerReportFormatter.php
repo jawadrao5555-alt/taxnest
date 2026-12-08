@@ -200,20 +200,37 @@ class LiveOpsOwnerReportFormatter
             );
         }
         $tot = $data['totals'] ?? [];
+        $coverage = $data['coverage'] ?? [
+            'total' => count($data['companies'] ?? []),
+            'returned' => count($data['companies'] ?? []),
+            'truncated' => false,
+        ];
+        $truncated = (bool) ($coverage['truncated'] ?? false);
         $lines[] = sprintf(
-            'Total: Rs. %s across %d shops (%d bills)',
+            'Company detail: %d of %d%s',
+            (int) ($coverage['returned'] ?? 0),
+            (int) ($coverage['total'] ?? 0),
+            $truncated ? ' (older/lower-ranked rows omitted; open a company diagnostic for detail)' : ''
+        );
+        $lines[] = sprintf(
+            'Whole-scope total: Rs. %s across %d shops (%d bills)',
             $this->money($tot['gross_total'] ?? 0),
             (int) ($tot['company_count'] ?? 0),
             (int) ($tot['invoice_count'] ?? 0)
         );
 
+        $unresolved = $truncated
+            ? ['Company detail is capped. Whole-scope totals include omitted company rows, but their individual details are not shown here.']
+            : [];
+
         return [
             'title' => 'Billing',
-            'overall' => 'GREEN',
+            'overall' => $truncated ? 'PARTIAL' : 'GREEN',
+            'coverage' => $coverage,
             'text' => implode("\n", $lines),
             'companies' => [],
             'platform' => [],
-            'unresolved' => [],
+            'unresolved' => $unresolved,
             'actions_taken' => [],
         ];
     }

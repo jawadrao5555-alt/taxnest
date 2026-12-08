@@ -239,7 +239,11 @@ class LiveOpsDiagnosticsService
     private function billingSummary(?Carbon $from, ?Carbon $to, ?int $companyId, ?array $ids = null): array
     {
         if (!Schema::hasTable('pos_transactions')) {
-            return ['companies' => [], 'totals' => $this->emptyTotals()];
+            return [
+                'companies' => [],
+                'totals' => $this->emptyTotals(),
+                'coverage' => ['total' => 0, 'returned' => 0, 'truncated' => false],
+            ];
         }
 
         $dateExpr = $this->billingDayExpr();
@@ -267,7 +271,21 @@ class LiveOpsDiagnosticsService
             $q->whereNull('c.deleted_at');
         }
 
-        $rows = $q->select(
+        // Company detail is intentionally bounded, but the figures labelled
+        // as totals must cover the whole authorized query.  Aggregate before
+        // applying the detail-row limit so a busy shop outside the ranked
+        // slice cannot silently disappear from the fleet total.
+        $aggregate = (clone $q)->selectRaw("
+            COUNT(DISTINCT t.company_id) as company_count,
+            COUNT(*) as invoice_count,
+            COALESCE(SUM(t.total_amount),0) as gross_total,
+            COALESCE(SUM(t.subtotal),0) as net_subtotal,
+            COALESCE(SUM(t.tax_amount),0) as tax_total,
+            SUM(CASE WHEN t.pra_status = 'submitted' THEN 1 ELSE 0 END) as pra_submitted,
+            SUM(CASE WHEN t.pra_status = 'failed' THEN 1 ELSE 0 END) as pra_failed
+        ")->first();
+
+        $rows = (clone $q)->select(
             't.company_id',
             'c.name as company_name',
             DB::raw('COUNT(*) as invoice_count'),
@@ -297,16 +315,23 @@ class LiveOpsDiagnosticsService
             'reporting_off_or_local' => (int) $r->reporting_off_or_local,
         ])->all();
 
+        $companyCount = (int) ($aggregate->company_count ?? 0);
+
         return [
             'companies' => $companies,
             'totals' => [
-                'company_count' => count($companies),
-                'invoice_count' => array_sum(array_column($companies, 'invoice_count')),
-                'gross_total' => round(array_sum(array_column($companies, 'gross_total')), 2),
-                'net_subtotal' => round(array_sum(array_column($companies, 'net_subtotal')), 2),
-                'tax_total' => round(array_sum(array_column($companies, 'tax_total')), 2),
-                'pra_submitted' => array_sum(array_column($companies, 'pra_submitted')),
-                'pra_failed' => array_sum(array_column($companies, 'pra_failed')),
+                'company_count' => $companyCount,
+                'invoice_count' => (int) ($aggregate->invoice_count ?? 0),
+                'gross_total' => round((float) ($aggregate->gross_total ?? 0), 2),
+                'net_subtotal' => round((float) ($aggregate->net_subtotal ?? 0), 2),
+                'tax_total' => round((float) ($aggregate->tax_total ?? 0), 2),
+                'pra_submitted' => (int) ($aggregate->pra_submitted ?? 0),
+                'pra_failed' => (int) ($aggregate->pra_failed ?? 0),
+            ],
+            'coverage' => [
+                'total' => $companyCount,
+                'returned' => count($companies),
+                'truncated' => count($companies) < $companyCount,
             ],
             'zero_billing_note' => $companyId ? null : 'Use PROBLEMATIC_COMPANIES for zero-billing list',
         ];
@@ -1651,10 +1676,13 @@ class LiveOpsDiagnosticsService
                 : sprintf('Agent Health: last heartbeat %s; version %s. Physical outage cause UNKNOWN from heartbeat alone.',
                     $payload['company']['agent_last_seen'] ?? 'not recorded', $payload['company']['agent_version'] ?? 'not reported'),
             'BILLING_SUMMARY', 'BILLING_BY_COMPANY' => sprintf(
-                'Billing: %d companies, %d invoices, gross %.2f.',
+                'Billing: whole scope %d companies, %d invoices, gross %.2f. Detail rows: %d of %d%s.',
                 $payload['totals']['company_count'] ?? 0,
                 $payload['totals']['invoice_count'] ?? 0,
-                $payload['totals']['gross_total'] ?? 0
+                $payload['totals']['gross_total'] ?? 0,
+                $payload['coverage']['returned'] ?? count($payload['companies'] ?? []),
+                $payload['coverage']['total'] ?? count($payload['companies'] ?? []),
+                !empty($payload['coverage']['truncated']) ? ' (truncated)' : ''
             ),
             'PROBLEMATIC_COMPANIES' => sprintf(
                 'Problematic: %d offline agents, %d PRA-fail companies, %d zero-billing.',

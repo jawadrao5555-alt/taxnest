@@ -394,7 +394,7 @@ class PosDeliveryBoardModalGuardTest extends TestCase
             $this->assertSame(2, substr_count($blade, 'data-tn-delivery-action="board"'),
                 "{$surface} must expose stable desktop and mobile Delivery Board actions for browser acceptance.");
 
-            preg_match_all('/<button\\b[^>]*>.*?<\\/button>/s', $blade, $buttonMatches);
+            preg_match_all('/<button\b[^>]*>.*?<\/button>/s', $blade, $buttonMatches);
             $mobilePendingButtons = array_values(array_filter(
                 $buttonMatches[0],
                 static fn (string $button): bool => str_contains($button, 'data-tn-delivery-action="pending"')
@@ -410,23 +410,16 @@ class PosDeliveryBoardModalGuardTest extends TestCase
                 "{$surface} must keep one mobile Pending Deliveries action.");
             $this->assertCount(1, $mobileBoardButtons,
                 "{$surface} must keep one mobile Delivery Board action.");
-
-            preg_match(
-                '/<span([^>]*)>\\s*\\{\\{ __\\(\\'pos\\.pending_deliveries\\'\\) \\}\\}<\\/span>/s',
-                $mobilePendingButtons[0] ?? '',
-                $mobilePending
+            $this->assertStringContainsString(
+                "<span>{{ __('pos.pending_deliveries') }}</span>",
+                $mobilePendingButtons[0],
+                "{$surface} mobile Pending Deliveries label must stay visible below the sm breakpoint."
             );
-            preg_match(
-                '/<span([^>]*)>\\s*\\{\\{ __\\(\\'pos\\.deliveries_board\\'\\) \\}\\}<\\/span>/s',
-                $mobileBoardButtons[0] ?? '',
-                $mobileBoard
+            $this->assertStringContainsString(
+                "<span>{{ __('pos.deliveries_board') }}</span>",
+                $mobileBoardButtons[0],
+                "{$surface} mobile Delivery Board label must stay visible below the sm breakpoint."
             );
-            $this->assertNotEmpty($mobilePending, "{$surface} mobile Pending Deliveries label must remain present.");
-            $this->assertNotEmpty($mobileBoard, "{$surface} mobile Delivery Board label must remain present.");
-            $this->assertStringNotContainsString('hidden', $mobilePending[1] ?? '',
-                "{$surface} mobile Pending Deliveries label must stay visible below the sm breakpoint.");
-            $this->assertStringNotContainsString('hidden', $mobileBoard[1] ?? '',
-                "{$surface} mobile Delivery Board label must stay visible below the sm breakpoint.");
 
             preg_match_all(
                 '/<button[^>]*onclick="tnOpenDeliveryBoard\(\)"[^>]*>(.*?)<\/button>/s',

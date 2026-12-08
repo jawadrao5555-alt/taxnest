@@ -65,7 +65,7 @@ mean release-ready; the bulk review applies the rules above.
 | #423 | Draft / billing and lifecycle planning | `c3eccf1ab54affaa853e4993940b700fbf5d934a` | Bulk billing rollout and company lifecycle |
 | #428 | Draft / zero source diff; prior-base CI green | `045652bf14a5a7bc62b510bb2fc8e7c6f124fc7e` | Two independent POS windows in TaxNest Agent |
 | #429 | Draft / scope register | `6ce9a3a2d1e9f24df213c9cf4a476a0238722ce7` | POS WhatsApp, receipt, KOT, numbering and QR Menu follow-ups |
-| #430 | Draft / prior bulk | `a5f4c043f83d846da48b32192bc4ee982d3c286c` | Earlier consolidation of PRs #400–#430 |
+| #430 | Draft / represented by released #433 | `a5f4c043f83d846da48b32192bc4ee982d3c286c` | Earlier consolidation of PRs #400–#430 |
 | #434 | Draft | `f5cbdfad4963695842a27efca8b02a1003b23075` | HR Phase 01 — foundation and employee directory |
 | #435 | Draft | `360a593c1017c05e4c41fa1f10d265f050f8696d` | HR Phase 02 — attendance and shift engine |
 | #436 | Draft | `be3acf86418dfcc99c8c872d5f4948953959094e` | HR Phase 03 — mobile apps and duty location |
@@ -553,7 +553,7 @@ Draft, planning or specification; they are not inferred from code.
 
 ## Source verification — 8 December 2026
 
-Collected from GitHub against `main` `790979bd191a2ba2b82b9c0889208607252f69e9`. The full source SHAs are in the inventory above. CI links point to the source commit itself. A green result on a branch behind its target is historical evidence. GitHub's `clean` mergeability records the absence of known merge conflicts.
+Collected from GitHub against `main` `fc7b0db62f0f2190546287a0a46c4cb2d1666e62`. The full source SHAs are in the inventory above. CI links point to the source commit itself. A green result on a branch behind its target is historical evidence. GitHub's `clean` mergeability records the absence of known merge conflicts.
 
 - All 460 inventory SHAs matched GitHub. The historical register contains 321
   direct merges to `main`, one topic-branch merge, and 87 closed-unmerged PRs.
@@ -578,57 +578,57 @@ Collected from GitHub against `main` `790979bd191a2ba2b82b9c0889208607252f69e9`.
 
 | Source | Commits behind target | GitHub merge state | Changed files | PR workflow evidence |
 | --- | ---: | --- | ---: | --- |
-| #228 | 138 | dirty | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39423137428) |
-| #237 | 134 | dirty | 8 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/40067594960), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39662438376) |
-| #264 | 129 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/40067560363), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39921575231) |
-| #266 | 129 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/40067560149), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39927963941) |
-| #301 | 116 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41045168075) |
-| #313 | 109 | behind | 3 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044493809) |
-| #314 | 108 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044499659) |
-| #316 | 107 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044346756) |
-| #318 | 107 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044364416) |
-| #319 | 107 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044373834) |
-| #320 | 107 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044383543) |
-| #321 | 107 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044395367) |
-| #328 | 102 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41340121250) |
-| #337 | 80 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42269537420) |
-| #338 | 94 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41687444904) |
-| #373 | 69 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769737114) |
-| #374 | 69 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769741851) |
-| #375 | 1 | behind | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47980007768) |
-| #377 | 1 | behind | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47995225659) |
-| #378 | 69 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769969851) |
-| #381 | 1 | behind | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47987721184) |
-| #394 | 54 | dirty | 52 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453416), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453073), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453097) |
-| #395 | 54 | dirty | 10 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43825565543) |
-| #403 | 51 | dirty | 9 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44245094377), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44245094626), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44245094579) |
-| #417 | 40 | dirty | 18 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44685004544) |
-| #423 | 37 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44875860752) |
-| #428 | 1 | behind | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47980320612) |
-| #429 | 36 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44928117095) |
-| #430 | 36 | dirty | 80 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594207847), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594207734), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594207683), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594195092), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594195182), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594195026) |
-| #434 | 36 | dirty | 12 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196412488) |
-| #435 | 36 | behind | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196422930) |
-| #436 | 36 | behind | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196428543) |
-| #437 | 36 | behind | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196438639) |
-| #438 | 36 | behind | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196446317) |
-| #439 | 36 | behind | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196453600) |
-| #440 | 36 | behind | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196460828) |
-| #441 | 36 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45137732309) |
-| #442 | 36 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45239669796) |
-| #444 | 36 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341735161) |
-| #446 | 36 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341847414) |
-| #447 | 1 | behind | 20 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007964236) |
-| #448 | 19 | dirty | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46477196318) |
-| #449 | 36 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341863161) |
-| #451 | 36 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341872457) |
-| #453 | 36 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341882323) |
-| #456 | 25 | dirty | 23 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909269), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909262), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909237) |
-| #472 | 25 | dirty | 30 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138430), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138484), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138439) |
-| #478 | 1 | behind | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007897404) |
-| #481 | 20 | dirty | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46239983345) |
-| #485 | 22 | behind | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46128167023) |
-| #499 | 16 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46674536807) |
+| #228 | 139 | unknown | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39423137428) |
+| #237 | 135 | unknown | 8 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/40067594960), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39662438376) |
+| #264 | 130 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/40067560363), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39921575231) |
+| #266 | 130 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/40067560149), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/39927963941) |
+| #301 | 117 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41045168075) |
+| #313 | 110 | unknown | 3 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044493809) |
+| #314 | 109 | unknown | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044499659) |
+| #316 | 108 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044346756) |
+| #318 | 108 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044364416) |
+| #319 | 108 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044373834) |
+| #320 | 108 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044383543) |
+| #321 | 108 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41044395367) |
+| #328 | 103 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41340121250) |
+| #337 | 81 | unknown | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42269537420) |
+| #338 | 95 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/41687444904) |
+| #373 | 70 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769737114) |
+| #374 | 70 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769741851) |
+| #375 | 2 | unknown | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47980007768) |
+| #377 | 2 | unknown | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47995225659) |
+| #378 | 70 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769969851) |
+| #381 | 2 | unknown | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47987721184) |
+| #394 | 55 | unknown | 52 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453416), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453073), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453097) |
+| #395 | 55 | unknown | 10 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43825565543) |
+| #403 | 52 | dirty | 9 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44245094377), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44245094626), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44245094579) |
+| #417 | 41 | dirty | 18 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44685004544) |
+| #423 | 38 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44875860752) |
+| #428 | 2 | unknown | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47980320612) |
+| #429 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/44928117095) |
+| #430 | 37 | dirty | 80 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594207847), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594207734), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594207683), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594195092), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594195182), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45594195026) |
+| #434 | 37 | unknown | 12 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196412488) |
+| #435 | 37 | unknown | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196422930) |
+| #436 | 37 | unknown | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196428543) |
+| #437 | 37 | unknown | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196438639) |
+| #438 | 37 | unknown | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196446317) |
+| #439 | 37 | unknown | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196453600) |
+| #440 | 37 | unknown | 3 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45196460828) |
+| #441 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45137732309) |
+| #442 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45239669796) |
+| #444 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341735161) |
+| #446 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341847414) |
+| #447 | 2 | behind | 20 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007964236) |
+| #448 | 20 | unknown | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46477196318) |
+| #449 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341863161) |
+| #451 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341872457) |
+| #453 | 37 | unknown | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341882323) |
+| #456 | 26 | unknown | 23 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909269), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909262), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909237) |
+| #472 | 26 | dirty | 30 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138430), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138484), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138439) |
+| #478 | 2 | behind | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007897404) |
+| #481 | 21 | unknown | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46239983345) |
+| #485 | 23 | unknown | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46128167023) |
+| #499 | 17 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46674536807) |
 
 ## Source reconciliation update — 8 December 2026
 
@@ -688,6 +688,23 @@ Collected from GitHub against `main` `790979bd191a2ba2b82b9c0889208607252f69e9`.
   and verified the Draft's manifest-only scope. Fresh full CI is required on
   the reconciled bulk commit. Revert any later manifest edit on this Draft if
   needed. Main's existing application behavior requires no rollback here.
+
+### Current-main sync after independent email release
+
+- Main advanced from `790979bd191a2ba2b82b9c0889208607252f69e9` to
+  `fc7b0db62f0f2190546287a0a46c4cb2d1666e62`. The four new baseline paths
+  do not overlap this Draft's manifest. Its diff remains the manifest only.
+- [Previous bulk CI](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48030683740) passed all eight
+  jobs on `485b3e0f2e33404e884ea26a14c25fba6aa1e15d` with the previous main.
+  Required CI must pass again on this updated Draft.
+- #430 `a5f4c043f83d846da48b32192bc4ee982d3c286c` is represented by
+  #433. The #430 source commit is an ancestor of the #433 release head
+  `7542c242b49405a4a34c142346d528754a857708` with zero unique #430 commits.
+  The #433 main merge `87b726ab6017aadf867528fdecd2d195c1256517` is on main.
+  Physical Windows, printing, QR and phone evidence remains a separate hold.
+- Verification rechecked 460 exact source SHAs, 51 open comparisons and
+  the manifest-only diff. No source head moved or qualified. Roll back any
+  manifest correction with a follow-up on this Draft branch.
 
 ## Daily reconciliation checklist
 

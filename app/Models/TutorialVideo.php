@@ -242,6 +242,15 @@ class TutorialVideo extends Model
         return true; // absolute/external URL — trust it
     }
 
+    public function hasAvailableCaptions(): bool
+    {
+        $path = (string) $this->caption_path;
+
+        return preg_match('~^/(?:videos|storage)/[a-zA-Z0-9_/-]+\.vtt$~D', $path) === 1
+            && in_array($this->caption_language, ['en', 'ur'], true)
+            && is_file(public_path(ltrim($path, '/')));
+    }
+
     /**
      * Group an already-filtered collection by category, in display order.
      * Rows whose local MP4 is missing are dropped here so EVERY display

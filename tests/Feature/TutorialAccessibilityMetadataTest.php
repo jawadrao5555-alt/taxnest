@@ -19,6 +19,7 @@ class TutorialAccessibilityMetadataTest extends TestCase
     protected function tearDown(): void
     {
         @unlink(public_path('videos/synthetic-accessibility-test.mp4'));
+        @unlink(public_path('videos/synthetic-accessibility-test.vtt'));
         parent::tearDown();
     }
 
@@ -52,5 +53,38 @@ class TutorialAccessibilityMetadataTest extends TestCase
         $this->assertStringContainsString('&lt;script&gt;', $html);
         $this->assertStringContainsString('test-build', $html);
         $this->assertStringContainsString('Captions pending',$html);
+    }
+
+    public function test_public_tutorial_reports_captions_pending_if_a_saved_track_file_disappears(): void
+    {
+        $captionPath = '/videos/synthetic-accessibility-test.vtt';
+        $file = public_path(ltrim($captionPath, '/'));
+        file_put_contents($file, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic caption\n");
+        TutorialVideo::create([
+            'slug' => 'synthetic-caption-availability',
+            'title' => 'Synthetic Caption Availability',
+            'product' => 'nestpos',
+            'category' => 'billing',
+            'video_url' => '/videos/synthetic-accessibility-test.mp4',
+            'caption_path' => $captionPath,
+            'caption_language' => 'ur',
+            'transcript' => 'Synthetic transcript stays available.',
+            'is_published' => true,
+            'show_public' => true,
+            'controls_applied' => true,
+        ]);
+
+        $url = '/tutorials?q=Synthetic%20Caption%20Availability';
+        $pending = 'Captions abhi faraham nahin kiye gaye.';
+        $this->get($url)->assertOk()
+            ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
+            ->assertDontSee($pending);
+
+        unlink($file);
+        $this->get($url)->assertOk()
+            ->assertSee('Synthetic Caption Availability')
+            ->assertSee('Synthetic transcript stays available.')
+            ->assertSee($pending)
+            ->assertDontSee($captionPath);
     }
 }

@@ -356,6 +356,44 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->assertSame(1, (int) $shift->refresh()->policy_version_id);
     }
 
+    public function test_resaving_a_future_shift_refreshes_its_effective_policy_snapshot_only_inside_the_workspace(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 07:00:00', 'UTC'));
+        $workspace = $this->workspace('Fictional future roster');
+        $other = $this->workspace('Unrelated future roster');
+        $owner = $this->member($workspace, 'owner');
+        $employee = $this->member($workspace, 'employee');
+        $profile = $this->profile($workspace, $employee, 'Future roster employee');
+        $firstPolicy = $workspace->policyVersions()->create([
+            'version' => 1, 'effective_from' => '2027-01-04',
+            'rules' => ['grace_minutes' => 5, 'absent_after_minutes' => 30],
+        ]);
+        $input = ['employee_id' => $profile->id, 'work_date' => '2027-01-05', 'starts_at' => '09:00', 'ends_at' => '17:00'];
+        $url = '/hr/workspaces/'.$workspace->id.'/shifts';
+
+        $this->actingAs($owner, 'hr')->post($url, $input)->assertRedirect();
+        $shift = HrShiftAssignment::query()->where('organization_id', $workspace->id)->sole();
+        $this->assertSame($firstPolicy->id, (int) $shift->policy_version_id);
+
+        $other->policyVersions()->create([
+            'version' => 1, 'effective_from' => '2027-01-04',
+            'rules' => ['grace_minutes' => 99, 'absent_after_minutes' => 120],
+        ]);
+        $secondPolicy = $workspace->policyVersions()->create([
+            'version' => 2, 'effective_from' => '2027-01-04',
+            'rules' => ['grace_minutes' => 15, 'absent_after_minutes' => 45],
+        ]);
+
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 07:01:00', 'UTC'));
+        $this->post($url, $input)->assertRedirect();
+
+        $this->assertDatabaseCount('hr_shift_assignments', 1);
+        $this->assertSame($secondPolicy->id, (int) $shift->refresh()->policy_version_id);
+        $this->assertSame(15, $shift->grace_minutes);
+        $this->assertSame(45, $shift->absent_after_minutes);
+        $this->assertTrue($shift->updated_at->greaterThan($shift->created_at));
+    }
+
     public function test_approved_attendance_correction_updates_the_report_and_retains_the_original(): void
     {
         $this->travelTo(CarbonImmutable::parse('2027-01-04 03:00:00', 'UTC'));

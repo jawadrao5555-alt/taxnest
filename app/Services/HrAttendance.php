@@ -59,7 +59,11 @@ final class HrAttendance
             $shift = HrShiftAssignment::query()->where('organization_id', $organizationId)
                 ->where('employee_id', $employee->id)->where('work_date', $data['work_date'])->lockForUpdate()->first();
             if ($shift && $shift->starts_at_utc === $attributes['starts_at_utc']
-                && $shift->ends_at_utc === $attributes['ends_at_utc'] && $shift->timezone === $attributes['timezone']) {
+                && $shift->ends_at_utc === $attributes['ends_at_utc']
+                && $shift->timezone === $attributes['timezone']
+                && $shift->grace_minutes === $attributes['grace_minutes']
+                && $shift->absent_after_minutes === $attributes['absent_after_minutes']
+                && (int) $shift->policy_version_id === (int) $attributes['policy_version_id']) {
                 return $shift;
             }
             if ($shift && ($shift->punches()->where('organization_id', $organizationId)->exists()

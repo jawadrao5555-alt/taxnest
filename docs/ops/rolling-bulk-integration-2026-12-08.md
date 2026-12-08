@@ -55,7 +55,7 @@ mean release-ready; the bulk review applies the rules above.
 | #373 | Draft | `5b2ba861ebb2c441d412122fef19a1d7c0654261` | Standalone FBR POS fiscal acknowledgement parity |
 | #374 | Draft | `c3a1f6936e48f2ffc13acfc27d1977655a8472c3` | Shared quarterly and semi-annual billing rollout |
 | #375 | Draft / duplicate current main; exact CI green | `6369d675812de7f5802ccea79fba45d162009959` | FBR POS APK and safe Caller ID setup advice |
-| #377 | Draft / duplicate current main; CI pending | `73fd862a972862783963c348a92a1bd92a88ac94` | Isolated TaxNest ERP hospital demo fixture |
+| #377 | Draft / duplicate current main; exact CI green | `73fd862a972862783963c348a92a1bd92a88ac94` | Isolated TaxNest ERP hospital demo fixture |
 | #378 | Draft | `ca87b15f3c1ec04358f263ff9c94abbaa0214b22` | ERP fiscal flows for FBR POS, PRA POS and DI |
 | #381 | Draft / duplicate current main; exact CI green | `2fd6bdf32c65d3527af5b0e474101385df00a022` | Refresh Rider delivery list after push and reconnect |
 | #394 | Draft | `f68330a7a6c642f940c4760f000403365e438837` | School/Hospital IMS and DI integration |
@@ -77,14 +77,14 @@ mean release-ready; the bulk review applies the rules above.
 | #442 | Draft / plan | `ab88b5f6da42bde12438b84ad213b5436e3f4efb` | FBR SRO 2271 and Annex-C verification |
 | #444 | Draft / phase 1 planning | `5b58fbce7c5cc0447bf1c05072dc6e71ed24f0ee` | Laboratory ERP Phase 1 |
 | #446 | Draft / phase 3 planning | `d4d98b14a616088c39b32af5efcce928b3b697f1` | Laboratory ERP Phase 3 |
-| #447 | Draft / exact CI green; report designer pending | `1fddbcba299b21d04d4615a4d32b9ef48905c2d1` | Laboratory ERP Phase 4 |
-| #448 | Draft | `8ede7a0374110329c58f5699754a218d5735461b` | Laboratory ERP Phase 5 |
+| #447 | Draft / new commit in CI; report designer pending | `2d5d4cda927cbfea6676f5559da41e3c7e2e62b1` | Laboratory ERP Phase 4 |
+| #448 | Draft / reusable panels represented on main; wider Phase 5 pending | `8ede7a0374110329c58f5699754a218d5735461b` | Laboratory ERP Phase 5 |
 | #449 | Draft / phase 6 planning | `4df8b7a5914b5793819f5d088ecc96a2fe9948b1` | Laboratory ERP Phase 6 |
 | #451 | Draft / phase 8 planning | `4dc2974a8992386c04e0b694936ca5257e6a938f` | Laboratory ERP Phase 8 |
 | #453 | Draft / phase 10 planning | `1c4002ee9f1152c052dd7b5023b8e652f077fcd0` | Laboratory ERP Phase 10 |
 | #456 | Draft / already merged duplicate | `475904fb6e0c5d9fa7e545fddf452fbc58489eb1` | DI Phase 4 — per-unit and mixed-rate invoices |
 | #472 | Draft / core represented on main; conflicting residue | `e3a0ca361d30528a635ddbaaeccbce3949723033` | Product Company IDs and Agent pairing |
-| #478 | Draft / exact CI green; acceptance pending | `d6d80f572e80eaf3789941f5b8e8a1bff0cc704b` | TaxNest HR & Attendance commercial release |
+| #478 | Draft / new commit in CI; commercial and device acceptance pending | `ff9f95e3bb4b749b4d79efab4dea78fe69aa15d4` | TaxNest HR & Attendance commercial release |
 | #481 | Draft / synthetic implementation superseded on main | `8eadf05bcdbdf52c3a2d9115ffa7677a6ced743d` | Enterprise 360 Monitor financial projection |
 | #485 | Draft / register | `f7ccccb88a97d7fc51cf11145f04cb61946f7dbf` | Advanced ERP development and release scopes |
 | #499 | Draft / roadmap | `7419cc0e079703e97f09cd2ad76b90a417a5fdd9` | TaxNest Connect roadmap and safety gates |
@@ -596,7 +596,7 @@ Collected from GitHub against `main` `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 | #373 | 68 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769737114) |
 | #374 | 68 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769741851) |
 | #375 | 0 | clean | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47980007768) |
-| #377 | 0 | blocked | 0 | [in_progress](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47995225659) |
+| #377 | 0 | clean | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47995225659) |
 | #378 | 68 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/42769969851) |
 | #381 | 0 | clean | 0 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47987721184) |
 | #394 | 53 | dirty | 52 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453416), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453073), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/43880453097) |
@@ -618,17 +618,39 @@ Collected from GitHub against `main` `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 | #442 | 35 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45239669796) |
 | #444 | 35 | dirty | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341735161) |
 | #446 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341847414) |
-| #447 | 0 | clean | 20 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47979926740) |
+| #447 | 0 | blocked | 20 | [in_progress](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007964236) |
 | #448 | 18 | dirty | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46477196318) |
 | #449 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341863161) |
 | #451 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341872457) |
 | #453 | 35 | behind | 1 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45341882323) |
 | #456 | 24 | dirty | 23 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909269), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909262), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45952909237) |
 | #472 | 24 | dirty | 30 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138430), [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138484), [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/45961138439) |
-| #478 | 0 | clean | 16 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/47980257791) |
+| #478 | 0 | blocked | 16 | [in_progress](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48007897404) |
 | #481 | 19 | dirty | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46239983345) |
 | #485 | 21 | behind | 8 | [success](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46128167023) |
 | #499 | 15 | behind | 2 | [failure](https://github.com/jawadrao5555-alt/taxnest/actions/runs/46674536807) |
+
+## Source reconciliation update — 8 December 2026
+
+- #447 advanced to `2d5d4cda927cbfea6676f5559da41e3c7e2e62b1`. The source branch fixes lookup for
+  decimal-only test codes in Lab formula dependencies. The original designer
+  and clinical acceptance requirements remain open. Fresh CI is linked above.
+- #478 advanced to `ff9f95e3bb4b749b4d79efab4dea78fe69aa15d4`. Retried leave requests now require
+  exactly matching normalized details. Commercial, mobile and device
+  verification remains open. Fresh CI is linked above.
+- #377 `73fd862a972862783963c348a92a1bd92a88ac94` passed all eight required jobs,
+  including validate. It still has zero changed files against current main.
+- #448 `8ede7a0374110329c58f5699754a218d5735461b` remains Draft. All 16 touched
+  paths were compared. Seven file contents match; the runtime files that
+  differ retain every source-added line after whitespace normalization.
+  The shared Phase 5 guide incorporates the panel scope with newer collection
+  centre work. The panel controller landed on `main` through #542. Preserve the
+  newer main implementation, including collection-centre checks, and do not
+  replay the older panel slice. Corporate tariffs, reference-lab routing and
+  inventory still need independent completion and acceptance.
+- This checkpoint changes the manifest only. No runtime conflict resolution
+  or rollback is needed. Revert the manifest commit on the Draft branch if
+  the recorded inventory needs to be rolled back.
 
 ## Daily reconciliation checklist
 

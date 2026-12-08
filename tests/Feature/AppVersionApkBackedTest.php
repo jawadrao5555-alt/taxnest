@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\SystemSetting;
+use App\Services\AndroidWebsiteRelease;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\File;
+use Illuminate\Validation\ValidationException;
 use Tests\Support\FakeApkBuilder;
 use Tests\TestCase;
 
@@ -84,5 +87,51 @@ class AppVersionApkBackedTest extends TestCase
 
         $plus = $this->getJson('/api/caller-app/v1/version?build=plus')->assertOk()->json();
         $this->assertSame('1.4.0', $plus['latest'], 'plus build advertises the matching hosted version');
+    }
+
+    public function test_publication_updates_the_stable_download_and_app_version_without_a_downgrade(): void
+    {
+        $originalStorage = storage_path();
+        $directory = sys_get_temp_dir().'/taxnest-android-release-'.bin2hex(random_bytes(8));
+        File::ensureDirectoryExists($directory);
+        $this->app->useStoragePath($directory);
+        $service = app(AndroidWebsiteRelease::class);
+
+        try {
+            $publish = function (string $version, int $code) use ($directory, $service): array {
+                $apk = FakeApkBuilder::write($directory.'/candidate.apk', $version, $code);
+                $stream = fopen($apk, 'rb');
+                try {
+                    return $service->publish('caller', $stream, filesize($apk), hash_file('sha256', $apk), $version, $code);
+                } finally {
+                    fclose($stream);
+                }
+            };
+
+            SystemSetting::set('caller_app_latest_version', '1.1.0');
+            $this->plantApk('downloads/taxnest-caller.apk', '1.1.0');
+            $this->assertSame('published', $publish('1.4.0', 40)['status']);
+            $this->assertSame('already_current', $publish('1.4.0', 40)['status']);
+            try {
+                $publish('1.3.0', 30);
+                $this->fail('An older signed release must not replace the current release.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('apk', $exception->errors());
+            }
+
+            $this->getJson('/api/app-version?app=caller')->assertOk()->assertJsonPath('latest', '1.4.0');
+            $download = $this->get('/downloads/taxnest-caller.apk')->assertOk()
+                ->assertDownload('taxnest-caller.apk')->assertHeader('X-APK-Version', '1.4.0');
+            $this->assertSame($service->current('caller')['path'], $download->baseResponse->getFile()->getPathname());
+        } finally {
+            $this->app->useStoragePath($originalStorage);
+            File::deleteDirectory($directory);
+        }
+    }
+
+    public function test_publication_requires_a_github_workflow_token(): void
+    {
+        $this->putJson('/api/download-publication/v1/android/caller')->assertUnauthorized();
+        $this->postJson('/api/download-publication/v1/agent')->assertUnauthorized();
     }
 }

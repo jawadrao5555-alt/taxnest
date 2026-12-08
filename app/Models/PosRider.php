@@ -172,7 +172,7 @@ class PosRider extends Model
     /** Released rider-app version (admin-editable); '' = release gate not set. */
     public static function latestAppVersion(): string
     {
-        return trim((string) SystemSetting::get('rider_app_latest_version', ''));
+        return app(\App\Services\AndroidWebsiteRelease::class)->current('rider')['version'];
     }
 
     /**

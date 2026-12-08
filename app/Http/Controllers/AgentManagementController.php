@@ -259,9 +259,31 @@ class AgentManagementController extends Controller
         return $repo;
     }
 
+    private const AGENT_PUBLISHED_VERSION = 'taxnest_agent_published_version';
+
+    private static function releaseCacheKey(?string $version): string
+    {
+        return 'taxnest_agent_latest_release'.($version === null ? '' : ':'.$version);
+    }
+
+    public static function refreshPublishedRelease(string $version): array
+    {
+        $cache = \Illuminate\Support\Facades\Cache::getFacadeRoot();
+        $cache->lock(self::AGENT_PUBLISHED_VERSION.':lock', 10)->block(5, function () use ($cache, $version) {
+            $current = $cache->get(self::AGENT_PUBLISHED_VERSION);
+            if (!is_string($current) || version_compare($version, $current, '>')) {
+                $cache->forever(self::AGENT_PUBLISHED_VERSION, $version);
+            }
+            $cache->forget(self::releaseCacheKey($cache->get(self::AGENT_PUBLISHED_VERSION)));
+        });
+
+        return self::latestReleaseInfo();
+    }
+
     public static function latestReleaseInfo(): array
     {
-        return \Illuminate\Support\Facades\Cache::remember('taxnest_agent_latest_release', 600, function () {
+        $published = \Illuminate\Support\Facades\Cache::get(self::AGENT_PUBLISHED_VERSION);
+        return \Illuminate\Support\Facades\Cache::remember(self::releaseCacheKey($published), 600, function () use ($published) {
             $candidates = [];
 
             // Release assets historically lived in both the public
@@ -272,12 +294,19 @@ class AgentManagementController extends Controller
             // a shop needs an explicit unavailable result, not a fake update.
             foreach (array_unique([self::releaseRepo(), 'jawadrao5555-alt/taxnest']) as $repo) {
                 try {
-                    $resp = \Illuminate\Support\Facades\Http::timeout(6)
-                        ->withHeaders(['Accept' => 'application/vnd.github+json', 'User-Agent' => 'TaxNest'])
-                        ->get('https://api.github.com/repos/' . $repo . '/releases/latest');
+                    $http = \Illuminate\Support\Facades\Http::timeout(6)
+                        ->withHeaders(['Accept' => 'application/vnd.github+json', 'User-Agent' => 'TaxNest']);
+                    $url = 'https://api.github.com/repos/' . $repo . '/releases/';
+                    $resp = $http->get($url.'latest');
                     $tag = (string) $resp->json('tag_name', '');
                     $version = \App\Services\AgentReleaseManifest::versionFromTag($tag);
-                    if (!$resp->successful() || $version === null) {
+                    if ($repo === 'jawadrao5555-alt/taxnest' && $published !== null
+                        && (!$resp->successful() || $version === null || version_compare($version, $published, '<'))) {
+                        $resp = $http->get($url.'tags/v'.$published);
+                        $tag = (string) $resp->json('tag_name', '');
+                        $version = $tag === 'v'.$published ? $published : null;
+                    }
+                    if (!$resp->successful() || $version === null || $resp->json('draft', false) || $resp->json('prerelease', false)) {
                         continue;
                     }
                     $assets = collect($resp->json('assets', []))->map(fn($a) => [
@@ -320,6 +349,9 @@ class AgentManagementController extends Controller
             }
             usort($candidates, fn ($a, $b) => version_compare($b['version'], $a['version']));
             $newestVersion = $candidates[0]['version'];
+            if ($published !== null && version_compare($newestVersion, $published, '<')) {
+                return ['tag' => 'v'.$published, 'assets' => [], 'available' => false, 'reason' => 'release_unavailable'];
+            }
             $newest = array_values(array_filter($candidates, fn ($candidate) => $candidate['version'] === $newestVersion));
             $valid = array_values(array_filter($newest, fn ($candidate) => is_array($candidate['validated'])));
             if ($valid === []) {

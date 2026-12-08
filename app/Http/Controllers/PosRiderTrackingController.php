@@ -1200,15 +1200,11 @@ class PosRiderTrackingController extends Controller
     /** GET /api/rider-app/v1/version — app self-update check (public). */
     public function appVersion()
     {
-        // Task #443: version comes ONLY from the admin-editable SystemSetting
-        // (same release gate as the shell apps' /api/app-version). Empty =
-        // update check disabled — no hardcoded fallback, otherwise old riders
-        // would see an update prompt while the owner is still phone-testing.
         return response()->json([
             'ok' => true,
-            'latest' => trim((string) \App\Models\SystemSetting::get('rider_app_latest_version', '')),
+            'latest' => \App\Models\PosRider::latestAppVersion(),
             'url' => self::APP_DOWNLOAD_URL,
-        ]);
+        ])->header('Cache-Control', 'no-store');
     }
 
     /** POST /api/rider-app/v1/logout */

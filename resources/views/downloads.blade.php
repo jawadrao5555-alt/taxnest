@@ -10,38 +10,30 @@
     $zipAsset = $agentAvailable ? ($release['zip'] ?? null) : null;
     $fmtMb = fn($bytes) => $bytes ? number_format($bytes / 1048576, 1) . ' MB' : null;
 
-    $posApkPath = public_path('downloads/taxnest-pos.apk');
-    $riderApkPath = public_path('downloads/taxnest-rider.apk');
-    $fbrPosApkPath = public_path('downloads/taxnest-fbr-pos.apk');
-    $fbrPosApkVersion = trim((string) \App\Models\SystemSetting::get('fbrpos_app_latest_version', ''));
-    $fbrPosApkVisible = $fbrPosApkVersion !== '' && is_file($fbrPosApkPath);
-    $diApkPath = public_path('downloads/taxnest-di.apk');
-    $posApkSize = is_file($posApkPath) ? $fmtMb(filesize($posApkPath)) : null;
-    $posApkVersion = trim((string) \App\Models\SystemSetting::get('pos_app_latest_version', ''));
-    $riderApkSize = is_file($riderApkPath) ? $fmtMb(filesize($riderApkPath)) : null;
-    $riderApkVersion = trim((string) \App\Models\SystemSetting::get('rider_app_latest_version', ''));
-    // DI card: only show when both the APK file exists AND di_app_latest_version is set.
-    // This lets us scp the file and owner-test before anything is customer-visible.
-    $diApkVersion = trim((string) \App\Models\SystemSetting::get('di_app_latest_version', ''));
-    $diApkSize = ($diApkVersion !== '' && is_file($diApkPath)) ? $fmtMb(filesize($diApkPath)) : null;
-    $diApkVisible = $diApkVersion !== '' && is_file($diApkPath);
-    // Waiter card (Task #463): same gating pattern as DI — only visible when both
-    // the APK file exists AND waiter_app_latest_version is set in admin settings.
-    $waiterApkPath = public_path('downloads/taxnest-waiter.apk');
-    $waiterApkVersion = trim((string) \App\Models\SystemSetting::get('waiter_app_latest_version', ''));
-    $waiterApkSize = ($waiterApkVersion !== '' && is_file($waiterApkPath)) ? $fmtMb(filesize($waiterApkPath)) : null;
-    $waiterApkVisible = $waiterApkVersion !== '' && is_file($waiterApkPath);
-    // Caller ID card (Task 1039): same gating pattern as DI/waiter — only visible
-    // when BOTH the APK file exists AND caller_app_latest_version is set, so the
-    // owner can phone-test the beta before anything is customer-visible.
-    //
-    $callerApkPath = public_path('downloads/taxnest-caller.apk');
-    $callerApkVersion = trim((string) \App\Models\SystemSetting::get('caller_app_latest_version', ''));
-    $callerApkSize = ($callerApkVersion !== '' && is_file($callerApkPath)) ? $fmtMb(filesize($callerApkPath)) : null;
-    $callerApkVisible = $callerApkVersion !== '' && is_file($callerApkPath);
-    $callerPlusApkPath = public_path('downloads/taxnest-caller-plus.apk');
-    $callerPlusApkVersion = trim((string) \App\Models\SystemSetting::get('caller_app_plus_latest_version', ''));
-    $callerPlusApkVisible = $callerPlusApkVersion !== '' && is_file($callerPlusApkPath);
+    $apkReleases = app(\App\Services\AndroidWebsiteRelease::class);
+    $android = [];
+    foreach (array_keys(\App\Support\TaxNestDownloads::ANDROID) as $key) {
+        $android[$key] = $apkReleases->current($key);
+    }
+
+    $posApkVersion = $android['pos']['version'];
+    $posApkSize = is_file($android['pos']['path']) ? $fmtMb(filesize($android['pos']['path'])) : null;
+    $riderApkVersion = $android['rider']['version'];
+    $riderApkSize = is_file($android['rider']['path']) ? $fmtMb(filesize($android['rider']['path'])) : null;
+    $fbrPosApkPath = $android['fbrpos']['path'];
+    $fbrPosApkVersion = $android['fbrpos']['version'];
+    $fbrPosApkVisible = $android['fbrpos']['visible'];
+    $diApkVersion = $android['di']['version'];
+    $diApkVisible = $android['di']['visible'];
+    $diApkSize = $diApkVisible ? $fmtMb(filesize($android['di']['path'])) : null;
+    $waiterApkVersion = $android['waiter']['version'];
+    $waiterApkVisible = $android['waiter']['visible'];
+    $waiterApkSize = $waiterApkVisible ? $fmtMb(filesize($android['waiter']['path'])) : null;
+    $callerApkVersion = $android['caller']['version'];
+    $callerApkVisible = $android['caller']['visible'];
+    $callerApkSize = $callerApkVisible ? $fmtMb(filesize($android['caller']['path'])) : null;
+    $callerPlusApkVersion = $android['caller_plus']['version'];
+    $callerPlusApkVisible = $android['caller_plus']['visible'];
 @endphp
 <!DOCTYPE html>
 <html lang="en" class="scroll-smooth">

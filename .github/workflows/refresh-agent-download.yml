@@ -1,0 +1,42 @@
+name: Refresh published Windows Agent download
+
+on:
+  workflow_run:
+    workflows: [Build PRA Agent (Windows)]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  refresh:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the published build's exact version
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          set -euo pipefail
+          sha="${BUILD_TITLE#Build PRA Agent — }"
+          [[ "$BUILD_TITLE" == "Build PRA Agent — $sha" && "$sha" =~ ^[a-f0-9]{40}$ ]]
+          version="$(gh api "repos/$GITHUB_REPOSITORY/contents/pra-agent/package.json?ref=$sha" --jq .content | base64 -d | jq -er .version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Refresh the verified website inventory
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          token="$(curl --fail --silent --show-error \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=taxnest-download-publication" | jq -er .value)"
+          payload="$(jq -n --arg version "$VERSION" '{version:$version}')"
+          curl --fail --silent --show-error \
+            --retry 4 --retry-delay 4 --max-time 45 \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            --data-binary "$payload" https://taxnest.pk/api/download-publication/v1/agent

@@ -100,6 +100,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // silently no-op.
         $middleware->web(append: [
             \App\Http\Middleware\RestoreSessionBoundary::class,
+            \App\Http\Middleware\CanonicalGuestEntry::class,
             \App\Http\Middleware\CompanySessionGeneration::class,
             \App\Http\Middleware\ReadOnlyImpersonation::class,
             \App\Http\Middleware\LogImpersonatedWrites::class,

@@ -3,7 +3,7 @@
     android:id="@+id/mainRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F6F8F9"
+    android:background="#EDF3F3"
     android:fillViewport="true">
 
     <LinearLayout
@@ -21,7 +21,7 @@
             <ImageView
                 android:layout_width="44dp"
                 android:layout_height="44dp"
-                android:src="@drawable/ic_caller"
+                android:src="@mipmap/ic_launcher"
                 android:contentDescription="@string/app_name" />
 
             <LinearLayout
@@ -34,7 +34,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/app_name"
+                    android:text="@string/launcher_label"
                     android:textSize="17sp"
                     android:textStyle="bold"
                     android:textColor="#0A4D5C" />
@@ -85,7 +85,7 @@
             android:layout_marginTop="14dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:background="#FEF3C7"
+            android:background="@drawable/update_card"
             android:padding="12dp"
             android:visibility="gone">
 
@@ -101,7 +101,7 @@
             <Button
                 android:id="@+id/updateBtn"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
+                android:layout_height="48dp"
                 android:text="@string/update_btn"
                 android:textSize="13sp"
                 android:textColor="#FFFFFF"
@@ -111,10 +111,11 @@
         <!-- Status card -->
         <TextView
             android:id="@+id/statusText"
+            android:accessibilityLiveRegion="polite"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:background="#FFFFFF"
+            android:background="@drawable/surface_card"
             android:padding="16dp"
             android:textSize="15sp"
             android:textStyle="bold"
@@ -136,7 +137,7 @@
             android:text="@string/perm_btn"
             android:textSize="14sp"
             android:textColor="#FFFFFF"
-            android:backgroundTint="#0A4D5C" />
+            android:background="@drawable/action_primary" />
 
         <TextView
             android:id="@+id/batteryRow"
@@ -154,7 +155,7 @@
             android:text="@string/battery_btn"
             android:textSize="14sp"
             android:textColor="#FFFFFF"
-            android:backgroundTint="#0A4D5C" />
+            android:background="@drawable/action_primary" />
 
         <!-- LAN Mode (v1.7.0): shop ke apne PC se juRne ka raasta. Yahan is
              liye ke internet band hone par asal sawal yehi hota hai —

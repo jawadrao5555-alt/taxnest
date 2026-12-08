@@ -124,7 +124,7 @@ final class HealthLabFormula
             }
             $dependencies[$dependency['code']] = $dependency;
         }
-        if (array_keys($dependencies) !== $expectedCodes) {
+        if (array_column($dependencies, 'code') !== $expectedCodes) {
             self::invalid('formula', 'formula_invalid');
         }
 

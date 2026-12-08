@@ -1077,7 +1077,7 @@ class HealthLabWorkflowTest extends TestCase
         ]);
 
         $this->actingAs($owner, 'health');
-        foreach ([['A', 'Synthetic source A'], ['B', 'Synthetic source B']] as [$code, $name]) {
+        foreach ([['A', 'Synthetic source A'], ['102', 'Synthetic source 102']] as [$code, $name]) {
             $this->post(route('health.lab.catalogue.store'), [
                 'code' => $code, 'name' => $name, 'price' => '10.00', 'is_active' => true,
             ])->assertRedirect(route('health.lab.catalogue'));
@@ -1091,15 +1091,15 @@ class HealthLabWorkflowTest extends TestCase
             'code' => 'DERIVED', 'name' => 'Synthetic derived result', 'price' => '15.00',
             'range_low' => '5', 'range_high' => '12', 'critical_low' => '2', 'critical_high' => '20',
             'range_unit' => 'mmol/L',
-            'formula_expression' => '({A} + {B}) / 2', 'formula_scale' => 2, 'formula_unit' => 'mmol/L',
+            'formula_expression' => '({A} + {102}) / 2', 'formula_scale' => 2, 'formula_unit' => 'mmol/L',
             'is_active' => true,
         ])->assertRedirect(route('health.lab.catalogue'));
-        $tests = HealthLabTest::query()->whereIn('code', ['A', 'B', 'DERIVED'])->get()->keyBy('code');
+        $tests = HealthLabTest::query()->whereIn('code', ['A', '102', 'DERIVED'])->get()->keyBy('code');
         $derived = $tests['DERIVED'];
-        $this->assertSame([['code' => 'A', 'test_id' => $tests['A']->id], ['code' => 'B', 'test_id' => $tests['B']->id]],
+        $this->assertSame([['code' => 'A', 'test_id' => $tests['A']->id], ['code' => '102', 'test_id' => $tests['102']->id]],
             $derived->formula_definition['dependencies']);
         $this->get(route('health.lab.catalogue'))->assertOk()
-            ->assertSee('Derived formula')->assertSee('({A} + {B}) / 2');
+            ->assertSee('Derived formula')->assertSee('({A} + {102}) / 2');
 
         $this->postJson(route('health.lab.catalogue.store'), [
             'code' => 'NESTED', 'name' => 'Nested formula', 'price' => '10.00',
@@ -1123,10 +1123,10 @@ class HealthLabWorkflowTest extends TestCase
 
         $this->patch(route('health.lab.catalogue.update', $derived), [
             'code' => 'DERIVED', 'name' => 'Synthetic derived result', 'price' => '15.00',
-            'formula_expression' => '{A} + {B}', 'formula_scale' => 3, 'formula_unit' => 'changed',
+            'formula_expression' => '{A} + {102}', 'formula_scale' => 3, 'formula_unit' => 'changed',
             'is_active' => true,
         ])->assertRedirect(route('health.lab.catalogue'));
-        $this->assertSame('({A} + {B}) / 2', $formulaItem->fresh()->formula_definition['expression']);
+        $this->assertSame('({A} + {102}) / 2', $formulaItem->fresh()->formula_definition['expression']);
 
         $this->actingAs($technician, 'health');
         foreach ($items as $item) {
@@ -1149,7 +1149,7 @@ class HealthLabWorkflowTest extends TestCase
             'expected_version' => 0,
         ])->assertUnprocessable()->assertJsonValidationErrors('formula');
 
-        foreach (['A' => '10', 'B' => '4'] as $code => $value) {
+        foreach (['A' => '10', '102' => '4'] as $code => $value) {
             $item = $items[$code];
             $specimen = $item->specimens()->sole();
             $this->post(route('health.lab.orders.result', [$order, $item]), [
@@ -1214,11 +1214,11 @@ class HealthLabWorkflowTest extends TestCase
         $this->assertSame(2, $formulaRevision->revision);
         $this->assertSame('9.00', $formulaRevision->value);
 
-        $sourceB = $items['B'];
+        $sourceB = $items['102'];
         $this->post(route('health.lab.orders.result', [$order, $sourceB]), [
             'specimen_id' => $sourceB->specimens()->sole()->id,
             'expected_revision' => 1, 'expected_version' => 1, 'value' => '6',
-            'amendment_reason' => 'Synthetic corrected source B',
+            'amendment_reason' => 'Synthetic corrected source 102',
         ])->assertRedirect();
         $sourceBRevision = $sourceB->results()->first();
         $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $sourceB]), [
@@ -1231,7 +1231,7 @@ class HealthLabWorkflowTest extends TestCase
         $this->actingAs($technician, 'health')->post($formulaRoute, [
             'specimen_id' => $formulaSpecimen->id,
             'expected_revision' => 2, 'expected_version' => 1,
-            'amendment_reason' => 'Source B was corrected',
+            'amendment_reason' => 'Source 102 was corrected',
         ])->assertRedirect();
         $formulaRevision->refresh();
         $this->assertSame(2, $formulaRevision->version);

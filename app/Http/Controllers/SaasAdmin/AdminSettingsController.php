@@ -373,24 +373,19 @@ class AdminSettingsController extends Controller
      * SMTP settings are wrong — this button surfaces the ACTUAL transport
      * error in the flash banner so a bad config is diagnosable in one click.
      */
-    public function sendTestEmail()
+    public function sendTestEmail(Request $request)
     {
         $admin = AdminUser::requireSensitiveConfigurationAdministrator();
-        $email = trim((string) ($admin->email ?? ''));
+        $validated = $request->validate(['test_recipient' => ['nullable', 'string', 'max:254', 'email:rfc']]);
+        $email = $validated['test_recipient'] ?? trim((string) ($admin->email ?? ''));
 
-        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        if (!isset($validated['test_recipient']) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             return back()->with('error', 'Your admin account has no valid email address to send the test to.');
         }
 
         $mailer = (string) config('mail.default');
-        $host = (string) config('mail.mailers.smtp.host');
-        $port = (string) config('mail.mailers.smtp.port');
-
         $body = "This is a TaxNest email delivery test.\n\n"
-            . 'Triggered by: ' . ($admin->name ?? 'Admin') . " ({$email})\n"
-            . 'Server time: ' . now()->format('d M Y, h:i A T') . "\n"
-            . "Mailer: {$mailer}" . ($mailer === 'smtp' ? " ({$host}:{$port})" : '') . "\n\n"
-            . 'If you are reading this, outgoing email from the server is working.';
+            . 'Sent at: ' . now()->format('d M Y, h:i A T');
 
         try {
             Mail::raw($body, function ($m) use ($email) {

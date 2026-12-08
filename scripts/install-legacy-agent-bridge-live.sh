@@ -55,6 +55,8 @@ cat > "$TMP_HTTP" <<'APACHE'
     <Directory /var/www/taxnest/public/.well-known/acme-challenge>
         AllowOverride None
         Options None
+        # Serve ACME tokens directly even when the parent app enables rewriting.
+        RewriteEngine Off
         Require all granted
     </Directory>
 
@@ -97,6 +99,8 @@ cat > "$TMP_FINAL" <<'APACHE'
     <Directory /var/www/taxnest/public/.well-known/acme-challenge>
         AllowOverride None
         Options None
+        # Serve ACME tokens directly even when the parent app enables rewriting.
+        RewriteEngine Off
         Require all granted
     </Directory>
 

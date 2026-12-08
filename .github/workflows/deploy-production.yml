@@ -230,6 +230,7 @@ jobs:
           EXPECTED_SHA: ${{ steps.resolve.outputs.sha }}
           PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
           LIVE_QA_PASS: ${{ secrets.LIVE_QA_PASS }}
+          LIVE_QA_LOGIN: ${{ vars.LIVE_QA_LOGIN }}
           LIVE_URL: https://taxnest.pk
           LIVE_VERIFY_PROFILE: extended
         run: bash scripts/ci-live-verify.sh

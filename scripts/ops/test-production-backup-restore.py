@@ -287,6 +287,17 @@ esac
                 self.assert_rejected(result, "database dump structure is unsafe or incomplete")
                 self.assertFalse(scratch_created)
 
+    def test_same_line_database_switch_cannot_reach_scratch_creation(self):
+        for switch in (b"USE `taxnest`", b"CREATE DATABASE `taxnest`", b"DROP DATABASE `taxnest`"):
+            with self.subTest(switch=switch):
+                sql = (
+                    b"-- MariaDB dump 10.19\n"
+                    b"CREATE TABLE `migrations` (`id` int); " + switch + b";\n"
+                )
+                result, scratch_created = self.run_mock_restore("migrations\t1\ninvoices\t2\n", sql=sql)
+                self.assert_rejected(result, "database dump structure is unsafe or incomplete")
+                self.assertFalse(scratch_created)
+
     def test_restore_rejects_incomplete_or_ambiguous_count_manifest_before_create(self):
         for inventory in (
             "",

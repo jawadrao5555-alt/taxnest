@@ -217,7 +217,11 @@ if ! gzip -dc -- "$dump" | LC_ALL=C awk '
     NR == 1 && $0 !~ /^-- (MySQL|MariaDB) dump [0-9]/ { bad = 1 }
     {
         statement = toupper($0)
-        if (statement ~ /^[[:space:]]*(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE)([[:space:]]|`)/ || statement ~ /^[[:space:]]*\\[.]/) bad = 1
+        # A dump line can contain more than one SQL statement. Checking only
+        # its beginning allows a switch after a valid CREATE TABLE to escape
+        # the named scratch database. The backup format does not need such
+        # switches, so fail closed before creating the scratch database.
+        if (statement ~ /(^|;[[:space:]]*)(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE)([[:space:]]|`)/ || statement ~ /^[[:space:]]*\\[.]/) bad = 1
         # MySQL and MariaDB execute versioned comments, including statements
         # split over lines. A database switch there would escape the selected
         # scratch database even though a plain line-start scan accepts it.

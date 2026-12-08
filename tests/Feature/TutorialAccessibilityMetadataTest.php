@@ -43,6 +43,13 @@ class TutorialAccessibilityMetadataTest extends TestCase
         $this->assertFalse($v->show_public);
         $this->assertSame('admin', $v->min_role);
         $this->actingAs($admin, 'admin')->postJson('/admin/tutorial-videos/'.$v->id.'/metadata', ['caption_path' => 'https://external.example/video.vtt', 'superseded' => false])->assertUnprocessable();
+
+        $captionPath = '/videos/synthetic-accessibility-test.vtt';
+        file_put_contents(public_path(ltrim($captionPath, '/')), 'not a WebVTT track');
+        $this->actingAs($admin, 'admin')->postJson('/admin/tutorial-videos/'.$v->id.'/metadata', [
+            'caption_path' => $captionPath, 'caption_language' => 'ur', 'superseded' => false,
+        ])->assertUnprocessable();
+        $this->assertNull($v->fresh()->caption_path);
     }
 
     public function test_metadata_view_escapes_transcript_and_preserves_missing_caption_truth(): void
@@ -79,6 +86,11 @@ class TutorialAccessibilityMetadataTest extends TestCase
         $this->get($url)->assertOk()
             ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
             ->assertDontSee($pending);
+
+        file_put_contents($file, '');
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+        file_put_contents($file, 'not a WebVTT track');
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
 
         unlink($file);
         $this->get($url)->assertOk()

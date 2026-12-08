@@ -245,10 +245,22 @@ class TutorialVideo extends Model
     public function hasAvailableCaptions(): bool
     {
         $path = (string) $this->caption_path;
+        if (preg_match('~^/(?:videos|storage)/[a-zA-Z0-9_/-]+\.vtt$~D', $path) !== 1
+            || ! in_array($this->caption_language, ['en', 'ur'], true)) {
+            return false;
+        }
 
-        return preg_match('~^/(?:videos|storage)/[a-zA-Z0-9_/-]+\.vtt$~D', $path) === 1
-            && in_array($this->caption_language, ['en', 'ur'], true)
-            && is_file(public_path(ltrim($path, '/')));
+        $file = public_path(ltrim($path, '/'));
+        if (! is_file($file) || ! is_readable($file)) {
+            return false;
+        }
+
+        // A file name alone is not caption evidence. A truncated or incorrect
+        // upload must leave the visible "captions pending" status intact.
+        $header = @file_get_contents($file, false, null, 0, 16);
+
+        return is_string($header)
+            && preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|\r?\n|$)/', $header) === 1;
     }
 
     /**

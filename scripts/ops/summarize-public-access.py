@@ -137,6 +137,14 @@ def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
     return report
 
 
+class SingleBound(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        # A later bound must never silently shorten the required observation window.
+        if getattr(namespace, self.dest) is not None:
+            parser.error("Repeated coverage option")
+        setattr(namespace, self.dest, values)
+
+
 class PrivateParser(argparse.ArgumentParser):
     def error(self, message):
         self.exit(2, "Invalid options. See --help.\n")
@@ -144,9 +152,9 @@ class PrivateParser(argparse.ArgumentParser):
 
 if __name__ == "__main__":
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--max-gap-seconds", type=int, help="Largest allowed interval including jitter")
-    parser.add_argument("--as-of", help="Review cutoff with UTC offset, required with --max-gap-seconds")
-    parser.add_argument("--since", help="Expected start with UTC offset, strictly before --as-of, requires both coverage options")
+    parser.add_argument("--max-gap-seconds", action=SingleBound, type=int, help="Largest allowed interval including jitter")
+    parser.add_argument("--as-of", action=SingleBound, help="Review cutoff with UTC offset, required with --max-gap-seconds")
+    parser.add_argument("--since", action=SingleBound, help="Expected start with UTC offset, strictly before --as-of, requires both coverage options")
     args = parser.parse_args()
     try:
         report = summarize(sys.stdin, args.max_gap_seconds, args.as_of, args.since)

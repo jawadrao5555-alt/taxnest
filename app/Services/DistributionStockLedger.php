@@ -161,7 +161,12 @@ final class DistributionStockLedger
             abort_unless($unit, 404);
             // SQLite can retain fractional or mixed text in an integer column.
             // Never silently truncate a conversion in an exact receipt preview.
-            $factor = filter_var($unit->base_units_per_unit, FILTER_VALIDATE_INT);
+            // Reject floats before filter_var converts them to strings. PHP's
+            // display precision can round a near-integer conversion to a whole unit.
+            $rawFactor = $unit->base_units_per_unit;
+            $factor = is_int($rawFactor) || is_string($rawFactor)
+                ? filter_var($rawFactor, FILTER_VALIDATE_INT)
+                : false;
             if ($factor === false || $factor < 1) {
                 throw ValidationException::withMessages(['lines' => 'The unit conversion is unavailable.']);
             }

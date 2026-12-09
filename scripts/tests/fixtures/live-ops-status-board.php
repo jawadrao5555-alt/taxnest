@@ -38,4 +38,8 @@ if (isset($argv[1])) {
     $dailyEvidence['history'] = json_decode($argv[1], true, 512, JSON_THROW_ON_ERROR);
 }
 
+if (isset($argv[2])) {
+    $dailyEvidence['samples'] = json_decode($argv[2], true, 512, JSON_THROW_ON_ERROR);
+}
+
 echo view('saas-admin.live-ops.daily-status-board', compact('report', 'dailyEvidence'))->render();

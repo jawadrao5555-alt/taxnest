@@ -1,7 +1,18 @@
 @php
     $opsData = $report['data'];
     $verifiedAt = \Illuminate\Support\Carbon::parse($report['timestamp'])->timezone('Asia/Karachi')->format('Y-m-d H:i').' PKT';
-    $latestSample = collect($dailyEvidence['samples'] ?? [])->last();
+    $sampleDays = collect($dailyEvidence['samples'] ?? []);
+    $observed = $sampleDays->sum('observed');
+    $expected = $sampleDays->sum('expected');
+    $missing = $sampleDays->sum('missing');
+    $unknownDays = $sampleDays->filter(fn ($day) => ($day['coverage_status'] ?? 'No Data') === 'No Data')->count();
+    $coverageStatus = match (true) {
+        $missing > 0 || $sampleDays->contains('coverage_status', 'Attention') => 'Attention',
+        $sampleDays->isEmpty() || $unknownDays > 0 => 'No Data',
+        $expected === 0 => 'Not Applicable',
+        $observed === $expected => 'Healthy',
+        default => 'Attention',
+    };
     $probeDays = collect(data_get($dailyEvidence, 'history.days', []));
     $probeFailed = $probeDays->sum(fn ($day) => (int) ($day['failed'] ?? 0));
     $probeMissing = $probeDays->sum(fn ($day) => (int) ($day['missing'] ?? 0));
@@ -42,12 +53,13 @@
         ],
         [
             'name' => 'Five-minute coverage',
-            'status' => $latestSample['coverage_status'] ?? 'No Data',
-            'detail' => $latestSample
-                ? (($latestSample['observed'] ?? 0).'/'.($latestSample['expected'] ?? 0).' completed post-start slots; '.($latestSample['missing'] ?? 0).' missing. Earlier unavailable slots excluded.')
-                : 'No retained collector coverage.',
+            'status' => $coverageStatus,
+            'detail' => $sampleDays->isEmpty()
+                ? 'No retained collector coverage.'
+                : "Selected dates: $observed/$expected completed post-start slots, $missing missing. Earlier unavailable slots excluded."
+                    .($unknownDays ? " $unknownDays ".($unknownDays === 1 ? 'day' : 'days').' without coverage data.' : ''),
             'source' => 'Scheduled platform collector',
-            'verified' => $latestSample['last_verified_at'] ?? 'Not verified',
+            'verified' => $sampleDays->max('last_verified_at') ?? 'Not verified',
             'link' => '#availability-history',
         ],
     ];

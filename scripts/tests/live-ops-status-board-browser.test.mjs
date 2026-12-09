@@ -66,3 +66,35 @@ test('Public probe status requires complete observed evidence', async t => {
         }
     }
 });
+
+test('Five-minute coverage includes the full selected range', async t => {
+    const {browser} = await launchLocalBrowser();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const verified = '2026-12-08 23:55:00 Asia/Karachi';
+    const complete = {coverage_status:'Healthy', observed:2, expected:2, missing:0, last_verified_at:verified};
+    const gap = {coverage_status:'Attention', observed:0, expected:1, missing:1};
+    const expired = {coverage_status:'No Data', observed:0, expected:0, missing:0};
+    const beforeStart = {...expired, coverage_status:'Not Applicable'};
+    for (const [samples, status, detail, time] of [
+        [[gap, complete], 'Attention', '2/3 completed post-start slots, 1 missing', verified],
+        [[complete, gap], 'Attention', '2/3 completed post-start slots, 1 missing', verified],
+        [[expired, complete], 'No Data', '1 day without coverage data', verified],
+        [[beforeStart, complete], 'Healthy', '2/2 completed post-start slots, 0 missing', verified],
+        [[beforeStart], 'Not Applicable', '0/0 completed post-start slots', 'Not verified'],
+        [[], 'No Data', 'No retained collector coverage', 'Not verified'],
+    ]) {
+        const result = spawnSync(php, [...phpArgs, fixture, '{}', JSON.stringify(samples)], {
+            cwd: ROOT, encoding: 'utf8',
+            env: {...process.env, APP_ENV:'testing', APP_KEY:'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='},
+        });
+        assert.equal(result.status, 0, result.stderr);
+        await page.setContent(result.stdout);
+        const card = page.locator('article').filter({hasText:'Five-minute coverage'});
+        assert.equal(await card.locator('span').innerText(), status);
+        assert.ok((await card.innerText()).includes(detail));
+        assert.ok((await card.innerText()).includes(time));
+        assert.equal(await card.locator('..').locator('h3').innerText(),
+            status === 'Healthy' ? 'What is working' : 'What needs attention');
+    }
+});

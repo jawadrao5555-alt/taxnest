@@ -4,9 +4,13 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · browser installer only
+
+Source #447 `ddd8e97c0847745e9029d15a49404046cfe80531`, parent `9d9718fbd5faa49cfc5eb7f1fe80846d9237ae59`. Take only the installer and its synthetic regression test, with original modes. No conflict. Lab acceptance stays separate. On this parent the stale Ubuntu package fixture failed with exit 17. With these exact files all six scenarios passed and the diff was clean (#403 comment 7561278005). Only Actions retries a matching apt 404 once after a signed index refresh. Persistent errors still fail. No workflow, runtime, migration or notice changes. Revert this commit to restore prior installer behaviour. Require fresh combined CI. Future planning exclusion now covers #579 through #617.
+
 ## Current owner decision · 9 December · product notices
 
-This supersedes earlier zero-publication instructions below. The owner permits relevant notices through the normal protected release. No policy change, skip, replay or independent production action. Recheck the final diff and recipients after every integration. Keep #579–#614 on their separate future hold.
+This supersedes earlier zero-publication instructions below. The owner permits relevant notices through the normal protected release. No policy change, skip, replay or independent production action. Recheck the final diff and recipients after every integration. Keep #579–#617 on their separate future hold.
 
 On parent 460a594601e0b5c38ee035a13e6f820ecf3d96f9 the committed copy repeated the prior printer release. Replace it with one ordinary bell notice for the verified shared PRA POS and FBR POS change. The existing wire value `all` selects exactly those two panels in AppUpdate::scopeForCompany. Both layouts changed for every business category. DI, HR-only and unrelated products do not receive it. Never append narrower benefits to this shared text. No migration or additional notification channel. The English, Urdu and Roman Urdu display copies share the original stored identity and read history. Do not publish a second Admin copy.
 

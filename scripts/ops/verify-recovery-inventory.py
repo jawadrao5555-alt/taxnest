@@ -6,10 +6,11 @@ connects to a database, reads application secrets, or contacts storage.
 
 Supply a sanitized UTF-8 TSV on stdin or by path, without a header. Each row
 contains a set ID, UTC capture time (YYYY-MM-DDTHH:MM:SSZ), scope, location,
-byte count, lowercase SHA-256 and relative member name. Provide one source
-and one offsite row per required scope. Use --max-age-hours for the approved
-age limit. A pass verifies metadata consistency only. Verify the actual copies
-and rehearse restoration independently before treating them as recoverable.
+unsigned 64-bit byte count, lowercase SHA-256 and relative member name.
+Provide one source and one offsite row per required scope. Use --max-age-hours
+for the approved age limit. A pass verifies metadata consistency only.
+Verify the actual copies and rehearse restoration independently before
+treating them as recoverable.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 TOKEN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 CAPTURED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 FUTURE_SKEW = timedelta(minutes=5)
+MAX_BYTE_COUNT = str((1 << 64) - 1)
 
 
 def fail(message: str) -> None:
@@ -96,9 +98,15 @@ def parse(
             fail(f"line {line_number}: invalid recovery location")
         if not size_text.isascii() or not size_text.isdecimal():
             fail(f"line {line_number}: invalid byte count")
-        size = int(size_text)
-        if size <= 0:
+        # Strip leading zeros and bound the value before integer conversion.
+        decimal_size = size_text.lstrip("0")
+        if not decimal_size:
             fail(f"line {line_number}: recovery member is empty")
+        if len(decimal_size) > len(MAX_BYTE_COUNT) or (
+            len(decimal_size) == len(MAX_BYTE_COUNT) and decimal_size > MAX_BYTE_COUNT
+        ):
+            fail(f"line {line_number}: byte count exceeds the unsigned 64-bit range")
+        size = int(decimal_size)
         if not SHA256.fullmatch(digest):
             fail(f"line {line_number}: invalid sha256")
         validate_name(name)
@@ -148,8 +156,14 @@ def validate(
     return age
 
 
+class InventoryParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        # Default argparse errors can echo private inventory paths or values.
+        super().error("supply --max-age-hours once as an integer and at most one inventory path")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(
+    parser = InventoryParser(
         description="Validate sanitized recovery coverage and source/offsite parity."
     )
     parser.add_argument(
@@ -160,14 +174,18 @@ def main() -> int:
     parser.add_argument(
         "--max-age-hours",
         required=True,
+        action="append",
         type=int,
         help="Fail when the coherent recovery set is older than this explicit recovery policy.",
     )
     args = parser.parse_args()
+    if len(args.max_age_hours) != 1:
+        parser.error("ambiguous recovery age policy")
+    max_age_hours = args.max_age_hours[0]
     try:
-        if args.max_age_hours <= 0 or args.max_age_hours > 87600:
+        if max_age_hours <= 0 or max_age_hours > 87600:
             fail("max age hours must be between 1 and 87600")
-        if args.inventory:
+        if args.inventory is not None:
             with open(args.inventory, encoding="utf-8", newline="") as handle:
                 lines = handle.readlines()
         else:
@@ -175,7 +193,7 @@ def main() -> int:
             sys.stdin.reconfigure(encoding="utf-8", errors="strict", newline="")
             lines = sys.stdin.readlines()
         records, recovery_set, captured_at = parse(lines)
-        age = validate(records, captured_at, args.max_age_hours)
+        age = validate(records, captured_at, max_age_hours)
     except (OSError, UnicodeError):
         print("ERROR: cannot read inventory as UTF-8", file=sys.stderr)
         return 1

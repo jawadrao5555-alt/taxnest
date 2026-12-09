@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -252,6 +253,51 @@ class InventoryTest(unittest.TestCase):
         result = self.run_inventory(noncanonical)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must be canonical UTC", result.stderr)
+
+    def test_byte_count_is_bounded_and_leading_zeros_are_numeric(self):
+        for size, expected in (
+            ("18446744073709551615", None),
+            ("00018446744073709551615", None),
+            ("0" * 5000 + "1", None),
+            ("18446744073709551616", "byte count exceeds the unsigned 64-bit range"),
+            ("9" * 5000, "byte count exceeds the unsigned 64-bit range"),
+            ("0" * 5000, "recovery member is empty"),
+        ):
+            with self.subTest(label=size[-24:], digits=len(size)):
+                rows = fixture()
+                rows[:2] = [row.replace("\t1\t", f"\t{size}\t", 1) for row in rows[:2]]
+                result = self.run_inventory(rows)
+                self.assertEqual(result.returncode, 1 if expected else 0, result.stderr)
+                if expected:
+                    self.assertIn(expected, result.stderr)
+                    self.assertNotIn("PASS", result.stdout)
+                    self.assertNotIn(size, result.stderr)
+
+    def test_rejects_ambiguous_policy_and_bad_arguments_without_echo(self):
+        data = "\n".join(fixture(captured=captured_at(48))) + "\n"
+        for args in (
+            ["--max-age-hours", "24", "--max-age-hours=72"],
+            ["--max-age-hours=72", "--max-age-hours", "24"],
+            ["--max-age-hours", "private-age"],
+            ["--max-age-hours", "72", "file", "private-extra-path"],
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), *args], input=data, text=True,
+                    capture_output=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--max-age-hours", result.stderr)
+                self.assertNotIn("private", result.stderr + result.stdout)
+                self.assertNotIn("PASS", result.stdout)
+
+    def test_explicit_empty_path_never_falls_back_to_stdin(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--max-age-hours=24", ""],
+            input="\n".join(fixture()) + "\n", text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("PASS", result.stdout)
 
     def test_requires_an_explicit_positive_age_policy(self):
         rows = fixture()

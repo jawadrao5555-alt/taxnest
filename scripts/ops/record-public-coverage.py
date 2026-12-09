@@ -40,6 +40,9 @@ def initialize(db):
     db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     location = db.execute("SELECT value FROM meta WHERE key='location_id'").fetchone()
     if location is None:
+        # Only new or pre-metadata journals may acquire an event identity.
+        if "meta" in tables:
+            raise ValueError
         location_id = secrets.token_hex(16)
         db.execute("INSERT INTO meta VALUES ('location_id', ?)", (location_id,))
     else:

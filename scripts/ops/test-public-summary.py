@@ -146,6 +146,18 @@ class SummaryTest(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertNotIn("private-marker", result.stderr)
 
+    def test_explicit_window_must_span_time_even_with_a_sample(self):
+        sample = batch(5)
+        opts = ["--max-gap-seconds", "60", "--as-of", sample["utc"], "--since"]
+        for start in (sample["utc"], "2026-12-05T05:05:00+05:00"):
+            with self.subTest(start=start):
+                result = run(sample, args=opts + [start])
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+        valid = run(sample, args=opts + [batch(4)["utc"]])
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(json.loads(valid.stdout)["coverage"]["first_delay_seconds"], 60)
+
     def test_invalid_coverage_inputs_fail_without_echo(self):
         for args in [["--as-of", batch(5)["utc"]], ["--max-gap-seconds", "60"],
                      *[["--max-gap-seconds", limit, "--as-of", stamp] for limit, stamp in [

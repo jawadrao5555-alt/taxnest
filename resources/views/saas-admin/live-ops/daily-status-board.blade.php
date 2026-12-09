@@ -51,27 +51,25 @@
             'link' => '#availability-history',
         ],
     ];
+    $probeOk = $probeDays->sum(fn ($day) => (int) ($day['ok'] ?? 0));
+    $probePartial = (bool) data_get($dailyEvidence, 'history.partial', false);
+    $probeStatus = match (true) {
+        $probeFailed > 0 => 'Attention',
+        $probePartial || $probeMissing > 0 || $probeOk === 0 => 'No Data',
+        default => 'Healthy',
+    };
+    $systemChecks[] = [
+        'name' => 'Public website/API probe history',
+        'status' => $probeStatus,
+        'detail' => "$probeOk successful readings, $probeFailed failed readings and $probeMissing unobserved finished two-minute intervals."
+            .($probePartial ? ' Only part of the history was available.' : '')
+            .($probeStatus === 'Healthy' ? '' : ' A gap does not prove downtime.'),
+        'source' => 'Retained uptime probe log',
+        'verified' => $probeOk + $probeFailed > 0 ? $verifiedAt.' (report time)' : 'Not verified',
+        'link' => '#availability-history',
+    ];
     $healthy = collect($systemChecks)->where('status', 'Healthy')->values()->all();
     $issues = collect($systemChecks)->reject(fn ($item) => $item['status'] === 'Healthy')->values()->all();
-    if ($probeFailed || $probeMissing) {
-        $issues[] = [
-            'name' => 'Public website/API probe history',
-            'status' => $probeFailed ? 'Attention' : 'No Data',
-            'detail' => "$probeFailed failed and $probeMissing unobserved finished two-minute intervals. A gap does not prove downtime.",
-            'source' => 'Retained uptime probe log',
-            'verified' => $verifiedAt,
-            'link' => '#availability-history',
-        ];
-    } else {
-        $healthy[] = [
-            'name' => 'Public website/API probe history',
-            'status' => $probeDays->isEmpty() ? 'No Data' : 'Healthy',
-            'detail' => $probeDays->isEmpty() ? 'No retained probe day was loaded.' : 'No retained failed or missing interval in the selected range.',
-            'source' => 'Retained uptime probe log',
-            'verified' => $verifiedAt,
-            'link' => '#availability-history',
-        ];
-    }
     foreach (data_get($opsData, 'overall.reasons.critical', []) as $message) {
         $issues[] = ['name' => 'Critical finding', 'status' => 'Down', 'detail' => $message, 'source' => 'Daily Ops diagnostic', 'verified' => $verifiedAt, 'link' => '#daily-details'];
     }

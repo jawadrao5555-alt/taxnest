@@ -28,9 +28,14 @@ $dailyEvidence = [
         'last_verified_at' => '2026-12-09 08:15:00 Asia/Karachi',
     ]],
     'history' => ['days' => [[
+        'ok' => 1,
         'failed' => 0,
         'missing' => 0,
     ]]],
 ];
+
+if (isset($argv[1])) {
+    $dailyEvidence['history'] = json_decode($argv[1], true, 512, JSON_THROW_ON_ERROR);
+}
 
 echo view('saas-admin.live-ops.daily-status-board', compact('report', 'dailyEvidence'))->render();

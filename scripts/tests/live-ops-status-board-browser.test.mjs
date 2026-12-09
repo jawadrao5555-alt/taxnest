@@ -37,3 +37,32 @@ for (const width of [390, 1280]) {
         await saveEvidenceScreenshot(page, 'live-ops-status-board-' + width);
     });
 }
+
+test('Public probe status requires complete observed evidence', async t => {
+    const {browser} = await launchLocalBrowser();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    for (const [history, status] of [
+        [{days: []}, 'No Data'],
+        [{days: [{ok: 0, failed: 0, missing: 0}]}, 'No Data'],
+        [{days: [{ok: 2}, {missing: 1}]}, 'No Data'],
+        [{partial: true, days: [{ok: 1}]}, 'No Data'],
+        [{partial: true, days: [{failed: 1, missing: 1}]}, 'Attention'],
+        [{days: [{ok: 1}, {ok: 2}]}, 'Healthy'],
+    ]) {
+        const result = spawnSync(php, [...phpArgs, fixture, JSON.stringify(history)], {
+            cwd: ROOT, encoding: 'utf8',
+            env: {...process.env, APP_ENV:'testing', APP_KEY:'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='},
+        });
+        assert.equal(result.status, 0, result.stderr);
+        await page.setContent(result.stdout);
+        const card = page.locator('article').filter({hasText:'Public website/API probe history'});
+        assert.equal(await card.count(), 1);
+        assert.equal(await card.locator('span').innerText(), status);
+        assert.equal(await card.locator('..').locator('h3').innerText(),
+            status === 'Healthy' ? 'What is working' : 'What needs attention');
+        if (!history.days.some(day => day.ok || day.failed)) {
+            assert.match(await card.innerText(), /Not verified/);
+        }
+    }
+});

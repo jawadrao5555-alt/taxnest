@@ -39,10 +39,10 @@ The comparison table below records the latest mergeability and CI snapshot.
 |---:|---|---|---|
 | #228 | Open / evidence HOLD | `c43e312829645d2e7c05420499a6ab5f0a315651` | CCI pilot: list missing evidence cells without changing HOLD |
 | #237 | Explicit HOLD | `ab5c6d64350f01544bb632800c54b58c9a5460a6` | POS online-transfer confirmation — redesign as optional per cashier |
-| #264 | Specification only | `c4b42f42da76473a3ed71f96b7bfe77eaa2f08ad` | Digital Invoicing quarterly, semi-annual and annual billing |
-| #266 | Specification only | `a9dc76e4bee4edb84972d6e6242a9fb11c48da95` | Smart UOM & Packing for product setup and DI sales |
+| #264 | Specification only / DI cycle behavior represented by merged #367 | `c4b42f42da76473a3ed71f96b7bfe77eaa2f08ad` | Digital Invoicing quarterly, semi-annual and annual billing |
+| #266 | Specification only / DI selling packings represented by merged #367 | `a9dc76e4bee4edb84972d6e6242a9fb11c48da95` | Smart UOM & Packing for product setup and DI sales |
 | #301 | Draft | `cc20a767426717f792a02248c9bd230a9ba09ad9` | Planning master: complete SaaS audit and nine ordered bulk workstreams |
-| #313 | Draft | `4ec7c80a4c1beac8864ac144c063776e23e3bfeb` | Planning bulk B04: Digital Invoice integrity, reporting, billing cycles and Smart UOM |
+| #313 | Draft / planning; DI implementation partly represented by #367 | `4ec7c80a4c1beac8864ac144c063776e23e3bfeb` | Planning bulk B04: Digital Invoice integrity, reporting, billing cycles and Smart UOM |
 | #314 | Draft | `7942b795fb16328085c2ba2e3dbe1bb6c40ac070` | Planning bulk B09: Future ERP queue and shared-platform readiness |
 | #316 | Draft | `681e2645cbde404a1f4a282e6f8d9961bf1c70f0` | Planning bulk B01: Company lifecycle, subscriptions, payments and packages |
 | #318 | Draft | `7df57ac5de3a3df5140568ab945575741f22a3e7` | Planning bulk B05: FBR POS fiscal delivery, returns, reporting and pharmacy integrity |
@@ -51,9 +51,9 @@ The comparison table below records the latest mergeability and CI snapshot.
 | #321 | Draft | `007070b434b1931f773558d8016185ba99cdf466` | Planning bulk B08: Onboarding, support, updates and accessibility |
 | #328 | Draft | `c182ff8d12a575588555313cbeb7500fbb3eee7a` | Udhaar Book: parked customer-credit and rider settlement contract |
 | #337 | Draft / planning tracker; workflow and three focused workstreams represented on main | `cb3bcea0d0a3e6a97a0a2d5c665b7fd489a9bff8` | Admin and whole-SaaS diagnostics implementation kickoff |
-| #338 | Draft | `8202a804a75e36dba3c168c3f4a21ea80eb7f53b` | FBR POS and Digital Invoice remaining integrity kickoff |
+| #338 | Draft / planning; focused DI continuation #367 merged | `8202a804a75e36dba3c168c3f4a21ea80eb7f53b` | FBR POS and Digital Invoice remaining integrity kickoff |
 | #373 | Draft | `5b2ba861ebb2c441d412122fef19a1d7c0654261` | Standalone FBR POS fiscal acknowledgement parity |
-| #374 | Draft | `c3a1f6936e48f2ffc13acfc27d1977655a8472c3` | Shared quarterly and semi-annual billing rollout |
+| #374 | Draft / broader shared billing rollout planning | `c3a1f6936e48f2ffc13acfc27d1977655a8472c3` | Shared quarterly and semi-annual billing rollout |
 | #375 | Draft / zero source diff; prior-base CI green | `6369d675812de7f5802ccea79fba45d162009959` | FBR POS APK and safe Caller ID setup advice |
 | #377 | Draft / zero source diff; prior-base CI green | `73fd862a972862783963c348a92a1bd92a88ac94` | Isolated TaxNest ERP hospital demo fixture |
 | #378 | Draft | `ca87b15f3c1ec04358f263ff9c94abbaa0214b22` | ERP fiscal flows for FBR POS, PRA POS and DI |
@@ -795,6 +795,13 @@ Collected from GitHub against `main` `08a9e797d8d8a1a49742434f35107f3102749fed`.
 - Exact source #433 at `7542c242b49405a4a34c142346d528754a857708` merged as `87b726ab6017aadf867528fdecd2d195c1256517`, which already contains the random invoice fixture introduced by ancestor `97c9437bccc3556c07eaeeab081117bff5135550`. The full PHPUnit run on `e628b66413953c6f4dda281e4909570bf1a4a705` failed when that helper generated a duplicate local invoice number. [Failed PHPUnit job](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48179115255/job/147876984442).
 - Use a deterministic per-test sequence in the fixture helper. The same invoice format, unique database constraint and behavioral assertions remain. An isolated in-memory SQLite check reproduced the logged duplicate and inserted all 36 sequential fixtures plus the existing fixed fixture without a collision.
 - The previous #309 assertion correction remains in the bulk. Only the manifest and the quiet-customer test change in this increment. No source branch, runtime, conflict or deployment changes. Revert this fixture correction and its manifest note if reconciliation needs rollback. Full PHP and browser checks are required on the new exact head.
+
+## DI billing and packing source reconciliation — 9 December 2026
+
+- #367 source `736df381f4feed36226016b10356d46e51c40d9c` merged as `9355a37742a487bcd8f77025ce171e1c03f112be`, an ancestor of `main` `08a9e797d8d8a1a49742434f35107f3102749fed`. This represents the focused DI continuation for #338 and the DI billing/packing portion of #264, #266 and #313.
+- Current main retains configured-cycle pricing, refusal of unconfigured terms, reviewed quote snapshots and paid entitlement continuity. Packing tests cover exact base units and fiscal totals, replay, foreign-tenant denial, old conversion snapshots and excess-return refusal. The native test includes four simultaneous return requests.
+- The original specifications remain source records. Wider shared billing #374 and the remaining #313/#338 obligations need separate acceptance. Do not replay their documents or use their old CI to certify runtime coverage.
+- This evidence is a current-tree and test-code review. It did not alter application code, source branches or prior test corrections. No source conflict was resolved. Revert the manifest note alone if the reconciliation needs rollback.
 
 ## Daily reconciliation checklist
 

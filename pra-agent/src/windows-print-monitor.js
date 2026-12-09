@@ -184,8 +184,14 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
         const evidence = exact(event) && (!row || Number(row.id) === Number(event.id)) ? event : null;
         const deletion = cancelled.get(key);
         const cancellation = !row && !evidence && exact(deletion) ? deletion : null;
-        const state = cancellation ? 'cancelled' : statusFromWindows(job, evidence, row);
-        const windowsJobId = Number((evidence || row || cancellation)?.id) || job.windowsJobId;
+        // indexRows uses null for duplicate live matches and undefined for
+        // an absent queue entry. Only absence lets an event stand on its own.
+        // Keep any previously observed ID while waiting for a clear probe.
+        const ambiguous = observed === null;
+        const state = ambiguous ? 'unknown'
+          : cancellation ? 'cancelled' : statusFromWindows(job, evidence, row);
+        const windowsJobId = ambiguous ? job.windowsJobId
+          : Number((evidence || row || cancellation)?.id) || job.windowsJobId;
         if (state !== job.state || windowsJobId !== job.windowsJobId) {
           changed = true;
           job.state = state;

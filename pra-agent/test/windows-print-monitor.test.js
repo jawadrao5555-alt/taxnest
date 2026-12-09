@@ -189,6 +189,51 @@ test('cancellation requires an explicit Windows record for the same document and
   assert.equal(monitor.snapshot().jobs[0].state, 'cancelled');
 });
 
+test('ambiguous live queue matches cannot finalize a slip from a single event', async t => {
+  for (const channel of ['completed', 'cancelled']) {
+    const { monitor, data } = fixture(t);
+    const tag = monitor.begin(kitchen);
+    monitor.submitted(tag, { outcome: 'spool_accepted' });
+    const first = { document: tag, printer: 'Kitchen', id: 51, flags: 0 };
+    data.jobs = [first, { ...first, id: 52 }];
+    data[channel] = [first];
+    await monitor.poll();
+    const uncertain = monitor.snapshot().jobs[0];
+    assert.equal(uncertain.state, 'unknown');
+    assert.equal(uncertain.windowsJobId, undefined);
+    assert.equal(uncertain.paperConfirmed, false);
+
+    // Once the duplicate queue entries clear, a unique event can resolve it.
+    data.jobs = [];
+    await monitor.poll();
+    const resolved = monitor.snapshot().jobs[0];
+    assert.equal(resolved.state, channel);
+    assert.equal(resolved.windowsJobId, 51);
+    assert.equal(resolved.paperConfirmed, false);
+  }
+});
+
+test('ambiguous queue evidence preserves the pinned Windows ID across recovery', async t => {
+  const { monitor, data } = fixture(t);
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(tag, { outcome: 'spool_accepted' });
+  const row = { document: tag, printer: 'Kitchen', id: 61, flags: 0x10 };
+  data.jobs = [row];
+  await monitor.poll();
+  data.jobs.push({ ...row, id: 62 });
+  data.completed = [row];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'unknown');
+  assert.equal(monitor.snapshot().jobs[0].windowsJobId, 61);
+  data.jobs = [];
+  data.completed = [{ ...row, id: 62 }];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'unknown');
+  data.completed = [row];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'completed');
+});
+
 test('a cold spooler has a bounded probe and must return complete evidence', async () => {
   const evidence = { jobs: [], printers: [], completed: [], cancelled: [], logAvailable: false };
   const result = await readWindowsPrintEvidence(true, async (_, args, options) => {

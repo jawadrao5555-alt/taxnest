@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
@@ -50,8 +51,11 @@ def review(previous, candidate, product, categories):
         problems.append("blank category")
     # Retitling or changing the audience must not replay the previous release.
     def normalized(points):
-        return {" ".join(point.casefold().split()) for point in points}
-    if normalized(previous["points"]) & normalized(candidate["points"]):
+        return {" ".join(unicodedata.normalize("NFC", point.casefold()).split()) for point in points}
+    current = normalized(candidate["points"])
+    if len(current) != len(candidate["points"]):
+        problems.append("customer copy repeats a point within this notice")
+    if normalized(previous["points"]) & current:
         problems.append("customer copy repeats a point from the base release")
     return problems
 

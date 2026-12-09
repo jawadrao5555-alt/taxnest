@@ -55,6 +55,7 @@ jobs:
           python3 scripts/ops/test-public-summary.py
           python3 scripts/ops/test-recovery-inventory.py
           python3 scripts/ops/test-backup-rehearsal.py
+          python3 scripts/tests/release-audience-check.py
           node --test scripts/tests/admin-announcement-preview.test.mjs
       - name: Mandatory PR-check DAG contract
         run: bash scripts/tests/rc-ci-gates-check.sh

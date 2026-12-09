@@ -4,6 +4,10 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · offline announcement review
+
+Bulk-only correction on `2d7e2c1af8176dd2f171b577966bb61386d27865`. Reproduced two false passes in the existing offline checker. It now flags repeated points within a notice and equivalent Unicode spellings across the base and candidate. Nine synthetic tests passed. The pinned bell copy matched both POS panels together and rejected six mismatched scope requests. This checks text and declared scope only. Recheck actual recipients, prior history, later Admin batches and read state before handoff. No copy, publication, operational alert or release-policy change. The PR job runs the regression suite. Revert this commit to roll back and review duplicates manually.
+
 ## 10 December · local encrypted restore rehearsal
 
 Take only the standalone synthetic rehearsal and its tests from #555 `ca0673e5af448777f6e25525ee8c53b41f2b4f0d` (eight successful jobs in 48341008309). Both blobs remain identical at `bf308dd3cd50d23c63d0868b2cc90fe609bbf0c6`. Parent `10a9e8b59abc2b93f4631f520b627fd6ff5c3d06` had an older rehearsal and no corresponding test file. Preserve the existing inventory work and add the seven tests to the existing offline PR step. No release rule, permission, runtime, migration or announcement change.

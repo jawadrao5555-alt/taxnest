@@ -42,6 +42,17 @@ class ReviewTest(unittest.TestCase):
         notice = dict(new, title="Another title", points=["New benefit", " OLD  printer sample "])
         self.assertTrue(check.review(old, notice, "pos", ["hotel"]))
 
+    def test_duplicate_points_inside_one_notice_are_held(self):
+        repeated = dict(new, points=["New benefit", " NEW  benefit "])
+        self.assertTrue(check.review(old, repeated, "pos", ["hotel"]))
+        distinct = dict(new, points=["New benefit", "Another benefit"])
+        self.assertFalse(check.review(old, distinct, "pos", ["hotel"]))
+
+    def test_equivalent_unicode_spelling_cannot_replay_an_earlier_point(self):
+        previous = dict(points=["Café"])
+        repeated = dict(new, points=["CAFE\u0301"])
+        self.assertTrue(check.review(previous, repeated, "pos", ["hotel"]))
+
     def test_no_implicit_whole_product(self):
         with patch.object(sys, "argv", ["check", "a"*40, "b"*40, "pos"]):
             with self.assertRaises(SystemExit) as error:

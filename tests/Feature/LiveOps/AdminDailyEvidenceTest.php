@@ -237,6 +237,42 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_midnight_uptime_drop_is_visible_without_counting_the_prior_day_twice(): void
+    {
+        $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');
+        $this->travelTo($today->copy()->addMinutes(5));
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        $cache = app('cache')->store();
+        $sample = ['worker' => 'current', 'scheduler' => 'current', 'mail' => 'unknown', 'ping' => 1];
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', '2026-12-08T23:50:00+05:00');
+        $cache->put('live-ops.samples.2026-12-08', [
+            287 => $sample + ['time' => '23:55', 'uptime' => null],
+            286 => $sample + ['time' => '23:50', 'uptime' => 5000],
+        ]);
+        $cache->put('live-ops.samples.2026-12-09', [
+            0 => $sample + ['time' => '00:00', 'uptime' => 60],
+            1 => $sample + ['time' => '00:05', 'uptime' => 1],
+        ]);
+
+        $day = $service->history($today, $today)[0];
+        $this->assertSame($day, $service->history($today->copy()->subDay(), $today)[1]);
+        $this->assertSame([1, 1, 0], [$day['expected'], $day['observed'], $day['missing']]);
+        $this->assertCount(1, $day['events']);
+        $this->assertStringContainsString('uptime decreased, check restart or host change', $day['events'][0]);
+
+        // A newly started collector must ignore rows left from an earlier run.
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', '2026-12-09T00:00:00+05:00');
+        $this->assertStringNotContainsString('uptime decreased', $service->history($today, $today)[0]['events'][0]);
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', '2026-12-08T23:50:00+05:00');
+        foreach ([30, null] as $previous) {
+            $cache->put('live-ops.samples.2026-12-08', [
+                287 => $sample + ['time' => '23:55', 'uptime' => $previous],
+            ]);
+            $this->assertStringNotContainsString('uptime decreased', $service->history($today, $today)[0]['events'][0]);
+        }
+        $this->travelBack();
+    }
+
     public function test_expired_retention_is_unavailable_history_not_missing_expected_samples(): void
     {
         $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09 12:00:00', 'Asia/Karachi'));

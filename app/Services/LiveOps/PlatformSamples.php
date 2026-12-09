@@ -78,7 +78,8 @@ final class PlatformSamples
             }
         }
 
-        $collectorStart = $this->collectorStart() ?? $inferredStart;
+        $persistedStart = $this->collectorStart();
+        $collectorStart = $persistedStart ?? $inferredStart;
         $days = [];
         $now = now('Asia/Karachi');
         for ($d = $from->copy(); $d <= $to; $d->addDay()) {
@@ -101,7 +102,27 @@ final class PlatformSamples
             $observed = 0;
             $events = [];
             $previous = null;
+            // A restart can straddle midnight. Use the preceding day's last
+            // retained uptime only as a baseline, even for a single-day report.
             $uptime = null;
+            $prior = $dayStart->copy()->subDay();
+            if ($expected > 0 && ($persistedStart === null || $persistedStart->lt($dayStart))
+                && $prior->copy()->endOfDay()->gte($now->copy()->subDays(14))) {
+                $priorDate = $prior->toDateString();
+                try {
+                    $priorRows = $rowsByDate[$priorDate] ?? Cache::get('live-ops.samples.'.$priorDate, []);
+                } catch (Throwable) {
+                    $priorRows = [];
+                }
+                $first = $persistedStart?->gt($prior)
+                    ? intdiv($persistedStart->hour * 60 + $persistedStart->minute, 5) : 0;
+                for ($slot = 287; $slot >= $first; $slot--) {
+                    if (isset($priorRows[$slot]['uptime'])) {
+                        $uptime = $priorRows[$slot]['uptime'];
+                        break;
+                    }
+                }
+            }
             $completedRows = [];
             for ($i = $startSlot; $i < $finishedSlots && $i < 288; $i++) {
                 $row = $rows[$i] ?? null;

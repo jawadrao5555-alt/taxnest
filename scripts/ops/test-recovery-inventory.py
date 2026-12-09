@@ -46,6 +46,22 @@ class InventoryTest(unittest.TestCase):
             timeout=10,
         )
 
+    def test_digest_has_one_size_even_across_different_names(self):
+        rows = [row.split("\t") for row in fixture()]
+        for row in rows[2:4]:
+            row[5] = rows[0][5]
+        for ordered in (rows, rows[::-1]):
+            with self.subTest(first=ordered[0][2]):
+                result = self.run_inventory(["\t".join(row) for row in ordered])
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("conflicting sizes", result.stderr)
+                self.assertNotIn(rows[0][5], result.stderr)
+                self.assertNotIn(".archive", result.stderr)
+        for row in rows[2:4]:
+            row[4] = rows[0][4]
+        result = self.run_inventory(["\t".join(row) for row in rows])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_accepts_complete_matching_inventory(self):
         result = self.run_inventory(fixture())
         self.assertEqual(result.returncode, 0, result.stderr)

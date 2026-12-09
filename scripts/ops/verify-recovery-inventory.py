@@ -133,6 +133,12 @@ def validate(
         offsite = records[(scope, "offsite")]
         if source[:2] != offsite[:2]:
             fail(f"{scope} source/offsite size or sha256 mismatch")
+    # Scope parity above means each source also represents its offsite copy.
+    sizes: dict[str, int] = {}
+    for scope in REQUIRED_SCOPES:
+        size, digest, _ = records[(scope, "source")]
+        if sizes.setdefault(digest, size) != size:
+            fail("conflicting sizes for the same sha256")
     now = datetime.now(timezone.utc)
     if captured_at > now + FUTURE_SKEW:
         fail("recovery capture time is in the future")

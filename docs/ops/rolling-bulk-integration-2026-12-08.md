@@ -4,6 +4,10 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Recovery digest consistency · 9 December 2026
+
+Source #555 `d9edfb87fc7abe37d0c8ba7d07e8d5930178d056` updates only the previously admitted offline checker and tests. Different archive names could report different sizes for one digest despite matching source/offsite pairs. Both row orders falsely passed before correction. All 17 tests passed independently on source and bulk, including consistent renamed copies. No conflict, new dependency, runtime, migration or notice change. Forward revert this correction to roll back and manually reconcile inconsistent inventories. Actual restore, custody and failover remain pending. Earlier pins below are historical. Publication remains blocked.
+
 ## Reviewed offline inventory validator · 9 December 2026
 
 Bulk parent `07125eb506dfdd0577ac55edbf6c8baf21b1e4d8` passed [eight Draft jobs](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48281542040) against main `defc47a2d47a6ad2598548f54649e26ffa64e161`. The new tree needs fresh CI. Rechecked 92 open heads against the register. Changed source pins are below. Earlier entries are historical.

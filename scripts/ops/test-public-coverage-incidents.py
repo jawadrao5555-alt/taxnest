@@ -39,6 +39,18 @@ class CoverageIncidentTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_missing_identity_cannot_reissue_an_outstanding_gap(self):
+        end = "2026-12-05T00:03:00+00:00"
+        self.observe(observed(1))
+        original = self.coverage(end)
+        self.assertEqual(len(original), 1)
+        with sqlite3.connect(self.journal) as db:
+            db.execute("DELETE FROM meta WHERE key='location_id'")
+        self.coverage(end, code=2)
+        with sqlite3.connect(self.journal) as db:
+            self.assertEqual(db.execute("SELECT id FROM events").fetchall(), [(original[0]["id"],)])
+            self.assertIsNone(db.execute("SELECT value FROM meta WHERE key='location_id'").fetchone())
+
     def test_empty_window_alerts_once_then_records_first_recovery(self):
         self.assertEqual(self.coverage("2026-12-05T00:01:00+00:00",
                                        since="2026-12-05T00:00:00+00:00"), [])

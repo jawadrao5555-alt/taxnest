@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Journal identity and CI package recovery · 9 December 2026
+
+On parent `72efc92c59ce93a2b39ec1bfe0ba2394dc14e9c0`, admit only the four matching monitoring files from #553 `39a89e9cab97ca3d247f525b3680be9347fa603c`. Both writers previously regenerated a missing location identity in an existing metadata table. This could reissue a gap alert. Both now refuse the damaged journal without writing events. New and supported pre-metadata journals retain their initialization path. Restore the original journal identity from a trusted private copy before resuming. Source and combined monitoring tests passed (43 each), plus 18 combined inventory tests. No conflicts, migration, delivery or publication.
+
+Direct CI-only correction follows Ubuntu dbus 404 in run 48341908801. Refresh signed indexes without cached responses before bounded install retries in the Ubuntu PHP bootstrap. Normal, stale first and second installs, persistent failure and failed refresh exercised with command stubs. Non-CI guard still rejects. Actual hosted recovery needs fresh CI. No workflow, deployment policy, package selection or signature check changed. This does not cover separate browser dependency installation. Forward revert each correction independently, retain journals and reconcile duplicates manually. Internal only, no announcement copy. All existing holds remain.
+
 ## HR leave request retries · 9 December 2026
 
 On bulk parent `a3ee17cd8123029dcc44a740d834eece3b17a3e8`, include only `ff9f95e3bb4b749b4d79efab4dea78fe69aa15d4` from [#478](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48230062473) head `822fe9fa86e1cd8cc433ca54fee37d148fc30ce2`. The two hunks applied without conflicts to the existing HR runtime. No migration, new dependency, workflow, publication or quota changes. The rest of HR remains held for quota concurrency, commercial, mobile and biometric acceptance.

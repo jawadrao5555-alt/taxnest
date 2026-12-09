@@ -37,6 +37,15 @@ class JournalTest(unittest.TestCase):
             return
         return json.loads(result.stdout)
 
+    def test_existing_journal_cannot_silently_replace_its_identity(self):
+        self.invoke(observed(1, 0))
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM meta WHERE key='location_id'")
+        self.invoke(observed(2), code=2)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT kind FROM events").fetchall(), [("failed",)])
+            self.assertIsNone(db.execute("SELECT value FROM meta WHERE key='location_id'").fetchone())
+
     def test_restart_replay_and_independent_recovery(self):
         rows = [observed(1, 0), observed(2, 0, 1), observed(9, 1)]
         events = self.invoke(*rows)

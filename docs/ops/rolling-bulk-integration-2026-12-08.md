@@ -8,6 +8,14 @@ bulk PR. The bulk branch starts at production-verified main
 
 #563 is the single non-Connect release candidate across all PR numbers. This supersedes the earlier numeric cutoff. Develop and test on the existing source branches. Coordinate through #403 and use one integration writer. Keep #521 and all Connect sources (including #499) separate. Preserve owner holds, the frozen December 7 batch, legacy Caller/Agent/API compatibility and rollback. Earlier dated entries below are historical evidence.
 
+## Included directly on #563 · Admin announcement audience
+
+Parent `44b763e8c58f575d3e9d0350c117d2cd170cf89d`, main `defc47a2d47a6ad2598548f54649e26ffa64e161`. No source branch replay. The PRA-only hotel preview counted a DI hotel as a second recipient. Explicit POS panel and category targeting now requires the matching POS product in preview and dashboard selection. Universal and specific-company notices retain their existing scope. An empty stored category list no longer previews as universal. No migration, publication, dismissal reset or change to transaction alerts. Revert this isolated change to roll back, then suspend targeted notices until recipient counts are reconciled.
+
+Two pre-fix failures reproduced. PHP 8.4 SQLite audience, Live Ops, receipt, indicator, popup and tally suites passed 96 tests with 527 assertions. Hosted checks on the resulting commit remain required. No customer copy for this internal correction.
+
+**Deployment remains blocked.** The separate AppUpdate deploy path inserts a committed notice and requires publication evidence. Local evaluation rejected zero published receipts on both a new SHA and retry. Both normal positive controls passed. Owner authorization for a protected deferred-publication rule is required before changing that gate. No emergency skip. Keep #563 Draft until zero publication on deployment and retry, scoped pending evidence, rollback and ordinary release behavior are verified. Review newly included migrations and prepare product-specific copy only for verified shipped benefits.
+
 ## Release rules
 
 - In-scope source PRs remain open and their exact heads stay recorded below.

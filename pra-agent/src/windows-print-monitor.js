@@ -82,9 +82,10 @@ function statusFromWindows(job, completed, row) {
   if (flags & 0x20) return 'offline';
   if (flags & (0x2 | 0x200 | 0x400)) return 'printer_error';
   if (flags & 0x1) return 'paused';
+  // Deletion can overlap completion bits. Keep polling for a clear outcome.
+  if (flags & (0x4 | 0x100)) return 'unknown';
   // Windows PRINTED/COMPLETE are spooler evidence, not a paper sensor.
   if (flags & (0x80 | 0x1000)) return 'completed';
-  if (flags & (0x4 | 0x100)) return 'unknown';
   return (flags & 0x10) ? 'printing' : 'queued';
 }
 

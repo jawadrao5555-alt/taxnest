@@ -375,3 +375,25 @@ test('duplicate completion records cannot pin an unrelated live queue ID', async
   assert.equal(monitor.snapshot().jobs[0].state, 'completed');
   assert.equal(monitor.snapshot().jobs[0].windowsJobId, 93);
 });
+
+for (const flags of [0x4 | 0x80, 0x100 | 0x1000]) {
+  test(`mixed deletion and completion flags ${flags} cannot permanently finalize a slip`, async t => {
+    const { monitor, data, options } = fixture(t);
+    const tag = monitor.begin(kitchen);
+    monitor.submitted(tag, { outcome: 'spool_accepted' });
+    const row = { document: tag, printer: 'Kitchen', id: 95 };
+    data.jobs = [{ ...row, flags }];
+    await monitor.poll();
+    const pending = monitor.snapshot().jobs[0];
+    assert.equal(pending.state, 'unknown');
+    assert.equal(pending.windowsJobId, 95);
+    assert.equal(pending.paperConfirmed, false);
+
+    data.jobs = [];
+    data.cancelled = [row];
+    const restarted = createWindowsPrintMonitor(options);
+    await restarted.poll();
+    assert.equal(restarted.snapshot().jobs[0].state, 'cancelled');
+    assert.equal(restarted.snapshot().jobs[0].paperConfirmed, false);
+  });
+}

@@ -329,6 +329,11 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
         $counterA->refresh();
         $counterB->refresh();
         $otherCounterA->refresh();
+        $companySettings = (array) $company->fresh()->pos_printer_settings;
+        $otherSettings = (array) $other->fresh()->pos_printer_settings;
+        $this->assertSame(9, $companySettings['agent_diagnostics']['queue']['pending_callbacks'],
+            'Malformed counter telemetry must not turn the company diagnostic into a false zero.');
+        $this->assertSame(1, $otherSettings['agent_diagnostics']['queue']['pending_callbacks']);
         $this->assertSame(4, $counterA->monitoring['pending_callbacks']);
         $this->assertSame(9, $counterB->monitoring['pending_callbacks']);
         $this->assertSame(1, $otherCounterA->monitoring['pending_callbacks']);

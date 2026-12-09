@@ -627,11 +627,18 @@ class AgentController extends Controller
                     'checked_at' => $this->safeAgentDiagnosticTime($fiscal['checked_at'] ?? null),
                 ],
                 'queue' => [
-                    'pending_callbacks' => min(100000, max(0, (int) ($queue['pending_callbacks'] ?? 0))),
+                    'pending_callbacks' => ((is_int($queue['pending_callbacks'] ?? null) && $queue['pending_callbacks'] >= 0)
+                        || (is_string($queue['pending_callbacks'] ?? null) && preg_match('/^\d+$/D', $queue['pending_callbacks'])))
+                        ? min(100000, (int) $queue['pending_callbacks']) : null,
                     'last_sync_at' => $this->safeAgentDiagnosticTime($queue['last_sync_at'] ?? null),
                 ],
             ];
             $this->telemetryMergeJson($company, 'pos_printer_settings', function (array $settings) use ($diagnostics) {
+                // A malformed or omitted queue count is not evidence of zero pending work.
+                $prior = $settings['agent_diagnostics']['queue']['pending_callbacks'] ?? null;
+                if ($diagnostics['queue']['pending_callbacks'] === null && is_int($prior) && $prior >= 0) {
+                    $diagnostics['queue']['pending_callbacks'] = min(100000, $prior);
+                }
                 $settings['agent_diagnostics'] = $diagnostics;
                 return $settings;
             });

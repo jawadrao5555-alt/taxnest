@@ -78,6 +78,30 @@ class InventoryTest(unittest.TestCase):
         result = self.run_inventory(["\t".join(row) for row in rows])
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_rejects_dot_aliases_before_member_comparison(self):
+        for alias in ("./application_config.archive", "folder/./one", "folder/.", "."):
+            with self.subTest(alias=alias):
+                rows = fixture()
+                rows[2] = rows[2].replace("database.archive", alias)
+                result = self.run_inventory(rows)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unsafe inventory name", result.stderr)
+
+    def test_invalid_fields_do_not_echo_private_values(self):
+        for index in (2, 3, 6):
+            with self.subTest(index=index):
+                rows = fixture()
+                fields = rows[0].split("\t")
+                fields[index] = "/private-example"
+                rows[0] = "\t".join(fields)
+                result = self.run_inventory(rows)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("private-example", result.stderr + result.stdout)
+
+    def test_windows_line_endings_preserve_archive_identity(self):
+        result = self.run_inventory([row + "\r" for row in fixture()])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_requires_both_copies_of_every_scope(self):
         for scope in SCOPES:
             with self.subTest(scope=scope):

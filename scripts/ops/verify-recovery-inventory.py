@@ -36,16 +36,16 @@ def fail(message: str) -> None:
 def validate_name(value: str) -> None:
     path = PurePosixPath(value)
     if (
-        not value
+        not path.parts
         or value.startswith("/")
         or value.endswith("/")
-        or "//" in value
+        or path.as_posix() != value
         or "\\" in value
         or path.is_absolute()
         or any(part in {"", ".", ".."} for part in path.parts)
         or any(not TOKEN.fullmatch(part) for part in path.parts)
     ):
-        fail(f"unsafe inventory name: {value!r}")
+        fail("unsafe inventory name")
 
 
 def parse_captured_at(value: str, line_number: int) -> datetime:
@@ -66,7 +66,7 @@ def parse(
     recovery_set: str | None = None
     captured_at: datetime | None = None
     for line_number, raw in enumerate(lines, 1):
-        line = raw.rstrip("\n")
+        line = raw.removesuffix("\n").removesuffix("\r")
         if not line or line.startswith("#"):
             continue
         fields = line.split("\t")
@@ -84,9 +84,9 @@ def parse(
         elif row_captured_at != captured_at:
             fail(f"line {line_number}: mixed recovery capture times")
         if scope not in REQUIRED_SCOPES:
-            fail(f"line {line_number}: unknown recovery scope: {scope!r}")
+            fail(f"line {line_number}: unknown recovery scope")
         if location not in LOCATIONS:
-            fail(f"line {line_number}: invalid recovery location: {location!r}")
+            fail(f"line {line_number}: invalid recovery location")
         if not size_text.isascii() or not size_text.isdecimal():
             fail(f"line {line_number}: invalid byte count")
         size = int(size_text)

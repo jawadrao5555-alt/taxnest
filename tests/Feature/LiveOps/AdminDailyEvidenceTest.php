@@ -24,19 +24,25 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $health = $this->makeCompany('Health', ['product_type' => 'erps', 'erps_vertical' => 'health']);
         $legacy = $this->makeCompany('Legacy health', ['product_type' => 'health']);
         $school = $this->makeCompany('School', ['product_type' => 'erps', 'erps_vertical' => 'school']);
-        foreach ([$health, $legacy, $school] as $company) {
-            DB::table('health_lab_orders')->insert(['company_id' => $company, 'created_at' => now(), 'private_note' => 'private patient']);
-            DB::table('health_attendance_punches')->insert(['company_id' => $company, 'punched_at' => now(), 'private_note' => 'private staff']);
+        // A later school event must affect neither healthcare maximum.
+        // Use one report date even if the test crosses a second or midnight.
+        $date = now()->toDateString();
+        foreach ([
+            [$health, '10:00:00', '10:20:00'],
+            [$legacy, '10:10:00', '10:05:00'],
+            [$school, '11:00:00', '11:00:00'],
+        ] as [$company, $labTime, $punchTime]) {
+            DB::table('health_lab_orders')->insert(['company_id' => $company, 'created_at' => "$date $labTime", 'private_note' => 'private patient']);
+            DB::table('health_attendance_punches')->insert(['company_id' => $company, 'punched_at' => "$date $punchTime", 'private_note' => 'private staff']);
         }
 
-        $date = now()->toDateString();
         $sources = app(AdminDailyEvidence::class)->read(['date_from' => $date, 'date_to' => $date])['sources'];
         $this->assertSame('Recorded', $sources['health.lab_orders']['state']);
         $this->assertSame(2, $sources['health.lab_orders']['count']);
-        $this->assertSame(now()->toDateTimeString(), $sources['health.lab_orders']['latest']);
+        $this->assertSame("$date 10:10:00", $sources['health.lab_orders']['latest']);
         $this->assertSame('Recorded', $sources['health.hr_punches']['state']);
         $this->assertSame(2, $sources['health.hr_punches']['count']);
-        $this->assertSame(now()->toDateTimeString(), $sources['health.hr_punches']['latest']);
+        $this->assertSame("$date 10:20:00", $sources['health.hr_punches']['latest']);
         $this->assertStringContainsString('Stored activity exists', $sources['health.hr_punches']['reason']);
         $this->assertStringContainsString('product=erps', $sources['health.hr_punches']['report_url']);
         $this->assertStringNotContainsString('private', json_encode($sources));

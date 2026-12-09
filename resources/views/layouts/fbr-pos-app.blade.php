@@ -129,7 +129,7 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="{{ $isDarkMode ? 'dark' : '' }}">
     <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover{{ request()->routeIs('fbrpos.create') ? ', interactive-widget=resizes-content' : '' }}">
         <meta name="csrf-token" content="{{ csrf_token() }}">
         <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
         <meta name="theme-color" content="#1e3a5f">
@@ -394,8 +394,8 @@
             }
         </script>
         @include('partials.premium-ui')
-    <script src="/js/native-app-presentation.js?v=1"></script>
-<link rel="stylesheet" href="/css/native-app-presentation.css?v=1">
+    <script src="/js/native-app-presentation.js?v=2"></script>
+<link rel="stylesheet" href="/css/native-app-presentation.css?v=2">
 </head>
     <body class="tn-premium-shell h-screen overflow-hidden antialiased" data-theme="{{ $fbrTheme }}">
         <x-pwa-init />
@@ -435,6 +435,7 @@
         <div class="flex flex-col h-full" x-data="tnSafeFbrPosHeader('{{ $fbrTheme }}', {{ $isDarkMode ? 'true' : 'false' }})" x-init="init()" @keydown.escape.window="profileOpen = false; mobileMenuOpen = false; themeOpen = false; localOpen = false; failedOpen = false; sidebarOpen = false">
 
             <header data-tn-topnav="fbr" class="topnav-bar flex-shrink-0 relative z-50 {{ is_array(session('impersonation')) ? 'tn-impersonated-header' : '' }}" style="z-index: 140;">
+                <div class="tn-native-mobile-brand" data-brand="fbr">TaxNest FBR POS</div>
                 <div class="tn-fbr-header-row flex items-center justify-between px-3 sm:px-5 h-12">
 
                     <div class="tn-fbr-header-start flex items-center gap-3">

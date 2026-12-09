@@ -637,3 +637,140 @@ body[data-theme="midnight"] .tn-premium-sale .bg-gray-50 {
         transition-duration: .01ms !important;
     }
 }
+
+/* PRA and FBR checkout use the same paper and readable product accents. */
+.tn-premium-sale {
+    --tn-checkout-deep: #072e29;
+    --tn-checkout-paper: #fffdf7;
+    --tn-checkout-ink: #173c36;
+    --tn-checkout-muted: #4f625d;
+    --tn-checkout-action: #136653;
+    --tn-checkout-highlight: var(--tn-checkout-action);
+    --tn-checkout-soft: color-mix(in srgb, var(--tn-checkout-highlight) 8%, var(--tn-checkout-paper));
+    --tn-checkout-line: color-mix(in srgb, var(--tn-checkout-highlight) 26%, var(--tn-checkout-paper));
+}
+.tn-premium-sale[data-tn-sale-document="fbr"] { --tn-checkout-action: #31558a; }
+.dark .tn-premium-sale,
+body[data-theme="midnight"] .tn-premium-sale {
+    --tn-checkout-deep: #0b1717;
+    --tn-checkout-paper: #202a2c;
+    --tn-checkout-ink: #edf2ef;
+    --tn-checkout-muted: #bbc9c4;
+    --tn-checkout-highlight: #a3e1cb;
+}
+.dark .tn-premium-sale[data-tn-sale-document="fbr"],
+body[data-theme="midnight"] .tn-premium-sale[data-tn-sale-document="fbr"] {
+    --tn-checkout-highlight: #b8d3ff;
+}
+
+.tn-premium-sale[data-tn-sale-document="fbr"] .tn-total-band { background: var(--tn-checkout-deep) !important; }
+.tn-premium-sale .tn-payment-actions {
+    background-color: var(--tn-checkout-paper);
+    border-color: var(--tn-checkout-line);
+}
+.tn-premium-sale .tn-payment-actions :is(.tn-payment-shortcut, .tn-provisional-action) {
+    background: var(--tn-checkout-paper) !important;
+    border: 1px solid var(--tn-checkout-line);
+    color: var(--tn-checkout-ink) !important;
+    box-shadow: none;
+}
+.tn-premium-sale .tn-payment-actions :is(.tn-payment-shortcut, .tn-provisional-action):hover:not(:disabled) {
+    background: var(--tn-checkout-soft) !important;
+}
+.tn-premium-sale .tn-payment-shortcut span[x-text] { color: var(--tn-checkout-muted) !important; }
+.tn-premium-sale .tn-payment-actions :is(.tn-payment-shortcut, .tn-provisional-action) kbd {
+    background: var(--tn-checkout-soft);
+    color: var(--tn-checkout-muted);
+}
+.tn-premium-sale .tn-payment-actions .pay-btn-premium {
+    background: var(--tn-checkout-action) !important;
+    font-weight: 800;
+}
+.tn-premium-sale .tn-payment-cta-total {
+    font-size: .8em;
+    font-weight: 750;
+    white-space: nowrap;
+}
+
+.tn-premium-sale .tn-checkout-overlay {
+    padding-block: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-bottom, 0px));
+    padding-inline: max(8px, env(safe-area-inset-left, 0px)) max(8px, env(safe-area-inset-right, 0px));
+}
+.tn-premium-sale .tn-checkout-overlay > :is(.tn-checkout-panel, .tn-sale-receipt) {
+    max-block-size: 100%;
+    min-inline-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 8px;
+    border: 1px solid var(--tn-checkout-line);
+    background: var(--tn-checkout-paper) !important;
+    color: var(--tn-checkout-ink) !important;
+}
+.tn-premium-sale :is(.tn-checkout-header, .tn-sale-receipt-header) {
+    background: var(--tn-checkout-soft) !important;
+    border-color: var(--tn-checkout-line);
+}
+.tn-premium-sale .tn-checkout-amount { color: var(--tn-checkout-highlight) !important; }
+.tn-premium-sale .tn-checkout-panel :is(button, select, textarea, input:not([type="checkbox"])) {
+    min-block-size: 44px;
+}
+.tn-premium-sale .tn-checkout-panel .tn-checkout-tender {
+    min-block-size: 52px;
+    padding-block: 9px;
+    background: var(--tn-checkout-soft) !important;
+    border-color: var(--tn-checkout-line) !important;
+    color: var(--tn-checkout-ink) !important;
+    /* A selected tender keeps its Alpine ring without scaling into the next button. */
+    transform: none;
+}
+.tn-premium-sale .tn-checkout-field-label,
+.tn-premium-sale .tn-checkout-field-label > span,
+.tn-premium-sale .tn-checkout-print-choice {
+    color: var(--tn-checkout-muted) !important;
+}
+.tn-premium-sale .tn-checkout-print-choice { min-block-size: 44px; }
+
+.tn-premium-sale .tn-sale-receipt-header { padding: 20px 12px 14px; }
+.tn-premium-sale .tn-sale-receipt-mark,
+.tn-premium-sale .tn-sale-receipt-mark > .success-icon-animate {
+    inline-size: 48px;
+    block-size: 48px;
+}
+.tn-premium-sale .tn-sale-receipt-mark > .success-icon-animate { background: var(--tn-checkout-action) !important; }
+.tn-premium-sale .tn-sale-receipt-mark svg { inline-size: 28px; block-size: 28px; }
+.tn-premium-sale .tn-sale-receipt-fiscal > span { max-inline-size: 100%; }
+.tn-premium-sale .tn-sale-receipt-actions {
+    background: var(--tn-checkout-paper) !important;
+    border-color: var(--tn-checkout-line);
+}
+.tn-premium-sale .tn-sale-receipt-close { inline-size: 44px; block-size: 44px; }
+.tn-premium-sale .tn-sale-receipt-document {
+    max-block-size: 45vh;
+    min-block-size: 180px;
+    overflow: auto;
+}
+.tn-premium-sale .tn-sale-receipt-actions button { min-block-size: 44px; }
+.tn-premium-sale .tn-sale-receipt-print { background: var(--tn-checkout-action) !important; }
+
+@media (max-width: 767px) {
+    .tn-premium-sale .tn-payment-actions .tn-payment-cta-label {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr);
+        place-items: center;
+        gap: 2px;
+        line-height: 1.12;
+    }
+    .tn-premium-sale .tn-payment-actions .tn-payment-cta-label > :is(svg[x-show="!submitting"], kbd) { display: none; }
+    .tn-premium-sale .tn-payment-actions .tn-payment-cta-label > svg[x-show="submitting"] {
+        position: absolute;
+        inset-inline-start: 6px;
+        inset-block-start: calc(50% - 8px);
+    }
+    .tn-premium-sale .tn-payment-cta-text { font-size: .875rem; }
+    .tn-premium-sale .tn-checkout-panel :is(textarea, select, input:not([type="checkbox"])) {
+        font-size: 16px; /* Avoid automatic zoom when a mobile keyboard opens. */
+    }
+    .tn-premium-sale .tn-sale-receipt-actions .tn-sale-receipt-action-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+}

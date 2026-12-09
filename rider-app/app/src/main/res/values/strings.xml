@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Default locale = Urdu (rider audience); values-en carries English. -->
 <resources>
-    <string name="app_name">TaxNest Rider</string>
-    <string name="login_title">رائیڈر لاگ ان</string>
+    <string name="app_name" translatable="false">TaxNest Rider</string>
+    <string name="login_title" translatable="false">@string/app_name</string>
     <string name="login_hint">وہی ای میل اور پاس ورڈ جو دکان کے ایڈمن نے بنایا ہے</string>
     <string name="email">ای میل</string>
     <string name="password">پاس ورڈ</string>

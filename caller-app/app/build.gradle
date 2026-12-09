@@ -41,8 +41,8 @@ android {
         //           bhi aaye. Har ring ke saath ab ek uuid jata hai — dono
         //           raston par wohi — warna line wapas aane par agent ka
         //           replay usi call ka doosra popup bana deta.
-        versionCode 11
-        versionName "1.8.1"
+        versionCode 12
+        versionName "1.8.2"
     }
 
     // ── Builds (Task 1345 + 1346) — ek hi package id, ek hi keystore ────────

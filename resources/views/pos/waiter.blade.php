@@ -1,4 +1,5 @@
 <x-pos-layout>
+@include('partials.mobile-invoice-waiter-style')
 <script src="{{ asset('js/waiter-local-core.js') }}?v=3" defer></script>
 <script>
 // Offline cold-start (Sep 2026): the service worker keeps a validated copy of
@@ -60,12 +61,13 @@
     @include('pos.partials.kot-status-banner')
 
     {{-- ── Header ─────────────────────────────────────────────────────────── --}}
-    <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+    <div class="flex items-center justify-between mb-4 flex-wrap gap-3 tn-waiter-mobile-heading">
         <div>
+            <p class="hidden tn-waiter-native-brand text-sm font-bold text-amber-900 dark:text-amber-200">TaxNest Waiter</p>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ __('pos.waiter_tablet') }}</h1>
             <p class="text-sm text-gray-500 dark:text-gray-400">{{ __('pos.waiter_tablet_subtitle') }}</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 tn-waiter-mobile-actions">
             {{-- Per-waiter style switch (owner, 5 Aug 2026): waiter apni marzi se
                  Saaf/Full chun sake — sirf ISI waiter ki screen badalti hai,
                  dukan ki setting ko haath nahi lagta. Waiter-only (403 on server). --}}
@@ -146,7 +148,8 @@
                             class="w-full flex items-center justify-between rounded-2xl bg-red-50 dark:bg-red-900/20 border-2 border-red-300 dark:border-red-700 px-5 py-4 text-left transition active:scale-[.98]">
                         <span class="text-lg font-black text-red-700 dark:text-red-300"
                               x-text="'{{ __('pos.table_t_prefix2') }}' + t.table_number + ' · ' + t.floor"></span>
-                        <span class="flex items-center gap-3">
+                        <span class="flex items-center gap-3 tn-waiter-mobile-table-status">
+                            <span class="sm:hidden text-xs font-bold uppercase text-red-700 dark:text-red-300" x-text="t.status"></span>
                             <span x-show="elapsedSince(t.occupied_since)"
                                   class="text-sm font-bold text-red-400 dark:text-red-400"
                                   x-text="'⏱ ' + elapsedSince(t.occupied_since)"></span>
@@ -306,7 +309,7 @@
         </div>
 
         {{-- ── RIGHT: order panel (mobile = TOP, see issue #11 note above) ── --}}
-        <div class="order-1 lg:order-2 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-4 flex flex-col gap-3 h-fit lg:sticky lg:top-4">
+        <div class="tn-waiter-mobile-order order-1 lg:order-2 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-4 flex flex-col gap-3 h-fit lg:sticky lg:top-4">
             <h2 class="text-sm font-black uppercase tracking-wide text-gray-500 dark:text-gray-400" x-text="appendOrderId ? {{ Js::from(__('pos.new_items')) }} : {{ Js::from(__('pos.order_word')) }}"></h2>
 
             {{-- SADA MODE (owner, 4 Aug 2026): table SAB SE PEHLE — bada button
@@ -323,13 +326,13 @@
                     <div class="waiter-cart-line rounded-xl border border-gray-200 dark:border-gray-700 p-2.5">
                         <div class="flex items-center justify-between gap-2">
                             <span class="text-sm font-bold text-gray-800 dark:text-gray-100 flex-1 leading-snug" x-text="line.name"></span>
-                            <button @click="cart.splice(i, 1)" class="w-7 h-7 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 flex items-center justify-center text-sm font-black">×</button>
+                            <button @click="cart.splice(i, 1)" class="tn-waiter-mobile-icon-button w-7 h-7 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 flex items-center justify-center text-sm font-black">×</button>
                         </div>
-                        <div class="flex items-center justify-between gap-2 mt-2">
+                        <div class="flex items-center justify-between gap-2 mt-2 tn-waiter-mobile-quantity">
                             <div class="flex items-center gap-1.5">
-                                <button @click="line.quantity = Math.max(1, line.quantity - 1)" class="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-black text-lg">−</button>
+                                <button @click="line.quantity = Math.max(1, line.quantity - 1)" class="tn-waiter-mobile-icon-button w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-black text-lg">−</button>
                                 <span class="w-8 text-center text-base font-black text-gray-900 dark:text-white" x-text="line.quantity"></span>
-                                <button @click="line.quantity++" class="w-9 h-9 rounded-lg bg-teal-600 text-white font-black text-lg">+</button>
+                                <button @click="line.quantity++" class="tn-waiter-mobile-icon-button w-9 h-9 rounded-lg bg-teal-600 text-white font-black text-lg">+</button>
                             </div>
                             <div class="flex items-center gap-2">
                                 <button type="button"
@@ -455,12 +458,12 @@
     </div>
 
     {{-- ── Table picker modal ─────────────────────────────────────────────── --}}
-    <div x-show="showTables" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div x-show="showTables" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="showTables = false"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[80vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold">{{ __('pos.choose_table') }}</h3>
-                <button @click="showTables = false" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="showTables = false" class="tn-waiter-mobile-icon-button w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4">
                 <div x-show="tablesLoading" class="text-center py-8 text-sm text-gray-400">{{ __('pos.loading_ellipsis') }}</div>
@@ -544,12 +547,12 @@
     </div>
 
     {{-- ── My Orders modal ────────────────────────────────────────────────── --}}
-    <div x-show="showMyOrders" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div x-show="showMyOrders" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="showMyOrders = false"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-xl max-h-[80vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold">{{ __('pos.my_open_orders') }}</h3>
-                <button @click="showMyOrders = false" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="showMyOrders = false" class="tn-waiter-mobile-icon-button w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4 space-y-3">
                 <div x-show="myOrdersLoading" class="text-center py-8 text-sm text-gray-400">{{ __('pos.loading_ellipsis') }}</div>
@@ -572,7 +575,7 @@
                         <div class="mt-1.5 text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
                             <template x-for="(it, ix) in o.items" :key="ix"><span><span x-text="it.quantity + '× ' + it.name"></span><span x-show="ix < o.items.length - 1"> · </span></span></template>
                         </div>
-                        <div class="mt-2.5 flex items-center gap-2">
+                        <div class="mt-2.5 flex items-center gap-2 tn-waiter-mobile-actions">
                             {{-- Task 626: takeaway OFF = parcel (non-dine-in) orders par
                                  waiter ka Add Items rasta bhi band — order dikh jata hai
                                  (status/settle cashier side), append nahi hota. --}}
@@ -637,12 +640,12 @@
          truth), is liye nayi theme add karte hi yahan khud aa jayegi. Sirf ISI
          waiter ki screen badalti hai (server 403 for non-waiters). ─────────── --}}
     @if($waiterIsWaiterRole)
-    <div x-show="showThemeTab" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div x-show="showThemeTab" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="showThemeTab = false"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold">{{ __('pos.waiter_theme_pick_title') }}</h3>
-                <button @click="showThemeTab = false" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="showThemeTab = false" class="tn-waiter-mobile-icon-button w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
             </div>
             <div class="p-4 space-y-2.5">
                 <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">{{ __('pos.ti_waiter_style') }}</p>

@@ -1,6 +1,7 @@
 <x-app-layout>
-    <div class="py-8 pb-36">
-        <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mb-6">
+    @include('partials.mobile-invoice-waiter-style')
+    <div class="py-8 pb-36 tn-di-mobile tn-di-mobile-form">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mb-6 tn-di-mobile-heading">
             <nav class="flex items-center text-xs text-gray-500 dark:text-gray-400 mb-1.5">
                 <a href="{{ route('dashboard') }}" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition font-medium">Dashboard</a>
                 <svg class="w-3.5 h-3.5 mx-1.5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
@@ -8,7 +9,7 @@
                 <svg class="w-3.5 h-3.5 mx-1.5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
                 <span class="text-gray-800 dark:text-gray-200 font-semibold">Create</span>
             </nav>
-            <div class="flex items-center space-x-3">
+            <div class="flex items-center space-x-3 tn-di-mobile-actions">
                 <a href="/invoices" class="inline-flex items-center text-gray-500 dark:text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition text-sm font-medium">
                     <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
                     Back to Invoices
@@ -624,10 +625,10 @@
     </div>
 
     <div x-data="{ get form() { return Alpine.$data(document.querySelector('form[x-data]')) } }"
-         class="fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 shadow-lg">
+         class="tn-di-mobile-summary fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 shadow-lg">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div class="flex items-center space-x-4">
+                <div class="flex items-center space-x-4 tn-di-mobile-totals">
                     <div>
                         <span class="text-xs text-gray-400">Subtotal</span>
                         <p class="font-semibold text-gray-800 dark:text-gray-100" x-text="'PKR ' + form.totalExclST()"></p>
@@ -659,7 +660,7 @@
                         <kbd class="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-800 rounded text-xs font-mono ml-1">Ctrl+Enter</kbd> Save
                         <kbd class="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-800 rounded text-xs font-mono ml-1">Esc</kbd> Close
                     </div>
-                    <button type="button" @click="document.querySelector('form[x-data]').requestSubmit()" :disabled="form.submitting" class="inline-flex items-center px-6 py-2 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed shadow-sm transition">
+                    <button type="button" @click="document.querySelector('form[x-data]').requestSubmit()" :disabled="form.submitting" class="tn-di-mobile-primary inline-flex items-center px-6 py-2 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed shadow-sm transition">
                         <svg x-show="!form.submitting" class="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                         <svg x-show="form.submitting" class="w-4 h-4 mr-2 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
                         <span x-text="form.submitting ? 'Saving...' : 'Save Invoice'"></span>

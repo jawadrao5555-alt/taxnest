@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Default locale = Urdu (waiter audience); values-en carries English. -->
 <resources>
-    <string name="app_name">ٹیکس نیسٹ ویٹر</string>
+    <string name="app_name" translatable="false">@string/launcher_label</string>
     <!-- Blank-screen recovery (Task #1491) — keep these keys in sync across
          pos-app, fbr-pos-app, di-app and waiter-app. -->
     <string name="boot_loading">کھل رہی ہے…</string>

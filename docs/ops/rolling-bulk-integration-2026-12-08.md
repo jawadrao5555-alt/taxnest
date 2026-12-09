@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Admin audience preview follow-up on 9 December
+
+Direct correction on bulk parent `2477d573948f99e6690118396d9b6721e238b256` (Draft checks passed 8/8). Three failures reproduced in the form script. A late response could replace a newer empty preview, malformed counts could enable Publish, and changed form selections could be submitted without a matching preview. Only the latest successful positive preview now enables submission for those selections. This is a UI safeguard. No server authorization, delivery, read state or migration changes. Six isolated Node tests passed. Full browser and combined CI require verification on the new commit. Roll back by reverting this change and pausing targeted publication. No customer copy for this internal correction.
+
+The owner retained protected policy. Publication deferral remains blocked on initial deployment and retry. Keep Draft. No additional source admitted by this correction.
+
 ## Current mandate — 9 December 2026
 
 #563 is the single non-Connect release candidate across all PR numbers. This supersedes the earlier numeric cutoff. Develop and test on the existing source branches. Coordinate through #403 and use one integration writer. Keep #521 and all Connect sources (including #499) separate. Preserve owner holds, the frozen December 7 batch, legacy Caller/Agent/API compatibility and rollback. Earlier dated entries below are historical evidence.

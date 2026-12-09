@@ -58,6 +58,32 @@ class OutboxTest(unittest.TestCase):
         self.invoke("pending", destination="another-destination", code=2)
         self.invoke("ack", "0" * 64, receipt="receipt-a", code=2)
 
+    def test_missing_destination_cannot_reassign_existing_receipts(self):
+        event = self.record(observed(1, 0))[0]
+        self.invoke("ack", event["id"], receipt="receipt-a")
+        db = sqlite3.connect(self.outbox)
+        try:
+            original = db.execute("SELECT * FROM receipts").fetchall()
+            db.execute("DELETE FROM meta WHERE key='destination_sha256'")
+            db.commit()
+            for destination in ("another-destination", "owner-primary"):
+                self.invoke("pending", destination=destination, code=2)
+                self.invoke("ack", event["id"], receipt="receipt-a", destination=destination, code=2)
+            self.assertEqual(db.execute("SELECT * FROM receipts").fetchall(), original)
+            self.assertEqual(db.execute("SELECT * FROM meta").fetchall(), [])
+        finally:
+            db.close()
+
+    def test_blank_receipts_cannot_suppress_pending_alert(self):
+        event = self.record(observed(1, 0))[0]
+        for blank in ("   ", "\t\r\n", "\u2003"):
+            with self.subTest(blank=repr(blank)):
+                self.invoke("ack", event["id"], receipt=blank, code=2)
+        self.assertEqual(self.invoke("pending")[0], [event])
+        # A nonblank opaque receipt must retain its original identity.
+        self.invoke("ack", event["id"], receipt=" receipt-a ")
+        self.invoke("ack", event["id"], receipt="receipt-a", code=2)
+
     def test_invalid_ack_does_not_initialize_delivery_state(self):
         self.record(observed(1, 0))
         self.invoke("ack", "0" * 64, receipt="receipt-a", code=2)

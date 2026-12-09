@@ -93,7 +93,9 @@ def open_outbox(path, destination):
                        "acknowledged_utc TEXT NOT NULL)")
             expected = hashlib.sha256(destination.encode()).hexdigest()
             saved = db.execute("SELECT value FROM meta WHERE key='destination_sha256'").fetchone()
-            if saved is None:
+            # Only a new outbox may acquire a destination. Rebinding a damaged
+            # one would count previous deliveries against an unverified sender.
+            if not tables:
                 db.execute("INSERT INTO meta VALUES ('destination_sha256', ?)", (expected,))
             elif saved != (expected,):
                 raise ValueError
@@ -112,7 +114,7 @@ def pending(journal, outbox):
 
 
 def verify_receipt(journal, event_id, receipt):
-    if not EVENT_ID.fullmatch(event_id) or not receipt or len(receipt) > MAX_RECEIPT_LENGTH:
+    if not EVENT_ID.fullmatch(event_id) or not receipt.strip() or len(receipt) > MAX_RECEIPT_LENGTH:
         raise ValueError
     if journal.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone() is None:
         raise ValueError

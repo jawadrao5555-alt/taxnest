@@ -4,16 +4,14 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
-The owner corrected the scope on 8 December 2026: only source PRs numbered
-`#500` or lower may be considered for this bulk. Source PRs `#501` and
-above continue on their own existing branches, reviews and deployment path.
-They must not be copied, closed, replaced or delayed by this bulk.
+## Current mandate — 9 December 2026
+
+#563 is the single non-Connect release candidate across all PR numbers. This supersedes the earlier numeric cutoff. Develop and test on the existing source branches. Coordinate through #403 and use one integration writer. Keep #521 and all Connect sources (including #499) separate. Preserve owner holds, the frozen December 7 batch, legacy Caller/Agent/API compatibility and rollback. Earlier dated entries below are historical evidence.
 
 ## Release rules
 
 - In-scope source PRs remain open and their exact heads stay recorded below.
-- Reject every source PR numbered `#501` or higher, even when it is green or
-  otherwise compatible. Those PRs continue independently.
+- Include only complete, reviewed, accepted changes. Track exclusions and dependencies separately.
 - A source is integrated only after overlap, dependency, tenant/fiscal safety,
   duplicate work and current-main compatibility are reviewed.
 - Planning-only, superseded and explicit HOLD PRs remain in the register but
@@ -27,10 +25,56 @@ They must not be copied, closed, replaced or delayed by this bulk.
 
 ## Integrated slices
 
-None yet. The initial #562 experiment was removed in full before release when
-the owner corrected the scope. #562 continues independently on its source PR.
+The only test change is the #309 invoice diagnostic regression. It checks exact company and transaction IDs and excludes the other tenant’s distinctive amount across the report, including formatted summaries. The original short digit sequence could occur in an unrelated digest. No runtime, migration, notice or customer data change. Roll back the test and register changes with a reviewed forward revert. Do not release a test-only inventory as a feature bundle.
 
-## Complete in-scope open-PR inventory (#500 and lower)
+## Open sources above #500 at intake — 9 December 2026
+
+Baseline `defc47a2d47a6ad2598548f54649e26ffa64e161`. No feature below is included yet. Recheck moved heads and all remaining requirements before inclusion. #563 itself is the destination. Reconcile closed and newly opened sources at each intake.
+
+| PR | Observed source HEAD | Disposition or next evidence |
+| --- | --- | --- |
+| #575 | `82ea084b9b97bfa2be150319af0b4e7b3828c035` | Verify coverage and CI. Preserve explicit alert, restore and physical paper holds. |
+| #574 | `963d9846d5c4bfa163dd2d44262135d415307cad` | Owner discussion hold. No payment implementation. |
+| #573 | `9cc28a92573326707f8d9924d45a0b95745994a7` | Stacked on #571. Complete remaining screens and device acceptance. |
+| #572 | `368b4b359dc24668dc5fb44e2e12bb45a9c677b7` | Coordinate builder dependency #571 and protected publication acceptance. |
+| #571 | `46fdd578c9d1400b517310b6709900976af9c11c` | Signed seven-app install/update, phone and canonical traffic evidence pending. |
+| #570 | `54728f192f04e39711e2f92b2d345a5f1913b4c4` | Preview only. Complete orders, posting, returns and reconciliation. |
+| #567 | `2415fca92d5dedefac11bd0c7cbd74ab6986879d` | Separate Connect source or candidate. Track via #521 only. |
+| #566 | `850af47f5a35b96aab2d59b35a61a6d9111c11a6` | Separate Connect source or candidate. Track via #521 only. |
+| #565 | `467819bcb536f8f921532a86562349f471b83700` | Separate Connect source or candidate. Track via #521 only. |
+| #559 | `139607d3e37297d85111c12eb6e0b62fbc0f9e1c` | Already released via #569. Track additional coverage in #575. |
+| #555 | `c1c6a29e0829af757af20c8fd511f902268e67e4` | Verify offsite restore, recovery targets and single-writer failover. |
+| #554 | `0e77b26a4579a16f63752b09f59237f5fdd37d06` | Finish offline pilot, physical print, LAN and reconnect reconciliation. |
+| #553 | `b7af7a69fdc78036b627e5b5f2d50735e32f10b5` | Verify independent alerts, networks and counter recovery. |
+| #545 | `b4639cb6c0a5fb8df97260d0beed7e7a1d6f94ba` | Separate Connect source or candidate. Track via #521 only. |
+| #544 | `bd4ef728f1619cf8dd747d3b4b9fb253c667d925` | Separate Connect source or candidate. Track via #521 only. |
+| #543 | `50708fe8a209aeb409711b4e973a9ce714846fa7` | Separate Connect source or candidate. Track via #521 only. |
+| #540 | `66b9b23d0f3b1ad562180bc4a4fa6ec74fcfca1e` | Separate Connect source or candidate. Track via #521 only. |
+| #539 | `d69a93553301cc6777220fe3580e48ace279cc95` | Separate Connect source or candidate. Track via #521 only. |
+| #538 | `86c7caf5c17d0f106fe16f72c1846b6556f8f6c2` | Separate Connect source or candidate. Track via #521 only. |
+| #537 | `ad1b8f9858e7b830ae8cf561ffb7305303470f51` | Separate Connect source or candidate. Track via #521 only. |
+| #536 | `57b25173a36b5f68434b7949410df0e69c1a908f` | Separate Connect source or candidate. Track via #521 only. |
+| #535 | `ad9f3300afcc46b87a58cc593926fc2f3d1eeec3` | Separate Connect source or candidate. Track via #521 only. |
+| #534 | `0a78f91dba884a8dcec33e38ffda32854d3e1ace` | Separate Connect source or candidate. Track via #521 only. |
+| #533 | `79bb2a8efde7b7c018bbf0626fde23690af7649a` | Separate Connect source or candidate. Track via #521 only. |
+| #532 | `0b5de98fbab463fbe43326f5c8178a544420c35a` | Separate Connect source or candidate. Track via #521 only. |
+| #530 | `41c476259bf50e9d74f724673c5c218b2387036d` | Separate Connect source or candidate. Track via #521 only. |
+| #529 | `7307a7ef341aae0889cc7332d1caeccfb538b5bd` | Separate Connect source or candidate. Track via #521 only. |
+| #528 | `c1468058313f993410dc2e0f724c5ed78c7c6578` | Separate Connect source or candidate. Track via #521 only. |
+| #527 | `a1fc539d9b126d2f13f29448221b9ca9044ef928` | Separate Connect source or candidate. Track via #521 only. |
+| #526 | `c16086a745db4aa3c340960c02b2897b3fbf6498` | Separate Connect source or candidate. Track via #521 only. |
+| #525 | `3082a03b367acde200ab308e07f93863c9af4e5f` | Separate Connect source or candidate. Track via #521 only. |
+| #521 | `3323b309db7205cbe094cfefa13a3eda854a5c03` | Separate Connect source or candidate. Track via #521 only. |
+| #510 | `b93feac0b8889a4229805de65f0f3ef07d693773` | Reconcile Android tutorials and downloads with #441/#571/#572. |
+| #508 | `2d70d7b646922525668f3d62b77e60278d3fbf03` | Separate Connect source or candidate. Track via #521 only. |
+| #507 | `91eb8d275687ded2cb2ce9a7fedc2849a25a1812` | Separate Connect source or candidate. Track via #521 only. |
+| #506 | `fbbfed12b4b2f45fe6ebc89b042505395d49bc82` | Separate Connect source or candidate. Track via #521 only. |
+| #505 | `04e950c281bc8cba53550fed01d8ffbe0209c714` | Separate Connect source or candidate. Track via #521 only. |
+| #504 | `3e31bba31f4b78f5d96662b2fcbb29ff0b6cbf00` | Separate Connect source or candidate. Track via #521 only. |
+| #503 | `c4009e09eb02e459fedb8ba0734d08912cbd4053` | Separate Connect source or candidate. Track via #521 only. |
+| #501 | `bbd8bf2be7b5d7f446ad4b054943a5461bb278e9` | Separate Connect source or candidate. Track via #521 only. |
+
+## Historical open-PR inventory (#500 and lower)
 
 The inventory records the exact open source heads and known acceptance gaps.
 The comparison table below records the latest mergeability and CI snapshot.
@@ -835,8 +879,7 @@ Collected from GitHub against `main` `defc47a2d47a6ad2598548f54649e26ffa64e161`.
 ## Daily reconciliation checklist
 
 - Refresh `main`, open PR list and every moved source head.
-- Reject source PR #501 and above; leave their branches and deployment flow
-  independent.
+- Review all non-Connect sources regardless of number. Keep excluded work visible.
 - Record closed/merged/superseded sources before removing any code.
 - Compare touched paths and dependency order before integration.
 - Preserve tenant, fiscal, offline queue, printing and saved configuration

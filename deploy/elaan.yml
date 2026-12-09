@@ -1,8 +1,6 @@
-title: "POS maslay ki jaanch mein support team ke liye nayi sahulat"
-audience: pos
+title: "Printer Settings mein kaghaz ka namoona"
+audience: all
 type: improvement
 points:
-  - "TaxNest support team ab Daily Ops mein tareekh ke hisaab se dekh sakti hai ke website ke checks kab kaamyab hue, kab masla aya aur kis waqt ka record nahi mila."
-  - "Team jaanch ka khulasa Urdu, Roman Urdu ya English mein aap ko samjha sakti hai."
-  - "Masla report karte waqt branch, tareekh, waqt aur screen par nazar aane wala paigham batayein. Password ya OTP na bhejein."
-  - "Is sahulat ke liye aap ko POS ki koi setting badalne ki zaroorat nahi."
+  - "Printer Settings mein 58 mm, 80 mm ya A4 kaghaz ka namoona nikaal kar lambai check karein. Is se koi sale ya tax receipt nahi banti."
+  - "Agar matn ke baad khali kaghaz chalta rahe to PC ke default printer aur us ke paper size ko check karein."

@@ -4,9 +4,9 @@ namespace Tests\Feature\LiveOps;
 
 use App\Services\LiveOps\AdminDailyEvidence;
 use App\Services\LiveOps\ProbeHistory;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Database\Schema\Blueprint;
 
 class AdminDailyEvidenceTest extends LiveOpsTestCase
 {
@@ -31,8 +31,14 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
 
         $date = now()->toDateString();
         $sources = app(AdminDailyEvidence::class)->read(['date_from' => $date, 'date_to' => $date])['sources'];
-        $this->assertSame(['state' => 'Recorded', 'count' => 2, 'latest' => now()->toDateTimeString()], $sources['health.lab_orders']);
-        $this->assertSame(['state' => 'Recorded', 'count' => 2, 'latest' => now()->toDateTimeString()], $sources['health.hr_punches']);
+        $this->assertSame('Recorded', $sources['health.lab_orders']['state']);
+        $this->assertSame(2, $sources['health.lab_orders']['count']);
+        $this->assertSame(now()->toDateTimeString(), $sources['health.lab_orders']['latest']);
+        $this->assertSame('Recorded', $sources['health.hr_punches']['state']);
+        $this->assertSame(2, $sources['health.hr_punches']['count']);
+        $this->assertSame(now()->toDateTimeString(), $sources['health.hr_punches']['latest']);
+        $this->assertStringContainsString('Stored activity exists', $sources['health.hr_punches']['reason']);
+        $this->assertStringContainsString('product=erps', $sources['health.hr_punches']['report_url']);
         $this->assertStringNotContainsString('private', json_encode($sources));
     }
 
@@ -81,9 +87,12 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
             DB::disableQueryLog();
             DB::flushQueryLog();
         }
-        $this->assertSame(['state' => 'Limited', 'count' => 5000, 'latest' => null], $limited);
+        $this->assertSame('Limited', $limited['state']);
+        $this->assertSame(5000, $limited['count']);
+        $this->assertNull($limited['latest']);
         $metadata = array_filter($queries, static function (array $query): bool {
             $sql = strtolower($query['query'].' '.implode(' ', $query['bindings']));
+
             return str_contains($sql, 'audit_logs') && (str_contains($sql, 'pragma_table') || str_contains($sql, 'information_schema.columns'));
         });
         $this->assertCount(1, $metadata);
@@ -106,6 +115,23 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
             $this->assertCount(3, $summary[$language]['items']);
             $this->assertStringNotContainsString('private', $lines);
         }
+    }
+
+    public function test_company_level_checks_are_not_reported_as_fiscal_failures(): void
+    {
+        $report = ['scope' => ['date_from' => '2026-12-09', 'date_to' => '2026-12-09'],
+            'timestamp' => '2026-12-09T03:30:00Z', 'data' => ['fleet_scope' => ['eligible' => 0]]];
+        $summary = app(\App\Services\LiveOps\PlainDailyReport::class)->build($report, [
+            'sources' => [
+                'fbrpos.payment_allocations' => ['state' => 'Company check'],
+                'di.payment_events' => ['state' => 'Company check'],
+            ],
+        ]);
+        $english = implode(' ', $summary['en']['items']);
+
+        $this->assertStringContainsString('2 checks require an authorized company selection', $english);
+        $this->assertStringContainsString('not fiscal failures', $english);
+        $this->assertStringNotContainsString('lack results', $english);
     }
 
     public function test_shareable_languages_use_only_safe_facts(): void
@@ -155,7 +181,7 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
 
     public function test_scheduled_history_records_gaps_and_worker_recovery_without_mail_details(): void
     {
-        $this->travelTo(now()->startOfDay()->addHour());
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09 01:00:00', 'Asia/Karachi'));
         $service = app(\App\Services\LiveOps\PlatformSamples::class);
         \App\Models\SystemSetting::set('queue_last_heartbeat', now()->subHour()->toDateTimeString());
         \App\Models\SystemSetting::set('mail_health_failure', 'private error');
@@ -163,11 +189,60 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travel(10)->minutes();
         \App\Models\SystemSetting::set('queue_last_heartbeat', now()->toDateTimeString());
         $service->capture();
+        $this->travel(5)->minutes();
         $day = $service->history(now()->startOfDay(), now())[0];
-        $this->assertSame(13, $day['missing']);
+        $this->assertSame(3, $day['expected']);
+        $this->assertSame(2, $day['observed']);
+        $this->assertSame(1, $day['missing']);
+        $this->assertSame(12, $day['unavailable']);
+        $this->assertSame('Attention', $day['coverage_status']);
+        $this->assertStringContainsString('2026-12-09T01:00:00', $day['collector_started_at']);
         $this->assertStringContainsString('Worker stale', implode(' ', $day['events']));
         $this->assertStringContainsString('Worker current', implode(' ', $day['events']));
         $this->assertStringNotContainsString('private error', json_encode($day));
+        $this->travelBack();
+    }
+
+    public function test_collector_coverage_starts_at_first_retained_slot_and_survives_new_service_instances(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09 08:15:00', 'Asia/Karachi'));
+        app(\App\Services\LiveOps\PlatformSamples::class)->capture();
+        $this->travel(5)->minutes();
+
+        $first = (new \App\Services\LiveOps\PlatformSamples)->history(now()->startOfDay(), now())[0];
+        $this->assertSame(1, $first['expected']);
+        $this->assertSame(1, $first['observed']);
+        $this->assertSame(0, $first['missing']);
+        $this->assertSame(99, $first['unavailable']);
+        $this->assertSame('Healthy', $first['coverage_status']);
+        $marker = \App\Models\SystemSetting::get('live_ops_platform_samples_started_at');
+
+        (new \App\Services\LiveOps\PlatformSamples)->capture();
+        $this->travel(5)->minutes();
+        (new \App\Services\LiveOps\PlatformSamples)->capture();
+        $this->travel(5)->minutes();
+        $later = app(\App\Services\LiveOps\PlatformSamples::class)->history(now()->startOfDay(), now())[0];
+
+        $this->assertSame($marker, \App\Models\SystemSetting::get('live_ops_platform_samples_started_at'));
+        $this->assertSame(3, $later['expected']);
+        $this->assertSame(3, $later['observed']);
+        $this->assertSame(0, $later['missing']);
+        $this->assertSame(99, $later['unavailable']);
+        $this->travelBack();
+    }
+
+    public function test_expired_retention_is_unavailable_history_not_missing_expected_samples(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09 12:00:00', 'Asia/Karachi'));
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', '2026-11-01T00:00:00+05:00');
+        $old = \Illuminate\Support\Carbon::parse('2026-11-20', 'Asia/Karachi');
+        $day = app(\App\Services\LiveOps\PlatformSamples::class)->history($old, $old)[0];
+
+        $this->assertTrue($day['retention_expired']);
+        $this->assertSame(0, $day['expected']);
+        $this->assertSame(0, $day['missing']);
+        $this->assertSame(288, $day['unavailable']);
+        $this->assertSame('No Data', $day['coverage_status']);
         $this->travelBack();
     }
 
@@ -247,10 +322,14 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $date = now()->toDateString();
         $report = app(AdminDailyEvidence::class)->read(['date_from' => $date, 'date_to' => $date]);
         $this->assertSame(1, $report['sources']['pos.sales']['count']);
-        $this->assertSame('Unavailable', $report['sources']['di.sales']['state']);
+        $this->assertSame('No Data', $report['sources']['di.sales']['state']);
+        $this->assertSame('Company check', $report['sources']['fbrpos.payment_allocations']['state']);
+        $this->assertStringContainsString('not a fiscal failure', $report['sources']['fbrpos.payment_allocations']['reason']);
         $this->assertCount(1, $report['timeline']['Failed job']['events']);
         $this->assertStringNotContainsString('private', json_encode($report));
         $this->actingAsAdmin()->post(route('saas.admin.live-ops.diagnose'), ['operation' => 'DAILY_OPS'])
-            ->assertOk()->assertSee('Availability history')->assertSee('Automatic product activity checks')->assertSee('Daily snapshot');
+            ->assertOk()->assertSee('Daily Ops at a glance')->assertSee('Availability history')
+            ->assertSee('Automatic product activity checks')->assertSee('Daily snapshot')
+            ->assertSee('Independent host-down alert')->assertSee('Isolated restore');
     }
 }

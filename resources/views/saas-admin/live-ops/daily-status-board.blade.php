@@ -1,0 +1,161 @@
+@php
+    $opsData = $report['data'];
+    $verifiedAt = \Illuminate\Support\Carbon::parse($report['timestamp'])->timezone('Asia/Karachi')->format('Y-m-d H:i').' PKT';
+    $latestSample = collect($dailyEvidence['samples'] ?? [])->last();
+    $probeDays = collect(data_get($dailyEvidence, 'history.days', []));
+    $probeFailed = $probeDays->sum(fn ($day) => (int) ($day['failed'] ?? 0));
+    $probeMissing = $probeDays->sum(fn ($day) => (int) ($day['missing'] ?? 0));
+    $statusClass = static fn (string $status) => match ($status) {
+        'Healthy' => 'border-emerald-700 bg-emerald-950/30 text-emerald-200',
+        'Down' => 'border-red-700 bg-red-950/30 text-red-200',
+        'Attention', 'Stale' => 'border-amber-700 bg-amber-950/30 text-amber-200',
+        'Reporting OFF' => 'border-slate-600 bg-slate-900 text-slate-200',
+        default => 'border-gray-700 bg-gray-950/40 text-gray-200',
+    };
+    $state = static function ($value, string $bad = 'Down') {
+        return $value === true ? 'Healthy' : ($value === false ? $bad : 'No Data');
+    };
+    $systemChecks = [
+        [
+            'name' => 'Database',
+            'status' => $state(data_get($opsData, 'database_health.connection_ok')),
+            'detail' => data_get($opsData, 'database_health.connection_ok') === true ? 'Connection responded.' : 'No healthy connection was established.',
+            'source' => 'Live database probe',
+            'verified' => $verifiedAt,
+            'link' => '#system-snapshot',
+        ],
+        [
+            'name' => 'Queue worker',
+            'status' => $state(data_get($opsData, 'queue_worker_health.heartbeat_stale') === null ? null : !data_get($opsData, 'queue_worker_health.heartbeat_stale'), 'Stale'),
+            'detail' => data_get($opsData, 'queue_worker_health.heartbeat_stale') === false ? 'Heartbeat is current.' : 'Heartbeat needs review.',
+            'source' => 'Queue heartbeat',
+            'verified' => $verifiedAt,
+            'link' => '#system-snapshot',
+        ],
+        [
+            'name' => 'Scheduler',
+            'status' => $state(data_get($opsData, 'scheduler_health.heartbeat_stale') === null ? null : !data_get($opsData, 'scheduler_health.heartbeat_stale'), 'Stale'),
+            'detail' => data_get($opsData, 'scheduler_health.heartbeat_stale') === false ? 'Heartbeat is current.' : 'Heartbeat needs review.',
+            'source' => 'Scheduler heartbeat',
+            'verified' => $verifiedAt,
+            'link' => '#system-snapshot',
+        ],
+        [
+            'name' => 'Five-minute coverage',
+            'status' => $latestSample['coverage_status'] ?? 'No Data',
+            'detail' => $latestSample
+                ? (($latestSample['observed'] ?? 0).'/'.($latestSample['expected'] ?? 0).' completed post-start slots; '.($latestSample['missing'] ?? 0).' missing. Earlier unavailable slots excluded.')
+                : 'No retained collector coverage.',
+            'source' => 'Scheduled platform collector',
+            'verified' => $latestSample['last_verified_at'] ?? 'Not verified',
+            'link' => '#availability-history',
+        ],
+    ];
+    $healthy = collect($systemChecks)->where('status', 'Healthy')->values()->all();
+    $issues = collect($systemChecks)->reject(fn ($item) => $item['status'] === 'Healthy')->values()->all();
+    if ($probeFailed || $probeMissing) {
+        $issues[] = [
+            'name' => 'Public website/API probe history',
+            'status' => $probeFailed ? 'Attention' : 'No Data',
+            'detail' => "$probeFailed failed and $probeMissing unobserved finished two-minute intervals. A gap does not prove downtime.",
+            'source' => 'Retained uptime probe log',
+            'verified' => $verifiedAt,
+            'link' => '#availability-history',
+        ];
+    } else {
+        $healthy[] = [
+            'name' => 'Public website/API probe history',
+            'status' => $probeDays->isEmpty() ? 'No Data' : 'Healthy',
+            'detail' => $probeDays->isEmpty() ? 'No retained probe day was loaded.' : 'No retained failed or missing interval in the selected range.',
+            'source' => 'Retained uptime probe log',
+            'verified' => $verifiedAt,
+            'link' => '#availability-history',
+        ];
+    }
+    foreach (data_get($opsData, 'overall.reasons.critical', []) as $message) {
+        $issues[] = ['name' => 'Critical finding', 'status' => 'Down', 'detail' => $message, 'source' => 'Daily Ops diagnostic', 'verified' => $verifiedAt, 'link' => '#daily-details'];
+    }
+    foreach (data_get($opsData, 'overall.reasons.attention', []) as $message) {
+        $issues[] = ['name' => 'Needs review', 'status' => 'Attention', 'detail' => $message, 'source' => 'Daily Ops diagnostic', 'verified' => $verifiedAt, 'link' => '#daily-details'];
+    }
+    foreach (data_get($opsData, 'overall.unknown', []) as $message) {
+        $issues[] = ['name' => 'Evidence gap', 'status' => 'No Data', 'detail' => $message, 'source' => 'Daily Ops coverage assessment', 'verified' => $verifiedAt, 'link' => '#daily-details'];
+    }
+    $issues[] = [
+        'name' => 'Independent host-down alert',
+        'status' => 'No Data',
+        'detail' => 'Off-host alert delivery proof was not available to this report. Keep Unverified until a staged alert and recovery are observed.',
+        'source' => 'Independent monitor',
+        'verified' => 'Unverified',
+        'link' => '#verification-blockers',
+    ];
+    $issues[] = [
+        'name' => 'Backup success',
+        'status' => 'No Data',
+        'detail' => 'A successful backup event is separate from restore proof and is not inferred from server health.',
+        'source' => 'Backup evidence',
+        'verified' => 'Unverified',
+        'link' => '#verification-blockers',
+    ];
+    $issues[] = [
+        'name' => 'Isolated restore',
+        'status' => 'No Data',
+        'detail' => 'No isolated restore rehearsal proof was available to this report.',
+        'source' => 'Restore rehearsal evidence',
+        'verified' => 'Unverified',
+        'link' => '#verification-blockers',
+    ];
+    $actions = collect(data_get($opsData, 'overall.recommended_owner_actions', []))
+        ->map(fn ($message) => [
+            'name' => 'Owner next check',
+            'status' => 'Attention',
+            'detail' => $message,
+            'source' => 'Daily Ops recommendation',
+            'verified' => $verifiedAt,
+            'link' => '#daily-details',
+        ])->values()->all();
+    $actions[] = [
+        'name' => 'Company-level fiscal checks',
+        'status' => 'Not Applicable',
+        'detail' => 'Select the authorized company report for unchecked FBR POS or DI evidence. Unchecked does not mean fiscal failure.',
+        'source' => 'Product evidence directory',
+        'verified' => $verifiedAt,
+        'link' => '#product-evidence',
+    ];
+    $groups = [
+        ['title' => 'What is working', 'items' => $healthy],
+        ['title' => 'What needs attention', 'items' => $issues],
+        ['title' => 'What to do next', 'items' => $actions],
+    ];
+@endphp
+<section aria-labelledby="daily-ops-at-a-glance" class="space-y-4 rounded-xl border border-gray-700 bg-gray-900/60 p-4">
+    <div>
+        <h2 id="daily-ops-at-a-glance" class="text-xl font-semibold">Daily Ops at a glance</h2>
+        <p class="text-gray-400">Read-only · Pakistan time · opening this report does not retry, restart, print or submit anything.</p>
+    </div>
+    <div class="flex flex-wrap gap-2 text-xs" aria-label="Status meanings">
+        @foreach(['Healthy','Attention','Down','Stale','No Data','Not Applicable','Reporting OFF'] as $label)
+            <span class="rounded border px-2 py-1 {{ $statusClass($label) }}">{{ $label }}</span>
+        @endforeach
+    </div>
+    <div class="grid gap-4 lg:grid-cols-3">
+        @foreach($groups as $group)
+            <div class="space-y-2">
+                <h3 class="font-semibold">{{ $group['title'] }}</h3>
+                @forelse($group['items'] as $item)
+                    <article class="rounded border p-3 {{ $statusClass($item['status']) }}">
+                        <div class="flex items-start justify-between gap-2">
+                            <strong>{{ $item['name'] }}</strong>
+                            <span class="whitespace-nowrap rounded border px-2 py-0.5 text-xs">{{ $item['status'] }}</span>
+                        </div>
+                        <p class="mt-1 text-sm">{{ $item['detail'] }}</p>
+                        <p class="mt-2 text-xs opacity-80">Verified: {{ $item['verified'] }} · Source: {{ $item['source'] }}</p>
+                        <a class="mt-1 inline-block text-xs underline" href="{{ $item['link'] }}">Open detail</a>
+                    </article>
+                @empty
+                    <p class="rounded border border-gray-700 p-3 text-gray-400">No item was produced for this group.</p>
+                @endforelse
+            </div>
+        @endforeach
+    </div>
+</section>

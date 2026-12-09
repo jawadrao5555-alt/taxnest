@@ -1,5 +1,5 @@
 @isset($dailyEvidence)
-<section class="space-y-3 rounded border border-gray-700 p-4">
+<section id="availability-history" class="space-y-3 rounded border border-gray-700 p-4">
     <div data-history-search hidden>
         <label class="block">Search history by Pakistan date, time or words
             <input type="search" autocomplete="off" maxlength="120" class="block w-full rounded bg-gray-950 p-2 text-white">
@@ -25,10 +25,15 @@
         </details>
     @endforeach
     <h3 class="font-semibold">Five-minute server history</h3>
-    <p>Samples begin after deployment. Cache retention is up to 14 days and can end earlier. Missing samples cannot confirm downtime. Mail reflects the last recorded send state, not inbox delivery. Peaks use available readings only.</p>
+    <p>Coverage begins at the collector's first retained slot and that start marker survives deployments. Earlier unavailable history is shown separately and is never counted as a post-start miss. Cache retention is up to 14 days and can end earlier. Missing samples cannot confirm downtime. Mail reflects the last recorded send state, not inbox delivery. Peaks use completed, retained slots only.</p>
     @foreach($dailyEvidence['samples'] as $sample)
         <details data-history-group>
-            <summary class="cursor-pointer">{{ $sample['date'] }} · {{ $sample['missing'] }} of {{ $sample['expected'] }} finished intervals missing</summary>
+            <summary class="cursor-pointer {{ $sample['missing'] ? 'text-amber-300' : '' }}">
+                {{ $sample['date'] }} · {{ $sample['coverage_status'] }} · {{ $sample['observed'] }}/{{ $sample['expected'] }} post-start finished slots recorded · {{ $sample['missing'] }} missing
+            </summary>
+            <p data-history-entry>Collector started · {{ $sample['collector_started_at'] ?? 'Unknown' }}</p>
+            <p data-history-entry>Unavailable finished slots · {{ $sample['unavailable'] }} · excluded from expected and missing{{ $sample['retention_expired'] ? ' · selected day is older than retained cache coverage' : '' }}</p>
+            <p data-history-entry>Last verified · {{ $sample['last_verified_at'] ?? 'No retained completed reading' }}</p>
             @foreach($sample['peaks'] as $label => $value)<p data-history-entry>{{ $label }} peak · {{ $value }}</p>@endforeach
             @if($sample['omitted'])<p>{{ $sample['omitted'] }} earlier changes omitted</p>@endif
             @foreach($sample['events'] as $event)<p data-history-entry>{{ $event }}</p>@endforeach
@@ -42,16 +47,23 @@
             @foreach($group['events'] ?? [] as $event)<p data-history-entry class="break-words">{{ $event }}</p>@endforeach
         </details>
     @endforeach
-    <h3 class="font-semibold">Automatic product activity checks</h3>
-    <p>Admin-wide event counts use stored event dates across the product directory, including inactive companies. They can differ from POS business dates. A record alone cannot verify fiscal acceptance, delivery, printing or backup recovery. Limited means over 5,000 rows. Not checked includes specialist sources and checks beyond the time budget.</p>
+    <h3 id="product-evidence" class="font-semibold">Automatic product activity checks</h3>
+    <p>Admin-wide event counts use stored event dates across the product directory, including inactive companies. They can differ from POS business dates. A record alone cannot verify fiscal acceptance, delivery, printing or backup recovery. Limited means over 5,000 rows. “Company check” requires an authorized company selection and is not a fiscal failure.</p>
     @foreach(collect($dailyEvidence['sources'])->groupBy(fn ($row, $key) => explode('.', $key)[0], true) as $product => $rows)
         <details>
-            <summary class="cursor-pointer">{{ $product === 'health' ? 'ERP and healthcare' : strtoupper($product) }} · {{ $rows->whereIn('state',['Unavailable','Not checked'])->count() }} of {{ $rows->count() }} sources unavailable or unchecked</summary>
+            <summary class="cursor-pointer">{{ $product === 'health' ? 'ERP and healthcare' : strtoupper($product) }} · {{ $rows->whereIn('state',['Unavailable','No Data'])->count() }} no-data sources · {{ $rows->where('state','Company check')->count() }} company checks</summary>
             <div class="overflow-x-auto"><table class="w-full text-left">
-                <thead><tr><th>Source</th><th>Coverage</th><th>Rows</th><th>Latest event in range</th></tr></thead>
+                <thead><tr><th>Source</th><th>Coverage</th><th>Why</th><th>Rows</th><th>Latest verified event</th><th>Authorized detail</th></tr></thead>
                 <tbody>
                 @foreach($rows as $key => $row)
-                    <tr><td>{{ str_replace(['.', '_'], ' ', $key) }}</td><td>{{ $row['state'] }}</td><td>{{ $row['count'] ?? '—' }}</td><td>{{ $row['latest'] ?? '—' }}</td></tr>
+                    <tr>
+                        <td>{{ str_replace(['.', '_'], ' ', $key) }}</td>
+                        <td>{{ $row['state'] }}</td>
+                        <td>{{ $row['reason'] }}</td>
+                        <td>{{ $row['count'] ?? '—' }}</td>
+                        <td>{{ $row['latest'] ?? '—' }}</td>
+                        <td><a class="text-indigo-300 hover:underline" href="{{ $row['report_url'] }}">Choose company report</a></td>
+                    </tr>
                 @endforeach
                 </tbody>
             </table></div>

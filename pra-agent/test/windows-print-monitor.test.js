@@ -397,3 +397,28 @@ for (const flags of [0x4 | 0x80, 0x100 | 0x1000]) {
     assert.equal(restarted.snapshot().jobs[0].paperConfirmed, false);
   });
 }
+
+test('a failed history write retries even after the last slip becomes final', async t => {
+  const { monitor, data, options } = fixture(t);
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(tag, { outcome: 'spool_accepted' });
+  const history = fs.readdirSync(options.directory).find(name => name.endsWith('.json'));
+  const blocked = path.join(options.directory, history + '.tmp');
+  fs.mkdirSync(blocked);
+  data.completed = [{ document: tag, printer: 'Kitchen', id: 96 }];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().health, 'storage_error');
+  data.completed = [];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().health, 'storage_error');
+  fs.rmdirSync(blocked);
+  await monitor.poll();
+  assert.equal(monitor.snapshot().health, 'online');
+
+  const restarted = createWindowsPrintMonitor(options);
+  const jobs = restarted.snapshot().jobs;
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].state, 'completed');
+  assert.equal(jobs[0].windowsJobId, 96);
+  assert.equal(jobs[0].paperConfirmed, false);
+});

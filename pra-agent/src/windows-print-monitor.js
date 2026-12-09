@@ -107,6 +107,7 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
   const file = path.join(directory, 'print-history-' + key + '.json');
   let jobs = [];
   let health = 'waiting';
+  let historyDirty = false;
   let printers = [];
   let printerInventoryAvailable = false;
   let lastPoll = null;
@@ -131,7 +132,8 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     try {
       fs.writeFileSync(file + '.tmp', JSON.stringify(jobs), { mode: 0o600 });
       fs.renameSync(file + '.tmp', file);
-    } catch (_) { health = 'storage_error'; }
+      historyDirty = false;
+    } catch (_) { historyDirty = true; }
   }
   trim();
 
@@ -215,11 +217,16 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
       printerInventoryAvailable = true;
       lastChecked = now();
       health = data.logAvailable ? 'online' : 'event_log_unavailable';
-      if (changed) save();
+      if (changed) historyDirty = true;
     } catch (_) {
       printerInventoryAvailable = false;
       if (!stopped) health = 'queue_unavailable';
-    } finally { running = false; }
+    } finally {
+      running = false;
+      // A final slip may never change again. Retry only the local history write,
+      // even when the spooler is unavailable. Never resubmit a print here.
+      if (!stopped && historyDirty) save();
+    }
   }
 
   return {
@@ -232,7 +239,7 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
       // paper sensor.  Keep that boundary explicit for every persisted attempt
       // so no UI or caller can treat a 307/COMPLETE signal as physical proof.
       return {
-        health,
+        health: historyDirty ? 'storage_error' : health,
         lastChecked,
         printers,
         printerInventoryAvailable: !stopped && printerInventoryAvailable &&

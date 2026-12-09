@@ -253,6 +253,25 @@ class InventoryTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must be canonical UTC", result.stderr)
 
+    def test_byte_count_is_bounded_and_leading_zeros_are_numeric(self):
+        for size, expected in (
+            ("18446744073709551615", None),
+            ("00018446744073709551615", None),
+            ("0" * 5000 + "1", None),
+            ("18446744073709551616", "byte count exceeds the unsigned 64-bit range"),
+            ("9" * 5000, "byte count exceeds the unsigned 64-bit range"),
+            ("0" * 5000, "recovery member is empty"),
+        ):
+            with self.subTest(label=size[-24:], digits=len(size)):
+                rows = fixture()
+                rows[:2] = [row.replace("\t1\t", f"\t{size}\t", 1) for row in rows[:2]]
+                result = self.run_inventory(rows)
+                self.assertEqual(result.returncode, 1 if expected else 0, result.stderr)
+                if expected:
+                    self.assertIn(expected, result.stderr)
+                    self.assertNotIn("PASS", result.stdout)
+                    self.assertNotIn(size, result.stderr)
+
     def test_requires_an_explicit_positive_age_policy(self):
         rows = fixture()
         result = subprocess.run(

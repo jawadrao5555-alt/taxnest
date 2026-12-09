@@ -44,6 +44,35 @@ class CertificateTest(unittest.TestCase):
         peer.return_value = {}
         self.assertEqual(probe["inspect"]("example.invalid", now)["state"], "unavailable")
 
+    @patch("subprocess.run")
+    @patch("socket.create_connection")
+    @patch("ssl.create_default_context")
+    def test_canonical_www_has_independent_tls_coverage_not_http(self, context, connect, subprocess_run):
+        self.assertNotIn("www.taxnest.pk", {probe["urlsplit"](url).hostname for url in probe["TARGETS"]})
+        self.assertIn("taxnest.pk", probe["HOSTS"])
+        wrap = context.return_value.wrap_socket
+        wrap.return_value.__enter__.return_value.getpeercert.return_value = {
+            "notAfter": "Jan  1 00:00:00 2099 GMT",
+        }
+
+        def handshake(raw, *, server_hostname):
+            if server_hostname == "www.taxnest.pk":
+                raise ssl.SSLCertVerificationError("private-www-detail")
+            return wrap.return_value
+
+        wrap.side_effect = handshake
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(probe["main"](), 1)
+            self.assertNotIn("private-www-detail", out.getvalue())
+            rows = json.loads(out.getvalue())["certificates"]
+
+        self.assertEqual([row["host"] for row in rows].count("www.taxnest.pk"), 1)
+        states = {row["host"]: row["state"] for row in rows}
+        self.assertEqual(states["taxnest.pk"], "valid")
+        self.assertEqual(states["www.taxnest.pk"], "verification_failed")
+        self.assertEqual(sum(call.args == (("www.taxnest.pk", 443),) for call in connect.call_args_list), 1)
+        subprocess_run.assert_not_called()
+
     @patch("socket.create_connection")
     def test_failure_is_private_and_all_hosts_reported_once(self, connect):
         for error, state in [(TimeoutError("private-marker"), "unavailable"),

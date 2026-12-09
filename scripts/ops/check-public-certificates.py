@@ -9,7 +9,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 TARGETS = runpy.run_path(str(Path(__file__).with_name("check-public-access.py")))["TARGETS"]
-HOSTS = sorted({urlsplit(url).hostname for url in TARGETS})
+# The canonical www alias needs a valid certificate even before any redirect.
+# Add it to TLS coverage without making it an HTTP probe/alert target.
+HOSTS = sorted({urlsplit(url).hostname for url in TARGETS} | {"www.taxnest.pk"})
 WARNING_DAYS = 14
 # OpenSSL's X509_V_ERR_CERT_HAS_EXPIRED can refer to any certificate in the chain.
 CERT_HAS_EXPIRED = 10

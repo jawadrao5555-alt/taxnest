@@ -4,6 +4,14 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · verified #577 intake
+
+Source `4c6efbcab97eeb1739ce0264ccff27a20a8683d9` compared against its actual staging parent `460a594601e0b5c38ee035a13e6f820ecf3d96f9`. Bulk parent `420aba940a3c7acb4620f68050870ef689baeee6` passed eight Draft jobs. Selected paths matched the staging baseline, so original blobs and modes were retained. No old history replay.
+
+Canonical www TLS coverage remains separate from HTTP probes. Recovery inventory rejects oversized unsigned byte counts and handles leading zeroes. Both old failures reproduced. On the combined scoped files 63 offline Python and six announcement preview tests passed. These fixtures prove neither live TLS nor actual restoration. No changes to customer notices, storage, migrations, approval or deployment.
+
+Also include the isolated native HR last-day contention test and additive test steps in the existing PR safety job. No trigger, permission or release-policy change. Native MariaDB and all eight staging jobs passed in run 48352803946. Combined native execution awaits fresh CI. Revert this intake commit to roll back together. Keep all sources open. #553 signal handling, #554 history retry and the additional #555 CLI checks remain separate until verified. Do not replay the shared inventory change from #555.
+
 ## 10 December · browser installer only
 
 Source #447 `ddd8e97c0847745e9029d15a49404046cfe80531`, parent `9d9718fbd5faa49cfc5eb7f1fe80846d9237ae59`. Take only the installer and its synthetic regression test, with original modes. No conflict. Lab acceptance stays separate. On this parent the stale Ubuntu package fixture failed with exit 17. With these exact files all six scenarios passed and the diff was clean (#403 comment 7561278005). Only Actions retries a matching apt 404 once after a signed index refresh. Persistent errors still fail. No workflow, runtime, migration or notice changes. Revert this commit to restore prior installer behaviour. Require fresh combined CI. Future planning exclusion now covers #579 through #617.

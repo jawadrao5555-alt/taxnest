@@ -1,9 +1,11 @@
 import json
 import runpy
+import signal
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("summarize-public-access.py")
 TARGETS = runpy.run_path(str(SCRIPT))["TARGETS"]
@@ -22,6 +24,25 @@ def run(*rows, args=()):
 
 
 class SummaryTest(unittest.TestCase):
+    def test_interrupted_probe_preserves_other_results_and_recovery(self):
+        check = runpy.run_path(str(SCRIPT.with_name("check-public-access.py")))["check"]
+        row = batch(1)
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess(
+                [], -signal.SIGTERM, "", "private diagnostic")):
+            row["checks"][0] = check(next(iter(TARGETS.items())))
+        result = run(row, batch(2))
+        self.assertEqual(result.returncode, 1)
+        first, second = json.loads(result.stdout)["checks"][:2]
+        self.assertEqual((first["failures"], first["timeouts"], second["successes"]), (1, 0, 2))
+        self.assertEqual(first["incidents"][0]["first_recovered"], batch(2)["utc"])
+        self.assertNotIn("private diagnostic", result.stdout + result.stderr)
+
+    def test_invalid_signal_or_success_with_signal_is_rejected(self):
+        for code, ok in ((-99999, False), (-signal.SIGTERM, True), (False, False)):
+            row = batch(1)
+            row["checks"][0].update(curl_exit=code, ok=ok)
+            self.assertEqual(run(row).returncode, 2)
+
     def test_rank_and_timeout(self):
         rows = [batch(i) for i in range(1, 22)]
         rows[-1]["checks"][0].update(ok=False, curl_exit=28, seconds={})

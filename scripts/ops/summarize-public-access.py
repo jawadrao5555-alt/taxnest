@@ -8,6 +8,7 @@ import argparse
 import json
 import math
 import runpy
+import signal
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,7 +60,11 @@ def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
             url = row["url"]
             pending.remove(url)
             code = row["curl_exit"]
-            if type(code) is not int or code < 0 or type(row["ok"]) is not bool:
+            if type(code) is not int or type(row["ok"]) is not bool:
+                raise ValueError
+            # The probe records subprocess.returncode, including negative POSIX signals.
+            # A nonzero result can only describe a failed check.
+            if code < 0 and -code not in signal.valid_signals():
                 raise ValueError
             observations[url].append((stamp, row["ok"]))
             if not row["ok"]:

@@ -95,3 +95,5 @@ jobs:
             curl --fail --silent --show-error --head "https://taxnest.pk/downloads/$name" \
               | tr -d '\r' | grep -iFx "x-apk-version: $version" >/dev/null
           done < <(jq -r '.artifacts[] | [.name,.version,.version_code,.sha256] | @tsv' "$directory/beta-manifest.json")
+      - name: Verify approved bytes served to Android users
+        run: node scripts/verify-public-android.mjs "$RUNNER_TEMP/website-android/beta-manifest.json"

@@ -4,6 +4,29 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Reviewed offline inventory validator · 9 December 2026
+
+Bulk parent `07125eb506dfdd0577ac55edbf6c8baf21b1e4d8` passed [eight Draft jobs](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48281542040) against main `defc47a2d47a6ad2598548f54649e26ffa64e161`. The new tree needs fresh CI. Rechecked 92 open heads against the register. Changed source pins are below. Earlier entries are historical.
+
+- #555 `59302f7830e922a418ea4ff40be2eafcfb09070a` contributes only scripts/ops/verify-recovery-inventory.py and its tests. The standalone metadata check meets its local acceptance criteria. Neither file existed on the target. No runtime wiring, workflow, migration, customer notice, transaction, storage access or service dependency. Python standard library only. Revert this intake to remove the tool.
+- Five failures reproduced before the source fix. Contradictory file/directory names now fail in either order and unreadable input errors omit private paths. Sixteen synthetic tests plus three file checks passed on the bulk tree. Run python3 scripts/ops/test-recovery-inventory.py. A pass measures metadata consistency only. No operational restore, offsite custody, failover or production scripts admitted. Keep #555 open.
+- #554 `c8f8f6ace460e752a6947f61d590fe8700e7a9a8` remains outside pending outlet, printer and recovery acceptance. #571 `1fdc4b7257e214c5a3ec56d55acde16fc1c74ff5` remains outside pending signed device and traffic evidence.
+
+A separate local combination also exercised #572 and #573 after #571. All ten source pins used in that rehearsal follow. Only the two inventory files above are admitted from those heads. The expanded Daily Ops fixture belongs with its runtime. Keep the existing bulk fixture. Do not promote the experimental Agent version or publication workflows. Combined PHP, database migrations, device checks and rollback still require verification.
+
+- #575 `205fb65239f10ca3a552e5563050904a2db78cf9`
+- #555 `59302f7830e922a418ea4ff40be2eafcfb09070a`
+- #571 `1fdc4b7257e214c5a3ec56d55acde16fc1c74ff5`
+- #553 `b7af7a69fdc78036b627e5b5f2d50735e32f10b5`
+- #554 `c8f8f6ace460e752a6947f61d590fe8700e7a9a8`
+- #478 `822fe9fa86e1cd8cc433ca54fee37d148fc30ce2`
+- #447 `a3f8e5510f9d4b3df36c2886873549fe52238215`
+- #570 `54728f192f04e39711e2f92b2d345a5f1913b4c4`
+- #572 `368b4b359dc24668dc5fb44e2e12bb45a9c677b7`
+- #573 `9cc28a92573326707f8d9924d45a0b95745994a7`
+
+No publication or policy change. The published-notice requirement on first deploy and retry still blocks handoff under the owner's zero-publication rule.
+
 ## Admin audience preview follow-up on 9 December
 
 Direct correction on bulk parent `2477d573948f99e6690118396d9b6721e238b256` (Draft checks passed 8/8). Three failures reproduced in the form script. A late response could replace a newer empty preview, malformed counts could enable Publish, and changed form selections could be submitted without a matching preview. Only the latest successful positive preview now enables submission for those selections. This is a UI safeguard. No server authorization, delivery, read state or migration changes. Six isolated Node tests passed. Full browser and combined CI require verification on the new commit. Roll back by reverting this change and pausing targeted publication. No customer copy for this internal correction.

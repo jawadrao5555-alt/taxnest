@@ -335,3 +335,43 @@ test('duplicate events on one channel cannot authorize the opposite outcome', as
     assert.equal(monitor.snapshot().jobs[0].windowsJobId, undefined);
   }
 });
+
+for (const channel of ['completed', 'cancelled']) {
+  test(`conflicting first queue and ${channel} IDs cannot pin a slip across restart`, async t => {
+    const { monitor, data, options } = fixture(t);
+    const tag = monitor.begin(kitchen);
+    monitor.submitted(tag, { outcome: 'spool_accepted' });
+    const row = { document: tag, printer: 'Kitchen', id: 91 };
+    data.jobs = [{ ...row, flags: 0x80 }];
+    data[channel] = [{ ...row, id: '92' }];
+    await monitor.poll();
+    const pending = monitor.snapshot().jobs[0];
+    assert.equal(pending.state, 'unknown');
+    assert.equal(pending.windowsJobId, undefined);
+    assert.equal(pending.paperConfirmed, false);
+
+    data.jobs = [];
+    const restarted = createWindowsPrintMonitor(options);
+    await restarted.poll();
+    const resolved = restarted.snapshot().jobs[0];
+    assert.equal(resolved.state, channel);
+    assert.equal(resolved.windowsJobId, 92);
+    assert.equal(resolved.paperConfirmed, false);
+  });
+}
+
+test('duplicate completion records cannot pin an unrelated live queue ID', async t => {
+  const { monitor, data } = fixture(t);
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(tag, { outcome: 'spool_accepted' });
+  const row = { document: tag, printer: 'Kitchen', id: 93, flags: 0x80 };
+  data.jobs = [row];
+  data.completed = [row, { ...row, id: 94 }];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'unknown');
+  assert.equal(monitor.snapshot().jobs[0].windowsJobId, undefined);
+  data.completed = [{ ...row, id: '93' }];
+  await monitor.poll();
+  assert.equal(monitor.snapshot().jobs[0].state, 'completed');
+  assert.equal(monitor.snapshot().jobs[0].windowsJobId, 93);
+});

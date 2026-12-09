@@ -188,7 +188,12 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
         // Never finalize from one channel when the opposite outcome is also
         // plausible. A known different job ID does not contradict this slip.
         const proposed = cancellation ? 'cancelled' : statusFromWindows(job, evidence, row);
-        const ambiguous = observed === null
+        // Before the first ID is pinned, a live row must not override a
+        // different or ambiguous event for the same document and printer.
+        const conflictingFirstId = !job.windowsJobId && row && [event, deletion].some(
+          entry => entry === null || (entry && Number(entry.id) !== Number(row.id))
+        );
+        const ambiguous = conflictingFirstId || observed === null
           || (proposed === 'completed' && (deletion === null || exact(deletion)))
           || (proposed === 'cancelled' && event === null);
         const state = ambiguous ? 'unknown' : proposed;

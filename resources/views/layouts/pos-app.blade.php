@@ -1598,6 +1598,7 @@
                     try {
                         const response = await fetch('/pos/whats-new/seen', { method: 'POST', keepalive: true, headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content, 'Accept': 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ update_id: {{ (int) $whatsNewPopup->id }} }) });
                         if (!response.ok || !(await response.json()).ok) throw new Error('Acknowledgement failed');
+                        window.dispatchEvent(new CustomEvent('whats-new-seen', { detail: { id: {{ (int) $whatsNewPopup->id }} } }));
                     } catch (error) {
                         this.wnError = 'Could not save. Please try again.';
                         return false;

@@ -4,6 +4,18 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Current owner decision · 9 December · product notices
+
+This supersedes earlier zero-publication instructions below. The owner permits relevant notices through the normal protected release. No policy change, skip, replay or independent production action. Recheck the final diff and recipients after every integration. Keep #579–#614 on their separate future hold.
+
+On parent 460a594601e0b5c38ee035a13e6f820ecf3d96f9 the committed copy repeated the prior printer release. Replace it with one ordinary bell notice for the verified shared PRA POS and FBR POS change. The existing wire value `all` selects exactly those two panels in AppUpdate::scopeForCompany. Both layouts changed for every business category. DI, HR-only and unrelated products do not receive it. Never append narrower benefits to this shared text. No migration or additional notification channel. The English, Urdu and Roman Urdu display copies share the original stored identity and read history. Do not publish a second Admin copy.
+
+HR leave retry remains pending for eligible HR users only. The deploy format cannot select HR membership. Keep it separate until a verified HR-only audience is available. Monitoring, recovery and Admin controls are internal. For any additional group record benefit, product, enabled feature, category, language, preview, publication and retry evidence separately. Leave operational and transactional alerts alone.
+
+Direct bulk correction. Both featured popups saved the acknowledgement without updating the current bell. Only a confirmed acknowledgement now clears the matching row. Incomplete Admin selection or missing targeting columns can no longer silently broaden a save. No production receipt or delivery claimed. Local PHP checks passed (90 tests, 579 assertions), plus two JS handler tests, seven offline scope review tests, four existing scope checks and parser, outcome and same-SHA checks. Chromium used rendered components with synthetic acknowledgement responses at 390 and 1280 pixels. Both panels retained two unread items on failure. Before the fix success also left two, afterwards it left one.
+
+Before handoff run `python3 scripts/ops/check-release-audience.py BASE_SHA HEAD_SHA pos+fbr_pos --whole-product` with full commit IDs only while this exact pair is justified. This optional offline comparison covers the immediate base and declared scope only. Independently check older copies, actual eligibility, exact CI and the protected receipt. Roll back by reviewed forward correction, retaining read history and receipts. Never restore the stale printer announcement as new copy.
+
 ## Journal identity and CI package recovery · 9 December 2026
 
 On parent `72efc92c59ce93a2b39ec1bfe0ba2394dc14e9c0`, admit only the four matching monitoring files from #553 `39a89e9cab97ca3d247f525b3680be9347fa603c`. Both writers previously regenerated a missing location identity in an existing metadata table. This could reissue a gap alert. Both now refuse the damaged journal without writing events. New and supported pre-metadata journals retain their initialization path. Restore the original journal identity from a trusted private copy before resuming. Source and combined monitoring tests passed (43 each), plus 18 combined inventory tests. No conflicts, migration, delivery or publication.

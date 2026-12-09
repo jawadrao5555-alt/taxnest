@@ -112,7 +112,7 @@ class AppUpdateController extends Controller
             // Audience (Aug 2026): 'pos' = PRA POS, 'fbr_pos' = FBR POS, 'all' = both panels.
             'audience' => 'required|in:pos,fbr_pos,di,all',
             'shared_pos_confirmed' => 'exclude_unless:audience,all|required|accepted',
-            'audience_family' => 'nullable|in:all,food_service,goods_retail,pharmacy,services,accommodation',
+            'audience_family' => 'required|in:all,food_service,goods_retail,pharmacy,services,accommodation',
             'audience_scope' => 'required|in:all,cats',
             // Type (Task 1286): 'feature' = Naya Feature, 'improvement' = Behtari / Masla Hal.
             'type' => 'nullable|in:feature,improvement',
@@ -182,9 +182,9 @@ class AppUpdateController extends Controller
             'title' => 'required|string|max:150',
             'points_text' => 'required|string|max:3000',
             'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:3072',
-            'audience' => 'nullable|in:pos,fbr_pos,di,all',
+            'audience' => 'required|in:pos,fbr_pos,di,all',
             'shared_pos_confirmed' => 'exclude_unless:audience,all|required|accepted',
-            'audience_family' => 'nullable|in:all,food_service,goods_retail,pharmacy,services,accommodation',
+            'audience_family' => 'required|in:all,food_service,goods_retail,pharmacy,services,accommodation',
             'audience_scope' => 'required|in:all,cats',
             'type' => 'nullable|in:feature,improvement',
             'target_categories' => 'nullable|array',
@@ -208,9 +208,7 @@ class AppUpdateController extends Controller
             'title' => $request->title,
             'points' => $points,
         ];
-        if ($request->filled('audience')) {
-            $data['audience'] = $request->input('audience');
-        }
+        $data['audience'] = $request->input('audience');
         if (\Illuminate\Support\Facades\Schema::hasColumn('app_updates', 'audience_family')) {
             $data['audience_family'] = $request->input('audience_family', 'all');
         }
@@ -262,6 +260,15 @@ class AppUpdateController extends Controller
     /** An empty or off-panel selection must never become a universal announcement. */
     private function validatedCategories(Request $request): ?array
     {
+        // Never save a narrower selection as a product-wide notice on an older schema.
+        if ($request->input('audience_family') !== 'all'
+            && !\Illuminate\Support\Facades\Schema::hasColumn('app_updates', 'audience_family')) {
+            throw ValidationException::withMessages(['audience_family' => 'Family targeting is unavailable. The notice was not saved.']);
+        }
+        if ($request->input('audience_scope') === 'cats'
+            && !\Illuminate\Support\Facades\Schema::hasColumn('app_updates', 'target_categories')) {
+            throw ValidationException::withMessages(['target_categories' => 'Category targeting is unavailable. The notice was not saved.']);
+        }
         if ($request->input('audience') === 'di' && $request->input('audience_family', 'all') !== 'all') {
             throw ValidationException::withMessages(['audience_family' => 'Digital Invoicing uses sector categories; choose all families.']);
         }

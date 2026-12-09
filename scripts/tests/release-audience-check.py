@@ -1,0 +1,61 @@
+"""Synthetic fixtures only. No database, publication or network."""
+import importlib
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops"))
+check = importlib.import_module("check-release-audience")
+old = dict(points=["Old printer sample"])
+new = dict(points=["New benefit"], audience="pos", categories=["hotel"])
+
+
+class ReviewTest(unittest.TestCase):
+    def test_each_supported_product(self):
+        for product, category in [("pos", "hotel"), ("fbr_pos", "pharmacy"), ("di", "di_services")]:
+            notice = dict(new, audience=product, categories=[category])
+            self.assertEqual([], check.review(old, notice, product, [category]))
+            for other in {"pos", "fbr_pos", "di"} - {product}:
+                self.assertTrue(check.review(old, notice, other, [category]))
+
+    def test_reject_broadcast_and_unsupported_product(self):
+        for audience in ["all", "hr", "unknown"]:
+            self.assertTrue(check.review(old, dict(new, audience=audience), audience, ["hotel"]))
+        self.assertTrue(check.review(old, dict(new, audience="all"), "pos", ["hotel"]))
+
+    def test_both_pos_requires_the_exact_pair(self):
+        notice = dict(new, audience="all", categories=[])
+        self.assertFalse(check.review(old, notice, "pos+fbr_pos", []))
+        for product in ["all", "pos", "fbr_pos", "di", "hr"]:
+            self.assertTrue(check.review(old, notice, product, []))
+
+    def test_exact_category_set(self):
+        both = dict(new, categories=["hotel", "restaurant"])
+        self.assertFalse(check.review(old, both, "pos", ["restaurant", "hotel"]))
+        for categories in [[], ["hotel"], ["hotel", "restaurant", "salon"]]:
+            self.assertTrue(check.review(old, both, "pos", categories))
+        self.assertTrue(check.review(old, dict(new, categories=[]), "pos", ["hotel"]))
+        self.assertFalse(check.review(old, dict(new, categories=[]), "pos", []))
+
+    def test_retarget_or_new_title_does_not_justify_replay(self):
+        notice = dict(new, title="Another title", points=["New benefit", " OLD  printer sample "])
+        self.assertTrue(check.review(old, notice, "pos", ["hotel"]))
+
+    def test_no_implicit_whole_product(self):
+        with patch.object(sys, "argv", ["check", "a"*40, "b"*40, "pos"]):
+            with self.assertRaises(SystemExit) as error:
+                check.main()
+            self.assertEqual(2, error.exception.code)
+
+    def test_only_unambiguous_pinned_files(self):
+        with self.assertRaises(ValueError):
+            check.committed_notice("main")
+        for paths in ["", "deploy/elaan.yml\ndeploy/elaan.yaml\n"]:
+            with patch.object(check.subprocess, "check_output", return_value=paths):
+                with self.assertRaises(ValueError):
+                    check.committed_notice("a"*40)
+
+
+if __name__ == "__main__":
+    unittest.main()

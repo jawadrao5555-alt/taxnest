@@ -1,0 +1,85 @@
+"""Offline, read-only review of one release notice. Never publishes or grants release.
+
+Example from repo root (use independently reviewed scope, not values copied
+from the notice):
+  python3 scripts/ops/check-release-audience.py BASE_SHA HEAD_SHA pos --category hotel
+
+Use --whole-product only for benefits available to every company on that product.
+If eligibility depends on a module, plan or individual company, this format
+cannot express it. Hold that copy for separate targeted review. A match still
+requires checking actual feature availability, recipient preview, earlier
+notices, read state and the normal protected deployment checks.
+"""
+import argparse
+import importlib
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+parser = importlib.import_module("elaan-spec-parse")
+
+
+def committed_notice(sha):
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("use full base and candidate commit IDs")
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT, encoding="utf-8")
+
+    paths = git("ls-tree", "--name-only", sha, "--", "deploy/elaan.yml",
+                "deploy/elaan.yaml").splitlines()
+    if len(paths) != 1:
+        raise ValueError("expected exactly one committed notice")
+    return parser.parse_restricted_yaml(git("show", sha + ":" + paths[0]))
+
+
+def review(previous, candidate, product, categories):
+    problems = []
+    # The legacy wire value "all" means exactly both POS panels. Require
+    # reviewers to name that pair explicitly rather than supply a wildcard.
+    audiences = {"pos": "pos", "fbr_pos": "fbr_pos", "di": "di", "pos+fbr_pos": "all"}
+    if product not in audiences:
+        problems.append("reviewed scope is not representable by the deployment format")
+    if candidate["audience"] != audiences.get(product):
+        problems.append("committed audience differs from reviewed product")
+    if set(candidate["categories"]) != set(categories):
+        problems.append("committed categories differ from reviewed scope")
+    if any(not category.strip() for category in categories):
+        problems.append("blank category")
+    # Retitling or changing the audience must not replay the previous release.
+    def normalized(points):
+        return {" ".join(point.casefold().split()) for point in points}
+    if normalized(previous["points"]) & normalized(candidate["points"]):
+        problems.append("customer copy repeats a point from the base release")
+    return problems
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("base")
+    cli.add_argument("candidate")
+    cli.add_argument("product", help="pos (PRA), fbr_pos, di or explicitly pos+fbr_pos")
+    scope = cli.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--category", action="append", help="repeat for each reviewed category")
+    scope.add_argument("--whole-product", action="store_true")
+    args = cli.parse_args()
+    try:
+        previous = committed_notice(args.base)
+        candidate = committed_notice(args.candidate)
+        problems = review(previous, candidate, args.product, args.category or [])
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        cli.error(str(exc))
+    print("Candidate", args.candidate, "audience", candidate["audience"],
+          "categories", ",".join(candidate["categories"]) or "(unrestricted)")
+    if problems:
+        for problem in problems:
+            print("HOLD:", problem)
+        return 1
+    print("Product and category match only. Recipient eligibility and release checks remain.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

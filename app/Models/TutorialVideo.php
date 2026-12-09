@@ -261,9 +261,28 @@ class TutorialVideo extends Model
 
         // A WEBVTT header with no spoken caption cues is still an empty
         // track. Do not advertise it as accessible content to customers.
-        return is_string($sample)
-            && preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|\r?\n|$)/', $sample) === 1
-            && preg_match('/(?:^|\R)(?:\d{2}:)?\d{2}:\d{2}\.\d{3}[ \t]+-->[ \t]+(?:\d{2}:)?\d{2}:\d{2}\.\d{3}[^\r\n]*\R[^\S\r\n]*\S/m', $sample) === 1;
+        if (! is_string($sample) || preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|\r?\n|$)/', $sample) !== 1) {
+            return false;
+        }
+
+        $timestamp = '(?:([0-9]{2,}):)?([0-5][0-9]:[0-5][0-9]\.[0-9]{3})';
+        $cue = '/(?:^|\R)'.$timestamp.'[ \t]+-->[ \t]+'.$timestamp.'(?:[ \t][^\r\n]*)?\R[ \t]*\S/';
+        if (! preg_match_all($cue, $sample, $cues, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL)) {
+            return false;
+        }
+
+        foreach ($cues as [, $startHours, $startRemainder, $endHours, $endRemainder]) {
+            // Canonical digit strings also cover hour values too large for an integer.
+            $startHours = ltrim($startHours ?? '', '0');
+            $endHours = ltrim($endHours ?? '', '0');
+            $hourOrder = (strlen($startHours) <=> strlen($endHours)) ?: strcmp($startHours, $endHours);
+
+            if ($hourOrder < 0 || ($hourOrder === 0 && strcmp($startRemainder, $endRemainder) < 0)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

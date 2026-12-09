@@ -4,6 +4,18 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## HR leave request retries · 9 December 2026
+
+On bulk parent `a3ee17cd8123029dcc44a740d834eece3b17a3e8`, include only `ff9f95e3bb4b749b4d79efab4dea78fe69aa15d4` from [#478](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48230062473) head `822fe9fa86e1cd8cc433ca54fee37d148fc30ce2`. The two hunks applied without conflicts to the existing HR runtime. No migration, new dependency, workflow, publication or quota changes. The rest of HR remains held for quota concurrency, commercial, mobile and biometric acceptance.
+
+Before the fix, changing a numeric-looking note on retry returned 302 instead of 422. The exact same request still succeeds, changed text is rejected, the original is preserved and another workspace can independently reuse the key. PHP 8.4 SQLite HR feature and unit tests passed (28 tests, 455 assertions). Hosted checks must verify the new combined SHA. Forward revert just this change for rollback and manually compare notes on retries.
+
+Pending copy only, HR leave users across business categories. Combine with related HR benefits after verified landing and audience review. Nothing published.
+
+- en — When you resend a leave request, a changed note is flagged. Check your original request before trying again.
+- rur — Chhutti ki darkhwast dobara bhejte waqt note badla ho to ab aap ko bataya jata hai. Pehle apni asal darkhwast dekh lein.
+- ur — چھٹی کی درخواست دوبارہ بھیجتے وقت نوٹ بدلا ہو تو اب آپ کو بتایا جاتا ہے۔ پہلے اپنی اصل درخواست دیکھ لیں۔
+
 ## Alert receipts and recovery input · 9 December 2026
 
 On parent `62c96a4975dc20720033c536c1d5a9426ff066f6` (main `defc47a2d47a6ad2598548f54649e26ffa64e161`), only the following independently tested offline changes were admitted. All four changed script/test blobs match source. No conflicts or new dependencies.

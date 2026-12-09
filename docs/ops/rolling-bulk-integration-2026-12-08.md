@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · local encrypted restore rehearsal
+
+Take only the standalone synthetic rehearsal and its tests from #555 `ca0673e5af448777f6e25525ee8c53b41f2b4f0d` (eight successful jobs in 48341008309). Both blobs remain identical at `bf308dd3cd50d23c63d0868b2cc90fe609bbf0c6`. Parent `10a9e8b59abc2b93f4631f520b627fd6ff5c3d06` had an older rehearsal and no corresponding test file. Preserve the existing inventory work and add the seven tests to the existing offline PR step. No release rule, permission, runtime, migration or announcement change.
+
+The previous script passed its own checks but failed the new SQLite read-only assertion. The updated rehearsal checked three synthetic records, two attachments, two inert outbox entries, tampering and denied writes. The scoped combined copy passed 70 Python and six Admin preview tests. Requires Bash, tar, OpenSSL and Python with SQLite. Revert this integration commit to roll back. Actual offsite custody, isolated restore, recovery objectives and failover remain unverified. The newer inventory CLI correction is separate.
+
 ## 10 December · verified #577 intake
 
 Source `4c6efbcab97eeb1739ce0264ccff27a20a8683d9` compared against its actual staging parent `460a594601e0b5c38ee035a13e6f820ecf3d96f9`. Bulk parent `420aba940a3c7acb4620f68050870ef689baeee6` passed eight Draft jobs. Selected paths matched the staging baseline, so original blobs and modes were retained. No old history replay.

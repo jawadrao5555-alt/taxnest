@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Standalone monitoring tools · 9 December 2026
+
+Source #553 `b7af7a69fdc78036b627e5b5f2d50735e32f10b5` contributes the opt-in public check, summary, incident and coverage journals, local alert outbox and five test files. All ten paths were absent on bulk and match source exactly. All 35 mocked and temporary-database tests passed on bulk. Python 3 with SQLite is required. Only the explicitly invoked public check uses curl. No live probe ran. Keep private journals outside Git and web roots. No scheduling, message delivery, customer publication, migration or application wiring is included. Revert this intake to roll back, retaining private journals. External monitoring, independent delivery and recovery evidence, certificates and device telemetry remain separate.
+
+Daily Ops #575 `f38db279ab05cf865de4bf273ac50cdec623d6ca` remains source-only pending fresh checks and acceptance. Existing holds including publication remain in force.
+
 ## Recovery digest consistency · 9 December 2026
 
 Source #555 `d9edfb87fc7abe37d0c8ba7d07e8d5930178d056` updates only the previously admitted offline checker and tests. Different archive names could report different sizes for one digest despite matching source/offsite pairs. Both row orders falsely passed before correction. All 17 tests passed independently on source and bulk, including consistent renamed copies. No conflict, new dependency, runtime, migration or notice change. Forward revert this correction to roll back and manually reconcile inconsistent inventories. Actual restore, custody and failover remain pending. Earlier pins below are historical. Publication remains blocked.

@@ -136,6 +136,26 @@ test('stale Windows printer inventory cannot authorize offline LAN pairing', asy
     'a new successful Windows probe can restore readiness');
 });
 
+test('a backward system clock jump permits a fresh Windows inventory probe', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'taxnest-print-clock-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let clock = 1000000;
+  let probes = 0;
+  const monitor = createWindowsPrintMonitor({ directory, session, now: () => clock,
+    read: async () => {
+      probes++;
+      return { jobs: [], completed: [], cancelled: [],
+        printers: [{ Name: 'Kitchen', WorkOffline: false }], logAvailable: true };
+    } });
+  await monitor.poll();
+  assert.equal(probes, 1);
+  clock -= 300000;
+  assert.equal(monitor.snapshot().printerInventoryAvailable, false);
+  await monitor.poll();
+  assert.equal(probes, 2, 'a clock rollback must not block recovery until the old time catches up');
+  assert.equal(monitor.snapshot().printerInventoryAvailable, true);
+});
+
 test('the monitor avoids overlapping Windows probes and ignores responses after a pairing switch', async t => {
   const { options } = fixture(t);
   let resolve;

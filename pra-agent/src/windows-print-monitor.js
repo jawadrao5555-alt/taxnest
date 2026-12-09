@@ -160,7 +160,10 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     trim();
     const outstanding = jobs.filter(job => !finalState(job.state));
     const interval = outstanding.some(job => job.state !== 'unknown') ? 0 : (outstanding.length ? 30000 : 60000);
-    if (running || stopped || (lastPoll !== null && now() - lastPoll < interval)) return;
+    const elapsed = lastPoll === null ? Infinity : now() - lastPoll;
+    // A backward Windows clock correction invalidates the saved inventory;
+    // probe again rather than waiting for wall time to catch up.
+    if (running || stopped || (elapsed >= 0 && elapsed < interval)) return;
     running = true;
     lastPoll = now();
     const watched = new Set(jobs.map(job => job.document));

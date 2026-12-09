@@ -10,8 +10,8 @@ $report = [
     'timestamp' => '2026-12-09T03:23:00Z',
     'data' => [
         'database_health' => ['connection_ok' => true],
-        'queue_worker_health' => ['heartbeat_stale' => false],
-        'scheduler_health' => ['heartbeat_stale' => false],
+        'queue_worker_health' => ['heartbeat_stale' => false, 'heartbeat_at' => '2026-12-09T03:22:00+00:00', 'heartbeat_availability' => 'measured'],
+        'scheduler_health' => ['heartbeat_stale' => false, 'heartbeat_at' => '2026-12-09T03:22:00+00:00', 'heartbeat_availability' => 'measured'],
         'overall' => [
             'reasons' => ['critical' => [], 'attention' => ['One listed shop needs review.']],
             'unknown' => ['FBR POS and DI company-level evidence needs a company selection.'],
@@ -40,6 +40,11 @@ if (isset($argv[1])) {
 
 if (isset($argv[2])) {
     $dailyEvidence['samples'] = json_decode($argv[2], true, 512, JSON_THROW_ON_ERROR);
+}
+
+if (isset($argv[3])) {
+    $report['data']['queue_worker_health'] = $report['data']['scheduler_health'] =
+        json_decode($argv[3], true, 512, JSON_THROW_ON_ERROR);
 }
 
 echo view('saas-admin.live-ops.daily-status-board', compact('report', 'dailyEvidence'))->render();

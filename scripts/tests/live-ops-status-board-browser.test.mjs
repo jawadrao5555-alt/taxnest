@@ -98,3 +98,31 @@ test('Five-minute coverage includes the full selected range', async t => {
             status === 'Healthy' ? 'What is working' : 'What needs attention');
     }
 });
+
+test('Worker and scheduler show the observed heartbeat time and never verify absent evidence', async t => {
+    const {browser} = await launchLocalBrowser();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const current = {heartbeat_at:'2026-12-09T03:22:00Z', heartbeat_stale:false, heartbeat_availability:'measured'};
+    for (const [heartbeat, status, time] of [
+        [current, 'Healthy', '08:22 PKT'],
+        [{...current, heartbeat_at:'2026-12-09T07:00:00+05:00', heartbeat_stale:true}, 'Stale', '07:00 PKT'],
+        [{}, 'No Data', 'Not verified'],
+        [{...current, heartbeat_availability:'unknown'}, 'No Data', 'Not verified'],
+        [{...current, heartbeat_stale:'0'}, 'No Data', 'Not verified'],
+        [{...current, heartbeat_at:'2026-12-09T03:24:00Z'}, 'No Data', 'Not verified'],
+        [{...current, heartbeat_at:'invalid'}, 'No Data', 'Not verified'],
+    ]) {
+        const result = spawnSync(php, [...phpArgs, fixture, '{}', '[]', JSON.stringify(heartbeat)], {
+            cwd: ROOT, encoding:'utf8',
+            env:{...process.env, APP_ENV:'testing', APP_KEY:'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='},
+        });
+        assert.equal(result.status, 0, result.stderr);
+        await page.setContent(result.stdout);
+        for (const name of ['Queue worker', 'Scheduler']) {
+            const card = page.locator('article').filter({has:page.getByText(name, {exact:true})});
+            assert.equal(await card.locator('span').innerText(), status);
+            assert.ok((await card.innerText()).includes(time));
+        }
+    }
+});

@@ -1,6 +1,7 @@
 @php
     $opsData = $report['data'];
-    $verifiedAt = \Illuminate\Support\Carbon::parse($report['timestamp'])->timezone('Asia/Karachi')->format('Y-m-d H:i').' PKT';
+    $reportAt = \Illuminate\Support\Carbon::parse($report['timestamp'])->timezone('Asia/Karachi');
+    $verifiedAt = $reportAt->format('Y-m-d H:i').' PKT';
     $sampleDays = collect($dailyEvidence['samples'] ?? []);
     $observed = $sampleDays->sum('observed');
     $expected = $sampleDays->sum('expected');
@@ -26,6 +27,33 @@
     $state = static function ($value, string $bad = 'Down') {
         return $value === true ? 'Healthy' : ($value === false ? $bad : 'No Data');
     };
+    $heartbeat = static function ($reading) use ($reportAt) {
+        $unknown = [
+            'status' => 'No Data',
+            'detail' => 'No reliable heartbeat was available for this report.',
+            'verified' => 'Not verified',
+        ];
+        $raw = $reading['heartbeat_at'] ?? null;
+        $stale = $reading['heartbeat_stale'] ?? null;
+        if (!is_string($raw) || !is_bool($stale) || ($reading['heartbeat_availability'] ?? null) !== 'measured') {
+            return $unknown;
+        }
+        // The collector emits ISO timestamps with offsets. Do not infer a
+        // heartbeat from the report time or normalize an invalid calendar date.
+        $iso = str_ends_with($raw, 'Z') ? substr($raw, 0, -1).'+00:00' : $raw;
+        if (str_contains($iso, "\0")) {
+            return $unknown;
+        }
+        $at = \DateTimeImmutable::createFromFormat(\DateTimeInterface::ATOM, $iso);
+        if (!$at || $at->format(\DateTimeInterface::ATOM) !== $iso || $at > $reportAt) {
+            return $unknown;
+        }
+        return [
+            'status' => $stale ? 'Stale' : 'Healthy',
+            'detail' => $stale ? 'Heartbeat needs review.' : 'Heartbeat was current at report time.',
+            'verified' => $at->setTimezone($reportAt->getTimezone())->format('Y-m-d H:i').' PKT',
+        ];
+    };
     $systemChecks = [
         [
             'name' => 'Database',
@@ -37,18 +65,14 @@
         ],
         [
             'name' => 'Queue worker',
-            'status' => $state(data_get($opsData, 'queue_worker_health.heartbeat_stale') === null ? null : !data_get($opsData, 'queue_worker_health.heartbeat_stale'), 'Stale'),
-            'detail' => data_get($opsData, 'queue_worker_health.heartbeat_stale') === false ? 'Heartbeat is current.' : 'Heartbeat needs review.',
+            ...$heartbeat($opsData['queue_worker_health'] ?? []),
             'source' => 'Queue heartbeat',
-            'verified' => $verifiedAt,
             'link' => '#system-snapshot',
         ],
         [
             'name' => 'Scheduler',
-            'status' => $state(data_get($opsData, 'scheduler_health.heartbeat_stale') === null ? null : !data_get($opsData, 'scheduler_health.heartbeat_stale'), 'Stale'),
-            'detail' => data_get($opsData, 'scheduler_health.heartbeat_stale') === false ? 'Heartbeat is current.' : 'Heartbeat needs review.',
+            ...$heartbeat($opsData['scheduler_health'] ?? []),
             'source' => 'Scheduler heartbeat',
-            'verified' => $verifiedAt,
             'link' => '#system-snapshot',
         ],
         [

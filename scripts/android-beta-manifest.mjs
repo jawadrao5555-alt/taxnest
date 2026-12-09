@@ -1,4 +1,4 @@
-import {readFileSync, writeFileSync, statSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -26,6 +26,8 @@ export function betaManifest(source, directory, root = process.cwd(), allWebsite
     `${module.replace(/-app$/, '').replaceAll('-', '_')}_firebase_sha256`,
     sha256(readFileSync(join(root, module, 'app/google-services.json'))),
   ]));
+  // Caller and Caller Plus share a package ID, but are distinct builds.
+  const seenDigests = new Set();
   return {
     schema_version: 1, product: 'taxnest-android-release', source_sha: source,
     build_inputs_sha256: sha256(JSON.stringify({
@@ -39,9 +41,12 @@ export function betaManifest(source, directory, root = process.cwd(), allWebsite
       const version = gradle.match(/^\s*versionName\s+"(\d+\.\d+\.\d+)"/m)?.[1];
       const code = Number(gradle.match(/^\s*versionCode\s+(\d+)/m)?.[1]);
       if (!version || !Number.isSafeInteger(code) || code < 1) throw new Error('Invalid source version');
-      const file = join(directory, name), size = statSync(file).size;
-      if (!size) throw new Error('Empty artifact');
-      return {name, package: applicationId, version, version_code: code, size, sha256: sha256(readFileSync(file))};
+      const bytes = readFileSync(join(directory, name));
+      if (!bytes.length) throw new Error('Empty artifact');
+      const digest = sha256(bytes);
+      if (seenDigests.has(digest)) throw new Error(`Duplicate APK content: ${name}`);
+      seenDigests.add(digest);
+      return {name, package: applicationId, version, version_code: code, size: bytes.length, sha256: digest};
     }),
   };
 }

@@ -48,6 +48,7 @@ for (const artifact of manifest.artifacts) {
   entries.set(artifact.name, artifact);
 }
 if (entries.size !== files.length) fail('manifest must contain exactly the artifacts being released');
+const seenDigests = new Set();
 for (const file of files) {
   let stat; try { stat = fs.statSync(file); } catch (_) { fail(`missing artifact ${file}`); }
   const name = require('path').basename(file);
@@ -55,6 +56,8 @@ for (const file of files) {
   if (!entry) fail(`artifact ${name} is not canonical in manifest`);
   const digest = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   if (stat.size !== entry.size || digest !== String(entry.sha256).toLowerCase()) fail(`artifact bytes differ from manifest: ${name}`);
+  if (seenDigests.has(digest)) fail("duplicate APK content");
+  seenDigests.add(digest);
 }
 console.log(`ANDROID PROVENANCE PASS: ${files.length} exact artifact(s) bound to ${sourceSha.slice(0, 12)}`);
 NODE

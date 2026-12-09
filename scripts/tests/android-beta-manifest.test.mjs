@@ -19,6 +19,9 @@ test('beta inventory binds all three bytes and distinct source versions without 
     assert.deepEqual(first.artifacts.map(x => x.version_code), [14, 10, 10]);
     writeFileSync(join(root, 'taxnest-caller.apk'), 'different bytes');
     assert.notEqual(first.artifacts[1].sha256, betaManifest('a'.repeat(40), root, root).artifacts[1].sha256);
+    writeFileSync(join(root, 'taxnest-caller-plus.apk'), 'different bytes');
+    assert.throws(() => betaManifest('a'.repeat(40), root, root), /Duplicate APK content/);
+    writeFileSync(join(root, 'taxnest-caller-plus.apk'), 'distinct Plus build');
     assert.throws(() => betaManifest('main', root, root), /SHA/);
     rmSync(join(root, 'taxnest-rider.apk'));
     assert.throws(() => betaManifest('a'.repeat(40), root, root));
@@ -51,6 +54,9 @@ test('full website inventory binds all seven packages and each push configuratio
     const posInput = join(root, 'pos-app/app/google-services.json');
     writeFileSync(posInput, '{"fixture":"updated"}');
     assert.notEqual(full.build_inputs_sha256, betaManifest('b'.repeat(40), root, root, true).build_inputs_sha256);
+    writeFileSync(join(root, 'taxnest-waiter.apk'), 'di');
+    assert.throws(() => betaManifest('b'.repeat(40), root, root, true), /Duplicate APK content/);
+    writeFileSync(join(root, 'taxnest-waiter.apk'), 'waiter');
     rmSync(posInput);
     assert.throws(() => betaManifest('b'.repeat(40), root, root, true), /google-services\.json/);
     assert.equal(betaManifest('b'.repeat(40), root, root).artifacts.length, 3);

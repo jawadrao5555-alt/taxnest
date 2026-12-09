@@ -65,6 +65,17 @@ def validate_events(db, location_id):
             raise ValueError
 
 
+def validate_receipts(db):
+    """Do not let a damaged private acknowledgement suppress an alert."""
+    for event_id, receipt_hash, stamp in db.execute(
+            "SELECT event_id, receipt_sha256, acknowledged_utc FROM receipts"):
+        if not EVENT_ID.fullmatch(event_id) or not EVENT_ID.fullmatch(receipt_hash):
+            raise ValueError
+        at = datetime.fromisoformat(stamp)
+        if at.utcoffset() is None or at.astimezone(timezone.utc).isoformat(timespec="microseconds") != stamp:
+            raise ValueError
+
+
 def open_outbox(path, destination):
     if not DESTINATION.fullmatch(destination):
         raise ValueError
@@ -86,6 +97,7 @@ def open_outbox(path, destination):
                 db.execute("INSERT INTO meta VALUES ('destination_sha256', ?)", (expected,))
             elif saved != (expected,):
                 raise ValueError
+            validate_receipts(db)
     except Exception:
         db.close()
         raise

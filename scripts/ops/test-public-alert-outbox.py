@@ -106,6 +106,19 @@ class OutboxTest(unittest.TestCase):
         self.assertNotIn("private-marker", pending.stderr + ack.stderr)
         self.assertFalse(self.outbox.exists())
 
+    def test_corrupt_receipt_cannot_hide_a_pending_alert(self):
+        event = self.record(observed(1, 0))[0]
+        self.assertEqual(self.invoke("pending")[0], [event])
+        db = sqlite3.connect(self.outbox)
+        try:
+            db.execute("INSERT INTO receipts VALUES (?,?,?)", (
+                event["id"], "not-a-sha", "bad-time"))
+            db.commit()
+        finally:
+            db.close()
+        self.invoke("pending", code=2)
+        self.invoke("ack", event["id"], receipt="receipt-a", code=2)
+
     def test_forged_event_identity_kind_or_time_is_rejected(self):
         event = self.record(observed(1, 0))[0]
         for field, value in (("id", "0" * 64), ("kind", "recovered"),

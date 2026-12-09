@@ -159,8 +159,10 @@ final class DistributionStockLedger
             $unitId = $line['unit_id'];
             $unit = $units->get($unitId);
             abort_unless($unit, 404);
-            $factor = (int) $unit->base_units_per_unit;
-            if ($factor < 1) {
+            // SQLite can retain fractional or mixed text in an integer column.
+            // Never silently truncate a conversion in an exact receipt preview.
+            $factor = filter_var($unit->base_units_per_unit, FILTER_VALIDATE_INT);
+            if ($factor === false || $factor < 1) {
                 throw ValidationException::withMessages(['lines' => 'The unit conversion is unavailable.']);
             }
             try {

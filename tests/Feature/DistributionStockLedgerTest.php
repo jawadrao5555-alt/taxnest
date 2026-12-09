@@ -50,6 +50,28 @@ class DistributionStockLedgerTest extends TestCase
         $this->assertDatabaseCount('distribution_stock_balances', 0);
     }
 
+    public function test_goods_receipt_preview_never_truncates_a_malformed_stored_conversion(): void
+    {
+        if (DB::getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('SQLite permits non-integer values in integer columns.');
+        }
+
+        [$actor, $warehouse, , $units] = $this->tenant('PREVIEW-FACTOR');
+        $ledger = new DistributionStockLedger;
+        $line = ['unit_id' => $units['pack'], 'ordered' => '1', 'received' => '1', 'damaged' => '0'];
+        $unit = DB::table('distribution_item_units')->where('company_id', $actor->company_id)
+            ->where('id', $units['pack']);
+
+        foreach (['6.5', '6 packs'] as $invalid) {
+            $unit->update(['base_units_per_unit' => $invalid]);
+            $this->assertInvalid(fn () => $ledger->previewGoodsReceipt($actor, $warehouse, [$line]), 'lines');
+        }
+        $unit->update(['base_units_per_unit' => 6]);
+        $this->assertSame(6, $ledger->previewGoodsReceipt($actor, $warehouse, [$line])[0]['accepted_base_units']);
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+        $this->assertDatabaseCount('distribution_stock_balances', 0);
+    }
+
     public function test_goods_receipt_preview_rejects_cross_tenant_and_invalid_quantities(): void
     {
         [$actor, $warehouse, , $units] = $this->tenant('PREVIEW-TWO');

@@ -3,6 +3,13 @@
 
 The inventory contains metadata only. It deliberately never opens a backup,
 connects to a database, reads application secrets, or contacts storage.
+
+Supply a sanitized UTF-8 TSV on stdin or by path, without a header. Each row
+contains a set ID, UTC capture time (YYYY-MM-DDTHH:MM:SSZ), scope, location,
+byte count, lowercase SHA-256 and relative member name. Provide one source
+and one offsite row per required scope. Use --max-age-hours for the approved
+age limit. A pass verifies metadata consistency only. Verify the actual copies
+and rehearse restoration independently before treating them as recoverable.
 """
 
 from __future__ import annotations
@@ -106,6 +113,10 @@ def parse(
         records[key] = (size, digest, name)
     if recovery_set is None or captured_at is None:
         fail("recovery inventory is empty")
+    # Check both row orders without treating independent stores as one tree.
+    for location, name in members:
+        if any((location, str(parent)) in members for parent in PurePosixPath(name).parents):
+            fail(f"inventory member is both file and directory at {location}")
     return records, recovery_set, captured_at
 
 
@@ -157,7 +168,10 @@ def main() -> int:
             lines = sys.stdin.readlines()
         records, recovery_set, captured_at = parse(lines)
         age = validate(records, captured_at, args.max_age_hours)
-    except (OSError, ValueError) as exc:
+    except (OSError, UnicodeError):
+        print("ERROR: cannot read inventory as UTF-8", file=sys.stderr)
+        return 1
+    except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     print(

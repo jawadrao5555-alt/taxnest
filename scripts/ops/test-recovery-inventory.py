@@ -102,6 +102,36 @@ class InventoryTest(unittest.TestCase):
         result = self.run_inventory([row + "\r" for row in fixture()])
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_member_cannot_be_both_file_and_directory_in_one_location(self):
+        for reverse in (False, True):
+            for location in ('source', 'offsite'):
+                with self.subTest(reverse=reverse, location=location):
+                    rows = [line.split('\t') for line in fixture()]
+                    index = 0 if location == 'source' else 1
+                    names = ['private-example', 'private-example/sub/file']
+                    if reverse:
+                        names.reverse()
+                    rows[index][6], rows[index + 2][6] = names
+                    result = self.run_inventory(['\t'.join(row) for row in rows])
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('file and directory', result.stderr)
+                    self.assertNotIn('private-example', result.stderr)
+
+    def test_independent_locations_and_common_directories_are_valid(self):
+        rows = [line.split('\t') for line in fixture()]
+        rows[0][6], rows[2][6], rows[1][6] = 'same/a', 'same/b', 'same'
+        result = self.run_inventory(['\t'.join(row) for row in rows])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_unreadable_inventory_does_not_print_its_path(self):
+        result = subprocess.run(
+            ['python3', str(SCRIPT), '--max-age-hours', '24', str(SCRIPT / 'private-example')],
+            text=True, capture_output=True, timeout=10,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('private-example', result.stderr)
+        self.assertIn('cannot read inventory', result.stderr)
+
     def test_requires_both_copies_of_every_scope(self):
         for scope in SCOPES:
             with self.subTest(scope=scope):

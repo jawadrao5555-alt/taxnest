@@ -24,8 +24,6 @@ class PosInactiveRegularDismissTest extends TestCase
 {
     use RefreshDatabase;
 
-    private int $nextQuietInvoiceNumber = 10000;
-
     private function company(): Company
     {
         $company = Company::create([
@@ -72,7 +70,7 @@ class PosInactiveRegularDismissTest extends TestCase
             $id = DB::table('pos_transactions')->insertGetId([
                 'company_id' => $company->id,
                 'customer_id' => $customer->id,
-                'invoice_number' => 'L-' . $this->nextQuietInvoiceNumber++,
+                'invoice_number' => 'L-quiet-' . $customer->id . '-' . $i,
                 'invoice_mode' => 'local',
                 'pra_status' => 'local',
                 'subtotal' => 100,

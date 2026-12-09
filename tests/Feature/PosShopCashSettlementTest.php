@@ -35,7 +35,7 @@ class PosShopCashSettlementTest extends TestCase
             $t->unsignedBigInteger('settled_by'); $t->decimal('total_amount', 12, 2); $t->integer('bill_count');
             $t->string('notes')->nullable(); $t->string('receipt_kind'); $t->uuid('receipt_key');
             $t->string('panel'); $t->date('business_date'); $t->unsignedBigInteger('branch_id')->nullable();
-            $t->json('allocation'); $t->timestamps(); $t->unique(['company_id', 'receipt_key']);
+            $t->json('allocation'); $t->text('scope_snapshot')->nullable(); $t->timestamps(); $t->unique(['company_id', 'receipt_key']);
         });
         Schema::create('pos_transactions', function (Blueprint $t) {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->string('invoice_number'); $t->string('status');
@@ -74,6 +74,11 @@ class PosShopCashSettlementTest extends TestCase
         $this->assertNull($receipt->rider_id);
         $this->assertSame('shop', $receipt->receipt_kind);
         $this->assertEquals($this->actor->id, $receipt->settled_by);
+        $this->assertSame(3, $receipt->scope_snapshot['open_bill_count']);
+        $this->assertSame(2, $receipt->scope_snapshot['selected_bill_count']);
+        $this->assertSame('selected', $receipt->scope_snapshot['selection_mode']);
+        $this->assertArrayNotHasKey('company_id', $receipt->scope_snapshot);
+        $this->assertArrayNotHasKey('reference', $receipt->scope_snapshot);
         foreach ([$one, $two] as $id) {
             $bill = DB::table('pos_transactions')->find($id);
             $this->assertEquals($receipt->id, $bill->rider_settlement_id);
@@ -238,7 +243,10 @@ class PosShopCashSettlementTest extends TestCase
             ->where('invoice_number', 'like', 'MATCH-%');
         $summary = fn () => PosShopCashSettlement::cashSummary($query);
         $this->assertEquals(['count'=>97, 'amount'=>12173.50], $summary());
-        PosShopCashSettlement::receive($this->companyId, $this->actor, array_slice($ids, 0, 50), 6275, (string) Str::uuid());
+        $first = PosShopCashSettlement::receive($this->companyId, $this->actor, array_slice($ids, 0, 50), 6275, (string) Str::uuid(), null, ['reference' => 'MATCH-']);
+        $this->assertSame(97, $first->scope_snapshot['open_bill_count']);
+        $this->assertSame(50, $first->scope_snapshot['selected_bill_count']);
+        $this->assertTrue($first->scope_snapshot['reference_filtered']);
         $this->assertEquals(['count'=>47, 'amount'=>5898.50], $summary());
         $preview = PosShopCashSettlement::previewAll($query, $this->companyId, $this->actor);
         $this->assertEquals($summary()['amount'], $preview['amount']);
@@ -266,6 +274,8 @@ class PosShopCashSettlementTest extends TestCase
         $receipt = PosShopCashSettlement::receive($this->companyId, $this->actor, $selected, 6275, $key);
         $retry = PosShopCashSettlement::receive($this->companyId, $this->actor, $selected, 6275, $key);
         $this->assertSame($receipt->id, $retry->id);
+        $this->assertSame(97, $receipt->scope_snapshot['open_bill_count']);
+        $this->assertSame(50, $receipt->scope_snapshot['selected_bill_count']);
         $this->assertSame(1, DB::table('pos_rider_settlements')->count());
         $this->assertEquals(['count' => 47, 'amount' => 5898.50], PosShopCashSettlement::cashSummary($eligible));
         $reminder = PosRiderKhataAlert::unassigned($this->companyId);

@@ -103,10 +103,10 @@ def summarize(lines, max_gap_seconds=None, as_of=None, since=None):
         if start.utcoffset() is None:
             raise ValueError
         start = start.astimezone(timezone.utc)
-        if stamps and start > stamps[0]:
+        if start >= end or (stamps and start > stamps[0]):
             raise ValueError
     if not stamps:
-        if start is None or start >= end:
+        if start is None:
             raise ValueError
         duration = (end - start).total_seconds()
         gaps = [dict(after=start.isoformat(), until=end.isoformat(), seconds=duration)] if duration > max_gap_seconds else []
@@ -141,7 +141,7 @@ if __name__ == "__main__":
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--max-gap-seconds", type=int, help="Largest allowed interval including jitter")
     parser.add_argument("--as-of", help="Review cutoff with UTC offset, required with --max-gap-seconds")
-    parser.add_argument("--since", help="Expected start with UTC offset, requires both coverage options")
+    parser.add_argument("--since", help="Expected start with UTC offset, strictly before --as-of, requires both coverage options")
     args = parser.parse_args()
     try:
         report = summarize(sys.stdin, args.max_gap_seconds, args.as_of, args.since)

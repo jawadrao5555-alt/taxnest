@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Monitoring coverage and certificate checks · 9 December 2026
+
+Source #553 `21eb595fa6c1a8af1713c3583864b1eb1df1efe1`. The twelve standalone public monitoring scripts and tests now match the source blobs. The two new certificate files depend on the existing target list and Python TLS support. They run only on explicit invocation. Mocked tests distinguish expiry, renewal threshold and verification failure. No live certificate or delivery result is inferred.
+
+A single sample previously allowed an explicitly empty observation window to pass, including equivalent UTC and Pakistan timestamps. Both reproductions now reject that window. A positive window at the allowed gap boundary still passes. All 39 monitoring tests passed independently on source and bulk. No conflicts, scheduler, application wiring, migration, delivery or publication changes. Forward revert this intake to roll back and manually exclude zero-duration reports. Preserve journals. Device telemetry, independent alerts, restore, print and publication holds remain outstanding.
+
 ## Standalone monitoring tools · 9 December 2026
 
 Source #553 `b7af7a69fdc78036b627e5b5f2d50735e32f10b5` contributes the opt-in public check, summary, incident and coverage journals, local alert outbox and five test files. All ten paths were absent on bulk and match source exactly. All 35 mocked and temporary-database tests passed on bulk. Python 3 with SQLite is required. Only the explicitly invoked public check uses curl. No live probe ran. Keep private journals outside Git and web roots. No scheduling, message delivery, customer publication, migration or application wiring is included. Revert this intake to roll back, retaining private journals. External monitoring, independent delivery and recovery evidence, certificates and device telemetry remain separate.

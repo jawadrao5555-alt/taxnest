@@ -44,6 +44,8 @@ jobs:
           node --test scripts/tests/synthetic-pixels-check.mjs
           python3 scripts/tests/synthetic-pixels-check.py
           bash scripts/tests/rc-failure-observability-check.sh
+      - name: Verify Android website release byte checks with synthetic responses
+        run: node --test scripts/tests/verify-public-android.test.mjs
       - name: Mandatory PR-check DAG contract
         run: bash scripts/tests/rc-ci-gates-check.sh
       - name: MariaDB container and evidence contract

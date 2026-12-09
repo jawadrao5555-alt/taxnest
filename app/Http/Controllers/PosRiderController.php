@@ -1634,22 +1634,16 @@ class PosRiderController extends Controller
                     'bill_ids' => 'required|array|min:1|max:200', 'bill_ids.*' => 'required|integer|min:1|distinct',
                     'expected_amount' => 'required|numeric|gt:0', 'receipt_key' => 'required|uuid',
                 ]);
-                $receipt = \App\Services\PosShopCashSettlement::receive($companyId, $actor, $data['bill_ids'], (float) $data['expected_amount'], $data['receipt_key']);
+                $receipt = \App\Services\PosShopCashSettlement::receive($companyId, $actor, $data['bill_ids'], (float) $data['expected_amount'], $data['receipt_key'], null, $filters);
             }
             if ($request->expectsJson()) return response()->json(['success' => true, 'receipt_id' => $receipt->id, 'amount' => $receipt->total_amount, 'bill_count' => $receipt->bill_count]);
             return redirect()->route('pos.deliveries.shop-cash', $filters)->with('success', 'Cash receipt #' . $receipt->id . ': Rs. ' . number_format((float) $receipt->total_amount, 2) . ' received for ' . $receipt->bill_count . ' bills.');
         }
         $query = \App\Services\PosShopCashSettlement::eligible($companyId, $actor);
-        if (!empty($data['from'])) $query->where('business_date', '>=', $data['from']);
-        if (!empty($data['to'])) $query->where('business_date', '<=', $data['to']);
-        if (($data['reference'] ?? '') !== '') {
-            // Keep the list, totals and bulk receipt limited to the literal reference.
-            $reference = strtr($data['reference'], ['!' => '!!', '%' => '!%', '_' => '!_']);
-            $query->whereRaw("invoice_number LIKE ? ESCAPE '!'", ['%'.$reference.'%']);
-        }
+        \App\Services\PosShopCashSettlement::applyScopeFilters($query, $data);
 
         $allPreview = $request->boolean('preview_all')
-            ? \App\Services\PosShopCashSettlement::previewAll($query, $companyId, $actor)
+            ? \App\Services\PosShopCashSettlement::previewAll($query, $companyId, $actor, $filters)
             : null;
         $summary = \App\Services\PosShopCashSettlement::cashSummary($query);
         $bills = $query->orderBy('business_date')->orderBy('id')->paginate(50, ['*'], 'page', null, $summary['count'])->withQueryString();
@@ -1691,6 +1685,10 @@ class PosRiderController extends Controller
                 ->where(function ($q) {
                     $q->whereNull('delivery_status')->orWhere('delivery_status', '!=', 'returned');
                 }));
+            // This count is captured before applying a user selection and in the
+            // same tenant/rider/stream transaction as the receipt. It is evidence
+            // for future receipts only; older rows are never reconstructed.
+            $openBillCount = (clone $query)->count();
             if (!$settleAll) {
                 $query->whereIntegerInRaw('id', $request->input('bill_ids'));
             }
@@ -1784,6 +1782,35 @@ class PosRiderController extends Controller
             if (Schema::hasColumn('pos_rider_settlements', 'allocation')) {
                 $settlementData['allocation'] = $allocation;
                 $settlementData['panel'] = 'pra';
+            }
+            $businessDate = \App\Services\PosBusinessDay::current((int) $companyId);
+            $branchId = Schema::hasColumn('pos_transactions', 'branch_id')
+                && $bills->pluck('branch_id')->filter()->unique()->count() === 1
+                    ? (int) $bills->pluck('branch_id')->filter()->first() : null;
+            if (Schema::hasColumn('pos_rider_settlements', 'business_date')) {
+                $settlementData['business_date'] = $businessDate;
+            }
+            if (Schema::hasColumn('pos_rider_settlements', 'branch_id')) {
+                $settlementData['branch_id'] = $branchId;
+            }
+            if (Schema::hasColumn('pos_rider_settlements', 'receipt_kind')) {
+                $settlementData['receipt_kind'] = 'rider';
+            }
+            if (Schema::hasColumn('pos_rider_settlements', 'scope_snapshot')) {
+                $settlementData['scope_snapshot'] = [
+                    'version' => 1,
+                    'captured_at' => now()->toIso8601String(),
+                    'source' => 'rider',
+                    'panel' => 'pra',
+                    'business_date' => $businessDate,
+                    'billing_scope' => auth('pos')->user()?->posBillingScopeExplicit() ?? 'both',
+                    'selection_mode' => $settleAll ? 'all_open' : 'selected',
+                    'open_bill_count' => (int) $openBillCount,
+                    'selected_bill_count' => $bills->count(),
+                    'date_from' => null,
+                    'date_to' => null,
+                    'reference_filtered' => false,
+                ];
             }
             $settlement = PosRiderSettlement::create($settlementData);
 

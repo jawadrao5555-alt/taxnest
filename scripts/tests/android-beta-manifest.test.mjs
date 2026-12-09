@@ -62,3 +62,29 @@ test('full website inventory binds all seven packages and each push configuratio
     assert.equal(betaManifest('b'.repeat(40), root, root).artifacts.length, 3);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
+
+test('inventory rejects ambiguous or computed versions instead of recording a numeric prefix', () => {
+  const root = mkdtempSync(join(tmpdir(), 'android-version-'));
+  try {
+    const literal = 'versionName "1.8.0"\nversionCode 16\n';
+    for (const module of ['rider-app', 'caller-app']) {
+      mkdirSync(join(root, module, 'app'), {recursive: true});
+      writeFileSync(join(root, module, 'app/build.gradle'), literal);
+    }
+    writeFileSync(join(root, 'rider-app/app/google-services.json'), '{}');
+    for (const name of ['rider', 'caller', 'caller-plus']) writeFileSync(join(root, `taxnest-${name}.apk`), name);
+    const path = join(root, 'caller-app/app/build.gradle');
+    const manifest = () => betaManifest('c'.repeat(40), root, root);
+    for (const invalid of [
+      literal.replace('16', '16 + 1'), literal.replace('16', '1_600'),
+      literal.replace('"1.8.0"', '"1.8.0" + suffix'),
+      literal + 'versionCode 17', literal + 'versionName "1.9.0"',
+    ]) {
+      writeFileSync(path, invalid);
+      assert.throws(manifest, /Invalid source version/, invalid);
+    }
+    writeFileSync(path, '// versionCode 1\r\n  versionName "1.9.0"; // release\r\n  versionCode 17 // both flavors\r\n');
+    assert.deepEqual(manifest().artifacts.slice(1).map(a => [a.version, a.version_code]),
+      [['1.9.0', 17], ['1.9.0', 17]]);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});

@@ -4,6 +4,20 @@ import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+// These modules use one literal declaration per field. Do not guess a
+// flavor's effective version from the first digits of a Gradle expression.
+function sourceVersion(gradle) {
+  const lines = gradle.split(/\r?\n/).map(line => line.trim());
+  const names = lines.filter(line => /^versionName\b/.test(line));
+  const codes = lines.filter(line => /^versionCode\b/.test(line));
+  if (names.length !== 1 || codes.length !== 1) throw new Error('Invalid source version');
+  const version = names[0].match(/^versionName\s+"(\d+\.\d+\.\d+)"\s*;?\s*(?:\/\/.*)?$/)?.[1];
+  const code = Number(codes[0].match(/^versionCode\s+([1-9]\d*)\s*;?\s*(?:\/\/.*)?$/)?.[1]);
+  if (!version || !Number.isSafeInteger(code)) throw new Error('Invalid source version');
+  return {version, code};
+}
+
 // Invoked only AFTER APK identity, signing-lineage and Firebase guards pass.
 export function betaManifest(source, directory, root = process.cwd(), allWebsiteApps = false) {
   if (!/^[a-f0-9]{40}$/.test(source)) throw new Error('Full lowercase source SHA required');
@@ -38,9 +52,7 @@ export function betaManifest(source, directory, root = process.cwd(), allWebsite
     built_at: new Date().toISOString(), rollout_status: 'OWNER_PHONE_TEST_REQUIRED',
     artifacts: apps.map(([module, name, applicationId]) => {
       const gradle = readFileSync(join(root, module, 'app/build.gradle'), 'utf8');
-      const version = gradle.match(/^\s*versionName\s+"(\d+\.\d+\.\d+)"/m)?.[1];
-      const code = Number(gradle.match(/^\s*versionCode\s+(\d+)/m)?.[1]);
-      if (!version || !Number.isSafeInteger(code) || code < 1) throw new Error('Invalid source version');
+      const {version, code} = sourceVersion(gradle);
       const bytes = readFileSync(join(directory, name));
       if (!bytes.length) throw new Error('Empty artifact');
       const digest = sha256(bytes);

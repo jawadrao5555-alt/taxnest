@@ -33,9 +33,9 @@ if ($db->getDriverName() !== 'mysql' || $db->getDatabaseName() !== $name
     throw new RuntimeException('Resolved HR quota race database is not the guarded target.');
 }
 
-function waitFor(callable $predicate, string $failure): void
+function waitFor(callable $predicate, string $failure, int $seconds = 15): void
 {
-    $deadline = hrtime(true) + 15_000_000_000;
+    $deadline = hrtime(true) + $seconds * 1_000_000_000;
     do {
         clearstatcache();
         if ($predicate()) {
@@ -67,7 +67,9 @@ if (($argv[1] ?? '') === 'review') {
             if (str_starts_with($sql, 'select') && str_contains($sql, 'hr_leave_requests')
                 && str_contains($sql, 'starts_on') && in_array('approved', $query->bindings, true)) {
                 touch("$dir/after-read");
-                waitFor(static fn () => is_file("$dir/release"), 'First review never received release.');
+                // The coordinator can spend one timeout on child startup
+                // and another observing the database lock. Hold past both.
+                waitFor(static fn () => is_file("$dir/release"), 'First review never received release.', 40);
             }
         });
     }
@@ -121,10 +123,16 @@ try {
     $start = static function (string $lane, User $actor, HrLeaveRequest $request) use (
         $dir, $workspace, &$children
     ): Process {
-        $process = new Process([
-            PHP_BINARY, __FILE__, 'review', $dir, $lane, (string) $workspace->id,
-            (string) $actor->id, (string) $request->id,
-        ], null, null, null, 25);
+        $command = [PHP_BINARY];
+        $ini = php_ini_loaded_file();
+        if ($ini !== false) {
+            array_push($command, '-c', $ini);
+        }
+        array_push($command, __FILE__, 'review', $dir, $lane, (string) $workspace->id,
+            (string) $actor->id, (string) $request->id);
+        // Use the same configured PHP runtime and allow the coordinator to
+        // finish both bounded wait phases before the subprocess times out.
+        $process = new Process($command, null, null, null, 60);
         $children[] = $process;
         $process->start();
         return $process;

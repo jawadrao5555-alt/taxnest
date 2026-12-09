@@ -19,6 +19,8 @@ final class HealthLabFormula
 
     private const MAX_DEPTH = 12;
 
+    private const MAX_DEPENDENCIES = 20;
+
     /**
      * @param  array<string,int>  $dependencyIdsByCode
      * @return array{version:int,expression:string,scale:int,unit:?string,dependencies:array<int,array{code:string,test_id:int}>}|null
@@ -39,7 +41,7 @@ final class HealthLabFormula
         }
 
         $codes = self::referencedCodes($expression);
-        if ($codes === [] || count($codes) > 20 || in_array($ownCode, $codes, true)) {
+        if ($codes === [] || count($codes) > self::MAX_DEPENDENCIES || in_array($ownCode, $codes, true)) {
             self::invalid('formula_expression', 'formula_invalid');
         }
 
@@ -78,6 +80,13 @@ final class HealthLabFormula
     public static function referencedCodes(mixed $expression): array
     {
         $expression = is_string($expression) ? trim($expression) : '';
+
+        return self::parseCodes($expression);
+    }
+
+    /** @return array<int,string> */
+    private static function parseCodes(string $expression): array
+    {
         if ($expression === '' || mb_strlen($expression) > 500) {
             self::invalid('formula_expression', 'formula_invalid');
         }
@@ -105,13 +114,12 @@ final class HealthLabFormula
             self::invalid('formula', 'formula_invalid');
         }
 
-        $expectedCodes = [];
-        foreach (self::tokens($definition['expression']) as $token) {
-            if ($token['type'] === 'variable' && !in_array($token['value'], $expectedCodes, true)) {
-                $expectedCodes[] = $token['value'];
-            }
+        // Frozen order data must still require verified sources, even if a
+        // malformed definition did not pass through catalogue validation.
+        $expectedCodes = self::parseCodes($definition['expression']);
+        if ($expectedCodes === [] || count($expectedCodes) > self::MAX_DEPENDENCIES) {
+            self::invalid('formula', 'formula_invalid');
         }
-        self::rpn(self::tokens($definition['expression']));
 
         $dependencies = [];
         foreach ($definition['dependencies'] as $dependency) {

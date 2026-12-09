@@ -36,6 +36,32 @@ class HealthLabFormulaTest extends TestCase
         }
     }
 
+    public function test_frozen_formula_requires_the_same_source_limits_as_the_catalogue(): void
+    {
+        $codes = array_map('strval', range(1, 21));
+        $dependencies = array_map(fn (string $code) => ['code' => $code, 'test_id' => (int) $code], $codes);
+        $definition = ['version' => 1, 'scale' => 2, 'unit' => null];
+
+        foreach ([
+            ['expression' => '2 + 3', 'dependencies' => []],
+            ['expression' => '{'.implode('}+{', $codes).'}', 'dependencies' => $dependencies],
+            ['expression' => '{1}'.str_repeat(' ', 500).'+1', 'dependencies' => [$dependencies[0]]],
+        ] as $invalid) {
+            try {
+                HealthLabFormula::dependencies($definition + $invalid);
+                $this->fail('Invalid frozen formula was accepted.');
+            } catch (ValidationException $exception) {
+                $this->assertNotEmpty($exception->errors());
+            }
+        }
+
+        $allowed = array_slice($dependencies, 0, 20);
+        $this->assertSame($allowed, HealthLabFormula::dependencies($definition + [
+            'expression' => '{'.implode('}+{', array_slice($codes, 0, 20)).'}+{1}',
+            'dependencies' => $allowed,
+        ]));
+    }
+
     public function test_formula_rejects_missing_inputs_and_division_by_zero(): void
     {
         $definition = HealthLabFormula::definition('{A} / {B}', 2, null, 'DERIVED', ['A' => 10, 'B' => 20]);

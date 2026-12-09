@@ -96,6 +96,27 @@ class TutorialAccessibilityMetadataTest extends TestCase
         file_put_contents($file, 'not a WebVTT track');
         $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
 
+        foreach ([
+            '00:00:59.000 --> 00:00:99.000',
+            '00:59:59.000 --> 00:60:00.000',
+            '00:00:02.000 --> 00:00:01.000',
+            '00:00:01.000 --> 00:00:01.000',
+            '100000000000000000000:00:00.000 --> 99999999999999999999:59:59.999',
+        ] as $timing) {
+            file_put_contents($file, "WEBVTT\n\n{$timing}\nSynthetic caption\n");
+            $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+        }
+
+        file_put_contents($file, "WEBVTT\n\n99999999999999999999:59:59.999 --> 100000000000000000000:00:00.000\nSynthetic caption\n");
+        $this->get($url)->assertOk()
+            ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
+            ->assertDontSee($pending);
+
+        file_put_contents($file, "WEBVTT\n\n00:02.000 --> 00:01.000\nReversed cue\n\n00:59.999 --> 000:01:00.000 position:50%\nValid cue\n");
+        $this->get($url)->assertOk()
+            ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
+            ->assertDontSee($pending);
+
         unlink($file);
         $this->get($url)->assertOk()
             ->assertSee('Synthetic Caption Availability')

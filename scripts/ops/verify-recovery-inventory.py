@@ -62,6 +62,7 @@ def parse(
     lines: list[str],
 ) -> tuple[dict[tuple[str, str], tuple[int, str, str]], str, datetime]:
     records: dict[tuple[str, str], tuple[int, str, str]] = {}
+    members: dict[tuple[str, str], tuple[int, str]] = {}
     recovery_set: str | None = None
     captured_at: datetime | None = None
     for line_number, raw in enumerate(lines, 1):
@@ -97,6 +98,11 @@ def parse(
         key = (scope, location)
         if key in records:
             fail(f"line {line_number}: duplicate {scope}/{location} record")
+        # A single archive can cover several scopes, but within one store
+        # its relative name must identify the same bytes throughout the set.
+        identity = (size, digest)
+        if members.setdefault((location, name), identity) != identity:
+            fail(f"line {line_number}: conflicting member metadata at {location}")
         records[key] = (size, digest, name)
     if recovery_set is None or captured_at is None:
         fail("recovery inventory is empty")

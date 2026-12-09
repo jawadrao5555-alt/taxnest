@@ -52,6 +52,32 @@ class InventoryTest(unittest.TestCase):
         self.assertIn("coherent recovery set daily-20261207 covers 6 scopes", result.stdout)
         self.assertIn("age_minutes=", result.stdout)
 
+    def test_one_member_cannot_have_conflicting_metadata_within_a_location(self):
+        for location in ("source", "offsite"):
+            for changed in (4, 5):
+                with self.subTest(location=location, changed=changed):
+                    rows = [row.split("\t") for row in fixture()]
+                    for target, original in zip(rows[2:4], rows[:2]):
+                        # Keep source/offsite parity within each scope.
+                        other = 5 if changed == 4 else 4
+                        target[other] = original[other]
+                        if target[3] == location:
+                            target[6] = original[6]
+                    result = self.run_inventory(["\t".join(row) for row in rows])
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("conflicting member metadata", result.stderr)
+                    self.assertNotIn(".archive", result.stderr)
+
+    def test_consistent_shared_archive_and_independent_location_names_are_valid(self):
+        rows = [row.split("\t") for row in fixture()]
+        for target, original in zip(rows[2:4], rows[:2]):
+            target[4:] = original[4:]
+        # The offsite store may use a name that denotes different bytes at source.
+        rows[5][6] = rows[0][6]
+        rows[1][6] = rows[3][6] = "shared-offsite.archive"
+        result = self.run_inventory(["\t".join(row) for row in rows])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_requires_both_copies_of_every_scope(self):
         for scope in SCOPES:
             with self.subTest(scope=scope):

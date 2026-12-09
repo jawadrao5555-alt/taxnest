@@ -298,3 +298,40 @@ test('an offline Windows device blocks automatic KOT readiness until its queue r
   await monitor.poll();
   assert.equal(snapshotReadiness(snapshot, monitor.snapshot().printers).status, 'ready');
 });
+
+test('conflicting terminal events stay uncertain until only one outcome remains', async t => {
+  for (const outcome of ['completed', 'cancelled']) {
+    const { monitor, data } = fixture(t);
+    const tag = monitor.begin(kitchen);
+    monitor.submitted(tag, { outcome: 'spool_accepted' });
+    const row = { document: tag, printer: 'Kitchen', id: 71, flags: 0x10 };
+    data.jobs = [row];
+    await monitor.poll();
+    data.jobs = [];
+    data.completed = [row];
+    data.cancelled = [row];
+    await monitor.poll();
+    const uncertain = monitor.snapshot().jobs[0];
+    assert.equal(uncertain.state, 'unknown');
+    assert.equal(uncertain.windowsJobId, 71);
+    assert.equal(uncertain.paperConfirmed, false);
+    data[outcome === 'completed' ? 'cancelled' : 'completed'] = [{ ...row, id: 72 }];
+    await monitor.poll();
+    assert.equal(monitor.snapshot().jobs[0].state, outcome);
+  }
+});
+
+test('duplicate events on one channel cannot authorize the opposite outcome', async t => {
+  for (const channel of ['completed', 'cancelled']) {
+    const { monitor, data } = fixture(t);
+    const tag = monitor.begin(kitchen);
+    monitor.submitted(tag, { outcome: 'spool_accepted' });
+    const row = { document: tag, printer: 'Kitchen', id: 81 };
+    data.completed = [row];
+    data.cancelled = [row];
+    data[channel].push({ ...row, id: 82 });
+    await monitor.poll();
+    assert.equal(monitor.snapshot().jobs[0].state, 'unknown');
+    assert.equal(monitor.snapshot().jobs[0].windowsJobId, undefined);
+  }
+});

@@ -95,4 +95,3 @@ function pairingReadinessGate(readiness) {
 }
 
 module.exports = { snapshotReadiness, localCoreReadinessStatus, pairingReadinessGate };
-

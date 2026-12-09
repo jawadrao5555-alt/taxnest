@@ -154,4 +154,3 @@ test('pairing payload stays fail-closed when the renderer button is bypassed', (
   assert.deepEqual(pairingReadinessGate({ ready: true, status: 'listener_running' }),
     { allowed: true, error: null });
 });
-

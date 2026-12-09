@@ -16,6 +16,12 @@ Two pre-fix failures reproduced. PHP 8.4 SQLite audience, Live Ops, receipt, ind
 
 **Deployment remains blocked.** The separate AppUpdate deploy path inserts a committed notice and requires publication evidence. Local evaluation rejected zero published receipts on both a new SHA and retry. Both normal positive controls passed. Owner authorization for a protected deferred-publication rule is required before changing that gate. No emergency skip. Keep #563 Draft until zero publication on deployment and retry, scoped pending evidence, rollback and ordinary release behavior are verified. Review newly included migrations and prepare product-specific copy only for verified shipped benefits.
 
+## Daily Ops test correction and source review · 9 December
+
+Bulk parent `71e28ef8b5dacaa8b4a33769c45a6fd34f1ade2e` failed one of 7,126 PHPUnit cases in [run 48249860420](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48249860420/job/148117281107). The healthcare test compared an inserted timestamp against a later clock read one second ahead. Included only the deterministic fixture correction shared with #575 `205fb65239f10ca3a552e5563050904a2db78cf9`. Keep the bulk's exact arrays until the new source schema is accepted. On later integration preserve the source's reason and report link assertions. Distinct lab and HR maxima now exclude a newer school row. No runtime or migration change. Rollback by forward revert of this test correction. Remote PHPUnit must verify both branches.
+
+#575 runtime remains deferred for host-down delivery, isolated restore and physical printer evidence. #554 `4f19293cc3803c0cd7c30685a215e8e429121e9a` remains source-only pending fresh CI and outlet acceptance. Duplicate Windows queue rows now remain uncertain instead of finalizing from a single event. Preserve outstanding slips on rollback. Neither change establishes physical output. No customer publication. Existing protected publication and legacy retirement holds remain.
+
 ## Release rules
 
 - In-scope source PRs remain open and their exact heads stay recorded below.

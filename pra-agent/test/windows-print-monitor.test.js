@@ -7,6 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { createWindowsPrintMonitor, readWindowsPrintEvidence, statusFromWindows } = require('../src/windows-print-monitor');
 const { physicalEvidenceNote, printHistoryLabels } = require('../src/windows-print-history-ui');
+const { snapshotReadiness } = require('../src/local-core/readiness');
 
 const session = { companyId: '7', serverUrl: 'https://example.invalid/api/agent', deviceUid: 'test-device' };
 const kitchen = { id: 17, transaction_id: 41, restaurant_order_id: 62, type: 'kot', target_printer: 'Kitchen' };
@@ -233,4 +234,22 @@ test('Windows can read its disposable runner queue and completion channel', { sk
   assert.ok(Array.isArray(result.completed));
   assert.ok(Array.isArray(result.cancelled));
   assert.equal(typeof result.logAvailable, 'boolean');
+});
+
+test('an offline Windows device blocks automatic KOT readiness until its queue recovers', async t => {
+  const { monitor, data } = fixture(t);
+  const snapshot = {
+    bootstrap: { revision: 1, hash: 'a'.repeat(64) },
+    catalog: { products: [{ id: 1 }], taxes: [] },
+    settings: { allowed_actions: ['order.hold'], print: { silent_print_enabled: true, kot_printer: 'Kitchen' } },
+  };
+  data.printers = [
+    { Name: 'Kitchen', WorkOffline: false, PrinterStatus: 7 },
+    { Name: 'Counter', WorkOffline: false, PrinterStatus: 3 },
+  ];
+  await monitor.poll();
+  assert.equal(snapshotReadiness(snapshot, monitor.snapshot().printers).status, 'printer_unavailable');
+  data.printers[0].PrinterStatus = 3;
+  await monitor.poll();
+  assert.equal(snapshotReadiness(snapshot, monitor.snapshot().printers).status, 'ready');
 });

@@ -156,8 +156,14 @@ def validate(
     return age
 
 
+class InventoryParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        # Default argparse errors can echo private inventory paths or values.
+        super().error("supply --max-age-hours once as an integer and at most one inventory path")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(
+    parser = InventoryParser(
         description="Validate sanitized recovery coverage and source/offsite parity."
     )
     parser.add_argument(
@@ -168,14 +174,18 @@ def main() -> int:
     parser.add_argument(
         "--max-age-hours",
         required=True,
+        action="append",
         type=int,
         help="Fail when the coherent recovery set is older than this explicit recovery policy.",
     )
     args = parser.parse_args()
+    if len(args.max_age_hours) != 1:
+        parser.error("ambiguous recovery age policy")
+    max_age_hours = args.max_age_hours[0]
     try:
-        if args.max_age_hours <= 0 or args.max_age_hours > 87600:
+        if max_age_hours <= 0 or max_age_hours > 87600:
             fail("max age hours must be between 1 and 87600")
-        if args.inventory:
+        if args.inventory is not None:
             with open(args.inventory, encoding="utf-8", newline="") as handle:
                 lines = handle.readlines()
         else:
@@ -183,7 +193,7 @@ def main() -> int:
             sys.stdin.reconfigure(encoding="utf-8", errors="strict", newline="")
             lines = sys.stdin.readlines()
         records, recovery_set, captured_at = parse(lines)
-        age = validate(records, captured_at, args.max_age_hours)
+        age = validate(records, captured_at, max_age_hours)
     except (OSError, UnicodeError):
         print("ERROR: cannot read inventory as UTF-8", file=sys.stderr)
         return 1

@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -271,6 +272,32 @@ class InventoryTest(unittest.TestCase):
                     self.assertIn(expected, result.stderr)
                     self.assertNotIn("PASS", result.stdout)
                     self.assertNotIn(size, result.stderr)
+
+    def test_rejects_ambiguous_policy_and_bad_arguments_without_echo(self):
+        data = "\n".join(fixture(captured=captured_at(48))) + "\n"
+        for args in (
+            ["--max-age-hours", "24", "--max-age-hours=72"],
+            ["--max-age-hours=72", "--max-age-hours", "24"],
+            ["--max-age-hours", "private-age"],
+            ["--max-age-hours", "72", "file", "private-extra-path"],
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), *args], input=data, text=True,
+                    capture_output=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--max-age-hours", result.stderr)
+                self.assertNotIn("private", result.stderr + result.stdout)
+                self.assertNotIn("PASS", result.stdout)
+
+    def test_explicit_empty_path_never_falls_back_to_stdin(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--max-age-hours=24", ""],
+            input="\n".join(fixture()) + "\n", text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("PASS", result.stdout)
 
     def test_requires_an_explicit_positive_age_policy(self):
         rows = fixture()

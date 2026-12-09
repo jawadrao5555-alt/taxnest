@@ -4,6 +4,14 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · interrupted probes and recovery input
+
+Against 1fdf93887f5c6fdc6e47b41c3be5cc570df69363, take only the two standalone CLI changes and their tests. No conflicts or new dependencies.
+
+- #553 dcb3525ff664078c3b6598e0279403103ec79fd9 (48393637504, 8/8). Count a signalled probe as failed without discarding other targets or subsequent recovery. Invalid signals and contradictory successes still fail validation.
+- #555 bf308dd3cd50d23c63d0868b2cc90fe609bbf0c6 (48398862932, 8/8). Reject ambiguous age limits, keep argument diagnostics private and distinguish an empty filename from stdin. Retain existing size bounds.
+- The old bulk failed one monitoring case and five inventory assertions with the new tests. Combined offline checks passed 74 ops, nine audience and six Admin preview tests. These internal fixes require no notice. External monitoring, independent restore and actual audience acceptance remain outstanding. Revert this commit to restore both prior CLI behaviours. No schema or service changes.
+
 ## 10 December · offline announcement review
 
 Bulk-only correction on `2d7e2c1af8176dd2f171b577966bb61386d27865`. Reproduced two false passes in the existing offline checker. It now flags repeated points within a notice and equivalent Unicode spellings across the base and candidate. Nine synthetic tests passed. The pinned bell copy matched both POS panels together and rejected six mismatched scope requests. This checks text and declared scope only. Recheck actual recipients, prior history, later Admin batches and read state before handoff. No copy, publication, operational alert or release-policy change. The PR job runs the regression suite. Revert this commit to roll back and review duplicates manually.

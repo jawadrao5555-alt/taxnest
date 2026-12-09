@@ -7,6 +7,9 @@
         </div>
         <a href="{{ route('saas.admin.live-ops') }}" class="text-sm text-indigo-400 hover:underline">Back</a>
     </div>
+    @include('saas-admin.live-ops.plain-daily')
+    @include('saas-admin.live-ops.daily-overview')
+    @include('saas-admin.live-ops.sales-evidence')
     @isset($agentHealthReport)
         <p class="text-sm mb-2">
             Overall:
@@ -18,12 +21,12 @@
         </p>
         <p class="whitespace-pre-line text-sm text-gray-300 mb-4">{{ $agentHealthReport['text'] }}</p>
     @else
-        <p class="text-sm text-emerald-300 mb-4">{{ $report['summary_text'] ?? '' }}</p>
+        <p class="text-sm text-gray-200 mb-4">{{ $report['summary_text'] ?? '' }}</p>
     @endisset
     @if(!empty($report['data']['overall']['status']))
         <p class="text-sm mb-4">
             Overall:
-            <span class="font-semibold {{ $report['data']['overall']['status'] === 'CRITICAL' ? 'text-red-400' : ($report['data']['overall']['status'] === 'ATTENTION' ? 'text-amber-300' : 'text-emerald-300') }}">{{ $report['data']['overall']['status'] }}</span>
+            <span class="font-semibold {{ $report['data']['overall']['status'] === 'CRITICAL' ? 'text-red-400' : ($report['data']['overall']['status'] === 'GREEN' ? 'text-emerald-300' : 'text-amber-300') }}">{{ $report['data']['overall']['status'] }}</span>
         </p>
     @endif
     <p class="text-xs text-gray-500 mb-2">digest {{ $report['artifact_digest'] ?? '' }} · results {{ $report['result_count'] ?? 0 }}</p>

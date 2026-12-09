@@ -1,6 +1,7 @@
 """Offline tests for the sanitized recovery inventory validator."""
 
 from pathlib import Path
+import os
 import subprocess
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -45,6 +46,27 @@ class InventoryTest(unittest.TestCase):
             capture_output=True,
             timeout=10,
         )
+
+    def test_stdin_uses_strict_utf8_and_the_same_record_boundaries_as_files(self):
+        valid = ("\r\n".join(fixture()) + "\r\n").encode()
+        for prefix, error in (
+            (b"# private-\xff\n", b"cannot read inventory as UTF-8"),
+            (b"# comment\rprivate-invalid-record\r\n", b"expected seven"),
+            ("# محفوظ\r\n".encode(), None),
+        ):
+            with self.subTest(error=error):
+                result = subprocess.run(
+                    ["python3", str(SCRIPT), "--max-age-hours", "24"],
+                    input=prefix + valid,
+                    env={**os.environ, "PYTHONIOENCODING": "latin-1"},
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 1 if error else 0, result.stderr)
+                self.assertNotIn(b"private", result.stderr + result.stdout)
+                if error:
+                    self.assertIn(error, result.stderr)
+                    self.assertNotIn(b"PASS", result.stdout)
 
     def test_digest_has_one_size_even_across_different_names(self):
         rows = [row.split("\t") for row in fixture()]

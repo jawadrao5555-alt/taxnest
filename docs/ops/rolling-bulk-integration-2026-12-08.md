@@ -4,6 +4,19 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · earlier release notice comparison
+
+Bulk-only on 68fdffab5a409db1d507eadd9b6f9d6964548996. The offline checker formerly accepted a replay of #569 against #568. Repeat --prior-release with verified full commits to check earlier points even after a clean base. Invalid history stops review. The output lists exactly which releases were supplied. This is manual review tooling, not a change to release enforcement.
+
+Compared hash-verified notice copies in local Git fixtures:
+- #568 defc47a2d47a6ad2598548f54649e26ffa64e161
+- #556 08a9e797d8d8a1a49742434f35107f3102749fed
+- #562 790979bd191a2ba2b82b9c0889208607252f69e9
+- #564 fc7b0db62f0f2190546287a0a46c4cb2d1666e62
+- #569 9d72e72816042adf656f5f0e791b3a43146c7518
+
+The bell copy matched both POS panels, rejected six mismatched scopes and had no normalized point overlap in these five snapshots. Replay control held. Eleven checker tests and six Admin preview tests passed. Still review semantic overlap, other history, migrations, retries, Admin batches, language, actual eligibility and read state. No publication or new notice. Revert this commit to restore base-only tooling and check history manually.
+
 ## 10 December · interrupted probes and recovery input
 
 Against 1fdf93887f5c6fdc6e47b41c3be5cc570df69363, take only the two standalone CLI changes and their tests. No conflicts or new dependencies.

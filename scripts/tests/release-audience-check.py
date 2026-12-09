@@ -53,6 +53,27 @@ class ReviewTest(unittest.TestCase):
         repeated = dict(new, points=["CAFE\u0301"])
         self.assertTrue(check.review(previous, repeated, "pos", ["hotel"]))
 
+    def test_review_all_pinned_releases_even_after_a_clean_base(self):
+        base, head, first, second = (letter * 40 for letter in "abcd")
+        args = ["check", base, head, "pos", "--category", "hotel",
+                "--prior-release", first, "--prior-release", second]
+        notices = {base: old, head: new, first: old, second: dict(points=[" NEW  benefit "])}
+        with patch.object(sys, "argv", args), patch.object(check, "committed_notice", side_effect=notices.__getitem__):
+            self.assertEqual(1, check.main())
+            notices[second] = dict(points=["Different benefit"])
+            self.assertEqual(0, check.main())
+            notices[head] = dict(new, audience="all")
+            self.assertEqual(1, check.main())
+
+    def test_unreadable_prior_release_blocks_review(self):
+        args = ["check", "a"*40, "b"*40, "pos", "--category", "hotel", "--prior-release", "main"]
+        with patch.object(sys, "argv", args), patch.object(check, "committed_notice",
+                side_effect=[old, new, ValueError("unpinned history")]) as read:
+            with self.assertRaises(SystemExit) as error:
+                check.main()
+            self.assertEqual(2, error.exception.code)
+            self.assertEqual(3, read.call_count)
+
     def test_no_implicit_whole_product(self):
         with patch.object(sys, "argv", ["check", "a"*40, "b"*40, "pos"]):
             with self.assertRaises(SystemExit) as error:

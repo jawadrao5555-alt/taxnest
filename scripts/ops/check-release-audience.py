@@ -36,6 +36,10 @@ def committed_notice(sha):
     return parser.parse_restricted_yaml(git("show", sha + ":" + paths[0]))
 
 
+def normalized(points):
+    return {" ".join(unicodedata.normalize("NFC", point.casefold()).split()) for point in points}
+
+
 def review(previous, candidate, product, categories):
     problems = []
     # The legacy wire value "all" means exactly both POS panels. Require
@@ -50,8 +54,6 @@ def review(previous, candidate, product, categories):
     if any(not category.strip() for category in categories):
         problems.append("blank category")
     # Retitling or changing the audience must not replay the previous release.
-    def normalized(points):
-        return {" ".join(unicodedata.normalize("NFC", point.casefold()).split()) for point in points}
     current = normalized(candidate["points"])
     if len(current) != len(candidate["points"]):
         problems.append("customer copy repeats a point within this notice")
@@ -65,6 +67,8 @@ def main():
     cli.add_argument("base")
     cli.add_argument("candidate")
     cli.add_argument("product", help="pos (PRA), fbr_pos, di or explicitly pos+fbr_pos")
+    cli.add_argument("--prior-release", action="append", default=[], metavar="SHA",
+                     help="Also compare this pinned earlier release. Repeat for each reviewed release.")
     scope = cli.add_mutually_exclusive_group(required=True)
     scope.add_argument("--category", action="append", help="repeat for each reviewed category")
     scope.add_argument("--whole-product", action="store_true")
@@ -73,15 +77,22 @@ def main():
         previous = committed_notice(args.base)
         candidate = committed_notice(args.candidate)
         problems = review(previous, candidate, args.product, args.category or [])
+        current = normalized(candidate["points"])
+        history = list(dict.fromkeys(sha for sha in args.prior_release if sha != args.base))
+        for sha in history:
+            earlier = committed_notice(sha)
+            if normalized(earlier["points"]) & current:
+                problems.append(f"customer copy repeats a point from prior release {sha}")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         cli.error(str(exc))
     print("Candidate", args.candidate, "audience", candidate["audience"],
           "categories", ",".join(candidate["categories"]) or "(unrestricted)")
+    print("Compared base", args.base, "and additional releases:", ", ".join(history) or "none")
     if problems:
         for problem in problems:
             print("HOLD:", problem)
         return 1
-    print("Product and category match only. Recipient eligibility and release checks remain.")
+    print("Scope matches. Check other history, Admin batches, recipient eligibility and release gates.")
     return 0
 
 

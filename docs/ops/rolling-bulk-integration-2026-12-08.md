@@ -4,6 +4,15 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## Alert receipts and recovery input · 9 December 2026
+
+On parent `62c96a4975dc20720033c536c1d5a9426ff066f6` (main `defc47a2d47a6ad2598548f54649e26ffa64e161`), only the following independently tested offline changes were admitted. All four changed script/test blobs match source. No conflicts or new dependencies.
+
+- [#553](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48341021247) `d88beaf08a4cf0b92db1f8e68c40630cd678295a`. Reject whitespace-only receipts and refuse to rebind an existing outbox missing its destination. Preserve valid opaque receipts. Review damaged journals privately before reuse.
+- [#555](https://github.com/jawadrao5555-alt/taxnest/actions/runs/48341008309) `ca0673e5af448777f6e25525ee8c53b41f2b4f0d`. Piped inventories could falsely pass invalid UTF-8 comments or hide malformed records after a carriage return. Apply the same strict decoder and line boundaries as file input. Valid multilingual comments and CRLF still pass.
+
+Combined local tests passed (41 monitoring, 18 inventory, 6 Admin preview). Hosted checks require separate verification. Roll back by forward reverting the affected script and tests together, retaining private journals, manually reconciling suspect receipts and using file input for inventories. No migration, message delivery, publication or protected workflow change. Both sources remain partial. Independent delivery, actual restore and prior acceptance holds remain open. Internal changes require no customer copy. Deployment remains blocked by the publication requirement.
+
 ## Monitoring coverage and certificate checks · 9 December 2026
 
 Source #553 `21eb595fa6c1a8af1713c3583864b1eb1df1efe1`. The twelve standalone public monitoring scripts and tests now match the source blobs. The two new certificate files depend on the existing target list and Python TLS support. They run only on explicit invocation. Mocked tests distinguish expiry, renewal threshold and verification failure. No live certificate or delivery result is inferred.

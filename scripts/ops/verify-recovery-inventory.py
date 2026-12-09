@@ -171,6 +171,8 @@ def main() -> int:
             with open(args.inventory, encoding="utf-8", newline="") as handle:
                 lines = handle.readlines()
         else:
+            # Match file input even when the shell uses a permissive encoding.
+            sys.stdin.reconfigure(encoding="utf-8", errors="strict", newline="")
             lines = sys.stdin.readlines()
         records, recovery_set, captured_at = parse(lines)
         age = validate(records, captured_at, args.max_age_hours)

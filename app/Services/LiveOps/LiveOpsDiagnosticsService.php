@@ -236,13 +236,25 @@ class LiveOpsDiagnosticsService
      * Authoritative NestPOS billing: completed rows, stored totals (PosTaxMath at sale time).
      * Excludes cancelled. Reporting-OFF finals (NULL pra_status) counted as local/reporting-off.
      */
-    private function billingSummary(?Carbon $from, ?Carbon $to, ?int $companyId): array
+    private function billingSummary(?Carbon $from, ?Carbon $to, ?int $companyId, ?array $ids = null): array
     {
         if (!Schema::hasTable('pos_transactions')) {
-            return ['companies' => [], 'totals' => $this->emptyTotals()];
+            return [
+                'companies' => [],
+                'totals' => $this->emptyTotals(),
+                'coverage' => ['total' => 0, 'returned' => 0, 'truncated' => false],
+            ];
         }
 
         $dateExpr = $this->billingDayExpr();
+        $hasTransactionType = Schema::hasColumn('pos_transactions', 'transaction_type');
+        $salePredicate = $hasTransactionType
+            ? "LOWER(COALESCE(t.transaction_type, 'sale')) <> 'return'"
+            : '1 = 1';
+        $returnPredicate = $hasTransactionType
+            ? "LOWER(COALESCE(t.transaction_type, 'sale')) = 'return'"
+            : '1 = 0';
+
         $q = DB::table('pos_transactions as t')
             ->join('companies as c', 'c.id', '=', 't.company_id')
             ->whereIn('c.product_type', config('live_ops.product_types', ['pos']))
@@ -258,18 +270,42 @@ class LiveOpsDiagnosticsService
             $q->where('t.company_id', $companyId);
         }
 
+        if ($ids !== null) {
+            $q->whereIn('t.company_id', $ids);
+        }
+
         // Soft-deleted companies
         if (Schema::hasColumn('companies', 'deleted_at')) {
             $q->whereNull('c.deleted_at');
         }
 
-        $rows = $q->select(
+        // Company detail is intentionally bounded, but the figures labelled
+        // as totals must cover the whole authorized query.  Aggregate before
+        // applying the detail-row limit so a busy shop outside the ranked
+        // slice cannot silently disappear from the fleet total.
+        $aggregate = (clone $q)->selectRaw("
+            COUNT(DISTINCT t.company_id) as company_count,
+            SUM(CASE WHEN {$salePredicate} THEN 1 ELSE 0 END) as invoice_count,
+            SUM(CASE WHEN {$returnPredicate} THEN 1 ELSE 0 END) as return_count,
+            COALESCE(SUM(CASE WHEN {$salePredicate} THEN t.total_amount ELSE 0 END),0) as gross_total,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN t.total_amount ELSE 0 END),0) as return_total,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.total_amount ELSE t.total_amount END),0) as net_total,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.subtotal ELSE t.subtotal END),0) as net_subtotal,
+            COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.tax_amount ELSE t.tax_amount END),0) as tax_total,
+            SUM(CASE WHEN t.pra_status = 'submitted' THEN 1 ELSE 0 END) as pra_submitted,
+            SUM(CASE WHEN t.pra_status = 'failed' THEN 1 ELSE 0 END) as pra_failed
+        ")->first();
+
+        $rows = (clone $q)->select(
             't.company_id',
             'c.name as company_name',
-            DB::raw('COUNT(*) as invoice_count'),
-            DB::raw('COALESCE(SUM(t.total_amount),0) as gross_total'),
-            DB::raw('COALESCE(SUM(t.subtotal),0) as net_subtotal'),
-            DB::raw('COALESCE(SUM(t.tax_amount),0) as tax_total'),
+            DB::raw("SUM(CASE WHEN {$salePredicate} THEN 1 ELSE 0 END) as invoice_count"),
+            DB::raw("SUM(CASE WHEN {$returnPredicate} THEN 1 ELSE 0 END) as return_count"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$salePredicate} THEN t.total_amount ELSE 0 END),0) as gross_total"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN t.total_amount ELSE 0 END),0) as return_total"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.total_amount ELSE t.total_amount END),0) as net_total"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.subtotal ELSE t.subtotal END),0) as net_subtotal"),
+            DB::raw("COALESCE(SUM(CASE WHEN {$returnPredicate} THEN -t.tax_amount ELSE t.tax_amount END),0) as tax_total"),
             DB::raw("SUM(CASE WHEN t.pra_status = 'submitted' THEN 1 ELSE 0 END) as pra_submitted"),
             DB::raw("SUM(CASE WHEN t.pra_status IN ('pending','failed','offline') THEN 1 ELSE 0 END) as pra_open"),
             DB::raw("SUM(CASE WHEN t.pra_status = 'local' OR t.pra_status IS NULL THEN 1 ELSE 0 END) as reporting_off_or_local"),
@@ -284,7 +320,10 @@ class LiveOpsDiagnosticsService
             'company_id' => (int) $r->company_id,
             'company_name' => $r->company_name,
             'invoice_count' => (int) $r->invoice_count,
+            'return_count' => (int) $r->return_count,
             'gross_total' => round((float) $r->gross_total, 2),
+            'return_total' => round((float) $r->return_total, 2),
+            'net_total' => round((float) $r->net_total, 2),
             'net_subtotal' => round((float) $r->net_subtotal, 2),
             'tax_total' => round((float) $r->tax_total, 2),
             'pra_submitted' => (int) $r->pra_submitted,
@@ -293,16 +332,26 @@ class LiveOpsDiagnosticsService
             'reporting_off_or_local' => (int) $r->reporting_off_or_local,
         ])->all();
 
+        $companyCount = (int) ($aggregate->company_count ?? 0);
+
         return [
             'companies' => $companies,
             'totals' => [
-                'company_count' => count($companies),
-                'invoice_count' => array_sum(array_column($companies, 'invoice_count')),
-                'gross_total' => round(array_sum(array_column($companies, 'gross_total')), 2),
-                'net_subtotal' => round(array_sum(array_column($companies, 'net_subtotal')), 2),
-                'tax_total' => round(array_sum(array_column($companies, 'tax_total')), 2),
-                'pra_submitted' => array_sum(array_column($companies, 'pra_submitted')),
-                'pra_failed' => array_sum(array_column($companies, 'pra_failed')),
+                'company_count' => $companyCount,
+                'invoice_count' => (int) ($aggregate->invoice_count ?? 0),
+                'return_count' => (int) ($aggregate->return_count ?? 0),
+                'gross_total' => round((float) ($aggregate->gross_total ?? 0), 2),
+                'return_total' => round((float) ($aggregate->return_total ?? 0), 2),
+                'net_total' => round((float) ($aggregate->net_total ?? 0), 2),
+                'net_subtotal' => round((float) ($aggregate->net_subtotal ?? 0), 2),
+                'tax_total' => round((float) ($aggregate->tax_total ?? 0), 2),
+                'pra_submitted' => (int) ($aggregate->pra_submitted ?? 0),
+                'pra_failed' => (int) ($aggregate->pra_failed ?? 0),
+            ],
+            'coverage' => [
+                'total' => $companyCount,
+                'returned' => count($companies),
+                'truncated' => count($companies) < $companyCount,
             ],
             'zero_billing_note' => $companyId ? null : 'Use PROBLEMATIC_COMPANIES for zero-billing list',
         ];
@@ -313,7 +362,10 @@ class LiveOpsDiagnosticsService
         return [
             'company_count' => 0,
             'invoice_count' => 0,
+            'return_count' => 0,
             'gross_total' => 0.0,
+            'return_total' => 0.0,
+            'net_total' => 0.0,
             'net_subtotal' => 0.0,
             'tax_total' => 0.0,
             'pra_submitted' => 0,
@@ -362,7 +414,7 @@ class LiveOpsDiagnosticsService
             ];
         };
 
-        $failed = PosTransaction::where('company_id', $companyId)
+        $failed = (clone $base)
             ->where('pra_status', 'failed')
             ->orderByDesc('id')
             ->limit((int) config('live_ops.limits.max_pra_failures', 25))
@@ -370,7 +422,7 @@ class LiveOpsDiagnosticsService
             ->map($mapTxn)
             ->all();
 
-        $pending = PosTransaction::where('company_id', $companyId)
+        $pending = (clone $base)
             ->whereIn('pra_status', ['pending', 'offline'])
             ->orderByDesc('id')
             ->limit(25)
@@ -378,7 +430,7 @@ class LiveOpsDiagnosticsService
             ->map($mapTxn)
             ->all();
 
-        $recentSubmitted = PosTransaction::where('company_id', $companyId)
+        $recentSubmitted = (clone $base)
             ->where('pra_status', 'submitted')
             ->orderByDesc('id')
             ->limit(10)
@@ -390,6 +442,7 @@ class LiveOpsDiagnosticsService
         if (Schema::hasTable('pra_logs')) {
             $praLogs = PraLog::query()
                 ->where('company_id', $companyId)
+                ->whereBetween('created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
                 ->orderByDesc('id')
                 ->limit(15)
                 ->get()
@@ -682,10 +735,10 @@ class LiveOpsDiagnosticsService
         return $counts;
     }
 
-    private function errorSummary(int $companyId, Carbon $from, Carbon $to): array
+    private function errorSummary(int $companyId, Carbon $from, Carbon $to, ?array $printer = null): array
     {
         $pra = $this->praHealth($companyId, $from, $to);
-        $printer = $this->printerHealth($companyId);
+        $printer ??= $this->printerHealth($companyId, $from, $to);
         $agent = $this->agentHealth($companyId);
 
         $errors = [];
@@ -734,8 +787,8 @@ class LiveOpsDiagnosticsService
         $billing = $this->billingSummary($from, $to, $companyId);
         $pra = $this->praHealth($companyId, $from, $to);
         $agent = $this->agentHealth($companyId);
-        $printer = $this->printerHealth($companyId);
-        $errors = $this->errorSummary($companyId, $from, $to);
+        $printer = $this->printerHealth($companyId, $from, $to);
+        $errors = $this->errorSummary($companyId, $from, $to, $printer);
 
         $likely = $this->inferRootCause($company, $pra, $agent, $printer, $errors);
         $recommend = $this->recommendFix($likely);
@@ -764,6 +817,7 @@ class LiveOpsDiagnosticsService
             'likely_root_cause' => $likely,
             'recommended_fix' => $recommend,
             'day_close' => $dayClose,
+            'sales_evidence' => app(SalesEvidence::class)->read([$companyId], $from, $to)[$companyId],
             'coverage' => $coverage,
             'remediation_note' => 'Diagnosis never executes fixes. Owner must explicitly approve a low/medium allow-listed remediation.',
         ];
@@ -772,20 +826,24 @@ class LiveOpsDiagnosticsService
     private function problematicCompanies(Carbon $from, Carbon $to): array
     {
         $billing = $this->billingSummary($from, $to, null);
-        $billedIds = collect($billing['companies'])->pluck('company_id')->all();
-
-        $all = $this->posCompaniesQuery()
-            ->where(function ($q) {
-                $q->where('status', 'approved')
-                    ->orWhereNull('status');
-            })
-            ->limit((int) config('live_ops.limits.max_companies_in_report', 200))
+        $approved = $this->posCompaniesQuery()->where(function ($q) {
+            $q->where('status', 'approved')->orWhereNull('status');
+        });
+        $all = (clone $approved)->limit((int) config('live_ops.limits.max_companies_in_report', 200))
             ->get(['id', 'name', 'agent_enabled', 'agent_last_seen', 'pos_printer_settings']);
 
-        $zeroBilling = $all->reject(fn ($c) => in_array($c->id, $billedIds, true))
-            ->take(100)
-            ->map(fn ($c) => ['company_id' => $c->id, 'name' => $c->name])
-            ->values()->all();
+        $zeroCount = null;
+        $zeroBilling = [];
+        if (Schema::hasTable('pos_transactions')) {
+            $zero = (clone $approved)->whereNotExists(function ($q) use ($from, $to) {
+                $q->selectRaw('1')->from('pos_transactions as t')
+                    ->whereColumn('t.company_id', 'companies.id')->where('t.status', 'completed')
+                    ->whereBetween(DB::raw($this->billingDayExpr()), [$from->toDateString(), $to->toDateString()]);
+            });
+            $zeroCount = $zero->count();
+            $zeroBilling = $zero->orderBy('id')->limit(100)->get(['id', 'name'])
+                ->map(fn ($c) => ['company_id' => $c->id, 'name' => $c->name])->all();
+        }
 
         $offlineAgents = $all->filter(fn (Company $c) => $c->agent_enabled && !$c->agentOnline())
             ->take(100)
@@ -840,6 +898,8 @@ class LiveOpsDiagnosticsService
             'top_billing' => array_slice($billing['companies'], 0, 10),
             'bottom_billing' => array_slice(array_reverse($billing['companies']), 0, 10),
             'zero_billing' => $zeroBilling,
+            'zero_billing_count' => $zeroCount,
+            'zero_billing_basis' => 'Approved shops without retained completed rows. Check saved closes. At most 100 names shown.',
             'offline_agents' => $offlineAgents,
             'pra_failures' => $praFails,
             'print_failures' => $printFails,
@@ -1104,7 +1164,7 @@ class LiveOpsDiagnosticsService
             'active_enabled_count' => $active->count(),
             'agent_enabled_count' => $all->where('agent_enabled', true)->count(),
             'companies_with_billing' => $billing['totals']['company_count'] ?? 0,
-            'zero_billing_count' => count($problematic['zero_billing'] ?? []),
+            'zero_billing_count' => $problematic['zero_billing_count'],
             'zero_billing' => $problematic['zero_billing'] ?? [],
             'problematic' => [
                 'offline_agents' => $problematic['offline_agents'] ?? [],
@@ -1159,8 +1219,25 @@ class LiveOpsDiagnosticsService
 
         $overall = $this->composeOverallStatus($sections);
         $cards = $this->ownerCompanyCards($from, $to, $billing, $activity, $pra);
+        $total = $this->posCompaniesQuery()->count();
+        $review = count(array_filter($cards, fn ($card) => $card['severity'] === 'attention'));
+        $sections['slow_history'] = app(DailySlowRequests::class)->read($from, $to, storage_path('logs'));
+        $sections['fleet_scope'] = ['eligible' => $total, 'shown' => count($cards), 'review' => $review];
+        if ($total > count($cards)) {
+            $overall['unknown'][] = 'Company limit reached. Lists can cover different subsets. Use company search for omitted shops.';
+        }
+        if ($review) {
+            $overall['reasons']['attention'][] = "$review listed companies need review.";
+            $overall['recommended_owner_actions'][] = 'Open the flagged company cards and compare dated evidence before taking action.';
+            if ($overall['status'] === 'GREEN') {
+                $overall['status'] = 'ATTENTION';
+                $overall['summary'] = 'Review flagged company records.';
+            }
+        }
         $operationalOverall = $overall;
-        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment();
+        // Fleet Daily Ops must expose the unmeasured SaaS families too; POS
+        // cards alone are not a platform-wide coverage assessment.
+        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment(null, null);
         if ($overall['status'] === 'GREEN') {
             $overall['status'] = 'PARTIAL';
         }
@@ -1187,6 +1264,7 @@ class LiveOpsDiagnosticsService
      */
     private function ownerCompanyCards(Carbon $from, Carbon $to, array $billing, array $activity, array $pra): array
     {
+        $hasPrint = Schema::hasTable('pos_print_jobs');
         $printStats = $this->fleetPrintStats($from, $to);
         $agents = [];
         foreach ($activity['agents']['agents'] ?? [] as $row) {
@@ -1198,13 +1276,19 @@ class LiveOpsDiagnosticsService
         }
         $companies = $this->posCompaniesQuery()
             ->limit((int) config('live_ops.limits.max_companies_in_report', 200))
-            ->get(['id', 'name', 'agent_enabled', 'agent_last_seen', 'status', 'company_status']);
+            ->orderBy('id')
+            ->get(['id', 'name', 'agent_enabled', 'agent_last_seen', 'status', 'company_status',
+                'agent_version', 'agent_update_target', 'agent_update_stage', 'agent_update_error', 'agent_update_at', 'pra_reporting_enabled']);
 
+        if ($this->posCompaniesQuery()->count() > $companies->count()) {
+            $billing = $this->billingSummary($from, $to, null, $companies->pluck('id')->all());
+        }
         $byBilling = [];
         foreach ($billing['companies'] ?? [] as $row) {
             $byBilling[(int) $row['company_id']] = $row;
         }
 
+        $evidence = app(SalesEvidence::class)->read($companies->pluck('id')->all(), $from, $to);
         $cards = [];
         foreach ($companies as $c) {
             $id = (int) $c->id;
@@ -1226,14 +1310,26 @@ class LiveOpsDiagnosticsService
             if ($c->agent_enabled && !$online) {
                 $issues[] = 'Desktop Agent offline';
             }
-            $printerLine = 'PASS';
+            if (filled($c->agent_update_error) || in_array(strtolower((string) $c->agent_update_stage), ['failed', 'error'], true)) {
+                $issues[] = 'Agent update error recorded. Check latest version and time';
+            }
+            foreach ($evidence[$id] as $day) {
+                if (round((float) ($day['closing']['cash_variance'] ?? 0), 2) != 0) {
+                    $issues[] = $day['day'].' — saved cash variance';
+                }
+                if (!in_array($day['status'], ['Figures agree', 'No saved close', 'Source unavailable'], true)) {
+                    $issues[] = $day['day'].' — '.$day['status'];
+                }
+            }
+            $printerLine = !$hasPrint ? 'UNKNOWN' : ($print['total'] ? 'No failed or stuck jobs' : 'No jobs recorded');
             if ((int) $print['failed'] > 0 || (int) $print['stuck'] > 0) {
                 $printerLine = 'FAIL';
             }
             $cards[] = [
                 'company_id' => $id,
                 'name' => $c->name,
-                'billing_amount' => round((float) ($b['gross_total'] ?? 0), 2),
+                'sales_evidence' => $evidence[$id],
+                'billing_amount' => round((float) ($b['net_total'] ?? $b['gross_total'] ?? 0), 2),
                 'bill_count' => (int) ($b['invoice_count'] ?? 0),
                 'successful_bills' => (int) ($b['pra_submitted'] ?? 0),
                 'failed_abnormal' => $praFailed,
@@ -1242,7 +1338,18 @@ class LiveOpsDiagnosticsService
                 'stuck_print_jobs' => (int) $print['stuck'],
                 'agent' => $online ? 'ONLINE' : ($c->agent_enabled ? 'OFFLINE' : 'DISABLED'),
                 'printer' => $printerLine,
-                'pra' => $praFailed > 0 ? 'FAIL' : 'PASS',
+                'agent_version' => $c->agent_version,
+                'target' => $c->agent_update_target,
+                'stage' => $c->agent_update_stage,
+                'update_at' => (string) $c->agent_update_at,
+                'last_seen' => (string) $c->agent_last_seen,
+                'pra_enabled_now' => (bool) $c->pra_reporting_enabled,
+                'pra' => match (true) {
+                    $praFailed > 0 => 'FAIL',
+                    !empty($b['pra_open']) => 'Open entries',
+                    !empty($b['pra_submitted']) => 'Submissions recorded',
+                    default => 'No submission in returned billing',
+                },
                 'issues' => $issues,
                 'issues_line' => $issues ? implode('; ', $issues) : 'None',
                 'severity' => $issues ? 'attention' : 'none',
@@ -1252,7 +1359,7 @@ class LiveOpsDiagnosticsService
             ];
         }
 
-        usort($cards, fn ($x, $y) => ($y['billing_amount'] <=> $x['billing_amount']) ?: strcmp((string) $x['name'], (string) $y['name']));
+        usort($cards, fn ($x, $y) => (count($y['issues']) <=> count($x['issues'])) ?: ($y['billing_amount'] <=> $x['billing_amount']) ?: strcmp((string) $x['name'], (string) $y['name']));
 
         return $cards;
     }
@@ -1351,11 +1458,17 @@ class LiveOpsDiagnosticsService
                 $unknown[] = $label.' process scan.';
             }
         }
+        foreach ($sections['server_health']['systemd'] ?? [] as $unitState) {
+            if (($unitState['availability'] ?? '') !== 'measured') {
+                $unknown[] = 'Service-manager status could not be read from this app host.';
+                break;
+            }
+        }
 
         $queue = $sections['queue_worker_health'] ?? [];
-        if (($queue['heartbeat_availability'] ?? '') === 'unknown') {
+        if (($queue['heartbeat_availability'] ?? 'unknown') === 'unknown') {
             $unknown[] = 'Queue worker heartbeat (SystemSetting queue_last_heartbeat).';
-        } elseif ($queue['heartbeat_stale'] === true) {
+        } elseif (($queue['heartbeat_stale'] ?? false) === true) {
             $attention[] = 'Queue worker heartbeat is stale.';
             $actions[] = 'Confirm taxnest-queue / queue:work is running. Do not restart from this diagnostic.';
         }
@@ -1375,9 +1488,9 @@ class LiveOpsDiagnosticsService
         }
 
         $sched = $sections['scheduler_health'] ?? [];
-        if (($sched['heartbeat_availability'] ?? '') === 'unknown') {
+        if (($sched['heartbeat_availability'] ?? 'unknown') === 'unknown') {
             $unknown[] = 'Scheduler heartbeat (SystemSetting scheduler_last_heartbeat).';
-        } elseif ($sched['heartbeat_stale'] === true) {
+        } elseif (($sched['heartbeat_stale'] ?? false) === true) {
             $attention[] = 'Scheduler heartbeat is stale.';
             $actions[] = 'Confirm crontab php artisan schedule:run.';
         }
@@ -1594,10 +1707,13 @@ class LiveOpsDiagnosticsService
                 : sprintf('Agent Health: last heartbeat %s; version %s. Physical outage cause UNKNOWN from heartbeat alone.',
                     $payload['company']['agent_last_seen'] ?? 'not recorded', $payload['company']['agent_version'] ?? 'not reported'),
             'BILLING_SUMMARY', 'BILLING_BY_COMPANY' => sprintf(
-                'Billing: %d companies, %d invoices, gross %.2f.',
+                'Billing: whole scope %d companies, %d invoices, gross %.2f. Detail rows: %d of %d%s.',
                 $payload['totals']['company_count'] ?? 0,
                 $payload['totals']['invoice_count'] ?? 0,
-                $payload['totals']['gross_total'] ?? 0
+                $payload['totals']['gross_total'] ?? 0,
+                $payload['coverage']['returned'] ?? count($payload['companies'] ?? []),
+                $payload['coverage']['total'] ?? count($payload['companies'] ?? []),
+                !empty($payload['coverage']['truncated']) ? ' (truncated)' : ''
             ),
             'PROBLEMATIC_COMPANIES' => sprintf(
                 'Problematic: %d offline agents, %d PRA-fail companies, %d zero-billing.',

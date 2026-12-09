@@ -1,6 +1,8 @@
-title: "TaxNest downloads aur browser POS login taxnest.pk par"
-audience: all
+title: "POS maslay ki jaanch mein support team ke liye nayi sahulat"
+audience: pos
 type: improvement
 points:
-  - "Naye Android apps aur updates taxnest.pk se download karein."
-  - "Browser mein PRA POS aur FBR POS login ke liye taxnest.pk use karein."
+  - "TaxNest support team ab Daily Ops mein tareekh ke hisaab se dekh sakti hai ke website ke checks kab kaamyab hue, kab masla aya aur kis waqt ka record nahi mila."
+  - "Team jaanch ka khulasa Urdu, Roman Urdu ya English mein aap ko samjha sakti hai."
+  - "Masla report karte waqt branch, tareekh, waqt aur screen par nazar aane wala paigham batayein. Password ya OTP na bhejein."
+  - "Is sahulat ke liye aap ko POS ki koi setting badalne ki zaroorat nahi."

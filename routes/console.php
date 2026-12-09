@@ -33,6 +33,10 @@ Schedule::call(function () {
 Schedule::call(fn () => \App\Services\PraAgentDiagnosticEvidence::prune())
     ->everyFiveMinutes()->name('pra-diagnostic-sample-retention')->withoutOverlapping();
 
+// Keep a bounded, non-identifying history even when nobody opens Daily Ops.
+Schedule::call(fn () => app(\App\Services\LiveOps\PlatformSamples::class)->capture())
+    ->everyFiveMinutes()->name('live-ops-platform-samples')->withoutOverlapping(4);
+
 // Scheduler heartbeat: records the last time the cron actually fired so the
 // admin System Control page can show whether background jobs run on prod.
 Schedule::call(function () {

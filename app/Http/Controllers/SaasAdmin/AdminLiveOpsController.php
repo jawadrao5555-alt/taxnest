@@ -47,18 +47,18 @@ class AdminLiveOpsController extends Controller
     {
         $this->gate();
 
-        $recentReports = Schema::hasTable('live_ops_diagnostic_reports')
-            ? LiveOpsDiagnosticReport::orderByDesc('id')->limit(20)->get()
-            : collect();
-        $recentRemediations = Schema::hasTable('live_ops_remediation_requests')
-            ? LiveOpsRemediationRequest::orderByDesc('id')->limit(20)->get()
-            : collect();
-        $recentCommands = Schema::hasTable('live_ops_agent_commands')
-            ? LiveOpsAgentCommand::orderByDesc('id')->limit(20)->get()
-            : collect();
-        $recentAudit = Schema::hasTable('live_ops_audit_events')
-            ? LiveOpsAuditEvent::orderByDesc('id')->limit(30)->get()
-            : collect();
+        [$recentReports, $reportsOmitted] = $this->latestRows(
+            LiveOpsDiagnosticReport::class, 'live_ops_diagnostic_reports', 20
+        );
+        [$recentRemediations, $remediationsOmitted] = $this->latestRows(
+            LiveOpsRemediationRequest::class, 'live_ops_remediation_requests', 20
+        );
+        [$recentCommands, $commandsOmitted] = $this->latestRows(
+            LiveOpsAgentCommand::class, 'live_ops_agent_commands', 20
+        );
+        [$recentAudit, $auditOmitted] = $this->latestRows(
+            LiveOpsAuditEvent::class, 'live_ops_audit_events', 30
+        );
 
         // Discover companies across products without changing diagnostic or remediation scope.
         $product = ProductCatalog::normalize($request->validate([
@@ -66,6 +66,10 @@ class AdminLiveOpsController extends Controller
         ])['product'] ?? null);
         $search = trim((string) $request->query('search', $request->query('q', '')));
         $status = trim((string) $request->query('status', ''));
+        $dates = $request->validate([
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
         $companies = collect();
         if ($search !== '' || $status !== '' || $product !== null) {
             $companies = Company::query()
@@ -84,16 +88,17 @@ class AdminLiveOpsController extends Controller
                     });
                 })
                 ->orderBy('name')
-                ->limit(25)
-                ->get(array_values(array_filter([
+                ->orderBy('id')
+                ->paginate(25, array_values(array_filter([
                     'id', 'name', 'status', 'product_type',
                     Schema::hasColumn('companies', 'account_code') ? 'account_code' : null,
                     CompanyProductId::available((new Company)->getConnection()) ? 'product_company_id' : null,
                     Schema::hasColumn('companies', 'ntn') ? 'ntn' : null,
-                ])));
+                ])))->appends($dates + compact('search', 'status', 'product'));
         }
 
         return view('saas-admin.live-ops.index', [
+            'dates' => $dates,
             'search' => $search,
             'status' => $status,
             'product' => $product,
@@ -103,6 +108,12 @@ class AdminLiveOpsController extends Controller
             'recentRemediations' => $recentRemediations,
             'recentCommands' => $recentCommands,
             'recentAudit' => $recentAudit,
+            'historyCoverage' => [
+                'reports' => ['shown' => $recentReports->count(), 'limit' => 20, 'omitted' => $reportsOmitted],
+                'remediations' => ['shown' => $recentRemediations->count(), 'limit' => 20, 'omitted' => $remediationsOmitted],
+                'commands' => ['shown' => $recentCommands->count(), 'limit' => 20, 'omitted' => $commandsOmitted],
+                'audit' => ['shown' => $recentAudit->count(), 'limit' => 30, 'omitted' => $auditOmitted],
+            ],
             'operations' => config('live_ops.diagnostic_operations', []),
             'actions' => array_merge(
                 config('live_ops.remediation_actions.low', []),
@@ -110,6 +121,25 @@ class AdminLiveOpsController extends Controller
             ),
             'approvalPhrase' => LiveOpsRemediationService::APPROVAL_PHRASE,
         ]);
+    }
+
+    /**
+     * Read one row beyond the display limit so the dashboard can disclose a
+     * truncated retained history without running an unbounded count query.
+     */
+    private function latestRows(string $model, string $table, int $limit): array
+    {
+        if (! Schema::hasTable($table)) {
+            // Null means the source is unavailable and coverage is unknown.
+            return [collect(), null];
+        }
+
+        $rows = $model::query()->orderByDesc('id')->limit($limit + 1)->get();
+
+        return [
+            $rows->take($limit)->values(),
+            $rows->count() > $limit,
+        ];
     }
 
     public function diagnose(
@@ -147,6 +177,12 @@ class AdminLiveOpsController extends Controller
 
         return view('saas-admin.live-ops.report', [
             'report' => $report,
+            'dailyEvidence' => $report['operation'] === 'DAILY_OPS' ? app(\App\Services\LiveOps\AdminDailyEvidence::class)->read($report['scope']) : null,
+            'productCounts' => $report['operation'] === 'DAILY_OPS'
+                ? Company::query()->selectRaw('product_type, COUNT(*) as n')->groupBy('product_type')->get()
+                    ->groupBy(fn ($row) => ProductCatalog::normalize($row->product_type) ?? 'unknown')
+                    ->map(fn ($rows) => $rows->sum('n'))->all()
+                : null,
             'agentHealthReport' => $agentHealthReport,
         ]);
     }

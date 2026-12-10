@@ -45,7 +45,15 @@ def committed_notice(sha):
 
 
 def normalized(points):
-    return {" ".join(unicodedata.normalize("NFC", point.casefold()).split()) for point in points}
+    # Compare only. Keep original display text, Urdu joining controls, numbers
+    # and internal punctuation intact. Ignore display direction and sentence ends.
+    ignored = dict.fromkeys(map(ord, "\u061c\u200b\u200e\u200f\ufeff"
+                                "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))
+    keys = set()
+    for point in points:
+        text = unicodedata.normalize("NFC", point.translate(ignored).casefold())
+        keys.add(" ".join(text.split()).rstrip(" .!?…۔؟"))
+    return keys
 
 
 def review(previous, candidate, product, categories):
@@ -65,6 +73,8 @@ def review(previous, candidate, product, categories):
         problems.append("blank category")
     # Retitling or changing the audience must not replay the previous release.
     current = normalized(candidate["points"])
+    if "" in current:
+        problems.append("customer copy contains an empty notice point")
     if len(current) != len(candidate["points"]):
         problems.append("customer copy repeats a point within this notice")
     if normalized(previous["points"]) & current:

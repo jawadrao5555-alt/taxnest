@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · prevent cosmetic notice replay
+
+Bulk-only on 6834c5b8d9e2339765d906417cc8e16438b695f8 (Draft CI 8/8). Offline comparison now ignores sentence endings in English and Urdu and selected invisible formatting marks, without rewriting display text or read state. Hold empty comparison keys. Six failures reproduced before correction. All 15 checker tests passed, including pinned history, within-copy duplicates and distinct numeric and joining forms. Current two-POS copy matched the main notice fixture scope comparison without replay. Actual audience, language, retry and Admin history review remain required. Revert this commit for rollback and compare cosmetic variants manually. No migration, publication or protected workflow change.
+
+Compared all 12 monitoring Python files against #553 acac1bc3a2b5d751b02f85fbe635175eedffbf47. Ten match. Keep the two bulk certificate files with additional canonical www coverage. All 47 synthetic monitoring tests passed. No live delivery proof inferred. #554 d403baf940e81fcb72bd2ac53770060c2c611522 passed 8 PR jobs and both Windows runs. Version alignment and outlet acceptance remain open. No held source promoted.
+
 ## 10 December · prevent empty targeting from passing offline review
 
 Bulk-only on e5289ee234d17add61a657191979b9a915cb2c09. Four explicit empty category variants previously passed a whole-product review after parsing discarded the filter. Hold such candidates and keep historical copies readable. No change to protected deployment, notice text, data or operational delivery. Revert this commit to roll back and inspect raw targeting manually.

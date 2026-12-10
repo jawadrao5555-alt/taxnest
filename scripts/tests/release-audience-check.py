@@ -53,11 +53,29 @@ class ReviewTest(unittest.TestCase):
         repeated = dict(new, points=["CAFE\u0301"])
         self.assertTrue(check.review(previous, repeated, "pos", ["hotel"]))
 
+    def test_cosmetic_edits_cannot_replay_english_or_urdu_copy(self):
+        for previous, changed in [
+            ("Old printer sample.", " OLD printer sample! "),
+            ("اعلان پڑھ لیا۔", "اعلان پڑھ لیا؟"),
+            ("Receipt ready", "Receipt\u200b ready…"),
+            ("اعلان پڑھ لیا", "\u200fاعلان پڑھ لیا۔"),
+        ]:
+            with self.subTest(changed=changed):
+                self.assertTrue(check.review(dict(points=[previous]), dict(new, points=[changed]), "pos", ["hotel"]))
+
+    def test_repeated_points_and_only_invisible_copy_are_held(self):
+        for points in [["New benefit", "New benefit."], ["\u200b۔"]]:
+            self.assertTrue(check.review(old, dict(new, points=points), "pos", ["hotel"]))
+
+    def test_meaningful_numbers_and_joiners_remain_distinct(self):
+        for points in [["Version 1.2", "Version 12"], ["Save 5%", "Save 5"], ["می\u200cرود", "میرود"]]:
+            self.assertFalse(check.review(old, dict(new, points=points), "pos", ["hotel"]))
+
     def test_review_all_pinned_releases_even_after_a_clean_base(self):
         base, head, first, second = (letter * 40 for letter in "abcd")
         args = ["check", base, head, "pos", "--category", "hotel",
                 "--prior-release", first, "--prior-release", second]
-        notices = {base: old, head: new, first: old, second: dict(points=[" NEW  benefit "])}
+        notices = {base: old, head: new, first: old, second: dict(points=[" NEW  benefit! "])}
         with patch.object(sys, "argv", args), patch.object(check, "committed_notice", side_effect=notices.__getitem__):
             self.assertEqual(1, check.main())
             notices[second] = dict(points=["Different benefit"])

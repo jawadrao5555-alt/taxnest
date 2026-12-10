@@ -17,7 +17,8 @@ final class HrPolicyController extends Controller
         $workspace = $membership->organization;
         $today = CarbonImmutable::now($workspace->timezone)->toDateString();
         $current = $policies->effectiveOn($organization, $today);
-        $versions = $workspace->policyVersions()->orderByDesc('effective_from')->orderByDesc('version')->paginate(25);
+        $versions = $workspace->policyVersions()->with('creator:id,name')
+            ->orderByDesc('effective_from')->orderByDesc('version')->paginate(25);
         $canEdit = TenantAccess::allows($organization, $membership->organization_id, $membership->role, 'policy.write');
 
         return view('hr.policy', compact('workspace', 'today', 'current', 'versions', 'canEdit'));

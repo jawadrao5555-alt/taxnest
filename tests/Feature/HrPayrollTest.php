@@ -2,10 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\HrEmployee;
+use App\Models\HrLeaveRequest;
 use App\Models\HrPayrollPeriod;
 use App\Models\HrOrganization;
+use App\Models\HrShiftAssignment;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 final class HrPayrollTest extends TestCase
@@ -91,6 +96,54 @@ final class HrPayrollTest extends TestCase
         $this->getJson($ownPath)->assertForbidden();
     }
 
+    public function test_annual_bonus_review_uses_corrected_attendance_field_duty_and_tenant_scoped_leave(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-07 00:00:00', 'UTC'));
+        $workspace = $this->workspace('Fictional annual bonus workspace');
+        $other = $this->workspace('Foreign annual bonus workspace');
+        $owner = $this->member($workspace, 'owner');
+        $employee = $workspace->employees()->create(['employee_number' => 'B1', 'full_name' => 'Bonus candidate']);
+        $foreignEmployee = $other->employees()->create(['employee_number' => 'F1', 'full_name' => 'Foreign employee']);
+        $base = '/hr/workspaces/'.$workspace->id.'/payroll';
+
+        $first = $this->shift($workspace, $employee, '2025-01-02');
+        $first->punches()->create([
+            'organization_id' => $workspace->id, 'actor_user_id' => $owner->id, 'request_key' => (string) Str::uuid(),
+            'action' => 'check_in', 'occurred_at_utc' => '2025-01-02 04:10:00',
+        ]);
+        $first->punches()->create([
+            'organization_id' => $workspace->id, 'actor_user_id' => $owner->id, 'request_key' => (string) Str::uuid(),
+            'action' => 'check_out', 'occurred_at_utc' => '2025-01-02 12:00:00',
+        ]);
+        $first->corrections()->create([
+            'organization_id' => $workspace->id, 'requested_by' => $owner->id, 'request_key' => (string) Str::uuid(),
+            'action' => 'check_in', 'corrected_at_utc' => '2025-01-02 04:05:00', 'reason' => 'Synthetic correction',
+            'status' => 'approved', 'decided_by' => $owner->id, 'decided_at_utc' => '2025-01-02 12:05:00',
+        ]);
+        $second = $this->shift($workspace, $employee, '2025-01-03');
+        $second->fieldDutyRequests()->create([
+            'organization_id' => $workspace->id, 'requested_by' => $owner->id, 'request_key' => (string) Str::uuid(),
+            'starts_at_utc' => $second->starts_at_utc, 'ends_at_utc' => $second->ends_at_utc,
+            'timezone' => $workspace->timezone, 'assignment_note' => 'Synthetic field duty',
+            'status' => 'approved', 'decided_by' => $owner->id, 'decided_at_utc' => '2025-01-03 12:05:00',
+        ]);
+        $this->shift($other, $foreignEmployee, '2025-01-02');
+
+        $this->actingAs($owner, 'hr')->post($base, ['month' => '2025-12'])->assertRedirect();
+        $period = $workspace->payrollPeriods()->sole();
+        $path = $base.'/'.$period->id;
+        $this->get($path)->assertOk()->assertSee('Annual perfect-attendance bonus review')
+            ->assertSee('2 / 2')->assertSee('Eligible')->assertSee('It makes no automatic payroll change');
+
+        HrLeaveRequest::create([
+            'organization_id' => $workspace->id, 'employee_id' => $employee->id, 'requested_by' => $owner->id,
+            'request_key' => (string) Str::uuid(), 'starts_on' => '2025-01-02', 'ends_on' => '2025-01-02',
+            'category' => 'annual', 'status' => 'approved', 'decided_by' => $owner->id,
+            'decided_at_utc' => '2025-01-01 12:00:00',
+        ]);
+        $this->get($path)->assertOk()->assertSee('Not eligible')->assertSee('Approved leave: 1');
+    }
+
     private function workspace(string $name): HrOrganization
     {
         return HrOrganization::create(['name' => $name, 'timezone' => 'Asia/Karachi']);
@@ -102,5 +155,19 @@ final class HrPayrollTest extends TestCase
         $workspace->memberships()->create(['user_id' => $member->id, 'role' => $role, 'active' => true]);
 
         return $member;
+    }
+
+    private function shift(HrOrganization $workspace, HrEmployee $employee, string $date): HrShiftAssignment
+    {
+        return HrShiftAssignment::create([
+            'organization_id' => $workspace->id,
+            'employee_id' => $employee->id,
+            'work_date' => $date,
+            'starts_at_utc' => $date.' 04:00:00',
+            'ends_at_utc' => $date.' 12:00:00',
+            'timezone' => $workspace->timezone,
+            'grace_minutes' => 5,
+            'absent_after_minutes' => 30,
+        ]);
     }
 }

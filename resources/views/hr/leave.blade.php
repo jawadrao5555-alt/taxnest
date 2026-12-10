@@ -7,7 +7,10 @@
         <section aria-labelledby="new-leave-title">
             <h2 id="new-leave-title">Request leave</h2>
             @if ($balance)
-                <p>{{ $balance['year'] }} annual leave balance: {{ $balance['remaining'] }} calendar days.</p>
+                <p>{{ $balance['year'] }} annual leave balance: {{ $balance['remaining'] }} calendar day{{ $balance['remaining'] == 1 ? '' : 's' }}.</p>
+                <p>{{ $balance['year'] }} emergency leave balance: {{ $balance['emergency_remaining'] }} calendar day{{ $balance['emergency_remaining'] == 1 ? '' : 's' }}.</p>
+                <p>Awaiting approval in {{ $balance['year'] }} (calendar days) &mdash; annual: {{ $balance['pending'] }}, emergency: {{ $balance['emergency_pending'] }}.</p>
+                <p>Only approved days reduce these balances. Unpaid leave is excluded.</p>
                 <form method="POST" action="{{ route('hr.leave.store', ['organization' => $workspace->id]) }}">
                     @csrf
                     <input type="hidden" name="request_key" value="{{ old('request_key', \Illuminate\Support\Str::uuid()) }}">
@@ -20,7 +23,7 @@
                                 <option value="unpaid" @selected(old('category') === 'unpaid')>Unpaid</option>
                             </select>
                         </label>
-                        <label>Emergency request <input type="checkbox" name="emergency" value="1" @checked(old('emergency'))></label>
+                        <label>Use separate emergency leave balance <input type="checkbox" name="emergency" value="1" @checked(old('emergency'))></label>
                         <label>Note <textarea name="employee_note" maxlength="1000" rows="3">{{ old('employee_note') }}</textarea></label>
                     </div>
                     <button type="submit">Submit leave request</button>

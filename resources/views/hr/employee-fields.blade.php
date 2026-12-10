@@ -1,5 +1,7 @@
 <label>Full name <input name="full_name" value="{{ $employee?->full_name }}" required maxlength="200"></label>
 <label>Father's name <input name="father_name" value="{{ $employee?->father_name }}" maxlength="200"></label>
+<label>CNIC <input name="cnic" inputmode="numeric" autocomplete="off" maxlength="32" placeholder="35202-1234567-1" aria-describedby="cnic-help-{{ $employee?->id ?: 'new' }}"></label>
+<small id="cnic-help-{{ $employee?->id ?: 'new' }}">{{ $employee ? 'Leave blank to keep the saved CNIC.' : 'Stored encrypted and never shown in the directory.' }}</small>
 <label>Designation <input name="designation" value="{{ $employee?->designation }}" maxlength="150"></label>
 <label>Work email <input name="email" type="email" value="{{ $employee?->email }}" maxlength="255"></label>
 <label>Contact number <input name="phone" type="tel" value="{{ $employee?->phone }}" maxlength="40"></label>

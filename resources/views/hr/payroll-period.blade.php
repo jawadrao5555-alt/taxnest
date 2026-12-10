@@ -3,6 +3,44 @@
 @section('content')
     <h1>{{ $period->month->format('F Y') }} payroll</h1>
     <p><a href="{{ route('hr.payroll.index', $workspace->id) }}">{{ $workspace->name }} payroll</a></p>
+    @if ($employees->isNotEmpty())
+        <section aria-labelledby="attendance-bonus-review">
+            <h2 id="attendance-bonus-review">Annual perfect-attendance bonus review</h2>
+            <p>This is a read-only evidence review for {{ $period->month->format('Y') }}. It makes no automatic payroll change; an authorized reviewer must confirm policy and enter any approved bonus.</p>
+            <div class="table">
+                <table>
+                    <thead><tr>
+                        <th scope="col">Employee</th>
+                        <th scope="col">Verified shifts</th>
+                        <th scope="col">Late</th>
+                        <th scope="col">Absent</th>
+                        <th scope="col">Approved leave</th>
+                        <th scope="col">Missing/early checkout</th>
+                        <th scope="col">Pending evidence</th>
+                        <th scope="col">Result</th>
+                    </tr></thead>
+                    <tbody>
+                        @foreach ($employees as $employee)
+                            @php($review = $bonusReviews->get($employee->id))
+                            <tr>
+                                <th scope="row">{{ $employee->full_name }}<br><small>{{ $employee->employee_number }}</small></th>
+                                <td>{{ $review['verified_days'] }} / {{ $review['expected_days'] }}</td>
+                                <td>{{ $review['late'] }}</td>
+                                <td>{{ $review['absent'] }}</td>
+                                <td>{{ $review['leave_used'] }}</td>
+                                <td>{{ $review['unauthorized_exits'] }}</td>
+                                <td>{{ $review['pending_requests'] }}</td>
+                                <td>
+                                    <strong>{{ $review['eligible'] ? 'Eligible' : 'Not eligible' }}</strong>
+                                    @if ($review['reasons'])<br><small>{{ implode('; ', $review['reasons']) }}</small>@endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    @endif
     @if ($canEdit && $employees->isNotEmpty())
         <section aria-labelledby="payroll-entry">
             <h2 id="payroll-entry">Salary inputs</h2>

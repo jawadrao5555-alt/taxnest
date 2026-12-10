@@ -23,7 +23,17 @@
                 @if ($workspace->linkedCompany)
                     <p>Linked company <a class="underline" href="{{ route('saas.admin.companies.show', ['id' => $workspace->linkedCompany->id]) }}">{{ $workspace->linkedCompany->name }}</a></p>
                 @endif
-                <p><a class="underline" href="{{ route('admin.hr.members.index', ['organization' => $workspace->id]) }}">Manage memberships</a></p>
+                <div class="flex flex-wrap items-center gap-3">
+                    <a class="underline" href="{{ route('admin.hr.members.index', ['organization' => $workspace->id]) }}">Manage memberships</a>
+                    <form method="POST" action="{{ route('admin.hr.status.update', ['organization' => $workspace->id]) }}">
+                        @csrf
+                        @method('PATCH')
+                        <input type="hidden" name="status" value="{{ $workspace->status === 'active' ? 'suspended' : 'active' }}">
+                        <button class="rounded px-3 py-1.5 text-sm font-bold text-white {{ $workspace->status === 'active' ? 'bg-amber-700' : 'bg-emerald-800' }}">
+                            {{ $workspace->status === 'active' ? 'Suspend workspace' : 'Reactivate workspace' }}
+                        </button>
+                    </form>
+                </div>
                 @if ($workspace->status === 'active')
                     <a class="underline" href="{{ route('hr.login', ['workspace' => $workspace->id]) }}">Workspace sign-in</a>
                     <form method="POST" action="{{ route('admin.hr.members.store', ['organization' => $workspace->id]) }}" class="flex flex-wrap items-end gap-3">

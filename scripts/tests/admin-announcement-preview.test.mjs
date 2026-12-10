@@ -98,3 +98,33 @@ test('a new request immediately invalidates the previous successful preview', as
     await retry({count: null, examples: []});
     assert.equal(s.blocked(), true);
 });
+
+test('inconsistent or unreadable recipient samples invalidate even a previously valid preview', async () => {
+    for (const data of [
+        {count: 1, examples: []},
+        {count: 1, examples: ['A', 'B']},
+        {count: 6, examples: ['A', 'B', 'C', 'D']},
+        {count: 6, examples: ['A', 'B', 'C', 'D', 'E', 'F']},
+        {count: 1, examples: [null]},
+        {count: 1, examples: [{}]},
+        {count: 1, examples: ['  ']},
+    ]) {
+        const s = screen();
+        await s.preview()(positive);
+        await s.preview()(data);
+        assert.equal(s.result.textContent, 'Preview unavailable.');
+        assert.equal(s.button.disabled, true);
+        assert.equal(s.blocked(), true);
+        await s.preview()(positive);
+        assert.equal(s.blocked(), false);
+    }
+});
+
+test('five names suffice for larger audiences and distinct companies may share names', async () => {
+    for (const count of [5, 6]) {
+        const s = screen();
+        await s.preview()({count, examples: ['Hotel', 'Hotel', 'C', 'D', 'E']});
+        assert.equal(s.blocked(), false);
+        assert.equal(s.result.textContent.endsWith('…'), count > 5);
+    }
+});

@@ -254,7 +254,10 @@
                         invalidatePreview();
                         return;
                     }
-                    if (!Number.isSafeInteger(data.count) || data.count < 0 || !Array.isArray(data.examples)) {
+                    // The controller returns one name per matching company, capped at five.
+                    if (!Number.isSafeInteger(data.count) || data.count < 0 || !Array.isArray(data.examples)
+                        || data.examples.length !== Math.min(data.count, 5)
+                        || data.examples.some(name => typeof name !== 'string' || !name.trim())) {
                         throw new Error('Preview unavailable.');
                     }
                     result.textContent = data.count + ' companies: ' + (data.examples.length ? data.examples.join(', ') : 'none') + (data.count > 5 ? '…' : '');

@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · Admin recipient preview consistency
+
+Bulk-only on 51bdaa9170f0dfda7a9bfc58cc466bd57d4951ee. The Admin announcement form previously enabled publication for a positive count with no company names. Match AnnouncementController's first five names contract and require readable strings. Duplicate company names remain valid. This check affects only the interactive preview. It does not verify actual deployment recipients, languages, retry behavior or later Admin history.
+
+Reproduced the incorrect enabled state. All eight local Node preview tests passed, including seven malformed responses, a valid retry and the five-name boundary. No schema, release policy, customer copy or delivery changes. Revert the integration commit to roll back. Check real browser behavior in combined CI. Recovery #555 and Daily Ops #575 remain separate pending review and acceptance.
+
 ## 10 December · prevent cosmetic notice replay
 
 Bulk-only on 6834c5b8d9e2339765d906417cc8e16438b695f8 (Draft CI 8/8). Offline comparison now ignores sentence endings in English and Urdu and selected invisible formatting marks, without rewriting display text or read state. Hold empty comparison keys. Six failures reproduced before correction. All 15 checker tests passed, including pinned history, within-copy duplicates and distinct numeric and joining forms. Current two-POS copy matched the main notice fixture scope comparison without replay. Actual audience, language, retry and Admin history review remain required. Revert this commit for rollback and compare cosmetic variants manually. No migration, publication or protected workflow change.

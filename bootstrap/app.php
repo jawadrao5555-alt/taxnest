@@ -95,6 +95,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'feature' => \App\Http\Middleware\FeatureEnabled::class,
         ]);
 
+        $middleware->web(prepend: [\App\Http\Middleware\PublicDomainTrial::class]);
+
         // VIEW-ONLY "View as Company" enforcement. Must sit on the web group (runs
         // AFTER StartSession) — a global append would run before sessions boot and
         // silently no-op.

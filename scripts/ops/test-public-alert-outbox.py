@@ -38,6 +38,39 @@ class OutboxTest(unittest.TestCase):
             return None, result
         return json.loads(result.stdout), result
 
+    def test_summary_is_private_read_only_and_tracks_remaining_delivery_backlog(self):
+        first = self.record(observed(1, 0))[0]
+        second = self.record(observed(2))[0]
+        self.invoke("summary", code=2)
+        self.assertFalse(self.outbox.exists())
+        self.invoke("pending")
+        before = self.outbox.read_bytes()
+        self.assertEqual(self.invoke("summary")[0], {
+            "pending": 2, "oldest_pending_utc": first["utc"],
+            "by_kind": {"failed": 1, "recovered": 1},
+        })
+        self.invoke("summary", destination="another-destination", code=2)
+        self.assertEqual(before, self.outbox.read_bytes())
+        self.invoke("ack", first["id"], receipt="private-a")
+        self.assertEqual(self.invoke("summary")[0], {
+            "pending": 1, "oldest_pending_utc": second["utc"], "by_kind": {"recovered": 1},
+        })
+        self.invoke("ack", second["id"], receipt="private-b")
+        self.assertEqual(self.invoke("summary")[0], {
+            "pending": 0, "oldest_pending_utc": None, "by_kind": {},
+        })
+
+    def test_summary_rejects_damaged_receipts(self):
+        event = self.record(observed(1, 0))[0]
+        self.invoke("ack", event["id"], receipt="private-a")
+        db = sqlite3.connect(self.outbox)
+        try:
+            with db:
+                db.execute("UPDATE receipts SET receipt_sha256='bad'")
+        finally:
+            db.close()
+        self.invoke("summary", code=2)
+
     def test_pending_survives_restart_and_ack_is_idempotent(self):
         event = self.record(observed(1, 0))[0]
         rows, _ = self.invoke("pending")

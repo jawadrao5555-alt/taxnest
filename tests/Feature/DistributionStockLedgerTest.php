@@ -50,6 +50,12 @@ class DistributionStockLedgerTest extends TestCase
             ['item_id' => $second, 'received_variance_base_units' => -1, 'damaged_base_units' => 0,
                 'accepted_short_base_units' => 1, 'accepted_excess_base_units' => 0],
         ], $result['exceptions'] ?? null);
+        $this->assertSame([
+            ['item_id' => $item, 'sku' => 'ITEM-01', 'name' => 'Synthetic item', 'base_unit' => 'piece',
+                'lines' => [1, 3], 'short' => 0, 'excess' => 0, 'damaged' => 6],
+            ['item_id' => $second, 'sku' => 'ITEM-02', 'name' => 'Other item', 'base_unit' => 'piece',
+                'lines' => [2], 'short' => 1, 'excess' => 0, 'damaged' => 0],
+        ], $result['supplier_review'] ?? null);
         $this->assertSame(-1, $result['items'][1]['variance_base_units']);
         $this->assertSame('partial', $result['items'][1]['status']);
         $this->assertDatabaseCount('distribution_stock_movements', 0);
@@ -70,6 +76,7 @@ class DistributionStockLedgerTest extends TestCase
         $this->assertSame('exact', $result['items'][0]['status']);
         $this->assertSame([], $result['exceptions']);
         $this->assertSame([1, 3], $result['review_line_numbers'] ?? null);
+        $this->assertSame([1, 3], $result['supplier_review'][0]['lines'] ?? null);
         $this->assertDatabaseCount('distribution_stock_movements', 0);
         $this->assertDatabaseCount('distribution_stock_balances', 0);
     }
@@ -98,6 +105,10 @@ class DistributionStockLedgerTest extends TestCase
             ]];
             $this->assertSame($expected, $result['exceptions'] ?? null);
             $this->assertSame($expected === [] ? [] : [1], $result['review_line_numbers'] ?? null);
+            $this->assertSame($expected === [] ? [] : [[
+                'item_id' => $item, 'sku' => 'ITEM-01', 'name' => 'Synthetic item', 'base_unit' => 'piece',
+                'lines' => [1], 'short' => $short, 'excess' => $extra, 'damaged' => $damaged,
+            ]], $result['supplier_review'] ?? null);
         }
         $this->assertDatabaseCount('distribution_stock_movements', 0);
         $this->assertDatabaseCount('distribution_stock_balances', 0);

@@ -152,8 +152,12 @@ final class DistributionStockLedger
         }
         // Read the bounded conversion set together so a concurrent edit cannot
         // mix old and new factors across lines in one advisory preview.
-        $units = DB::table('distribution_item_units')->where('company_id', $companyId)
-            ->whereIn('id', array_keys($seen))->get(['id', 'item_id', 'code', 'base_units_per_unit'])->keyBy('id');
+        $units = DB::table('distribution_item_units as u')
+            ->join('distribution_items as i', 'i.id', '=', 'u.item_id')
+            ->where('u.company_id', $companyId)->where('i.company_id', $companyId)
+            ->whereIn('u.id', array_keys($seen))
+            ->get(['u.id', 'u.item_id', 'u.code', 'u.base_units_per_unit', 'i.sku', 'i.name', 'i.base_unit'])
+            ->keyBy('id');
         $result = [];
         foreach ($lines as $index => $line) {
             $unitId = $line['unit_id'];
@@ -190,6 +194,7 @@ final class DistributionStockLedger
             $accepted = $received - $damaged;
             $result[] = [
                 'line' => $index + 1, 'item_id' => (int) $unit->item_id,
+                'sku' => $unit->sku, 'name' => $unit->name, 'base_unit' => $unit->base_unit,
                 'unit_id' => $unitId, 'unit_code' => $unit->code, 'base_units_per_unit' => $factor,
                 'ordered_base_units' => $ordered, 'received_base_units' => $received,
                 'damaged_base_units' => $damaged, 'accepted_base_units' => $accepted,
@@ -208,14 +213,20 @@ final class DistributionStockLedger
         $fields = ['ordered_base_units', 'received_base_units', 'damaged_base_units', 'accepted_base_units'];
         $items = [];
         $reviewLineNumbers = [];
+        $supplierReview = [];
         foreach ($preview as $line) {
+            $id = $line['item_id'];
             // Opposite pack variances may cancel in the item totals. Point
             // reviewers back to the original lines without changing stock math.
             if ($line['variance_base_units'] !== 0 || $line['damaged_base_units'] > 0) {
                 $reviewLineNumbers[] = $line['line'];
+                $supplierReview[$id] ??= [
+                    'item_id' => $id, 'sku' => $line['sku'], 'name' => $line['name'],
+                    'base_unit' => $line['base_unit'], 'lines' => [],
+                ];
+                $supplierReview[$id]['lines'][] = $line['line'];
             }
 
-            $id = $line['item_id'];
             $items[$id] ??= ['item_id' => $id] + array_fill_keys($fields, 0);
             foreach ($fields as $field) {
                 if ($line[$field] > PHP_INT_MAX - $items[$id][$field]) {
@@ -232,6 +243,15 @@ final class DistributionStockLedger
             $items[$id]['received_variance_base_units'] = $item['received_base_units'] - $ordered;
             $items[$id]['variance_base_units'] = $variance;
             $items[$id]['status'] = $variance < 0 ? 'partial' : ($variance > 0 ? 'over' : 'exact');
+
+            // Supplier follow-up uses net usable quantities in the item's base
+            // unit. Damage is informational and must not be added to shortage.
+            if (isset($supplierReview[$id])) {
+                $supplierReview[$id] += [
+                    'short' => max(0, -$variance), 'excess' => max(0, $variance),
+                    'damaged' => $item['damaged_base_units'],
+                ];
+            }
 
             // Review only. Damage is already excluded from accepted quantity.
             // Even an exact net delivery may contain damaged stock.
@@ -251,6 +271,7 @@ final class DistributionStockLedger
             'items' => array_values($items),
             'exceptions' => $exceptions,
             'review_line_numbers' => $reviewLineNumbers,
+            'supplier_review' => array_values($supplierReview),
         ];
     }
 

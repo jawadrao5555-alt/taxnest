@@ -633,6 +633,12 @@ class PraIntegrationService
         ]);
 
         try {
+            // Raw cURL is outside Laravel's HTTP fake. Exercise the existing
+            // transport failure path without sending any test invoice.
+            if (app()->runningUnitTests()) {
+                throw new \RuntimeException('PRA transport disabled in automated tests');
+            }
+
             Log::info('PRA: Submitting invoice to PRAL IMS', [
                 'transaction_id' => $transaction->id,
                 'url' => $apiUrl,

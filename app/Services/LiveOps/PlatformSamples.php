@@ -192,7 +192,9 @@ final class PlatformSamples
         }
         foreach (['ping', 'load', 'memory', 'disk', 'jobs', 'uptime'] as $field) {
             $value = $row[$field] ?? null;
-            if ($value !== null && (! is_numeric($value) || ! is_finite((float) $value) || $value < 0)) {
+            if ($value !== null && (! is_numeric($value) || ! is_finite((float) $value) || $value < 0
+                || (in_array($field, ['memory', 'disk'], true) && $value > 100)
+                || (in_array($field, ['jobs', 'uptime'], true) && floor((float) $value) !== (float) $value))) {
                 if ($field === 'ping') {
                     return null;
                 }

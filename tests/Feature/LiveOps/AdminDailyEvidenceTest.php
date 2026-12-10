@@ -313,6 +313,26 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_invalid_samples_cannot_inflate_peaks_or_invent_a_restart(): void
+    {
+        $today = \Illuminate\Support\Carbon::parse('2026-12-09', 'Asia/Karachi');
+        $this->travelTo($today->copy()->addMinutes(10));
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', $today->toIso8601String());
+        $state = ['worker' => 'current', 'scheduler' => 'current', 'mail' => 'unknown', 'ping' => 0];
+        app('cache')->store()->put('live-ops.samples.2026-12-09', [
+            $state + ['time' => '00:01', 'memory' => 120, 'disk' => '101', 'jobs' => 3.5, 'uptime' => 900.5],
+            $state + ['time' => '00:06', 'memory' => 100, 'disk' => '0', 'jobs' => 2, 'uptime' => 15, 'load' => 125],
+        ]);
+        $day = app(\App\Services\LiveOps\PlatformSamples::class)->history($today, $today)[0];
+        $this->assertSame(2, $day['observed']);
+        $this->assertSame('100 at 00:06', $day['peaks']['RAM %']);
+        $this->assertSame('0 at 00:06', $day['peaks']['Disk %']);
+        $this->assertSame('2 at 00:06', $day['peaks']['Queued rows']);
+        $this->assertSame('125 at 00:06', $day['peaks']['Load 1m']);
+        $this->assertStringNotContainsString('uptime decreased', json_encode($day));
+        $this->travelBack();
+    }
+
     public function test_invalid_samples_cannot_claim_coverage_or_hide_valid_readings(): void
     {
         $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');

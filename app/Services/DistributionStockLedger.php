@@ -218,15 +218,28 @@ final class DistributionStockLedger
             }
         }
 
+        $exceptions = [];
         foreach ($items as $id => $item) {
             $ordered = $item['ordered_base_units'];
             $variance = $item['accepted_base_units'] - $ordered;
             $items[$id]['received_variance_base_units'] = $item['received_base_units'] - $ordered;
             $items[$id]['variance_base_units'] = $variance;
             $items[$id]['status'] = $variance < 0 ? 'partial' : ($variance > 0 ? 'over' : 'exact');
+
+            // Review only. Damage is already excluded from accepted quantity.
+            // Even an exact net delivery may contain damaged stock.
+            if ($variance !== 0 || $item['damaged_base_units'] > 0) {
+                $exceptions[] = [
+                    'item_id' => $id,
+                    'received_variance_base_units' => $items[$id]['received_variance_base_units'],
+                    'damaged_base_units' => $item['damaged_base_units'],
+                    'accepted_short_base_units' => max(0, -$variance),
+                    'accepted_excess_base_units' => max(0, $variance),
+                ];
+            }
         }
 
-        return ['lines' => $preview, 'items' => array_values($items)];
+        return ['lines' => $preview, 'items' => array_values($items), 'exceptions' => $exceptions];
     }
 
     private function receiptBaseUnits(string $quantity, int $factor): int

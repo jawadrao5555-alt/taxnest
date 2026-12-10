@@ -43,8 +43,42 @@ class DistributionStockLedgerTest extends TestCase
             'damaged_base_units' => 6, 'accepted_base_units' => 30,
             'received_variance_base_units' => 6, 'variance_base_units' => 0, 'status' => 'exact',
         ], $result['items'][0]);
+        // Extra deliveries can mask damage in the net quantity. Keep both visible.
+        $this->assertSame([
+            ['item_id' => $item, 'received_variance_base_units' => 6, 'damaged_base_units' => 6,
+                'accepted_short_base_units' => 0, 'accepted_excess_base_units' => 0],
+            ['item_id' => $second, 'received_variance_base_units' => -1, 'damaged_base_units' => 0,
+                'accepted_short_base_units' => 1, 'accepted_excess_base_units' => 0],
+        ], $result['exceptions'] ?? null);
         $this->assertSame(-1, $result['items'][1]['variance_base_units']);
         $this->assertSame('partial', $result['items'][1]['status']);
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+        $this->assertDatabaseCount('distribution_stock_balances', 0);
+    }
+
+    public function test_goods_receipt_exceptions_separate_damage_from_accepted_shortage_and_excess(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('RECON-REVIEW');
+        $ledger = new DistributionStockLedger;
+        foreach ([
+            // received, damaged, gross variance, accepted shortage, accepted excess
+            [8, 2, -2, 4, 0],
+            [12, 1, 2, 0, 1],
+            [10, 10, 0, 10, 0],
+            [0, 0, -10, 10, 0],
+            [10, 0, 0, 0, 0],
+        ] as [$received, $damaged, $gross, $short, $extra]) {
+            $result = $ledger->reconcileGoodsReceipt($actor, $warehouse, [[
+                'unit_id' => $units['piece'], 'ordered' => '10',
+                'received' => (string) $received, 'damaged' => (string) $damaged,
+            ]]);
+            $expected = $received === 10 && $damaged === 0 ? [] : [[
+                'item_id' => $item, 'received_variance_base_units' => $gross,
+                'damaged_base_units' => $damaged, 'accepted_short_base_units' => $short,
+                'accepted_excess_base_units' => $extra,
+            ]];
+            $this->assertSame($expected, $result['exceptions'] ?? null);
+        }
         $this->assertDatabaseCount('distribution_stock_movements', 0);
         $this->assertDatabaseCount('distribution_stock_balances', 0);
     }

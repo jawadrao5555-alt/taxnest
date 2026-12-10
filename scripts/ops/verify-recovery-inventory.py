@@ -16,6 +16,7 @@ treating them as recoverable.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 import re
@@ -31,6 +32,7 @@ REQUIRED_SCOPES = {
     "web_config",
 }
 LOCATIONS = {"source", "offsite"}
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 TOKEN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 CAPTURED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -109,6 +111,8 @@ def parse(
         size = int(decimal_size)
         if not SHA256.fullmatch(digest):
             fail(f"line {line_number}: invalid sha256")
+        if digest == EMPTY_SHA256:
+            fail(f"line {line_number}: sha256 identifies empty content despite positive byte count")
         validate_name(name)
         key = (scope, location)
         if key in records:

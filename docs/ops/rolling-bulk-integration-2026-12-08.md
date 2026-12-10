@@ -4,6 +4,10 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · reject contradictory recovery metadata
+
+Against 11c88b2b2f787fd458b206d17572c91f698d08d6, take only the inventory validator and its regression from #555 8e64c4df5c690a73e762bd7a44e28337676b06b2. Source run 48436810317 passed all eight jobs. No conflicts or extra dependencies. Keep the newer bulk Carbon lock. Positive byte counts cannot certify the SHA-256 of empty content, even when both copies agree. Three failing cases reproduced before integration. Combined offline checks passed 47 monitoring, 22 inventory, seven rehearsal, eleven notice and six Admin preview tests. Revert this commit to roll back the validator change. No migration, notification or service change. Independent offsite restore remains unverified.
+
 ## 10 December · shared locked dependency correction
 
 Independent bulk fix on f00e89302f656c5b1ae45be0f0dd790a0caf7ffe. The same original composer.lock blob f8e7fdf02da2679ec9bf840e8a677d79286dbde8 failed fresh Composer audit for PKSA-f7y1-63y2-26n7 and PKSA-4m8w-st5d-6d84. Prior green audits are stale. Composer 2.11.4 on PHP 8.4.27 resolved only nesbot/carbon 3.13.0 to 3.15.2 and the required symfony/polyfill-time v1.42.0. No root constraint, suppression, workflow, migration or notice change.

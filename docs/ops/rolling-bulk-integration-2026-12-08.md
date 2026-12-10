@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · monitoring window validation
+
+From #553 acac1bc3a2b5d751b02f85fbe635175eedffbf47, take only the summary CLI and regression test against 7fe2514da9afbc1a2c5073004f54a6c4799114cb. PR run 48417874096 passed all eight jobs including validate. Both Windows runs also passed. Five cases reproduced on bulk. Repeated start, cutoff or maximum gap options now return invalid input instead of silently accepting the last value and potentially hiding a gap. Supply each bound once. No new dependency, conflict, schema, publication or operational delivery change.
+
+Combined local checks passed 47 monitoring, 21 inventory, seven synthetic rehearsal, eleven notice and six Admin preview tests. Revert this integration commit for rollback. Independent alert delivery remains unverified. Separate #555 8e64c4df5c690a73e762bd7a44e28337676b06b2 rejects the empty-content digest with a positive byte count. Keep that change out pending its own CI and review.
+
 ## 10 December · earlier release notice comparison
 
 Bulk-only on 68fdffab5a409db1d507eadd9b6f9d6964548996. The offline checker formerly accepted a replay of #569 against #568. Repeat --prior-release with verified full commits to check earlier points even after a clean base. Invalid history stops review. The output lists exactly which releases were supplied. This is manual review tooling, not a change to release enforcement.

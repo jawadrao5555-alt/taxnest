@@ -179,6 +179,18 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(valid.returncode, 0, valid.stderr)
         self.assertEqual(json.loads(valid.stdout)["coverage"]["first_delay_seconds"], 60)
 
+    def test_repeated_bounds_cannot_hide_missing_coverage(self):
+        opts = ["--since", batch(1)["utc"], "--as-of", batch(3)["utc"], "--max-gap-seconds", "60"]
+        self.assertEqual(run(batch(2), args=opts).returncode, 0)
+        for flag, value in [("--since", batch(0)["utc"]), ("--as-of", batch(5)["utc"]),
+                            ("--max-gap-seconds", "30"), ("--since", "private-marker"),
+                            ("--max-gap-seconds", "60")]:
+            with self.subTest(flag=flag, value=value):
+                result = run(batch(2), args=[f"{flag}={value}", *opts])
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("private-marker", result.stderr)
+
     def test_invalid_coverage_inputs_fail_without_echo(self):
         for args in [["--as-of", batch(5)["utc"]], ["--max-gap-seconds", "60"],
                      *[["--max-gap-seconds", limit, "--as-of", stamp] for limit, stamp in [

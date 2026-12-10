@@ -61,7 +61,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // Slow-request telemetry: near-zero overhead on fast requests; logs
         // >2s requests to storage/logs/slow-requests-*.log in terminate().
         $middleware->append(\App\Http\Middleware\SlowRequestLogger::class);
-        $middleware->validateCsrfTokens(except: [
+        $middleware->preventRequestForgery(except: [
             'pos/*',
             'api/agent/*',
             'api/rider-app/*',

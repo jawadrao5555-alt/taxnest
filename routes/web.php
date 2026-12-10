@@ -34,7 +34,7 @@ $statelessMachine = [
     \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
     \Illuminate\Session\Middleware\StartSession::class,
     \Illuminate\View\Middleware\ShareErrorsFromSession::class,
-    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
     \App\Http\Middleware\ReadOnlyImpersonation::class,
     \App\Http\Middleware\LogImpersonatedWrites::class,
     \App\Http\Middleware\ConsultantSwitchGuard::class,
@@ -840,11 +840,11 @@ Route::middleware(['pos.auth'])->prefix('pos/madadgar')->group(function () {
 
 // FBR POS twins (Task 1275) — same controllers detect the panel by URL prefix.
 // Push registration: fbrpos.auth ONLY (same rationale as PRA). /fbr-pos/* is
-// NOT in the platform CSRF-exempt list, so ValidateCsrfToken is dropped at
+// NOT in the platform CSRF-exempt list, so PreventRequestForgery is dropped at
 // route level — the required X-TaxNest-App header stays the forgery guard.
 Route::middleware(['fbrpos.auth'])->post('/fbr-pos/app/fcm-token', [\App\Http\Controllers\PosAppPushController::class, 'registerFbr'])
     ->middleware('throttle:30,1')
-    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class)
+    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class)
     ->name('fbrpos.app.fcm-token');
 // Stateless logout-time clear — token possession IS the auth; clear() is
 // guard-agnostic (deletes by token_hash), so the FBR shell gets its own alias.

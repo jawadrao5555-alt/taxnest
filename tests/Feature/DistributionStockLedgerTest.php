@@ -20,6 +20,56 @@ class DistributionStockLedgerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_goods_receipt_reconciles_mixed_units_per_item_without_losing_line_evidence(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('RECON');
+        $second = DB::table('distribution_items')->insertGetId([
+            'company_id' => $actor->company_id, 'sku' => 'ITEM-02', 'name' => 'Other item', 'base_unit' => 'piece',
+        ]);
+        $single = DB::table('distribution_item_units')->insertGetId([
+            'company_id' => $actor->company_id, 'item_id' => $second, 'code' => 'single', 'base_units_per_unit' => 1,
+        ]);
+        $lines = [
+            ['unit_id' => $units['carton'], 'ordered' => '1', 'received' => '0.75', 'damaged' => '0'],
+            ['unit_id' => $single, 'ordered' => '2', 'received' => '1', 'damaged' => '0'],
+            ['unit_id' => $units['pack'], 'ordered' => '1', 'received' => '3', 'damaged' => '1'],
+        ];
+        $ledger = new DistributionStockLedger;
+        $result = $ledger->reconcileGoodsReceipt($actor, $warehouse, $lines);
+        $this->assertSame($ledger->previewGoodsReceipt($actor, $warehouse, $lines), $result['lines']);
+        $this->assertSame([$item, $second], array_column($result['items'], 'item_id'));
+        $this->assertSame([
+            'item_id' => $item, 'ordered_base_units' => 30, 'received_base_units' => 36,
+            'damaged_base_units' => 6, 'accepted_base_units' => 30,
+            'received_variance_base_units' => 6, 'variance_base_units' => 0, 'status' => 'exact',
+        ], $result['items'][0]);
+        $this->assertSame(-1, $result['items'][1]['variance_base_units']);
+        $this->assertSame('partial', $result['items'][1]['status']);
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+        $this->assertDatabaseCount('distribution_stock_balances', 0);
+    }
+
+    public function test_goods_receipt_reconciliation_rejects_foreign_units_and_overflow_before_returning_totals(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('RECON-A');
+        [, , , $foreign] = $this->tenant('RECON-B');
+        $ledger = new DistributionStockLedger;
+        $line = ['unit_id' => $foreign['piece'], 'ordered' => '1', 'received' => '1', 'damaged' => '0'];
+        $this->assertStockAccessDenied(fn () => $ledger->reconcileGoodsReceipt($actor, $warehouse, [$line]), 404);
+
+        DB::table('distribution_item_units')->where('company_id', $actor->company_id)
+            ->where('item_id', $item)->where('id', $units['carton'])->update(['base_units_per_unit' => 10000000]);
+        $lines = [
+            ['unit_id' => $units['carton'], 'ordered' => '922337203685', 'received' => '0', 'damaged' => '0'],
+            ['unit_id' => $units['piece'], 'ordered' => '4775807', 'received' => '0', 'damaged' => '0'],
+        ];
+        $this->assertSame(PHP_INT_MAX, $ledger->reconcileGoodsReceipt($actor, $warehouse, $lines)['items'][0]['ordered_base_units']);
+        $lines[1]['ordered'] = '4775808';
+        $this->assertInvalid(fn () => $ledger->reconcileGoodsReceipt($actor, $warehouse, $lines), 'lines');
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+        $this->assertDatabaseCount('distribution_stock_balances', 0);
+    }
+
     public function test_goods_receipt_preview_reports_exact_variances_without_posting_stock(): void
     {
         [$actor, $warehouse, $item, $units] = $this->tenant('PREVIEW-ONE');

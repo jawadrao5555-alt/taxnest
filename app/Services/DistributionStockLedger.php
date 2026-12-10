@@ -201,6 +201,34 @@ final class DistributionStockLedger
         return $result;
     }
 
+    /** Read-only item totals in first appearance order, alongside the original unit discrepancies. */
+    public function reconcileGoodsReceipt(User $actor, int $warehouseId, array $lines): array
+    {
+        $preview = $this->previewGoodsReceipt($actor, $warehouseId, $lines);
+        $fields = ['ordered_base_units', 'received_base_units', 'damaged_base_units', 'accepted_base_units'];
+        $items = [];
+        foreach ($preview as $line) {
+            $id = $line['item_id'];
+            $items[$id] ??= ['item_id' => $id] + array_fill_keys($fields, 0);
+            foreach ($fields as $field) {
+                if ($line[$field] > PHP_INT_MAX - $items[$id][$field]) {
+                    throw ValidationException::withMessages(['lines' => 'The combined item quantity exceeds the supported range.']);
+                }
+                $items[$id][$field] += $line[$field];
+            }
+        }
+
+        foreach ($items as $id => $item) {
+            $ordered = $item['ordered_base_units'];
+            $variance = $item['accepted_base_units'] - $ordered;
+            $items[$id]['received_variance_base_units'] = $item['received_base_units'] - $ordered;
+            $items[$id]['variance_base_units'] = $variance;
+            $items[$id]['status'] = $variance < 0 ? 'partial' : ($variance > 0 ? 'over' : 'exact');
+        }
+
+        return ['lines' => $preview, 'items' => array_values($items)];
+    }
+
     private function receiptBaseUnits(string $quantity, int $factor): int
     {
         $value = $this->exactQuantity($quantity);

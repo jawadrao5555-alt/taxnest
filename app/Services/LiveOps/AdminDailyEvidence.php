@@ -5,6 +5,7 @@ namespace App\Services\LiveOps;
 use App\Models\Company;
 use App\Services\Reporting\DiagnosticSourceEvidence;
 use App\Support\NestErps;
+use App\Support\ProductCatalog;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -31,17 +32,33 @@ final class AdminDailyEvidence
         $deadline = microtime(true) + 2;
         foreach (self::SPECIALIST_SOURCES + DiagnosticSourceEvidence::SOURCES as $key => $def) {
             [$product,$table,$stamp] = $def;
-            $sources[$key] = ['state' => 'Not checked'];
+            $sources[$key] = $this->sourceRow(
+                'No Data', $product, $scope,
+                'This source was not evaluated. Open an authorized company report before deciding service health.'
+            );
             // Special ledger allocations and pilot sources require their dedicated company adapters.
             if (str_starts_with($key, 'fbrpos.school.') || str_starts_with($key, 'fbrpos.hospital.') ||
                 in_array($key, ['fbrpos.projected_refund_events', 'fbrpos.payment_allocations', 'di.payment_events'], true) || isset($def[4])) {
+                $sources[$key] = $this->sourceRow(
+                    'Company check', $product, $scope,
+                    'Company-level evidence requires an authorized company selection. This unchecked row is not a fiscal failure.'
+                );
+
                 continue;
             }
             if (microtime(true) > $deadline) {
+                $sources[$key] = $this->sourceRow(
+                    'No Data', $product, $scope,
+                    'The report time budget expired before this source was evaluated. No failure is inferred.'
+                );
+
                 continue;
             }
             try {
-                $sources[$key] = ['state' => 'Unavailable'];
+                $sources[$key] = $this->sourceRow(
+                    'No Data', $product, $scope,
+                    'The retained source schema is unavailable. No service state is inferred.'
+                );
                 $di = $key === 'di.fiscal';
                 $required = [$di ? 'invoice_id' : 'company_id', $stamp, ...array_keys($def[3] ?? [])];
                 $signature = implode('|', $required);
@@ -69,9 +86,21 @@ final class AdminDailyEvidence
                 }
                 $q->whereIn($di ? 'i.company_id' : 'e.company_id', $companies)->select('e.'.$stamp.' as observed')->limit(5001);
                 $row = DB::query()->fromSub($q, 'sample')->selectRaw('COUNT(*) as n, MAX(observed) as latest')->first();
-                $sources[$key] = ['state' => $row->n > 5000 ? 'Limited' : ($row->n ? 'Recorded' : 'No retained rows'), 'count' => min(5000, $row->n), 'latest' => $row->n > 5000 ? null : $row->latest];
+                $state = $row->n > 5000 ? 'Limited' : ($row->n ? 'Recorded' : 'No retained rows');
+                $reason = match ($state) {
+                    'Limited' => 'More than 5,000 retained rows matched. Use the authorized company report for exact detail.',
+                    'Recorded' => 'Stored activity exists in the selected range; activity alone does not prove fiscal acceptance or delivery.',
+                    default => 'No retained activity matched the selected range. This is not proof that the product was required or down.',
+                };
+                $sources[$key] = $this->sourceRow($state, $product, $scope, $reason) + [
+                    'count' => min(5000, $row->n),
+                    'latest' => $row->n > 5000 ? null : $row->latest,
+                ];
             } catch (QueryException) {
-                $sources[$key] = ['state' => 'Unavailable'];
+                $sources[$key] = $this->sourceRow(
+                    'No Data', $product, $scope,
+                    'The retained source could not be read. Other Daily Ops sections remain available; no failure is inferred.'
+                );
             }
         }
         $timeline = [];
@@ -99,6 +128,22 @@ final class AdminDailyEvidence
         }
 
         $samples = app(PlatformSamples::class)->history($from, $to);
-        return compact('history','sources','timeline','samples');
+
+        return compact('history', 'sources', 'timeline', 'samples');
+    }
+
+    private function sourceRow(string $state, string $product, array $scope, string $reason): array
+    {
+        $normalized = ProductCatalog::normalize($product) ?? $product;
+
+        return [
+            'state' => $state,
+            'reason' => $reason,
+            'report_url' => route('saas.admin.live-ops', [
+                'product' => $normalized,
+                'date_from' => $scope['date_from'],
+                'date_to' => $scope['date_to'],
+            ]),
+        ];
     }
 }

@@ -3,19 +3,20 @@
 namespace App\Http\Controllers\SaasAdmin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdminUser;
 use App\Models\Branch;
 use App\Models\Company;
-use App\Models\AdminUser;
 use App\Models\LiveOpsAgentCommand;
 use App\Models\LiveOpsAuditEvent;
 use App\Models\LiveOpsDiagnosticReport;
 use App\Models\LiveOpsRemediationRequest;
+use App\Models\PosAgentDevice;
+use App\Services\CompanyProductId;
+use App\Services\FbrPosReconciliationService;
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
 use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
 use App\Services\LiveOps\LiveOpsProductDiagnostics;
 use App\Services\LiveOps\LiveOpsRemediationService;
-use App\Services\FbrPosReconciliationService;
-use App\Services\CompanyProductId;
 use App\Services\Reporting\ErpAdminFinancialSummary;
 use App\Support\NestErps;
 use App\Support\ProductCatalog;
@@ -211,6 +212,8 @@ class AdminLiveOpsController extends Controller
             'vertical' => ['nullable', 'string', Rule::in(NestErps::verticalKeys())],
             'branch_id' => ['nullable', 'integer', 'min:1',
                 Rule::exists('branches', 'id')->where('company_id', $id)],
+            'counter_id' => ['nullable', 'integer', 'min:1',
+                Rule::exists('pos_agent_devices', 'id')->where('company_id', $id)],
             'date_from' => ['nullable', 'date_format:Y-m-d'],
             'date_to' => ['nullable', 'date_format:Y-m-d'],
         ]);
@@ -232,6 +235,9 @@ class AdminLiveOpsController extends Controller
         if (isset($scope['branch_id'])) {
             $filters['branch_id'] = (int) $scope['branch_id'];
         }
+        if (isset($scope['counter_id'])) {
+            $filters['counter_id'] = (int) $scope['counter_id'];
+        }
 
         return response()->view('saas-admin.live-ops.product-company', [
             'company' => $company,
@@ -239,6 +245,10 @@ class AdminLiveOpsController extends Controller
             'vertical' => $vertical,
             'branches' => Branch::withoutGlobalScope(\App\Models\Scopes\CompanyScope::class)
                 ->where('company_id', $id)->orderBy('name')->orderBy('id')->get(['id', 'name']),
+            'counters' => Schema::hasTable('pos_agent_devices')
+                ? PosAgentDevice::query()->where('company_id', $id)->orderBy('name')->orderBy('id')
+                    ->get(['id', 'name', 'hostname', 'device_uid'])
+                : collect(),
             'filters' => $filters,
             'report' => $diagnostics->read($company, $filters),
         ])->header('Cache-Control', 'private, no-store');
@@ -298,9 +308,9 @@ class AdminLiveOpsController extends Controller
             'idempotency_key' => 'nullable|string|max:80',
         ]);
         $params = [];
-        if (!empty($validated['parameters_json'])) {
+        if (! empty($validated['parameters_json'])) {
             $decoded = json_decode($validated['parameters_json'], true);
-            if (!is_array($decoded)) {
+            if (! is_array($decoded)) {
                 return back()->with('error', 'parameters_json must be a JSON object');
             }
             $params = $decoded;
@@ -350,7 +360,7 @@ class AdminLiveOpsController extends Controller
                 'approved_by' => auth('admin')->user()->email ?? 'admin',
                 'admin_id' => auth('admin')->id(),
             ]);
-            if (!empty($validated['execute_now'])) {
+            if (! empty($validated['execute_now'])) {
                 $row = $remediation->execute($actionId, [
                     'executor' => auth('admin')->user()->email ?? 'admin',
                 ]);

@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · shared locked dependency correction
+
+Independent bulk fix on f00e89302f656c5b1ae45be0f0dd790a0caf7ffe. The same original composer.lock blob f8e7fdf02da2679ec9bf840e8a677d79286dbde8 failed fresh Composer audit for PKSA-f7y1-63y2-26n7 and PKSA-4m8w-st5d-6d84. Prior green audits are stale. Composer 2.11.4 on PHP 8.4.27 resolved only nesbot/carbon 3.13.0 to 3.15.2 and the required symfony/polyfill-time v1.42.0. No root constraint, suppression, workflow, migration or notice change.
+
+The independently generated lock blob e9a7a8406b087632ffdf6135f661db88fca2b353 is shared with #575 05b79f068be50d7a10be53e95a54a0c2f4bff954 and #554 363d56e7c948309b41f05429a85618dec90fdd40. Neither feature branch is included by this change. Locked audit, platform checks, validation and install dry-run passed locally. Strict validation still warns about the inherited webklex/php-imap wildcard. Require fresh full checks including date/time behaviour. Revert this commit for lock rollback only; the old lock restores both audit findings and blocks release. Reconcile other sources against this lock without replacing it with older copies.
+
 ## 10 December · monitoring window validation
 
 From #553 acac1bc3a2b5d751b02f85fbe635175eedffbf47, take only the summary CLI and regression test against 7fe2514da9afbc1a2c5073004f54a6c4799114cb. PR run 48417874096 passed all eight jobs including validate. Both Windows runs also passed. Five cases reproduced on bulk. Repeated start, cutoff or maximum gap options now return invalid input instead of silently accepting the last value and potentially hiding a gap. Supply each bound once. No new dependency, conflict, schema, publication or operational delivery change.

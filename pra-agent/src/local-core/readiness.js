@@ -4,6 +4,11 @@ function isOfflineStatus(status) {
     return status === 7 || (typeof status === 'string' && status.trim() === '7');
 }
 
+function isWorkOffline(value) {
+    return value === true || value === 1 ||
+        (typeof value === 'string' && /^(?:true|1)$/i.test(value.trim()));
+}
+
 function printerNames(printers) {
     const available = new Set();
     const offline = new Set();
@@ -12,7 +17,7 @@ function printerNames(printers) {
         const name = String(printer.name || printer.Name || '').trim().toLocaleLowerCase('en-US');
         if (!name) continue;
         // A conflicting offline observation wins for this inventory read only.
-        if (printer.workOffline === true || printer.WorkOffline === true ||
+        if (isWorkOffline(printer.workOffline) || isWorkOffline(printer.WorkOffline) ||
             isOfflineStatus(printer.printerStatus) || isOfflineStatus(printer.PrinterStatus)) {
             offline.add(name);
             available.delete(name);

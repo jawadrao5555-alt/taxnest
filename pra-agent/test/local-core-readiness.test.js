@@ -64,6 +64,25 @@ test('a Windows queue explicitly set offline cannot make the assigned counter re
   assert.equal(snapshotReadiness(configured, [kitchen, { name: 'Counter', workOffline: false }]).ready, true);
 });
 
+test('serialized Windows offline flags block only the assigned queue until the next clean read', () => {
+  const configured = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: true, kot_printer: 'Kitchen',
+  } } });
+  const online = { name: 'Kitchen', workOffline: false };
+  for (const flag of [1, '1', 'true', ' TRUE ', 'True']) {
+    for (const key of ['workOffline', 'WorkOffline']) {
+      const blocked = { name: 'Kitchen', [key]: flag };
+      for (const queues of [[blocked, online], [online, blocked]]) {
+        assert.equal(snapshotReadiness(configured, queues).status, 'printer_unavailable');
+      }
+      assert.equal(snapshotReadiness(configured, [online, { name: 'Other', [key]: flag }]).ready, true);
+    }
+  }
+  for (const flag of [0, '0', false, 'False', ' false ']) {
+    assert.equal(snapshotReadiness(configured, [{ name: 'Kitchen', workOffline: flag }]).ready, true);
+  }
+});
+
 test('numeric and serialized Windows offline status both block an assigned queue', () => {
   const configured = snapshot({ settings: { allowed_actions: ['*'], print: {
     silent_print_enabled: true, kot_printer: 'Kitchen',

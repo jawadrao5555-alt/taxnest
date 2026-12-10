@@ -34,6 +34,7 @@
 #   bash scripts/apk-release-check.sh <apk> [<apk> ...]
 #   bash scripts/apk-release-check.sh --expect-version 1.4.0 --expect-code 5 <apk>
 #   bash scripts/apk-release-check.sh --strict <apk>          # exceptions FAIL too
+#   bash scripts/apk-release-check.sh --require-canonical-host <apk>
 #   bash scripts/apk-release-check.sh --no-source-check <apk> # e.g. an old APK
 #                                                             # pulled back for a rollback
 #   bash scripts/android-release-provenance-check.sh --manifest release.json \
@@ -53,6 +54,7 @@ cd "$(dirname "$0")/.."   # …everything else against the repo root.
 
 STRICT=0
 NO_SOURCE_CHECK=0
+REQUIRE_CANONICAL_HOST=0
 EXPECT_VERSION=""
 EXPECT_CODE=""
 APKS=()
@@ -61,6 +63,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --strict)          STRICT=1; shift ;;
     --no-source-check) NO_SOURCE_CHECK=1; shift ;;
+    --require-canonical-host) REQUIRE_CANONICAL_HOST=1; shift ;;
     --expect-version)  EXPECT_VERSION="${2:-}"; shift 2 ;;
     --expect-code)     EXPECT_CODE="${2:-}"; shift 2 ;;
     -h|--help)
@@ -74,7 +77,7 @@ done
 
 if [ ${#APKS[@]} -eq 0 ]; then
   echo "ERROR: no APK given." >&2
-  echo "Usage: bash scripts/apk-release-check.sh [--strict] [--no-source-check] [--expect-version X.Y.Z] [--expect-code N] <apk> [<apk> ...]" >&2
+  echo "Usage: bash scripts/apk-release-check.sh [--strict] [--no-source-check] [--require-canonical-host] [--expect-version X.Y.Z] [--expect-code N] <apk> [<apk> ...]" >&2
   exit 2
 fi
 command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 not found." >&2; exit 2; }
@@ -93,7 +96,7 @@ for apk in "${APKS[@]}"; do
     FAIL=1
     continue
   fi
-  STRICT="$STRICT" NO_SOURCE_CHECK="$NO_SOURCE_CHECK" \
+  STRICT="$STRICT" NO_SOURCE_CHECK="$NO_SOURCE_CHECK" REQUIRE_CANONICAL_HOST="$REQUIRE_CANONICAL_HOST" \
   EXPECT_VERSION="$EXPECT_VERSION" EXPECT_CODE="$EXPECT_CODE" \
   python3 - "$apk" <<'PYEOF'
 import hashlib
@@ -109,6 +112,7 @@ import zipfile
 apk_path = sys.argv[1]
 STRICT = os.environ.get("STRICT") == "1"
 NO_SOURCE_CHECK = os.environ.get("NO_SOURCE_CHECK") == "1"
+REQUIRE_CANONICAL_HOST = os.environ.get("REQUIRE_CANONICAL_HOST") == "1"
 EXPECT_VERSION = os.environ.get("EXPECT_VERSION") or ""
 EXPECT_CODE = os.environ.get("EXPECT_CODE") or ""
 
@@ -323,6 +327,22 @@ try:
     raw = open(apk_path, "rb").read()
     with zipfile.ZipFile(apk_path) as z:
         manifest_bytes = z.read("AndroidManifest.xml")
+        if REQUIRE_CANONICAL_HOST:
+            dex = [name for name in z.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
+            legacy_host = re.compile(rb"(?i)(?<![a-z0-9.-])(?:www\.)?taxnest\.com\.pk(?![a-z0-9.-])")
+            canonical_origin = re.compile(rb"(?i)https://taxnest\.pk(?![a-z0-9.:-])")
+            has_canonical_origin = False
+            for name in dex:
+                bytecode = z.read(name)
+                if legacy_host.search(bytecode):
+                    bad("APK bytecode still references taxnest.com.pk")
+                    break
+                has_canonical_origin |= bool(canonical_origin.search(bytecode))
+            else:
+                if has_canonical_origin:
+                    out("OK: DEX contains the canonical HTTPS origin and no legacy host.")
+                else:
+                    bad("APK bytecode lacks the canonical https://taxnest.pk origin")
 except (OSError, KeyError, zipfile.BadZipFile) as e:
     print("    FAIL: not a readable APK (%s)" % e, file=sys.stderr)
     sys.exit(1)
@@ -351,6 +371,11 @@ out("version      %s  (versionCode %s)" % (version_name, version_code))
 out("sdk          minSdk %s, targetSdk %s" % (min_sdk, target_sdk))
 if module is None:
     notes.append("package %s is not one of the six TaxNest apps — check you built the right thing" % package)
+    if REQUIRE_CANONICAL_HOST:
+        bad("Unknown package for a canonical TaxNest website APK")
+elif REQUIRE_CANONICAL_HOST and basename != default_name:
+    if not (package == "pk.taxnest.callerid" and basename == "taxnest-caller-plus.apk"):
+        bad("APK package does not match its website filename")
 
 # ----------------------------------------------------------------------
 # 1. Blocked permissions (the whole manifest, not just <uses-permission>)
@@ -384,6 +409,8 @@ caller_plus_exception = (
     and set(found) == {"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"}
     and basename not in DEFAULT_NAMES
 )
+if REQUIRE_CANONICAL_HOST and basename == "taxnest-caller-plus.apk" and not caller_plus_exception:
+    bad("Caller Plus website APK must contain its notification listener")
 
 if not found:
     out("OK: none of Play Protect's four blocked permissions are in the manifest.")

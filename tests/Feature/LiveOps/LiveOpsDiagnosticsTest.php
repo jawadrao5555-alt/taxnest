@@ -240,8 +240,8 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         ]);
         $this->makeTxn($other, [
             'invoice_number' => 'P2240',
-            'subtotal' => 9999,
-            'total_amount' => 9999,
+            'subtotal' => 987654.32,
+            'total_amount' => 987654.32,
         ]);
         DB::table('pos_transaction_items')->insert([
             ['transaction_id' => $bill, 'subtotal' => 700, 'is_tax_exempt' => false, 'created_at' => now(), 'updated_at' => now()],
@@ -262,7 +262,13 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         $this->assertTrue($report['data']['recalculation']['matches_saved_snapshot']);
         $this->assertTrue($report['data']['finding']['card_save_confirmed_from_saved_snapshot']);
         $this->assertFalse($report['data']['privacy']['customer_details_returned']);
-        $this->assertStringNotContainsString('9999', json_encode($report));
+        $this->assertSame($pizza, $report['data']['company']['id']);
+        $this->assertSame($bill, $report['data']['invoice']['transaction_id']);
+        // A short digit sequence can also occur in the report's artifact digest.
+        $encoded = json_encode($report, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('987654.32', $encoded);
+        $this->assertStringNotContainsString('987,654.32', $encoded);
+        $this->assertStringNotContainsString('Other Fixture', $encoded);
     }
 
     public static function unavailableInvoiceEvidence(): array

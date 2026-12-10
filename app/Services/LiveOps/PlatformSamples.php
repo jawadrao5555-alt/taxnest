@@ -53,7 +53,12 @@ final class PlatformSamples
         $metrics['worker'] = $this->age('queue_last_heartbeat', HeartbeatHealth::QUEUE_STALE_MINUTES);
         $metrics['scheduler'] = $this->age('scheduler_last_heartbeat', HeartbeatHealth::SCHEDULER_STALE_MINUTES);
         $key = 'live-ops.samples.'.$time->toDateString();
+        // Let read failures propagate so a transient outage cannot erase valid history.
+        // A malformed day has no usable slots. Resume without backfilling lost evidence.
         $rows = Cache::get($key, []);
+        if (! is_array($rows)) {
+            $rows = [];
+        }
         $slot = intdiv($time->hour * 60 + $time->minute, 5);
         $this->rememberCollectorStart($time, $rows, $slot);
         $rows[$slot] = $metrics + ['time' => $time->format('H:i')];

@@ -209,6 +209,31 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_collector_resumes_after_damaged_day_without_filling_the_gap(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09 08:15:00', 'Asia/Karachi'));
+        try {
+            $samples = app(\App\Services\LiveOps\PlatformSamples::class);
+            $samples->capture();
+            $marker = \App\Models\SystemSetting::get('live_ops_platform_samples_started_at');
+            \Illuminate\Support\Facades\Cache::put('live-ops.samples.2026-12-09', 'damaged');
+            $this->travel(5)->minutes();
+            $samples->capture();
+            $this->travel(5)->minutes();
+            $samples->capture();
+            $this->travel(5)->minutes();
+
+            $day = $samples->history(now()->startOfDay(), now())[0];
+            $this->assertNotNull($marker);
+            $this->assertSame($marker, \App\Models\SystemSetting::get('live_ops_platform_samples_started_at'));
+            $this->assertSame(3, $day['expected']);
+            $this->assertSame(2, $day['observed']);
+            $this->assertSame(1, $day['missing']);
+        } finally {
+            $this->travelBack();
+        }
+    }
+
     public function test_collector_coverage_starts_at_first_retained_slot_and_survives_new_service_instances(): void
     {
         $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09 08:15:00', 'Asia/Karachi'));

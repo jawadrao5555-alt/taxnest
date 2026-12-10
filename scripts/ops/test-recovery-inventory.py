@@ -1,6 +1,9 @@
 """Offline tests for the sanitized recovery inventory validator."""
 
 from pathlib import Path
+import io
+import runpy
+from unittest.mock import patch
 import hashlib
 import os
 import subprocess
@@ -48,6 +51,23 @@ class InventoryTest(unittest.TestCase):
             capture_output=True,
             timeout=10,
         )
+
+    def test_file_and_stdin_consume_inventory_incrementally(self):
+        class Inventory(io.StringIO):
+            def reconfigure(self, **kwargs):
+                pass
+
+            def readlines(self, *args, **kwargs):
+                raise AssertionError("Do not buffer the complete inventory")
+
+        main = runpy.run_path(str(SCRIPT))["main"]
+        for path in ([], ["inventory.tsv"]):
+            stream = Inventory("\n".join(fixture()))
+            with self.subTest(path=path), patch.object(sys, "argv", ["verify", "--max-age-hours", "24", *path]), \
+                    patch.object(sys, "stdin", stream), patch("builtins.open", return_value=stream), \
+                    patch.object(sys, "stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(main(), 0)
+                self.assertIn("covers 6 scopes", output.getvalue())
 
     def test_stdin_uses_strict_utf8_and_the_same_record_boundaries_as_files(self):
         valid = ("\r\n".join(fixture()) + "\r\n").encode()

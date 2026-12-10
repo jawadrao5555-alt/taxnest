@@ -135,14 +135,15 @@ class HealthLabWorkflowTest extends TestCase
         $this->postJson(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 1])->assertForbidden();
 
         $this->post(route('health.lab.orders.result', $args), array_replace($result, [
-            'expected_revision' => 1, 'expected_version' => 1, 'value' => 'Edited synthetic value',
+            'expected_revision' => 1, 'expected_version' => 1, 'value' => 'Edited synthetic value', 'reference' => '0',
         ]))->assertRedirect($orderUrl);
         $this->postJson(route('health.lab.orders.result', $args), array_replace($result, [
             'expected_revision' => 1, 'expected_version' => 1, 'value' => 'Superseded edit',
         ]))->assertUnprocessable()->assertJsonValidationErrors('expected_revision');
 
         $this->actingAs($verifier, 'health');
-        $this->get($orderUrl)->assertOk()->assertSee('Edited synthetic value')->assertSee('Verify result');
+        $this->get($orderUrl)->assertOk()->assertSee('Edited synthetic value')->assertSee('Verify result')
+            ->assertSee(__('lab_workflow.reference').' 0');
         $this->postJson(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 1])
             ->assertUnprocessable()->assertJsonValidationErrors('result');
         $this->post(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 2])->assertRedirect($orderUrl);
@@ -169,6 +170,7 @@ class HealthLabWorkflowTest extends TestCase
             $fallbackPrint = $this->get($report)->assertOk()
                 ->assertSee('dir="rtl"', false)->assertSee('Edited synthetic value')
                 ->assertSee(__('lab_workflow.report', [], PosLocale::URDU_SCRIPT))
+                ->assertSee(__('lab_workflow.reference', [], PosLocale::URDU_SCRIPT).' 0')
                 ->assertSee('window.print()', false);
             $this->assertStringContainsString('no-store', (string) $fallbackPrint->headers->get('Cache-Control'));
 

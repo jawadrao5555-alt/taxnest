@@ -118,7 +118,7 @@
                 @if($editing && in_array('lab.verify', $caps, true))
                     <div class="space-y-2 rounded-lg bg-gray-100 p-3 dark:bg-gray-800">
                         <p class="whitespace-pre-wrap">{{ $latest->value }} {{ $latest->unit }}</p>
-                        @if($latest->reference)
+                        @if(filled($latest->reference))
                             <p>{{ __('lab_workflow.reference') }} {{ $latest->reference }}</p>
                         @endif
                         @if($latest->amendment_reason)

@@ -25,7 +25,7 @@
         <div class="test">
             <h2>{{ $line['item']->test_name }} <bdi>{{ $line['item']->test_code }}</bdi></h2>
             <p>{!! nl2br(e($result->value)) !!} {{ $result->unit }}</p>
-            @if($result->reference)
+            @if(filled($result->reference))
                 <p>{{ __('lab_workflow.reference') }} {{ $result->reference }}</p>
             @endif
             @if($result->interpretation)

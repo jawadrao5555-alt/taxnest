@@ -1,10 +1,14 @@
 'use strict';
 
+function isOfflineStatus(status) {
+    return status === 7 || (typeof status === 'string' && status.trim() === '7');
+}
+
 function printerNames(printers) {
     return new Set((Array.isArray(printers) ? printers : [])
         .filter((printer) => printer && printer.workOffline !== true && printer.WorkOffline !== true)
         // Win32_Printer can report Offline (7) even when WorkOffline is disabled.
-        .filter((printer) => printer.printerStatus !== 7 && printer.PrinterStatus !== 7)
+        .filter((printer) => !isOfflineStatus(printer.printerStatus) && !isOfflineStatus(printer.PrinterStatus))
         .map((printer) => String(printer.name || printer.Name || '').trim().toLocaleLowerCase('en-US'))
         .filter(Boolean));
 }

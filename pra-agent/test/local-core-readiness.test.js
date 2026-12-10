@@ -64,6 +64,23 @@ test('a Windows queue explicitly set offline cannot make the assigned counter re
   assert.equal(snapshotReadiness(configured, [kitchen, { name: 'Counter', workOffline: false }]).ready, true);
 });
 
+test('numeric and serialized Windows offline status both block an assigned queue', () => {
+  const configured = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: true, kot_printer: 'Kitchen',
+  } } });
+  for (const status of [7, '7', ' 7 ']) {
+    for (const queue of [{ name: 'Kitchen', printerStatus: status, workOffline: false },
+      { Name: 'Kitchen', PrinterStatus: status, WorkOffline: false }]) {
+      const result = snapshotReadiness(configured, [queue, { name: 'Other', printerStatus: 3 }]);
+      assert.equal(result.status, 'printer_unavailable');
+      assert.equal(result.checks.printers, false);
+    }
+  }
+  for (const status of [3, '3', undefined]) {
+    assert.equal(snapshotReadiness(configured, [{ name: 'Kitchen', printerStatus: status }]).ready, true);
+  }
+});
+
 test('legacy saved KOT settings still validate the queue when the explicit silent-print flag is absent', () => {
   const legacyConfigured = snapshot({ settings: { allowed_actions: ['*'], print: {
     kot_printer: 'Legacy Kitchen', kot_printer_device: 'kitchen-agent',

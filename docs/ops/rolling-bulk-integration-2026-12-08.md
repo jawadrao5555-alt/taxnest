@@ -4,6 +4,24 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · incremental recovery inventory reads
+
+Integrated only scripts/ops/{verify,test}-recovery-inventory.py from #555
+2f957c1e5f6a5048205e77a0603389b0a7c938de (source CI 48483047122, 8/8)
+on bulk 867b688a2d9f6eea4a7a9fb440bab15442e7e645. No conflict. Kept the
+bulk dependency lock, release policy, notices and migrations untouched.
+File and stdin now validate rows as they arrive. Memory still depends on
+individual line length. The first invalid row can stop processing early.
+
+Both new cases failed against the previous bulk implementation. On the
+combined fixture, 23 inventory tests, 7 rehearsal tests and 8 Admin preview
+tests passed. This proves local behavior only. Offsite restoration and
+operator acceptance remain outstanding. Roll back by restoring just these
+two scripts from the parent in a forward commit. Keep #555 open.
+
+#575 and #570 remain separate pending full acceptance. Require fresh bulk
+checks, audience and retry evidence before any handoff.
+
 ## 10 December · Admin recipient preview consistency
 
 Bulk-only on 51bdaa9170f0dfda7a9bfc58cc466bd57d4951ee. The Admin announcement form previously enabled publication for a positive count with no company names. Match AnnouncementController's first five names contract and require readable strings. Duplicate company names remain valid. This check affects only the interactive preview. It does not verify actual deployment recipients, languages, retry behavior or later Admin history.

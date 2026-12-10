@@ -16,6 +16,7 @@ treating them as recoverable.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
@@ -70,7 +71,7 @@ def parse_captured_at(value: str, line_number: int) -> datetime:
 
 
 def parse(
-    lines: list[str],
+    lines: Iterable[str],
 ) -> tuple[dict[tuple[str, str], tuple[int, str, str]], str, datetime]:
     records: dict[tuple[str, str], tuple[int, str, str]] = {}
     members: dict[tuple[str, str], tuple[int, str]] = {}
@@ -191,12 +192,11 @@ def main() -> int:
             fail("max age hours must be between 1 and 87600")
         if args.inventory is not None:
             with open(args.inventory, encoding="utf-8", newline="") as handle:
-                lines = handle.readlines()
+                records, recovery_set, captured_at = parse(handle)
         else:
             # Match file input even when the shell uses a permissive encoding.
             sys.stdin.reconfigure(encoding="utf-8", errors="strict", newline="")
-            lines = sys.stdin.readlines()
-        records, recovery_set, captured_at = parse(lines)
+            records, recovery_set, captured_at = parse(sys.stdin)
         age = validate(records, captured_at, max_age_hours)
     except (OSError, UnicodeError):
         print("ERROR: cannot read inventory as UTF-8", file=sys.stderr)

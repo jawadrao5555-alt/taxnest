@@ -185,6 +185,77 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->assertStringNotContainsString('partial or truncated', implode(' ', $complete['en']['items']));
     }
 
+    public function test_sample_capture_resumes_after_a_malformed_day_without_backfilling_it(): void
+    {
+        $day = \Illuminate\Support\Carbon::parse('2026-12-09', 'Asia/Karachi');
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', $day->toIso8601String());
+        $this->travelTo($day->copy()->addMinutes(6));
+        $cache = app('cache')->store();
+        $key = 'live-ops.samples.2026-12-09';
+        $cache->put($key, 'invalid-day');
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        $service->capture();
+        $this->assertSame([1], array_keys($cache->get($key)));
+        $this->travelTo($day->copy()->addMinutes(10));
+        $report = $service->history($day, $day)[0];
+        $this->assertSame(1, $report['missing']);
+        $this->assertStringContainsString('00:06', implode(' ', $report['events']));
+        $this->travelBack();
+    }
+
+    public function test_sample_history_uses_only_valid_slots_for_events_and_peaks(): void
+    {
+        $day = \Illuminate\Support\Carbon::parse('2026-12-09', 'Asia/Karachi');
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', $day->toIso8601String());
+        $this->travelTo($day->copy()->addMinutes(15));
+        $row = ['worker' => 'current', 'scheduler' => 'current', 'mail' => 'unknown', 'ping' => 1];
+        app('cache')->store()->put('live-ops.samples.2026-12-09', [
+            ['time' => '00:01', 'worker' => 'private-marker', 'memory' => 99] + $row,
+            ['time' => '00:17', 'memory' => 98] + $row,
+            ['time' => '00:11', 'memory' => 120, 'jobs' => 2.5, 'uptime' => 90.5] + $row,
+            ['time' => '00:15', 'memory' => 40, 'jobs' => 0, 'uptime' => 30] + $row,
+            ['time' => '00:20', 'memory' => 97] + $row,
+        ]);
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        $partial = $service->history($day, $day)[0];
+        $this->assertSame(3, $partial['expected']);
+        $this->assertSame('Unknown', $partial['peaks']['RAM %']);
+        $this->travelTo($day->copy()->addMinutes(20));
+        $report = app(\App\Services\LiveOps\PlatformSamples::class)->history($day, $day)[0];
+        $this->assertSame(2, $report['missing']);
+        $this->assertSame('40 at 00:15', $report['peaks']['RAM %']);
+        $this->assertSame('0 at 00:15', $report['peaks']['Queued rows']);
+        $this->assertStringNotContainsString('private-marker', json_encode($report));
+        $this->assertStringNotContainsString('uptime decreased', json_encode($report));
+        $this->travelBack();
+    }
+
+    public function test_invalid_heartbeat_dates_cannot_report_a_current_worker_or_scheduler(): void
+    {
+        $time = \Illuminate\Support\Carbon::parse('2026-03-03 10:00:00', 'Asia/Karachi');
+        $this->travelTo($time);
+        try {
+            $samples = app(\App\Services\LiveOps\PlatformSamples::class);
+            $cache = app('cache')->store();
+            \App\Models\SystemSetting::set('queue_last_heartbeat', 'now');
+            \App\Models\SystemSetting::set('scheduler_last_heartbeat', '2026-02-31T10:00:00+05:00');
+            $samples->capture();
+            $invalid = $cache->get('live-ops.samples.2026-03-03')[120];
+            $this->assertSame('unknown', $invalid['worker']);
+            $this->assertSame('unknown', $invalid['scheduler']);
+
+            $this->travel(5)->minutes();
+            \App\Models\SystemSetting::set('queue_last_heartbeat', now()->toDateTimeString());
+            \App\Models\SystemSetting::set('scheduler_last_heartbeat', now()->utc()->toIso8601String());
+            $samples->capture();
+            $valid = $cache->get('live-ops.samples.2026-03-03')[121];
+            $this->assertSame('current', $valid['worker']);
+            $this->assertSame('current', $valid['scheduler']);
+        } finally {
+            $this->travelBack();
+        }
+    }
+
     public function test_scheduled_history_records_gaps_and_worker_recovery_without_mail_details(): void
     {
         $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-09 01:00:00', 'Asia/Karachi'));

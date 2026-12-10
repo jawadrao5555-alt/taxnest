@@ -15,17 +15,13 @@ final class PlatformSamples
 
     private function age(string $key, int $threshold): string
     {
-        $raw = SystemSetting::get($key);
-        if (! $raw) {
+        $heartbeat = $this->fixedTime(SystemSetting::get($key));
+        if ($heartbeat === null) {
             return 'unknown';
         }
-        try {
-            $seconds = now()->timestamp - Carbon::parse($raw)->timestamp;
+        $seconds = now()->timestamp - $heartbeat->timestamp;
 
-            return $seconds < 0 ? 'unknown' : ($seconds > $threshold * 60 ? 'stale' : 'current');
-        } catch (Throwable) {
-            return 'unknown';
-        }
+        return $seconds < 0 ? 'unknown' : ($seconds > $threshold * 60 ? 'stale' : 'current');
     }
 
     // Scheduled independently from the admin request. No shell, message sends or job payloads.
@@ -164,13 +160,18 @@ final class PlatformSamples
 
     private function collectorStart(): ?Carbon
     {
-        $raw = SystemSetting::get(self::COLLECTOR_STARTED_AT);
+        return $this->fixedTime(SystemSetting::get(self::COLLECTOR_STARTED_AT), 'Asia/Karachi')
+            ?->timezone('Asia/Karachi');
+    }
+
+    private function fixedTime(mixed $raw, ?string $timezone = null): ?Carbon
+    {
         if (! is_string($raw) || trim($raw) === '') {
             return null;
         }
 
         try {
-            // A start marker is a fixed instant. PHP can silently roll an
+            // Both settings must be fixed instants. PHP can silently roll an
             // impossible date forward or resolve relative text on every read.
             $parts = date_parse($raw);
             if ($parts['warning_count'] || $parts['error_count'] || isset($parts['relative'])
@@ -178,7 +179,7 @@ final class PlatformSamples
                 return null;
             }
 
-            return Carbon::parse($raw, 'Asia/Karachi')->timezone('Asia/Karachi');
+            return Carbon::parse($raw, $timezone);
         } catch (Throwable) {
             return null;
         }

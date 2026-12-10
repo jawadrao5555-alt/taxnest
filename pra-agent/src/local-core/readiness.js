@@ -5,12 +5,22 @@ function isOfflineStatus(status) {
 }
 
 function printerNames(printers) {
-    return new Set((Array.isArray(printers) ? printers : [])
-        .filter((printer) => printer && printer.workOffline !== true && printer.WorkOffline !== true)
-        // Win32_Printer can report Offline (7) even when WorkOffline is disabled.
-        .filter((printer) => !isOfflineStatus(printer.printerStatus) && !isOfflineStatus(printer.PrinterStatus))
-        .map((printer) => String(printer.name || printer.Name || '').trim().toLocaleLowerCase('en-US'))
-        .filter(Boolean));
+    const available = new Set();
+    const offline = new Set();
+    for (const printer of Array.isArray(printers) ? printers : []) {
+        if (!printer) continue;
+        const name = String(printer.name || printer.Name || '').trim().toLocaleLowerCase('en-US');
+        if (!name) continue;
+        // A conflicting offline observation wins for this inventory read only.
+        if (printer.workOffline === true || printer.WorkOffline === true ||
+            isOfflineStatus(printer.printerStatus) || isOfflineStatus(printer.PrinterStatus)) {
+            offline.add(name);
+            available.delete(name);
+        } else if (!offline.has(name)) {
+            available.add(name);
+        }
+    }
+    return available;
 }
 
 function snapshotReadiness(snapshot, printers, deviceId) {

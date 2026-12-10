@@ -81,6 +81,20 @@ test('numeric and serialized Windows offline status both block an assigned queue
   }
 });
 
+test('conflicting inventory rows cannot advertise an assigned queue as ready in either order', () => {
+  const configured = snapshot({ settings: { allowed_actions: ['*'], print: {
+    silent_print_enabled: true, kot_printer: 'Kitchen',
+  } } });
+  const online = { name: 'Kitchen', printerStatus: 3 };
+  for (const offline of [{ Name: ' KITCHEN ', WorkOffline: true }, { name: 'kitchen', printerStatus: '7' }]) {
+    for (const queues of [[online, offline], [offline, online]]) {
+      assert.equal(snapshotReadiness(configured, queues).status, 'printer_unavailable');
+    }
+  }
+  assert.equal(snapshotReadiness(configured, [online, { name: 'Other', workOffline: true }]).ready, true);
+  assert.equal(snapshotReadiness(configured, [online]).ready, true);
+});
+
 test('legacy saved KOT settings still validate the queue when the explicit silent-print flag is absent', () => {
   const legacyConfigured = snapshot({ settings: { allowed_actions: ['*'], print: {
     kot_printer: 'Legacy Kitchen', kot_printer_device: 'kitchen-agent',

@@ -4,6 +4,27 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · Daily Ops joins the same owner release
+
+Owner selected #563 as the sole release candidate including Daily Ops.
+Keep #575 open as evidence. Do not release the separate staging branch.
+Bulk parent 0b57bdbd61fbca85e50aa22540e2eb994a1d51df, main 6891a4e2c02119a8b62f3758bd4c0e8d90bd0f32,
+Daily Ops source ea988a2b1d9ba7bc1342624cbc9309e5522f11f3. Preserve the #618 domain trial
+and identical dependency lock. Use the source collector and combined regression
+cases for the two differing overlaps. Both branches already agree on the third
+diagnostics test. Count completed slots from the first retained reading.
+Preserve missing and unknown observations. Isolated fixture passed 13 cases
+and 126 assertions. Require the combined hosted suite and fresh Ready checks.
+
+Only the two POS panels receive the existing bell correction notice.
+No separate customer claim for internal diagnostics. Verify audience and
+prior Admin history. No printer replay or release policy change. Keep host-down
+delivery, offsite recovery and paper evidence unverified until independently
+observed. After protected landing verify callback, live SHA and consecutive
+collector intervals. Roll back Daily Ops with a forward revert of its unique
+changes including matching assets, retaining main, the bulk notice, prior
+sample protections and existing data. Keep #554 and Connect separate.
+
 ## 10 December · final additions before separate releases
 
 Base bulk 94ad683bb0530b2fed0940a630248d9901a0c7a5, main defc47a2d47a6ad2598548f54649e26ffa64e161.

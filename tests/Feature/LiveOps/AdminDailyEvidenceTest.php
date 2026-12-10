@@ -292,6 +292,27 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_future_collector_marker_cannot_hide_retained_readings_or_gaps(): void
+    {
+        $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');
+        $this->travelTo($today->copy()->addMinutes(10));
+        $key = 'live_ops_platform_samples_started_at';
+        $future = '2026-12-10T00:00:00+05:00';
+        \App\Models\SystemSetting::set($key, $future);
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        $this->assertSame('No Data', $service->history($today, $today)[0]['coverage_status']);
+
+        app('cache')->store()->put('live-ops.samples.2026-12-09', [[
+            'time' => '00:02', 'worker' => 'current', 'scheduler' => 'current', 'mail' => 'unknown', 'ping' => 1,
+        ]]);
+        $day = $service->history($today, $today)[0];
+        $this->assertSame([2, 1, 1], [$day['expected'], $day['observed'], $day['missing']]);
+        $this->assertSame('Attention', $day['coverage_status']);
+        $this->assertSame('2026-12-09 00:02:00 Asia/Karachi', $day['last_verified_at']);
+        $this->assertSame($future, \App\Models\SystemSetting::get($key));
+        $this->travelBack();
+    }
+
     public function test_invalid_samples_cannot_claim_coverage_or_hide_valid_readings(): void
     {
         $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');

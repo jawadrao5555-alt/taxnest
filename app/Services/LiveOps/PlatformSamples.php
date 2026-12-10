@@ -75,6 +75,11 @@ final class PlatformSamples
 
         $now = now('Asia/Karachi');
         $persistedStart = $this->collectorStart();
+        // Clock skew can leave a future marker. Fall back to retained evidence
+        // without rewriting the original start or claiming unobserved coverage.
+        if ($persistedStart?->gt($now)) {
+            $persistedStart = null;
+        }
         // A missing marker must not hide gaps when the operator narrows the report.
         $collectorStart = $persistedStart ?? $this->firstRetainedSlot($now, $rowsByDate);
         $days = [];

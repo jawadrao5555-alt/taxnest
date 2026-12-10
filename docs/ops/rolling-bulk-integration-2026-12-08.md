@@ -4,6 +4,22 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · review hotel food outlets in restaurant notices
+
+Bulk-only on e389c117f42e137a31d7b4c4e36f2ee67639adac. AppUpdate includes
+restaurant in the effective categories of a hotel with an enabled food outlet.
+Previously the offline reviewer accepted restaurant alone without surfacing
+those hotels. It now lists synthetic included/excluded profiles and holds the
+review unless that extra audience is explicitly intended. If the benefit is
+restaurant-exclusive, defer it. The flag cannot narrow actual delivery.
+
+18 local audience tests, 8 Admin preview tests and 23 inventory tests passed.
+The committed bell notice matches both POS product profiles and excludes DI
+in the fixture. It does not repeat a point from current main. Verify actual
+schema, eligibility, language, historical notices, retries and read state
+before release. No delivery, workflow, schema or notice changes. Revert the
+two review script changes together to roll back. Existing holds remain.
+
 ## 10 December · incremental recovery inventory reads
 
 Integrated only scripts/ops/{verify,test}-recovery-inventory.py from #555

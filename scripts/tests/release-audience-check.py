@@ -30,6 +30,39 @@ class ReviewTest(unittest.TestCase):
         for product in ["all", "pos", "fbr_pos", "di", "hr"]:
             self.assertTrue(check.review(old, notice, product, []))
 
+    def test_restaurant_only_also_reaches_hotels_with_food_outlets(self):
+        notice = dict(new, categories=["restaurant"])
+        self.assertTrue(check.review(old, notice, "pos", ["restaurant"]))
+        self.assertFalse(check.review(old, notice, "pos", ["restaurant"], include_hotel_outlets=True))
+        self.assertTrue(check.review(old, notice, "pos", ["hotel"], include_hotel_outlets=True))
+        self.assertTrue(check.review(old, new, "pos", ["hotel"], include_hotel_outlets=True))
+
+    def test_synthetic_preview_separates_panels_and_hotel_modules(self):
+        notice = dict(new, categories=["restaurant"])
+        preview = check.preview(notice)
+        self.assertTrue(preview["pos"]["hotel+food"])
+        self.assertFalse(preview["pos"]["hotel"])
+        self.assertTrue(preview["pos"]["restaurant"])
+        self.assertFalse(any(preview["fbrpos"].values()))
+        self.assertFalse(any(preview["di"].values()))
+        both = check.preview(dict(new, audience="all", categories=[]))
+        self.assertTrue(all(both["pos"].values()))
+        self.assertTrue(all(both["fbrpos"].values()))
+        self.assertFalse(any(both["di"].values()))
+        di = check.preview(dict(new, audience="di", categories=["di_services"]))
+        self.assertTrue(di["di"]["di_services"])
+        self.assertFalse(di["di"]["di_unspecified"])
+        self.assertFalse(any(di["pos"].values()))
+
+    def test_cli_requires_explicit_hotel_outlet_review_without_changing_copy(self):
+        notice = dict(new, categories=["restaurant"])
+        args = ["check", "a"*40, "b"*40, "pos", "--category", "restaurant"]
+        for extra, expected in [([], 1), (["--include-hotel-outlets"], 0)]:
+            with patch.object(sys, "argv", args + extra), patch.object(
+                    check, "committed_notice", side_effect=[old, notice]):
+                self.assertEqual(expected, check.main())
+                self.assertEqual(["restaurant"], notice["categories"])
+
     def test_exact_category_set(self):
         both = dict(new, categories=["hotel", "restaurant"])
         self.assertFalse(check.review(old, both, "pos", ["restaurant", "hotel"]))

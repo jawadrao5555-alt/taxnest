@@ -56,8 +56,34 @@ def normalized(points):
     return keys
 
 
-def review(previous, candidate, product, categories):
+def preview(candidate):
+    """Synthetic product/category examples for new notices with category storage.
+    Mirrors AppUpdate::recipientCategories. No tenant lookup or delivery proof.
+    """
+    targets = set(candidate["categories"])
+    result = {}
+    for product, audiences in (("pos", ("pos", "all")), ("fbrpos", ("fbr_pos", "all")), ("di", ("di",))):
+        eligible = candidate["audience"] in audiences
+        keys = parser.DI_CATEGORIES if product == "di" else parser.POS_CATEGORIES
+        profiles = {key: {key} for key in sorted(keys)}
+        if product != "di":
+            profiles["hotel+food"] = {"hotel", "restaurant"}
+        result[product] = {
+            label: eligible and (not targets or bool(keys & targets))
+            for label, keys in profiles.items()
+        }
+    return result
+
+
+def review(previous, candidate, product, categories, *, include_hotel_outlets=False):
     problems = []
+    targets = set(candidate["categories"])
+    extra_hotels = "restaurant" in targets and "hotel" not in targets
+    if extra_hotels and not include_hotel_outlets:
+        problems.append("restaurant also reaches hotels with food outlets. Hold unless the benefit "
+                        "applies there too and --include-hotel-outlets confirms that scope")
+    if include_hotel_outlets and not extra_hotels:
+        problems.append("--include-hotel-outlets only applies to restaurant targeting without hotel")
     # The legacy wire value "all" means exactly both POS panels. Require
     # reviewers to name that pair explicitly rather than supply a wildcard.
     audiences = {"pos": "pos", "fbr_pos": "fbr_pos", "di": "di", "pos+fbr_pos": "all"}
@@ -92,11 +118,15 @@ def main():
     scope = cli.add_mutually_exclusive_group(required=True)
     scope.add_argument("--category", action="append", help="repeat for each reviewed category")
     scope.add_argument("--whole-product", action="store_true")
+    cli.add_argument("--include-hotel-outlets", action="store_true",
+                     help="Confirm the reviewed restaurant benefit also applies to hotel food outlets. "
+                          "Review only, does not change recipients.")
     args = cli.parse_args()
     try:
         previous = committed_notice(args.base)
         candidate = committed_notice(args.candidate)
-        problems = review(previous, candidate, args.product, args.category or [])
+        problems = review(previous, candidate, args.product, args.category or [],
+                          include_hotel_outlets=args.include_hotel_outlets)
         current = normalized(candidate["points"])
         history = list(dict.fromkeys(sha for sha in args.prior_release if sha != args.base))
         for sha in history:
@@ -108,6 +138,11 @@ def main():
     print("Candidate", args.candidate, "audience", candidate["audience"],
           "categories", ",".join(candidate["categories"]) or "(unrestricted)")
     print("Compared base", args.base, "and additional releases:", ", ".join(history) or "none")
+    print("Synthetic profiles only. Verify category storage, plan, module and language separately.")
+    for product, profiles in preview(candidate).items():
+        for allowed in (True, False):
+            names = [name for name, match in profiles.items() if match == allowed]
+            print(product, "included" if allowed else "excluded", ", ".join(names) or "(none)")
     if problems:
         for problem in problems:
             print("HOLD:", problem)

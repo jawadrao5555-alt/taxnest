@@ -31,6 +31,12 @@ def committed_notice(sha):
 
     paths = git("ls-tree", "--name-only", sha, "--", "deploy/elaan.yml",
                 "deploy/elaan.yaml").splitlines()
+    if not paths:
+        policy = importlib.import_module("elaan-policy")
+        if git("ls-tree", "--name-only", sha, "--", policy.POLICY).strip() == policy.POLICY:
+            parent = git("show", "-s", "--format=%P", sha).strip()
+            if policy.validated_mode(git("show", sha + ":" + policy.POLICY), parent) == "internal":
+                return {"internal": True, "points": []}
     if len(paths) != 1:
         raise ValueError("expected exactly one committed notice")
     raw = git("show", sha + ":" + paths[0])
@@ -125,14 +131,20 @@ def main():
     try:
         previous = committed_notice(args.base)
         candidate = committed_notice(args.candidate)
+        if candidate.get("internal"):
+            raise ValueError("internal release has no customer audience to preview")
         problems = review(previous, candidate, args.product, args.category or [],
                           include_hotel_outlets=args.include_hotel_outlets)
         current = normalized(candidate["points"])
         history = list(dict.fromkeys(sha for sha in args.prior_release if sha != args.base))
+        has_copy = bool(previous["points"])
         for sha in history:
             earlier = committed_notice(sha)
+            has_copy = has_copy or bool(earlier["points"])
             if normalized(earlier["points"]) & current:
                 problems.append(f"customer copy repeats a point from prior release {sha}")
+        if not has_copy:
+            problems.append("internal base has no copy. Include the previous customer release with --prior-release")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         cli.error(str(exc))
     print("Candidate", args.candidate, "audience", candidate["audience"],

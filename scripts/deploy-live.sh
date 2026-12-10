@@ -61,6 +61,12 @@ source "$(dirname "$0")/lib/live-host.sh"
 fail() { echo ""; echo "DEPLOY FAILED: $*" >&2; exit 1; }
 step() { echo ""; echo "==> $*"; }
 
+manual_announcement_guard() {
+  local decision
+  decision=$(python3 "$ROOT/scripts/lib/elaan-policy.py" "$(git rev-parse HEAD)") || fail "invalid announcement decision"
+  [ "$decision" = publish ] || fail "recorded internal/deferred decisions require protected owner deployment"
+}
+manual_announcement_guard
 live_host_assert_not_retired || exit 1
 
 KEY="$LIVE_SSH_KEY"
@@ -493,6 +499,7 @@ echo "$GAP_FILES" | grep -qE '^composer\.(json|lock)$' && NEED_COMPOSER=1
 echo "gap: $(echo "$GAP_FILES" | grep -c .) file(s); migrations=$NEED_MIGRATE composer=$NEED_COMPOSER"
 
 # ------------------------------------------------------------------ 1. Push
+manual_announcement_guard
 step "Push workspace HEAD to origin main"
 if ! git push origin HEAD:main 2>&1; then
   # Stale ref lock can make push error AFTER succeeding — verify true remote state.

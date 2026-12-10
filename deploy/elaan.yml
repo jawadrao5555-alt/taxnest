@@ -1,3 +1,4 @@
+# ADMIN DRAFT ONLY
 # This release changes the featured notice bell in BOTH POS layouts.
 # The existing 'all' code means PRA POS + FBR POS only. DI and other products
 # are excluded by AppUpdate::scopeForCompany. Never add HR or internal changes here.

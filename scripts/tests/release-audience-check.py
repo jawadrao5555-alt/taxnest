@@ -143,6 +143,19 @@ class ReviewTest(unittest.TestCase):
                     check.subprocess, "check_output", side_effect=files):
                 self.assertEqual(expected, check.main())
 
+    def test_internal_history_requires_a_real_earlier_notice(self):
+        parent = "a" * 40
+        policy = '{"mode":"internal","base":"' + parent + '","reason":"Admin"}'
+        files = ["", "deploy/elaan-policy.json", parent, policy]
+        with patch.object(check.subprocess, "check_output", side_effect=files):
+            internal = check.committed_notice("b"*40)
+        args = ["check", "b"*40, "c"*40, "pos", "--category", "hotel"]
+        with patch.object(sys, "argv", args), patch.object(check, "committed_notice", side_effect=[internal, new]):
+            self.assertEqual(1, check.main())
+        with patch.object(sys, "argv", args + ["--prior-release", parent]), patch.object(
+                check, "committed_notice", side_effect=[internal, new, old]):
+            self.assertEqual(0, check.main())
+
     def test_only_unambiguous_pinned_files(self):
         with self.assertRaises(ValueError):
             check.committed_notice("main")

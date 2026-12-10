@@ -18,8 +18,8 @@ Cloud Agent → cursor/* or replit/* feature branch → PR (include deploy/elaan
   → GitHub Environment "production-deploy" (secrets + main-only branch policy;
     no required reviewers — protection is repository fail-closed gates)
   → job "deploy": re-check tip, then SSH with dedicated deploy key "taxnest-production-deploy"
-  → insert committed Elaan spec on live (scripts/elaan-insert.sh, idempotent)
-  → existing Elaan freshness gate
+  → verify release disposition
+  → publish and verify exact receipt, or record and verify an explicit internal/deferred decision
   → scripts/ci-deploy-production.sh applies the exact TARGET_SHA on the VPS
   → scripts/ci-live-verify.sh (live HEAD == TARGET_SHA + NestPOS markers)
 ```
@@ -75,7 +75,7 @@ These are separate gates:
 | PR checks | `.github/workflows/pr-checks.yml` on `cursor/*` or `replit/*` PRs. Does not merge or deploy. | Agent + owner review the report. |
 | Owner approval relay | Authenticated super-admin approval bound to one repository, PR, head SHA, request ID, and expiry. GitHub OIDC dispatcher starts Owner Merge & Deploy. | **Owner** approves on mobile; scheduled GitHub dispatcher waits for that approval. |
 | Owner Merge & Deploy | Revalidates and squash-merges one relay-approved PR, then consumes its receipt while registering the exact nonce-correlated Deploy run. | Fail-closed relay claim; no phrase or manual workflow input is authority. |
-| Deploy Production (`production-deploy`) | `.github/workflows/deploy-production.yml` on `workflow_dispatch` with exact tip SHA + approval ID + correlation nonce | Registered run ID/attempt + OIDC workflow SHA + nonce provenance, exact origin/main tip, serialized SSH (`production-deploy`, `cancel-in-progress: false`), Elaan freshness, dirty-worktree preflight, exact-SHA apply, `ci-live-verify.sh`. **No human Environment reviewer** on this Environment. |
+| Deploy Production (`production-deploy`) | `.github/workflows/deploy-production.yml` on `workflow_dispatch` with exact tip SHA + approval ID + correlation nonce | Registered run ID/attempt + OIDC workflow SHA + nonce provenance, exact origin/main tip, serialized SSH (`production-deploy`, `cancel-in-progress: false`), announcement evidence, dirty-worktree preflight, exact-SHA apply, `ci-live-verify.sh`. **No human Environment reviewer** on this Environment. |
 | Live Ops (`production`) | `live-ops-diagnose.yml` / `live-ops-remediate.yml` | Required reviewers on Environment `production` — **keep MANUAL**. Also `OWNER_APPROVES_LIVE_OPS_FIX` for mutations. |
 
 Do not give Cloud Agent production SSH keys or Environment secrets. Cloud Agents
@@ -121,8 +121,8 @@ If `production-deploy` secrets are missing, Deploy Production fail-closes (empty
 | Gate | Job `deploy` uses `environment: production-deploy` (secrets + main-only branch policy; **no required reviewers**). Job `gate` does **not** use an Environment (no secrets, starts immediately, fail-closed on non-tip and on `skip_elaan`/`allow_settings`). |
 | Checkout | Exact deploy SHA (resolved), full history |
 | SSH | Writes `PRODUCTION_SSH_PRIVATE_KEY` to a temp file (mode 600), uses `scripts/lib/live-known-hosts` + `StrictHostKeyChecking=yes` |
-| Elaan spec | `scripts/elaan-insert.sh --from-file --deploy-sha=$TARGET_SHA` creates a published `AppUpdate`. SHA is stored only in private `deployment_key`; customer title/points contain no deployment provenance. Same-SHA retry is idempotent. |
-| Elaan gate | A new SHA requires a time-fresh published `pos`/`all` row. A same-SHA rerun may pass only when private `deployment_key` matches TARGET_SHA. Rows are never re-dated or duplicated. |
+| Normal publication | `scripts/elaan-insert.sh --from-file --deploy-sha=$TARGET_SHA` creates a published `AppUpdate`. SHA is stored only in private `deployment_key`; customer title/points contain no deployment provenance. Same-SHA retry is idempotent. |
+| Elaan gate | Normal publication requires a time-fresh exact-scope row on a new SHA. Explicit internal/deferred releases require a private decision record instead. A same-SHA rerun may pass only when private `deployment_key` matches TARGET_SHA. Rows are never re-dated or duplicated. |
 | Apply | `scripts/ci-deploy-production.sh` → shared `scripts/lib/live-remote-apply.sh` |
 | Live verify | Same job runs `scripts/ci-live-verify.sh`: live HEAD == deploy SHA, `/up` 200, NestPOS QA login + feature markers (not merely HTTP 200). Uses Environment secrets `PRODUCTION_SSH_PRIVATE_KEY` + `LIVE_QA_PASS`. Failure fails the workflow — Cloud Agents must start a new diagnosis cycle (`docs/ops/cloud-agent-issue-to-live.md`). |
 | Semantics | Same remote core as `deploy-live.sh`: flock lock, maintenance `artisan down` (200), exact-SHA checkout, composer if needed, migrate only when the gap includes migrations, config/route/view cache rebuild, ownership + SELinux repair, PHP-FPM reload with OPcache proof, `taxnest-queue` restart, `artisan up`, homepage 200, cache-fresh probe, deploy marker. Fail closed (site stays in maintenance on apply failure). |
@@ -140,15 +140,21 @@ Required `workflow_dispatch` inputs:
 
 POS/FBR What's New still lives in `app_updates` (admin `/admin/app-updates`, popup + bell, 7-day window, `AppUpdateSeen`, `pos_whats_new_enabled`). Cloud Agents **must not** SSH or write that table.
 
-For a production-bound PR that should announce a change:
+Review the [owner announcement decision](owner-merge-and-deploy.md#decide-who-needs-a-release-announcement)
+on every release. A reviewed `deploy/elaan-policy.json` selects internal or
+deferred handling for one main parent only. These modes publish nothing
+during deployment or retry and require protected Actions. The manual
+deployment and direct live insert scripts refuse them.
+
+For automatic customer publication remove the policy file and replace any draft.
 
 1. Copy `deploy/elaan.example.yml` → `deploy/elaan.yml` (or edit the existing file).
 2. Prefer a **new human title**. Never reuse `Daily L001 ke liye roz Reset dabana zaroori nahi`. CI stores TARGET_SHA privately in `deployment_key`; same-SHA reruns no-op without changing customer text.
 3. After the tip/Elaan gates pass, Actions inserts the row on live, then the freshness gate must still pass. A new SHA needs a **time-fresh** row. `ELAAN_EXISTS` on an old human title is **not** freshness.
 
-The freshness gate counts `audience IN ('pos','all')` only. An `fbr_pos`-only spec will insert but will **not** satisfy the gate.
+The published receipt must match the committed product audience and category scope.
 
-`scripts/elaan-insert.sh` remains the insert implementation (manual Replit path unchanged: run it before `deploy-live.sh`).
+`scripts/elaan-insert.sh` remains the insert implementation for normal publication.
 
 ## Keys
 
@@ -161,7 +167,7 @@ Host identity is pinned in `scripts/lib/live-known-hosts`. Host metadata (IP, pa
 
 ## Relationship to `scripts/deploy-live.sh`
 
-`deploy-live.sh` remains the manual/Replit one-command deploy (local preflights, optional SW bump, push workspace HEAD to `main`, then remote apply). Both paths call `scripts/lib/live-remote-apply.sh` for the remote mutation core. Prefer the GitHub Actions path once Environment `production-deploy` secrets and the `main`-only branch policy are configured. Use `deploy-live.sh` for emergencies that need `--no-elaan` or `--allow-settings`.
+`deploy-live.sh` remains the manual/Replit one-command deploy (local preflights, optional SW bump, push workspace HEAD to `main`, then remote apply). Both paths call `scripts/lib/live-remote-apply.sh` for the remote mutation core. Prefer the GitHub Actions path once Environment `production-deploy` secrets and the `main`-only branch policy are configured. An internal or deferred decision cannot use the manual route.
 
 ## Issue → live (Cloud Agent)
 
@@ -188,7 +194,7 @@ Rollback is unchanged and is **not** automated by this workflow. Follow `deploym
 The unattended path already fail-closes unless:
 
 - The commit is the **current** `origin/main` tip (not an older merge / not unmerged)
-- Elaan freshness passes (`deploy/elaan.yml` insert + published pos/all row). `skip_elaan` is refused here.
+- The exact published receipt or private release decision passes verification. `skip_elaan` is refused here.
 - Live dirty worktree is clean or only the expected `public/sw.js` stamp
 - Exact-SHA apply + `ci-live-verify.sh` succeed
 - `skip_elaan` / `allow_settings` were not set

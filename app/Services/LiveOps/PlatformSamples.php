@@ -63,25 +63,16 @@ final class PlatformSamples
     public function history(Carbon $from, Carbon $to): array
     {
         $rowsByDate = [];
-        $inferredStart = null;
         for ($d = $from->copy(); $d <= $to; $d->addDay()) {
             $date = $d->toDateString();
-            try {
-                $rowsByDate[$date] = Cache::get('live-ops.samples.'.$date, []);
-            } catch (Throwable) {
-                $rowsByDate[$date] = [];
-            }
-            $slots = array_filter(array_keys($rowsByDate[$date]), static fn ($slot) => is_numeric($slot));
-            if ($slots !== []) {
-                $candidate = Carbon::parse($date, 'Asia/Karachi')->startOfDay()->addMinutes(((int) min($slots)) * 5);
-                $inferredStart = $inferredStart === null || $candidate->lt($inferredStart) ? $candidate : $inferredStart;
-            }
+            $rowsByDate[$date] = $this->dayRows($date);
         }
 
-        $persistedStart = $this->collectorStart();
-        $collectorStart = $persistedStart ?? $inferredStart;
-        $days = [];
         $now = now('Asia/Karachi');
+        $persistedStart = $this->collectorStart();
+        // A missing marker must not hide gaps when the operator narrows the report.
+        $collectorStart = $persistedStart ?? $this->firstRetainedSlot($now, $rowsByDate);
+        $days = [];
         for ($d = $from->copy(); $d <= $to; $d->addDay()) {
             $date = $d->toDateString();
             $rows = $rowsByDate[$date] ?? [];
@@ -109,11 +100,7 @@ final class PlatformSamples
             if ($expected > 0 && ($persistedStart === null || $persistedStart->lt($dayStart))
                 && $prior->copy()->endOfDay()->gte($now->copy()->subDays(14))) {
                 $priorDate = $prior->toDateString();
-                try {
-                    $priorRows = $rowsByDate[$priorDate] ?? Cache::get('live-ops.samples.'.$priorDate, []);
-                } catch (Throwable) {
-                    $priorRows = [];
-                }
+                $priorRows = $rowsByDate[$priorDate] ?? $this->dayRows($priorDate);
                 $first = $persistedStart?->gt($prior)
                     ? intdiv($persistedStart->hour * 60 + $persistedStart->minute, 5) : 0;
                 for ($slot = 287; $slot >= $first; $slot--) {
@@ -178,29 +165,42 @@ final class PlatformSamples
         }
     }
 
+    private function dayRows(string $date): array
+    {
+        try {
+            $rows = Cache::get('live-ops.samples.'.$date, []);
+            return is_array($rows) ? $rows : [];
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    private function firstRetainedSlot(Carbon $now, array $knownDays): ?Carbon
+    {
+        // The boundary day can still be cached until its last write expires.
+        for ($offset = 14; $offset >= 0; $offset--) {
+            $day = $now->copy()->subDays($offset)->startOfDay();
+            $date = $day->toDateString();
+            $rows = $knownDays[$date] ?? $this->dayRows($date);
+            $last = $offset === 0 ? intdiv($now->hour * 60 + $now->minute, 5) : 287;
+            for ($slot = 0; $slot <= $last; $slot++) {
+                if (is_array($rows[$slot] ?? null) && $rows[$slot] !== []) {
+                    return $day->addMinutes($slot * 5);
+                }
+            }
+        }
+
+        return null;
+    }
+
     private function rememberCollectorStart(Carbon $time, array $rows, int $currentSlot): void
     {
         if ($this->collectorStart() !== null) {
             return;
         }
 
-        $startedAt = $time->copy()->startOfDay()->addMinutes($currentSlot * 5);
-        for ($daysAgo = 13; $daysAgo >= 0; $daysAgo--) {
-            $day = $time->copy()->subDays($daysAgo)->startOfDay();
-            try {
-                $dayRows = $daysAgo === 0 ? $rows : Cache::get('live-ops.samples.'.$day->toDateString(), []);
-            } catch (Throwable) {
-                $dayRows = [];
-            }
-            $slots = array_filter(array_keys($dayRows), static fn ($slot) => is_numeric($slot));
-            if ($slots === []) {
-                continue;
-            }
-            $candidate = $day->copy()->addMinutes(((int) min($slots)) * 5);
-            if ($candidate->lt($startedAt)) {
-                $startedAt = $candidate;
-            }
-        }
+        $startedAt = $this->firstRetainedSlot($time, [$time->toDateString() => $rows])
+            ?? $time->copy()->startOfDay()->addMinutes($currentSlot * 5);
         try {
             SystemSetting::query()->firstOrCreate(
                 ['key' => self::COLLECTOR_STARTED_AT],

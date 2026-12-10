@@ -237,6 +237,36 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_missing_marker_uses_retained_history_outside_the_selected_day_without_writing(): void
+    {
+        $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');
+        $this->travelTo($today->copy()->addMinutes(10));
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        $key = 'live_ops_platform_samples_started_at';
+        \App\Models\SystemSetting::set($key, 'unavailable-marker');
+        $cache = app('cache')->store();
+        $sample = ['worker' => 'current', 'scheduler' => 'current', 'mail' => 'unknown', 'ping' => 1];
+        $cache->put('live-ops.samples.2026-12-07', [287 => $sample + ['time' => '23:55']]);
+
+        $day = $service->history($today, $today)[0];
+        $this->assertSame($day, $service->history($today->copy()->subDays(2), $today)[2]);
+        $this->assertSame([2, 0, 2], [$day['expected'], $day['observed'], $day['missing']]);
+        $this->assertSame('Attention', $day['coverage_status']);
+        $this->assertNull($day['last_verified_at']);
+
+        $cache->put('live-ops.samples.2026-12-09', [1 => $sample + ['time' => '00:05']]);
+        $day = $service->history($today, $today)[0];
+        $this->assertSame([2, 1, 1], [$day['expected'], $day['observed'], $day['missing']]);
+        $this->assertSame('Attention', $day['coverage_status']);
+        $cache->forget('live-ops.samples.2026-12-07');
+        $cache->put('live-ops.samples.2026-11-24', [287 => $sample + ['time' => '23:55']]);
+        $this->assertSame(0, $service->history($today, $today)[0]['missing']);
+        $cache->put('live-ops.samples.2026-11-25', [287 => $sample + ['time' => '23:55']]);
+        $this->assertSame(1, $service->history($today, $today)[0]['missing']);
+        $this->assertSame('unavailable-marker', \App\Models\SystemSetting::get($key));
+        $this->travelBack();
+    }
+
     public function test_midnight_uptime_drop_is_visible_without_counting_the_prior_day_twice(): void
     {
         $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');

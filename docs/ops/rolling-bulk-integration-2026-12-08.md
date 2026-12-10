@@ -4,6 +4,12 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · prevent empty targeting from passing offline review
+
+Bulk-only on e5289ee234d17add61a657191979b9a915cb2c09. Four explicit empty category variants previously passed a whole-product review after parsing discarded the filter. Hold such candidates and keep historical copies readable. No change to protected deployment, notice text, data or operational delivery. Revert this commit to roll back and inspect raw targeting manually.
+
+Twelve checker and six Admin preview tests passed. Current bell copy still matched both POS panels against five pinned notice fixtures. The actual bell model with synthetic SQLite rows and simulated category services returned one notice in six eligible combinations and none in 66 others. A duplicate acknowledgement suppressed unread state for its reader only. Archive suppression passed. Real eligibility, languages, deployment retries and later Admin batches still require review.
+
 ## 10 December · reject contradictory recovery metadata
 
 Against 11c88b2b2f787fd458b206d17572c91f698d08d6, take only the inventory validator and its regression from #555 8e64c4df5c690a73e762bd7a44e28337676b06b2. Source run 48436810317 passed all eight jobs. No conflicts or extra dependencies. Keep the newer bulk Carbon lock. Positive byte counts cannot certify the SHA-256 of empty content, even when both copies agree. Three failing cases reproduced before integration. Combined offline checks passed 47 monitoring, 22 inventory, seven rehearsal, eleven notice and six Admin preview tests. Revert this commit to roll back the validator change. No migration, notification or service change. Independent offsite restore remains unverified.

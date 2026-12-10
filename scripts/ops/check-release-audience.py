@@ -33,7 +33,15 @@ def committed_notice(sha):
                 "deploy/elaan.yaml").splitlines()
     if len(paths) != 1:
         raise ValueError("expected exactly one committed notice")
-    return parser.parse_restricted_yaml(git("show", sha + ":" + paths[0]))
+    raw = git("show", sha + ":" + paths[0])
+    notice = parser.parse_restricted_yaml(raw)
+    # The deployment parser drops empty filters. Preserve the author's explicit
+    # targeting intent for candidate review without rejecting historical copy.
+    notice["declared_categories"] = any(
+        match and match.group(1) in ("category", "categories")
+        for match in map(parser.KEY_RE.match, raw.splitlines())
+    )
+    return notice
 
 
 def normalized(points):
@@ -49,6 +57,8 @@ def review(previous, candidate, product, categories):
         problems.append("reviewed scope is not representable by the deployment format")
     if candidate["audience"] != audiences.get(product):
         problems.append("committed audience differs from reviewed product")
+    if candidate.get("declared_categories") and not candidate["categories"]:
+        problems.append("empty category filter would reach the whole product; specify targets or omit the filter")
     if set(candidate["categories"]) != set(categories):
         problems.append("committed categories differ from reviewed scope")
     if any(not category.strip() for category in categories):

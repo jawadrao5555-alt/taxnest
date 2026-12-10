@@ -80,6 +80,18 @@ class ReviewTest(unittest.TestCase):
                 check.main()
             self.assertEqual(2, error.exception.code)
 
+    def test_explicit_empty_target_cannot_pass_as_whole_product(self):
+        old_copy = "title: Earlier\naudience: pos\nbody: Earlier benefit\ncategories:\n"
+        current = "title: Current\naudience: pos\nbody: Current benefit\n"
+        args = ["check", "a"*40, "b"*40, "pos", "--whole-product"]
+        for suffix, expected in [("", 0), ("# categories: ignored", 0), ("category: ''", 1),
+                                 ('category: "   "', 1), ("categories:\n", 1),
+                                 ('categories:\n  - "  "', 1)]:
+            files = ["deploy/elaan.yml", old_copy, "deploy/elaan.yml", current + suffix]
+            with self.subTest(suffix=suffix), patch.object(sys, "argv", args), patch.object(
+                    check.subprocess, "check_output", side_effect=files):
+                self.assertEqual(expected, check.main())
+
     def test_only_unambiguous_pinned_files(self):
         with self.assertRaises(ValueError):
             check.committed_notice("main")

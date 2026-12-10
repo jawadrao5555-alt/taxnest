@@ -152,6 +152,34 @@ class HealthLabOrderController extends HealthPanelController
         return redirect()->route('health.lab.orders.show', $order)->with('success', __('lab_workflow.result_verified'));
     }
 
+    public function calculateFormula(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
+    {
+        $data = $request->validate([
+            'specimen_id' => ['required', 'integer', 'min:1'],
+            'expected_revision' => ['required', 'integer', 'min:0'],
+            'expected_version' => ['required', 'integer', 'min:0'],
+            'amendment_reason' => ['nullable', 'string', 'max:300'],
+        ]);
+        $workflow->calculateFormulaResult($this->user(), $order, $item, $data);
+
+        return redirect()->route('health.lab.orders.show', $order)
+            ->with('success', __('lab_workflow.formula_calculated'));
+    }
+
+    public function acknowledgeCritical(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
+    {
+        $data = $request->validate([
+            'result_id' => ['required', 'integer', 'min:1'],
+            'result_version' => ['required', 'integer', 'min:1'],
+        ]);
+        $workflow->acknowledgeCriticalResult(
+            $this->user(), $order, $item, (int) $data['result_id'], (int) $data['result_version']
+        );
+
+        return redirect()->route('health.lab.orders.show', $order)
+            ->with('success', __('lab_workflow.critical_acknowledged'));
+    }
+
     public function label(int $order, int $item, int $specimen)
     {
         $record = $this->findOrder($order);
@@ -164,7 +192,7 @@ class HealthLabOrderController extends HealthPanelController
         ], $requested->barcode)->header('Cache-Control', 'private, no-store');
     }
 
-    public function report(int $order)
+    public function report(int $order, HealthLabWorkflow $workflow)
     {
         $record = $this->findOrder($order);
         $lines = $record->items->map(fn (HealthLabOrderItem $item) => [
@@ -172,6 +200,9 @@ class HealthLabOrderController extends HealthPanelController
             'result' => $item->results->first(fn ($result) => $result->verified_at !== null),
         ]);
         abort_if($lines->isEmpty() || $lines->contains(fn (array $line) => !$line['result']), 404);
+        abort_if($lines->contains(fn (array $line): bool => !$workflow->formulaResultIsCurrent(
+            $record, $line['item'], $line['result']
+        )), 409, __('lab_workflow.formula_stale'));
 
         HealthAuditRecorder::record('lab.report_opened', [
             'actor' => $this->user(),

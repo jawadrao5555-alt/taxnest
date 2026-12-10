@@ -14,6 +14,7 @@ use App\Models\HealthLabSpecimen;
 use App\Models\HealthLabTest;
 use App\Models\HealthLabTestPanel;
 use App\Models\HealthPatient;
+use App\Models\Notification;
 use App\Models\HealthVisit;
 use App\Models\User;
 use App\Services\HealthAudit\HealthAuditRecorder;
@@ -109,6 +110,27 @@ class HealthLabWorkflow
             if ($tests->count() !== count($testIds)) {
                 $this->invalid('test_ids', 'unavailable_test');
             }
+            $frozenRanges = [];
+            $frozenFormulas = [];
+            $rangeAsOf = now();
+            $selectedTests = $tests->keyBy(fn (HealthLabTest $test): int => (int) $test->id);
+            foreach ($tests as $test) {
+                abort_unless((int) $test->company_id === (int) $patient->company_id, 404);
+                $frozenRanges[$test->id] = $test->reference_range === null
+                    ? null
+                    : HealthLabReferenceRange::forPatient($test->reference_range, $patient, $rangeAsOf);
+                $frozenFormulas[$test->id] = $test->formula_definition;
+                if ($test->formula_definition !== null) {
+                    foreach (HealthLabFormula::dependencies($test->formula_definition) as $dependency) {
+                        $source = $selectedTests->get($dependency['test_id']);
+                        if (!$source || (int) $source->company_id !== (int) $test->company_id
+                            || $source->code !== $dependency['code']
+                            || $source->formula_definition !== null) {
+                            $this->invalid('test_ids', 'formula_dependency_missing');
+                        }
+                    }
+                }
+            }
 
             $order = HealthLabOrder::create([
                 'company_id' => $user->company_id,
@@ -134,6 +156,8 @@ class HealthLabWorkflow
                     'test_name' => $test->name,
                     'price_paisa' => $test->price_paisa,
                     'unit_cost_paisa' => $test->unit_cost_paisa,
+                    'reference_range' => $frozenRanges[$test->id],
+                    'formula_definition' => $frozenFormulas[$test->id],
                 ]);
                 $this->newSpecimen($item, 1);
             }
@@ -245,6 +269,9 @@ class HealthLabWorkflow
     {
         DB::transaction(function () use ($user, $orderId, $itemId, $data): void {
             [$order, $item] = $this->lockItem($user, $orderId, $itemId, 'lab.result');
+            if ($item->formula_definition !== null) {
+                $this->invalid('value', 'formula_manual_entry_forbidden');
+            }
             $specimen = $this->lockedSpecimen($item, (int) $data['specimen_id']);
             if ($specimen->status !== HealthLabSpecimen::COLLECTED) {
                 $this->invalid('specimen', 'collection_required');
@@ -259,8 +286,15 @@ class HealthLabWorkflow
                 'value' => $data['value'],
                 'unit' => $data['unit'] ?? null,
                 'reference' => $data['reference'] ?? null,
+                'interpretation' => null,
                 'amendment_reason' => $data['amendment_reason'] ?? null,
             ];
+            if ($item->reference_range !== null) {
+                $interpreted = HealthLabReferenceRange::interpret($item->reference_range, $data['value']);
+                $attributes['unit'] = $interpreted['unit'] ?? $attributes['unit'];
+                $attributes['reference'] = $interpreted['reference'];
+                $attributes['interpretation'] = $interpreted['interpretation'];
+            }
             $isAmendment = ($result?->revision ?? 0) > 1 || $result?->verified_at !== null;
             if ($isAmendment && !$attributes['amendment_reason']) {
                 $this->invalid('amendment_reason', 'amendment_required');
@@ -282,6 +316,70 @@ class HealthLabWorkflow
         }, 3);
     }
 
+    public function calculateFormulaResult(User $user, int $orderId, int $itemId, array $data): void
+    {
+        DB::transaction(function () use ($user, $orderId, $itemId, $data): void {
+            [$order, $item] = $this->lockItem($user, $orderId, $itemId, 'lab.result');
+            if ($item->formula_definition === null) {
+                $this->invalid('formula', 'formula_not_configured');
+            }
+            $specimen = $this->lockedSpecimen($item, (int) $data['specimen_id']);
+            if ($specimen->status !== HealthLabSpecimen::COLLECTED) {
+                $this->invalid('specimen', 'collection_required');
+            }
+            $result = $item->results()->first();
+            if ((int) $data['expected_revision'] !== ($result?->revision ?? 0)
+                || (int) $data['expected_version'] !== ($result?->version ?? 0)) {
+                $this->invalid('expected_revision', 'state_changed');
+            }
+
+            $calculation = $this->formulaCalculation($order, $item, true);
+            $attributes = [
+                'value' => $calculation['value'],
+                'unit' => $item->formula_definition['unit'] ?? null,
+                'reference' => null,
+                'interpretation' => null,
+                'amendment_reason' => $data['amendment_reason'] ?? null,
+                'formula_snapshot' => [
+                    'version' => 1,
+                    'fingerprint' => $calculation['fingerprint'],
+                    'formula' => $item->formula_definition,
+                    'dependencies' => $calculation['snapshot'],
+                ],
+            ];
+            if ($item->reference_range !== null) {
+                $interpreted = HealthLabReferenceRange::interpret($item->reference_range, $calculation['value']);
+                $attributes['unit'] = $interpreted['unit'] ?? $attributes['unit'];
+                $attributes['reference'] = $interpreted['reference'];
+                $attributes['interpretation'] = $interpreted['interpretation'];
+            }
+
+            if ($result
+                && data_get($result->formula_snapshot, 'fingerprint') === $calculation['fingerprint']
+                && $result->value === $calculation['value']) {
+                return;
+            }
+            $isAmendment = ($result?->revision ?? 0) > 1 || $result?->verified_at !== null;
+            if ($isAmendment && !$attributes['amendment_reason']) {
+                $this->invalid('amendment_reason', 'amendment_required');
+            }
+
+            if ($result && !$result->verified_at) {
+                abort_unless((int) $result->entered_by === (int) $user->id, 403);
+                $result->update($attributes + ['version' => $result->version + 1]);
+            } else {
+                $item->results()->create($attributes + [
+                    'company_id' => $user->company_id,
+                    'health_lab_specimen_id' => $specimen->id,
+                    'entered_by' => $user->id,
+                    'revision' => ($result?->revision ?? 0) + 1,
+                    'version' => 1,
+                ]);
+            }
+            $this->record($user, $order, 'formula_calculated', $item->id);
+        }, 3);
+    }
+
     public function verifyResult(User $user, int $orderId, int $itemId, int $resultId, int $version): void
     {
         DB::transaction(function () use ($user, $orderId, $itemId, $resultId, $version): void {
@@ -296,6 +394,12 @@ class HealthLabWorkflow
             if ($result->verified_at) {
                 return;
             }
+            if ($item->formula_definition !== null) {
+                $calculation = $this->formulaCalculation($order, $item, true);
+                if (data_get($result->formula_snapshot, 'fingerprint') !== $calculation['fingerprint']) {
+                    $this->invalid('result', 'formula_stale');
+                }
+            }
             $specimen = $this->lockedSpecimen($item, (int) $result->health_lab_specimen_id);
             if ($specimen->status !== HealthLabSpecimen::COLLECTED) {
                 $this->invalid('specimen', 'collection_required');
@@ -305,7 +409,82 @@ class HealthLabWorkflow
                 'verified_by' => $user->id,
                 'verifier_name' => mb_substr((string) $user->name, 0, 150),
             ]);
+            if (str_starts_with((string) $result->interpretation, 'critical_')) {
+                Notification::firstOrCreate([
+                    'company_id' => $order->company_id,
+                    'type' => $this->criticalNotificationType($result),
+                ], [
+                    'title' => __('lab_workflow.critical_notification_title'),
+                    'message' => __('lab_workflow.critical_notification_message', [
+                        'order' => $order->order_no,
+                        'test' => $item->test_code,
+                    ]),
+                    'read' => false,
+                    'metadata' => [
+                        'order_id' => $order->id,
+                        'order_item_id' => $item->id,
+                        'result_id' => $result->id,
+                    ],
+                ]);
+            }
             $this->record($user, $order, 'result_verified', $item->id);
+        }, 3);
+    }
+
+    public function formulaResultIsCurrent(
+        HealthLabOrder $order,
+        HealthLabOrderItem $item,
+        HealthLabResult $result
+    ): bool {
+        if ($item->formula_definition === null) {
+            return true;
+        }
+        if ((int) $order->company_id !== (int) $item->company_id
+            || (int) $result->company_id !== (int) $item->company_id) {
+            return false;
+        }
+        try {
+            $calculation = $this->formulaCalculation($order, $item, false);
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return data_get($result->formula_snapshot, 'fingerprint') === $calculation['fingerprint'];
+    }
+
+    public function acknowledgeCriticalResult(
+        User $user,
+        int $orderId,
+        int $itemId,
+        int $resultId,
+        int $version
+    ): void {
+        DB::transaction(function () use ($user, $orderId, $itemId, $resultId, $version): void {
+            [$order, $item] = $this->lockItem($user, $orderId, $itemId, 'lab.verify');
+            $result = $item->results()->first();
+            if (!$result || (int) $result->id !== $resultId || $result->version !== $version) {
+                $this->invalid('result', 'state_changed');
+            }
+            if (!$result->verified_at || !str_starts_with((string) $result->interpretation, 'critical_')) {
+                $this->invalid('result', 'critical_ack_unavailable');
+            }
+            if ((int) $result->entered_by === (int) $user->id) {
+                $this->invalid('result', 'independent_verifier');
+            }
+            if ($result->critical_acknowledged_at) {
+                return;
+            }
+
+            $result->update([
+                'critical_acknowledged_at' => now(),
+                'critical_acknowledged_by' => $user->id,
+                'critical_acknowledger_name' => mb_substr((string) $user->name, 0, 150),
+            ]);
+            Notification::query()
+                ->where('company_id', $order->company_id)
+                ->where('type', $this->criticalNotificationType($result))
+                ->update(['read' => true]);
+            $this->record($user, $order, 'critical_acknowledged', $item->id);
         }, 3);
     }
 
@@ -316,6 +495,50 @@ class HealthLabWorkflow
         $item = $order->items()->where('company_id', $user->company_id)->lockForUpdate()->findOrFail($itemId);
 
         return [$order, $item];
+    }
+
+    /** @return array{value:string,fingerprint:string,snapshot:array<int,array<string,int|string>>} */
+    private function formulaCalculation(HealthLabOrder $order, HealthLabOrderItem $item, bool $lock): array
+    {
+        $definition = $item->formula_definition;
+        if (!is_array($definition)) {
+            $this->invalid('formula', 'formula_not_configured');
+        }
+        $dependencies = HealthLabFormula::dependencies($definition);
+        $dependencyIds = array_column($dependencies, 'test_id');
+        $query = $order->items()->where('company_id', $order->company_id)
+            ->whereIn('health_lab_test_id', $dependencyIds)->orderBy('id');
+        $sourceItems = ($lock ? $query->lockForUpdate() : $query)->get()
+            ->keyBy(fn (HealthLabOrderItem $source): int => (int) $source->health_lab_test_id);
+        if ($sourceItems->count() !== count($dependencies)) {
+            $this->invalid('formula', 'formula_dependency_missing');
+        }
+
+        $values = [];
+        $snapshot = [];
+        foreach ($dependencies as $dependency) {
+            $source = $sourceItems->get($dependency['test_id']);
+            if (!$source || (int) $source->company_id !== (int) $item->company_id) {
+                $this->invalid('formula', 'formula_dependency_missing');
+            }
+            $results = $source->results()->where('company_id', $order->company_id);
+            $result = ($lock ? $results->lockForUpdate() : $results)->first();
+            if (!$result || !$result->verified_at) {
+                $this->invalid('formula', 'formula_dependency_unverified');
+            }
+            $values[$dependency['code']] = $result->value;
+            $snapshot[] = [
+                'code' => $dependency['code'],
+                'test_id' => (int) $dependency['test_id'],
+                'item_id' => (int) $source->id,
+                'result_id' => (int) $result->id,
+                'revision' => (int) $result->revision,
+                'version' => (int) $result->version,
+                'value' => $result->value,
+            ];
+        }
+
+        return HealthLabFormula::evaluate($definition, $values, $snapshot) + ['snapshot' => $snapshot];
     }
 
     private function lockedSpecimen(HealthLabOrderItem $item, int $specimenId): HealthLabSpecimen
@@ -379,6 +602,11 @@ class HealthLabWorkflow
             'meta' => ['order_item_id' => $itemId],
             'sensitive' => true,
         ]);
+    }
+
+    private function criticalNotificationType(HealthLabResult $result): string
+    {
+        return 'health_lab_critical_'.$result->id.'_revision_'.$result->revision;
     }
 
     private function invalid(string $field, string $message): never

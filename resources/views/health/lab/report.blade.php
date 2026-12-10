@@ -25,8 +25,11 @@
         <div class="test">
             <h2>{{ $line['item']->test_name }} <bdi>{{ $line['item']->test_code }}</bdi></h2>
             <p>{!! nl2br(e($result->value)) !!} {{ $result->unit }}</p>
-            @if($result->reference)
+            @if(filled($result->reference))
                 <p>{{ __('lab_workflow.reference') }} {{ $result->reference }}</p>
+            @endif
+            @if($result->interpretation)
+                <p><strong>{{ __('lab_workflow.interpretation_'.$result->interpretation) }}</strong></p>
             @endif
             <p class="meta">{{ __('lab_workflow.verified_result', ['number' => $result->revision]) }} · {{ $result->verifier_name }} · <bdi>{{ $result->verified_at->format('Y-m-d H:i') }}</bdi></p>
             @if($result->amendment_reason)

@@ -15,6 +15,7 @@ use App\Models\PricingPlan;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Services\HealthAccessService;
+use App\Services\HealthLabReferenceRange;
 use App\Services\HealthModuleService;
 use App\Services\HealthScopeService;
 use App\Support\NestErps;
@@ -22,6 +23,7 @@ use App\Support\PosLocale;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -133,14 +135,15 @@ class HealthLabWorkflowTest extends TestCase
         $this->postJson(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 1])->assertForbidden();
 
         $this->post(route('health.lab.orders.result', $args), array_replace($result, [
-            'expected_revision' => 1, 'expected_version' => 1, 'value' => 'Edited synthetic value',
+            'expected_revision' => 1, 'expected_version' => 1, 'value' => 'Edited synthetic value', 'reference' => '0',
         ]))->assertRedirect($orderUrl);
         $this->postJson(route('health.lab.orders.result', $args), array_replace($result, [
             'expected_revision' => 1, 'expected_version' => 1, 'value' => 'Superseded edit',
         ]))->assertUnprocessable()->assertJsonValidationErrors('expected_revision');
 
         $this->actingAs($verifier, 'health');
-        $this->get($orderUrl)->assertOk()->assertSee('Edited synthetic value')->assertSee('Verify result');
+        $this->get($orderUrl)->assertOk()->assertSee('Edited synthetic value')->assertSee('Verify result')
+            ->assertSee(__('lab_workflow.reference').' 0');
         $this->postJson(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 1])
             ->assertUnprocessable()->assertJsonValidationErrors('result');
         $this->post(route('health.lab.orders.verify', $args), ['result_id' => $draft->id, 'result_version' => 2])->assertRedirect($orderUrl);
@@ -167,6 +170,7 @@ class HealthLabWorkflowTest extends TestCase
             $fallbackPrint = $this->get($report)->assertOk()
                 ->assertSee('dir="rtl"', false)->assertSee('Edited synthetic value')
                 ->assertSee(__('lab_workflow.report', [], PosLocale::URDU_SCRIPT))
+                ->assertSee(__('lab_workflow.reference', [], PosLocale::URDU_SCRIPT).' 0')
                 ->assertSee('window.print()', false);
             $this->assertStringContainsString('no-store', (string) $fallbackPrint->headers->get('Cache-Control'));
 
@@ -776,6 +780,488 @@ class HealthLabWorkflowTest extends TestCase
         $this->assertDatabaseCount('health_lab_orders', 0);
         $this->post(route('health.lab.orders.store'), $request + ['collection_centre_id' => $centres['MAIN']])->assertRedirect();
         $this->assertDatabaseHas('health_lab_orders', ['company_id' => $company->id, 'branch_id' => $main->id, 'collection_centre_code' => 'MAIN']);
+    }
+
+    public function test_validated_numeric_ranges_are_tenant_scoped_frozen_and_interpreted_exactly(): void
+    {
+        $company = $this->makeWorkspace('lab', 'RANGE-LAB');
+        $foreign = $this->makeWorkspace('lab', 'RANGE-FOREIGN');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $foreignOwner = $this->staff($foreign, HealthAccessService::ROLE_OWNER);
+        $technician = $this->staff($company, 'health_lab_tech');
+        $verifier = $this->staff($company, 'health_lab_supervisor');
+        $patient = $this->patient($company, 'RANGE-001');
+        $catalogue = route('health.lab.catalogue');
+        $form = [
+            'code' => 'range-demo',
+            'name' => 'Synthetic numeric range',
+            'price' => '250.00',
+            'range_low' => '10',
+            'range_high' => '20',
+            'critical_low' => '5',
+            'critical_high' => '30',
+            'range_unit' => 'mmol/L',
+            'is_active' => true,
+        ];
+
+        $this->actingAs($owner, 'health');
+        $this->postJson(route('health.lab.catalogue.store'), array_replace($form, ['range_high' => '9']))
+            ->assertUnprocessable()->assertJsonValidationErrors('range_high');
+        $this->postJson(route('health.lab.catalogue.store'), array_replace($form, ['critical_high' => '20']))
+            ->assertUnprocessable()->assertJsonValidationErrors('critical_high');
+        $this->post(route('health.lab.catalogue.store'), $form)->assertRedirect($catalogue);
+
+        $test = HealthLabTest::query()->sole();
+        $this->assertSame([
+            'low' => '10', 'high' => '20', 'critical_low' => '5', 'critical_high' => '30', 'unit' => 'mmol/L',
+        ], $test->reference_range);
+        $this->get($catalogue)->assertOk()->assertSee('10–20')->assertSee('mmol/L');
+
+        $this->actingAs($foreignOwner, 'health');
+        $this->getJson(route('health.lab.catalogue.edit', $test))->assertNotFound();
+
+        $this->actingAs($owner, 'health');
+        $this->post(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id,
+            'test_ids' => [$test->id],
+            'request_key' => (string) Str::uuid(),
+        ])->assertRedirect();
+        $order = HealthLabOrder::query()->sole();
+        $item = $order->items()->sole();
+        $specimen = $item->specimens()->sole();
+        $this->assertSame($test->reference_range, $item->reference_range);
+
+        $this->patch(route('health.lab.catalogue.update', $test), array_replace($form, [
+            'range_low' => '100', 'range_high' => '200', 'critical_low' => '50', 'critical_high' => '300',
+        ]))->assertRedirect($catalogue);
+        $this->assertSame('10', $item->fresh()->reference_range['low']);
+
+        $this->actingAs($technician, 'health');
+        $args = [$order, $item];
+        $this->post(route('health.lab.orders.collect', $args), ['specimen_id' => $specimen->id])->assertRedirect();
+        $this->postJson(route('health.lab.orders.result', $args), [
+            'specimen_id' => $specimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+            'value' => 'not numeric',
+        ])->assertUnprocessable()->assertJsonValidationErrors('value');
+        $this->post(route('health.lab.orders.result', $args), [
+            'specimen_id' => $specimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+            'value' => '30',
+            'unit' => 'wrong unit',
+            'reference' => 'wrong range',
+        ])->assertRedirect();
+
+        $result = $item->results()->sole();
+        $this->assertSame('critical_high', $result->interpretation);
+        $this->assertSame('mmol/L', $result->unit);
+        $this->assertSame('10 – 20', $result->reference);
+        $show = route('health.lab.orders.show', $order);
+        $this->get($show)->assertOk()->assertSee('Critical high result');
+
+        $this->actingAs($verifier, 'health');
+        $this->post(route('health.lab.orders.verify', $args), [
+            'result_id' => $result->id,
+            'result_version' => 1,
+        ])->assertRedirect($show);
+        $this->assertDatabaseHas('notifications', [
+            'company_id' => $company->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'read' => false,
+        ]);
+        DB::table('notifications')->insert([
+            'company_id' => $foreign->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'title' => 'Synthetic foreign collision',
+            'message' => 'Must remain tenant isolated.',
+            'read' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->get($show)->assertOk()
+            ->assertSee('Verified critical result')
+            ->assertSee('Acknowledge critical result');
+        $this->get(route('health.dashboard'))->assertOk()
+            ->assertSee('Critical laboratory result requires acknowledgement')
+            ->assertSee($order->order_no)
+            ->assertDontSee($patient->name);
+
+        $acknowledgement = route('health.lab.orders.critical-acknowledgement', $args);
+        $acknowledgementData = ['result_id' => $result->id, 'result_version' => 1];
+        $this->actingAs($foreignOwner, 'health')->postJson($acknowledgement, $acknowledgementData)->assertNotFound();
+        $this->actingAs($technician, 'health')->post($acknowledgement, $acknowledgementData)->assertForbidden();
+        $this->actingAs($verifier, 'health')->postJson($acknowledgement, array_replace(
+            $acknowledgementData,
+            ['result_version' => 2]
+        ))->assertUnprocessable()->assertJsonValidationErrors('result');
+        $this->actingAs($verifier, 'health')->post($acknowledgement, $acknowledgementData)->assertRedirect($show);
+        $result->refresh();
+        $this->assertNotNull($result->critical_acknowledged_at);
+        $this->assertSame($verifier->id, $result->critical_acknowledged_by);
+        $this->assertSame($verifier->name, $result->critical_acknowledger_name);
+        $this->assertDatabaseHas('notifications', [
+            'company_id' => $company->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'read' => true,
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'company_id' => $foreign->id,
+            'type' => 'health_lab_critical_'.$result->id.'_revision_1',
+            'read' => false,
+        ]);
+        $this->assertDatabaseHas('health_audit_events', [
+            'company_id' => $company->id,
+            'event' => 'lab.critical_acknowledged',
+        ]);
+        $this->post($acknowledgement, $acknowledgementData)->assertRedirect($show);
+        $this->assertSame(1, DB::table('notifications')->where('company_id', $company->id)
+            ->where('type', 'health_lab_critical_'.$result->id.'_revision_1')->count());
+        $this->assertSame(1, DB::table('health_audit_events')
+            ->where('company_id', $company->id)->where('event', 'lab.critical_acknowledged')->count());
+        $this->get($show)->assertOk()->assertSee('Acknowledged by '.$verifier->name);
+        $this->get(route('health.dashboard'))->assertOk()
+            ->assertDontSee('Critical laboratory result requires acknowledgement');
+
+        $this->actingAs($technician, 'health')->post(route('health.lab.orders.result', $args), [
+            'specimen_id' => $specimen->id,
+            'expected_revision' => 1,
+            'expected_version' => 1,
+            'value' => '15',
+            'amendment_reason' => 'Synthetic corrected reading',
+        ])->assertRedirect();
+        $normal = $item->results()->first();
+        $this->assertSame(2, $normal->revision);
+        $this->assertSame('normal', $normal->interpretation);
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', $args), [
+            'result_id' => $normal->id,
+            'result_version' => 1,
+        ])->assertRedirect($show);
+        $this->assertDatabaseMissing('notifications', [
+            'company_id' => $company->id,
+            'type' => 'health_lab_critical_'.$normal->id.'_revision_2',
+        ]);
+        $this->postJson($acknowledgement, [
+            'result_id' => $normal->id,
+            'result_version' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors('result');
+        $this->get(route('health.lab.orders.report', $order))->assertOk();
+    }
+
+    public function test_age_and_sex_ranges_use_exact_demographics_freeze_boundaries_and_fail_closed(): void
+    {
+        Carbon::setTestNow('2026-12-07 10:00:00');
+        try {
+            $company = $this->makeWorkspace('lab', 'DEMOGRAPHIC-RANGE');
+            $foreign = $this->makeWorkspace('lab', 'DEMOGRAPHIC-FOREIGN');
+            $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+            $minor = $this->patient($company, 'DEM-17');
+            $minor->update(['gender' => 'male', 'date_of_birth' => '2008-12-08']);
+            $adult = $this->patient($company, 'DEM-18');
+            $adult->update(['gender' => 'male', 'date_of_birth' => '2008-12-07']);
+            $approximate = $this->patient($company, 'DEM-APPROX');
+            $approximate->update(['gender' => 'male', 'age_years' => 18, 'date_of_birth' => null]);
+            $unsupported = $this->patient($company, 'DEM-OTHER');
+            $unsupported->update(['gender' => 'other', 'date_of_birth' => '2000-01-01']);
+            $missingSex = $this->patient($company, 'DEM-NO-SEX');
+            $missingSex->update(['gender' => null, 'date_of_birth' => '2000-01-01']);
+            $legacyPatient = $this->patient($company, 'DEM-LEGACY');
+            $foreignTest = HealthLabTest::withoutGlobalScopes()->create([
+                'company_id' => $foreign->id,
+                'code' => 'FOREIGN-RANGE',
+                'name' => 'Foreign demographic test',
+                'price_paisa' => 100,
+                'reference_range' => ['low' => '1', 'high' => '2', 'critical_low' => null, 'critical_high' => null, 'unit' => 'x'],
+                'is_active' => true,
+            ]);
+
+            $rules = [
+                ['sex' => 'male', 'min_age_years' => '0', 'max_age_years' => '17', 'low' => '10', 'high' => '20', 'critical_low' => '5', 'critical_high' => '25'],
+                ['sex' => 'male', 'min_age_years' => '18', 'max_age_years' => '64', 'low' => '20', 'high' => '30', 'critical_low' => '15', 'critical_high' => '35'],
+                ['sex' => 'female', 'min_age_years' => '0', 'max_age_years' => '130', 'low' => '12', 'high' => '22', 'critical_low' => '6', 'critical_high' => '28'],
+            ];
+            $form = [
+                'code' => 'demographic-demo',
+                'name' => 'Synthetic demographic range',
+                'price' => '100.00',
+                'range_low' => '1',
+                'range_high' => '99',
+                'critical_low' => '0',
+                'critical_high' => '100',
+                'range_unit' => 'mmol/L',
+                'demographic_rules' => $rules,
+                'is_active' => true,
+            ];
+
+            $this->actingAs($owner, 'health');
+            $overlap = $rules;
+            $overlap[1]['min_age_years'] = '17';
+            $this->postJson(route('health.lab.catalogue.store'), array_replace($form, ['demographic_rules' => $overlap]))
+                ->assertUnprocessable()->assertJsonValidationErrors('demographic_rules');
+            $this->post(route('health.lab.catalogue.store'), $form)->assertRedirect(route('health.lab.catalogue'));
+            $test = HealthLabTest::query()->where('code', 'DEMOGRAPHIC-DEMO')->sole();
+            $this->assertCount(3, $test->reference_range['demographic_rules']);
+            $this->get(route('health.lab.catalogue'))->assertOk()->assertSee('3 demographic rules');
+
+            foreach ([$minor, $adult] as $patient) {
+                $this->post(route('health.lab.orders.store'), [
+                    'patient_id' => $patient->id,
+                    'test_ids' => [$test->id],
+                    'request_key' => (string) Str::uuid(),
+                ])->assertRedirect();
+            }
+            $minorItem = HealthLabOrder::query()->where('health_patient_id', $minor->id)->sole()->items()->sole();
+            $adultItem = HealthLabOrder::query()->where('health_patient_id', $adult->id)->sole()->items()->sole();
+            $this->assertSame('10', $minorItem->reference_range['low']);
+            $this->assertSame(17, $minorItem->reference_range['demographic_rule']['age_years_at_order']);
+            $this->assertSame('20', $adultItem->reference_range['low']);
+            $this->assertSame(18, $adultItem->reference_range['demographic_rule']['age_years_at_order']);
+            $this->assertArrayNotHasKey('demographic_rules', $adultItem->reference_range);
+            $this->assertArrayNotHasKey('date_of_birth', $adultItem->reference_range['demographic_rule']);
+            $this->assertSame([
+                'interpretation' => 'critical_high', 'reference' => '20 – 30', 'unit' => 'mmol/L',
+            ], HealthLabReferenceRange::interpret($adultItem->reference_range, '35'));
+
+            $changed = $rules;
+            $changed[1] = array_replace($changed[1], ['low' => '200', 'high' => '300', 'critical_low' => '150', 'critical_high' => '350']);
+            $this->patch(route('health.lab.catalogue.update', $test), array_replace($form, [
+                'demographic_rules' => $changed,
+            ]))->assertRedirect(route('health.lab.catalogue'));
+            $this->assertSame('20', $adultItem->fresh()->reference_range['low']);
+
+            foreach ([$approximate, $unsupported, $missingSex] as $patient) {
+                $this->postJson(route('health.lab.orders.store'), [
+                    'patient_id' => $patient->id,
+                    'test_ids' => [$test->id],
+                    'request_key' => (string) Str::uuid(),
+                ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+            }
+            $this->postJson(route('health.lab.orders.store'), [
+                'patient_id' => $adult->id,
+                'test_ids' => [$foreignTest->id],
+                'request_key' => (string) Str::uuid(),
+            ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+            $this->assertDatabaseCount('health_lab_orders', 2);
+
+            $legacyForm = array_replace($form, [
+                'code' => 'legacy-generic', 'name' => 'Legacy generic range', 'demographic_rules' => [],
+            ]);
+            $this->post(route('health.lab.catalogue.store'), $legacyForm)->assertRedirect(route('health.lab.catalogue'));
+            $legacy = HealthLabTest::query()->where('code', 'LEGACY-GENERIC')->sole();
+            $this->post(route('health.lab.orders.store'), [
+                'patient_id' => $legacyPatient->id,
+                'test_ids' => [$legacy->id],
+                'request_key' => (string) Str::uuid(),
+            ])->assertRedirect();
+            $legacyItem = HealthLabOrder::query()->where('health_patient_id', $legacyPatient->id)->sole()->items()->sole();
+            $this->assertSame($legacy->reference_range, $legacyItem->reference_range);
+            $this->assertArrayNotHasKey('demographic_rule', $legacyItem->reference_range);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_derived_formula_freezes_sources_requires_verified_inputs_and_blocks_stale_reports(): void
+    {
+        $company = $this->makeWorkspace('lab', 'FORMULA-LAB');
+        $foreign = $this->makeWorkspace('lab', 'FORMULA-FOREIGN');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $technician = $this->staff($company, 'health_lab_tech');
+        $verifier = $this->staff($company, 'health_lab_supervisor');
+        $patient = $this->patient($company, 'FORMULA-001');
+        HealthLabTest::withoutGlobalScopes()->create([
+            'company_id' => $foreign->id,
+            'code' => 'FOREIGN',
+            'name' => 'Foreign source',
+            'price_paisa' => 100,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($owner, 'health');
+        foreach ([['A', 'Synthetic source A'], ['102', 'Synthetic source 102']] as [$code, $name]) {
+            $this->post(route('health.lab.catalogue.store'), [
+                'code' => $code, 'name' => $name, 'price' => '10.00', 'is_active' => true,
+            ])->assertRedirect(route('health.lab.catalogue'));
+        }
+        $this->postJson(route('health.lab.catalogue.store'), [
+            'code' => 'BAD', 'name' => 'Foreign formula', 'price' => '10.00',
+            'formula_expression' => '{FOREIGN} + 1', 'formula_scale' => 2, 'is_active' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('formula_expression');
+
+        $this->post(route('health.lab.catalogue.store'), [
+            'code' => 'DERIVED', 'name' => 'Synthetic derived result', 'price' => '15.00',
+            'range_low' => '5', 'range_high' => '12', 'critical_low' => '2', 'critical_high' => '20',
+            'range_unit' => 'mmol/L',
+            'formula_expression' => '({A} + {102}) / 2', 'formula_scale' => 2, 'formula_unit' => 'mmol/L',
+            'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+        $tests = HealthLabTest::query()->whereIn('code', ['A', '102', 'DERIVED'])->get()->keyBy('code');
+        $derived = $tests['DERIVED'];
+        $this->assertSame([['code' => 'A', 'test_id' => $tests['A']->id], ['code' => '102', 'test_id' => $tests['102']->id]],
+            $derived->formula_definition['dependencies']);
+        $this->get(route('health.lab.catalogue'))->assertOk()
+            ->assertSee('Derived formula')->assertSee('({A} + {102}) / 2');
+
+        $this->postJson(route('health.lab.catalogue.store'), [
+            'code' => 'NESTED', 'name' => 'Nested formula', 'price' => '10.00',
+            'formula_expression' => '{DERIVED} + 1', 'formula_scale' => 2, 'is_active' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('formula_expression');
+        $this->postJson(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id,
+            'test_ids' => [$derived->id],
+            'request_key' => (string) Str::uuid(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+
+        // A catalogue rename must not freeze a formula whose displayed source
+        // code no longer identifies the selected test. Other tenants are never
+        // consulted while resolving the frozen dependency IDs.
+        $this->patch(route('health.lab.catalogue.update', $tests['A']), [
+            'code' => 'A-RENAMED', 'name' => 'Synthetic source A', 'price' => '10.00', 'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+        $this->postJson(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id,
+            'test_ids' => $tests->pluck('id')->all(),
+            'request_key' => (string) Str::uuid(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('test_ids');
+        $this->assertDatabaseCount('health_lab_orders', 0);
+        $this->patch(route('health.lab.catalogue.update', $tests['A']), [
+            'code' => 'A', 'name' => 'Synthetic source A', 'price' => '10.00', 'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+
+        $this->post(route('health.lab.orders.store'), [
+            'patient_id' => $patient->id,
+            'test_ids' => $tests->pluck('id')->all(),
+            'request_key' => (string) Str::uuid(),
+        ])->assertRedirect();
+        $order = HealthLabOrder::query()->sole();
+        $items = $order->items()->get()->keyBy('test_code');
+        $formulaItem = $items['DERIVED'];
+        $this->assertSame($derived->formula_definition, $formulaItem->formula_definition);
+
+        $this->patch(route('health.lab.catalogue.update', $derived), [
+            'code' => 'DERIVED', 'name' => 'Synthetic derived result', 'price' => '15.00',
+            'formula_expression' => '{A} + {102}', 'formula_scale' => 3, 'formula_unit' => 'changed',
+            'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+        $this->assertSame('({A} + {102}) / 2', $formulaItem->fresh()->formula_definition['expression']);
+
+        $this->actingAs($technician, 'health');
+        foreach ($items as $item) {
+            $specimen = $item->specimens()->sole();
+            $this->post(route('health.lab.orders.collect', [$order, $item]), [
+                'specimen_id' => $specimen->id,
+            ])->assertRedirect();
+        }
+        $formulaSpecimen = $formulaItem->specimens()->sole();
+        $formulaRoute = route('health.lab.orders.formula', [$order, $formulaItem]);
+        $this->postJson(route('health.lab.orders.result', [$order, $formulaItem]), [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+            'value' => '99',
+        ])->assertUnprocessable()->assertJsonValidationErrors('value');
+        $this->postJson($formulaRoute, [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+        ])->assertUnprocessable()->assertJsonValidationErrors('formula');
+
+        foreach (['A' => '10', '102' => '4'] as $code => $value) {
+            $item = $items[$code];
+            $specimen = $item->specimens()->sole();
+            $this->post(route('health.lab.orders.result', [$order, $item]), [
+                'specimen_id' => $specimen->id,
+                'expected_revision' => 0,
+                'expected_version' => 0,
+                'value' => $value,
+            ])->assertRedirect();
+            $draft = $item->results()->sole();
+            $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $item]), [
+                'result_id' => $draft->id,
+                'result_version' => 1,
+            ])->assertRedirect();
+            $this->actingAs($technician, 'health');
+        }
+
+        $calculation = [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 0,
+            'expected_version' => 0,
+        ];
+        $this->post($formulaRoute, $calculation)->assertRedirect();
+        $formula = $formulaItem->results()->sole();
+        $this->assertSame('7.00', $formula->value);
+        $this->assertSame('mmol/L', $formula->unit);
+        $this->assertSame('normal', $formula->interpretation);
+        $snapshot = json_encode($formula->formula_snapshot, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString($patient->name, $snapshot);
+        $this->assertStringNotContainsString($patient->mrn, $snapshot);
+        $this->assertStringNotContainsString('date_of_birth', $snapshot);
+        $this->post($formulaRoute, array_replace($calculation, [
+            'expected_revision' => 1, 'expected_version' => 1,
+        ]))->assertRedirect();
+        $this->assertSame(1, $formulaItem->results()->count());
+        $this->assertSame(1, $formula->fresh()->version);
+
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $formulaItem]), [
+            'result_id' => $formula->id, 'result_version' => 1,
+        ])->assertRedirect();
+        $report = route('health.lab.orders.report', $order);
+        $this->get($report)->assertOk();
+
+        $this->actingAs($technician, 'health');
+        $sourceA = $items['A'];
+        $this->post(route('health.lab.orders.result', [$order, $sourceA]), [
+            'specimen_id' => $sourceA->specimens()->sole()->id,
+            'expected_revision' => 1, 'expected_version' => 1, 'value' => '14',
+            'amendment_reason' => 'Synthetic corrected source A',
+        ])->assertRedirect();
+        $sourceARevision = $sourceA->results()->first();
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $sourceA]), [
+            'result_id' => $sourceARevision->id, 'result_version' => 1,
+        ])->assertRedirect();
+        $this->get($report)->assertStatus(409);
+
+        $this->actingAs($technician, 'health')->post($formulaRoute, [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 1, 'expected_version' => 1,
+            'amendment_reason' => 'Source A was corrected',
+        ])->assertRedirect();
+        $formulaRevision = $formulaItem->results()->first();
+        $this->assertSame(2, $formulaRevision->revision);
+        $this->assertSame('9.00', $formulaRevision->value);
+
+        $sourceB = $items['102'];
+        $this->post(route('health.lab.orders.result', [$order, $sourceB]), [
+            'specimen_id' => $sourceB->specimens()->sole()->id,
+            'expected_revision' => 1, 'expected_version' => 1, 'value' => '6',
+            'amendment_reason' => 'Synthetic corrected source 102',
+        ])->assertRedirect();
+        $sourceBRevision = $sourceB->results()->first();
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $sourceB]), [
+            'result_id' => $sourceBRevision->id, 'result_version' => 1,
+        ])->assertRedirect();
+        $this->postJson(route('health.lab.orders.verify', [$order, $formulaItem]), [
+            'result_id' => $formulaRevision->id, 'result_version' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors('result');
+
+        $this->actingAs($technician, 'health')->post($formulaRoute, [
+            'specimen_id' => $formulaSpecimen->id,
+            'expected_revision' => 2, 'expected_version' => 1,
+            'amendment_reason' => 'Source 102 was corrected',
+        ])->assertRedirect();
+        $formulaRevision->refresh();
+        $this->assertSame(2, $formulaRevision->version);
+        $this->assertSame('10.00', $formulaRevision->value);
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $formulaItem]), [
+            'result_id' => $formulaRevision->id, 'result_version' => 2,
+        ])->assertRedirect();
+        $this->get($report)->assertOk();
+        $this->assertDatabaseHas('health_audit_events', [
+            'company_id' => $company->id,
+            'event' => 'lab.formula_calculated',
+        ]);
     }
 
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company

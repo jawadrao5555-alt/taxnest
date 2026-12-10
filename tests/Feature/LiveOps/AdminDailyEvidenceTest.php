@@ -292,6 +292,31 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_invalid_collector_dates_cannot_hide_a_gap_and_utc_markers_still_work(): void
+    {
+        $day = \Illuminate\Support\Carbon::parse('2026-03-03 00:00:00', 'Asia/Karachi');
+        $this->travelTo($day->copy()->addMinutes(10));
+        try {
+            $key = 'live_ops_platform_samples_started_at';
+            $service = app(\App\Services\LiveOps\PlatformSamples::class);
+            app('cache')->store()->put('live-ops.samples.2026-03-03', [[
+                'time' => '00:01', 'worker' => 'current', 'scheduler' => 'current', 'mail' => 'unknown', 'ping' => 1,
+            ]]);
+            foreach (['2026-02-31T00:05:00+05:00', 'now', '2026-03-03 +5 minutes'] as $invalid) {
+                \App\Models\SystemSetting::set($key, $invalid);
+                $row = $service->history($day, $day)[0];
+                $this->assertSame([2, 1, 1], [$row['expected'], $row['observed'], $row['missing']], $invalid);
+                $this->assertSame($invalid, \App\Models\SystemSetting::get($key));
+            }
+
+            \App\Models\SystemSetting::set($key, '2026-03-02T19:05:00Z');
+            $row = $service->history($day, $day)[0];
+            $this->assertSame([1, 0, 1], [$row['expected'], $row['observed'], $row['missing']]);
+        } finally {
+            $this->travelBack();
+        }
+    }
+
     public function test_future_collector_marker_cannot_hide_retained_readings_or_gaps(): void
     {
         $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');

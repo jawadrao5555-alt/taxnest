@@ -170,6 +170,14 @@ final class PlatformSamples
         }
 
         try {
+            // A start marker is a fixed instant. PHP can silently roll an
+            // impossible date forward or resolve relative text on every read.
+            $parts = date_parse($raw);
+            if ($parts['warning_count'] || $parts['error_count'] || isset($parts['relative'])
+                || in_array(false, [$parts['year'], $parts['month'], $parts['day'], $parts['hour'], $parts['minute']], true)) {
+                return null;
+            }
+
             return Carbon::parse($raw, 'Asia/Karachi')->timezone('Asia/Karachi');
         } catch (Throwable) {
             return null;

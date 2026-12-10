@@ -164,11 +164,18 @@ class AgentController extends Controller
         if (!$uid || !self::deviceRoutingReady()) {
             return;
         }
-        $throttleKey = 'agent_device_beat_' . $company->id . '_' . md5($uid);
-        if (empty($extra) && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
-            return; // plain last-seen beat already written recently
-        }
         try {
+            // The registry is best-effort telemetry. A schema lookup can fail
+            // during a deploy or DB interruption; it must not fail the agent's
+            // heartbeat or its pending print/sync work.
+            $supportsMonitoring = \Illuminate\Support\Facades\Schema::hasColumn('pos_agent_devices', 'monitoring');
+            $throttleKey = 'agent_device_beat_' . $company->id . '_' . md5($uid);
+            $hasDeviceMonitoring = $supportsMonitoring
+                && (is_array($request->input('agent_diagnostics')) || $request->filled('update_target'));
+            if (empty($extra) && !$hasDeviceMonitoring
+                && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
+                return; // plain last-seen beat already written recently
+            }
             $attrs = ['last_seen_at' => now()] + $extra;
             if ($request->has('local_fbr_ims') && \Illuminate\Support\Facades\Schema::hasColumn('pos_agent_devices', 'local_fbr_ims')) {
                 $candidates = [];
@@ -192,6 +199,12 @@ class AgentController extends Controller
                 $attrs['name'] = mb_substr($pcName, 0, 60);
             }
             $previous = \App\Models\PosAgentDevice::where('company_id', $company->id)->where('device_uid', $uid)->first();
+            if ($supportsMonitoring) {
+                $monitoring = $this->deviceMonitoringTelemetry($request, $previous?->monitoring);
+                if ($monitoring !== null) {
+                    $attrs['monitoring'] = $monitoring;
+                }
+            }
             if ($previous?->last_seen_at && $previous->last_seen_at->lt(now()->subSeconds(120))) {
                 \App\Services\PrintJobEvidence::record($company->id, 'device_seen_after_gap', null, null,
                     ['device_uid' => $uid, 'gap_seconds' => (int) $previous->last_seen_at->diffInSeconds(now()), 'agent_version' => $attrs['agent_version'] ?? $previous->agent_version]);
@@ -212,6 +225,58 @@ class AgentController extends Controller
             // Unique-key race between two first beats, or transient DB issue —
             // the next beat self-heals. Never block the agent call.
         }
+    }
+
+    /**
+     * Bounded, non-sensitive per-counter observations. Omitted or invalid
+     * fields retain the last useful value: a later heartbeat from one counter
+     * must not erase its own sync/update diagnosis, and the company/device
+     * unique key prevents it from overwriting another counter.
+     */
+    private function deviceMonitoringTelemetry(Request $request, mixed $previous): ?array
+    {
+        $monitoring = is_array($previous) ? $previous : [];
+        $changed = false;
+        $diagnostics = $request->input('agent_diagnostics');
+
+        if (is_array($diagnostics)) {
+            $monitoring['reported_at'] = now()->toIso8601String();
+            $queue = is_array($diagnostics['queue'] ?? null) ? $diagnostics['queue'] : [];
+            if (array_key_exists('pending_callbacks', $queue)) {
+                $pendingCallbacks = $queue['pending_callbacks'];
+                if ((is_int($pendingCallbacks) && $pendingCallbacks >= 0)
+                    || (is_string($pendingCallbacks) && preg_match('/^\d+$/D', $pendingCallbacks))) {
+                    $monitoring['pending_callbacks'] = min(100000, (int) $pendingCallbacks);
+                }
+            }
+            $lastSync = $this->safeAgentDiagnosticTime($queue['last_sync_at'] ?? null);
+            if ($lastSync !== null) {
+                $monitoring['last_successful_sync_at'] = $lastSync;
+            }
+            $changed = true;
+        }
+
+        if ($request->filled('update_target')) {
+            $attemptedAt = $this->safeAgentDiagnosticTime($request->input('update_attempted_at'))
+                ?: now()->toIso8601String();
+            $monitoring['update'] = [
+                'target' => mb_substr((string) $request->input('update_target'), 0, 32),
+                'stage' => $request->filled('update_stage')
+                    ? mb_substr((string) $request->input('update_stage'), 0, 40)
+                    : null,
+                'attempted_at' => $attemptedAt,
+            ];
+            $changed = true;
+        } elseif (is_array($monitoring['update'] ?? null)
+            && !empty($monitoring['update']['target'])
+            && preg_match('/^v?(\d+)\.(\d+)\.(\d+)/', trim((string) $request->input('version')), $current)
+            && preg_match('/^v?(\d+)\.(\d+)\.(\d+)/', trim((string) $monitoring['update']['target']), $target)
+            && version_compare("{$current[1]}.{$current[2]}.{$current[3]}", "{$target[1]}.{$target[2]}.{$target[3]}", '>=')) {
+            unset($monitoring['update']);
+            $changed = true;
+        }
+
+        return $changed ? $monitoring : null;
     }
 
     /**
@@ -562,11 +627,18 @@ class AgentController extends Controller
                     'checked_at' => $this->safeAgentDiagnosticTime($fiscal['checked_at'] ?? null),
                 ],
                 'queue' => [
-                    'pending_callbacks' => min(100000, max(0, (int) ($queue['pending_callbacks'] ?? 0))),
+                    'pending_callbacks' => ((is_int($queue['pending_callbacks'] ?? null) && $queue['pending_callbacks'] >= 0)
+                        || (is_string($queue['pending_callbacks'] ?? null) && preg_match('/^\d+$/D', $queue['pending_callbacks'])))
+                        ? min(100000, (int) $queue['pending_callbacks']) : null,
                     'last_sync_at' => $this->safeAgentDiagnosticTime($queue['last_sync_at'] ?? null),
                 ],
             ];
             $this->telemetryMergeJson($company, 'pos_printer_settings', function (array $settings) use ($diagnostics) {
+                // A malformed or omitted queue count is not evidence of zero pending work.
+                $prior = $settings['agent_diagnostics']['queue']['pending_callbacks'] ?? null;
+                if ($diagnostics['queue']['pending_callbacks'] === null && is_int($prior) && $prior >= 0) {
+                    $diagnostics['queue']['pending_callbacks'] = min(100000, $prior);
+                }
                 $settings['agent_diagnostics'] = $diagnostics;
                 return $settings;
             });

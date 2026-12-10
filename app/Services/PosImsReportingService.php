@@ -9,6 +9,9 @@ use Illuminate\Validation\ValidationException;
 /** PRA operational sale + separate IMS fiscal evidence; never an FbrPosTransaction. */
 class PosImsReportingService
 {
+    public const CLAIM_CONFLICT_DEVICE_NOT_ELIGIBLE = 'device_not_eligible';
+    public const CLAIM_CONFLICT_STALE_RECORD = 'stale_or_conflicting_record';
+
     public function profile(int $companyId, ?string $environment = null): PosImsProfile
     {
         abort_unless(PraDiSandboxGate::setupAvailable(),404);
@@ -233,6 +236,30 @@ class PosImsReportingService
             return ['id'=>$r->id,'claim'=>$r->agent_claim,'payload'=>$r->payload,'endpoint'=>$r->snapshot['local_ims_url'],'environment'=>$r->environment];
         });
     }
+
+    /**
+     * Convert a claim 409 into a bounded operational category. This method is
+     * called only after claim() failed and deliberately exposes no assigned
+     * device, endpoint, token, record identity or exception text.
+     */
+    public function claimConflictReason(int $companyId, string $deviceUid): string
+    {
+        $profile = PosImsProfile::query()
+            ->where('company_id', $companyId)
+            ->first(['enabled', 'environment', 'connection_mode', 'device_uid']);
+
+        if (! $profile
+            || ! $profile->enabled
+            || ! in_array($profile->environment, ['sandbox', 'production'], true)
+            || $profile->connection_mode !== 'fiscal_device'
+            || ! is_string($profile->device_uid)
+            || ! hash_equals($profile->device_uid, $deviceUid)) {
+            return self::CLAIM_CONFLICT_DEVICE_NOT_ELIGIBLE;
+        }
+
+        return self::CLAIM_CONFLICT_STALE_RECORD;
+    }
+
     public function callback(int $companyId,int $id,string $deviceUid,string $claim,$response,?string $diagnostic=null,array $responseFields=[]): PosImsSubmission
     {
         $r=PosImsSubmission::where('company_id',$companyId)->findOrFail($id);

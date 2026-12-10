@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('fs');const os=require('os');const path=require('path');
-const {createBridge,localEndpoint,resultOnly}=require('../src/pra-ims-bridge');
+const {createBridge,localEndpoint,resultOnly,claimConflict}=require('../src/pra-ims-bridge');
 const config={serverUrl:'http://127.0.0.1/api/agent',apiKey:'synthetic-agent-key',deviceUid:'synthetic-device'};
 const invoice={id:17,claim:'a'.repeat(64),endpoint:'http://127.0.0.1:8525/api/IMSFiscal/GetInvoiceNumberByModel',payload:{POSID:12345,Items:[]}};
 test('alongside IMS dispatch is one-shot; callback retries are scoped and survive restart',async()=>{
@@ -88,4 +88,25 @@ test('409 slows only conflicting claims, expires and never blocks another termin
  await sync(config);await sync(config);assert.equal(calls,1);
  await sync({...config,deviceUid:'another'});assert.equal(calls,2);
  now=61000;await sync(config);assert.equal(calls,3);
+});
+
+test('409 claim reasons are allowlisted and raw server errors never reach logs',async()=>{
+ const raw='assigned-device=counter-secret; endpoint=http://127.0.0.1:8525/private';
+ assert.equal(claimConflict({response:{status:409,data:{reason:'device_not_eligible'}}}),'device_not_eligible');
+ assert.equal(claimConflict({response:{status:409,data:{reason:raw}}}),'conflict_unclassified');
+ assert.equal(claimConflict({response:{status:422,data:{reason:'device_not_eligible'}}}),null);
+
+ for(const [serverReason,expected] of [
+  ['device_not_eligible','device_not_eligible'],
+  ['stale_or_conflicting_record','stale_or_conflicting_record'],
+  [raw,'conflict_unclassified'],
+ ]) {
+  const logs=[];
+  const sync=createBridge({directory:os.tmpdir(),log:message=>logs.push(message),axios:{post:async()=>{
+   throw Object.assign(new Error(raw),{response:{status:409,data:{reason:serverReason,message:raw}}});
+  }}});
+  await sync({...config,deviceUid:`synthetic-${expected}`});
+  assert.deepEqual(logs,[`FBR alongside PRA: claim paused (${expected}).`]);
+  assert(!logs.join('\n').includes(raw));
+ }
 });

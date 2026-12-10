@@ -56,6 +56,27 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('pos_print_jobs', function (Blueprint $table) {
+            $table->id();
+            $table->string('device_uid', 64)->nullable();
+        });
+
+        Schema::create('pos_agent_devices', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->string('device_uid', 64);
+            $table->string('hostname', 120)->nullable();
+            $table->string('name', 60)->nullable();
+            $table->string('agent_version', 32)->nullable();
+            $table->timestamp('last_seen_at')->nullable();
+            $table->json('printers')->nullable();
+            $table->timestamp('printers_reported_at')->nullable();
+            $table->string('receipt_printer')->nullable();
+            $table->json('monitoring')->nullable();
+            $table->timestamps();
+            $table->unique(['company_id', 'device_uid']);
+        });
+
         // agentUpdateInfo reads the cached GitHub latest-release info —
         // pre-seed the cache so no real HTTP call happens in tests.
         Cache::put('taxnest_agent_latest_release', ['tag' => null, 'assets' => [], 'available' => false, 'reason' => 'release_unavailable'], 600);
@@ -228,6 +249,136 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
         $settings = (array) $company->fresh()->pos_printer_settings;
         $this->assertSame(['receipt_printer' => 'Existing thermal'], $settings);
     }
+
+    public function test_each_counter_retains_its_own_bounded_sync_and_update_observations(): void
+    {
+        $company = $this->makeCompany([
+            'agent_update_target' => null,
+            'agent_update_stage' => null,
+            'agent_update_error' => null,
+            'agent_update_at' => null,
+        ]);
+        $other = $this->makeCompany([
+            'name' => 'Other Tenant',
+            'agent_api_key' => 'other-device-monitoring-key',
+            'agent_update_target' => null,
+            'agent_update_stage' => null,
+            'agent_update_error' => null,
+            'agent_update_at' => null,
+        ]);
+
+        $beat = function (string $key, array $payload): void {
+            $this->postJson('/api/agent/heartbeat', $payload, [
+                'Authorization' => 'Bearer '.$key,
+            ])->assertOk();
+        };
+
+        $beat('test-agent-key-1209', [
+            'device_uid' => 'counter-a',
+            'version' => '1.9.0',
+            'update_target' => '2.0.0',
+            'update_stage' => 'download',
+            'update_error' => 'private local path must not enter device monitoring',
+            'update_attempted_at' => '2026-08-01T11:58:00Z',
+            'agent_diagnostics' => [
+                'queue' => ['pending_callbacks' => 4, 'last_sync_at' => '2026-08-01T11:57:00Z'],
+            ],
+        ]);
+        $beat('test-agent-key-1209', [
+            'device_uid' => 'counter-b',
+            'version' => '1.8.0',
+            'agent_diagnostics' => [
+                'queue' => ['pending_callbacks' => 9, 'last_sync_at' => '2026-08-01T10:00:00Z'],
+            ],
+        ]);
+        $beat('other-device-monitoring-key', [
+            'device_uid' => 'counter-a',
+            'version' => '3.0.0',
+            'agent_diagnostics' => [
+                'queue' => ['pending_callbacks' => 1, 'last_sync_at' => '2026-08-01T09:00:00Z'],
+            ],
+        ]);
+
+        $counterA = \App\Models\PosAgentDevice::where('company_id', $company->id)
+            ->where('device_uid', 'counter-a')->firstOrFail();
+        $counterB = \App\Models\PosAgentDevice::where('company_id', $company->id)
+            ->where('device_uid', 'counter-b')->firstOrFail();
+        $otherCounterA = \App\Models\PosAgentDevice::where('company_id', $other->id)
+            ->where('device_uid', 'counter-a')->firstOrFail();
+
+        $this->assertSame(4, $counterA->monitoring['pending_callbacks']);
+        $this->assertSame('2026-08-01T11:57:00+00:00', $counterA->monitoring['last_successful_sync_at']);
+        $this->assertSame('2.0.0', $counterA->monitoring['update']['target']);
+        $this->assertSame('download', $counterA->monitoring['update']['stage']);
+        $this->assertStringNotContainsString('private local path', json_encode($counterA->monitoring));
+        $this->assertSame(9, $counterB->monitoring['pending_callbacks']);
+        $this->assertSame('2026-08-01T10:00:00+00:00', $counterB->monitoring['last_successful_sync_at']);
+        $this->assertSame(1, $otherCounterA->monitoring['pending_callbacks']);
+
+        // Invalid diagnostics retain the last useful value for this device;
+        // they must not coerce to zero or affect another counter or tenant.
+        foreach (['private-marker', -2] as $invalidPendingCallbacks) {
+            $beat('test-agent-key-1209', [
+                'device_uid' => 'counter-a',
+                'version' => '1.9.0',
+                'agent_diagnostics' => [
+                    'queue' => ['pending_callbacks' => $invalidPendingCallbacks],
+                ],
+            ]);
+        }
+        $counterA->refresh();
+        $counterB->refresh();
+        $otherCounterA->refresh();
+        $companySettings = (array) $company->fresh()->pos_printer_settings;
+        $otherSettings = (array) $other->fresh()->pos_printer_settings;
+        $this->assertSame(9, $companySettings['agent_diagnostics']['queue']['pending_callbacks'],
+            'Malformed counter telemetry must not turn the company diagnostic into a false zero.');
+        $this->assertSame(1, $otherSettings['agent_diagnostics']['queue']['pending_callbacks']);
+        $this->assertSame(4, $counterA->monitoring['pending_callbacks']);
+        $this->assertSame(9, $counterB->monitoring['pending_callbacks']);
+        $this->assertSame(1, $otherCounterA->monitoring['pending_callbacks']);
+
+        // A successful update clears only this counter's attempt. Omitting a
+        // new sync timestamp retains its last known successful sync.
+        $beat('test-agent-key-1209', [
+            'device_uid' => 'counter-a',
+            'version' => '2.0.0',
+            'agent_diagnostics' => ['queue' => ['pending_callbacks' => 0]],
+        ]);
+
+        $counterA->refresh();
+        $counterB->refresh();
+        $otherCounterA->refresh();
+        $this->assertSame(0, $counterA->monitoring['pending_callbacks']);
+        $this->assertSame('2026-08-01T11:57:00+00:00', $counterA->monitoring['last_successful_sync_at']);
+        $this->assertArrayNotHasKey('update', $counterA->monitoring);
+        $this->assertSame(9, $counterB->monitoring['pending_callbacks']);
+        $this->assertSame(1, $otherCounterA->monitoring['pending_callbacks']);
+    }
+
+    public function test_monitoring_schema_failure_does_not_fail_agent_heartbeat(): void
+    {
+        $company = $this->makeCompany();
+        Schema::shouldReceive('hasColumn')->andReturnUsing(function (string $table, string $column): bool {
+            if ($table === 'pos_agent_devices' && $column === 'monitoring') {
+                throw new \RuntimeException('transient schema lookup failure');
+            }
+
+            return true;
+        });
+        Schema::shouldReceive('hasTable')->andReturnUsing(
+            fn (string $table): bool => $table === 'pos_agent_devices'
+        );
+
+        $this->postJson('/api/agent/heartbeat', [
+            'device_uid' => 'counter-a',
+            'version' => '1.9.0',
+            'agent_diagnostics' => ['queue' => ['pending_callbacks' => 3]],
+        ], ['Authorization' => 'Bearer test-agent-key-1209'])->assertOk();
+
+        $this->assertNotNull($company->fresh()->agent_last_seen);
+    }
+
     public function test_authenticated_offline_sample_upload_is_durable_idempotent_and_preserves_settings(): void
     {
         (require database_path('migrations/2026_12_22_090000_create_pra_diagnostic_samples.php'))->up();

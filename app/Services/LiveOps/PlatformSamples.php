@@ -104,15 +104,16 @@ final class PlatformSamples
                 $first = $persistedStart?->gt($prior)
                     ? intdiv($persistedStart->hour * 60 + $persistedStart->minute, 5) : 0;
                 for ($slot = 287; $slot >= $first; $slot--) {
-                    if (isset($priorRows[$slot]['uptime'])) {
-                        $uptime = $priorRows[$slot]['uptime'];
+                    $baseline = $this->sampleAt($priorRows, $slot);
+                    if (isset($baseline['uptime'])) {
+                        $uptime = $baseline['uptime'];
                         break;
                     }
                 }
             }
             $completedRows = [];
             for ($i = $startSlot; $i < $finishedSlots && $i < 288; $i++) {
-                $row = $rows[$i] ?? null;
+                $row = $this->sampleAt($rows, $i);
                 if (! $row) {
                     $missing++;
                 } else {
@@ -165,6 +166,33 @@ final class PlatformSamples
         }
     }
 
+    // A damaged cache entry must not count as verified coverage or supply report text.
+    private function sampleAt(array $rows, int $slot): ?array
+    {
+        $row = $rows[$slot] ?? null;
+        $states = ['current', 'stale', 'unknown'];
+        if (! is_array($row) || ! is_string($row['time'] ?? null)
+            || ! preg_match('/\A([01][0-9]|2[0-3]):([0-5][0-9])\z/', $row['time'], $parts)
+            || intdiv((int) $parts[1] * 60 + (int) $parts[2], 5) !== $slot
+            || ! in_array($row['worker'] ?? null, $states, true)
+            || ! in_array($row['scheduler'] ?? null, $states, true)
+            || ! in_array($row['mail'] ?? null, ['failure recorded', 'success recorded', 'unknown'], true)
+            || ! array_key_exists('ping', $row)) {
+            return null;
+        }
+        foreach (['ping', 'load', 'memory', 'disk', 'jobs', 'uptime'] as $field) {
+            $value = $row[$field] ?? null;
+            if ($value !== null && (! is_numeric($value) || ! is_finite((float) $value) || $value < 0)) {
+                if ($field === 'ping') {
+                    return null;
+                }
+                $row[$field] = null;
+            }
+        }
+
+        return $row;
+    }
+
     private function dayRows(string $date): array
     {
         try {
@@ -184,7 +212,7 @@ final class PlatformSamples
             $rows = $knownDays[$date] ?? $this->dayRows($date);
             $last = $offset === 0 ? intdiv($now->hour * 60 + $now->minute, 5) : 287;
             for ($slot = 0; $slot <= $last; $slot++) {
-                if (is_array($rows[$slot] ?? null) && $rows[$slot] !== []) {
+                if ($this->sampleAt($rows, $slot) !== null) {
                     return $day->addMinutes($slot * 5);
                 }
             }

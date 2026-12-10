@@ -267,6 +267,31 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_invalid_samples_cannot_claim_coverage_or_hide_valid_readings(): void
+    {
+        $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');
+        $this->travelTo($today->copy()->addMinutes(10));
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        \App\Models\SystemSetting::set('live_ops_platform_samples_started_at', '2026-12-08T23:55:00+05:00');
+        $cache = app('cache')->store();
+        $row = ['worker' => 'current', 'scheduler' => 'stale', 'mail' => 'unknown', 'ping' => null, 'time' => '00:03'];
+        $cache->put('live-ops.samples.2026-12-08', [287 => ['uptime' => 900]]);
+        $valid = array_replace($row, ['time' => '00:09', 'uptime' => 10, 'jobs' => 0, 'load' => -1]);
+        foreach (['bad', [], ['time' => '00:00'], $valid, array_replace($row, ['worker' => 'private-marker']),
+            array_replace($row, ['mail' => []]), array_replace($row, ['ping' => -1])] as $invalid) {
+            $cache->put('live-ops.samples.2026-12-09', [0 => $invalid, 1 => $valid]);
+            $day = $service->history($today, $today)[0];
+            $this->assertSame([2, 1, 1], [$day['expected'], $day['observed'], $day['missing']]);
+            $this->assertSame('Attention', $day['coverage_status']);
+            $this->assertSame('Unknown', $day['peaks']['Load 1m']);
+            $this->assertSame('0 at 00:09', $day['peaks']['Queued rows']);
+            $this->assertSame('2026-12-09 00:09:00 Asia/Karachi', $day['last_verified_at']);
+            $this->assertStringNotContainsString('private-marker', json_encode($day));
+            $this->assertStringNotContainsString('uptime decreased', json_encode($day));
+        }
+        $this->travelBack();
+    }
+
     public function test_midnight_uptime_drop_is_visible_without_counting_the_prior_day_twice(): void
     {
         $today = \Illuminate\Support\Carbon::parse('2026-12-09 00:00:00', 'Asia/Karachi');

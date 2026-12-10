@@ -528,6 +528,9 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->post($base.'/leave', $leave)->assertRedirect($base.'/leave?view=mine');
         $this->post($base.'/leave', $leave)->assertRedirect();
         $record = HrLeaveRequest::query()->sole();
+        $this->get($base.'/leave')->assertOk()
+            ->assertSee('annual: 0, emergency: 2.')
+            ->assertSee('2027 annual leave balance: 2 calendar days.');
         $this->postJson($base.'/leave', array_replace($leave, ['request_key' => (string) Str::uuid()]))
             ->assertUnprocessable()->assertJsonValidationErrors('starts_on');
         $this->patchJson($base.'/leave/'.$record->id.'/review', ['decision' => 'approved'])->assertForbidden();
@@ -545,6 +548,9 @@ final class HrWorkspaceRuntimeTest extends TestCase
             'request_key' => (string) Str::uuid(), 'emergency' => '0']);
         $this->post($base.'/leave', $next)->assertRedirect();
         $pending = HrLeaveRequest::query()->where('status', 'requested')->sole();
+        $this->get($base.'/leave')->assertOk()
+            ->assertSee('annual: 1, emergency: 0.')
+            ->assertSee('2027 annual leave balance: 2 calendar days.');
         $this->actingAs($manager, 'hr')->patchJson($base.'/leave/'.$pending->id.'/review', ['decision' => 'approved'])
             ->assertRedirect();
         $this->assertSame('approved', $pending->refresh()->status);
@@ -558,6 +564,9 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->actingAs($employee, 'hr')->patch($base.'/leave/'.$excess->id.'/cancel')->assertRedirect();
         $this->patch($base.'/leave/'.$excess->id.'/cancel')->assertRedirect();
         $this->assertSame('cancelled', $excess->refresh()->status);
+        $this->get($base.'/leave')->assertOk()
+            ->assertSee('annual: 0, emergency: 0.')
+            ->assertSee('2027 annual leave balance: 1 calendar day.');
         $this->patchJson($base.'/leave/'.$record->id.'/cancel')->assertUnprocessable()->assertJsonValidationErrors('decision');
         $this->actingAs($owner, 'hr')->postJson($base.'/leave', array_replace($next, [
             'request_key' => (string) Str::uuid(), 'category' => 'unpaid', 'emergency' => '1',

@@ -4,6 +4,25 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · existing Daily Ops sample integrity
+
+Parent e70d9fcde9bcd8ab18ceaeced843f388858dd500 passed 8/8 (48492372332).
+Reviewed #575 f195d5099db0eb0d8dd55c76860933b5b7660be9, 8/8 (48497882603).
+Included only malformed-day capture recovery and per-slot validation for
+the existing history report. Adapted the loop to keep bulk's current-slot
+events, totals and output contract. Peaks now use the same accepted rows.
+Invalid optional metrics are omitted without losing other valid evidence.
+No collector marker, retention change, new board, schema or deployment change.
+
+Two regressions reproduced on the parent. In isolated PHP 8.4 with the
+locked dependencies, Laravel array cache and fixture settings/resources,
+both plus the original worker recovery case passed (12 assertions).
+A separate local read-error injection confirmed no overwrite. Require
+combined CI. Roll back the two PHP files together from the parent by
+forward commit. Cache gaps cannot be reconstructed. Keep #575 open and
+its wider acceptance holds intact. No new customer announcement for this
+internal correction. Existing audience, retry and release holds remain.
+
 ## 10 December · review hotel food outlets in restaurant notices
 
 Bulk-only on e389c117f42e137a31d7b4c4e36f2ee67639adac. AppUpdate includes

@@ -159,6 +159,43 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->assertStringNotContainsString('partial or truncated', implode(' ', $complete['en']['items']));
     }
 
+    public function test_sample_capture_resumes_after_a_malformed_day_without_backfilling_it(): void
+    {
+        $day = \Illuminate\Support\Carbon::parse('2026-12-09', 'Asia/Karachi');
+        $this->travelTo($day->copy()->addMinutes(6));
+        $cache = app('cache')->store();
+        $key = 'live-ops.samples.2026-12-09';
+        $cache->put($key, 'invalid-day');
+        $service = app(\App\Services\LiveOps\PlatformSamples::class);
+        $service->capture();
+        $this->assertSame([1], array_keys($cache->get($key)));
+        $report = $service->history($day, $day)[0];
+        $this->assertSame(1, $report['missing']);
+        $this->assertStringContainsString('00:06', implode(' ', $report['events']));
+        $this->travelBack();
+    }
+
+    public function test_sample_history_uses_only_valid_slots_for_events_and_peaks(): void
+    {
+        $day = \Illuminate\Support\Carbon::parse('2026-12-09', 'Asia/Karachi');
+        $this->travelTo($day->copy()->addMinutes(15));
+        $row = ['worker' => 'current', 'scheduler' => 'current', 'mail' => 'unknown', 'ping' => 1];
+        app('cache')->store()->put('live-ops.samples.2026-12-09', [
+            ['time' => '00:01', 'worker' => 'private-marker', 'memory' => 99] + $row,
+            ['time' => '00:17', 'memory' => 98] + $row,
+            ['time' => '00:11', 'memory' => 120, 'jobs' => 2.5, 'uptime' => 90.5] + $row,
+            ['time' => '00:15', 'memory' => 40, 'jobs' => 0, 'uptime' => 30] + $row,
+            ['time' => '00:20', 'memory' => 97] + $row,
+        ]);
+        $report = app(\App\Services\LiveOps\PlatformSamples::class)->history($day, $day)[0];
+        $this->assertSame(2, $report['missing']);
+        $this->assertSame('40 at 00:15', $report['peaks']['RAM %']);
+        $this->assertSame('0 at 00:15', $report['peaks']['Queued rows']);
+        $this->assertStringNotContainsString('private-marker', json_encode($report));
+        $this->assertStringNotContainsString('uptime decreased', json_encode($report));
+        $this->travelBack();
+    }
+
     public function test_scheduled_history_records_gaps_and_worker_recovery_without_mail_details(): void
     {
         $this->travelTo(now()->startOfDay()->addHour());

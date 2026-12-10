@@ -52,8 +52,41 @@ final class PlatformSamples
         $metrics['scheduler'] = $this->age('scheduler_last_heartbeat', HeartbeatHealth::SCHEDULER_STALE_MINUTES);
         $key = 'live-ops.samples.'.$time->toDateString();
         $rows = Cache::get($key, []);
+        // A failed read must still propagate. Only discard a known malformed day.
+        if (! is_array($rows)) {
+            $rows = [];
+        }
         $rows[intdiv($time->hour * 60 + $time->minute, 5)] = $metrics + ['time' => $time->format('H:i')];
         Cache::put($key, $rows, $time->copy()->addDays(14));
+    }
+
+    // A damaged cache entry must not count as verified coverage or supply report text.
+    private function sampleAt(array $rows, int $slot): ?array
+    {
+        $row = $rows[$slot] ?? null;
+        $states = ['current', 'stale', 'unknown'];
+        if (! is_array($row) || ! is_string($row['time'] ?? null)
+            || ! preg_match('/\A([01][0-9]|2[0-3]):([0-5][0-9])\z/', $row['time'], $parts)
+            || intdiv((int) $parts[1] * 60 + (int) $parts[2], 5) !== $slot
+            || ! in_array($row['worker'] ?? null, $states, true)
+            || ! in_array($row['scheduler'] ?? null, $states, true)
+            || ! in_array($row['mail'] ?? null, ['failure recorded', 'success recorded', 'unknown'], true)
+            || ! array_key_exists('ping', $row)) {
+            return null;
+        }
+        foreach (['ping', 'load', 'memory', 'disk', 'jobs', 'uptime'] as $field) {
+            $value = $row[$field] ?? null;
+            if ($value !== null && (! is_numeric($value) || ! is_finite((float) $value) || $value < 0
+                || (in_array($field, ['memory', 'disk'], true) && $value > 100)
+                || (in_array($field, ['jobs', 'uptime'], true) && floor((float) $value) !== (float) $value))) {
+                if ($field === 'ping') {
+                    return null;
+                }
+                $row[$field] = null;
+            }
+        }
+
+        return $row;
     }
 
     public function history(Carbon $from, Carbon $to): array
@@ -70,10 +103,14 @@ final class PlatformSamples
             $expected = $date < $now->toDateString() ? 288 : ($date === $now->toDateString() ? intdiv($now->hour * 60 + $now->minute, 5) : 0);
             $missing = 0;
             $events = [];
+            $validRows = [];
             $previous = null;
             $uptime = null;
             for ($i = 0; $i <= $expected && $i < 288; $i++) {
-                $row = $rows[$i] ?? null;
+                $row = is_array($rows) ? $this->sampleAt($rows, $i) : null;
+                if ($row !== null) {
+                    $validRows[] = $row;
+                }
                 if (! $row && $i === $expected) {
                     break;
                 }
@@ -90,7 +127,7 @@ final class PlatformSamples
             }
             $peaks = [];
             foreach (['load' => 'Load 1m', 'memory' => 'RAM %', 'disk' => 'Disk %', 'ping' => 'DB ms', 'jobs' => 'Queued rows'] as $field => $label) {
-                $peak = collect($rows)->filter(fn ($row) => is_numeric($row[$field] ?? null))->sortByDesc($field)->first();
+                $peak = collect($validRows)->filter(fn ($row) => is_numeric($row[$field] ?? null))->sortByDesc($field)->first();
                 $peaks[$label] = $peak ? $peak[$field].' at '.$peak['time'] : 'Unknown';
             }
             $days[] = compact('date', 'missing', 'expected', 'peaks') + ['events' => array_slice($events, -50), 'omitted' => max(0, count($events) - 50)];

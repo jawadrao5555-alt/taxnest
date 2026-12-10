@@ -20,10 +20,12 @@ Keep source PRs open. Later releases must compare against landed main.
 * #553 023918274c68937776c150a61b466fde8587f34c. Only outbox and its tests.
   Keep bulk certificate coverage and lock. External delivery remains open.
   Revert the pair together and retain journals and acknowledgements.
-* #554 0ff094ad65812d3cf0fa6685050533fcd5caa3b6. Only queue ambiguity handling,
-  paper status, focused tests and display smoke. Keep bulk Agent version,
-  readiness and packaging. Revert the four paths together. Preserve pending
-  slips, verify Windows and paper separately and never replay a print.
+* #554 0ff094ad65812d3cf0fa6685050533fcd5caa3b6. Deferred in full to its own release.
+  The Windows packaging check rejected changed inputs under immutable
+  v1.13.52. A version bump would also publish an installer through the
+  owner merge chain. Keep the original bulk Agent and display smoke.
+  Recheck the independent version against published tags and other lanes
+  before Windows packaging. Preserve uncertain slips and never replay a print.
 * #555 2f957c1e5f6a5048205e77a0603389b0a7c938de. Add restore script and tests,
   retaining bulk inventory and rehearsal. Restore now requires
   `--archive-sha256 /absolute/archive.7z.sha256` beside the selected archive.

@@ -4,6 +4,36 @@ This document is the loss-prevention register for the owner-requested rolling
 bulk PR. The bulk branch starts at production-verified main
 `0cf961a6e76e2fafeaa580c4904e6f577bdc97d3`.
 
+## 10 December · final additions before separate releases
+
+Base bulk 94ad683bb0530b2fed0940a630248d9901a0c7a5, main defc47a2d47a6ad2598548f54649e26ffa64e161.
+Keep the existing POS bell notice limited to the two POS panels. No APK,
+installer, recovery service or monitoring delivery is announced. Verify
+Admin history and the audience before handoff. Require fresh combined CI.
+Keep source PRs open. Later releases must compare against landed main.
+
+* #571 d6cc8e1d4c7cd377561ff51c08ffdf0e2aeb33a2. Include Android source and
+  opt-in signed build support. Preserve bulk checks and run JVM tests for
+  all four WebView apps. Owner signing, phone acceptance, publication and
+  actual migration remain separate. Retain the legacy bridge. Roll back
+  the Android changes together, keeping previous distributed versions.
+* #553 023918274c68937776c150a61b466fde8587f34c. Only outbox and its tests.
+  Keep bulk certificate coverage and lock. External delivery remains open.
+  Revert the pair together and retain journals and acknowledgements.
+* #554 0ff094ad65812d3cf0fa6685050533fcd5caa3b6. Only queue ambiguity handling,
+  paper status, focused tests and display smoke. Keep bulk Agent version,
+  readiness and packaging. Revert the four paths together. Preserve pending
+  slips, verify Windows and paper separately and never replay a print.
+* #555 2f957c1e5f6a5048205e77a0603389b0a7c938de. Add restore script and tests,
+  retaining bulk inventory and rehearsal. Restore now requires
+  `--archive-sha256 /absolute/archive.7z.sha256` beside the selected archive.
+  Keep both originals. A legacy companion naming an absolute path requires
+  that exact canonical path on an isolated restore host. Never follow a
+  companion path or rewrite a checksum to make it pass. Verify provenance
+  independently. Dry-run first. Keep outbound services disabled. Offsite
+  reconciliation and failover remain unverified. On rollback stop rehearsals,
+  revert the pair and its CI invocation, retain archives and do not relax checks.
+
 ## 10 December · existing Daily Ops sample integrity
 
 Parent e70d9fcde9bcd8ab18ceaeced843f388858dd500 passed 8/8 (48492372332).

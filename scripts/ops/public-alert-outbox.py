@@ -31,12 +31,14 @@ def table_names(db):
     return {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 
-def open_journal(path):
+def open_journal(path, snapshot=False):
     private_file(path, must_exist=True)
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     if table_names(db) != JOURNAL_TABLES:
         db.close()
         raise ValueError
+    if snapshot:
+        db.execute("BEGIN")  # Keep the summary consistent without locking during receipt input.
     location = db.execute("SELECT value FROM meta WHERE key='location_id'").fetchone()
     if location is None or len(location[0]) != 32:
         db.close()
@@ -76,6 +78,36 @@ def validate_receipts(db):
             raise ValueError
 
 
+def delivery_summary(journal, path, destination):
+    """Counts outstanding acknowledgements, never host health or confirmed delivery."""
+    if not DESTINATION.fullmatch(destination):
+        raise ValueError
+    private_file(path, must_exist=True)
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        db.execute("BEGIN")
+        if table_names(db) != OUTBOX_TABLES:
+            raise ValueError
+        validate_outbox(db, destination)
+        counts = {}
+        oldest = None
+        for event in pending_events(journal, db):
+            oldest = oldest or event["utc"]
+            kind = event["kind"]
+            counts[kind] = counts.get(kind, 0) + 1
+        return dict(pending=sum(counts.values()), oldest_pending_utc=oldest, by_kind=counts)
+    finally:
+        db.close()
+
+
+def validate_outbox(db, destination):
+    expected = hashlib.sha256(destination.encode()).hexdigest()
+    saved = db.execute("SELECT value FROM meta WHERE key='destination_sha256'").fetchone()
+    if saved != (expected,):
+        raise ValueError
+    validate_receipts(db)
+
+
 def open_outbox(path, destination):
     if not DESTINATION.fullmatch(destination):
         raise ValueError
@@ -91,26 +123,27 @@ def open_outbox(path, destination):
             db.execute("CREATE TABLE IF NOT EXISTS receipts("
                        "event_id TEXT PRIMARY KEY, receipt_sha256 TEXT NOT NULL, "
                        "acknowledged_utc TEXT NOT NULL)")
-            expected = hashlib.sha256(destination.encode()).hexdigest()
-            saved = db.execute("SELECT value FROM meta WHERE key='destination_sha256'").fetchone()
             # Only a new outbox may acquire a destination. Rebinding a damaged
             # one would count previous deliveries against an unverified sender.
             if not tables:
+                expected = hashlib.sha256(destination.encode()).hexdigest()
                 db.execute("INSERT INTO meta VALUES ('destination_sha256', ?)", (expected,))
-            elif saved != (expected,):
-                raise ValueError
-            validate_receipts(db)
+            validate_outbox(db, destination)
     except Exception:
         db.close()
         raise
     return db
 
 
-def pending(journal, outbox):
+def pending_events(journal, outbox):
     delivered = {row[0] for row in outbox.execute("SELECT event_id FROM receipts")}
-    return [dict(id=row[0], url=row[1], kind=row[2], utc=row[3])
+    return (dict(id=row[0], url=row[1], kind=row[2], utc=row[3])
             for row in journal.execute("SELECT id, url, kind, stamp FROM events ORDER BY stamp, id")
-            if row[0] not in delivered]
+            if row[0] not in delivered)
+
+
+def pending(journal, outbox):
+    return list(pending_events(journal, outbox))
 
 
 def verify_receipt(journal, event_id, receipt):
@@ -142,8 +175,9 @@ class PrivateParser(argparse.ArgumentParser):
 def main(argv=None):
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("pending", "ack"):
-        command = sub.add_parser(name, allow_abbrev=False)
+    for name in ("pending", "ack", "summary"):
+        help_text = "Read existing backlog counts and oldest time only. An empty backlog does not prove uptime or delivery." if name == "summary" else None
+        command = sub.add_parser(name, allow_abbrev=False, help=help_text)
         command.add_argument("journal")
         command.add_argument("outbox")
         command.add_argument("destination", help="Opaque private sender label, never an address")
@@ -153,8 +187,11 @@ def main(argv=None):
     journal_path, outbox_path = Path(args.journal), Path(args.outbox)
     if journal_path.resolve() == outbox_path.resolve():
         raise ValueError
-    journal = open_journal(journal_path)
+    journal = open_journal(journal_path, snapshot=args.command == "summary")
     try:
+        if args.command == "summary":
+            print(json.dumps(delivery_summary(journal, outbox_path, args.destination)))
+            return 0
         receipt_hash = None
         if args.command == "ack":
             # Read past the maximum receipt and its optional CRLF so extra

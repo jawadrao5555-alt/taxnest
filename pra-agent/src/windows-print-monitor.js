@@ -71,9 +71,10 @@ function statusFromWindows(job, completed, row) {
   if (flags & 0x20) return 'offline';
   if (flags & (0x2 | 0x200 | 0x400)) return 'printer_error';
   if (flags & 0x1) return 'paused';
+  // Deletion can overlap completion bits. Keep polling for a clear outcome.
+  if (flags & (0x4 | 0x100)) return 'unknown';
   // Windows PRINTED/COMPLETE are spooler evidence, not a paper sensor.
   if (flags & (0x80 | 0x1000)) return 'completed';
-  if (flags & (0x4 | 0x100)) return 'unknown';
   return (flags & 0x10) ? 'printing' : 'queued';
 }
 
@@ -167,8 +168,21 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
         const evidence = exact(event) && (!row || Number(row.id) === Number(event.id)) ? event : null;
         const deletion = cancelled.get(key);
         const cancellation = !row && !evidence && exact(deletion) ? deletion : null;
-        const state = cancellation ? 'cancelled' : statusFromWindows(job, evidence, row);
-        const windowsJobId = Number((evidence || row || cancellation)?.id) || job.windowsJobId;
+        // A missing entry is undefined, while null means several matches.
+        // Never finalize from one channel when the opposite outcome is also
+        // plausible. A known different job ID does not contradict this slip.
+        const proposed = cancellation ? 'cancelled' : statusFromWindows(job, evidence, row);
+        // Before the first ID is pinned, a live row must not override a
+        // different or ambiguous event for the same document and printer.
+        const conflictingFirstId = !job.windowsJobId && row && [event, deletion].some(
+          entry => entry === null || (entry && Number(entry.id) !== Number(row.id))
+        );
+        const ambiguous = conflictingFirstId || observed === null
+          || (proposed === 'completed' && (deletion === null || exact(deletion)))
+          || (proposed === 'cancelled' && event === null);
+        const state = ambiguous ? 'unknown' : proposed;
+        const windowsJobId = ambiguous ? job.windowsJobId
+          : Number((evidence || row || cancellation)?.id) || job.windowsJobId;
         if (state !== job.state || windowsJobId !== job.windowsJobId) {
           changed = true;
           job.state = state;
@@ -193,7 +207,7 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     stop() { stopped = true; },
     snapshot() {
       trim();
-      return { health, lastChecked, printers, jobs: jobs.map(({ document, ...job }) => ({ ...job })) };
+      return { health, lastChecked, printers, jobs: jobs.map(({ document, ...job }) => ({ ...job, paperConfirmed: false })) };
     },
   };
 }

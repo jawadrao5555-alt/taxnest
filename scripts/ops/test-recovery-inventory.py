@@ -1,6 +1,7 @@
 """Offline tests for the sanitized recovery inventory validator."""
 
 from pathlib import Path
+import hashlib
 import os
 import subprocess
 import sys
@@ -68,6 +69,21 @@ class InventoryTest(unittest.TestCase):
                 if error:
                     self.assertIn(error, result.stderr)
                     self.assertNotIn(b"PASS", result.stdout)
+
+    def test_empty_content_digest_cannot_certify_positive_sizes(self):
+        for indexes in ((0,), (1,), (0, 1)):
+            with self.subTest(indexes=indexes):
+                rows = fixture()
+                for index in indexes:
+                    fields = rows[index].split("\t")
+                    fields[5] = hashlib.sha256(b"").hexdigest()
+                    fields[6] = "private-marker.archive"
+                    rows[index] = "\t".join(fields)
+                result = self.run_inventory(rows)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("empty content", result.stderr)
+                self.assertNotIn("private-marker", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_digest_has_one_size_even_across_different_names(self):
         rows = [row.split("\t") for row in fixture()]

@@ -56,6 +56,24 @@ class DistributionStockLedgerTest extends TestCase
         $this->assertDatabaseCount('distribution_stock_balances', 0);
     }
 
+    public function test_goods_receipt_flags_pack_substitution_even_when_item_totals_match(): void
+    {
+        [$actor, $warehouse, , $units] = $this->tenant('RECON-PACK');
+        $result = (new DistributionStockLedger)->reconcileGoodsReceipt($actor, $warehouse, [
+            ['unit_id' => $units['carton'], 'ordered' => '1', 'received' => '0', 'damaged' => '0'],
+            ['unit_id' => $units['piece'], 'ordered' => '2', 'received' => '2', 'damaged' => '0'],
+            ['unit_id' => $units['pack'], 'ordered' => '1', 'received' => '5', 'damaged' => '0'],
+        ]);
+
+        // Four extra packs replace one missing carton. Stock totals match,
+        // but the buyer still needs to check both packaging discrepancies.
+        $this->assertSame('exact', $result['items'][0]['status']);
+        $this->assertSame([], $result['exceptions']);
+        $this->assertSame([1, 3], $result['review_line_numbers'] ?? null);
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+        $this->assertDatabaseCount('distribution_stock_balances', 0);
+    }
+
     public function test_goods_receipt_exceptions_separate_damage_from_accepted_shortage_and_excess(): void
     {
         [$actor, $warehouse, $item, $units] = $this->tenant('RECON-REVIEW');
@@ -64,6 +82,7 @@ class DistributionStockLedgerTest extends TestCase
             // received, damaged, gross variance, accepted shortage, accepted excess
             [8, 2, -2, 4, 0],
             [12, 1, 2, 0, 1],
+            [11, 1, 1, 0, 0],
             [10, 10, 0, 10, 0],
             [0, 0, -10, 10, 0],
             [10, 0, 0, 0, 0],
@@ -78,6 +97,7 @@ class DistributionStockLedgerTest extends TestCase
                 'accepted_excess_base_units' => $extra,
             ]];
             $this->assertSame($expected, $result['exceptions'] ?? null);
+            $this->assertSame($expected === [] ? [] : [1], $result['review_line_numbers'] ?? null);
         }
         $this->assertDatabaseCount('distribution_stock_movements', 0);
         $this->assertDatabaseCount('distribution_stock_balances', 0);

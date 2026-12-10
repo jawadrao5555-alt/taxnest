@@ -207,7 +207,14 @@ final class DistributionStockLedger
         $preview = $this->previewGoodsReceipt($actor, $warehouseId, $lines);
         $fields = ['ordered_base_units', 'received_base_units', 'damaged_base_units', 'accepted_base_units'];
         $items = [];
+        $reviewLineNumbers = [];
         foreach ($preview as $line) {
+            // Opposite pack variances may cancel in the item totals. Point
+            // reviewers back to the original lines without changing stock math.
+            if ($line['variance_base_units'] !== 0 || $line['damaged_base_units'] > 0) {
+                $reviewLineNumbers[] = $line['line'];
+            }
+
             $id = $line['item_id'];
             $items[$id] ??= ['item_id' => $id] + array_fill_keys($fields, 0);
             foreach ($fields as $field) {
@@ -239,7 +246,12 @@ final class DistributionStockLedger
             }
         }
 
-        return ['lines' => $preview, 'items' => array_values($items), 'exceptions' => $exceptions];
+        return [
+            'lines' => $preview,
+            'items' => array_values($items),
+            'exceptions' => $exceptions,
+            'review_line_numbers' => $reviewLineNumbers,
+        ];
     }
 
     private function receiptBaseUnits(string $quantity, int $factor): int

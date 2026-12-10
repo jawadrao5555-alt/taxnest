@@ -36,7 +36,7 @@ def probe(url, protocol, expected, target=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["trial", "permanent"])
-    parser.add_argument("paths", nargs="+", choices=["/", "/download", *PUBLIC_APKS])
+    parser.add_argument("paths", nargs="+", choices=["/", "/compare", "/product-guide", "/our-clients", "/download", *PUBLIC_APKS])
     args = parser.parse_args()
     expected = {"302"} if args.phase == "trial" else {"301", "308"}
     failed = False
@@ -45,7 +45,10 @@ def main():
         target = PRIMARY + suffix
         for protocol in ("1.1", "2"):
             checks = [(PRIMARY, {"200"}, None)]
-            checks.extend(("https://" + host, expected, target) for host in ALIASES)
+            for host in ALIASES:
+                # Both old homepages already use permanent redirects.
+                legacy_home = path == "/" and host in ("taxnest.com.pk", "www.taxnest.com.pk")
+                checks.append(("https://" + host, {"301", "308"} if legacy_home else expected, target))
             for origin, statuses, destination in checks:
                 outcome = probe(origin + suffix, protocol, statuses, destination)
                 print(origin, path, protocol, outcome)

@@ -41,12 +41,19 @@ class GitHubActionsOidcVerifier
         $now = time();
         $audiences = (array) ($claims['aud'] ?? []);
         $allowedWorkflow = config('deployment_approval.allowed_workflow_refs')[$expectedWorkflow] ?? null;
+        $distribution = in_array($expectedWorkflow, ['refresh-agent-download.yml', 'publish-android-website.yml'], true);
+        $audience = $distribution ? 'taxnest-download-publication' : config('deployment_approval.oidc_audience');
+        $events = match ($expectedWorkflow) {
+            'approval-dispatch.yml' => ['schedule', 'workflow_dispatch'],
+            'refresh-agent-download.yml' => ['workflow_run'],
+            default => ['workflow_dispatch'],
+        };
 
         if (
             !is_string($allowedWorkflow)
             || $allowedWorkflow === ''
             || ($claims['iss'] ?? null) !== config('deployment_approval.oidc_issuer')
-            || !in_array(config('deployment_approval.oidc_audience'), $audiences, true)
+            || !in_array($audience, $audiences, true)
             || !is_numeric($claims['exp'] ?? null)
             || !is_numeric($claims['nbf'] ?? null)
             || !is_numeric($claims['iat'] ?? null)
@@ -61,8 +68,9 @@ class GitHubActionsOidcVerifier
             || ($claims['ref'] ?? null) !== 'refs/heads/main'
             || ($claims['workflow_ref'] ?? null) !== $allowedWorkflow
             || !preg_match('/^[0-9a-f]{40}$/i', (string) ($claims['workflow_sha'] ?? ''))
-            || !in_array(($claims['event_name'] ?? null), $expectedWorkflow === 'approval-dispatch.yml'
-                ? ['schedule', 'workflow_dispatch'] : ['workflow_dispatch'], true)
+            || !in_array(($claims['event_name'] ?? null), $events, true)
+            || ($expectedWorkflow === 'publish-android-website.yml'
+                && ($claims['environment'] ?? null) !== 'android-website-publish')
         ) {
             abort(403, 'OIDC workflow identity is not allowed.');
         }

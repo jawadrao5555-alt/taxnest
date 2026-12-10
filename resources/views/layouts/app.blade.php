@@ -328,7 +328,7 @@
                     try {
                         $uaDiApk = request()->userAgent() ?? '';
                         if (preg_match('/TaxNestDIApp\/(\d+(?:\.\d+)*)/', $uaDiApk, $mDiApk)) {
-                            $diApkLatestVer = trim((string) \App\Models\SystemSetting::get('di_app_latest_version', ''));
+                            $diApkLatestVer = app(\App\Services\AndroidWebsiteRelease::class)->current('di')['version'];
                             if ($diApkLatestVer !== '' && version_compare($mDiApk[1], $diApkLatestVer, '<')) {
                                 $diApkBannerShow = true;
                             }
@@ -336,12 +336,11 @@
                     } catch (\Throwable $e) { /* never break the DI panel */ }
 
                     // Nudge: shown to Android browsers that are NOT the DI shell.
-                    // Gated on di_app_latest_version being set — empty = APK not
-                    // yet released, nothing shown to anyone.
+                    // An empty release version keeps the install prompt hidden.
                     $diApkNudgeShow = false;
                     try {
                         $uaDiNudge = request()->userAgent() ?? '';
-                        $diNudgeGateVer = trim((string) \App\Models\SystemSetting::get('di_app_latest_version', ''));
+                        $diNudgeGateVer = app(\App\Services\AndroidWebsiteRelease::class)->current('di')['version'];
                         $diApkNudgeShow = $diNudgeGateVer !== ''
                             && stripos($uaDiNudge, 'Android') !== false
                             && stripos($uaDiNudge, 'TaxNestDIApp') === false;

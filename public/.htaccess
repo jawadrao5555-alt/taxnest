@@ -55,6 +55,9 @@
     RewriteCond %{HTTP_HOST} ^(?:(?:www\.)?taxnest\.com\.pk|www\.taxnest\.pk)(?::[0-9]+)?$ [NC]
     RewriteRule ^downloads/(taxnest-(?:pos|fbr-pos|waiter|rider|di|caller(?:-plus)?)\.apk)$ https://taxnest.pk/downloads/$1 [R=302,L,NE]
 
+    # Keep existing APK URLs stable while Laravel selects the published bytes.
+    RewriteRule ^downloads/taxnest-(?:pos|fbr-pos|waiter|rider|di|caller(?:-plus)?)\.apk$ index.php [L]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

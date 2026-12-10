@@ -27,5 +27,7 @@ return [
         'approval-dispatch.yml' => 'jawadrao5555-alt/taxnest/.github/workflows/approval-dispatch.yml@refs/heads/main',
         'owner-merge-and-deploy.yml' => 'jawadrao5555-alt/taxnest/.github/workflows/owner-merge-and-deploy.yml@refs/heads/main',
         'deploy-production.yml' => 'jawadrao5555-alt/taxnest/.github/workflows/deploy-production.yml@refs/heads/main',
+        'refresh-agent-download.yml' => 'jawadrao5555-alt/taxnest/.github/workflows/refresh-agent-download.yml@refs/heads/main',
+        'publish-android-website.yml' => 'jawadrao5555-alt/taxnest/.github/workflows/publish-android-website.yml@refs/heads/main',
     ],
 ];

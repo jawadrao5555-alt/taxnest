@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: legacy-pra-agent-${{ github.event_name == 'workflow_dispatch' && 'release' || github.ref }}
@@ -37,7 +38,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'npm ci failed' }
           npm audit --omit=dev --audit-level=high
           if ($LASTEXITCODE) { throw "Legacy runtime dependency audit failed" }
-          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js
+          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js
           if ($LASTEXITCODE) { throw 'Legacy agent tests failed' }
           npm run build:legacy
           if ($LASTEXITCODE) { throw 'Legacy installer build failed' }
@@ -45,6 +46,32 @@ jobs:
           $installer = "TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
           $metadata = Get-Content dist-legacy-pilot/legacy.yml -Raw
           if ($metadata -notmatch ('(?m)^path: ' + [regex]::Escape($installer) + '\s*$')) { throw 'Update metadata points to the wrong package' }
+      - name: Verify silent installer upgrade from the v7.0.0 pilot
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $pilot = Join-Path $env:RUNNER_TEMP 'legacy-v700'
+          gh run download 48758354996 --repo $env:GITHUB_REPOSITORY --name legacy-pra-x86 --dir $pilot
+          if ($LASTEXITCODE) { throw 'Could not download the v7.0.0 CI package' }
+          $old = Join-Path $pilot 'TaxNest-PRA-Agent-Legacy-x86-7.0.0-Setup.exe'
+          $hash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'ddd87058489e8323d213d0e7844ca5acec52c2b97e3a6121d275e5bd5438ca77') { throw 'Unexpected v7.0.0 installer digest' }
+          $new = Get-ChildItem pra-agent/dist-legacy-pilot/TaxNest-PRA-Agent-Legacy-x86-*-Setup.exe
+          $target = Join-Path $env:LOCALAPPDATA 'TaxNestLegacyUpgradeTest'
+          $profile = Join-Path $env:APPDATA 'TaxNest PRA Agent Legacy Pilot'
+          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          $marker = Join-Path $profile 'upgrade-test.marker'
+          Set-Content $marker 'preserve this profile'
+          $installedAsar = Join-Path $target 'resources/app.asar'
+          foreach ($installer in @($old, $new.FullName)) {
+            $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -Wait -PassThru
+            if ($process.ExitCode -ne 0 -or !(Test-Path $installedAsar)) { throw "Installer failed: $installer" }
+            if ((Get-Content $marker -Raw).Trim() -ne 'preserve this profile') { throw 'Upgrade removed the existing profile' }
+          }
+          $expected = (Get-FileHash pra-agent/dist-legacy-pilot/win-ia32-unpacked/resources/app.asar).Hash
+          if ((Get-FileHash $installedAsar).Hash -ne $expected) { throw 'Installed upgrade does not match the candidate' }
       - uses: actions/upload-artifact@v4
         with:
           name: legacy-pra-x86

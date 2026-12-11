@@ -50,8 +50,10 @@ class PaymentProof extends Model
         'franchise_attribution_conflict' => 'boolean',
     ];
 
-    /** Non-package request lanes. Anything NOT listed here is a renewal proof. */
+    /** Add-ons retain their existing independent fulfilment paths. */
     public const ADDON_KINDS = ['extra_branch', 'pos_addon', 'ai_pages'];
+
+    public const CONNECT_PURCHASE = 'connect_purchase';
 
     public const HISTORICAL_DISCOUNT_ORIGIN = 'history_discount';
 
@@ -108,16 +110,21 @@ class PaymentProof extends Model
         return self::$addonQuoteSnapshotColumn;
     }
 
-    /** 'subscription' | 'extra_branch' | 'pos_addon' — pre-migration rows = subscription. */
+    /** Legacy and otherwise unclassified request types remain subscription proofs. */
     public function kind(): string
     {
         // The persisted row already carries its kind. A process-wide schema
         // memo can be stale after an isolated test drops/recreates the table.
-        if (in_array($this->request_type, self::ADDON_KINDS, true)) {
+        if ($this->isConnectPurchase() || in_array($this->request_type, self::ADDON_KINDS, true)) {
             return $this->request_type;
         }
 
         return 'subscription';
+    }
+
+    public function isConnectPurchase(): bool
+    {
+        return $this->request_type === self::CONNECT_PURCHASE;
     }
 
     public function isExtraBranch(): bool
@@ -233,8 +240,21 @@ class PaymentProof extends Model
         }
 
         return $q->where(function ($w) {
-            $w->whereNull('request_type')->orWhereNotIn('request_type', self::ADDON_KINDS);
+            $w->whereNull('request_type')->orWhereNotIn('request_type', [...self::ADDON_KINDS, self::CONNECT_PURCHASE]);
         });
+    }
+
+    public function scopeWithoutConnectPurchase(Builder $q): Builder
+    {
+        // The review query may run against a legacy or freshly migrated
+        // connection. Do not seed the process-wide add-on schema memo here.
+        $model = $q->getModel();
+        if (! $model->getConnection()->getSchemaBuilder()->hasColumn($model->getTable(), 'request_type')) {
+            return $q;
+        }
+
+        return $q->where(fn (Builder $w) => $w
+            ->whereNull('request_type')->orWhere('request_type', '<>', self::CONNECT_PURCHASE));
     }
 
     public function scopeExtraBranchKind(Builder $q): Builder

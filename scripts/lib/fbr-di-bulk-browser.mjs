@@ -1,6 +1,7 @@
 export async function fbrDiBulkWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass,diagnostics}) {
   const fixture=t.fbrDiBulk[v.width];
   await page.goto(baseUrl+'/billing/plans',{waitUntil:'domcontentloaded'});
+  if(await page.locator('[data-tn-auto-popup]').count())throw new Error('DI billing fixture received a notification outside its sector');
   await page.getByLabel('Billing period',{exact:true}).selectOption('quarterly');
   const quote=page.locator('form[action$="/billing/subscribe"]').filter({has:page.locator('input[name="plan_id"][value="'+fixture.planId+'"]')});
   await Promise.all([page.waitForURL(u=>u.pathname==='/billing/plans'),quote.locator('button[type="submit"]').click()]);

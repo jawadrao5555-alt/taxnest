@@ -1,0 +1,91 @@
+name: Build legacy PRA Agent x86
+
+on:
+  pull_request:
+    paths:
+      - 'build/legacy-agent/**'
+      - '.github/workflows/build-legacy-pra-agent.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-pra-agent-${{ github.event_name == 'workflow_dispatch' && 'release' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Apply isolated legacy packaging changes
+        shell: pwsh
+        run: |
+          git apply --check build/legacy-agent/agent.patch
+          if ($LASTEXITCODE) { throw 'Legacy patch must be refreshed against the current agent' }
+          git apply build/legacy-agent/agent.patch
+          if ($LASTEXITCODE) { throw 'Legacy patch did not apply' }
+      - name: Test and build x86 installer and update metadata
+        working-directory: pra-agent
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE) { throw 'npm ci failed' }
+          npm audit --omit=dev --audit-level=high
+          if ($LASTEXITCODE) { throw "Legacy runtime dependency audit failed" }
+          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js
+          if ($LASTEXITCODE) { throw 'Legacy agent tests failed' }
+          npm run build:legacy
+          if ($LASTEXITCODE) { throw 'Legacy installer build failed' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = "TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
+          $metadata = Get-Content dist-legacy-pilot/legacy.yml -Raw
+          if ($metadata -notmatch ('(?m)^path: ' + [regex]::Escape($installer) + '\s*$')) { throw 'Update metadata points to the wrong package' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy-pra-x86
+          if-no-files-found: error
+          path: |
+            pra-agent/dist-legacy-pilot/TaxNest-PRA-Agent-Legacy-x86-*-Setup.exe
+            pra-agent/dist-legacy-pilot/legacy.yml
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: legacy-pra-x86
+      - name: Publish the legacy channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=pra-legacy-channel
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\r?$/\1/p' legacy.yml)
+          installer="TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
+          test -n "$version"
+          test -s "$installer"
+          title="TaxNest PRA Legacy $version"
+          if release=$(gh release view "$tag" --json name,isPrerelease,isDraft); then
+            jq -e '.isPrerelease and (.isDraft | not)' <<< "$release" >/dev/null
+            previous=$(jq -r '.name | capture("^TaxNest PRA Legacy (?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$").version' <<< "$release")
+            test "$previous" != "$version"
+            test "$(printf '%s\n%s\n' "$previous" "$version" | sort -V | tail -1)" = "$version"
+            gh release upload "$tag" "$installer"
+            gh release upload "$tag" legacy.yml --clobber
+            gh release edit "$tag" --title "$title" --prerelease --latest=false
+          else
+            gh release create "$tag" "$installer" legacy.yml --target "$GITHUB_SHA" \
+              --title "$title" --notes "Legacy x86 online billing pilot for Windows 7 SP1, 8 and 8.1." \
+              --prerelease --latest=false
+          fi

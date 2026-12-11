@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "c25b0b1a0d771b264f846b369919dd2fb890e8ef",
-  "reason": "Preserve the existing notice for owner review while the legacy x86 pilot completes release verification."
+  "base": "74d69e756d283682e7daa98a5aaea950590de766",
+  "reason": "Keep the existing announcement deferred during the release branch eligibility update."
 }

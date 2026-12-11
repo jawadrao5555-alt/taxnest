@@ -245,7 +245,7 @@ Route::get('/download', function () {
         return redirect()->away($target, 302)->header('Cache-Control', 'private, no-store');
     }
 
-    return view('downloads');
+    return response()->view('downloads')->header('Cache-Control', 'no-store');
 })->name('downloads.page');
 
 // In-app update check for the Android shells (Task #443) — public, stateless
@@ -253,35 +253,21 @@ Route::get('/download', function () {
 // returned `latest` against its installed versionName; empty latest = no
 // update prompt (owner hasn't released / flipped the version yet).
 Route::get('/api/app-version', function () {
-    $map = [
-        'pos'    => ['setting' => 'pos_app_latest_version',    'apk' => 'downloads/taxnest-pos.apk'],
-        'fbrpos' => ['setting' => 'fbrpos_app_latest_version', 'apk' => 'downloads/taxnest-fbr-pos.apk'],
-        'waiter' => ['setting' => 'waiter_app_latest_version', 'apk' => 'downloads/taxnest-waiter.apk'],
-        'rider'  => ['setting' => 'rider_app_latest_version',  'apk' => 'downloads/taxnest-rider.apk'],
-        'di'     => ['setting' => 'di_app_latest_version',     'apk' => 'downloads/taxnest-di.apk'],
-        'caller' => ['setting' => 'caller_app_latest_version', 'apk' => 'downloads/taxnest-caller.apk'],
-        // Caller ID ki WhatsApp wali build (Task 1345) — alag record, alag APK,
-        // taake plus wale phone ko clean build ka update na chala jaye.
-        'caller_plus' => ['setting' => 'caller_app_plus_latest_version', 'apk' => 'downloads/taxnest-caller-plus.apk'],
-    ];
     $app = (string) request()->query('app', '');
-    if (!isset($map[$app])) {
+    if (!isset(\App\Support\TaxNestDownloads::ANDROID[$app])) {
         return response()->json(['ok' => false, 'error' => 'unknown app'], 404);
     }
-    $latest = trim((string) \App\Models\SystemSetting::get($map[$app]['setting'], ''));
-    // Task 1413 — only advertise a version the HOSTED file actually contains,
-    // so a setting flipped before the upload never nags phones into installing
-    // the same old bytes. Fails open when the APK is not on disk (dev/CI).
-    $latest = \App\Services\ApkManifestReader::advertisedVersion($latest, public_path($map[$app]['apk']));
-    $apkUrl = \App\Support\TaxNestDownloads::apk($map[$app]['apk']);
+    $release = app(\App\Services\AndroidWebsiteRelease::class)->current($app);
 
     return response()->json([
-        'ok'     => true,
-        'app'    => $app,
-        'latest' => $latest,
-        'apk_url'=> $apkUrl,
-    ]);
+        'ok' => true,
+        'app' => $app,
+        'latest' => $release['version'],
+        'apk_url' => \App\Support\TaxNestDownloads::apk('downloads/'.$release['filename']),
+    ])->header('Cache-Control', 'no-store');
 })->name('api.app-version');
+Route::get('/downloads/{apk}', [\App\Http\Controllers\DownloadPublicationController::class, 'androidDownload'])
+    ->whereIn('apk', array_column(\App\Support\TaxNestDownloads::ANDROID, 1))->withoutMiddleware($statelessMachine);
 Route::get('/download/agent', [\App\Http\Controllers\AgentManagementController::class, 'downloadAgent'])->name('public.agent.download');
 
 // Urdu tutorial video library (owner request, 2 Aug 2026) — public page,
@@ -3274,6 +3260,12 @@ Route::prefix('api/deployment-approval/v1')->middleware('throttle:30,1')->withou
     Route::post('/deploy-run', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'deployRun']);
     Route::post('/provenance/verify', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'provenance']);
     Route::post('/status', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'status']);
+});
+
+Route::prefix('api/download-publication/v1')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
+    Route::put('/android/{app}', [\App\Http\Controllers\DownloadPublicationController::class, 'androidPublish'])
+        ->whereIn('app', array_keys(\App\Support\TaxNestDownloads::ANDROID));
+    Route::post('/agent', [\App\Http\Controllers\DownloadPublicationController::class, 'agentPublished']);
 });
 
 // Owner-authorized read-only MCP reporting, isolated from Live Ops runner credentials.

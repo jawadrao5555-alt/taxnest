@@ -1036,15 +1036,13 @@
                     $tnCallerLastEvent = ($tnCallerReady && \Illuminate\Support\Facades\Schema::hasTable('pos_caller_events'))
                         ? \Illuminate\Support\Facades\DB::table('pos_caller_events')->where('company_id', $company->id)->orderByDesc('id')->value('created_at')
                         : null;
-                    $tnCallerApkLive = trim((string) \App\Models\SystemSetting::get('caller_app_latest_version', '')) !== ''
-                        && is_file(public_path('downloads/taxnest-caller.apk'));
+                    $tnCallerApkLive = app(\App\Services\AndroidWebsiteRelease::class)->current('caller')['visible'];
                     // Default download = the "clean" build (SIM calls only, free of
                     // the four permissions Play Protect blocks). The WhatsApp
                     // ("plus") build has its own gate and shows in its own section
                     // with the Play Protect off/on steps, so the default button
                     // never makes a false WhatsApp promise.
-                    $tnCallerPlusApkLive = trim((string) \App\Models\SystemSetting::get('caller_app_plus_latest_version', '')) !== ''
-                        && is_file(public_path('downloads/taxnest-caller-plus.apk'));
+                    $tnCallerPlusApkLive = app(\App\Services\AndroidWebsiteRelease::class)->current('caller_plus')['visible'];
                     // Unlimited gate (owner, 17 Aug 2026): Caller ID is plan-locked.
                     $tnCallerPlanAllowed = \App\Services\PosFeatureService::planAllows($company, 'caller_id_enabled');
                     // Multi-device rows — the legacy companies-row phone shows

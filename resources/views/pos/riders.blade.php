@@ -40,7 +40,7 @@
 
     {{-- Rider App download card — version label reads from the same SystemSetting
          key used by /api/app-version, so future APK rollouts need no Blade edit. --}}
-    @php $riderCardVer = trim((string) \App\Models\SystemSetting::get('rider_app_latest_version', '')); @endphp
+    @php $riderCardVer = app(\App\Services\AndroidWebsiteRelease::class)->current('rider')['version']; @endphp
     <div class="bg-indigo-50 dark:bg-indigo-900/20 rounded-xl border border-indigo-200 dark:border-indigo-700 shadow-sm p-4 mb-6 flex flex-col sm:flex-row sm:items-center gap-3">
         <div class="flex-1">
             <div class="flex items-center gap-2 mb-0.5">

@@ -10,38 +10,32 @@
     $zipAsset = $agentAvailable ? ($release['zip'] ?? null) : null;
     $fmtMb = fn($bytes) => $bytes ? number_format($bytes / 1048576, 1) . ' MB' : null;
 
-    $posApkPath = public_path('downloads/taxnest-pos.apk');
-    $riderApkPath = public_path('downloads/taxnest-rider.apk');
-    $fbrPosApkPath = public_path('downloads/taxnest-fbr-pos.apk');
-    $fbrPosApkVersion = trim((string) \App\Models\SystemSetting::get('fbrpos_app_latest_version', ''));
-    $fbrPosApkVisible = $fbrPosApkVersion !== '' && is_file($fbrPosApkPath);
-    $diApkPath = public_path('downloads/taxnest-di.apk');
-    $posApkSize = is_file($posApkPath) ? $fmtMb(filesize($posApkPath)) : null;
-    $posApkVersion = trim((string) \App\Models\SystemSetting::get('pos_app_latest_version', ''));
-    $riderApkSize = is_file($riderApkPath) ? $fmtMb(filesize($riderApkPath)) : null;
-    $riderApkVersion = trim((string) \App\Models\SystemSetting::get('rider_app_latest_version', ''));
-    // DI card: only show when both the APK file exists AND di_app_latest_version is set.
-    // This lets us scp the file and owner-test before anything is customer-visible.
-    $diApkVersion = trim((string) \App\Models\SystemSetting::get('di_app_latest_version', ''));
-    $diApkSize = ($diApkVersion !== '' && is_file($diApkPath)) ? $fmtMb(filesize($diApkPath)) : null;
-    $diApkVisible = $diApkVersion !== '' && is_file($diApkPath);
-    // Waiter card (Task #463): same gating pattern as DI — only visible when both
-    // the APK file exists AND waiter_app_latest_version is set in admin settings.
-    $waiterApkPath = public_path('downloads/taxnest-waiter.apk');
-    $waiterApkVersion = trim((string) \App\Models\SystemSetting::get('waiter_app_latest_version', ''));
-    $waiterApkSize = ($waiterApkVersion !== '' && is_file($waiterApkPath)) ? $fmtMb(filesize($waiterApkPath)) : null;
-    $waiterApkVisible = $waiterApkVersion !== '' && is_file($waiterApkPath);
-    // Caller ID card (Task 1039): same gating pattern as DI/waiter — only visible
-    // when BOTH the APK file exists AND caller_app_latest_version is set, so the
-    // owner can phone-test the beta before anything is customer-visible.
-    //
-    $callerApkPath = public_path('downloads/taxnest-caller.apk');
-    $callerApkVersion = trim((string) \App\Models\SystemSetting::get('caller_app_latest_version', ''));
-    $callerApkSize = ($callerApkVersion !== '' && is_file($callerApkPath)) ? $fmtMb(filesize($callerApkPath)) : null;
-    $callerApkVisible = $callerApkVersion !== '' && is_file($callerApkPath);
-    $callerPlusApkPath = public_path('downloads/taxnest-caller-plus.apk');
-    $callerPlusApkVersion = trim((string) \App\Models\SystemSetting::get('caller_app_plus_latest_version', ''));
-    $callerPlusApkVisible = $callerPlusApkVersion !== '' && is_file($callerPlusApkPath);
+    $apkReleases = app(\App\Services\AndroidWebsiteRelease::class);
+    $android = [];
+    foreach (array_keys(\App\Support\TaxNestDownloads::ANDROID) as $key) {
+        $android[$key] = $apkReleases->current($key);
+    }
+
+    $posApkAvailable = is_file($android['pos']['path']);
+    $posApkVersion = $posApkAvailable ? $android['pos']['version'] : '';
+    $posApkSize = $posApkAvailable ? $fmtMb(filesize($android['pos']['path'])) : null;
+    $riderApkAvailable = is_file($android['rider']['path']);
+    $riderApkVersion = $riderApkAvailable ? $android['rider']['version'] : '';
+    $riderApkSize = $riderApkAvailable ? $fmtMb(filesize($android['rider']['path'])) : null;
+    $fbrPosApkPath = $android['fbrpos']['path'];
+    $fbrPosApkVersion = $android['fbrpos']['version'];
+    $fbrPosApkVisible = $android['fbrpos']['visible'];
+    $diApkVersion = $android['di']['version'];
+    $diApkVisible = $android['di']['visible'];
+    $diApkSize = $diApkVisible ? $fmtMb(filesize($android['di']['path'])) : null;
+    $waiterApkVersion = $android['waiter']['version'];
+    $waiterApkVisible = $android['waiter']['visible'];
+    $waiterApkSize = $waiterApkVisible ? $fmtMb(filesize($android['waiter']['path'])) : null;
+    $callerApkVersion = $android['caller']['version'];
+    $callerApkVisible = $android['caller']['visible'];
+    $callerApkSize = $callerApkVisible ? $fmtMb(filesize($android['caller']['path'])) : null;
+    $callerPlusApkVersion = $android['caller_plus']['version'];
+    $callerPlusApkVisible = $android['caller_plus']['visible'];
 @endphp
 <!DOCTYPE html>
 <html lang="en" class="scroll-smooth">
@@ -52,10 +46,10 @@
     <link rel="icon" type="image/svg+xml" href="/images/brand/taxnest-mark.svg">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <title>Downloads — TaxNest</title>
-    <meta name="description" content="Download the TaxNest PRA POS Desktop Agent for Windows, the TaxNest POS app for Android, and the TaxNest Rider app — everything you need to run TaxNest on your devices.">
+    <meta name="description" content="Download the TaxNest PRA POS Desktop Agent for Windows and TaxNest apps for Android.">
     @include('partials.meta-og', [
         'ogTitle'       => 'Downloads — TaxNest',
-        'ogDescription' => 'Download the TaxNest PRA POS Desktop Agent for Windows, the TaxNest POS app for Android, and the TaxNest Rider app — everything you need to run TaxNest on your devices.',
+        'ogDescription' => 'Download the TaxNest PRA POS Desktop Agent for Windows and TaxNest apps for Android.',
         'ogUrl'         => 'https://taxnest.pk/download',
     ])
     <link rel="canonical" href="https://taxnest.pk/download">
@@ -77,7 +71,7 @@
         <div class="max-w-[1100px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between h-20">
             <a href="/"><img src="{{ asset('images/brand/taxnest-logo-white.svg') }}" alt="TaxNest" class="h-8 w-auto"></a>
             <div class="flex items-center gap-6 text-sm font-medium text-white/70">
-                <a href="/digital-invoice" class="hover:text-white transition-colors hidden sm:inline">TaxNest Digital Invoice</a>
+                <a href="/digital-invoice" class="hover:text-white transition-colors hidden sm:inline">TaxNest Digital Invoices</a>
                 <a href="/pos" class="hover:text-white transition-colors hidden sm:inline">TaxNest PRA POS</a>
                 <a href="/fbr-pos-landing" class="hover:text-white transition-colors hidden md:inline">TaxNest FBR POS</a>
                 <a href="/contact" class="hover:text-white transition-colors hidden md:inline">Contact</a>
@@ -128,23 +122,27 @@
                     </div>
                 </div>
 
-                <!-- TaxNest POS App (Android) -->
+                <!-- TaxNest PRA POS (Android) -->
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
                     <div class="w-11 h-11 rounded-lg bg-[#E7BF3B]/20 flex items-center justify-center mb-4">
                         <svg class="w-6 h-6 text-[#B8912A]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
                     </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest POS App</h3>
+                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest PRA POS</h3>
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+{{ $posApkVersion ? ' · v' . $posApkVersion : '' }} · APK{{ $posApkSize ? ' · ' . $posApkSize : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Your complete POS panel on mobile — every team member signs in with their normal login (owner, admin, cashier, waiter, rider) and sees exactly their own screens. Always up to date automatically.</p>
                     <div class="mt-5">
-                        <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @if($posApkAvailable)
+                            <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @else
+                            <p class="text-sm text-gray-500">Android download is temporarily unavailable.</p>
+                        @endif
                     </div>
                 </div>
 
-                <!-- TaxNest DI App (Android) — only shown when di_app_latest_version is set in admin settings -->
+                <!-- TaxNest FBR POS (Android) -->
                 @if($fbrPosApkVisible)
             <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest FBR POS App</h3>
+                <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest FBR POS</h3>
                 <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android · APK · v{{ $fbrPosApkVersion }} · {{ $fmtMb(filesize($fbrPosApkPath)) }}</p>
                 <p class="text-sm text-gray-500 leading-relaxed flex-1">Standalone FBR POS for retail billing, stock and sales reports.</p>
                 <div class="mt-4">
@@ -158,7 +156,7 @@
                     <div class="w-11 h-11 rounded-lg bg-emerald-50 flex items-center justify-center mb-4">
                         <svg class="w-6 h-6 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                     </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest DI App</h3>
+                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Digital Invoices</h3>
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $diApkSize ? ' · ' . $diApkSize : '' }}{{ $diApkVersion ? ' · v' . $diApkVersion : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Your complete Digital Invoicing panel on mobile — create FBR invoices, track compliance, manage customers and download PDFs, all from your phone. Always up to date automatically.</p>
                     <div class="mt-5">
@@ -167,13 +165,13 @@
                 </div>
                 @endif
 
-                <!-- Waiter App (Android) — only shown when waiter_app_latest_version is set + APK exists (Task #463) -->
+                <!-- TaxNest Waiter (Android) -->
                 @if($waiterApkVisible)
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
                     <div class="w-11 h-11 rounded-lg bg-amber-50 flex items-center justify-center mb-4">
                         <svg class="w-6 h-6 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
                     </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Waiter App</h3>
+                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Waiter</h3>
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $waiterApkSize ? ' · ' . $waiterApkSize : '' }}{{ $waiterApkVersion ? ' · v' . $waiterApkVersion : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For restaurant waiters — take table orders on the phone, send them straight to the kitchen and keep an eye on order status without leaving the floor.</p>
                     <div class="mt-5">
@@ -182,13 +180,13 @@
                 </div>
                 @endif
 
-                <!-- TaxNest Caller ID App (Android) — only shown when caller_app_latest_version is set in admin settings -->
+                <!-- TaxNest Caller (Android) -->
                 @if($callerApkVisible)
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
                     <div class="w-11 h-11 rounded-lg bg-sky-50 flex items-center justify-center mb-4">
                         <svg class="w-6 h-6 text-sky-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
                     </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Caller ID</h3>
+                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Caller</h3>
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 8+ · APK{{ $callerApkSize ? ' · ' . $callerApkSize : '' }}{{ $callerApkVersion ? ' · v' . $callerApkVersion : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For the shop phone — when a customer rings the shop SIM, the POS sale screen instantly shows who is calling with their purchase history, ready to start their bill. </p>
                     @if($callerPlusApkVisible)
@@ -202,30 +200,34 @@
                 </div>
                 @endif
 
-                <!-- Rider App (Android) -->
+                <!-- TaxNest Rider (Android) -->
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
                     <div class="w-11 h-11 rounded-lg bg-[#0A4D5C]/10 flex items-center justify-center mb-4">
                         <svg class="w-6 h-6 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17.657 16.657L13.414 20.9a2 2 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                     </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Rider App</h3>
+                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Rider</h3>
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 8+{{ $riderApkVersion ? ' · v' . $riderApkVersion : '' }} · APK{{ $riderApkSize ? ' · ' . $riderApkSize : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For delivery riders — duty on/off, assigned orders and live location sharing while on duty, so the shop can track deliveries on the map in real time.</p>
                     <div class="mt-5">
-                        <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-rider.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @if($riderApkAvailable)
+                            <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-rider.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        @else
+                            <p class="text-sm text-gray-500">Android download is temporarily unavailable.</p>
+                        @endif
                     </div>
                 </div>
             </div>
 
             @if($callerPlusApkVisible)
             <div id="caller-whatsapp" class="mt-8 bg-white rounded-xl border border-sky-200 p-6 scroll-mt-24">
-                <h4 class="font-serif text-lg text-[#052730]">Caller ID Plus for WhatsApp</h4>
+                <h4 class="font-serif text-lg text-[#052730]">TaxNest Caller+</h4>
                 <p class="mt-1 text-xs font-semibold uppercase tracking-widest text-gray-400">Android · APK · v{{ $callerPlusApkVersion }}</p>
                 <p class="mt-2 text-sm text-gray-600">Supports calls to your shop SIM and WhatsApp. WhatsApp call detection requires Android notification access.</p>
                 <p class="mt-2 text-sm text-gray-600">If Play Protect blocks the installation, keep it on and <a href="/contact" class="text-sky-700 underline hover:no-underline">contact TaxNest support</a>.</p>
                 @if($callerApkVisible)
-                <p class="mt-2 text-sm text-gray-600">For SIM calls only, you can use the standard Caller ID download above.</p>
+                <p class="mt-2 text-sm text-gray-600">For SIM calls only, use the TaxNest Caller download above.</p>
                 @endif
-                <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-caller-plus.apk') }}" class="mt-4 inline-block rounded-lg bg-sky-700 px-5 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-sky-800">Download Caller ID Plus APK</a>
+                <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-caller-plus.apk') }}" class="mt-4 inline-block rounded-lg bg-sky-700 px-5 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-sky-800">Download TaxNest Caller+ APK</a>
             </div>
             @endif
 

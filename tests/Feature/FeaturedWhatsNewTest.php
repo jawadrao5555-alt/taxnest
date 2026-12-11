@@ -381,11 +381,11 @@ class FeaturedWhatsNewTest extends TestCase
         $this->makeUpdate(self::T_PLAIN, 'all', false);
 
         $pra = $this->actingAs(User::find($this->posAdminId), 'pos')->get('/pos/my-profile');
-        $pra->assertStatus(200);
+        $pra->assertOk()->assertSee('id="tn-domain-move-notice"', false)->assertSee(self::T_PLAIN);
         $pra->assertDontSee(self::WN_POPUP_MARKER, false)->assertDontSee('data-tn-auto-popup=', false);
 
         $fbr = $this->actingAs(User::find($this->fbrAdminId), 'fbrpos')->get('/fbr-pos/my-profile');
-        $fbr->assertStatus(200);
+        $fbr->assertOk()->assertSee('id="tn-domain-move-notice"', false)->assertSee(self::T_PLAIN);
         $fbr->assertDontSee(self::WN_POPUP_MARKER, false)->assertDontSee('data-tn-auto-popup=', false);
     }
 

@@ -306,7 +306,7 @@ class AppUpdateController extends Controller
         $appUpdate = AppUpdate::findOrFail($id);
         $this->restartLiveWindow($appUpdate);
 
-        return redirect('/admin/app-updates')->with('success', 'Update dobara elaan ho gaya — 7-din ka clock restart, POS users ko popup + bell phir dikhega.');
+        return redirect('/admin/app-updates')->with('success', 'Update dobara elaan ho gaya — 7-din ka clock restart, Yeh reminder chuni hui audience ki ghanti mein dikhega.');
     }
 
     /**
@@ -450,6 +450,10 @@ class AppUpdateController extends Controller
         // POS layouts use — mark-seen must never tick an elaan the shop can't
         // actually see (that would hide it from a shop it IS meant for).
         $company = \App\Models\Company::find($user->company_id);
+        if (!$company || ($panel === 'di' ? $company->status !== 'approved' : $company->status === 'pending')
+            || SystemSetting::get('pos_whats_new_enabled', '1') !== '1') {
+            return response()->json(['ok' => false], 404);
+        }
         $query = AppUpdate::forCompany($company, $panel)->forCompanyFamily($company)->published()->liveWindow();
         if ($request->filled('update_id')) {
             $requestedId = (int) $request->input('update_id');
@@ -461,6 +465,11 @@ class AppUpdateController extends Controller
             } else {
                 $query->whereKey($requestedId);
             }
+        }
+        // Cached clients used to acknowledge their rendered batch with no ID.
+        // They cannot identify a prospective notice, so leave those notices unread.
+        if (!$request->filled('update_id') && \Illuminate\Support\Facades\Schema::hasColumn('app_updates', 'popup_on_publish')) {
+            $query->where('popup_on_publish', false);
         }
         $ids = $query->pluck('id');
         if ($request->filled('update_id') && $ids->isEmpty()) {

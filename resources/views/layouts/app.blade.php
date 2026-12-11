@@ -569,6 +569,8 @@
             @include('partials.whats-new-detail-modals', [
                 'updates' => $diUpdateState['updates'], 'seenIds' => $diUpdateState['seenIds'],
                 'seenEndpoint' => session('impersonation.readonly') ? null : route('di.whats-new.seen'),
+                'autoPopupId' => session('impersonation.readonly') ? null
+                    : \App\Models\AppUpdate::nextCustomerPopup($diUpdateState['updates'], $diUpdateState['seenIds'])?->id,
             ])
         @endif
         @include('partials.modal-a11y-support')

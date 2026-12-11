@@ -3,6 +3,9 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class AppUpdate extends Model
 {
@@ -31,6 +34,7 @@ class AppUpdate extends Model
         'is_published' => 'boolean',
         // Featured "bara elaan" (Task 722): renders as a celebratory hero popup.
         'is_featured' => 'boolean',
+        'popup_on_publish' => 'boolean',
     ];
 
     /** DI sectors use the company profile value; POS category settings stay unchanged. */
@@ -79,8 +83,63 @@ class AppUpdate extends Model
         return ['updates' => $updates, 'seenIds' => $seenIds, 'unseenIds' => $unseenIds];
     }
 
+    /** Customer copy and audience identify a popup. Styling and publication receipts do not. */
+    public function popupContentKey(): string
+    {
+        $categories = (array) $this->target_categories;
+        sort($categories);
+        return hash('sha256', json_encode([
+            $this->storedDisplayTitle(), array_map(fn ($point) => trim((string) $point), (array) $this->points),
+            $this->audience ?: 'pos', $this->audience_family, $categories,
+        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    /** The bell already applies publication, live window, product, family and category filters. */
+    public static function nextCustomerPopup(Collection $updates, array $seenIds): ?self
+    {
+        $candidates = $updates->filter(fn (self $row) => $row->popup_on_publish && !in_array($row->id, $seenIds));
+        if ($candidates->isEmpty() || !Schema::hasTable('app_update_popup_publications')) {
+            return null;
+        }
+        $owners = DB::table('app_update_popup_publications')->whereIn('app_update_id', $candidates->pluck('id'))
+            ->pluck('app_update_id', 'content_key');
+        return $candidates->first(fn (self $row) => (int) $owners->get($row->popupContentKey()) === (int) $row->id);
+    }
+
+    public function save(array $options = [])
+    {
+        // The receipt, its popup identity and any change in publication state commit together.
+        return $this->getConnection()->transaction(fn () => parent::save($options));
+    }
+
     protected static function booted(): void
     {
+        static::creating(function (self $update) {
+            if (Schema::hasColumn('app_updates', 'popup_on_publish')) {
+                $update->popup_on_publish = !$update->announcement_parent_id && !$update->announcement_revision;
+            }
+        });
+
+        static::saved(function (self $update) {
+            if (!Schema::hasColumn('app_updates', 'popup_on_publish')
+                || ($update->popup_on_publish && !$update->is_published)) {
+                return;
+            }
+            $key = $update->popupContentKey();
+            $owner = $update->popup_on_publish ? $update->id : null;
+            if ($owner) {
+                // Raw historical imports may lack both the existing notification_key and a reservation.
+                // The prefix narrows candidate titles. The full normalized copy and recipient scope must match.
+                $legacy = self::where('popup_on_publish', false)->where('audience', $update->audience)
+                    ->where('title', 'like', $update->storedDisplayTitle().'%')->cursor();
+                if ($legacy->contains(fn (self $old) => $old->popupContentKey() === $key)) {
+                    $owner = null;
+                }
+            }
+            // A unique identity admits one publication even when two release writers race.
+            DB::table('app_update_popup_publications')->insertOrIgnore(['content_key' => $key, 'app_update_id' => $owner]);
+        });
+
         static::saving(function (self $update) {
             if (\Illuminate\Support\Facades\Schema::hasColumn('app_updates', 'notification_key')) {
                 $key = $update->contentKey();

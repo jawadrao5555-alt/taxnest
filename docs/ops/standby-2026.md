@@ -4,8 +4,9 @@ Start with scripts/ops/production-backup-restore.sh in dry-run mode. No standby 
 
 Restore dry-run now requires the exact non-symlink `.sha256` companion created
 with an archive. The companion must contain one lowercase SHA-256 bound to the
-exact archive basename, and the archive digest is checked before dry-run can
-report a proposed plan or an executed restore can request a password. Run
+exact archive basename or, for older backups, the exact canonical path of the
+selected archive. The restore command hashes the selected archive before
+showing the dry-run plan or requesting a password for an executed restore. Run
 `python3 scripts/ops/test-production-backup-restore.py` for the offline boundary
 regressions. This proves only that the selected restore input matches its
 recorded companion. It does not prove archive structure or password validity,

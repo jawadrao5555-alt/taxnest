@@ -3,6 +3,7 @@
 namespace Tests\Feature\LiveOps;
 
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
+use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
 use App\Services\LiveOps\LiveOpsRedactor;
 use Illuminate\Support\Facades\DB;
 
@@ -95,6 +96,131 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         $this->assertSame(3, $report['data']['totals']['invoice_count']);
         $this->assertEquals(406.0, $report['data']['totals']['gross_total']);
         $this->assertCount(2, $report['data']['companies']);
+        $this->assertSame(['total' => 2, 'returned' => 2, 'truncated' => false], $report['data']['coverage']);
+    }
+
+    public function test_billing_summary_nets_positive_stored_returns_without_cross_tenant_leak(): void
+    {
+        config(['live_ops.limits.max_companies_in_report' => 1]);
+        $a = $this->makeCompany('Return shop');
+        $b = $this->makeCompany('Other tenant');
+
+        $this->makeTxn($a, [
+            'subtotal' => 100,
+            'tax_amount' => 16,
+            'total_amount' => 116,
+            'transaction_type' => 'sale',
+        ]);
+        $this->makeTxn($a, [
+            'subtotal' => 20,
+            'tax_amount' => 3.20,
+            'total_amount' => 23.20,
+            'transaction_type' => 'return',
+        ]);
+        $this->makeTxn($b, [
+            'subtotal' => 900,
+            'tax_amount' => 99,
+            'total_amount' => 999,
+            'transaction_type' => 'sale',
+        ]);
+
+        $report = app(LiveOpsDiagnosticsService::class)->run('BILLING_SUMMARY', [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+
+        $totals = $report['data']['totals'];
+        $this->assertSame(2, $totals['invoice_count']);
+        $this->assertSame(1, $totals['return_count']);
+        $this->assertEquals(1115.0, $totals['gross_total']);
+        $this->assertEquals(23.20, $totals['return_total']);
+        $this->assertEquals(1091.80, $totals['net_total']);
+        $this->assertEquals(980.0, $totals['net_subtotal']);
+        $this->assertEquals(111.80, $totals['tax_total']);
+        $this->assertSame(['total' => 2, 'returned' => 1, 'truncated' => true], $report['data']['coverage']);
+
+        $plain = app(LiveOpsOwnerReportFormatter::class)->format($report);
+        $this->assertStringContainsString('returns Rs. 23', $plain['text']);
+        $this->assertStringContainsString('Whole-scope total: Rs. 1,092', $plain['text']);
+
+        $scoped = app(LiveOpsDiagnosticsService::class)->run('BILLING_SUMMARY', [
+            'company_id' => $a,
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $this->assertSame(1, $scoped['data']['totals']['invoice_count']);
+        $this->assertSame(1, $scoped['data']['totals']['return_count']);
+        $this->assertEquals(116.0, $scoped['data']['totals']['gross_total']);
+        $this->assertEquals(23.20, $scoped['data']['totals']['return_total']);
+        $this->assertEquals(92.80, $scoped['data']['totals']['net_total']);
+        $this->assertStringNotContainsString('Other tenant', json_encode($scoped));
+    }
+
+    public function test_daily_ops_owner_cards_show_net_billing_for_each_shop(): void
+    {
+        $withReturn = $this->makeCompany('Daily Return Shop');
+        $salesOnly = $this->makeCompany('Daily Sale Shop');
+        $this->makeTxn($withReturn, ['total_amount' => 200, 'transaction_type' => 'sale']);
+        $this->makeTxn($withReturn, ['total_amount' => 50, 'transaction_type' => 'return']);
+        $this->makeTxn($salesOnly, ['total_amount' => 180, 'transaction_type' => 'sale']);
+
+        $report = app(LiveOpsDiagnosticsService::class)->run('DAILY_OPS', [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $cards = collect($report['data']['owner_company_cards'])->keyBy('company_id');
+
+        $this->assertSame(150.0, $cards[$withReturn]['billing_amount']);
+        $this->assertSame(180.0, $cards[$salesOnly]['billing_amount']);
+        $this->assertSame(1, $cards[$withReturn]['bill_count']);
+        $this->assertSame(380.0, $report['data']['billing_by_company']['totals']['gross_total']);
+        $this->assertSame(330.0, $report['data']['billing_by_company']['totals']['net_total']);
+
+        $plain = app(LiveOpsOwnerReportFormatter::class)->format($report);
+        $this->assertStringContainsString("Daily Return Shop\nBilling: Rs. 150\nBills: 1", $plain['text']);
+        $this->assertStringContainsString("Daily Sale Shop\nBilling: Rs. 180\nBills: 1", $plain['text']);
+    }
+
+    public function test_billing_summary_keeps_whole_scope_totals_when_company_detail_is_capped(): void
+    {
+        config(['live_ops.limits.max_companies_in_report' => 1]);
+        $a = $this->makeCompany('Lower ranked shop');
+        $b = $this->makeCompany('Higher ranked shop');
+        $this->makeTxn($a, ['subtotal' => 100, 'tax_amount' => 16, 'total_amount' => 116, 'pra_status' => 'submitted']);
+        $this->makeTxn($b, ['subtotal' => 900, 'tax_amount' => 99, 'total_amount' => 999, 'pra_status' => 'failed']);
+
+        $report = app(LiveOpsDiagnosticsService::class)->run('BILLING_SUMMARY', [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+
+        $this->assertSame(1, count($report['data']['companies']));
+        $this->assertSame($b, $report['data']['companies'][0]['company_id']);
+        $this->assertSame(2, $report['data']['totals']['company_count']);
+        $this->assertSame(2, $report['data']['totals']['invoice_count']);
+        $this->assertEquals(1115.0, $report['data']['totals']['gross_total']);
+        $this->assertSame(1, $report['data']['totals']['pra_submitted']);
+        $this->assertSame(1, $report['data']['totals']['pra_failed']);
+        $this->assertSame(['total' => 2, 'returned' => 1, 'truncated' => true], $report['data']['coverage']);
+        $this->assertStringContainsString('whole scope 2 companies', $report['summary_text']);
+        $this->assertStringContainsString('Detail rows: 1 of 2 (truncated)', $report['summary_text']);
+
+        $plain = app(LiveOpsOwnerReportFormatter::class)->format($report);
+        $this->assertSame('PARTIAL', $plain['overall']);
+        $this->assertSame($report['data']['coverage'], $plain['coverage']);
+        $this->assertStringContainsString('Company detail: 1 of 2', $plain['text']);
+        $this->assertStringContainsString('Whole-scope total: Rs. 1,115 across 2 shops', $plain['text']);
+        $this->assertNotEmpty($plain['unresolved']);
+
+        $scoped = app(LiveOpsDiagnosticsService::class)->run('BILLING_SUMMARY', [
+            'company_id' => $a,
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $this->assertSame(['total' => 1, 'returned' => 1, 'truncated' => false], $scoped['data']['coverage']);
+        $this->assertSame(1, $scoped['data']['totals']['company_count']);
+        $this->assertEquals(116.0, $scoped['data']['totals']['gross_total']);
+        $this->assertStringNotContainsString('Higher ranked shop', json_encode($scoped));
     }
 
     public function test_invoice_diagnostic_proves_saved_card_save_math_without_pii(): void
@@ -114,8 +240,8 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         ]);
         $this->makeTxn($other, [
             'invoice_number' => 'P2240',
-            'subtotal' => 9999,
-            'total_amount' => 9999,
+            'subtotal' => 987654.32,
+            'total_amount' => 987654.32,
         ]);
         DB::table('pos_transaction_items')->insert([
             ['transaction_id' => $bill, 'subtotal' => 700, 'is_tax_exempt' => false, 'created_at' => now(), 'updated_at' => now()],
@@ -136,7 +262,13 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         $this->assertTrue($report['data']['recalculation']['matches_saved_snapshot']);
         $this->assertTrue($report['data']['finding']['card_save_confirmed_from_saved_snapshot']);
         $this->assertFalse($report['data']['privacy']['customer_details_returned']);
-        $this->assertStringNotContainsString('9999', json_encode($report));
+        $this->assertSame($pizza, $report['data']['company']['id']);
+        $this->assertSame($bill, $report['data']['invoice']['transaction_id']);
+        // A short digit sequence can also occur in the report's artifact digest.
+        $encoded = json_encode($report, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('987654.32', $encoded);
+        $this->assertStringNotContainsString('987,654.32', $encoded);
+        $this->assertStringNotContainsString('Other Fixture', $encoded);
     }
 
     public static function unavailableInvoiceEvidence(): array
@@ -388,6 +520,13 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
 
         $this->assertContains($daily['data']['overall']['status'], ['PARTIAL', 'ATTENTION', 'CRITICAL']);
         $this->assertFalse($daily['data']['coverage']['complete']);
+        $this->assertSame(0, $daily['data']['coverage']['fully_checked_features']);
+        $this->assertFalse($daily['data']['coverage']['retention_verified']);
+        $this->assertSame(20, $daily['data']['coverage']['registered_feature_families']);
+        $families = collect($daily['data']['coverage']['features'])->pluck('product')->unique()->all();
+        foreach (['pos', 'di', 'fbrpos', 'health', 'erp', 'admin', 'shared'] as $family) {
+            $this->assertContains($family, $families);
+        }
         $this->assertArrayHasKey('server_health', $daily['data']);
         $this->assertArrayHasKey('application_health', $daily['data']);
         $this->assertArrayHasKey('database_health', $daily['data']);

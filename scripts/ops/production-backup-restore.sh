@@ -152,8 +152,12 @@ expected_digest="${checksum_line:0:64}"
 checksum_separator="${checksum_line:64:2}"
 checksum_name="${checksum_line:66}"
 archive_name="$(basename "$ARCHIVE")"
-[[ "$expected_digest" =~ ^[0-9a-f]{64}$ && "$checksum_separator" == "  " && "$checksum_name" == "$archive_name" ]] || {
-    echo "ERROR: archive checksum companion must contain one lowercase SHA-256 bound to the exact archive basename." >&2
+# Older backups recorded the full path. Compare that text only with the
+# already validated canonical archive argument. Never open a path from the
+# companion or strip a directory from it. Hash only the selected archive.
+[[ "$expected_digest" =~ ^[0-9a-f]{64}$ && "$checksum_separator" == "  " &&
+    ( "$checksum_name" == "$archive_name" || "$checksum_name" == "$ARCHIVE" ) ]] || {
+    echo "ERROR: archive checksum companion must contain one lowercase SHA-256 bound to the exact archive basename or its exact canonical path." >&2
     exit 2
 }
 actual_digest="$(sha256sum "$ARCHIVE" | awk '{print $1}')"

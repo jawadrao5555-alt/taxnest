@@ -34,7 +34,7 @@ $statelessMachine = [
     \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
     \Illuminate\Session\Middleware\StartSession::class,
     \Illuminate\View\Middleware\ShareErrorsFromSession::class,
-    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
     \App\Http\Middleware\ReadOnlyImpersonation::class,
     \App\Http\Middleware\LogImpersonatedWrites::class,
     \App\Http\Middleware\ConsultantSwitchGuard::class,
@@ -840,11 +840,11 @@ Route::middleware(['pos.auth'])->prefix('pos/madadgar')->group(function () {
 
 // FBR POS twins (Task 1275) — same controllers detect the panel by URL prefix.
 // Push registration: fbrpos.auth ONLY (same rationale as PRA). /fbr-pos/* is
-// NOT in the platform CSRF-exempt list, so ValidateCsrfToken is dropped at
+// NOT in the platform CSRF-exempt list, so PreventRequestForgery is dropped at
 // route level — the required X-TaxNest-App header stays the forgery guard.
 Route::middleware(['fbrpos.auth'])->post('/fbr-pos/app/fcm-token', [\App\Http\Controllers\PosAppPushController::class, 'registerFbr'])
     ->middleware('throttle:30,1')
-    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class)
+    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class)
     ->name('fbrpos.app.fcm-token');
 // Stateless logout-time clear — token possession IS the auth; clear() is
 // guard-agnostic (deletes by token_hash), so the FBR shell gets its own alias.
@@ -886,6 +886,7 @@ Route::middleware(['fbrpos.auth'])->prefix('fbr-pos/grid-prefs')->group(function
 });
 
 Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(function () {
+    Route::get('/browser-print-check', \App\Http\Controllers\BrowserPrintCheckController::class)->name('pos.browser-print-check');
     Route::get('/tax-integrations', [\App\Http\Controllers\PosTaxIntegrationController::class,'index'])->name('pos.tax-integrations');
     Route::get('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'index'])->name('pos.federal-auto');
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
@@ -2652,6 +2653,7 @@ Route::prefix('health')->middleware(['health.auth', 'company.approval'])->group(
 });
 
 Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval', \App\Http\Middleware\SchoolWorkspace::class])->group(function () {
+    Route::get('/browser-print-check', \App\Http\Controllers\BrowserPrintCheckController::class)->name('fbrpos.browser-print-check');
     Route::post('/survey/{id}/respond', [\App\Http\Controllers\PosSurveyController::class, 'respond'])->defaults('survey_guard', 'fbrpos')->name('fbrpos.survey.respond');
     Route::post('/survey/{id}/dismiss', [\App\Http\Controllers\PosSurveyController::class, 'dismiss'])->defaults('survey_guard', 'fbrpos')->name('fbrpos.survey.dismiss');
     // Same shared users.dark_mode preference as PRA POS. This is deliberately

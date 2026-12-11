@@ -120,6 +120,27 @@ class RestoreArchiveBindingTest(unittest.TestCase):
         self.assertIn("archive-sha256=verified", result.stdout)
         self.assertIn("PROPOSED", result.stdout)
 
+    def test_legacy_absolute_companion_must_match_the_exact_selected_archive(self):
+        self.write_companion(name=str(self.archive))
+        original = self.companion.read_bytes()
+        result = self.run_restore()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("archive-sha256=verified", result.stdout)
+        self.assertEqual(self.companion.read_bytes(), original)
+        self.assert_rejected(self.run_restore(include_companion=False), "exact regular non-symlink companion")
+        self.archive.write_bytes(b"changed bytes")
+        self.assert_rejected(self.run_restore(), "SHA-256 does not match")
+
+    def test_legacy_paths_are_never_followed_or_matched_by_basename_alone(self):
+        for name in (
+            str(self.app / self.archive.name),
+            str(self.root) + "/app/../" + self.archive.name,
+            "./" + self.archive.name,
+        ):
+            with self.subTest(name=name):
+                self.write_companion(name=name)
+                self.assert_rejected(self.run_restore(), "exact archive basename")
+
     def test_missing_companion_is_rejected(self):
         self.assert_rejected(self.run_restore(include_companion=False), "exact regular non-symlink companion")
 

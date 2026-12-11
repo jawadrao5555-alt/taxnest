@@ -65,7 +65,35 @@ class PosShopCashSettlement
         return ['count' => (int) $row->bills, 'amount' => round((float) $row->amount, 2)];
     }
 
-    public static function previewAll(Builder $query, int $companyId, User $actor): ?array
+    /** Apply the same safe list filters used by the shop-cash screen. */
+    public static function applyScopeFilters(Builder $query, array $filters): Builder
+    {
+        $filters = self::normalizeScopeFilters($filters);
+        if ($filters['from'] !== null) $query->where('business_date', '>=', $filters['from']);
+        if ($filters['to'] !== null) $query->where('business_date', '<=', $filters['to']);
+        if ($filters['reference'] !== null) {
+            $reference = strtr($filters['reference'], ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $query->whereRaw("invoice_number LIKE ? ESCAPE '!'", ['%'.$reference.'%']);
+        }
+
+        return $query;
+    }
+
+    private static function normalizeScopeFilters(array $filters): array
+    {
+        $date = static fn ($value) => is_string($value) && preg_match('/^\d{4}-\d\d-\d\d$/', $value)
+            ? $value : null;
+        $reference = isset($filters['reference']) && is_string($filters['reference'])
+            ? trim($filters['reference']) : '';
+
+        return [
+            'from' => $date($filters['from'] ?? null),
+            'to' => $date($filters['to'] ?? null),
+            'reference' => $reference !== '' ? substr($reference, 0, 100) : null,
+        ];
+    }
+
+    public static function previewAll(Builder $query, int $companyId, User $actor, array $filters = []): ?array
     {
         self::authorize($companyId, $actor);
         $bills = (clone $query)->reorder('id')->get();
@@ -88,6 +116,7 @@ class PosShopCashSettlement
             'ids' => array_keys($selection),
             'cents' => array_sum($selection),
             'digest' => self::fingerprint($selection),
+            'scope' => self::normalizeScopeFilters($filters),
         ], JSON_THROW_ON_ERROR));
 
         return $summary;
@@ -106,7 +135,7 @@ class PosShopCashSettlement
             throw ValidationException::withMessages(['settlement_preview' => 'The settlement preview is invalid or expired. Review the bills again.']);
         }
 
-        return self::receive($companyId, $actor, $preview['ids'], $preview['cents'] / 100, $preview['key'], $preview['digest']);
+        return self::receive($companyId, $actor, $preview['ids'], $preview['cents'] / 100, $preview['key'], $preview['digest'], $preview['scope'] ?? []);
     }
 
     private static function selection(Collection $bills): array
@@ -123,7 +152,7 @@ class PosShopCashSettlement
         return hash('sha256', json_encode($selection, JSON_THROW_ON_ERROR));
     }
 
-    public static function receive(int $companyId, User $actor, array $ids, float $expectedAmount, string $key, ?string $previewFingerprint = null): PosRiderSettlement
+    public static function receive(int $companyId, User $actor, array $ids, float $expectedAmount, string $key, ?string $previewFingerprint = null, array $filters = []): PosRiderSettlement
     {
         self::authorize($companyId, $actor);
         $ids = array_values(array_unique(array_map('intval', $ids)));
@@ -132,7 +161,9 @@ class PosShopCashSettlement
             throw ValidationException::withMessages(['bill_ids' => 'Select eligible bills and confirm their exact cash amount.']);
         }
 
-        return DB::transaction(function () use ($companyId, $actor, $ids, $expectedAmount, $key, $previewFingerprint) {
+        $filters = self::normalizeScopeFilters($filters);
+
+        return DB::transaction(function () use ($companyId, $actor, $ids, $expectedAmount, $key, $previewFingerprint, $filters) {
             // Serialize duplicate keys and day-close deletion before locking bills in ID order.
             Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
             $prior = PosRiderSettlement::where('company_id', $companyId)->where('receipt_key', $key)->first();
@@ -154,7 +185,9 @@ class PosShopCashSettlement
                 }
                 return $prior;
             }
-            $bills = self::eligible($companyId, $actor)->whereIntegerInRaw('id', $ids)->orderBy('id')->lockForUpdate()->get();
+            $openQuery = self::applyScopeFilters(self::eligible($companyId, $actor), $filters);
+            $openBillCount = (clone $openQuery)->count();
+            $bills = (clone $openQuery)->whereIntegerInRaw('id', $ids)->orderBy('id')->lockForUpdate()->get();
             $selection = self::selection($bills);
             $amount = array_sum($selection) / 100;
             if ($bills->count() !== count($ids) || abs($amount - $expectedAmount) > .001
@@ -164,10 +197,11 @@ class PosShopCashSettlement
             if ($bills->pluck('branch_id')->unique()->count() > 1) {
                 throw ValidationException::withMessages(['bill_ids' => 'Receive cash for one branch at a time.']);
             }
-            $receipt = PosRiderSettlement::create([
+            $businessDate = PosBusinessDay::current($companyId);
+            $receiptData = [
                 'company_id' => $companyId, 'rider_id' => null, 'settled_by' => $actor->id,
                 'receipt_kind' => 'shop', 'receipt_key' => $key, 'panel' => 'pra',
-                'business_date' => PosBusinessDay::current($companyId),
+                'business_date' => $businessDate,
                 'branch_id' => $bills->first()->branch_id,
                 'total_amount' => $amount, 'bill_count' => $bills->count(),
                 'notes' => 'Cash received at shop for selected unassigned final delivery bills.',
@@ -177,7 +211,26 @@ class PosShopCashSettlement
                     'branch_id' => $bill->branch_id, 'created_by' => $bill->created_by,
                     'billing_scope' => $bill->pra_status !== null || $bill->pra_invoice_number !== null ? 'pra' : 'local',
                 ])->all(),
-            ]);
+            ];
+            if (Schema::hasColumn('pos_rider_settlements', 'scope_snapshot')) {
+                $receiptData['scope_snapshot'] = [
+                    'version' => 1,
+                    'captured_at' => now()->toIso8601String(),
+                    'source' => 'shop',
+                    'panel' => 'pra',
+                    'business_date' => $businessDate,
+                    'billing_scope' => $actor->posBillingScopeExplicit(),
+                    'selection_mode' => $previewFingerprint === null ? 'selected' : 'all_preview',
+                    'open_bill_count' => (int) $openBillCount,
+                    'selected_bill_count' => $bills->count(),
+                    'date_from' => $filters['from'],
+                    'date_to' => $filters['to'],
+                    // The literal may contain a customer-facing reference and is
+                    // intentionally not copied into admin diagnostics.
+                    'reference_filtered' => $filters['reference'] !== null,
+                ];
+            }
+            $receipt = PosRiderSettlement::create($receiptData);
             PosTransaction::withoutGlobalScope('hide_archived')->where('company_id', $companyId)->whereIntegerInRaw('id', $ids)
                 ->update(['rider_settlement_id' => $receipt->id, 'rider_settled_at' => now()]);
 

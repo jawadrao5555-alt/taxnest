@@ -413,6 +413,27 @@ class FeaturedWhatsNewTest extends TestCase
         $this->assertSame(0, AppUpdateSeen::count(), 'visibility is not proof of reading');
     }
 
+    public function test_shared_pos_notice_reaches_both_pos_products_only_and_acknowledges_one_item(): void
+    {
+        $featured = $this->makeUpdate(self::T_FEATURED_POS, 'all', true);
+        $other = $this->makeUpdate(self::T_PLAIN, 'all', false);
+        foreach (['pos' => $this->posAdminId, 'fbrpos' => $this->fbrAdminId] as $guard => $id) {
+            $path = $guard === 'pos' ? '/pos' : '/fbr-pos';
+            $this->actingAs(User::find($id), $guard);
+            $page = $this->get($path.'/my-profile')->assertOk();
+            $page->assertSee("new CustomEvent('whats-new-seen', { detail: { id: ".$featured->id." } })", false);
+            $this->postJson($path.'/whats-new/seen', ['update_id' => $featured->id])->assertOk();
+            $this->assertDatabaseMissing('app_update_seens', ['user_id' => $id, 'app_update_id' => $other->id]);
+        }
+        foreach (['di', 'hr', 'unknown'] as $product) {
+            $company = new \App\Models\Company();
+            $company->product_type = $product;
+            foreach (['pra', 'fbr', 'di'] as $panel) {
+                $this->assertFalse(AppUpdate::forCompany($company, $panel)->whereKey($featured->id)->exists());
+            }
+        }
+    }
+
     public function test_dismissed_featured_update_leaves_routine_updates_without_a_popup(): void
     {
         $featured = $this->makeUpdate(self::T_FEATURED_POS, 'pos', true);

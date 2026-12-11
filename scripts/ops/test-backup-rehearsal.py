@@ -1,5 +1,9 @@
 """Exercise the disposable rehearsal only. Mutations precede checksums and encryption."""
 from pathlib import Path
+import hmac
+import os
+import re
+import tempfile
 import subprocess
 import unittest
 
@@ -119,6 +123,41 @@ MUTATE
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(reason, result.stderr)
                 self.assertNotIn("PASS:", result.stdout)
+
+
+class MariaDbArchiveAuthenticationTest(unittest.TestCase):
+    def test_ciphertext_tag_depends_on_key_bytes_and_password_is_printable(self):
+        # Execute the actual encryption/authentication stage on a disposable dump.
+        # The SQL setup, socket and database cleanup are intentionally outside this test.
+        script = Path(__file__).with_name("local-mariadb-recovery-rehearsal.sh").read_text()
+        begin = script.index('>"$WORK/synthetic.sql.gz.sha256"\n') + len('>"$WORK/synthetic.sql.gz.sha256"\n')
+        end = script.index('TRANSFER="$WORK/transfer"', begin)
+        checks = r'''
+ciphertext="$WORK/synthetic.sql.gz.enc"
+verify_hmac "$ciphertext"
+mv "$MAC_KEY" "$WORK/original-key"
+openssl rand -out "$MAC_KEY" 32
+if verify_hmac "$ciphertext"; then
+    echo "old tag passed after key rotation" >&2
+    exit 1
+fi
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "synthetic.sql.gz").write_bytes(b"synthetic MariaDB dump fixture")
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-s"],
+                input=script[begin:end] + checks,
+                env={"PATH": os.environ["PATH"], "WORK": directory},
+                text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            key = (root / "original-key").read_bytes()
+            self.assertEqual(len(key), 32)
+            digest = hmac.digest(key, (root / "synthetic.sql.gz.enc").read_bytes(), "sha256")
+            self.assertEqual((root / "synthetic.sql.gz.enc.hmac").read_text(), digest.hex() + "\n")
+            password = (root / "encryption-key").read_bytes()
+            self.assertTrue(re.fullmatch(rb"[0-9a-f]{64}\n", password), "expected a printable OpenSSL password")
 
 
 if __name__ == "__main__":

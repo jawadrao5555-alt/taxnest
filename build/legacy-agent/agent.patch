@@ -28,7 +28,7 @@ index 3ca64c7..efbb5e2 100644
          $('updateBtn').style.display = 'none';
          $('updateMsg').textContent = `Update v${info.latestBuild} install ho rahi hai — agent khud restart hoga.`;
 diff --git a/pra-agent/main.js b/pra-agent/main.js
-index f1cc7bf..9623ace 100644
+index f1cc7bf..5968b5f 100644
 --- a/pra-agent/main.js
 +++ b/pra-agent/main.js
 @@ -8,6 +8,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, Notification, nativeImage, shel
@@ -63,7 +63,7 @@ index f1cc7bf..9623ace 100644
  const { createCompanyConfigurator } = require('./src/company-configurator');
  const BUILD_INFO = require('./src/build-info').loadBuildInfo(app.getVersion(), path.join(__dirname, 'build-info.json'));
  const BUILD_TIMESTAMP = BUILD_INFO.build;
-@@ -101,6 +100,44 @@ function autoUpdateEnabled() {
+@@ -101,6 +100,43 @@ function autoUpdateEnabled() {
    return store.get('autoUpdateEnabled') !== false;
  }
  
@@ -75,7 +75,6 @@ index f1cc7bf..9623ace 100644
 +  legacyUpdater.autoInstallOnAppQuit = autoUpdateEnabled();
 +  legacyUpdater.allowDowngrade = false;
 +  legacyUpdater.allowPrerelease = false;
-+  legacyUpdater.disableDifferentialDownload = true;
 +  legacyUpdater.on('error', error => console.warn('[legacy update]', error.message));
 +  legacyUpdater.on('update-available', info => {
 +    updateInfo = { available: true, downloading: autoUpdateEnabled(), latestBuild: info.version, currentBuild: BUILD_TIMESTAMP };
@@ -108,7 +107,7 @@ index f1cc7bf..9623ace 100644
  async function handleAgentUpdate(info, manual = false) {
    let updStage = 'check'; // telemetry: which phase a failure happened in
    try {
-@@ -433,7 +470,7 @@ function getMigratedAgentConfig() {
+@@ -433,7 +469,7 @@ function getMigratedAgentConfig() {
  // ─── NestPOS Desktop (POS screen shell) settings ────────────────────────────
  function getPosSettings() {
    const s = store.get('posSettings') || {};
@@ -117,7 +116,7 @@ index f1cc7bf..9623ace 100644
  }
  
  function setPosSettings(next) {
-@@ -442,7 +479,7 @@ function setPosSettings(next) {
+@@ -442,7 +478,7 @@ function setPosSettings(next) {
      ...current,
      openOnStartup: !!next.openOnStartup,
      kiosk: !!next.kiosk,
@@ -126,7 +125,7 @@ index f1cc7bf..9623ace 100644
      askDownloadLocation: typeof next.askDownloadLocation === 'boolean' ? next.askDownloadLocation : !!current.askDownloadLocation,
    });
  }
-@@ -470,7 +507,7 @@ async function refreshTrustedPosScope(ses, origin) {
+@@ -470,7 +506,7 @@ async function refreshTrustedPosScope(ses, origin) {
    const contents = pw.webContents;
    const configAtStart = store.get('config') || {};
    try {
@@ -135,7 +134,7 @@ index f1cc7bf..9623ace 100644
        Accept: 'application/json',
        'X-NestPOS-Device-Uid': getDeviceUid(),
      } });
-@@ -1075,7 +1112,7 @@ const autoConfigureAgent = createCompanyConfigurator({
+@@ -1075,7 +1111,7 @@ const autoConfigureAgent = createCompanyConfigurator({
    onConfigured: config => {
      clearTrustedPosScope();
      stopAgent();
@@ -144,7 +143,7 @@ index f1cc7bf..9623ace 100644
      try {
        if (mainWindow && !mainWindow.isDestroyed()) {
          mainWindow.webContents.send('config-autofilled', { companyId: config.companyId });
-@@ -1222,20 +1259,13 @@ if (!gotInstanceLock) {
+@@ -1222,20 +1258,13 @@ if (!gotInstanceLock) {
      }
      // Agent windows keep the agent identity; the POS window overrides its own
      // AppUserModelID in pos-window.js so NestPOS groups separately on the taskbar.
@@ -166,7 +165,7 @@ index f1cc7bf..9623ace 100644
      // Offline Mode telemetry: every heartbeat reports whether NestPOS Desktop
      // Offline Mode is ON and when the sale-screen snapshot was last captured,
      // so admins can spot stale snapshots remotely. Read lazily each beat (the
-@@ -1319,22 +1349,11 @@ if (!gotInstanceLock) {
+@@ -1319,22 +1348,11 @@ if (!gotInstanceLock) {
  
      createWindow(posLaunch);
      createTray();
@@ -191,7 +190,7 @@ index f1cc7bf..9623ace 100644
      }
  
      // NestPOS Desktop: open the POS screen when launched with --pos (desktop
-@@ -1444,7 +1463,7 @@ ipcMain.handle('save-config', async (event, config) => {
+@@ -1444,7 +1462,7 @@ ipcMain.handle('save-config', async (event, config) => {
    };
    store.set('config', toStore);
    stopAgent();
@@ -200,7 +199,7 @@ index f1cc7bf..9623ace 100644
  
    // Task 1187: if the shopkeeper explicitly chose a real (non-virtual) printer,
    // activate silent receipt printing on the server right now so the very next
-@@ -1504,7 +1523,7 @@ ipcMain.handle('toggle-agent', (event, enabled) => {
+@@ -1504,7 +1522,7 @@ ipcMain.handle('toggle-agent', (event, enabled) => {
    if (enabled) {
      const config = store.get('config');
      if (config && config.serverUrl && config.apiKey && config.companyId) {
@@ -209,7 +208,7 @@ index f1cc7bf..9623ace 100644
        return { ok: true, running: true };
      }
      return { ok: false, error: 'Configure agent first' };
-@@ -1522,33 +1541,19 @@ ipcMain.handle('set-auto-update', (event, enabled) => {
+@@ -1522,33 +1540,19 @@ ipcMain.handle('set-auto-update', (event, enabled) => {
      return autoUpdateEnabled();
    }
    store.set('autoUpdateEnabled', enabled);
@@ -252,7 +251,7 @@ index f1cc7bf..9623ace 100644
  
  ipcMain.handle('open-download', async () => {
 diff --git a/pra-agent/package-lock.json b/pra-agent/package-lock.json
-index 2be13cd..8c2ad6f 100644
+index 2be13cd..7fa01c5 100644
 --- a/pra-agent/package-lock.json
 +++ b/pra-agent/package-lock.json
 @@ -1,22 +1,23 @@
@@ -260,7 +259,7 @@ index 2be13cd..8c2ad6f 100644
 -  "name": "taxnest-pra-agent",
 -  "version": "1.13.52",
 +  "name": "taxnest-pra-agent-win7-pilot",
-+  "version": "1.13.53",
++  "version": "7.0.0",
    "lockfileVersion": 3,
    "requires": true,
    "packages": {
@@ -268,7 +267,7 @@ index 2be13cd..8c2ad6f 100644
 -      "name": "taxnest-pra-agent",
 -      "version": "1.13.52",
 +      "name": "taxnest-pra-agent-win7-pilot",
-+      "version": "1.13.53",
++      "version": "7.0.0",
        "license": "Proprietary",
        "dependencies": {
          "axios": "^1.7.7",
@@ -1067,20 +1066,18 @@ index 2be13cd..8c2ad6f 100644
        "version": "0.1.0",
        "resolved": "https://registry.npmjs.org/yocto-queue/-/yocto-queue-0.1.0.tgz",
 diff --git a/pra-agent/package.json b/pra-agent/package.json
-index a5a1376..b6edd49 100644
+index a5a1376..5ff8f39 100644
 --- a/pra-agent/package.json
 +++ b/pra-agent/package.json
-@@ -1,7 +1,7 @@
+@@ -1,6 +1,6 @@
  {
 -  "name": "taxnest-pra-agent",
 -  "version": "1.13.52",
--  "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",
 +  "name": "taxnest-pra-agent-win7-pilot",
-+  "version": "1.13.53",
-+  "description": "TaxNest PRA Sync Agent \u2014 auto-syncs your POS invoices to PRA from your local Pakistani PC.",
++  "version": "7.0.0",
+   "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",
    "main": "main.js",
    "author": "TaxNest (Pvt) Ltd",
-   "license": "Proprietary",
 @@ -10,33 +10,29 @@
    },
    "scripts": {

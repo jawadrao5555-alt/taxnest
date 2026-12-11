@@ -169,7 +169,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
     return engine.execute(cmd);
 }
 
-(async function run() {
+async function run(restartAfterLostAck) {
     const mock = cloud();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pra-core-cut-harness-'));
     let engine;
@@ -192,7 +192,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
         assert.strictEqual(engine.eventStore.pending(20).some((e) => String(e.payload.aggregate_id).startsWith('kot:')), false,
             'the local print job itself never becomes an outbox event');
 
-        const client = new CloudSyncClient({
+        const connect = () => new CloudSyncClient({
             store: engine.eventStore,
             deviceUid: scope.device_id,
             request: async (wire) => {
@@ -206,6 +206,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
             },
         });
 
+        let client = connect();
         mock.state.cut = true;
         const cut = await client.sync();
         assert.strictEqual(cut.ok, false, 'cut lane must fail closed');
@@ -230,6 +231,21 @@ function holdOnce(engine, orderId, snapshot, kot) {
         mock.state.loseResponse = true;
         const lost = await client.sync();
         assert.strictEqual(lost.ok, false, 'lost acknowledgement must not mark the outbox sent');
+        assert.strictEqual(mock.state.projected.size, 2, 'cloud committed both events before losing its response');
+        if (restartAfterLostAck) {
+            // Both acknowledgement IDs must survive reopening, even if the cashier
+            // retries and the kitchen queue drains before connectivity returns.
+            const ids = Array.from(mock.state.projected.keys()).sort();
+            engine.close();
+            engine = new LocalCoreDomain({
+                dataDir: root, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+            });
+            client = connect();
+            assert.strictEqual(holdOnce(engine, holdFixture.aggregate_id, snapshot, kotDocument).duplicate, true);
+            const again = await drainLocalKotQueue(engine, drainDeps);
+            assert.deepStrictEqual([again.printed, again.acked, prints], [0, 0, 1]);
+            assert.deepStrictEqual(engine.eventStore.pending(50).map(e => e.id).sort(), ids);
+        }
         const retry = await client.sync();
         assert.strictEqual(retry.ok, true);
         assert.ok(retry.sent >= 2, 'reconnect delivers the hold and the print ack');
@@ -245,6 +261,12 @@ function holdOnce(engine, orderId, snapshot, kot) {
             const bytes = fs.readFileSync(file);
             assert.strictEqual(bytes.includes(Buffer.from('Burger Combo')), false, 'plaintext held order on disk');
             assert.strictEqual(bytes.includes(Buffer.from(holdFixture.aggregate_id)), false, 'plaintext identity on disk');
+        }
+
+        assert.deepStrictEqual(engine.eventStore.pending(50), [], 'acknowledged events must leave the outbox');
+        if (restartAfterLostAck) {
+            console.log('PASS lost cloud response, encrypted reopen, cashier retry and single kitchen dispatch');
+            return;
         }
 
         // Printer unavailable after the cloud accepted the hold → instant hand-back.
@@ -304,7 +326,7 @@ function holdOnce(engine, orderId, snapshot, kot) {
         clock += 1000;
         const burstDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pra-core-cut-burst-'));
         const burst = engineAt(burstDir);
-        const burstIds = [];
+        const burstCommands = [];
         for (let n = 1; n <= 8; n++) {
             const orderId = 'burst-' + n;
             const snap = Object.assign({}, holdFixture.snapshot, {
@@ -325,11 +347,58 @@ function holdOnce(engine, orderId, snapshot, kot) {
             holdCmd.id = 'order-hold:' + orderId;
             burst.execute(holdCmd);
             burst.execute(holdCmd);
-            burstIds.push(orderId);
+            burstCommands.push(holdCmd);
         }
         const burstKots = Object.values(burst.snapshot().print_queue).filter((j) => j && j.kind === 'kot');
         assert.strictEqual(burstKots.length, 8, 'one local KOT per burst order');
+        const beforeRestart = Object.keys(burst.snapshot().print_queue).sort();
         burst.close();
+        // Reopen the same durable store before any network acknowledgement.
+        // A cashier retry must preserve the original job identities, even out of order.
+        const reopened = new LocalCoreDomain({
+            dataDir: burstDir, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+        });
+        let outstanding;
+        try {
+            for (const held of burstCommands.reverse()) reopened.execute(held);
+            assert.deepStrictEqual(Object.keys(reopened.snapshot().print_queue).sort(), beforeRestart);
+            assert.strictEqual(Object.values(reopened.snapshot().print_queue).filter(j => j.kind === 'kot').length, 8);
+            // Simulate a connection dropping after only part of the batch was acknowledged.
+            const holds = reopened.eventStore.pending(100).filter(e => e.type === 'order.held');
+            assert.strictEqual(holds.length, 8);
+            reopened.eventStore.markSent(holds.slice(0, 3).map(e => e.id), {});
+            outstanding = holds.slice(3).map(e => e.id).sort();
+        } finally {
+            reopened.close();
+        }
+        const resumed = new LocalCoreDomain({
+            dataDir: burstDir, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+        });
+        try {
+            for (const held of burstCommands) resumed.execute(held);
+            const pending = resumed.eventStore.pending(100).filter(e => e.type === 'order.held');
+            assert.deepStrictEqual(pending.map(e => e.id).sort(), outstanding,
+                'restart and cashier retries must retain exactly the five unacknowledged order IDs');
+            assert.deepStrictEqual(Object.keys(resumed.snapshot().print_queue).sort(), beforeRestart,
+                'partial acknowledgement must not replace or duplicate kitchen jobs');
+            resumed.eventStore.markSent(outstanding, {});
+        } finally {
+            resumed.close();
+        }
+        // A late cashier retry after full acknowledgement and another restart
+        // must not create fresh cloud work or alter any queued kitchen slip.
+        const synced = new LocalCoreDomain({
+            dataDir: burstDir, encryptionKey: KEY, authorityScope: scope, authority: lease, now: () => clock,
+        });
+        try {
+            const jobs = JSON.stringify(synced.snapshot().print_queue);
+            assert.deepStrictEqual(Object.keys(synced.snapshot().print_queue).sort(), beforeRestart);
+            for (const held of burstCommands) synced.execute(held);
+            assert.deepStrictEqual(synced.eventStore.pending(100).filter(e => e.type === 'order.held'), []);
+            assert.strictEqual(JSON.stringify(synced.snapshot().print_queue), jobs);
+        } finally {
+            synced.close();
+        }
         fs.rmSync(burstDir, { recursive: true, force: true });
 
         console.log('PASS Local Core internet-cut/reconnect KOT integration harness (outbox, print queue, cloud handoff, reconnect, ack, crash, burst, duplicate guard)');
@@ -348,4 +417,9 @@ function holdOnce(engine, orderId, snapshot, kot) {
         await new Promise((resolve) => mock.server.close(resolve));
         fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
-})();
+}
+
+run(false).then(() => run(true)).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

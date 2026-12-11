@@ -95,7 +95,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 287,
     resolved: 286,
-    graph: '6ae426f2bcf0031ac022cf6ba38c1c0997e75ce8ec1a4b3203f2d55b807070a7',
+    graph: 'a5c872501f4adf34a3b162150fbc30194e2e2459804c5578f861e40a518f5e77',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

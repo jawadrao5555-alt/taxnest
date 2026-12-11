@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "6891a4e2c02119a8b62f3758bd4c0e8d90bd0f32",
-  "reason": "Mixed release. Keep the POS bell copy pending for owner review by audience and language after verified landing. Admin diagnostics and framework maintenance are internal."
+  "base": "c37fa0913a3e6fc512720224cffd926824a17182",
+  "reason": "This Agent change affects offline waiter pairing and kitchen printing. Hold the PRA restaurant draft for owner review after a verified Windows release and outlet pilot. Review shared print history separately for FBR POS."
 }

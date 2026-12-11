@@ -1,10 +1,8 @@
 # ADMIN DRAFT ONLY
-# This release changes the featured notice bell in BOTH POS layouts.
-# The existing 'all' code means PRA POS + FBR POS only. DI and other products
-# are excluded by AppUpdate::scopeForCompany. Never add HR or internal changes here.
-title: "Ghanti par baqi elaan ki ginti foran badalti hai"
-audience: all
+title: "Offline waiter ki pairing aur kitchen parchi ki jaanch"
+audience: pos
+category: restaurant
 type: improvement
 points:
-  - "Bara elaan parh kar Samajh Gaya dabayein. Tasdeeq hote hi ghanti par ginti badal jati hai. Page dobara kholne ki zaroorat nahi."
-  - "Doosray jo elaan aap ne abhi nahi parhay, woh ghanti mein naye hi rahenge."
+  - "Agar aap offline waiter istemal karte hain, Agent mein menu aur muqarrar kitchen printer ki jaanch ke baad pairing ka button milta hai."
+  - "Windows mein kaam mukammal dikhay magar parchi na mile to dobara print karne se pehle printer ki tray dekhein."

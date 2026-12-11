@@ -602,6 +602,167 @@ function fakeSafeStorage() {
             'cloud mapping must survive restart without changing local identity');
         fs.rmSync(syncDir, { recursive: true, force: true });
     });
+    await it('retries the same range after malformed cloud IDs and restart', async function () {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-invalid-ack-'));
+        let store = new EventStore(storeOptions(dir));
+        try {
+            const ids = ['12345678', 'event-reject', 'event-result', 'event-later'];
+            ids.forEach(id => store.append(event(id)));
+            const client = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 3,
+                request: async () => ({
+                    ok: true,
+                    acknowledged_ids: [12345678],
+                    rejected: [{ event_id: [ids[1]], error: 'projection_rejected' }],
+                    results: [{ event_id: [ids[2]], status: 'projected' },
+                        { event_id: ids[0], status: 'pending-domain' },
+                        { event_id: ids[1], status: 'pending-domain' }],
+                }),
+            });
+            assert.strictEqual((await client.sync()).sent, 0);
+            assert.strictEqual(store.status().rejected_count, 0);
+            assert.strictEqual(client.afterId, null, 'malformed result must not advance signed traversal');
+            store.close();
+            store = new EventStore(storeOptions(dir));
+            assert.deepStrictEqual(store.pending(4).map(e => e.id), ids);
+            const retry = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 3,
+                request: async wire => {
+                    assert.deepStrictEqual(wire.events.map(e => e.event_id), ids.slice(0, 3));
+                    return { ok: true, acknowledged_ids: ids.slice(0, 3) };
+                },
+            });
+            assert.strictEqual((await retry.sync()).sent, 3);
+            assert.deepStrictEqual(store.pending(4).map(e => e.id), [ids[3]]);
+        } finally {
+            store.close();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+    await it('retains the server rejection and continues with later offline events', async function () {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-projection-receipt-'));
+        const store = new EventStore(storeOptions(dir));
+        const ids = ['receipt-001', 'receipt-002', 'receipt-003'];
+        try {
+            ids.forEach(id => store.append(event(id)));
+            let requests = 0;
+            const client = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 2,
+                request: async ({ events }) => {
+                    requests++;
+                    if (requests === 1) {
+                        assert.deepStrictEqual(events.map(e => e.event_id), ids.slice(0, 2));
+                        // AgentCoreController returns a result for every event and a
+                        // separate rejection record for terminal projection errors.
+                        return {
+                            ok: true, acknowledged_ids: [ids[0]],
+                            results: [
+                                { event_id: ids[0], status: 'projected' },
+                                { event_id: ids[1], status: 'rejected', code: 'stale_revision' },
+                            ],
+                            rejected: [{ event_id: ids[1], error: 'projection_rejected', message: 'stale revision' }],
+                        };
+                    }
+                    assert.deepStrictEqual(events.map(e => e.event_id), [ids[2]]);
+                    return { ok: true, acknowledged_ids: [ids[2]] };
+                },
+            });
+            const first = await client.sync();
+            assert.strictEqual(first.ok, true, 'the controller can report one projection and one terminal rejection');
+            assert.strictEqual(first.sent, 1);
+            assert.strictEqual(store.syncResult(ids[1]).error, 'projection_rejected');
+            assert.strictEqual(store.status().rejected_count, 1);
+            assert.strictEqual((await client.sync()).sent, 1);
+            assert.deepStrictEqual(store.pending(3), []);
+        } finally {
+            store.close();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+    await it('rejects contradictory cloud receipts without retiring or skipping queued events', async function () {
+        const ambiguousResponses = [
+            ids => ({
+                ok: true,
+                results: [{ event_id: ids[1], status: 'projected' }],
+                rejected: [{ event_id: ids[1], error: 'projection_rejected' }],
+            }),
+            ids => ({
+                ok: true,
+                results: [
+                    { event_id: ids[1], status: 'projected' },
+                    { event_id: ids[1], status: 'blocked-dependency' },
+                ],
+            }),
+            ids => ({
+                ok: true,
+                acknowledged_ids: [ids[0]],
+                rejected: [{ event_id: ids[0], error: 'projection_rejected' }],
+            }),
+        ];
+        for (const responseFor of ambiguousResponses) {
+            const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-ambiguous-receipt-'));
+            const store = new EventStore(storeOptions(root));
+            const ids = ['ambiguous-1', 'ambiguous-2', 'later-003'];
+            try {
+                ids.forEach(id => store.append(event(id)));
+                let call = 0;
+                const client = new CloudSyncClient({
+                    store, deviceUid: 'device-1', batchSize: 2,
+                    request: async wire => {
+                        call++;
+                        assert.deepStrictEqual(wire.events.map(e => e.event_id), ids.slice(0, 2));
+                        return call === 1 ? responseFor(ids) :
+                            { ok: true, acknowledged_ids: ids.slice(0, 2) };
+                    },
+                });
+                const ambiguous = await client.sync();
+                assert.strictEqual(ambiguous.ok, false);
+                assert.strictEqual(client.afterId, null);
+                assert.deepStrictEqual(store.pending(3).map(e => e.id), ids,
+                    'ambiguous receipts must leave the exact submitted range queued');
+                assert.strictEqual(store.status().rejected_count, 0);
+                assert.strictEqual(store.syncResult(ids[0]), null);
+                assert.strictEqual(store.syncResult(ids[1]), null);
+                const retry = await client.sync();
+                assert.strictEqual(retry.sent, 2);
+                assert.deepStrictEqual(store.pending(3).map(e => e.id), [ids[2]]);
+            } finally {
+                fs.rmSync(root, { recursive: true, force: true });
+            }
+        }
+    });
+    await it('keeps the exact offline range queued when the cloud explicitly rejects a batch', async function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-failed-receipt-'));
+        const store = new EventStore(storeOptions(root));
+        const ids = ['failed-receipt-1', 'failed-receipt-2', 'later-003'];
+        try {
+            ids.forEach(id => store.append(event(id)));
+            let calls = 0;
+            const client = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 2,
+                request: async wire => {
+                    calls++;
+                    assert.deepStrictEqual(wire.events.map(e => e.event_id), ids.slice(0, 2));
+                    return calls === 1
+                        ? { ok: false, error: 'scope_lease_invalid', acknowledged_ids: ids.slice(0, 2) }
+                        : { ok: true, acknowledged_ids: ids.slice(0, 2) };
+                },
+            });
+            assert.strictEqual((await client.sync()).ok, false);
+            assert.strictEqual(client.afterId, null);
+            assert.deepStrictEqual(store.pending(3).map(e => e.id), ids);
+            store.close();
+            const reopened = new EventStore(storeOptions(root));
+            try {
+                client.store = reopened;
+                assert.strictEqual((await client.sync()).sent, 2);
+                assert.deepStrictEqual(reopened.pending(3).map(e => e.id), [ids[2]]);
+            } finally { reopened.close(); }
+        } finally {
+            store.close();
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
     await it('never drains until the heartbeat gate registers this company/device', async function () {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-gated-sync-'));
         const store = new EventStore(storeOptions(root));

@@ -112,7 +112,10 @@ try {
       await page.waitForFunction(() => document.getElementById('printHistoryList').textContent.includes('Paper out'));
       assert.match(await history.textContent(), /job #701/);
       await page.locator('#printCompleted').click();
-      assert.match(await history.textContent(), /job #702.*Completed by Windows/s);
+      assert.match(
+        await history.textContent(),
+        /job #702.*Windows reports completed.*Physical paper not confirmed\. Check the printer tray before reprinting\./s,
+      );
       await page.locator('#printCancelled').click();
       assert.match(await history.textContent(), /job #703.*Cancelled in Windows/s);
       await page.locator('#printHistorySearch').fill('802');

@@ -38,6 +38,7 @@ const { SnapshotSyncClient } = require('./src/local-core/snapshot-sync');
 const { createEventIngress } = require('./src/local-core/ingress');
 const { createSaleAcceptance } = require('./src/local-core/sale-acceptance');
 const { createBackup, recoverInterruptedRestore } = require('./src/local-core/backup');
+const { localCoreReadinessStatus, pairingReadinessGate } = require('./src/local-core/readiness');
 const { printHtml: printHtmlSilent, getLocalPrinters, setPaperProfiles, getWindowsPrintHistory } = require('./src/printer');
 const { drainLocalKotQueue } = require('./src/local-kot');
 const { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, openFbrPosWindow, isSecondaryPosPrintSender } = require('./src/pos-window');
@@ -1705,27 +1706,48 @@ ipcMain.handle('save-lan-settings', async (event, s) => {
   return await applyLanSettings();
 });
 
+function currentLocalCoreReadiness(settings, coreTlsStatus) {
+  const journal = coreRuntime?.store?.status();
+  let snapshot = null;
+  try { snapshot = coreRuntime?.domain?.snapshot() || null; } catch (e) {}
+  let installedPrinters = [];
+  try {
+    const history = getWindowsPrintHistory();
+    // Keep cached queues in Print History, but require a successful inventory read for LAN readiness.
+    if (history.printerInventoryAvailable === true) installedPrinters = history.printers;
+  } catch (e) {}
+  return localCoreReadinessStatus({
+    offlineMode: getPosSettings().offlineMode,
+    startupError: coreStartupError,
+    journal,
+    runtimeActive: !!coreRuntime,
+    scope: currentCoreLanScope(),
+    snapshot,
+    printers: installedPrinters,
+    coreTlsEnabled: settings.coreTlsEnabled,
+    listenerRunning: coreTlsStatus.running === true,
+  });
+}
+
 ipcMain.handle('get-lan-status', () => {
   const st = lanInstance().status();
   let core_tls = { running: false };
   try { if (coreLanTls) core_tls = coreLanTls.status(); } catch (e) {}
   const settings = getLanSettings();
   const journal = coreRuntime?.store?.status();
-  let localStatus = 'awaiting_activation';
-  if (!getPosSettings().offlineMode) localStatus = 'offline_mode_off';
-  else if (coreStartupError || journal?.read_only || journal?.storage_full) localStatus = 'storage_unavailable';
-  else if (coreRuntime && !currentCoreLanScope()) localStatus = 'cashier_login_required';
-  else if (coreRuntime && !settings.coreTlsEnabled) localStatus = 'native_waiter_off';
-  else if (coreRuntime && !core_tls.running) localStatus = 'listener_unavailable';
-  else if (coreRuntime && core_tls.running) localStatus = 'listener_running';
-  return { ...st, enabled: settings.enabled, core_tls, local_status: localStatus,
+  const readiness = currentLocalCoreReadiness(settings, core_tls);
+  return { ...st, enabled: settings.enabled, core_tls, local_status: readiness.status,
+    offline_ready: readiness.ready, readiness_checks: readiness.checks,
     pending_sync: journal ? journal.pending_count : null };
 });
 
 ipcMain.handle('lan-core-pairing-payload', async () => {
   const settings = getLanSettings();
-  if (!settings.enabled || !settings.coreTlsEnabled || !coreRuntime || !currentCoreLanScope()) {
-    return { ok: false, error: 'core_tls_unavailable' };
+  let coreTlsStatus = { running: false };
+  try { if (coreLanTls) coreTlsStatus = coreLanTls.status(); } catch (e) {}
+  const gate = pairingReadinessGate(currentLocalCoreReadiness(settings, coreTlsStatus));
+  if (!settings.enabled || !gate.allowed) {
+    return { ok: false, error: settings.enabled ? gate.error : 'core_tls_unavailable' };
   }
   try {
     const offer = coreLanInstance().pairingPayload();

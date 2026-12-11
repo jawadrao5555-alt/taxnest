@@ -8,6 +8,13 @@ const { promisify } = require('node:util');
 
 const retentionMs = 7 * 24 * 60 * 60 * 1000;
 const historyLimit = 3000;
+// Cold CIM and event-log initialization can exceed ten seconds. Bound the
+// whole read to one interval for uncertain jobs. poll() prevents overlap.
+const probeTimeoutMs = 30000;
+// The idle monitor probes every 60 seconds and a cold probe may take 30.
+// After two minutes without a successful read, retained queue names cannot
+// establish that the shop's printer is still available for offline pairing.
+const printerInventoryFreshMs = 2 * 60 * 1000;
 const documentPattern = /^TaxNest-[a-f0-9-]{36}$/i;
 const folded = value => String(value || '').trim().toLowerCase();
 const finalState = state => ['completed', 'cancelled', 'no_document', 'pre_spool_failed'].includes(state);
@@ -15,7 +22,7 @@ const finalState = state => ['completed', 'cancelled', 'no_document', 'pre_spool
 const readSpooler = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxNest-%'" |
+$jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Property Document,Name,JobId,StatusMask -Filter "Document LIKE 'TaxNest-%'" |
   ForEach-Object {
     [pscustomobject]@{
       document = $_.Document
@@ -24,8 +31,8 @@ $jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxN
       flags = $_.StatusMask
     }
   })
-$printers = @(Get-CimInstance -ClassName Win32_Printer |
-  Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline)
+$printers = @(Get-CimInstance -ClassName Win32_Printer -Property Name,DriverName,PortName,Default,WorkOffline,PrinterStatus |
+  Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline, PrinterStatus)
 $events = @()
 $cancellations = @()
 $logAvailable = $false
@@ -51,15 +58,19 @@ try {
 [pscustomobject]@{ jobs=$jobs; printers=$printers; completed=$events; cancelled=$cancellations; logAvailable=$logAvailable } | ConvertTo-Json -Depth 4 -Compress
 `;
 
-async function readWindowsPrintEvidence(watchHistory) {
+async function readWindowsPrintEvidence(watchHistory, run = promisify(execFile)) {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const encoded = Buffer.from(readSpooler, 'utf16le').toString('base64');
-  const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-    windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
+  const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    windowsHide: true, timeout: probeTimeoutMs, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
     env: { ...process.env, TAXNEST_WATCH_PRINT_HISTORY: watchHistory ? '1' : '0' },
+  }).catch(error => {
+    // Avoid dumping the encoded command or printer details into diagnostics.
+    if (error.killed) throw new Error('Windows queue probe terminated (limit ' + probeTimeoutMs + ' ms)');
+    throw new Error('Windows queue probe failed (' + (error.code || 'unknown') + ')');
   });
   const data = JSON.parse(stdout);
-  if (!Array.isArray(data.jobs) || !Array.isArray(data.completed) || !Array.isArray(data.cancelled) || !Array.isArray(data.printers)) throw new Error('Invalid Windows queue response');
+  if (typeof data.logAvailable !== 'boolean' || !Array.isArray(data.jobs) || !Array.isArray(data.completed) || !Array.isArray(data.cancelled) || !Array.isArray(data.printers)) throw new Error('Invalid Windows queue response');
   return data;
 }
 
@@ -71,9 +82,10 @@ function statusFromWindows(job, completed, row) {
   if (flags & 0x20) return 'offline';
   if (flags & (0x2 | 0x200 | 0x400)) return 'printer_error';
   if (flags & 0x1) return 'paused';
+  // Deletion can overlap completion bits. Keep polling for a clear outcome.
+  if (flags & (0x4 | 0x100)) return 'unknown';
   // Windows PRINTED/COMPLETE are spooler evidence, not a paper sensor.
   if (flags & (0x80 | 0x1000)) return 'completed';
-  if (flags & (0x4 | 0x100)) return 'unknown';
   return (flags & 0x10) ? 'printing' : 'queued';
 }
 
@@ -95,7 +107,9 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
   const file = path.join(directory, 'print-history-' + key + '.json');
   let jobs = [];
   let health = 'waiting';
+  let historyDirty = false;
   let printers = [];
+  let printerInventoryAvailable = false;
   let lastPoll = null;
   let lastChecked = null;
   let running = false;
@@ -108,15 +122,18 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     }
   } catch (_) {}
   function trim() {
-    const cutoff = now() - retentionMs;
+    const observedAt = now();
+    const cutoff = observedAt - retentionMs;
     jobs = jobs.filter(job => job.startedAt >= cutoff).slice(0, historyLimit);
+    return observedAt;
   }
   function save() {
     trim();
     try {
       fs.writeFileSync(file + '.tmp', JSON.stringify(jobs), { mode: 0o600 });
       fs.renameSync(file + '.tmp', file);
-    } catch (_) { health = 'storage_error'; }
+      historyDirty = false;
+    } catch (_) { historyDirty = true; }
   }
   trim();
 
@@ -146,7 +163,10 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
     trim();
     const outstanding = jobs.filter(job => !finalState(job.state));
     const interval = outstanding.some(job => job.state !== 'unknown') ? 0 : (outstanding.length ? 30000 : 60000);
-    if (running || stopped || (lastPoll !== null && now() - lastPoll < interval)) return;
+    const elapsed = lastPoll === null ? Infinity : now() - lastPoll;
+    // A backward Windows clock correction invalidates the saved inventory;
+    // probe again rather than waiting for wall time to catch up.
+    if (running || stopped || (elapsed >= 0 && elapsed < interval)) return;
     running = true;
     lastPoll = now();
     const watched = new Set(jobs.map(job => job.document));
@@ -167,8 +187,21 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
         const evidence = exact(event) && (!row || Number(row.id) === Number(event.id)) ? event : null;
         const deletion = cancelled.get(key);
         const cancellation = !row && !evidence && exact(deletion) ? deletion : null;
-        const state = cancellation ? 'cancelled' : statusFromWindows(job, evidence, row);
-        const windowsJobId = Number((evidence || row || cancellation)?.id) || job.windowsJobId;
+        // A missing entry is undefined, while null means several matches.
+        // Never finalize from one channel when the opposite outcome is also
+        // plausible. A known different job ID does not contradict this slip.
+        const proposed = cancellation ? 'cancelled' : statusFromWindows(job, evidence, row);
+        // Before the first ID is pinned, a live row must not override a
+        // different or ambiguous event for the same document and printer.
+        const conflictingFirstId = !job.windowsJobId && row && [event, deletion].some(
+          entry => entry === null || (entry && Number(entry.id) !== Number(row.id))
+        );
+        const ambiguous = conflictingFirstId || observed === null
+          || (proposed === 'completed' && (deletion === null || exact(deletion)))
+          || (proposed === 'cancelled' && event === null);
+        const state = ambiguous ? 'unknown' : proposed;
+        const windowsJobId = ambiguous ? job.windowsJobId
+          : Number((evidence || row || cancellation)?.id) || job.windowsJobId;
         if (state !== job.state || windowsJobId !== job.windowsJobId) {
           changed = true;
           job.state = state;
@@ -179,21 +212,40 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
       printers = (data.printers || []).map(printer => ({
         name: printer.Name, driver: printer.DriverName, port: printer.PortName,
         isDefault: printer.Default === true, workOffline: printer.WorkOffline === true,
+        printerStatus: printer.PrinterStatus,
       }));
+      printerInventoryAvailable = true;
       lastChecked = now();
       health = data.logAvailable ? 'online' : 'event_log_unavailable';
-      if (changed) save();
+      if (changed) historyDirty = true;
     } catch (_) {
+      printerInventoryAvailable = false;
       if (!stopped) health = 'queue_unavailable';
-    } finally { running = false; }
+    } finally {
+      running = false;
+      // A final slip may never change again. Retry only the local history write,
+      // even when the spooler is unavailable. Never resubmit a print here.
+      if (!stopped && historyDirty) save();
+    }
   }
 
   return {
     begin, submitted, poll,
     stop() { stopped = true; },
     snapshot() {
-      trim();
-      return { health, lastChecked, printers, jobs: jobs.map(({ document, ...job }) => ({ ...job })) };
+      const observedAt = trim();
+      const inventoryAge = lastChecked === null ? Infinity : observedAt - lastChecked;
+      // Windows can prove queue/spooler state, but it has no reliable receipt
+      // paper sensor.  Keep that boundary explicit for every persisted attempt
+      // so no UI or caller can treat a 307/COMPLETE signal as physical proof.
+      return {
+        health: historyDirty ? 'storage_error' : health,
+        lastChecked,
+        printers,
+        printerInventoryAvailable: !stopped && printerInventoryAvailable &&
+          inventoryAge >= 0 && inventoryAge <= printerInventoryFreshMs,
+        jobs: jobs.map(({ document, ...job }) => ({ ...job, paperConfirmed: false })),
+      };
     },
   };
 }

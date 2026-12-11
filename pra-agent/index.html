@@ -190,7 +190,7 @@
     <p id="printHistoryStatus" class="last-sync" role="status"></p>
     <div class="btn-row" style="margin:12px 0;">
       <button class="btn btn-secondary" type="button" id="printPending" aria-pressed="true">Pending</button>
-      <button class="btn btn-secondary" type="button" id="printCompleted" aria-pressed="false">Completed</button>
+      <button class="btn btn-secondary" type="button" id="printCompleted" aria-pressed="false">Windows finished</button>
       <button class="btn btn-secondary" type="button" id="printCancelled" aria-pressed="false">Cancelled</button>
       <button class="btn btn-secondary" type="button" id="openWindowsPrintQueues">Windows printer settings</button>
     </div>
@@ -798,12 +798,19 @@
   function renderLanStatus(st) {
     if (!st) return;
     const box = $('lanStatus');
-    $('lanCorePairBtn').style.display = st.enabled && st.core_tls && st.core_tls.running ? 'inline-block' : 'none';
+    $('lanCorePairBtn').style.display = st.enabled && st.offline_ready === true ? 'inline-block' : 'none';
     const nativeStatus = {
       offline_mode_off: 'Offline Mode band hai.',
       awaiting_activation: 'Offline POS ko activate karne ke liye Agent ko online connect karein.',
       storage_unavailable: 'Offline sales storage abhi available nahi.',
       cashier_login_required: 'Offline POS ke liye counter mein authorized cashier ka login chahiye.',
+      snapshot_required: 'Offline menu aur tax snapshot abhi download nahi hua. Agent ko online rehne dein.',
+      snapshot_incomplete: 'Offline menu ya tax snapshot mukammal nahi. Offline sale start na karein.',
+      menu_unavailable: 'Offline menu mein koi valid product nahi mila. Menu sync check karein.',
+      permissions_unavailable: 'Offline cashier permissions available nahi. Cashier dobara login karein.',
+      printer_configuration_incomplete: 'Offline kitchen printing on hai magar assigned printer mukammal configure nahi.',
+      printer_unavailable: 'Assigned offline kitchen/counter printer Windows mein available nahi.',
+      printer_device_mismatch: 'Offline kitchen/counter printer kisi doosray Agent ko assigned hai.',
       native_waiter_off: 'Native Waiter connection band hai.',
       listener_unavailable: 'Native Waiter listener abhi start nahi hua.',
       listener_running: 'Native Waiter listener chal raha hai. Tablet ko app ke andar QR se pair karein.',

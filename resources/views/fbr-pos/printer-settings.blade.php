@@ -21,6 +21,8 @@
     </div>
     @endif
 
+    @include('pos.partials.cloud-browser-printing', ['browserPrintCheckUrl' => route('fbrpos.browser-print-check', ['paper' => match ($company->print_paper_size) { 'thermal58' => '58mm', 'a4' => 'a4', default => '80mm' }])])
+
     {{-- Agent status — FBR shares the SAME Desktop Agent + company key as PRA
          (fiscal_device mode), so status/printers come from the same columns. --}}
     <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 mb-5">

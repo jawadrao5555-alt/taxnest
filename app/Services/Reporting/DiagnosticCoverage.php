@@ -80,9 +80,9 @@ final class DiagnosticCoverage
                 'An available operation covers only part of its feature family. No seven-day durable retention guarantee is established here.']];
     }
 
-    public function assessment(?array $dayClose = null): array
+    public function assessment(?array $dayClose = null, ?string $product = 'pos'): array
     {
-        $features = $this->features('pos');
+        $features = $this->features($product);
         foreach ($features as &$feature) {
             $feature['result'] = $feature['operation'] ? 'PARTIAL' : 'NOT_IMPLEMENTED';
             if ($feature['id'] === 'pos.day_close') {

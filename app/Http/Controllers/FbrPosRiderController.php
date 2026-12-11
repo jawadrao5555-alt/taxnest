@@ -642,6 +642,7 @@ class FbrPosRiderController extends Controller
                 ->where(function ($q) {
                     $q->whereNull('delivery_status')->orWhere('delivery_status', '!=', 'returned');
                 });
+            $openBillCount = (clone $query)->count();
             if (!$settleAll) {
                 $query->whereIn('id', array_map('intval', $request->input('bill_ids')));
             }
@@ -724,6 +725,35 @@ class FbrPosRiderController extends Controller
             if (Schema::hasColumn('pos_rider_settlements', 'allocation')) {
                 $settlementData['allocation'] = $allocation;
                 $settlementData['panel'] = 'fbr';
+            }
+            $businessDate = \App\Services\PosBusinessDay::currentFbr((int) $companyId);
+            $branchId = Schema::hasColumn('fbr_pos_transactions', 'branch_id')
+                && $bills->pluck('branch_id')->filter()->unique()->count() === 1
+                    ? (int) $bills->pluck('branch_id')->filter()->first() : null;
+            if (Schema::hasColumn('pos_rider_settlements', 'business_date')) {
+                $settlementData['business_date'] = $businessDate;
+            }
+            if (Schema::hasColumn('pos_rider_settlements', 'branch_id')) {
+                $settlementData['branch_id'] = $branchId;
+            }
+            if (Schema::hasColumn('pos_rider_settlements', 'receipt_kind')) {
+                $settlementData['receipt_kind'] = 'rider';
+            }
+            if (Schema::hasColumn('pos_rider_settlements', 'scope_snapshot')) {
+                $settlementData['scope_snapshot'] = [
+                    'version' => 1,
+                    'captured_at' => now()->toIso8601String(),
+                    'source' => 'rider',
+                    'panel' => 'fbr',
+                    'business_date' => $businessDate,
+                    'billing_scope' => 'fbr',
+                    'selection_mode' => $settleAll ? 'all_open' : 'selected',
+                    'open_bill_count' => (int) $openBillCount,
+                    'selected_bill_count' => $bills->count(),
+                    'date_from' => null,
+                    'date_to' => null,
+                    'reference_filtered' => false,
+                ];
             }
             $settlement = PosRiderSettlement::create($settlementData);
 

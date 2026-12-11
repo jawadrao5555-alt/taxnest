@@ -65,6 +65,17 @@ final class TaxNestConnectCredentialBoundaryTest extends TestCase
         $this->getJson($connect, $bearer($agentToken))->assertUnauthorized();
         $this->postJson('/api/connect/v1/invoices', [], $bearer($agentToken))->assertUnauthorized();
 
+        // Fail closed even if a Connect credential is accidentally copied into
+        // the Agent key columns: the reserved namespace must never authenticate
+        // on /api/agent through either supported header.
+        DB::table('companies')->where('id', $company->id)->update([
+            'agent_api_key' => $connectToken,
+            'agent_api_key_hash' => hash('sha256', $connectToken),
+        ]);
+        $this->getJson($agent, $bearer($connectToken))->assertUnauthorized();
+        $this->getJson($agent, ['X-Agent-Key' => $connectToken])->assertUnauthorized();
+        $this->getJson($connect, $bearer($connectToken))->assertOk();
+
         $this->app->instance('env', 'production');
         try {
             $this->getJson($connect, $bearer($connectToken))->assertOk()

@@ -111,6 +111,29 @@ class AdminAppUpdatesLiveIndicatorTest extends TestCase
         return $this->actingAs(AdminUser::first(), 'admin');
     }
 
+    public function test_create_form_saves_hidden_and_published_updates_and_preserves_the_legacy_default(): void
+    {
+        $this->actingAsAdmin()->get('/admin/app-updates')->assertOk()->assertSeeInOrder([
+            'type="hidden" name="is_published" value="0"',
+            'type="checkbox" name="is_published" value="1" checked',
+        ], false);
+
+        $payload = ['points_text' => 'Open your counter report.', 'audience' => 'pos',
+            'audience_family' => 'all', 'audience_scope' => 'all'];
+        foreach (['Hidden draft' => '0', 'Published notice' => '1', 'Legacy notice' => null] as $title => $value) {
+            $fields = ['title' => $title] + $payload;
+            if ($value !== null) {
+                $fields['is_published'] = $value;
+            }
+            $published = $value !== '0';
+            $this->post('/admin/app-updates', $fields)->assertRedirect('/admin/app-updates')
+                ->assertSessionHas('success', $published ? 'Update published for the selected audience.'
+                    : 'Draft saved. Customers will see it only after publication.');
+            $this->assertSame($published, AppUpdate::where('title', $title)->firstOrFail()->is_published);
+            $this->assertSame($published, AppUpdate::published()->where('title', $title)->exists());
+        }
+    }
+
     public function test_specific_guest_house_update_is_saved_and_empty_selection_is_rejected(): void
     {
         $payload = [
@@ -134,6 +157,59 @@ class AdminAppUpdatesLiveIndicatorTest extends TestCase
             array_merge($payload, ['title' => 'Wrong panel', 'target_categories' => ['grocery']]))
             ->assertSessionHasErrors('target_categories');
         $this->assertDatabaseMissing('app_updates', ['title' => 'Wrong panel']);
+    }
+
+    public function test_incomplete_edit_cannot_widen_a_restricted_notice(): void
+    {
+        $payload = [
+            'title' => 'Hotel only', 'points_text' => 'Reception',
+            'audience' => 'pos', 'audience_family' => 'accommodation', 'audience_scope' => 'all',
+        ];
+        $this->actingAsAdmin()->post('/admin/app-updates', $payload)->assertRedirect();
+        $notice = AppUpdate::where('title', 'Hotel only')->firstOrFail();
+        foreach (['audience', 'audience_family'] as $field) {
+            $edit = $payload;
+            unset($edit[$field]);
+            $this->postJson("/admin/app-updates/{$notice->id}/update", $edit)
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+            $this->assertSame('accommodation', $notice->fresh()->audience_family);
+            $this->assertSame('pos', $notice->fresh()->audience);
+        }
+    }
+
+    public function test_missing_target_columns_cannot_turn_a_scoped_notice_into_a_broadcast(): void
+    {
+        $payload = [
+            'title' => 'Restricted notice', 'points_text' => 'Reception',
+            'audience' => 'pos', 'audience_family' => 'all',
+            'audience_scope' => 'cats', 'target_categories' => ['hotel'],
+        ];
+        Schema::table('app_updates', fn (Blueprint $table) => $table->dropColumn('target_categories'));
+        $this->actingAsAdmin()->postJson('/admin/app-updates', $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('target_categories');
+
+        Schema::table('app_updates', fn (Blueprint $table) => $table->dropColumn('audience_family'));
+        $payload['audience_scope'] = 'all';
+        $payload['audience_family'] = 'accommodation';
+        unset($payload['target_categories']);
+        $this->postJson('/admin/app-updates', $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('audience_family');
+        $this->assertDatabaseMissing('app_updates', ['title' => $payload['title']]);
+    }
+
+    public function test_bell_notice_translates_without_changing_identity_or_custom_text(): void
+    {
+        $original = array_keys(trans('release_notices', [], 'rur'));
+        $notice = new AppUpdate(['title' => $original[0], 'points' => [$original[1], $original[2], 'Unchanged'],
+            'audience' => 'all', 'type' => 'improvement']);
+        $key = $notice->contentKey();
+        foreach (['en', 'ur', 'rur'] as $locale) {
+            app()->setLocale($locale);
+            $copy = trans('release_notices');
+            $this->assertSame($copy[$original[0]], $notice->customerTitle());
+            $this->assertSame([$copy[$original[1]], $copy[$original[2]], 'Unchanged'], $notice->customerPoints());
+            $this->assertSame($key, $notice->contentKey());
+        }
     }
 
     public function test_universal_notice_requires_explicit_scope(): void

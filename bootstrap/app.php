@@ -63,7 +63,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // Slow-request telemetry: near-zero overhead on fast requests; logs
         // >2s requests to storage/logs/slow-requests-*.log in terminate().
         $middleware->append(\App\Http\Middleware\SlowRequestLogger::class);
-        $middleware->validateCsrfTokens(except: [
+        $middleware->preventRequestForgery(except: [
             'pos/*',
             'api/agent/*',
             'api/rider-app/*',
@@ -97,12 +97,15 @@ return Application::configure(basePath: dirname(__DIR__))
             'feature' => \App\Http\Middleware\FeatureEnabled::class,
         ]);
 
+        $middleware->web(prepend: [\App\Http\Middleware\PublicDomainTrial::class]);
+
         // VIEW-ONLY "View as Company" enforcement. Must sit on the web group (runs
         // AFTER StartSession) — a global append would run before sessions boot and
         // silently no-op.
         $middleware->web(append: [
             \App\Http\Middleware\ConnectPosCsrf::class,
             \App\Http\Middleware\RestoreSessionBoundary::class,
+            \App\Http\Middleware\CanonicalGuestEntry::class,
             \App\Http\Middleware\CompanySessionGeneration::class,
             \App\Http\Middleware\ReadOnlyImpersonation::class,
             \App\Http\Middleware\LogImpersonatedWrites::class,

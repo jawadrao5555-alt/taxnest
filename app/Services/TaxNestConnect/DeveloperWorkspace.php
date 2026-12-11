@@ -145,6 +145,13 @@ final class DeveloperWorkspace
         if (! $owner) {
             $actor ? $queue->where('requested_by', $actor->id) : $queue->where('vendor_id', $vendorId);
         }
+        $requests = $queue->orderByDesc('created_at')->orderByDesc('id')->limit(30)->get(['id', 'action', 'status', 'expires_at']);
+        $now = now()->toDateTimeString();
+        foreach ($requests as $request) {
+            if (in_array($request->status, ['awaiting_owner', 'awaiting_admin'], true) && $request->expires_at <= $now) {
+                $request->status = 'expired';
+            }
+        }
 
         return ['scope' => $scope, 'vendorId' => $vendorId, 'isOwner' => $owner, 'member' => $access?->developer_id,
             'vendor' => $owner && $access ? ExternalDeveloper::current($access)?->status : null,
@@ -153,7 +160,7 @@ final class DeveloperWorkspace
             'version' => (int) ($access->version ?? 0), 'grant' => $this->grant($scope),
             'canIssue' => config('taxnest-connect.enabled') === true && ApiGrant::serviceEnabled($company, $scope['service']),
             'example' => DeveloperSandboxExample::invoice($scope['service']),
-            'requests' => $queue->orderByDesc('created_at')->orderByDesc('id')->limit(30)->get(['id', 'action', 'status', 'expires_at'])];
+            'requests' => $requests];
     }
 
     public function assign(array $scope, User $owner, ?object $access, Company $company, string $panel, int $version, ?int $developer, ?string $vendorEmail = null): void

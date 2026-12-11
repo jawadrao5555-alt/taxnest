@@ -19,7 +19,7 @@
 <input type="hidden" name="version" value="{{ $version }}"><input type="hidden" name="decision" value="invite">
 <label>External developer email <input type="email" name="developer_email" required></label>
 <button>Invite external developer</button><p>This replaces any previous assignment immediately. A super administrator must approve the invitation. The recipient has 24 hours to accept by proving control of this email address. External access grants no ERP login.</p></form>
-@if($vendor)<p>External invitation status: {{ $vendor }}</p>@endif
+@if($vendor)<p>External invitation status: {{ $vendor }}. @if($vendor === 'expired')Send a new invitation to restart the review.@endif</p>@endif
 @if($member || $vendor)<form method="post" action="{{ route('connect.developer.workspace.'.$panel.'.member') }}">@include('connect-developer.scope-fields')
 <input type="hidden" name="version" value="{{ $version }}"><input type="hidden" name="decision" value="revoke"><button>Revoke developer access</button></form>@endif
 </section>@endif

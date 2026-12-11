@@ -128,6 +128,15 @@
                     </div>
                 </div>
 
+                @if($legacyAgent = \App\Support\LegacyPraAgentDownload::current())
+                <div id="pra-agent-legacy" class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
+                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest PRA POS Desktop Agent (Legacy 32-bit)</h3>
+                    <p class="text-xs font-semibold text-gray-600 mb-3">Windows 7 SP1 / 8 / 8.1 · v{{ $legacyAgent['version'] }} · Pilot</p>
+                    <p class="text-sm text-gray-500 leading-relaxed flex-1">Online billing and silent thermal printing for older Windows counters.</p>
+                    <a href="{{ route('public.agent.download', ['type' => 'legacy-x86']) }}" class="mt-5 block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg">Download 32-bit installer</a>
+                </div>
+                @endif
+
                 <!-- TaxNest POS App (Android) -->
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
                     <div class="w-11 h-11 rounded-lg bg-[#E7BF3B]/20 flex items-center justify-center mb-4">
@@ -137,7 +146,7 @@
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+{{ $posApkVersion ? ' · v' . $posApkVersion : '' }} · APK{{ $posApkSize ? ' · ' . $posApkSize : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Your complete POS panel on mobile — every team member signs in with their normal login (owner, admin, cashier, waiter, rider) and sees exactly their own screens. Always up to date automatically.</p>
                     <div class="mt-5">
-                        <a href="{{ url('downloads/taxnest-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
                     </div>
                 </div>
 
@@ -148,7 +157,7 @@
                 <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android · APK · v{{ $fbrPosApkVersion }} · {{ $fmtMb(filesize($fbrPosApkPath)) }}</p>
                 <p class="text-sm text-gray-500 leading-relaxed flex-1">Standalone FBR POS for retail billing, stock and sales reports.</p>
                 <div class="mt-4">
-                    <a href="{{ url('downloads/taxnest-fbr-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                    <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-fbr-pos.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
                 </div>
             </div>
             @endif
@@ -162,7 +171,7 @@
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $diApkSize ? ' · ' . $diApkSize : '' }}{{ $diApkVersion ? ' · v' . $diApkVersion : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Your complete Digital Invoicing panel on mobile — create FBR invoices, track compliance, manage customers and download PDFs, all from your phone. Always up to date automatically.</p>
                     <div class="mt-5">
-                        <a href="{{ url('downloads/taxnest-di.apk') }}" class="block text-center bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-di.apk') }}" class="block text-center bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
                     </div>
                 </div>
                 @endif
@@ -177,7 +186,7 @@
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $waiterApkSize ? ' · ' . $waiterApkSize : '' }}{{ $waiterApkVersion ? ' · v' . $waiterApkVersion : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For restaurant waiters — take table orders on the phone, send them straight to the kitchen and keep an eye on order status without leaving the floor.</p>
                     <div class="mt-5">
-                        <a href="{{ url('downloads/taxnest-waiter.apk') }}" class="block text-center bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-waiter.apk') }}" class="block text-center bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
                     </div>
                 </div>
                 @endif
@@ -197,7 +206,7 @@
                     <p class="text-xs text-gray-400 mt-3">Catches normal SIM calls. WhatsApp calls are not detected by this build.</p>
                     @endif
                     <div class="mt-5">
-                        <a href="{{ url('downloads/taxnest-caller.apk') }}" class="block text-center bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-caller.apk') }}" class="block text-center bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
                     </div>
                 </div>
                 @endif
@@ -211,7 +220,7 @@
                     <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 8+{{ $riderApkVersion ? ' · v' . $riderApkVersion : '' }} · APK{{ $riderApkSize ? ' · ' . $riderApkSize : '' }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For delivery riders — duty on/off, assigned orders and live location sharing while on duty, so the shop can track deliveries on the map in real time.</p>
                     <div class="mt-5">
-                        <a href="{{ url('downloads/taxnest-rider.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
+                        <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-rider.apk') }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
                     </div>
                 </div>
             </div>
@@ -225,7 +234,7 @@
                 @if($callerApkVisible)
                 <p class="mt-2 text-sm text-gray-600">For SIM calls only, you can use the standard Caller ID download above.</p>
                 @endif
-                <a href="{{ url('downloads/taxnest-caller-plus.apk') }}" class="mt-4 inline-block rounded-lg bg-sky-700 px-5 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-sky-800">Download Caller ID Plus APK</a>
+                <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-caller-plus.apk') }}" class="mt-4 inline-block rounded-lg bg-sky-700 px-5 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-sky-800">Download Caller ID Plus APK</a>
             </div>
             @endif
 

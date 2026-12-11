@@ -44,6 +44,20 @@ jobs:
           node --test scripts/tests/synthetic-pixels-check.mjs
           python3 scripts/tests/synthetic-pixels-check.py
           bash scripts/tests/rc-failure-observability-check.sh
+      - name: Run offline operations and announcement preview regressions
+        run: |
+          set -euo pipefail
+          python3 scripts/ops/test-public-access.py
+          python3 scripts/ops/test-public-alert-outbox.py
+          python3 scripts/ops/test-public-certificates.py
+          python3 scripts/ops/test-public-coverage-incidents.py
+          python3 scripts/ops/test-public-incidents.py
+          python3 scripts/ops/test-public-summary.py
+          python3 scripts/ops/test-recovery-inventory.py
+          python3 scripts/ops/test-backup-rehearsal.py
+          python3 scripts/ops/test-production-backup-restore.py
+          python3 scripts/tests/release-audience-check.py
+          node --test scripts/tests/admin-announcement-preview.test.mjs
       - name: Mandatory PR-check DAG contract
         run: bash scripts/tests/rc-ci-gates-check.sh
       - name: MariaDB container and evidence contract
@@ -534,11 +548,12 @@ jobs:
         run: |
           sdkmanager "platforms;android-34" "build-tools;34.0.0"
           gradle -p rider-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
-      - name: Compile PRA, DI and FBR Android shells without release credentials
+      - name: Compile PRA, DI, FBR and Waiter Android shells without release credentials
         run: |
-          gradle -p pos-app --no-daemon --console=plain :app:assembleDebug
-          gradle -p di-app --no-daemon --console=plain :app:assembleDebug
-          gradle -p fbr-pos-app --no-daemon --console=plain :app:assembleDebug
+          gradle -p pos-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+          gradle -p di-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+          gradle -p fbr-pos-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+          gradle -p waiter-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
       - name: Check sale cache recovery and offline trust boundaries
         run: bash scripts/rc-safe-run -- node scripts/sw-smoke-check.mjs
       - name: Check complete catalog search and exact scanner priority

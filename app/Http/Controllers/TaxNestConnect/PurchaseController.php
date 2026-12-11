@@ -134,6 +134,7 @@ final class PurchaseController
     {
         $this->reviewer();
         [$quote, $terms] = $this->quote($company, $reference);
+        $reference = $quote->reference;
         $proof = $this->proof($company, $quote->id)->first();
         $active = ScopedProductEntitlement::where('scope_type', 'company_installation')->where('scope_id', $company)
             ->where('product_key', 'taxnest_connect')->where('module_key', $terms['service'])

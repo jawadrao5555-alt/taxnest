@@ -28,10 +28,16 @@ final class ConnectResellerController extends Controller
         $partner = Franchise::query()->select(['id', 'name', 'status'])->findOrFail($franchise);
         $profile = $access->profile($franchise);
         abort_unless(ResellerAccess::enabled() || $profile, 404);
-        $companies = Company::query()->where('companies.franchise_id', $franchise)->where('companies.product_type', 'fbrpos')
-            ->where('companies.fbr_pos_enabled', true)->where('companies.company_status', 'active')->where('companies.status', 'approved')
+        $companies = Company::withTrashed()->where('companies.franchise_id', $franchise)
             ->leftJoin('connect_reseller_assignments as a', fn ($j) => $j->on('a.company_id', '=', 'companies.id')
                 ->on('a.franchise_id', '=', 'companies.franchise_id')->whereNull('a.revoked_at'))
+            ->where(function ($companies) {
+                $companies->where(function ($eligible) {
+                    $eligible->where('companies.product_type', 'fbrpos')->where('companies.fbr_pos_enabled', true)
+                        ->where('companies.company_status', 'active')->where('companies.status', 'approved')
+                        ->whereNull('companies.deleted_at');
+                })->orWhereNotNull('a.assignment_key');
+            })
             ->orderBy('companies.name')->orderBy('companies.id')->paginate(25, ['companies.id', 'companies.name', 'a.assignment_key']);
 
         return $this->view('manage', ['partner' => $partner, 'profile' => $profile, 'companies' => $companies, 'events' => $access->history($franchise)]);

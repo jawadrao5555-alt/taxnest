@@ -199,6 +199,38 @@ class ConnectResellerAccessTest extends TestCase
         $this->names($this->a)->assertOk()->assertDontSee($this->branch->name);
     }
 
+    public function test_admin_can_revoke_a_dormant_assignment_before_a_company_is_restored(): void
+    {
+        $this->onboard();
+        $key = $this->assignment();
+        $this->share($key)->assertRedirect();
+        $this->names($this->a)->assertOk()->assertSee($this->branch->name);
+
+        $manage = route('connect.reseller.manage', $this->a->id);
+        $revoke = route('connect.reseller.permission', [$this->a->id, $this->company->id, 'revoke']);
+        $this->actingAs($this->admin, 'admin')->get($manage)->assertOk()->assertSee($revoke, false);
+
+        $this->company->forceFill(['company_status' => 'suspended'])->save();
+        $this->names($this->a)->assertNotFound();
+        $this->actingAs($this->admin, 'admin')->get($manage)->assertOk()->assertSee($revoke, false);
+
+        DB::table('companies')->where('id', $this->company->id)->update(['deleted_at' => now()]);
+        config(['taxnest-connect-partner.reseller_sandbox' => false]);
+        $this->get($manage)->assertOk()->assertSee('Revoke branch-name access')->assertSee($revoke, false);
+        $this->postJson($revoke, ['generation' => 1, 'assignment_key' => $key])->assertRedirect($manage);
+        $this->get($manage)->assertOk()->assertDontSee($revoke, false);
+        $this->assertDatabaseMissing('connect_reseller_assignments', ['assignment_key' => $key, 'revoked_at' => null]);
+        $this->assertDatabaseMissing('connect_partner_branch_grants', ['reseller_assignment_key' => $key, 'revoked_at' => null]);
+
+        DB::table('companies')->where('id', $this->company->id)->update(['deleted_at' => null, 'company_status' => 'active']);
+        config(['taxnest-connect-partner.reseller_sandbox' => true]);
+        $this->names($this->a)->assertNotFound();
+        $this->actingAs($this->admin, 'admin')->get($manage)->assertOk()->assertSee('Grant branch-name access');
+        self::assertNotSame($key, $this->assignment());
+        $this->names($this->a)->assertOk()->assertDontSee($this->branch->name);
+        Http::assertNothingSent();
+    }
+
     public function test_external_franchise_uses_existing_native_provisioning_then_a_separate_invitation(): void
     {
         $directory = $this->actingAs($this->admin, 'admin')->get(route('connect.reseller.admin'));

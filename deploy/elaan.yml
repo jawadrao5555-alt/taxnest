@@ -1,7 +1,8 @@
-title: "Bina rider ke bills ki raqam ab Deliveries mein dekhein"
-audience: pos
+# ADMIN DRAFT ONLY
+title: "Naya elaan ab ghanti ke saath screen par bhi khulta hai"
+audience: all
 type: improvement
 points:
-  - "Dashboard par delivery ke pending bills aur raqam dekhein. Alag neela button hata diya gaya hai."
-  - "Bina rider wali row kholein. Deliveries mein Shop Cash se bills dekhein."
-  - "Raqam darj karne se pehle tareekh, bills aur mili hui cash milayein. Pehle se mili hui raqam dobara darj na karein."
+  - "PRA POS aur FBR POS mein aap ki dukaan ka naya elaan agla safha kholne par nazar aayega."
+  - "Parh kar Samajh Gaya dabayein. Tasdeeq ke baad yeh elaan phir khud nahi khulega."
+  - "Purane elaan dobara parhne ke liye ghanti ki history kholein."

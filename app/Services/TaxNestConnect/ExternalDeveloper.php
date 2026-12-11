@@ -22,8 +22,20 @@ final class ExternalDeveloper
 
     public static function current(object $access): ?object
     {
-        return DB::table(self::TABLE)->where(['access_id' => $access->id, 'access_version' => $access->version])
-            ->whereIn('status', ['awaiting_admin', 'invited', 'active'])->lockForUpdate()->first(['id', 'status']);
+        $vendor = DB::table(self::TABLE)->where(['access_id' => $access->id, 'access_version' => $access->version])
+            ->whereIn('status', ['awaiting_admin', 'invited', 'active'])->lockForUpdate()->first(['id', 'status', 'review_by', 'accept_by']);
+        if ($vendor) {
+            $deadline = match ($vendor->status) {
+                'awaiting_admin' => $vendor->review_by,
+                'invited' => $vendor->accept_by,
+                default => null,
+            };
+            if ($vendor->status !== 'active' && (! $deadline || $deadline <= now()->toDateTimeString())) {
+                $vendor->status = 'expired';
+            }
+        }
+
+        return $vendor;
     }
 
     public static function close(string $id): void
@@ -218,6 +230,15 @@ final class ExternalDeveloper
 
     public function logout(?string $ticket): void
     {
-        $this->session($ticket, fn ($v) => DB::table(self::TABLE)->where('id',$v->id)->update(['session_hash' => null, 'session_expires_at' => null, 'updated_at' => now()]));
+        $this->workspace->gate();
+        if (! $ticket || ! preg_match('/\A[a-f0-9]{64}\z/', $ticket)) {
+            return;
+        }
+
+        // Signing out is deliberately idempotent. An expired or newly-revoked
+        // session must still be removable from this browser without reopening
+        // its former company/branch scope.
+        DB::table(self::TABLE)->where('session_hash', hash('sha256', $ticket))
+            ->update(['session_hash' => null, 'session_expires_at' => null, 'updated_at' => now()]);
     }
 }

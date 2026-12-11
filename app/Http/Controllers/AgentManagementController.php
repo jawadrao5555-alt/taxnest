@@ -358,6 +358,16 @@ class AgentManagementController extends Controller
             }
         }
 
+        if ($request->query('type') === 'legacy-x86') {
+            $legacy = \App\Support\LegacyPraAgentDownload::current();
+            abort_if($legacy === null, 503, 'Legacy Windows installation is temporarily unavailable.');
+
+            return redirect()->away($legacy['url'])
+                ->header('Cache-Control', 'no-store')
+                ->header('X-Agent-Version', $legacy['version'])
+                ->header('X-Agent-SHA256', $legacy['sha256']);
+        }
+
         return $this->serveAgentAsset($request->query('type', 'exe'));
     }
 

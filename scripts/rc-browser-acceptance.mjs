@@ -1355,7 +1355,7 @@ async function liveOpsReadability(page,t,v) {
         const lum=c=>c.map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
         const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
         const errors=[];
-        const controls=root.querySelectorAll('.bg-gray-900 :is(label,p,li,input,select,option,textarea,button)');
+        const controls=root.querySelectorAll('h2, label, input, select, option, textarea, button, .bg-gray-900 :is(p, li)');
         if(!controls.length)throw new Error('Live Ops readability sample is empty');
         for(const el of controls) {
           if(el.tagName!=='OPTION'&&!el.getClientRects().length)continue;

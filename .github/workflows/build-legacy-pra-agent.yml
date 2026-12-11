@@ -35,6 +35,8 @@ jobs:
         run: |
           npm ci --ignore-scripts
           if ($LASTEXITCODE) { throw 'npm ci failed' }
+          npm audit --omit=dev --audit-level=high
+          if ($LASTEXITCODE) { throw "Legacy runtime dependency audit failed" }
           node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js
           if ($LASTEXITCODE) { throw 'Legacy agent tests failed' }
           npm run build:legacy

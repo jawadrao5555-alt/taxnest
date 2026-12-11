@@ -1,19 +1,17 @@
 diff --git a/pra-agent/index.html b/pra-agent/index.html
-index 3ca64c7..efbb5e2 100644
+index 3ca64c7..41c1915 100644
 --- a/pra-agent/index.html
 +++ b/pra-agent/index.html
-@@ -272,11 +272,11 @@ <h3>TaxNest PRA POS — Sale Screen</h3>
-       Kiosk mode — full-screen POS (press <b>Ctrl+Alt+K</b> inside POS to exit)
+@@ -273,10 +273,10 @@ <h3>TaxNest PRA POS — Sale Screen</h3>
      </label>
      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; color:#fff;">
--      <input type="checkbox" id="posOffline" style="width:auto; margin:0;">
+       <input type="checkbox" id="posOffline" style="width:auto; margin:0;">
 -      POS 1 Offline Mode (Beta)
-+      <input type="checkbox" id="posOffline" disabled style="width:auto; margin:0;">
-+      Offline billing unavailable in Windows legacy pilot
++      POS 1 Offline Mode (Pilot)
      </label>
      <p style="font-size:11px; color:#c4b5fd; margin:6px 0 0 24px; line-height:1.5;">
 -      Changing this takes effect the next time the POS screen is opened. First login always needs internet.
-+      Keep the counter online while using the Windows legacy pilot.
++      Sign in and open the sales screen online before testing offline billing.
      </p>
      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:12px;font-size:13px;color:#fff;">
        <input type="checkbox" id="posAskDownload" style="width:auto;margin:0;">
@@ -28,7 +26,7 @@ index 3ca64c7..efbb5e2 100644
          $('updateBtn').style.display = 'none';
          $('updateMsg').textContent = `Update v${info.latestBuild} install ho rahi hai — agent khud restart hoga.`;
 diff --git a/pra-agent/main.js b/pra-agent/main.js
-index f1cc7bf..9623ace 100644
+index f1cc7bf..9fbb48c 100644
 --- a/pra-agent/main.js
 +++ b/pra-agent/main.js
 @@ -8,6 +8,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, Notification, nativeImage, shel
@@ -108,24 +106,6 @@ index f1cc7bf..9623ace 100644
  async function handleAgentUpdate(info, manual = false) {
    let updStage = 'check'; // telemetry: which phase a failure happened in
    try {
-@@ -433,7 +470,7 @@ function getMigratedAgentConfig() {
- // ─── NestPOS Desktop (POS screen shell) settings ────────────────────────────
- function getPosSettings() {
-   const s = store.get('posSettings') || {};
--  return { openOnStartup: !!s.openOnStartup, kiosk: !!s.kiosk, offlineMode: !!s.offlineMode, askDownloadLocation: !!s.askDownloadLocation };
-+  return { openOnStartup: !!s.openOnStartup, kiosk: !!s.kiosk, offlineMode: false, askDownloadLocation: !!s.askDownloadLocation };
- }
- 
- function setPosSettings(next) {
-@@ -442,7 +479,7 @@ function setPosSettings(next) {
-     ...current,
-     openOnStartup: !!next.openOnStartup,
-     kiosk: !!next.kiosk,
--    offlineMode: !!next.offlineMode,
-+    offlineMode: false,
-     askDownloadLocation: typeof next.askDownloadLocation === 'boolean' ? next.askDownloadLocation : !!current.askDownloadLocation,
-   });
- }
 @@ -470,7 +507,7 @@ async function refreshTrustedPosScope(ses, origin) {
    const contents = pw.webContents;
    const configAtStart = store.get('config') || {};
@@ -252,7 +232,7 @@ index f1cc7bf..9623ace 100644
  
  ipcMain.handle('open-download', async () => {
 diff --git a/pra-agent/package-lock.json b/pra-agent/package-lock.json
-index 2be13cd..b35baec 100644
+index 2be13cd..dd9fdae 100644
 --- a/pra-agent/package-lock.json
 +++ b/pra-agent/package-lock.json
 @@ -1,22 +1,23 @@
@@ -260,7 +240,7 @@ index 2be13cd..b35baec 100644
 -  "name": "taxnest-pra-agent",
 -  "version": "1.13.52",
 +  "name": "taxnest-pra-agent-win7-pilot",
-+  "version": "7.0.0",
++  "version": "7.1.0",
    "lockfileVersion": 3,
    "requires": true,
    "packages": {
@@ -268,7 +248,7 @@ index 2be13cd..b35baec 100644
 -      "name": "taxnest-pra-agent",
 -      "version": "1.13.52",
 +      "name": "taxnest-pra-agent-win7-pilot",
-+      "version": "7.0.0",
++      "version": "7.1.0",
        "license": "Proprietary",
        "dependencies": {
          "axios": "^1.7.7",
@@ -1035,7 +1015,7 @@ index 2be13cd..b35baec 100644
        "version": "0.1.0",
        "resolved": "https://registry.npmjs.org/yocto-queue/-/yocto-queue-0.1.0.tgz",
 diff --git a/pra-agent/package.json b/pra-agent/package.json
-index a5a1376..45607b5 100644
+index a5a1376..83ad550 100644
 --- a/pra-agent/package.json
 +++ b/pra-agent/package.json
 @@ -1,6 +1,6 @@
@@ -1043,7 +1023,7 @@ index a5a1376..45607b5 100644
 -  "name": "taxnest-pra-agent",
 -  "version": "1.13.52",
 +  "name": "taxnest-pra-agent-win7-pilot",
-+  "version": "7.0.0",
++  "version": "7.1.0",
    "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",
    "main": "main.js",
    "author": "TaxNest (Pvt) Ltd",
@@ -1234,6 +1214,29 @@ index 0000000..06e0d2b
 +}
 +
 +module.exports = { sessionFetch };
+diff --git a/pra-agent/src/pos-window.js b/pra-agent/src/pos-window.js
+index 5c0d694..5fc8b6a 100644
+--- a/pra-agent/src/pos-window.js
++++ b/pra-agent/src/pos-window.js
+@@ -282,14 +282,16 @@ function openPosWindow(config, opts = {}) {
+   // the setting is ON at window-open time (OFF = zero behavior change);
+   // isOfflineEnabled() is also re-checked before ever serving a snapshot.
+   try {
+-    if (isOfflineEnabled()) {
++    // Older Electron uses the POS service worker cache for offline navigation.
++    const supportsSnapshotInterception = typeof posWindow.webContents.session.protocol?.handle === 'function';
++    if (supportsSnapshotInterception && isOfflineEnabled()) {
+       offlineSnapshot.registerOfflineInterception(
+         posWindow.webContents.session, origin, isOfflineEnabled
+       );
+     }
+     posWindow.webContents.on('did-finish-load', () => {
+       try {
+-        if (!isOfflineEnabled()) return;
++        if (!supportsSnapshotInterception || !isOfflineEnabled()) return;
+         const cur = posWindow.webContents.getURL() || '';
+         if (cur.startsWith(origin + '/pos/invoice/create')) {
+           offlineSnapshot.scheduleCapture(posWindow.webContents.session, origin, cur);
 diff --git a/pra-agent/src/secondary-sale-session.js b/pra-agent/src/secondary-sale-session.js
 index 91bc6dd..5e7e51b 100644
 --- a/pra-agent/src/secondary-sale-session.js

@@ -293,12 +293,13 @@
                     <label for="featNew" class="text-sm text-gray-700 dark:text-gray-300">⭐ Bara elaan (featured) <span class="block text-xs text-gray-400 font-normal">Celebratory hero popup — bare features ke liye. "Abhi Try Karein" button bills/receipts page par le jata hai.</span></label>
                 </div>
                 <div class="flex items-center gap-2">
-                    <input type="checkbox" name="is_published" value="1" checked id="pubNew" class="rounded border-gray-300 text-emerald-600">
-                    <label for="pubNew" class="text-sm text-gray-700 dark:text-gray-300">Publish immediately (POS users will see popup + bell)</label>
+                    <input type="hidden" name="is_published" value="0">
+                    <input type="checkbox" name="is_published" value="1" @checked(old('is_published', true)) id="pubNew" class="rounded border-gray-300 text-emerald-600">
+                    <label for="pubNew" class="text-sm text-gray-700 dark:text-gray-300">Publish immediately (leave unchecked to save a hidden draft)</label>
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
                     <button type="button" onclick="document.getElementById('addUpdateModal').classList.add('hidden')" class="px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200">Cancel</button>
-                    <button type="submit" data-audience-submit="add" disabled class="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">Publish Update</button>
+                    <button type="submit" data-audience-submit="add" disabled class="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">Save Update</button>
                 </div>
             </form>
         </div>

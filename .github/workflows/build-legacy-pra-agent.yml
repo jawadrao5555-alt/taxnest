@@ -53,81 +53,7 @@ jobs:
           $installer = "TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
           $metadata = Get-Content dist-legacy-pilot/legacy.yml -Raw
           if ($metadata -notmatch ('(?m)^path: ' + [regex]::Escape($installer) + '\s*$')) { throw 'Update metadata points to the wrong package' }
-          $digest = [regex]::Match($metadata, '(?m)^sha512: ([A-Za-z0-9+/]{86}==)\s*
-      - name: Verify silent installer upgrade from the v7.0.0 pilot
-        if: github.event_name == 'pull_request'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $pilot = Join-Path $env:RUNNER_TEMP 'legacy-v700'
-          gh run download 48758354996 --repo $env:GITHUB_REPOSITORY --name legacy-pra-x86 --dir $pilot
-          if ($LASTEXITCODE) { throw 'Could not download the v7.0.0 CI package' }
-          $old = Join-Path $pilot 'TaxNest-PRA-Agent-Legacy-x86-7.0.0-Setup.exe'
-          $hash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne 'ddd87058489e8323d213d0e7844ca5acec52c2b97e3a6121d275e5bd5438ca77') { throw 'Unexpected v7.0.0 installer digest' }
-          $new = Get-ChildItem pra-agent/dist-legacy-pilot/TaxNest-PRA-Agent-Legacy-x86-*-Setup.exe
-          $target = Join-Path $env:LOCALAPPDATA 'TaxNestLegacyUpgradeTest'
-          $profile = Join-Path $env:APPDATA 'TaxNest PRA Agent Legacy Pilot'
-          New-Item -ItemType Directory -Path $profile -Force | Out-Null
-          $marker = Join-Path $profile 'upgrade-test.marker'
-          Set-Content $marker 'preserve this profile'
-          $installedAsar = Join-Path $target 'resources/app.asar'
-          foreach ($installer in @($old, $new.FullName)) {
-            $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -Wait -PassThru
-            if ($process.ExitCode -ne 0 -or !(Test-Path $installedAsar)) { throw "Installer failed: $installer" }
-            if ((Get-Content $marker -Raw).Trim() -ne 'preserve this profile') { throw 'Upgrade removed the existing profile' }
-          }
-          $expected = (Get-FileHash pra-agent/dist-legacy-pilot/win-ia32-unpacked/resources/app.asar).Hash
-          if ((Get-FileHash $installedAsar).Hash -ne $expected) { throw 'Installed upgrade does not match the candidate' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: legacy-pra-x86
-          if-no-files-found: error
-          path: |
-            pra-agent/dist-legacy-pilot/TaxNest-PRA-Agent-Legacy-x86-*-Setup.exe
-            pra-agent/dist-legacy-pilot/legacy.yml
-
-  publish:
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: legacy-pra-x86
-      - name: Publish the legacy channel
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag=pra-legacy-channel
-          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\r?$/\1/p' legacy.yml)
-          installer="TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
-          test -n "$version"
-          test -s "$installer"
-          expected=$(sed -nE 's/^sha512: ([A-Za-z0-9+/]{86}==)\r?$/\1/p' legacy.yml)
-          actual=$(openssl dgst -sha512 -binary "$installer" | openssl base64 -A)
-          test "$actual" = "$expected"
-          title="TaxNest PRA Legacy $version"
-          if release=$(gh release view "$tag" --json name,isPrerelease,isDraft); then
-            jq -e '.isPrerelease and (.isDraft | not)' <<< "$release" >/dev/null
-            previous=$(jq -r '.name | capture("^TaxNest PRA Legacy (?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$").version' <<< "$release")
-            test "$previous" != "$version"
-            test "$(printf '%s\n%s\n' "$previous" "$version" | sort -V | tail -1)" = "$version"
-            gh release upload "$tag" "$installer"
-            gh release upload "$tag" legacy.yml --clobber
-            gh release edit "$tag" --title "$title" --prerelease --latest=false
-          else
-            gh release create "$tag" "$installer" legacy.yml --target "$GITHUB_SHA" \
-              --title "$title" --notes "Legacy x86 online billing pilot for Windows 7 SP1, 8 and 8.1." \
-              --prerelease --latest=false
-          fi
-)
+          $digest = [regex]::Match($metadata, '(?m)^sha512: ([A-Za-z0-9+/]{86}==)\s*$')
           if (!$digest.Success) { throw 'Update metadata is missing its SHA-512 digest' }
           $installerHash = (Get-FileHash "dist-legacy-pilot/$installer" -Algorithm SHA512).Hash
           $actual = [Convert]::ToBase64String([Convert]::FromHexString($installerHash))
@@ -188,6 +114,9 @@ jobs:
           installer="TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
           test -n "$version"
           test -s "$installer"
+          expected=$(sed -nE 's/^sha512: ([A-Za-z0-9+/]{86}==)\r?$/\1/p' legacy.yml)
+          actual=$(openssl dgst -sha512 -binary "$installer" | openssl base64 -A)
+          test "$actual" = "$expected"
           title="TaxNest PRA Legacy $version"
           if release=$(gh release view "$tag" --json name,isPrerelease,isDraft); then
             jq -e '.isPrerelease and (.isDraft | not)' <<< "$release" >/dev/null

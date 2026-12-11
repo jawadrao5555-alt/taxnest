@@ -444,7 +444,10 @@
 
             <main id="admin-workspace-main" tabindex="-1" class="flex-1 overflow-y-auto overflow-x-hidden tn-fab-pad">
                 @if(isset($header))
-                <div class="tn-admin-workspace-header border-b px-6 py-4 hidden lg:block">
+                <div @class([
+                    'tn-admin-workspace-header border-b px-6 py-4',
+                    'hidden lg:block' => ! isset($header->attributes['data-mobile-toolbar']),
+                ])>
                     {{ $header }}
                 </div>
                 @endif

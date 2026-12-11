@@ -34,7 +34,7 @@ final class SalesEvidence
         $receiptDetailsLimited = false;
         if (Schema::hasColumns('pos_transactions', ['company_id', 'status', 'total_amount', 'created_at'])) {
             $day = Schema::hasColumn('pos_transactions', 'business_date')
-                ? 'COALESCE(business_date, DATE(created_at))' : 'DATE(created_at)';
+                ? 'DATE(COALESCE(business_date, created_at))' : 'DATE(created_at)';
             $live = DB::table('pos_transactions')->whereIn('company_id', $ids)->where('status', 'completed')
                 ->whereBetween(DB::raw($day), $range)->groupBy('company_id', DB::raw($day))
                 ->selectRaw("company_id, $day as report_day, COUNT(*) as n, SUM(total_amount) as amount")->get();
@@ -44,8 +44,9 @@ final class SalesEvidence
             $extra = implode('', array_map(fn ($field) => ", MAX($field) as $field", $fields));
             // Multiple closes can overlap. Never combine shop and branch snapshots.
             $closed = DB::table('pos_day_close_reports')->whereIn('company_id', $ids)
-                ->whereBetween('report_date', $range)->groupBy('company_id', 'report_date')
-                ->selectRaw('company_id, report_date as report_day, COUNT(*) as copies, MAX(total_invoices) as n, MAX(total_amount) as amount'.$extra)->get();
+                ->where('report_date', '>=', $range[0])->where('report_date', '<', $to->copy()->addDay()->toDateString())
+                ->groupBy('company_id', DB::raw('DATE(report_date)'))
+                ->selectRaw('company_id, DATE(report_date) as report_day, COUNT(*) as copies, MAX(total_invoices) as n, MAX(total_amount) as amount'.$extra)->get();
         }
         if (Schema::hasColumns('pos_rider_settlements', ['company_id', 'business_date', 'panel', 'bill_count', 'total_amount'])) {
             $receipts = DB::table('pos_rider_settlements')->whereIn('company_id', $ids)->where('panel', 'pra')

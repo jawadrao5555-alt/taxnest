@@ -2,6 +2,7 @@
 
 namespace App\Services\LiveOps;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -21,19 +22,23 @@ final class PraDayCloseComparison
 
         // performDayClose counts sales (including legacy invoice_mode NULL), subtracts returns,
         // and uses the stored business date. Calendar dates and completed-only totals differ.
+        // SQLite and older stores can retain the midnight time from Eloquent date casts.
+        // The half-open range includes the last business day without wrapping indexed predicates.
+        $after = Carbon::parse($dates[1])->addDay()->toDateString();
         $bills = DB::table($billTable)->whereIn('company_id', $companyIds)
-            ->whereBetween('business_date', $dates)
+            ->where('business_date', '>=', $dates[0])->where('business_date', '<', $after)
             ->where(fn ($query) => $query->where('invoice_mode', 'pra')->orWhereNull('invoice_mode'))
-            ->groupBy('company_id', 'business_date', DB::raw('COALESCE(branch_id, 0)'))
-            ->selectRaw("company_id, business_date AS day, COALESCE(branch_id, 0) AS branch_id,
+            ->groupBy('company_id', DB::raw('DATE(business_date)'), DB::raw('COALESCE(branch_id, 0)'))
+            ->selectRaw("company_id, DATE(business_date) AS day, COALESCE(branch_id, 0) AS branch_id,
                 SUM(CASE WHEN transaction_type = 'return' THEN 0 ELSE 1 END) AS sales,
                 SUM(CASE WHEN transaction_type = 'return' THEN -total_amount ELSE total_amount END) AS net,
                 COUNT(*) - COUNT(total_amount) AS missing_amounts,
                 SUM(CASE WHEN is_archived = 1 THEN 1 ELSE 0 END) AS archived")
             ->limit(self::MAX_GROUPS + 1)->get();
         $closes = DB::table($closeTable)->whereIn('company_id', $companyIds)
-            ->whereBetween('report_date', $dates)->groupBy('company_id', 'report_date', DB::raw('COALESCE(branch_id, 0)'))
-            ->selectRaw('company_id, report_date AS day, COALESCE(branch_id, 0) AS branch_id, COUNT(*) AS copies, MAX(total_invoices) AS sales, MAX(total_amount) AS net')
+            ->where('report_date', '>=', $dates[0])->where('report_date', '<', $after)
+            ->groupBy('company_id', DB::raw('DATE(report_date)'), DB::raw('COALESCE(branch_id, 0)'))
+            ->selectRaw('company_id, DATE(report_date) AS day, COALESCE(branch_id, 0) AS branch_id, COUNT(*) AS copies, MAX(total_invoices) AS sales, MAX(total_amount) AS net')
             ->limit(self::MAX_GROUPS + 1)->get();
         if ($bills->count() > self::MAX_GROUPS || $closes->count() > self::MAX_GROUPS) {
             return ['missing' => 'Too many branch and date groups. Select fewer companies or dates.'];

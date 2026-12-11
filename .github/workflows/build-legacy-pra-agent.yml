@@ -38,7 +38,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'npm ci failed' }
           npm audit --omit=dev --audit-level=high
           if ($LASTEXITCODE) { throw "Legacy runtime dependency audit failed" }
-          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js
+          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/legacy-sale-route.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js
           if ($LASTEXITCODE) { throw 'Legacy agent tests failed' }
           npm run build:legacy
           if ($LASTEXITCODE) { throw 'Legacy installer build failed' }
@@ -72,6 +72,14 @@ jobs:
           }
           $expected = (Get-FileHash pra-agent/dist-legacy-pilot/win-ia32-unpacked/resources/app.asar).Hash
           if ((Get-FileHash $installedAsar).Hash -ne $expected) { throw 'Installed upgrade does not match the candidate' }
+      - name: Verify installer signature before publication
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem pra-agent/dist-legacy-pilot/TaxNest-PRA-Agent-Legacy-x86-*-Setup.exe
+          if (@($installer).Count -ne 1) { throw 'Expected one legacy installer' }
+          $signature = Get-AuthenticodeSignature $installer.FullName
+          if ($signature.Status -ne 'Valid') { throw "Legacy installer signature is invalid: $($signature.Status)" }
       - uses: actions/upload-artifact@v4
         with:
           name: legacy-pra-x86

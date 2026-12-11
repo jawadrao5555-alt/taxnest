@@ -79,8 +79,10 @@ class CloudSyncClient {
             const terminal = Object.create(null);
             for (const rejection of rejected) {
                 if (rejection && rejection.error === 'projection_rejected' && submittedIds.has(rejection.event_id)) {
+                    const result = mappings[rejection.event_id];
+                    // The API includes terminal rejections in both results and rejected.
                     if (Object.hasOwn(terminal, rejection.event_id) || acknowledgedSet.has(rejection.event_id) ||
-                        Object.hasOwn(mappings, rejection.event_id)) throw new Error('ambiguous_cloud_response');
+                        (result && result.status !== 'rejected')) throw new Error('ambiguous_cloud_response');
                     terminal[rejection.event_id] = rejection;
                 }
             }

@@ -639,8 +639,53 @@ function fakeSafeStorage() {
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });
+    await it('retains the server rejection and continues with later offline events', async function () {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-projection-receipt-'));
+        const store = new EventStore(storeOptions(dir));
+        const ids = ['receipt-001', 'receipt-002', 'receipt-003'];
+        try {
+            ids.forEach(id => store.append(event(id)));
+            let requests = 0;
+            const client = new CloudSyncClient({
+                store, deviceUid: 'device-1', batchSize: 2,
+                request: async ({ events }) => {
+                    requests++;
+                    if (requests === 1) {
+                        assert.deepStrictEqual(events.map(e => e.event_id), ids.slice(0, 2));
+                        // AgentCoreController returns a result for every event and a
+                        // separate rejection record for terminal projection errors.
+                        return {
+                            ok: true, acknowledged_ids: [ids[0]],
+                            results: [
+                                { event_id: ids[0], status: 'projected' },
+                                { event_id: ids[1], status: 'rejected', code: 'stale_revision' },
+                            ],
+                            rejected: [{ event_id: ids[1], error: 'projection_rejected', message: 'stale revision' }],
+                        };
+                    }
+                    assert.deepStrictEqual(events.map(e => e.event_id), [ids[2]]);
+                    return { ok: true, acknowledged_ids: [ids[2]] };
+                },
+            });
+            const first = await client.sync();
+            assert.strictEqual(first.ok, true, 'the controller can report one projection and one terminal rejection');
+            assert.strictEqual(first.sent, 1);
+            assert.strictEqual(store.syncResult(ids[1]).error, 'projection_rejected');
+            assert.strictEqual(store.status().rejected_count, 1);
+            assert.strictEqual((await client.sync()).sent, 1);
+            assert.deepStrictEqual(store.pending(3), []);
+        } finally {
+            store.close();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
     await it('rejects contradictory cloud receipts without retiring or skipping queued events', async function () {
         const ambiguousResponses = [
+            ids => ({
+                ok: true,
+                results: [{ event_id: ids[1], status: 'projected' }],
+                rejected: [{ event_id: ids[1], error: 'projection_rejected' }],
+            }),
             ids => ({
                 ok: true,
                 results: [

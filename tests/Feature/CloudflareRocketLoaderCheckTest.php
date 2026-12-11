@@ -28,7 +28,7 @@ class CloudflareRocketLoaderCheckTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['mail.default' => 'array']);
+        config(['mail.default' => 'array', 'services.cloudflare.monitoring_enabled' => true]);
     }
 
     private function makeAdmin(string $email = 'admin@example.com'): void
@@ -39,6 +39,23 @@ class CloudflareRocketLoaderCheckTest extends TestCase
             'password' => 'secret',
             'role' => 'super_admin',
         ]);
+    }
+
+    public function test_disabled_guard_skips_without_contacts_even_with_stored_credentials(): void
+    {
+        config([
+            'services.cloudflare.monitoring_enabled' => false,
+            'services.cloudflare.api_token' => 'test-token',
+            'services.cloudflare.zone_id' => 'zone123',
+        ]);
+        Http::fake();
+
+        $this->artisan('cloudflare:check-rocket-loader')
+            ->expectsOutput('Skipped — Cloudflare monitoring is disabled.')
+            ->assertExitCode(2);
+
+        Http::assertNothingSent();
+        $this->assertCount(0, $this->sentMessages());
     }
 
     private function sentMessages(): array

@@ -46,6 +46,12 @@ class CheckCloudflareRocketLoader extends Command
 
     public function handle(): int
     {
+        if (! config('services.cloudflare.monitoring_enabled')) {
+            $this->warn('Skipped — Cloudflare monitoring is disabled.');
+
+            return self::INVALID;
+        }
+
         $url = (string) ($this->option('url') ?: self::DEFAULT_URL);
 
         try {

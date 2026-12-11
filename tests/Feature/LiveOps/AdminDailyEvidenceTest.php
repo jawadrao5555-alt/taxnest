@@ -505,6 +505,28 @@ class AdminDailyEvidenceTest extends LiveOpsTestCase
         $this->travelBack();
     }
 
+    public function test_direct_host_and_legacy_edge_failures_both_count_as_observed_failures(): void
+    {
+        $dir = sys_get_temp_dir().'/probe-'.bin2hex(random_bytes(8));
+        mkdir($dir, 0700);
+        $file = $dir.'/uptime-watch.log';
+        file_put_contents($file, "2025-01-01 00:00:00 | edge | origin | PUBLIC-PATH-FAILURE\n"
+            ."2025-01-01 00:02:00 | edge | origin | CLOUDFLARE-ORIGIN-LINK\n");
+        try {
+            $date = now()->parse('2025-01-01');
+            $report = app(ProbeHistory::class)->read($date, $date, $dir);
+            $day = $report['days'][0];
+            $this->assertFalse($report['partial']);
+            $this->assertSame(2, $day['failed']);
+            $this->assertSame(718, $day['missing']);
+            $this->assertSame(0, $day['ok']);
+            $this->assertSame(['PUBLIC-PATH-FAILURE', 'CLOUDFLARE-ORIGIN-LINK', 'No observation'], array_column($day['changes'], 'state'));
+        } finally {
+            unlink($file);
+            rmdir($dir);
+        }
+    }
+
     public function test_rotated_probes_distinguish_silence_failure_and_recovery(): void
     {
         $dir = sys_get_temp_dir().'/probe-'.bin2hex(random_bytes(8));

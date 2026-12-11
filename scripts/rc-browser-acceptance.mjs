@@ -1,3 +1,4 @@
+import { verifyAdminShellLayouts } from './lib/admin-shell-layouts.mjs';
 import { verifyAdminControlContrast } from './lib/admin-controls-contrast.mjs';
 import {pilotFiscalControlWorkflow} from './lib/pilot-fiscal-control-browser.mjs';
 import { prospectivePolicyWorkflow } from './lib/prospective-policy-browser.mjs';
@@ -1358,6 +1359,7 @@ async function liveOpsReadability(page,t,v) {
   await page.goto(baseUrl+'/admin/live-ops',{waitUntil:'domcontentloaded'});
   const root=page.locator('.tn-live-ops');
   await root.waitFor({state:'attached'});
+  await verifyAdminShellLayouts(page, v.width);
   const saved=await page.evaluate(()=>({theme:getAdminTheme(),dark:document.documentElement.classList.contains('dark')}));
   try {
     for(const theme of ['indigo','emerald','cyan','rose','amber','purple'])for(const dark of [false,true]) {

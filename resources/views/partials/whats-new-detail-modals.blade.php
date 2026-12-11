@@ -4,17 +4,30 @@
 <div data-tn-whats-new-history="1" data-tn-seen-endpoint="{{ $seenEndpoint ?? '' }}">
 @foreach($updates as $detailUpdate)
     <div
+        @if(isset($autoPopupId) && (int) $autoPopupId === (int) $detailUpdate->id && !empty($seenEndpoint))
+            data-tn-auto-popup="{{ (int) $detailUpdate->id }}"
+            x-init="automatic = true; showDetail()"
+        @endif
         x-data="{
             open: false,
+            automatic: false,
             wasSeen: {{ in_array($detailUpdate->id, $seenIds) ? 'true' : 'false' }},
             savingSeen: false,
             seenError: false,
-            async openDetail() {
+            showDetail() {
                 this.open = true;
                 this.$nextTick(() => window.TnModalA11y.open(this.$refs.detailDialog));
+            },
+            async openDetail() {
+                this.showDetail();
                 await this.markDetailSeen();
             },
-            dismissDetail() {
+            async dismissDetail() {
+                if (this.automatic && !this.wasSeen) {
+                    await this.markDetailSeen();
+                    if (!this.wasSeen) return;
+                }
+                this.automatic = false;
                 const dialog = this.$refs.detailDialog;
                 this.open = false;
                 this.$nextTick(() => window.TnModalA11y.close(dialog));

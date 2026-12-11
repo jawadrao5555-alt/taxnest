@@ -1,5 +1,5 @@
 {
   "mode": "internal",
   "base": "c37fa0913a3e6fc512720224cffd926824a17182",
-  "reason": "This release validates operator monitoring settings and updates a PHP dependency. These changes are internal to TaxNest operations."
+  "reason": "This operator release validates monitoring settings, updates a PHP dependency and checks key rotation in a local recovery rehearsal."
 }

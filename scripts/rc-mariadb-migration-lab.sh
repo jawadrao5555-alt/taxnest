@@ -115,6 +115,7 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_pos_offline_day_close_replay.php" | tee "$EVIDENCE_DIR/pos-offline-day-close-replay.log"
     grep -Fqx "PASS: native POS simultaneous retries acknowledge the original deleted Local cash bill without sale payment close history inventory fiscal or print mutations" "$EVIDENCE_DIR/pos-offline-day-close-replay.log" || fail pos-offline-day-close-replay-missing-proof
     clean_php php "$ROOT/tests/native/rc_mariadb_concurrency.php"
+    clean_php php "$ROOT/tests/native/rc_mariadb_hr_leave_quota.php"
     clean_php php "$ROOT/tests/native/rc_notification_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_staff_discount_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_school_fee_concurrency.php" | tee "$EVIDENCE_DIR/school-fee-concurrency.log"

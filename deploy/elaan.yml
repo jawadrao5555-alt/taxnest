@@ -1,6 +1,10 @@
-title: "Printer Settings mein kaghaz ka namoona"
+# ADMIN DRAFT ONLY
+# This release changes the featured notice bell in BOTH POS layouts.
+# The existing 'all' code means PRA POS + FBR POS only. DI and other products
+# are excluded by AppUpdate::scopeForCompany. Never add HR or internal changes here.
+title: "Ghanti par baqi elaan ki ginti foran badalti hai"
 audience: all
 type: improvement
 points:
-  - "Printer Settings mein 58 mm, 80 mm ya A4 kaghaz ka namoona nikaal kar lambai check karein. Is se koi sale ya tax receipt nahi banti."
-  - "Agar matn ke baad khali kaghaz chalta rahe to PC ke default printer aur us ke paper size ko check karein."
+  - "Bara elaan parh kar Samajh Gaya dabayein. Tasdeeq hote hi ghanti par ginti badal jati hai. Page dobara kholne ki zaroorat nahi."
+  - "Doosray jo elaan aap ne abhi nahi parhay, woh ghanti mein naye hi rahenge."

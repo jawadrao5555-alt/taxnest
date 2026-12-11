@@ -156,3 +156,46 @@ migration and workflows are live, all later releases use the mobile approval
 flow above.
 
 This bootstrap does not permit an agent to merge or deploy.
+
+## Decide who needs a release announcement
+
+Review this on **each** PR before approving its exact head. The owner, squash,
+Relay, protected deployment and live verification requirements stay in force.
+
+* **Normal customer release.** Remove `deploy/elaan-policy.json` and replace any
+  previous draft with a fresh scoped `deploy/elaan.yml`. The existing insert
+  and exact published receipt checks run. Never strip the draft label just to
+  reuse a notice. Compare earlier releases, including the last customer release
+  via `--prior-release` if the immediate base was internal.
+* **Internal.** For Admin diagnostics or maintenance with no shop-facing
+  change, omit both notice files. Commit `deploy/elaan-policy.json` with exactly
+  `mode` set to `internal`, `base` set to the full current main SHA and a
+  nonempty `reason`. No customer action is due.
+* **Deferred.** For a mixed release use the same fields with `mode` set to
+  `deferred` and one scoped draft starting with `# ADMIN DRAFT ONLY`.
+  Record other eligible groups separately in the release register. No
+  automatic publication or read-state change occurs on deploy or retry.
+
+A decision expires when main advances. Refresh the review before approval.
+Protected deployment checks the exact squash parent, the live commit and
+the previous marker. Before application it records the mode, base, target
+and SHA-256 of policy bytes, NUL and draft bytes in a private file named
+by squash SHA under `<deploy-marker>.decisions/`. It verifies the bytes
+again after application. A retry after checkout requires the original file.
+A missing or conflicting record blocks deployment. Investigate the run,
+marker and retained evidence. Never manufacture a receipt or skip the gate.
+The record proves a decision only. Deployment success still requires the
+normal callback and live checks. For rollback retain history, follow
+`deployment/ROLLBACK.md`, review a fresh disposition for the corrective
+release and suspend pending copy until the resulting live scope is verified.
+
+For #563 keep the bell explanation **pending** for PRA POS and FBR POS
+only. Exclude DI, unrelated products, earlier printer copy and internal
+work. After verified landing, review each actual benefit and translation
+against product, category, plan and module. Preview both included and
+excluded recipients. Hold any audience that cannot be expressed exactly.
+Check published, hidden and archived notices, migrations and earlier Admin
+batches before each owner publication. Record pending or published status,
+release SHA, scope, language and resulting notice reference separately.
+On retry reconcile that record first. Do not restart an old notice, alter
+read history or send a second copy. Operational alerts remain independent.

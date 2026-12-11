@@ -70,7 +70,7 @@ final class HrLeave
             $existing = (clone $requests)->where('request_key', $details['request_key'])->first();
             if ($existing) {
                 if ((int) $existing->requested_by === $actorId && (int) $existing->employee_id === (int) $employee->id
-                    && $existing->only(array_keys($details)) == $details) {
+                    && $existing->only(array_keys($details)) === $details) {
                     return $existing;
                 }
                 throw ValidationException::withMessages(['request_key' => 'This request key was already used.']);

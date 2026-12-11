@@ -17,7 +17,13 @@ bad() { echo "FAIL: $*" >&2; FAILS=$((FAILS+1)); }
 SHA_A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 HUMAN="Production update — NestPOS Live Ops diagnose aur owner-approved fix ab ready hai"
-DRY=$(bash "$INSERT" --from-file "$ROOT/deploy/elaan.yml" --deploy-sha="$SHA_B" --dry-run) || bad "dry-run with --deploy-sha failed"
+SPEC="$ROOT/deploy/elaan.yml"
+if [ ! -f "$SPEC" ] && [ -f "$ROOT/deploy/elaan-policy.json" ]; then
+  # Internal releases intentionally have no copy. The separate policy test
+  # validates the release decision. Still exercise the normal title contract.
+  SPEC="$ROOT/deploy/elaan.example.yml"
+fi
+DRY=$(bash "$INSERT" --from-file "$SPEC" --deploy-sha="$SHA_B" --dry-run) || bad "dry-run with --deploy-sha failed"
 echo "$DRY" | grep -Fq "$SHA_B" && bad "customer-visible dry-run leaks deploy SHA" \
   || ok "customer-visible title does not leak deploy SHA"
 grep -q "deployment_key.*DEPLOY_SHA_ESCAPED" "$INSERT" \

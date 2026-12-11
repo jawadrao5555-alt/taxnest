@@ -118,6 +118,13 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
+if [ "$DEV" != 1 ]; then
+  [ ! -e deploy/elaan-policy.json ] || fail "recorded release decisions do not publish through the insert helper"
+  if [ -n "$FROM_FILE" ] && grep -Fq '# ADMIN DRAFT ONLY' "$FROM_FILE"; then
+    fail "Admin draft cannot be published by this helper"
+  fi
+fi
+
 echo ""
 echo "==> Elaan insert: \"$TITLE\" (audience=$AUDIENCE, ${#POINTS[@]} point(s))"
 if [ ${#CATEGORIES[@]} -gt 0 ]; then echo "    categories: ${CATEGORIES[*]}"; else echo "    categories: (all shops)"; fi

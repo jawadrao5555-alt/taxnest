@@ -101,7 +101,8 @@ class AppUpdate extends Model
         $categories = (array) $this->target_categories;
         sort($categories);
         return hash('sha256', json_encode([
-            'title' => trim($this->customerTitle()),
+            // Locale affects display only, never the shared identity or read history.
+            'title' => $this->storedDisplayTitle(),
             'points' => array_map(fn ($point) => trim((string) $point), (array) $this->points),
             'image' => $this->image_path ?: null,
             'audience' => $this->audience ?: 'pos',
@@ -358,7 +359,8 @@ class AppUpdate extends Model
     /** Plain display copy; the stored points and content identity stay unchanged. */
     public function customerPoints(): array
     {
-        return \App\Support\CustomerFacingUpdateText::points((array) $this->points);
+        $points = \App\Support\CustomerFacingUpdateText::points((array) $this->points);
+        return array_map(self::localizedLine(...), $points);
     }
 
     /**
@@ -366,6 +368,18 @@ class AppUpdate extends Model
      * never see release provenance. The stored title is unchanged.
      */
     public function customerTitle(): string
+    {
+        return self::localizedLine($this->storedDisplayTitle());
+    }
+
+    private static function localizedLine(string $line): string
+    {
+        // Look up exact copy only. Never interpret arbitrary shop text as a translation key.
+        $copy = app('translator')->get('release_notices', [], app()->getLocale(), false);
+        return is_array($copy) ? ($copy[$line] ?? $line) : $line;
+    }
+
+    private function storedDisplayTitle(): string
     {
         return \App\Support\CustomerFacingUpdateTitle::display((string) $this->title);
     }

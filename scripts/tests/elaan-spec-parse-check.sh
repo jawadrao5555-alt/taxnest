@@ -7,6 +7,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 PARSE="$ROOT/scripts/lib/elaan-spec-parse.py"
 INSERT="$ROOT/scripts/elaan-insert.sh"
+python3 "$ROOT/scripts/tests/elaan-policy-check.py" || exit 1
 FAILS=0
 ok()  { echo "PASS: $*"; }
 bad() { echo "FAIL: $*" >&2; FAILS=$((FAILS+1)); }

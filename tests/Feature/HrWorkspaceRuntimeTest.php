@@ -341,6 +341,38 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->patchJson($base.'/leave/'.$own->id.'/review', ['decision' => 'approved'])->assertForbidden();
     }
 
+    public function test_leave_retry_must_keep_the_exact_employee_note(): void
+    {
+        $workspace = $this->workspace('Fictional leave retry office');
+        $other = $this->workspace('Other leave retry office');
+        $employee = $this->member($workspace, 'employee');
+        $otherEmployee = $this->member($other, 'employee');
+        $this->profile($workspace, $employee, 'First leave requester');
+        $this->profile($other, $otherEmployee, 'Second leave requester');
+        $base = '/hr/workspaces/'.$workspace->id.'/leave';
+        $input = [
+            'starts_on' => '2027-01-07', 'ends_on' => '2027-01-08', 'category' => 'unpaid',
+            'request_key' => (string) Str::uuid(), 'employee_note' => '0042',
+        ];
+
+        $this->actingAs($employee, 'hr')->post($base, $input)->assertRedirect($base.'?view=mine');
+        $this->post($base, array_replace($input, ['emergency' => '0']))->assertRedirect($base.'?view=mine');
+        $this->postJson($base, array_replace($input, ['employee_note' => '42']))
+            ->assertUnprocessable()->assertJsonValidationErrors('request_key');
+        $this->assertDatabaseCount('hr_leave_requests', 1);
+        $this->assertDatabaseHas('hr_leave_requests', [
+            'organization_id' => $workspace->id, 'request_key' => $input['request_key'], 'employee_note' => '0042',
+        ]);
+
+        $otherBase = '/hr/workspaces/'.$other->id.'/leave';
+        $this->actingAs($otherEmployee, 'hr')->post($otherBase, array_replace($input, ['employee_note' => '42']))
+            ->assertRedirect($otherBase.'?view=mine');
+        $this->assertDatabaseCount('hr_leave_requests', 2);
+        $this->assertDatabaseHas('hr_leave_requests', [
+            'organization_id' => $other->id, 'request_key' => $input['request_key'], 'employee_note' => '42',
+        ]);
+    }
+
     public function test_field_duty_requires_an_enabled_policy_an_own_shift_and_a_separate_reviewer(): void
     {
         $this->travelTo(CarbonImmutable::parse('2027-01-04 07:00:00', 'UTC'));

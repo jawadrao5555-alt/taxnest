@@ -41,10 +41,12 @@ final class PlainDailyReport
         foreach ($evidence['samples'] ?? [] as $sample) {
             $d = $date($sample['date']);
             $gap = (int) ($sample['missing'] ?? 0);
+            $observed = (int) ($sample['observed'] ?? 0);
+            $expected = (int) ($sample['expected'] ?? 0);
             if ($gap > 0) {
-                $items[] = ["$d · Server readings are missing for $gap five-minute intervals. Check monitoring before concluding there was an outage.",
-                    "$d · پانچ منٹ کے $gap وقفوں کا سرور ریکارڈ نہیں ملا۔ بندش کی تصدیق سے پہلے نگرانی کا نظام چیک کریں۔",
-                    "$d · Paanch minute ke $gap waqfon ka server record nahi mila. Bandish ki tasdeeq se pehle monitoring check karein."];
+                $items[] = ["$d · Collector coverage is $observed/$expected completed five-minute slots; $gap expected post-start readings are missing. Earlier unavailable history is excluded. Check monitoring before concluding there was an outage.",
+                    "$d · کلیکٹر شروع ہونے کے بعد مکمل پانچ منٹ کے $expected وقفوں میں سے $observed کا ریکارڈ ہے؛ $gap متوقع ریڈنگ موجود نہیں۔ اس سے پہلے کا غیر دستیاب ریکارڈ شامل نہیں۔ بندش کی تصدیق سے پہلے نگرانی چیک کریں۔",
+                    "$d · Collector start ke baad $expected complete five-minute slots mein se $observed readings hain; $gap expected readings missing hain. Purani unavailable history shamil nahi. Bandish ki tasdeeq se pehle monitoring check karein."];
             }
             foreach ($sample['events'] as $event) {
                 if (! preg_match('/^([0-2][0-9]:[0-5][0-9]) · /', $event, $match)) {
@@ -80,11 +82,17 @@ final class PlainDailyReport
                 "$unavailable حصوں کے واقعات کا ریکارڈ دستیاب نہیں تھا۔ ایڈمن میں تفصیل دیکھیں۔",
                 "$unavailable hisson ke waqiat ka record nahi mila. Admin mein tafseel dekhein."];
         }
-        $missing = collect($evidence['sources'] ?? [])->whereIn('state', ['Unavailable', 'Not checked'])->count();
+        $missing = collect($evidence['sources'] ?? [])->whereIn('state', ['Unavailable', 'No Data'])->count();
         if ($missing) {
             $items[] = ["$missing product checks lack results. Open the relevant product report before confirming service health.",
                 "$missing جانچوں کا نتیجہ دستیاب نہیں۔ سروس درست ہونے کی تصدیق سے پہلے متعلقہ رپورٹ دیکھیں۔",
                 "$missing checks ka result nahi mila. Service theek honay ki tasdeeq se pehle product report dekhein."];
+        }
+        $companyChecks = collect($evidence['sources'] ?? [])->where('state', 'Company check')->count();
+        if ($companyChecks) {
+            $items[] = ["$companyChecks checks require an authorized company selection. They are unchecked company-level evidence, not fiscal failures.",
+                "$companyChecks جانچوں کے لیے مجاز کمپنی منتخب کرنا ضروری ہے۔ یہ کمپنی کی سطح پر نامکمل جانچ ہے، مالیاتی نظام کی ناکامی نہیں۔",
+                "$companyChecks checks ke liye authorized company select karna zaroori hai. Yeh company-level unchecked evidence hai, fiscal failure nahi."];
         }
         $historyLimited = (bool) ($evidence['history']['partial'] ?? false)
             || collect($evidence['history']['days'] ?? [])->contains(
@@ -147,8 +155,7 @@ final class PlainDailyReport
                 'کلوزنگ میں نقد رقم کا فرق درج ہے۔ دوبارہ وصولی سے پہلے گنی گئی نقدی کو رسیدوں سے ملائیں۔',
                 'Closing mein cash ka farq hai. Dobara wasooli se pehle gini hui raqam receipts se milayein.'];
         }
-        $settlementDifferences = $days->filter(static fn ($day) =>
-            isset($day['allocation_entries'], $day['fully_settled_bills'])
+        $settlementDifferences = $days->filter(static fn ($day) => isset($day['allocation_entries'], $day['fully_settled_bills'])
             && (int) $day['allocation_entries'] !== (int) $day['fully_settled_bills']
         )->count();
         if ($settlementDifferences) {
@@ -167,8 +174,7 @@ final class PlainDailyReport
                 "$allocationGaps shop/tareekh rows mein cash lenay walay bills ki ginti available nahi. Ginti milane se pehle receipts ki tafseel dekhein.",
             ];
         }
-        $undatedSettlementReceipts = $cards->sum(static fn ($card) =>
-            collect($card['sales_evidence'] ?? [])->max('undated_receipts') ?? 0
+        $undatedSettlementReceipts = $cards->sum(static fn ($card) => collect($card['sales_evidence'] ?? [])->max('undated_receipts') ?? 0
         );
         if ($undatedSettlementReceipts) {
             $items[] = [
@@ -221,8 +227,7 @@ final class PlainDailyReport
                 "$riderBalanceGaps shop/tareekh rows mein rider balance evidence limited ya available nahi. Missing snapshot ko zero ya current balance na samjhein.",
             ];
         }
-        $undatedRiderBalances = $cards->sum(static fn ($card) =>
-            collect($card['sales_evidence'] ?? [])->max('undated_rider_balance_events') ?? 0
+        $undatedRiderBalances = $cards->sum(static fn ($card) => collect($card['sales_evidence'] ?? [])->max('undated_rider_balance_events') ?? 0
         );
         if ($undatedRiderBalances) {
             $items[] = [

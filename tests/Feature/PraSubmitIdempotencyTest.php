@@ -198,6 +198,19 @@ class PraSubmitIdempotencyTest extends TestCase
 
     // ── 1. contended lock → back off, no HTTP, state retryable ───────────────
 
+    public function test_synthetic_cloud_bills_stop_before_native_transport_without_claiming_acceptance(): void
+    {
+        $bill = $this->makeBill();
+        $result = $this->service()->sendInvoice($bill);
+
+        $this->assertFalse($result['success']);
+        $this->assertNull($this->fresh($bill)->pra_invoice_number);
+        $this->assertNotSame('submitted', $this->fresh($bill)->pra_status);
+        $attempt = PraLog::where('transaction_id', $bill->id)->sole();
+        $this->assertSame('failed', $attempt->status);
+        $this->assertSame('PRA transport disabled in automated tests', $attempt->response_payload['error']);
+    }
+
     public function test_a_contended_submit_lock_backs_off_without_contacting_pra(): void
     {
         $txn = $this->makeBill();

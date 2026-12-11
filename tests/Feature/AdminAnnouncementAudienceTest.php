@@ -92,6 +92,33 @@ class AdminAnnouncementAudienceTest extends TestCase
         $this->assertSame([$all->id], AdminAnnouncement::forCompany($fbr->id)->pluck('id')->all());
     }
 
+    public function test_non_pos_companies_keep_universal_and_specific_notices_only(): void
+    {
+        $di = $this->company('Invoices', 'di', 'hotel');
+        $other = $this->company('Other product', 'other', 'hotel');
+        $all = $this->notice('all');
+        $specific = $this->notice('specific', $di->id);
+        $this->notice('all', null, 'pra');
+        $this->notice('all', null, 'fbr');
+        $this->notice('all', null, 'all', ['hotel']);
+        $this->notice('all', null, 'pra', ['hotel']);
+
+        foreach ([$di, $other] as $company) {
+            $expected = $company->is($di) ? [$all->id, $specific->id] : [$all->id];
+            $preview = AdminAnnouncement::all()->filter(fn ($notice) => $notice->reachesCompany($company));
+            $this->assertEqualsCanonicalizing($expected, $preview->modelKeys());
+            $this->assertEqualsCanonicalizing($expected, AdminAnnouncement::forCompany($company->id)->pluck('id')->all());
+        }
+    }
+
+    public function test_empty_stored_category_list_does_not_preview_as_unrestricted(): void
+    {
+        $company = $this->company('Hotel', 'pos', 'hotel');
+        $empty = $this->notice('all', null, 'pra', []);
+        $this->assertFalse($empty->fresh()->reachesCompany($company));
+        $this->assertFalse(AdminAnnouncement::forCompany($company->id)->whereKey($empty->id)->exists());
+    }
+
     public function test_guest_house_notice_reaches_only_matching_pra_company_including_legacy_resolution(): void
     {
         $hotel = $this->company('Hotel', 'pos', 'hotel');
@@ -115,6 +142,7 @@ class AdminAnnouncementAudienceTest extends TestCase
         $this->company('Hotel', 'pos', 'hotel');
         $this->company('Other', 'pos', 'restaurant');
         $this->company('FBR hotel', 'fbrpos', 'hotel');
+        $this->company('DI hotel', 'di', 'hotel');
         DB::table('admin_users')->insert([
             'name' => 'Owner', 'email' => 'owner@example.test', 'password' => bcrypt('secret'),
             'role' => 'super_admin', 'created_at' => now(), 'updated_at' => now(),

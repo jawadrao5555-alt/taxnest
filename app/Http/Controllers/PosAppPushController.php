@@ -48,7 +48,7 @@ class PosAppPushController extends Controller
      * Same table/dedupe/prune; only the required header value and the session
      * guard differ (users are strictly per-panel, so no product column is
      * needed on pos_app_devices). NOTE: /fbr-pos/* is NOT in the platform CSRF
-     * exempt list, so the route carries withoutMiddleware(ValidateCsrfToken) —
+     * exempt list, so the route carries withoutMiddleware(PreventRequestForgery) —
      * the X-TaxNest-App header remains the forgery guard, exactly like PRA.
      */
     public function registerFbr(Request $request)

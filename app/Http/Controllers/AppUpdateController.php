@@ -169,7 +169,9 @@ class AppUpdateController extends Controller
             AppUpdate::create($attributes);
         }
 
-        return redirect('/admin/app-updates')->with('success', 'Update published. POS users will see it on their next page load.');
+        return redirect('/admin/app-updates')->with('success', $attributes['is_published']
+            ? 'Update published for the selected audience.'
+            : 'Draft saved. Customers will see it only after publication.');
     }
 
     public function update(Request $request, $id)

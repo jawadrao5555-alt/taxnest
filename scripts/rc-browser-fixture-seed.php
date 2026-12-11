@@ -483,15 +483,16 @@ foreach ([1366, 390] as $width) {
     }
 }
 
+// Existing bell history does not represent a new publication during these unrelated navigation tests.
 foreach (['pos', 'fbr_pos'] as $audience) {
-    AppUpdate::create([
+    AppUpdate::withoutEvents(fn () => AppUpdate::create([
         'title' => "Synthetic {$audience} top navigation check",
         'points' => ['Browser fixture notification'],
         'audience' => $audience,
         'audience_family' => 'all',
         'type' => 'improvement',
         'is_published' => true,
-    ]);
+    ]));
 }
 
 $bulkRiderCompany = $company('Synthetic Bulk Rider Cash', 'bulk-rider@rc-browser.invalid', 'RCBULKRIDER', 'pos', [
@@ -556,9 +557,15 @@ $topSellingOrder = RestaurantOrder::create(['company_id' => $topSellingCompany->
 for ($i = 1; $i <= 16; $i++) {
     RestaurantOrderItem::create(['order_id' => $topSellingOrder->id, 'item_type' => 'manual', 'item_name' => 'Synthetic complete item '.$i, 'quantity' => $i, 'unit_price' => 100, 'subtotal' => $i * 100]);
 }
-$notificationDi = $company('Synthetic Notification DI', 'notification-di@rc-browser.invalid', 'RCNOTICEDI', 'di', ['sector_type' => 'Retail']);
+// Dedicated recipient categories keep the newly published fixtures out of other customer journeys.
+$noticePosSettings = ['business_category' => 'electronics', 'pos_type' => 'retail', 'pos_setup_completed' => true];
+$notificationPra = $company('Synthetic Notification PRA', 'notification-pra@rc-browser.invalid', 'RCNOTICEPRA', 'pos', $noticePosSettings);
+$notificationFbr = $company('Synthetic Notification FBR', 'notification-fbr@rc-browser.invalid', 'RCNOTICEFBR', 'fbrpos', $noticePosSettings + ['fbr_pos_enabled' => true]);
+$notificationDi = $company('Synthetic Notification DI', 'notification-di@rc-browser.invalid', 'RCNOTICEDI', 'di', ['sector_type' => 'Agriculture']);
 $notificationUsers = [];
-foreach (['pra' => $hotel, 'fbr' => $fiscal, 'di' => $notificationDi] as $panel => $noticeCompany) {
+foreach (['pra' => $notificationPra, 'fbr' => $notificationFbr, 'di' => $notificationDi] as $panel => $noticeCompany) {
+    $noticeAudience = ['pra' => 'pos', 'fbr' => 'fbr_pos', 'di' => 'di'][$panel];
+    $noticeCategories = [$panel === 'di' ? 'di_agriculture' : 'electronics'];
     foreach (['desktop', 'mobile', 'preflight-desktop', 'preflight-mobile'] as $viewport) {
         $account = $user($noticeCompany, 'Synthetic Notification '.$panel.' '.$viewport,
             'notice-'.$panel.'-'.$viewport.'@rc-browser.invalid', 'company_admin', 'pos_admin');
@@ -566,22 +573,27 @@ foreach (['pra' => $hotel, 'fbr' => $fiscal, 'di' => $notificationDi] as $panel 
         $notificationUsers[$panel][$viewport] = $account->email;
     }
     for ($i = 1; $i <= 7; $i++) {
-        AppUpdate::create([
+        AppUpdate::withoutEvents(fn () => AppUpdate::create([
             'title' => 'Synthetic routine '.$panel.' '.$i, 'points' => $i === 1
                 ? ['Reception notice', 'Build date packaging se aye gi; metadata na ho to unavailable bataya jaye ga.']
                 : ['Reception notice'],
-            'audience' => $panel === 'di' ? 'di' : ($panel === 'fbr' ? 'fbr_pos' : 'pos'),
-            'target_categories' => [$panel === 'di' ? 'di_retail' : ($panel === 'fbr' ? 'retail' : 'hotel')],
+            'audience' => $noticeAudience,
+            'target_categories' => $noticeCategories,
             'is_published' => true, 'is_featured' => false,
-        ]);
+        ]));
     }
+    AppUpdate::create([
+        'title' => 'Synthetic new routine '.$panel,
+        'points' => ['Published after the historical notifications'],
+        'audience' => $noticeAudience, 'target_categories' => $noticeCategories, 'is_published' => true,
+    ]);
     if ($panel === 'di') continue;
     foreach (['a', 'b'] as $receipt) {
         AppUpdate::create([
             'title' => 'Synthetic featured '.$panel, 'points' => ['Important reception notice',
                 'Build date packaging se aye gi; metadata na ho to unavailable bataya jaye ga.'],
-            'audience' => $panel === 'di' ? 'di' : ($panel === 'fbr' ? 'fbr_pos' : 'pos'),
-            'target_categories' => [$panel === 'di' ? 'di_retail' : ($panel === 'fbr' ? 'retail' : 'hotel')],
+            'audience' => $noticeAudience,
+            'target_categories' => $noticeCategories,
             'is_published' => true, 'is_featured' => true,
             'deployment_key' => sha1('synthetic-notification-'.$panel.'-'.$receipt),
         ]);

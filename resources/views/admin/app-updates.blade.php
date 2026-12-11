@@ -48,7 +48,7 @@
             <div class="mb-6 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 p-5 flex items-center justify-between flex-wrap gap-3">
                 <div>
                     <div class="font-semibold text-gray-800 dark:text-gray-100">What's New notifications</div>
-                    <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Controls release announcements for PRA POS, FBR POS and Digital Invoicing. Routine updates stay in the bell. Featured updates can open a popup on POS.</p>
+                    <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Controls release announcements for PRA POS, FBR POS and Digital Invoicing. New announcements appear in the bell and open on an eligible user’s next page visit until acknowledged. Earlier announcements remain in history.</p>
                 </div>
                 @if($canManageRelease)
                     <form method="POST" action="/admin/app-updates/feature-toggle">

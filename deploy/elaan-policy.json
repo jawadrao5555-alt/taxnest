@@ -1,5 +1,5 @@
 {
-  "mode": "internal",
+  "mode": "deferred",
   "base": "c37fa0913a3e6fc512720224cffd926824a17182",
-  "reason": "This operator release validates monitoring settings, updates a PHP dependency, checks key rotation in a local recovery rehearsal, improves text contrast in the operator dashboard and preserves the administrator's draft publication choice."
+  "reason": "Hold the prospective PRA and FBR notice for owner review after verified release. Digital Invoicing requires its own scoped notice."
 }

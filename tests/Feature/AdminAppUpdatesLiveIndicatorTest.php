@@ -111,6 +111,29 @@ class AdminAppUpdatesLiveIndicatorTest extends TestCase
         return $this->actingAs(AdminUser::first(), 'admin');
     }
 
+    public function test_create_form_saves_hidden_and_published_updates_and_preserves_the_legacy_default(): void
+    {
+        $this->actingAsAdmin()->get('/admin/app-updates')->assertOk()->assertSeeInOrder([
+            'type="hidden" name="is_published" value="0"',
+            'type="checkbox" name="is_published" value="1" checked',
+        ], false);
+
+        $payload = ['points_text' => 'Open your counter report.', 'audience' => 'pos',
+            'audience_family' => 'all', 'audience_scope' => 'all'];
+        foreach (['Hidden draft' => '0', 'Published notice' => '1', 'Legacy notice' => null] as $title => $value) {
+            $fields = ['title' => $title] + $payload;
+            if ($value !== null) {
+                $fields['is_published'] = $value;
+            }
+            $published = $value !== '0';
+            $this->post('/admin/app-updates', $fields)->assertRedirect('/admin/app-updates')
+                ->assertSessionHas('success', $published ? 'Update published for the selected audience.'
+                    : 'Draft saved. Customers will see it only after publication.');
+            $this->assertSame($published, AppUpdate::where('title', $title)->firstOrFail()->is_published);
+            $this->assertSame($published, AppUpdate::published()->where('title', $title)->exists());
+        }
+    }
+
     public function test_specific_guest_house_update_is_saved_and_empty_selection_is_rejected(): void
     {
         $payload = [

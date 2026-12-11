@@ -1,5 +1,5 @@
 {
   "mode": "internal",
   "base": "c37fa0913a3e6fc512720224cffd926824a17182",
-  "reason": "Monitoring configuration checks reject duplicate and empty settings. This affects operator verification only; there is no change to shop screens or customer workflows."
+  "reason": "This release validates operator monitoring settings and updates a PHP dependency. These changes are internal to TaxNest operations."
 }

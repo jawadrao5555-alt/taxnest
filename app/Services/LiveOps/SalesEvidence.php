@@ -21,6 +21,7 @@ final class SalesEvidence
             return [];
         }
         $range = [$from->toDateString(), $to->toDateString()];
+        $comparisons = app(PraDayCloseComparison::class)->read($ids, $range);
         $fields = [];
         $live = $closed = $receipts = $receiptDetails = $undatedReceipts = null;
         $receiptDrillDown = null;
@@ -203,18 +204,27 @@ final class SalesEvidence
                 $single = (int) ($c->copies ?? 0) === 1;
                 $count = $live === null ? null : (int) ($l->n ?? 0);
                 $amount = $live === null ? null : ($l ? $l->amount : 0);
+                $comparison = $comparisons['days'][$k] ?? [];
+                $results = array_column($comparison, 'status');
+                $verified = count(array_keys($results, 'Match', true));
                 $status = match (true) {
+                    in_array('Difference', $results, true) => 'PRA branch figures differ',
+                    $verified > 0 && $verified === count($results) => 'PRA scope figures agree',
+                    $comparison !== [] => 'Incomplete PRA scope evidence',
                     $closed === null || $live === null => 'Source unavailable',
                     ! $c => 'No saved close',
                     ! $single => 'Multiple closes, review branches',
                     ! isset($c->n, $c->amount, $amount) => 'Incomplete amounts',
                     ! $count && ((int) $c->n || (float) $c->amount) => 'Saved sales, no retained completed rows',
-                    $count !== (int) $c->n || round((float) $amount, 2) !== round((float) $c->amount, 2) => 'Figures differ',
-                    default => 'Figures agree',
+                    default => 'PRA comparison unavailable',
                 };
                 $out[$id][] = [
                     'day' => $day, 'status' => $status, 'rows' => $count, 'amount' => $amount,
                     'closed_bills' => $single ? $c->n : null, 'closed_amount' => $single ? $c->amount : null,
+                    'pra_day_close' => $comparison,
+                    'verified_pra_day_close_scopes' => $verified,
+                    'pra_day_close_missing' => $comparison === []
+                        ? ($comparisons['missing'] ?? 'No retained PRA bill or saved close for this business date.') : null,
                     'closing' => $single ? array_intersect_key((array) $c, array_flip($fields)) : [],
                     'receipts' => $receipts === null ? null : (int) ($r->n ?? 0),
                     'bill_entries' => $r?->bill_entries, 'received' => $r?->amount,

@@ -40,8 +40,29 @@ jobs:
           if ($LASTEXITCODE) { throw "Legacy runtime dependency audit failed" }
           node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/legacy-sale-route.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js
           if ($LASTEXITCODE) { throw 'Legacy agent tests failed' }
-          npm run build:legacy
-          if ($LASTEXITCODE) { throw 'Legacy installer build failed' }
+
+      - name: Package legacy CI installer
+        if: github.event_name == 'pull_request'
+        working-directory: pra-agent
+        shell: pwsh
+        run: npm run build:legacy
+      - name: Package signed legacy release
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        working-directory: pra-agent
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.LEGACY_WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.LEGACY_WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK) -or [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)) {
+            throw 'Configure the authorized legacy Windows signing certificate before release'
+          }
+          npm run build:legacy -- -c.forceCodeSigning=true -c.win.signExecutable=true -c.win.signAndEditExecutable=true
+          if ($LASTEXITCODE) { throw 'Signed legacy packaging failed' }
+      - name: Verify legacy installer and update metadata
+        working-directory: pra-agent
+        shell: pwsh
+        run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $installer = "TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
           $metadata = Get-Content dist-legacy-pilot/legacy.yml -Raw

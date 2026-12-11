@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "candidate": "f5b6abb8035a1abfb8a5edfdf451eddc84271698",
+  "lane": "pra_eims",
+  "origin": "not_run",
+  "owner_scope": "unconfirmed",
+  "approved_mapping": "unconfirmed",
+  "target_isolation": "unconfirmed",
+  "outbound_attempts": "unobserved",
+  "original_recovery": "unobserved",
+  "qr_comparison": "unobserved",
+  "physical_receipt": "unobserved",
+  "restricted_evidence_review": "unreviewed",
+  "response": "unobserved",
+  "ims_central": "not_applicable"
+}

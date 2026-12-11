@@ -65,6 +65,13 @@
             </div>
 
             @if($company && in_array(auth()->user()->role, ['company_admin', 'super_admin']))
+            @if($legacyAgent = \App\Support\LegacyPraAgentDownload::current())
+                <section class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-6">
+                    <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100">TaxNest PRA Agent (Legacy 32-bit)</h3>
+                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Windows 7 SP1 / 8 / 8.1 · v{{ $legacyAgent['version'] }} · Online billing pilot</p>
+                    <a href="{{ route('public.agent.download', ['type' => 'legacy-x86']) }}" class="inline-block mt-3 font-semibold text-emerald-700 dark:text-emerald-300 underline">Download 32-bit installer</a>
+                </section>
+            @endif
             <form method="POST" action="{{ route('profile.updateCompany') }}" class="space-y-6">
                 @csrf
                 @method('PUT')

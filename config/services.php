@@ -61,17 +61,18 @@ return [
     ],
 
     'cloudflare' => [
+        'monitoring_enabled' => env('CLOUDFLARE_MONITORING_ENABLED', false),
         // API token with Zone Settings Edit permission (auto-fix Rocket Loader).
         'api_token' => env('CLOUDFLARE_API_TOKEN', ''),
         'zone_id' => env('CLOUDFLARE_ZONE_ID', ''),
     ],
 
     'uptime_watch' => [
-        // Public URL site:uptime-watch pings THROUGH Cloudflare. Deliberately not
+        // Public URL probed through public DNS by site:uptime-watch. Deliberately not
         // APP_URL: dev/staging point APP_URL at the workspace, and the watchdog
         // must always measure the real live site.
         'url' => env('UPTIME_WATCH_URL', 'https://taxnest.pk/up'),
-        // Origin IP for the Cloudflare-bypass probe. Since the move to our own
+        // Origin IP for the direct HTTPS probe. Since the move to our own
         // Islamabad server there is no cPanel hostname to resolve, so this must
         // be pinned in .env — the old fallback would guess a name that either
         // does not exist or points somewhere else entirely, and the watchdog

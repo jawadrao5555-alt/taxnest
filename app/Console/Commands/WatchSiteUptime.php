@@ -17,11 +17,13 @@ use Illuminate\Support\Facades\Mail;
  * Every run does TWO probes and uses the pair to CLASSIFY the outage, which is
  * the part a plain "is the site up" ping cannot do:
  *
- *   edge   = GET the public URL through Cloudflare
+ *   edge   = GET the public URL via normal DNS
  *   origin = the same URL with DNS pinned to the origin IP (Cloudflare bypassed)
  *
  *   edge OK                        -> healthy
- *   edge FAIL + origin OK          -> CLOUDFLARE-ORIGIN-LINK (hosting firewall
+ *   edge FAIL + origin OK          -> PUBLIC-PATH-FAILURE on a direct host.
+ *                                     On a Cloudflare-managed host this is
+ *                                     CLOUDFLARE-ORIGIN-LINK (hosting firewall
  *                                     blocking a Cloudflare edge IP, a web server
  *                                     restart mid-handshake, network blip).
  *                                     Actionable by the HOSTING provider.
@@ -61,7 +63,7 @@ class WatchSiteUptime extends Command
         {--force : Run outside production (dev/manual checks)}
         {--no-mail : Probe and log, never email}';
 
-    protected $description = 'Probe the live site through Cloudflare and directly at the origin; classify and alert on outages.';
+    protected $description = 'Check public HTTPS and the configured origin and alert on outages.';
 
     /** Consecutive failed runs before the first alert (2 runs x 2 min = ~4 min). */
     private const FAILS_BEFORE_ALERT = 2;
@@ -117,8 +119,8 @@ class WatchSiteUptime extends Command
     }
 
     /**
-     * One HTTP probe. $resolveIp pins the hostname to that IP (Cloudflare
-     * bypass); null goes through normal DNS, i.e. through Cloudflare.
+     * One HTTP probe. $resolveIp pins the hostname to the supplied origin IP.
+     * Without a pin, the request uses normal public DNS.
      *
      * Anything below 500 counts as reachable — a redirect or even a 404 still
      * proves the TLS handshake and the web server worked, which is what this
@@ -184,15 +186,12 @@ class WatchSiteUptime extends Command
      * verified attempt fails is the probe repeated without verification — if the
      * server answers then, the certificate is the fault rather than the server.
      */
-    private function probeOrigin(string $url): array
+    private function probeOrigin(string $url): ?array
     {
         $ip = $this->originIp($url);
 
         if ($ip === null) {
-            return [
-                'ok' => false, 'status' => 0, 'ms' => 0, 'tls_ok' => null,
-                'error' => 'origin IP could not be determined (set UPTIME_WATCH_ORIGIN_IP)',
-            ];
+            return null;
         }
 
         $verified = $this->probe($url, $ip, verify: true);
@@ -249,7 +248,7 @@ class WatchSiteUptime extends Command
             return 'ORIGIN-TLS-INVALID';
         }
 
-        return 'CLOUDFLARE-ORIGIN-LINK';
+        return config('services.cloudflare.monitoring_enabled') ? 'CLOUDFLARE-ORIGIN-LINK' : 'PUBLIC-PATH-FAILURE';
     }
 
     /** Healthy run: close any open incident and email the all-clear once. */
@@ -321,18 +320,14 @@ class WatchSiteUptime extends Command
                     . "Action: send the hosting provider the UTC timestamp AND the Cloudflare Ray\n"
                     . "ID printed above — without the Ray ID they cannot trace the failed\n"
                     . "connection in their logs and the ticket will come back as \"nothing found\".",
+                'PUBLIC-PATH-FAILURE' =>
+                    'The public HTTPS check failed. The configured origin answered with verified TLS. Check public DNS, routing and the public endpoint.',
+                'ORIGIN-UNVERIFIED' =>
+                    'The public HTTPS check failed. No origin was probed. Check public DNS and verify the origin independently.',
                 'ORIGIN-TLS-INVALID' =>
-                    "The server is alive, but its SSL certificate is being REJECTED. Cloudflare\n"
-                    . "runs in Full (strict) mode, so it refuses the origin and shows visitors\n"
-                    . "\"SSL handshake failed\" (Error 525).\n\n"
-                    . "This one is on OUR side and is fixable in cPanel:\n"
-                    . "  - cPanel -> SSL/TLS Status -> Run AutoSSL (renew the certificate)\n"
-                    . "  - or install a Cloudflare Origin Certificate (15-year, never expires\n"
-                    . "    in practice) — see docs/cloudflare-setup-guide.md",
+                    'The origin answered, but its SSL certificate is being REJECTED. Check the certificate chain, hostname and expiry. Renew the public certificate using AutoSSL or the configured issuer.',
                 default =>
-                    "Neither Cloudflare nor a direct connection to the origin could get a\n"
-                    . "healthy response — the server or the application itself is down.\n\n"
-                    . "Action: check the server, then the application error log.",
+                    'Both public HTTPS and the pinned origin failed. Check network reachability, the hosting server and the application error log.',
             };
 
             $delivered = $this->mailAdmins(
@@ -340,7 +335,7 @@ class WatchSiteUptime extends Command
                 "The uptime watchdog failed {$fails} checks in a row.\n\n"
                 . "Type          : {$kind}\n"
                 . "First failure : " . $this->localTime($since) . "\n"
-                . "Via Cloudflare: " . $this->describe($edge) . "\n"
+                . "Public HTTPS  : " . $this->describe($edge) . "\n"
                 . "Direct origin : " . $this->describe($origin) . "\n\n"
                 . $explanation . "\n\n"
                 . "Shops running the NestPOS Desktop Agent with Offline Mode keep billing\n"

@@ -326,7 +326,7 @@
                 @if($legacyAgent = \App\Support\LegacyPraAgentDownload::current())
                     <div class="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
                         <div class="font-semibold text-gray-800 dark:text-gray-100">Windows 7 SP1 / 8 / 8.1 (Legacy 32-bit)</div>
-                        <p class="mt-1 text-xs text-gray-500">v{{ $legacyAgent['version'] }} · Online billing pilot</p>
+                        <p class="mt-1 text-xs text-gray-500">v{{ $legacyAgent['version'] }} · Online billing</p>
                         <a href="{{ route('pos.agent.download', ['type' => 'legacy-x86']) }}" class="inline-block mt-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300 underline">Download 32-bit installer</a>
                     </div>
                 @endif

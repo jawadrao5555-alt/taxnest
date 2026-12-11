@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "c37fa0913a3e6fc512720224cffd926824a17182",
-  "reason": "Hold the prospective PRA and FBR notice for owner review after verified release. Digital Invoicing requires its own scoped notice."
+  "base": "c25b0b1a0d771b264f846b369919dd2fb890e8ef",
+  "reason": "Preserve the existing notice for owner review while the legacy x86 pilot completes release verification."
 }

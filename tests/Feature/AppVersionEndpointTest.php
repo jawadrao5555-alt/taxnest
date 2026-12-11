@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\SystemSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
@@ -36,6 +37,20 @@ class AppVersionEndpointTest extends TestCase
     public function test_signed_in_pos_download_keeps_the_local_plan_check(): void
     {
         $this->withoutVite();
+        $releaseUrl = 'https://github.com/jawadrao5555-alt/taxnest/releases/download/pra-legacy-channel/';
+        $installer = 'TaxNest-PRA-Agent-Legacy-x86-7.0.0-Setup.exe';
+        Http::fake([
+            'https://api.github.com/repos/jawadrao5555-alt/taxnest/releases/tags/pra-legacy-channel' => Http::response([
+                'tag_name' => 'pra-legacy-channel',
+                'draft' => false,
+                'prerelease' => true,
+                'name' => 'TaxNest PRA Legacy 7.0.0',
+                'assets' => [
+                    ['name' => $installer, 'browser_download_url' => $releaseUrl.$installer, 'digest' => 'sha256:'.str_repeat('a', 64)],
+                    ['name' => 'legacy.yml', 'browser_download_url' => $releaseUrl.'legacy.yml'],
+                ],
+            ]),
+        ]);
         cache()->put('taxnest_agent_latest_release', [
             'available' => true, 'tag' => 'test',
             'exe' => ['size' => 1024], 'zip' => ['size' => 1024],
@@ -48,6 +63,7 @@ class AppVersionEndpointTest extends TestCase
             ->assertOk()
             ->assertSee('https://taxnest.com.pk/download/agent?type=exe', false)
             ->assertSee('https://taxnest.com.pk/download/agent?type=zip', false)
+            ->assertSee('https://taxnest.com.pk/download/agent?type=legacy-x86', false)
             ->assertDontSee('https://taxnest.com.pk/downloads/taxnest-', false);
     }
 

@@ -1215,7 +1215,7 @@ index 0000000..06e0d2b
 +
 +module.exports = { sessionFetch };
 diff --git a/pra-agent/src/pos-window.js b/pra-agent/src/pos-window.js
-index 5c0d694..5fc8b6a 100644
+index 5c0d694..34efff4 100644
 --- a/pra-agent/src/pos-window.js
 +++ b/pra-agent/src/pos-window.js
 @@ -282,14 +282,16 @@ function openPosWindow(config, opts = {}) {
@@ -1237,6 +1237,44 @@ index 5c0d694..5fc8b6a 100644
          const cur = posWindow.webContents.getURL() || '';
          if (cur.startsWith(origin + '/pos/invoice/create')) {
            offlineSnapshot.scheduleCapture(posWindow.webContents.session, origin, cur);
+@@ -413,7 +415,7 @@ function openFbrPosWindow(config, opts = {}) {
+   }
+ 
+   const origin = deriveOrigin(config);
+-  fbrTargetUrl = origin + '/fbr-pos/invoice/create';
++  fbrTargetUrl = origin + '/fbr-pos/create';
+   const isQuittingFn = typeof opts.isQuitting === 'function' ? opts.isQuitting : () => false;
+ 
+   fbrWindow = new BrowserWindow({
+diff --git a/pra-agent/test/legacy-sale-route.test.js b/pra-agent/test/legacy-sale-route.test.js
+new file mode 100644
+index 0000000..def147a
+--- /dev/null
++++ b/pra-agent/test/legacy-sale-route.test.js
+@@ -0,0 +1,23 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const test = require('node:test');
++
++const root = path.join(__dirname, '../..');
++const source = file => fs.readFileSync(path.join(root, file), 'utf8');
++
++test('legacy FBR launcher opens the registered FBR sale route and its offline cache', () => {
++  assert.match(source('pra-agent/src/pos-window.js'), /fbrTargetUrl = origin \+ '\/fbr-pos\/create'/);
++  assert.match(source('routes/web.php'), /Route::get\('\/create', \[FbrPosController::class, 'create'\]\)->name\('fbrpos.create'\)/);
++  assert.match(source('public/sw.js'), /'\/fbr-pos\/create': 'fbr'/);
++});
++
++test('PRA keeps its own sale route and browser session', () => {
++  const launcher = source('pra-agent/src/pos-window.js');
++  assert.match(launcher, /targetUrl = origin \+ '\/pos\/invoice\/create'/);
++  assert.match(launcher, /partition: 'persist:pos'/);
++  assert.match(launcher, /partition: 'persist:fbrpos'/);
++  assert.match(source('public/sw.js'), /'\/pos\/invoice\/create': 'pra'/);
++});
 diff --git a/pra-agent/src/secondary-sale-session.js b/pra-agent/src/secondary-sale-session.js
 index 91bc6dd..5e7e51b 100644
 --- a/pra-agent/src/secondary-sale-session.js

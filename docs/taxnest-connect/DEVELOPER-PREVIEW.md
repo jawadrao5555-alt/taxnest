@@ -1,0 +1,37 @@
+# TaxNest Connect developer preview
+
+Contract source: draft [#501](https://github.com/jawadrao5555-alt/taxnest/pull/501), inspected commit `d67601cec2aa8b25e0573eefe4769d48ecc9cd56`. This preview is intentionally independent of the draft implementation: no route below is promised on main or in production. It is not an entitlement, credential UI, live API console, or accepted fiscal evidence. Reconcile the guide and tests against the implementation head before external onboarding.
+
+## Local developer screen
+
+In a disposable local or testing environment, set `connect-developer.preview` to true in local configuration and sign in to the existing site, then open `/connect/developer`. The switch is off by default and the screen returns 404 in production even if the setting is on. The screen has no invoice database access, API submissions, or credential entry. [Synthetic request and response](../../resources/connect-developer/examples.json).
+
+### Lab branch intake readiness
+
+In the same enabled local/test preview, sign in through the **existing Lab panel** as a non-impersonated Lab owner and choose an active branch, then open `/connect/developer/lab-sandbox`. This read-only page uses existing Health access and active-branch rules. It checks whether that company and branch have an active `sandbox/fbr_pos` credential under the #501 gate and schema. It does not return a key, create one, expose invoice data, or infer Agent readiness. If #501 is absent, disabled, or the existing SaaS-admin-owned grant is missing/revoked, the result is not configured. The screen makes no fiscal calls and is hard-disabled outside local/testing.
+
+External developer/team roles, non-Lab pilot access, approved onboarding and any production UI require an explicitly approved, shared Connect entitlement contract. The readiness screen does not grant access to the Lab ERP or widen any existing policy.
+
+## Sandbox contract described by the draft
+
+| Operation | Contract |
+| --- | --- |
+| Preflight | `GET /api/connect/v1/capabilities`, same sandbox bearer. Require `sandbox_authorized: true`, `environment: sandbox`, `service: fbr_pos`, `production_supported: false`, `intake_only_supported: true`, `intake_only_ready: true`, and `fiscal_dispatch: off`. Use an operator-verified isolated destination; these fields do not prove server identity. |
+| Intake only | `POST /api/connect/v1/invoices` with `X-Connect-Mode: intake-only`, sandbox bearer and JSON. `202` returns a saved reference. Stop if POST returns `409` because fiscal dispatch is not OFF. |
+| IMS preview | With the same POST and `X-Connect-Mode: ims-preview`, send `connect-ims-v1`. `200 plan_compatible` checks shape only and creates no invoice or dispatch. It does not prove tax mapping or provider acceptance. |
+| Lookup | `GET /api/connect/v1/invoices/{reference}`, same credential scope; `200` returns the saved status. A reference in another scope is not visible. |
+| Lost response | If capabilities returns `external_invoice_recovery_supported: true`, use `GET /api/connect/v1/invoices/recovery` and the original `X-Connect-External-Invoice-Id` header with the same sandbox bearer. The 200 representation matches reference lookup; absent and out-of-scope invoices are indistinguishable (404). This request does not write or dispatch. Keep identifiers and credentials out of request logs. |
+| Credentials | Existing SaaS admin issue/rotate/revoke flow creates credentials scoped to company, branch, sandbox and `fbr_pos`. Do not embed them in apps, browser bundles or logs. |
+| Retry | Preserve the original external invoice ID and unchanged normalized data. Same identity and data reuse the reference. Changed payload on the same identity returns `409`. |
+
+Capabilities list `legacy-service-v1`, `connect-generic-v1`, and `connect-ims-v1`. The linked JSON example is legacy service intake (no `schema_version`). The versioned goods/services schemas may currently be saved only in intake-only mode. See [the independent demo](https://github.com/jawadrao5555-alt/taxnest/pull/503), which verifies an existing synthetic reference after preflight before writing.
+
+Use `Accept: application/json`. Submit only documented fields: original invoice ID, ISO timestamp with offset, PKR, invoice lines, subtotal, discount, tax, invoice total, received amount, and payment method (cash, card, cheque). Use two-decimal strings for money and three-decimal strings for quantities, no floats. The draft checks every line and document total, allows 1–100 lines, and rejects POST bodies above 32 KiB. The synthetic example is not a tax mapping or a valid fiscal dispatch profile.
+
+Typical errors: `401` for an unusable grant, `404` for disabled feature or invisible reference, `409` for identity conflict or an unmet pilot prerequisite, `413` for oversized body, `415` for non-JSON POST, `422` for invalid fields or totals and `429` for throttling. Treat transient errors or uncertain responses as a status-recovery case, not permission to reissue the invoice under another ID.
+
+## Intake is not acceptance
+
+Unbridged intake returns `received` with null fiscal number/QR, `reported: false`, and unknown central verification. A separately guarded Lab-only IMS sandbox pilot reuses the existing reviewed Agent transport and approved mapping; it is not a universal provider dispatcher. Local IMS acknowledgement and central verification are distinct. `ims_local_accepted` can return a number and QR while `central_verification` is `unknown` and `reported` is false. Label that as local evidence, not central reporting or a commercial usage event. Use only the saved accepted fiscal reference and the returned QR payload for the same invoice; a 202, queued status, or unknown result does not prove fiscal acceptance. Reprinting must not submit again.
+
+Still to verify before external release: enabled-route, credential-lifecycle and tenant-isolation integration suites; real authorized Lab sandbox acknowledgement and exact receipt QR; provider-specific recovery; stable public contract, DI/PRA, external printing and production onboarding. Do not publish credentials or provider payloads in this guide.

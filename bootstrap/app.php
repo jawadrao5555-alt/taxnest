@@ -29,6 +29,7 @@ return Application::configure(basePath: dirname(__DIR__))
             __DIR__.'/../routes/web.php',
             __DIR__.'/../routes/website-clients.php',
             __DIR__.'/../routes/upcoming-products.php',
+            __DIR__.'/../routes/connect-developer.php',
         ],
         commands: __DIR__.'/../routes/console.php',
         health: '/up',

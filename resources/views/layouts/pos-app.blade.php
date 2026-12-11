@@ -112,7 +112,7 @@
     // both POS panels and the notice component can never drift apart, and so a
     // future announcement is scheduled by editing a single file.
     $sharedDomainAgentNoticeLive = \App\Support\SharedServiceNotice::isLive();
-    $whatsNewList = collect(); $whatsNewUnseenCount = 0; $whatsNewPopup = null; $whatsNewSeenIds = []; $whatsNewUnseenIds = []; $whatsNewPopupList = collect(); $whatsNewFeatured = null; $whatsNewReadOnly = false;
+    $whatsNewList = collect(); $whatsNewUnseenCount = 0; $whatsNewPopup = null; $whatsNewSeenIds = []; $whatsNewUnseenIds = []; $whatsNewFeatured = null; $whatsNewReadOnly = false;
     try {
         // ADMIN/MANAGER ONLY (owner rule, Jul 2026): "What's New" popup + bell must
         // NEVER show on cashier screens — updates are the admin/manager's job to
@@ -140,18 +140,9 @@
             $whatsNewSeenIds = $bellState['seenIds'];
             $whatsNewUnseenIds = $bellState['unseenIds'];
             $whatsNewUnseenCount = count($whatsNewUnseenIds);
-            if ($whatsNewList->isNotEmpty()) {
-                // Preserve the existing latest-ten automatic-popup horizon; full history is manual.
-                $whatsNewUnseen = $whatsNewList->take(10)->reject(fn ($u) => in_array($u->id, $whatsNewSeenIds));
-                $whatsNewPopup = ($sharedDomainAgentNoticeLive || $wnReadonlyImp) ? null
-                    : $whatsNewUnseen->first(fn ($u) => (bool) ($u->is_featured ?? false));
-                // Routine updates stay in the bell. Only explicitly featured notices
-                // interrupt work; refreshing must not drain the unread queue.
-                $whatsNewPopupList = $whatsNewPopup ? collect([$whatsNewPopup]) : collect();
-                // Featured "bara elaan" (Task 722): if ANY unseen update is flagged,
-                // the popup renders in celebratory hero style with that update on top.
-                // ?? false: column may not exist yet mid-deploy (missing attr = null).
-                $whatsNewFeatured = $whatsNewPopupList->first(fn ($u) => (bool) ($u->is_featured ?? false));
+            if (!$sharedDomainAgentNoticeLive && !$wnReadonlyImp) {
+                $whatsNewPopup = \App\Models\AppUpdate::nextCustomerPopup($whatsNewList, $whatsNewSeenIds);
+                $whatsNewFeatured = $whatsNewPopup?->is_featured ? $whatsNewPopup : null;
             }
         }
     } catch (\Throwable $e) { /* keep POS pages alive */ }
@@ -1571,14 +1562,14 @@
             'updates' => $whatsNewList,
             'seenIds' => $whatsNewSeenIds,
             'seenEndpoint' => $whatsNewReadOnly ? null : '/pos/whats-new/seen',
+            'autoPopupId' => $whatsNewFeatured ? null : $whatsNewPopup?->id,
         ])
         @include('partials.modal-a11y-support')
 
-        @if($whatsNewPopup)
         @if($whatsNewFeatured)
         {{-- ⭐ FEATURED "bara elaan" popup (Task 722) — celebratory hero style for big
              features. Same gating (admin/manager, not pending, not readonly-imp) and
-             same seen flow as the normal popup below. Inline <style> ON PURPOSE:
+             same per-user acknowledgement as routine updates. Inline <style> ON PURPOSE:
              new arbitrary Tailwind classes are invisible without a Vite rebuild. --}}
         <style>
             @keyframes wnfPop { 0% { opacity: 0; transform: scale(0.85) translateY(16px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
@@ -1651,24 +1642,7 @@
                             </li>
                         @endforeach
                     </ul>
-                    @if($whatsNewPopupList->count() > 1)
-                        <div class="mt-5 pt-4 border-t border-gray-200 dark:border-gray-700">
-                            <p class="text-[11px] font-bold uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-3">{{ __('pos.wn_featured_more') }}</p>
-                            @foreach($whatsNewPopupList->reject(fn ($u) => $u->id === $whatsNewFeatured->id) as $wnp)
-                                <div class="{{ $loop->first ? '' : 'mt-4 pt-3 border-t border-gray-100 dark:border-gray-800' }}">
-                                    <p class="text-sm font-extrabold text-gray-900 dark:text-white mb-1.5">{{ $wnp->customerTitle() }} <x-wn-type-badge :update="$wnp" /> <span class="font-normal text-[11px] text-gray-400">· {{ $wnp->created_at->format('d M Y') }}</span></p>
-                                    <ul class="space-y-1.5">
-                                        @foreach(($wnp->customerPoints() ?? []) as $wnpt)
-                                            <li class="flex items-start gap-2 text-[13px] text-gray-600 dark:text-gray-300">
-                                                <svg class="flex-shrink-0 w-3.5 h-3.5 text-purple-500 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
-                                                <span>{{ $wnpt }}</span>
-                                            </li>
-                                        @endforeach
-                                    </ul>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
+
                 </div>
                 <div class="px-6 pb-5 flex items-center gap-2.5">
                     {{-- route(..., false) = RELATIVE path — absolute https:// URLs break on plain-http dev browsing (forceScheme trap) --}}
@@ -1685,73 +1659,6 @@
                 </div>
             </div>
         </div>
-        @else
-        {{-- One-time "What's New" popup — dismiss marks ALL current updates seen (per user) --}}
-        <div x-data="{ wnOpen: true, wnSaving: false, wnError: '',
-                wnDismiss() {
-                    const dialog = this.$refs.wnDialog;
-                    this.wnOpen = false;
-                    this.$nextTick(() => window.TnModalA11y.close(dialog));
-                    fetch('/pos/whats-new/seen', { method: 'POST', headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content, 'Accept': 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ update_id: {{ (int) $whatsNewPopup->id }} }) }).catch(() => {});
-                    @if($surveyPopup && !$surveyDismissedSession) window.dispatchEvent(new CustomEvent('open-pos-survey')); @endif
-                } }"
-             x-show="wnOpen" x-cloak x-ref="wnDialog"
-             x-init="$nextTick(() => window.TnModalA11y.open($refs.wnDialog))"
-             @keydown.tab="window.TnModalA11y.trap($event, $refs.wnDialog)"
-             @keydown.escape.stop.prevent="wnDismiss()"
-             role="dialog" aria-modal="true" aria-labelledby="posUpdateTitle"
-             class="fixed inset-0 flex items-center justify-center p-4"
-             style="z-index: 130; background: rgba(15, 10, 40, 0.55); backdrop-filter: blur(4px);">
-            <div class="w-full max-w-md bg-white dark:bg-gray-900 rounded-2xl shadow-2xl overflow-hidden"
-                 x-transition:enter="transition ease-out duration-200"
-                 x-transition:enter-start="opacity-0 scale-90"
-                 x-transition:enter-end="opacity-100 scale-100">
-                <div class="px-6 py-5 text-center" style="background: linear-gradient(135deg, hsl(var(--accent-h), var(--accent-s), 42%), hsl(var(--accent-h), var(--accent-s), 28%));">
-                    <div class="text-4xl mb-1">🎉</div>
-                    <h2 id="posUpdateTitle" class="text-xl font-extrabold text-white">{{ $whatsNewUnseenCount > 1 ? __('pos.whats_new_many', ['count' => $whatsNewUnseenCount]) : __('pos.whats_new_one') }}</h2>
-                    @if($whatsNewUnseenCount === 1)
-                        <p class="text-[12px] text-white/80 mt-1">{{ $whatsNewPopup->customerTitle() }} <x-wn-type-badge :update="$whatsNewPopup" :light="true" /> · {{ $whatsNewPopup->created_at->format('d M Y') }}</p>
-                    @else
-                        <p class="text-[12px] text-white/80 mt-1">{{ __('pos.whats_new_scroll_hint') }}</p>
-                    @endif
-                </div>
-                {{-- Owner (21 Jul 2026): ALL unseen updates stacked (newest first) in one
-                     scrollable body — pehle sirf latest dikhta tha. Inline max-height
-                     (arbitrary Tailwind classes need a Vite rebuild). --}}
-                <div class="px-6 py-5 overflow-y-auto" style="max-height: 62vh;">
-                    @foreach($whatsNewPopupList as $wnp)
-                    <div class="{{ $loop->first ? '' : 'mt-5 pt-4 border-t border-gray-200 dark:border-gray-700' }}">
-                        @if($whatsNewUnseenCount > 1)
-                            <p class="text-sm font-extrabold text-gray-900 dark:text-white mb-2">{{ $wnp->customerTitle() }} <x-wn-type-badge :update="$wnp" /> <span class="font-normal text-[11px] text-gray-400">· {{ $wnp->created_at->format('d M Y') }}</span></p>
-                        @endif
-                        @if($wnp->image_path ?? null)
-                            <img src="{{ asset('storage/' . $wnp->image_path) }}" alt="{{ __('pos.update_image_alt') }}" loading="lazy"
-                                 class="w-full rounded-xl border border-gray-200 dark:border-gray-700 mb-4 cursor-zoom-in"
-                                 onclick="window.open(this.src, '_blank')">
-                        @endif
-                        <ul class="space-y-2.5">
-                            @foreach(($wnp->customerPoints() ?? []) as $wnpt)
-                                <li class="flex items-start gap-2.5 text-sm text-gray-700 dark:text-gray-200">
-                                    <span class="flex-shrink-0 w-5 h-5 rounded-full bg-purple-100 dark:bg-purple-900/40 flex items-center justify-center mt-0.5">
-                                        <svg class="w-3 h-3 text-purple-600 dark:text-purple-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
-                                    </span>
-                                    <span>{{ $wnpt }}</span>
-                                </li>
-                            @endforeach
-                        </ul>
-                    </div>
-                    @endforeach
-                </div>
-                <div class="px-6 pb-5">
-                    <p x-show="wnError" x-text="wnError" role="alert" class="text-sm text-red-600 mb-2"></p>
-                    <button :disabled="wnSaving" @click="wnDismiss()" x-ref="wnBtn" x-init="$nextTick(() => $refs.wnBtn.focus())"
-                            class="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm shadow-sm transition cursor-pointer">
-                        {{ __('pos.whats_new_got_it') }}
-                    </button>
-                </div>
-            </div>
-        </div>
-        @endif
         @endif
 
         @if($surveyPopup)
@@ -1804,6 +1711,9 @@
                     } catch (e) { this.svBusy = false; }
                 } }"
              x-show="svOpen" x-cloak data-pos-survey="{{ $surveyPopup->id }}"
+             @if($whatsNewPopup && !$whatsNewFeatured && !$surveyDismissedSession)
+             @whats-new-seen.window="if (Number($event.detail.id) === {{ (int) $whatsNewPopup->id }}) $nextTick(() => $dispatch('open-pos-survey'))"
+             @endif
              @open-pos-survey.window="if(svExpired)return;svOpen = true; $nextTick(() => window.TnModalA11y.open($refs.svDialog))"
              x-ref="svDialog"
              x-init="svExpire();if (svOpen) $nextTick(() => window.TnModalA11y.open($refs.svDialog))"

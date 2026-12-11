@@ -1058,10 +1058,24 @@ async function notificationWorkflow(page, t, v, diagnostics) {
   if(!ack.ok()||!(await ack.json()).ok)throw new Error('notification retry was not acknowledged by the real server');
   await modal.waitFor({state:'hidden',timeout:5000});
   }
+  if(panel!=='di'){
+    await page.reload({waitUntil:'domcontentloaded'});
+    await waitForOperationalSurface(page);
+  }
+  const prospective=page.locator('[data-tn-auto-popup]:visible');
+  await prospective.getByRole('heading',{name:'Synthetic new routine '+panel,exact:true}).waitFor();
+  const prospectiveId=Number(await prospective.getAttribute('data-tn-auto-popup'));
+  const [prospectiveAck]=await Promise.all([
+    page.waitForResponse(r=>r.url()===expectedFailureUrl && r.request().method()==='POST'),
+    prospective.locator('button').last().click(),
+  ]);
+  if(!prospectiveAck.ok() || !(await prospectiveAck.json()).ok
+      || prospectiveAck.request().postDataJSON().update_id!==prospectiveId)throw new Error('new popup did not persist its own acknowledgement');
+  await prospective.waitFor({state:'hidden'});
   for(let refresh=0;refresh<2;refresh++){
     await page.reload({waitUntil:'domcontentloaded'});
     await waitForOperationalSurface(page);
-    if(await page.locator('[x-show="wnOpen"]:visible').count())throw new Error('refresh reopened an acknowledged featured notice or routine queue');
+    if(await page.locator('[x-show="wnOpen"]:visible, [data-tn-auto-popup]:visible').count())throw new Error('refresh replayed an acknowledged notice or a historical unread notice');
     await page.locator('[data-tn-topnav-control="notification"]').first().click();
     const bell=page.locator('[x-show="bellOpen"]:visible').first();
     await bell.waitFor({state:'visible',timeout:5000});
@@ -1355,7 +1369,7 @@ async function liveOpsReadability(page,t,v) {
         const lum=c=>c.map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
         const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
         const errors=[];
-        const controls=root.querySelectorAll('.bg-gray-900 :is(label,p,li,input,select,option,textarea,button)');
+        const controls=root.querySelectorAll('h2, label, input, select, option, textarea, button, .bg-gray-900 :is(p, li)');
         if(!controls.length)throw new Error('Live Ops readability sample is empty');
         for(const el of controls) {
           if(el.tagName!=='OPTION'&&!el.getClientRects().length)continue;

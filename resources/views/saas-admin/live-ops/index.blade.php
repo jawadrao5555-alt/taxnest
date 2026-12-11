@@ -5,7 +5,7 @@
         <p class="text-sm text-gray-400 mt-1">Company diagnostics and operational reports. Supported remediation requires owner approval.</p>
     </div>
 
-    <form class="mb-6 rounded-xl border border-gray-700 p-4 text-sm text-gray-200" method="post" action="{{ route('saas.admin.live-ops.diagnose') }}">
+    <form class="mb-6 rounded-xl border border-gray-700 bg-gray-900 p-4 text-sm text-gray-200" method="post" action="{{ route('saas.admin.live-ops.diagnose') }}">
         @csrf
         <input type="hidden" name="operation" value="DAILY_OPS">
         <h2 class="mb-2 font-semibold">Daily Ops · company activity and system health</h2>

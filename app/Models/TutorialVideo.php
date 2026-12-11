@@ -255,34 +255,97 @@ class TutorialVideo extends Model
             return false;
         }
 
-        // A file name alone is not caption evidence. A truncated or incorrect
-        // upload must leave the visible "captions pending" status intact.
-        $sample = @file_get_contents($file, false, null, 0, 8192);
-
-        // A WEBVTT header with no spoken caption cues is still an empty
-        // track. Do not advertise it as accessible content to customers.
-        if (! is_string($sample) || preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|\r?\n|$)/', $sample) !== 1) {
+        $stream = @fopen($file, 'rb');
+        if ($stream === false) {
             return false;
         }
 
-        $timestamp = '(?:([0-9]{2,}):)?([0-5][0-9]:[0-5][0-9]\.[0-9]{3})';
-        $cue = '/(?:^|\R)'.$timestamp.'[ \t]+-->[ \t]+'.$timestamp.'(?:[ \t][^\r\n]*)?\R[ \t]*\S/';
-        if (! preg_match_all($cue, $sample, $cues, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL)) {
-            return false;
-        }
-
-        foreach ($cues as [, $startHours, $startRemainder, $endHours, $endRemainder]) {
-            // Canonical digit strings also cover hour values too large for an integer.
-            $startHours = ltrim($startHours ?? '', '0');
-            $endHours = ltrim($endHours ?? '', '0');
-            $hourOrder = (strlen($startHours) <=> strlen($endHours)) ?: strcmp($startHours, $endHours);
-
-            if ($hourOrder < 0 || ($hourOrder === 0 && strcmp($startRemainder, $endRemainder) < 0)) {
-                return true;
+        try {
+            $state = 'header';
+            foreach (self::captionLines($stream) as [$line, $hasArrow]) {
+                if ($state === 'header') {
+                    if (! preg_match('/^(?:\xEF\xBB\xBF)?WEBVTT(?:[ \t]|$)/', $line)) {
+                        return false;
+                    }
+                    $state = 'skip';
+                } elseif ($line === '') {
+                    $state = 'block';
+                } elseif ($state === 'skip') {
+                    continue;
+                } elseif ($hasArrow) {
+                    $state = self::isCaptionTiming($line) ? 'payload' : 'skip';
+                } elseif ($state === 'payload') {
+                    if (trim($line) !== '') {
+                        return true;
+                    }
+                } elseif ($state === 'block' && ! preg_match('/^(?:NOTE(?: |$)|STYLE$|REGION$)/D', $line)) {
+                    $state = 'identifier';
+                } else {
+                    $state = 'skip';
+                }
             }
+        } finally {
+            fclose($stream);
         }
 
         return false;
+    }
+
+    /** Read through long notes without buffering the file or an unbounded line. */
+    private static function captionLines($stream): \Generator
+    {
+        $line = '';
+        $hasArrow = false;
+        $tail = '';
+        $afterCr = false;
+        while (($chunk = fread($stream, 8192)) !== false && $chunk !== '') {
+            if ($afterCr && $chunk[0] === "\n") {
+                $chunk = substr($chunk, 1);
+            }
+            $afterCr = str_ends_with($chunk, "\r");
+            foreach (preg_split('/\r\n|\r|\n/', $chunk) as $index => $part) {
+                if ($index > 0) {
+                    yield [$line, $hasArrow];
+                    $line = '';
+                    $hasArrow = false;
+                    $tail = '';
+                }
+                // A cue separator can cross a read boundary, including in
+                // a long comment or identifier beyond the retained prefix.
+                $hasArrow = $hasArrow || str_contains($tail.$part, '-->');
+                $tail = substr($tail.$part, -2);
+                // WebVTT horizontal whitespace separates timing tokens. Fold
+                // it so long indentation and settings cannot hide a real cue.
+                $prefix = preg_replace('/[ \t]+/', ' ', $part);
+                if (str_ends_with($line, ' ')) {
+                    $prefix = ltrim($prefix, ' ');
+                }
+                $line .= substr($prefix, 0, 65537 - strlen($line));
+            }
+        }
+        if (feof($stream) && $line !== '') {
+            yield [$line, $hasArrow];
+        }
+    }
+
+    private static function isCaptionTiming(string $line): bool
+    {
+        $timestamp = '(?:([0-9]{2,}):)?([0-5][0-9]:[0-5][0-9]\.[0-9]{3})';
+        // A truncated timing line is only usable if both timestamps are
+        // complete and the remaining bytes are already in the settings field.
+        $settings = strlen($line) > 65536 ? '[ \t].*' : '(?:[ \t].*)?';
+        $cue = '/^'.$timestamp.'[ \t]+-->[ \t]+'.$timestamp.$settings.'$/D';
+        if (! preg_match($cue, $line, $matches, PREG_UNMATCHED_AS_NULL)) {
+            return false;
+        }
+
+        [, $startHours, $startRemainder, $endHours, $endRemainder] = $matches;
+        // Canonical digit strings also cover hour values too large for an integer.
+        $startHours = ltrim($startHours ?? '', '0');
+        $endHours = ltrim($endHours ?? '', '0');
+        $hourOrder = (strlen($startHours) <=> strlen($endHours)) ?: strcmp($startHours, $endHours);
+
+        return $hourOrder < 0 || ($hourOrder === 0 && strcmp($startRemainder, $endRemainder) < 0);
     }
 
     /**

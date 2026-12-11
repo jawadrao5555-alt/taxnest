@@ -62,6 +62,33 @@ class TutorialAccessibilityMetadataTest extends TestCase
         $this->assertStringContainsString('Captions pending',$html);
     }
 
+    public function test_captions_scan_past_long_notes_without_treating_comments_as_cues(): void
+    {
+        $path = '/videos/synthetic-accessibility-test.vtt';
+        $file = public_path(ltrim($path, '/'));
+        $video = new TutorialVideo(['caption_path' => $path, 'caption_language' => 'ur']);
+        $timing = '00:00.000 --> 00:02.000';
+        $prefix = "WEBVTT\n\nNOTE ".str_repeat('x', 8400)."\n\n";
+        foreach ([
+            [$prefix.$timing."\nExample", true],
+            [$prefix.$timing."\n\n", false],
+            ["WEBVTT\n\nNOTE comment\n".$timing."\nExample\n", false],
+            ["WEBVTT\r\ridentifier\r".$timing."\rExample", true],
+            ["WEBVTT\n\n".$timing."\n".str_repeat(' ', 70000).'Example', true],
+            ["WEBVTT\n\n".$timing."\n".str_repeat(' ', 70000), false],
+            ["WEBVTT\n\nREGION\n".$timing."\nExample", false],
+            ["WEBVTT\n\nSTYLE\n".$timing."\nExample", false],
+            ["WEBVTT\n\nSTYLE example identifier\n".$timing."\nExample", true],
+            ["WEBVTT\n\n00:00.000".str_repeat(' ', 70000)."--> 00:02.000 position:50%\nExample", true],
+            ["WEBVTT\n\n".$timing."\n".str_repeat('x', 70000)." --> invalid", false],
+            // The first CRLF straddles a read boundary.
+            ['WEBVTT '.str_repeat('x', 8184)."\r\n\r\n".$timing."\r\nExample", true],
+        ] as [$contents, $expected]) {
+            file_put_contents($file, $contents);
+            $this->assertSame($expected, $video->hasAvailableCaptions());
+        }
+    }
+
     public function test_public_tutorial_reports_captions_pending_if_a_saved_track_file_disappears(): void
     {
         $captionPath = '/videos/synthetic-accessibility-test.vtt';

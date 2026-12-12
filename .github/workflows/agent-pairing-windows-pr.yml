@@ -47,7 +47,7 @@ jobs:
         working-directory: pra-agent
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Actual Windows pairing state machine and release identity
-        run: node --test pra-agent/test/company-pairing.test.js pra-agent/test/renderer-buttons.test.js pra-agent/test/release-manifest.test.js pra-agent/test/diagnostic-buffer.test.js pra-agent/test/agent-diagnostic-heartbeat.test.js
+        run: node --test pra-agent/test/company-pairing.test.js pra-agent/test/renderer-buttons.test.js pra-agent/test/release-manifest.test.js pra-agent/test/diagnostic-buffer.test.js pra-agent/test/agent-diagnostic-heartbeat.test.js pra-agent/test/pr-package-evidence.test.js
       - name: Verify locked packaging dependencies against ASAR and Windows paths
         run: node --test pra-agent/test/packaging-glob-compat.test.js
       - name: Check the Windows print monitor against the runner spooler without printing
@@ -57,15 +57,10 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build:win
-      - name: Require real package outputs without installing or launching any Agent
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (Get-Content pra-agent/package.json | ConvertFrom-Json).version
-          $setup = Get-Item "pra-agent/dist/TaxNest-Agent-Setup-$version.exe"
-          $zip = Get-Item 'pra-agent/dist/TaxNest-PRA-Agent-Windows.zip'
-          if ($setup.Length -lt 1000000 -or $zip.Length -lt 1000000) { throw 'Invalid Windows output size' }
-          Write-Output "Disposable installer and portable archive exist for $version; no release was published."
+      - name: Verify exact disposable package outputs and record source, sizes and SHA-256
+        env:
+          EXPECTED_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node pra-agent/scripts/pr-package-evidence.js
       - name: Install exact reviewed Electron runtime for disposable native harness
         working-directory: pra-agent
         run: node node_modules/electron/install.js

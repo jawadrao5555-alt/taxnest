@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
   "base": "74d69e756d283682e7daa98a5aaea950590de766",
-  "reason": "Keep the existing announcement deferred during the release branch eligibility update."
+  "reason": "Release the Connect foundation with fiscal activation disabled and keep the integration notice in Admin review until the rollout audience is confirmed."
 }

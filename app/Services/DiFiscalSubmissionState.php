@@ -41,6 +41,12 @@ class DiFiscalSubmissionState
             $companyId = Invoice::withoutGlobalScopes()->whereKey($invoiceId)->value('company_id');
             $quotaContext = $companyId ? ProspectiveQuotaGuard::context((int)$companyId, false) : null;
             $invoice = Invoice::withoutGlobalScopes()->whereKey($invoiceId)->lockForUpdate()->first();
+            // Connect-origin fixtures and future drafts need a separately
+            // authorized reservation. Native panel, API and retry callers must
+            // not retarget them using mutable company configuration.
+            if ($invoice?->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE) {
+                return null;
+            }
             if ($invoice && $invoice->is_fbr_processing && self::expiredLease($invoice)) {
                 // A dead worker after claiming but before callback has an
                 // unknown send boundary. Expiry never unlocks it for replay.

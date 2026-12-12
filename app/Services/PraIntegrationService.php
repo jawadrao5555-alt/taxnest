@@ -143,6 +143,22 @@ class PraIntegrationService
     {
         $transaction->load('items');
 
+        return $this->serializePayload($transaction);
+    }
+
+    /** Serialize an unsaved Connect sale using the same PRA money and payment rules. */
+    public function generateProjectedSalePayload(PosTransaction $transaction): array
+    {
+        if ($transaction->exists || $transaction->getKey() !== null
+            || $transaction->transaction_type !== 'sale' || ! $transaction->relationLoaded('items')) {
+            throw new \InvalidArgumentException('Expected an unsaved sale with frozen items.');
+        }
+
+        return $this->serializePayload($transaction);
+    }
+
+    private function serializePayload(PosTransaction $transaction): array
+    {
         $itemsSubtotal = (float) $transaction->subtotal;
         $totalDiscount = (float) $transaction->discount_amount;
         $taxRate = (float) $transaction->tax_rate;
@@ -310,7 +326,7 @@ class PraIntegrationService
         // belongs to the sale value, rather than changing the reported tax.
         // Ordinary POS bills keep their established rounding behaviour.
         $hotelFolioBill = $hotelCredit || (bool) $transaction->hotel_money_from_folio
-            || (\Illuminate\Support\Facades\Schema::hasTable('hotel_folio_entries')
+            || ($transaction->getKey() !== null && \Illuminate\Support\Facades\Schema::hasTable('hotel_folio_entries')
                 && \App\Models\HotelFolioEntry::where('company_id', $transaction->company_id)
                     ->where('pos_transaction_id', $transaction->id)->exists());
         $taxDelta = round((float) $transaction->tax_amount - $totalTaxCharged, 2);

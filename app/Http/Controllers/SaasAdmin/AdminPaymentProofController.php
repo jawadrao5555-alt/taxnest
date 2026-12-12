@@ -43,7 +43,7 @@ class AdminPaymentProofController extends Controller
         $product = ProductCatalog::normalize($input['product'] ?? null);
         $status = $request->get('status', 'pending');
 
-        $query = PaymentProof::with(['company', 'pricingPlan'])->orderByDesc('created_at');
+        $query = PaymentProof::withoutConnectPurchase()->with(['company', 'pricingPlan'])->orderByDesc('created_at');
         if ($product !== null) {
             $productCompanies = Company::withTrashed()->select('companies.id')
                 ->where(function ($companies) use ($product) {
@@ -103,7 +103,7 @@ class AdminPaymentProofController extends Controller
     public function approve(Request $request, $id)
     {
         \App\Models\AdminUser::requireBillingAdministrator();
-        $proof = PaymentProof::with('pricingPlan')->findOrFail($id);
+        $proof = PaymentProof::withoutConnectPurchase()->with('pricingPlan')->findOrFail($id);
 
         // Extra-branch add-on request: apna raasta — SIRF slots barhte hain.
         // Package, uski miyaad, uski qeemat aur subscription row jyun ki tyun
@@ -213,7 +213,7 @@ class AdminPaymentProofController extends Controller
         $result = DB::transaction(function () use ($proof, $plan, $enforcedCycle, $slotsChosen, $verifiedReceived) {
             $attributedCompany = Company::whereKey($proof->company_id)->lockForUpdate()->first();
             if (!$attributedCompany) return ['outcome'=>'invalid_distributor_snapshot','message'=>'Company no longer exists.'];
-            $locked = PaymentProof::where('company_id', $attributedCompany->id)->whereKey($proof->id)->lockForUpdate()->first();
+            $locked = PaymentProof::withoutConnectPurchase()->where('company_id', $attributedCompany->id)->whereKey($proof->id)->lockForUpdate()->first();
             if (!$locked || $locked->status !== 'pending') {
                 return ['outcome' => 'already_processed'];
             }
@@ -413,7 +413,7 @@ class AdminPaymentProofController extends Controller
         $verifiedReceived = round((float) $request->input('verified_received_amount'), 2);
 
         $result = DB::transaction(function () use ($proof, $qty, $verifiedReceived) {
-            $locked = PaymentProof::where('id', $proof->id)->lockForUpdate()->first();
+            $locked = PaymentProof::withoutConnectPurchase()->where('id', $proof->id)->lockForUpdate()->first();
             if (!$locked || $locked->status !== 'pending') {
                 return null;
             }
@@ -509,7 +509,7 @@ class AdminPaymentProofController extends Controller
 
         $verifiedReceived = round((float) $request->input('verified_received_amount'), 2);
         $result = DB::transaction(function () use ($proof, $pages, $verifiedReceived) {
-            $locked = PaymentProof::where('id', $proof->id)->lockForUpdate()->first();
+            $locked = PaymentProof::withoutConnectPurchase()->where('id', $proof->id)->lockForUpdate()->first();
             if (!$locked || $locked->status !== 'pending') {
                 return null;
             }
@@ -611,7 +611,7 @@ class AdminPaymentProofController extends Controller
         $cycle = $proofSnapshot['cycle'] ?? (\App\Services\PosAddonService::cycleForProof($proof) ?? 'annual');
         $verifiedReceived = round((float) $request->input('verified_received_amount'), 2);
         $result = DB::transaction(function () use ($proof, $codes, $cycle, $verifiedReceived) {
-            $locked = PaymentProof::where('id', $proof->id)->lockForUpdate()->first();
+            $locked = PaymentProof::withoutConnectPurchase()->where('id', $proof->id)->lockForUpdate()->first();
             if (!$locked || $locked->status !== 'pending') {
                 return ['outcome' => 'already_processed'];
             }
@@ -760,9 +760,9 @@ class AdminPaymentProofController extends Controller
             'reject_reason' => 'nullable|string|max:255',
         ]);
 
-        $proof = PaymentProof::findOrFail($id);
+        $proof = PaymentProof::withoutConnectPurchase()->findOrFail($id);
 
-        $updated = PaymentProof::where('id', $proof->id)
+        $updated = PaymentProof::withoutConnectPurchase()->where('id', $proof->id)
             ->where('status', 'pending')
             ->update([
                 'status' => 'rejected',
@@ -846,7 +846,7 @@ class AdminPaymentProofController extends Controller
 
     public function download($id)
     {
-        $proof = PaymentProof::findOrFail($id);
+        $proof = PaymentProof::withoutConnectPurchase()->findOrFail($id);
 
         // Retention cleanup removed the file — the row is audit-only now.
         if ($proof->file_pruned_at) {

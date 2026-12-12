@@ -112,12 +112,12 @@ async function reportPrinters() {
 // physical queues get independent hidden windows and may print in parallel —
 // a kitchen KOT must not wait behind its counter copy (or vice versa).
 const printChains = new Map();
-function printHtml(html, deviceName, jobType = 'bill', documentName = null) {
+function printHtml(html, deviceName, jobType = 'bill', beforeSpool = null, documentName = null) {
   const laneKey = printerLaneKey(deviceName);
   const previous = printChains.get(laneKey) || Promise.resolve();
   // Snapshot this job's explicitly selected mode; later settings changes affect new jobs.
   const paperMode = Object.hasOwn(paperProfiles, deviceName) ? paperProfiles[deviceName] : null;
-  const run = () => printHtmlUnlocked(html, deviceName, jobType, laneKey, paperMode, documentName);
+  const run = () => printHtmlUnlocked(html, deviceName, jobType, laneKey, paperMode, beforeSpool, documentName);
   const p = previous.then(run, run);
   const tail = p.catch(() => {});
   printChains.set(laneKey, tail);
@@ -129,7 +129,7 @@ function printHtml(html, deviceName, jobType = 'bill', documentName = null) {
 
 // Load HTML into the hidden window and print silently on `deviceName`.
 // Resolves { success, error }. Never rejects.
-function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printerLaneKey(deviceName), paperMode = null, documentName = null) {
+function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printerLaneKey(deviceName), paperMode = null, beforeSpool = null, documentName = null) {
   return new Promise((resolve) => {
     let settled = false;
     let win;
@@ -198,7 +198,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
               const folded = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
               const matches = queues.filter(queue => folded(queue.name) === folded(deviceName));
               target = matches.find(queue => queue.name === deviceName)?.name;
-              if (!target && matches.length === 1) target = matches[0].name;
+              if (!beforeSpool && !target && matches.length === 1) target = matches[0].name;
               if (!target) return done(false, 'Assigned printer unavailable or ambiguous', true);
             } catch (_) {
               return done(false, 'Windows printer list could not be read', true);
@@ -216,6 +216,10 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
             await win.webContents.executeJavaScript('document.title = ' + JSON.stringify(documentName)).catch(() => {});
             if (settled) return;
           }
+          // A Connect receipt may have waited behind another job or an operator dialog.
+          // Recheck its original and the exact requested queue at the driver boundary.
+          if (beforeSpool && (!target || !(await beforeSpool(target)))) return done(false, 'Receipt authorization changed', true);
+          if (settled) return;
           win.webContents.print(
             {
               silent: true,
@@ -285,7 +289,7 @@ async function processPrintJob(job, sessionCfg) {
       `${sessionCfg.serverUrl}/print-jobs/${job.id}/content`,
       { params: {device_uid: sessionCfg.deviceUid || undefined, version: agentVersion}, headers: { Authorization: `Bearer ${sessionCfg.apiKey}`, ...(job.claim_token ? { 'X-Print-Claim-Token': job.claim_token } : {}) }, timeout: 15000, responseType: 'text' }
       ),
-      printHtml: (html, printer, type) => printHtml(html, printer, type, documentName),
+      printHtml: (html, printer, type) => printHtml(html, printer, type, null, documentName),
       report: (job, evidence) => {
         const {success, error, ...details} = evidence;
         return reportJobResult(job, success, error, sessionCfg, details);

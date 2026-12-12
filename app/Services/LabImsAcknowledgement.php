@@ -36,7 +36,7 @@ final class LabImsAcknowledgement
         $bill = FbrPosTransaction::withoutGlobalScopes()
             ->where('company_id', $companyId)->where('branch_id', $branchId)->find($mirrorId);
         if (! $bill || $bill->invoice_number !== $sourceReference
-            || $bill->invoice_mode !== 'fbr' || $bill->fbr_requested_environment_snapshot !== $environment) {
+            || !in_array($bill->invoice_mode, ['fbr', \App\Services\TaxNestConnect\ImsSaleProfile::MODE], true) || $bill->fbr_requested_environment_snapshot !== $environment) {
             return $pending;
         }
         if ($bill->fbr_status === 'verification_pending') {

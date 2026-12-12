@@ -1,8 +1,9 @@
 # ADMIN DRAFT ONLY
-title: "Naya elaan ab ghanti ke saath screen par bhi khulta hai"
-audience: all
+title: "TaxNest Connect se software integration ka setup"
+audience: di
+categories:
+  - di_it_software
 type: improvement
 points:
-  - "PRA POS aur FBR POS mein aap ki dukaan ka naya elaan agla safha kholne par nazar aayega."
-  - "Parh kar Samajh Gaya dabayein. Tasdeeq ke baad yeh elaan phir khud nahi khulega."
-  - "Purane elaan dobara parhne ke liye ghanti ki history kholein."
+  - "Agar aap apna software TaxNest Digital Invoices se jorna chahte hain, setup ke liye TaxNest support se rabta karein."
+  - "Setup se pehle aapki selected branch aur invoice workflow verify kiye jayenge."

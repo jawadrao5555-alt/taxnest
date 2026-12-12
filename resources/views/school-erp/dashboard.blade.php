@@ -21,6 +21,12 @@
         </form>
     @endif
 
+    @if($canManage && $campusId && \App\Services\TaxNestConnect\ReceiptBrand::available()
+        && \App\Services\TaxNestConnect\ReceiptBrand::entitled($company) && !session()->has('impersonation')
+        && !session()->has(\App\Services\ConsultantService::SESSION_KEY))
+        <p><a class="underline" href="{{ route('connect.receipt-brand.schoolerp.owner', $campusId) }}">Review this campus’s Connect sandbox receipt artwork</a></p>
+    @endif
+
     @if($canWrite && $canManage)
         <div class="school-grid mt-4">
             <section class="school-card">

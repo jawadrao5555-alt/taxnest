@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "74d69e756d283682e7daa98a5aaea950590de766",
-  "reason": "The tutorial caption improvement has a proposed PRA/FBR draft for owner review after release. Diagnostics and the Admin layout have no customer announcement."
+  "base": "2ff2b2424675d676b5abf498025eb6453f9f69f9",
+  "reason": "Keep the tutorial captions notice in Admin review; do not publish a customer announcement automatically."
 }

@@ -102,6 +102,68 @@ upgrade(){
     [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 8 ]] || fail bulk-additive-reapplication-missing-tables
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     printf '%s\n' "PASS: native additive entitlement and Distribution rollback and reapply preserve legacy data"
+    # The commercial and portal migrations have no real records on this disposable
+    # upgrade. Use their actual batch because the legacy rollback rehearsal just ran.
+    local connect_files=(database/migrations/2027_01_01_000{148,149,150,151,152}_*.php)
+    local connect_paths=() path initial_batch tables columns trigger partner_table partner_columns artwork_owner
+    local partner_path=database/migrations/2027_01_01_000153_create_connect_partner_art_delegations.php
+    local completion_path=database/migrations/2027_01_01_000154_add_connect_di_usage_completions.php
+    local completion_id=73422312 completion_columns proof_column
+    [[ -f "$completion_path" ]] || fail missing-connect-di-completion-migration
+    [[ -f "$partner_path" ]] || fail missing-connect-partner-art-migration
+    [[ ${#connect_files[@]} == 5 ]] || fail connect-migration-file-count
+    for path in "${connect_files[@]}"; do [[ -f "$path" ]] || fail missing-connect-migration; connect_paths+=(--path="$path"); done
+    initial_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='2027_01_01_000148_create_connect_developer_access'")"
+    [[ "$initial_batch" =~ ^[1-9][0-9]*$ ]] || fail connect-upgrade-batch
+    tables="SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('connect_developer_access','connect_developer_vendors','connect_developer_requests','connect_reseller_profiles','connect_reseller_assignments','connect_reseller_events','connect_usage_statements','connect_usage_settlements','connect_receipt_brand_versions','connect_custom_domains')"
+    columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME,COLUMN_NAME) IN (('connect_invoice_inbox','receipt_brand_snapshot'),('connect_bank_claims','usage_invoice_id'),('connect_partner_branch_grants','reseller_assignment_key'))"
+    trigger="SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='connect_reseller_reassign'"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-upgrade-incomplete
+    completion_columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_invoice_admissions' AND COLUMN_NAME IN ('di_usage_completion_state','di_usage_completion_hash') AND IS_NULLABLE='YES'"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$completion_columns")" == 2 ]] || fail incomplete-connect-di-completion-upgrade
+    # Preserve an admission that predates completion metering. Either piece of
+    # completion evidence alone must prevent a destructive rollback.
+    mysql "$UPGRADE_DB" -e "INSERT INTO connect_invoice_admissions (inbox_id,entitlement_id,purchase_document_id,quote_reference,quote_hash,identity_hash,admitted_epoch) VALUES ($completion_id,1,1,UUID(),REPEAT('a',64),REPEAT('b',64),1700000000)"
+    for proof_column in di_usage_completion_state di_usage_completion_hash; do
+        local proof_value=held
+        [[ "$proof_column" != di_usage_completion_hash ]] || proof_value="$(printf '%064d' 1)"
+        mysql "$UPGRADE_DB" -e "UPDATE connect_invoice_admissions SET $proof_column='$proof_value' WHERE inbox_id=$completion_id"
+        if clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" --path="$completion_path" >"$EVIDENCE_DIR/connect-di-completion-$proof_column-refusal.log" 2>&1; then
+            fail connect-di-retained-completion-unexpected-rollback
+        fi
+        grep -Fq 'Retain original Connect DI completion evidence' "$EVIDENCE_DIR/connect-di-completion-$proof_column-refusal.log" || fail connect-di-retained-completion-wrong-refusal
+        [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT $proof_column FROM connect_invoice_admissions WHERE inbox_id=$completion_id")" == "$proof_value" ]] || fail connect-di-partial-completion-loss
+        mysql "$UPGRADE_DB" -e "UPDATE connect_invoice_admissions SET $proof_column=NULL WHERE inbox_id=$completion_id AND $proof_column='$proof_value'"
+    done
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" --path="$completion_path"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$completion_columns")" == 0 ]] || fail connect-di-completion-rollback-incomplete
+    # First roll back delegated artwork alone while its underlying version table
+    # still exists, and verify that the required original owner is restored.
+    partner_table="SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_partner_art_delegations'"
+    partner_columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME,COLUMN_NAME) IN (('connect_partner_branch_grants','art_consent_nonce'),('connect_receipt_brand_versions','staged_by_franchise'),('connect_receipt_brand_versions','partner_delegation_id'))"
+    artwork_owner="SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_receipt_brand_versions' AND COLUMN_NAME='staged_by'"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$partner_table")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$partner_columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$artwork_owner")" == YES ]] || fail connect-partner-art-upgrade-incomplete
+    # This revoked delegation is a disposable structural fixture. No production
+    # records are seeded, and the fixture is removed only after the evidence check.
+    local fixture_id='5a4a5ce5-701f-4921-8919-0e101561fff4'
+    mysql "$UPGRADE_DB" -e "INSERT INTO connect_partner_art_delegations (id,company_id,branch_id,franchise_id,owner_id,assignment_key,consent_nonce,consent_id,granted_at,revoked_at) VALUES ('$fixture_id',1,1,1,1,UUID(),UUID(),1,NOW(),NOW())"
+    if clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" --path="$partner_path" >"$EVIDENCE_DIR/connect-partner-art-rollback-refusal.log" 2>&1; then
+        fail connect-retained-partner-art-unexpected-rollback
+    fi
+    grep -Fq 'Partner artwork history exists' "$EVIDENCE_DIR/connect-partner-art-rollback-refusal.log" || fail connect-retained-partner-art-wrong-refusal
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM connect_partner_art_delegations WHERE id='$fixture_id' AND revoked_at IS NOT NULL")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$partner_columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$artwork_owner")" == YES ]] || fail connect-retained-partner-art-partial-rollback
+    mysql "$UPGRADE_DB" -e "DELETE FROM connect_partner_art_delegations WHERE id='$fixture_id' AND revoked_at IS NOT NULL"
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" --path="$partner_path"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$partner_table")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$partner_columns")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$artwork_owner")" == NO ]] || fail connect-partner-art-rollback-incomplete
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" "${connect_paths[@]}"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 0 ]] || fail connect-additive-rollback-incomplete
+    clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
+    clean_php php artisan migrate --force --no-interaction "${connect_paths[@]}" --path="$partner_path" --path="$completion_path"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$completion_columns")" == 2 && "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM connect_invoice_admissions WHERE inbox_id=$completion_id AND admitted_epoch=1700000000 AND identity_hash=REPEAT('b',64) AND di_usage_completion_state IS NULL AND di_usage_completion_hash IS NULL")" == 1 ]] || fail connect-di-completion-backfilled-or-lost-original
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$partner_table")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$partner_columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$artwork_owner")" == YES ]] || fail connect-partner-art-reapplication-incomplete
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-additive-reapplication-incomplete
+    clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
+    printf '%s\n' 'PASS: empty Connect portal, finance and white-label tables roll back and reapply with their columns and trigger while preserving legacy fixtures'
     clean_php php artisan migrate --force --no-interaction | grep -q 'Nothing to migrate' || fail non-idempotent-upgrade-migration
 }
 reviewed_callback(){
@@ -115,6 +177,20 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_pos_offline_day_close_replay.php" | tee "$EVIDENCE_DIR/pos-offline-day-close-replay.log"
     grep -Fqx "PASS: native POS simultaneous retries acknowledge the original deleted Local cash bill without sale payment close history inventory fiscal or print mutations" "$EVIDENCE_DIR/pos-offline-day-close-replay.log" || fail pos-offline-day-close-replay-missing-proof
     clean_php php "$ROOT/tests/native/rc_mariadb_concurrency.php"
+    clean_php php "$ROOT/tests/native/rc_connect_pra_dispatch.php" | tee "$EVIDENCE_DIR/connect-pra-concurrency.log"
+    grep -Fqx 'PASS: two concurrent MariaDB/PRA workers, one committed reservation and sandbox HTTP fake, one pending read, one saved original receipt.' "$EVIDENCE_DIR/connect-pra-concurrency.log" || fail connect-pra-missing-concurrency-proof
+    clean_php php "$ROOT/tests/native/rc_connect_di_dispatch.php" | tee "$EVIDENCE_DIR/connect-di-concurrency.log"
+    grep -Fq 'PASS CONNECT-DI-SANDBOX-CONCURRENCY' "$EVIDENCE_DIR/connect-di-concurrency.log" || fail connect-di-missing-concurrency-proof
+    clean_php php "$ROOT/tests/native/rc_connect_commercial_contention.php" | tee "$EVIDENCE_DIR/connect-commercial-concurrency.log"
+    grep -Fqx 'PASS: concurrent cross-product bank allocation, two original DI acceptance accruals, two replays, one included and one overage, no provider contact.' "$EVIDENCE_DIR/connect-commercial-concurrency.log" || fail connect-commercial-missing-concurrency-proof
+    grep -Fqx 'PASS: single reviewed overage invoice and single settlement under concurrent Connect billing workers.' "$EVIDENCE_DIR/connect-commercial-concurrency.log" || fail connect-commercial-overage-settlement-missing-proof
+    clean_php php "$ROOT/tests/native/rc_connect_reseller_transfer.php" | tee "$EVIDENCE_DIR/connect-reseller-transfer.log"
+    grep -Fqx 'PASS CONNECT-RESELLER-TRANSFER MariaDB trigger invalidated assignment and fresh consent on A-to-B-to-A, preserved legacy consent, and rolled back atomically.' "$EVIDENCE_DIR/connect-reseller-transfer.log" || fail connect-reseller-transfer-missing-proof
+    grep -Fqx 'PASS CONNECT-PARTNER-ART-TRANSFER MariaDB second reviewers could not approve stale artwork after paid term revocation or A-to-B-to-A.' "$EVIDENCE_DIR/connect-reseller-transfer.log" || fail connect-partner-art-stale-review-missing-proof
+    clean_php php "$ROOT/tests/native/rc_connect_custom_domain_race.php" | tee "$EVIDENCE_DIR/connect-domain-race.log"
+    grep -Fqx 'PASS: two competing tenant DNS proof snapshots in MariaDB yielded exactly one verified hostname. No external DNS.' "$EVIDENCE_DIR/connect-domain-race.log" || fail connect-domain-ownership-missing-concurrency-proof
+    clean_php php "$ROOT/tests/native/rc_connect_native_collection.php" | tee "$EVIDENCE_DIR/connect-native-collection.log"
+    grep -Fqx 'PASS CONNECT-NATIVE-COLLECTION two School and Hospital worker pairs each retained one bound native payment, one mirror and original, safe schema rollback and ordinary native receipts.' "$EVIDENCE_DIR/connect-native-collection.log" || fail connect-native-collection-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_mariadb_hr_leave_quota.php"
     clean_php php "$ROOT/tests/native/rc_notification_concurrency.php"
     clean_php php "$ROOT/tests/native/rc_staff_discount_concurrency.php"
@@ -155,7 +231,9 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_fbr_quota_retention.php" | tee "$EVIDENCE_DIR/fbr-quota-retention.log"
     grep -Fqx "PASS: native FBR prospective concurrent capture delete retry retains paid quota; mixed day-close excludes trial renewal no reset changed source denied rollback and legacy preserved no fiscal calls" "$EVIDENCE_DIR/fbr-quota-retention.log" || fail fbr-quota-missing-native-proof
     clean_php php "$ROOT/tests/native/rc_fbr_quota_admission.php" | tee "$EVIDENCE_DIR/fbr-quota-admission.log"
+    grep -Fqx "PASS: native Connect stale-snapshot replay returns original and rejects changed payload without dispatch" "$EVIDENCE_DIR/fbr-quota-admission.log" || fail connect-inbox-missing-replay-proof
     grep -Fqx "PASS: native FBR actual store old-snapshot distinct UUID last-slot race admits one; identical UUID race and full-quota replay return same bill without fiscal calls" "$EVIDENCE_DIR/fbr-quota-admission.log" || fail fbr-quota-missing-admission-proof
+    grep -Fqx "PASS: native FBR stale-snapshot counter race preserves one ordinary slot with a Connect sandbox mirror and no fiscal calls" "$EVIDENCE_DIR/fbr-quota-admission.log" || fail fbr-quota-missing-connect-sandbox-proof
     clean_php php "$ROOT/tests/native/rc_di_pra_quota_admission.php" | tee "$EVIDENCE_DIR/di-pra-quota-admission.log"
     grep -Fqx "PASS: native DI PRA old-snapshot distinct bill last-slot admission permits one; DI same-claim retry unknown hold definite rejection and frozen production expiry preserved without provider calls" "$EVIDENCE_DIR/di-pra-quota-admission.log" || fail di-pra-quota-missing-admission-proof
     clean_php php "$ROOT/tests/native/rc_local_pilot_quota_concurrency.php" | tee "$EVIDENCE_DIR/local-pilot-quota-concurrency.log"

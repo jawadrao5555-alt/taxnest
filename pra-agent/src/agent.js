@@ -711,10 +711,22 @@ function stopAgent() {
   log('Agent stopped');
 }
 
+function getLocalConnectState(scope) {
+  if (!scope || !currentConfig
+    || scope.companyId !== currentConfig.companyId
+    || scope.serverUrl !== currentConfig.serverUrl
+    || scope.deviceUid !== currentConfig.deviceUid
+    || scope.apiKey !== currentConfig.apiKey) {
+    throw new Error('Connect Local API scope is inactive');
+  }
+  return { paired: status.running && status.connected, running: status.running };
+}
+
 module.exports = {
   startAgent,
   stopAgent,
   getStatus,
+  getLocalConnectState,
   setHeartbeatExtraProvider,
   setLanBridge,
   setCoreBridge,

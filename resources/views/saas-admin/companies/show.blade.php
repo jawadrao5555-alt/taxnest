@@ -66,6 +66,14 @@
     <div role="alert" class="mb-4 rounded-lg bg-red-100 text-red-900 p-4">{{ $errors->first() }}</div>
     @endif
     @include('saas-admin.companies.partials.account-overview')
+    @if (\App\Services\TaxNestConnect\ReceiptBrand::available() && auth('admin')->user()?->isSuperAdmin()
+        && !session()->has('impersonation') && \App\Services\TaxNestConnect\ReceiptBrand::entitled($company))
+        <section><h2>Connect sandbox receipt artwork</h2>
+            @foreach ($company->branches()->where('is_active', true)->orderBy('name')->get(['id', 'name']) as $brandBranch)
+                <p><a class="underline" href="{{ route('connect.receipt-brand.admin.review', [$company->id, $brandBranch->id]) }}">Review artwork for {{ $brandBranch->name }}</a></p>
+            @endforeach
+        </section>
+    @endif
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-5">

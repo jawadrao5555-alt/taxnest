@@ -3,6 +3,7 @@
 <h1>{{ __('school.settings') }}</h1>
 <p class="notice">{{ __('school.configuration_notice') }}</p>
 @if(session('status'))<p role="status" class="notice">{{ session('status') }}</p>@endif
+@include('connect-developer.receipt-brand-settings-link', ['panel' => 'fbrpos', 'collectionWorkspace' => true])
 @if($errors->any())<p role="alert" class="error">{{ $errors->first() }}</p>@endif
 <div class="metrics school-settings-hub">
 <section class="card"><h2>School profile & receipt</h2><p>Name, logo, address, contact, paper size, margins and receipt appearance.</p><a class="button" href="{{ route('fbrpos.school-fees.printing') }}">Profile & receipt settings</a></section>

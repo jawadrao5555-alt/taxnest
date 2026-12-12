@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('agentAPI', {
   openInstallationFolder: () => ipcRenderer.invoke('open-installation-folder'),
   openInstalledApps: () => ipcRenderer.invoke('open-installed-apps'),
+  connectLabOptions: () => ipcRenderer.invoke('connect-lab-options'),
+  connectLabHeartbeat: credential => ipcRenderer.invoke('connect-lab-heartbeat', credential),
+  printConnectAcknowledgement: id => ipcRenderer.invoke('connect-ims-print', id),
   getConfig: () => ipcRenderer.invoke('get-config'),
   saveConfig: (config) => ipcRenderer.invoke('save-config', config),
   getStatus: () => ipcRenderer.invoke('get-status'),

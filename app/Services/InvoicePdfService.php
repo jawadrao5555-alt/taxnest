@@ -36,6 +36,9 @@ class InvoicePdfService
      */
     public static function buildData(Invoice $invoice, ?float $fallbackWhtRate = null): array
     {
+        // Ordinary and bulk PDF jobs must not bypass the scoped Connect proof/receipt gates.
+        abort_if($invoice->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE, 404);
+
         // 'branch' is eager-loaded because production runs with lazy loading
         // disabled and the template prints the branch trading name.
         $invoice->loadMissing('items', 'company', 'branch');

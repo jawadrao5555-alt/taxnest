@@ -916,7 +916,11 @@ html.dark .tn-ops-report {
 .tn-ops-report :is(.tn-ops-line,.tn-ops-inset,.tn-ops-status-good,.tn-ops-status-warn,.tn-ops-status-bad) { border-color:var(--ops-edge); }
 .tn-ops-report .tn-ops-inset { background:var(--tn-canvas); color:var(--tn-ink); }
 .tn-ops-report :is(input,select,textarea,option) { color:var(--tn-ink); background:var(--tn-surface); }
-.tn-ops-report :is(input,select,textarea) { border:1px solid var(--ops-edge); }
+/* Match the shared input selector specificity so its pale edge cannot override this report. */
+.tn-ops-report input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+.tn-ops-report :is(select,textarea) {
+    border:1px solid var(--ops-edge);
+}
 .tn-ops-report :is(input,textarea)::placeholder { color:var(--tn-muted); opacity:1; }
 .tn-ops-report .tn-ops-action { color:#fff; background:#4338ca; }
 .tn-ops-report :is(a,button,summary,input,select,textarea):focus-visible { outline:3px solid var(--tn-focus); outline-offset:2px; }

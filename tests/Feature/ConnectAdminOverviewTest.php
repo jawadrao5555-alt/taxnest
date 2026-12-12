@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Middleware\ReadOnlyImpersonation;
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Services\PosTaxIntegrationEndpoints;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -17,6 +18,96 @@ final class ConnectAdminOverviewTest extends TestCase
     use RefreshDatabase;
 
     private const URL = '/admin/taxnest-connect';
+
+    public function test_di_readiness_shows_only_saved_company_scope_without_send_or_credential_disclosure(): void
+    {
+        $company = Company::create([
+            'name' => 'Fictional DI setup', 'ntn' => '4000090', 'product_type' => 'di',
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $other = Company::create(['name' => 'Other company', 'ntn' => '4000091', 'product_type' => 'pos']);
+        $company->forceFill([
+            'fbr_environment' => 'production',
+            'fbr_production_token' => 'synthetic-credential-must-not-render',
+            'fbr_production_url' => 'https://example.test/private-endpoint',
+            'token_expiry_date' => now('Asia/Karachi')->subDay()->toDateString(),
+        ])->save();
+        foreach ([[$company, 'Active DI branch', true], [$company, 'Inactive DI branch', false], [$other, 'Foreign branch', true]] as [$owner, $name, $active]) {
+            DB::table('branches')->insert(['company_id' => $owner->id, 'name' => $name, 'is_active' => $active]);
+        }
+
+        \Illuminate\Support\Facades\Http::fake();
+        $url = route('saas.admin.connect-di-readiness', $company);
+        $this->get($url)->assertRedirect();
+        $this->actingAs($this->admin('admin'), 'admin')->get($url)->assertForbidden();
+        $this->actingAs($this->admin('super_admin'), 'admin')->get($url)->assertOk()
+            ->assertViewHas('checks', [
+                'Approved and active DI company' => true,
+                'Active branch available' => true,
+                'Native DI environment set to production' => true,
+                'Official FBR production endpoint' => false,
+                'FBR production credential on file' => true,
+                'Saved token expiry has not passed' => false,
+            ])
+            ->assertSee('Active DI branch')->assertDontSee('Inactive DI branch')->assertDontSee('Foreign branch')
+            ->assertDontSee('synthetic-credential-must-not-render')->assertDontSee('private-endpoint')
+            ->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->getJson(route('saas.admin.connect-di-readiness', $other))->assertNotFound();
+        $this->postJson($url)->assertStatus(405);
+        foreach ([null, PosTaxIntegrationEndpoints::url('di', 'production'), PosTaxIntegrationEndpoints::url('di', 'sandbox')] as $endpoint) {
+            $company->forceFill(['fbr_production_url' => $endpoint])->save();
+            $this->get($url)->assertOk()->assertViewHas('checks', fn (array $checks): bool =>
+                $checks['Official FBR production endpoint'] === ($endpoint !== PosTaxIntegrationEndpoints::url('di', 'sandbox')));
+        }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_di_readiness_checks_only_an_explicitly_reviewed_mapping_for_each_active_branch(): void
+    {
+        $company = Company::create([
+            'name' => 'Fictional DI seller', 'ntn' => '4010000', 'product_type' => 'di',
+            'status' => 'approved', 'company_status' => 'active', 'province' => 'Punjab', 'address' => 'Synthetic address',
+        ]);
+        $other = Company::create(['name' => 'Other fictional seller', 'ntn' => '4010001', 'product_type' => 'di']);
+        $branches = [];
+        foreach (['Reviewed', 'Missing', 'Wrong seller', 'Wrong rate', 'No review', 'Foreign'] as $name) {
+            $branches[$name] = DB::table('branches')->insertGetId([
+                'company_id' => $name === 'Foreign' ? $other->id : $company->id, 'name' => $name, 'is_active' => true, 'province' => 'Sindh',
+            ]);
+        }
+        $profile = [
+            'review_reference' => 'INTERNAL-REVIEW-EXAMPLE',
+            'seller_tax_id' => '4010000', 'seller_name' => 'Fictional DI seller', 'seller_address' => 'Synthetic address', 'seller_province' => 'Sindh',
+            'items' => ['CODE' => ['hs_code' => '2523.2900', 'description' => 'Confidential test item',
+                'default_uom' => 'Numbers, pieces, units', 'schedule_type' => 'standard', 'tax_rate' => '18.00']],
+        ];
+        $wrongRate = $profile;
+        $wrongRate['items']['CODE']['tax_rate'] = '17.00';
+        config(['taxnest-connect.di_production_profiles' => [
+            $company->id => [
+                $branches['Reviewed'] => $profile,
+                $branches['Wrong seller'] => array_replace($profile, ['seller_province' => 'Punjab']),
+                $branches['Wrong rate'] => $wrongRate,
+                $branches['No review'] => array_replace($profile, ['review_reference' => null]),
+                $branches['Foreign'] => $profile,
+            ],
+            $other->id => [$branches['Missing'] => $profile],
+        ]]);
+        \Illuminate\Support\Facades\Http::fake();
+        $url = route('saas.admin.connect-di-readiness', $company);
+        $this->actingAs($this->admin('super_admin'), 'admin')->get($url)->assertOk()
+            ->assertViewHas('profileReady', [
+                $branches['Missing'] => false,
+                $branches['No review'] => false,
+                $branches['Reviewed'] => true,
+                $branches['Wrong rate'] => false,
+                $branches['Wrong seller'] => false,
+            ])
+            ->assertDontSee('INTERNAL-REVIEW-EXAMPLE')->assertDontSee('Confidential test item')->assertDontSee('Foreign');
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $this->assertDatabaseCount('invoices', 0);
+    }
 
     public function test_only_the_super_admin_guard_can_use_the_connect_overview(): void
     {

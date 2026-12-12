@@ -1,19 +1,23 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sandbox receipt branding</title>
+<title>{{ $environment === 'production' ? 'Production receipt artwork' : 'Sandbox receipt branding' }}</title>
 <style>
 * {box-sizing:border-box} body {font:1rem/1.5 system-ui,sans-serif;color:#172333;background:#f7f8fa;margin:0}
 main {max-width:46rem;margin:auto;padding:1rem} section {padding:1rem;background:white;border:1px solid #c1ced6;margin:1rem 0}
 label,input {display:block;margin:.5rem 0} input {max-width:100%} button {padding:.5rem .8rem;margin:.4rem 0}
 section img {display:block;max-width:100%;width:auto;max-height:96px} h1,h2,p,strong {overflow-wrap:anywhere}
 </style></head><body><main>
-<h1>Sandbox receipt branding</h1>
+<h1>{{ $environment === 'production' ? 'Production receipt artwork' : 'Sandbox receipt branding' }}</h1>
 <p>{{ $company->name }} · {{ $branch->name }}</p>
+@if ($environment === 'production')
+<p>Submit artwork for this branch and track its approval. Applying approved artwork to production receipts requires a separate release.</p>
+@else
 <p>Reviewed artwork appears on new accepted sandbox receipts for this branch. Existing receipts keep their original artwork. The fiscal number, QR and verification details stay unchanged.</p>
+@endif
 @if (session('status')) <p role="status">{{ session('status') }}</p> @endif
 @if ($errors->any()) <ul role="alert">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul> @endif
 @forelse ($versions as $version)
-<section><h2>{{ $version['state'] === 'staged' ? 'Awaiting review' : 'Approved for new receipts' }}</h2>
+<section><h2>{{ $version['state'] === 'staged' ? 'Awaiting review' : ($environment === 'production' ? 'Approved artwork' : 'Approved for new receipts') }}</h2>
 @if ($version['partner'] ?? false)<p>Proposed by the delegated reseller for this branch.</p>@endif
 @if ($brand = $version['brand'])
 <img alt="Private receipt logo" src="data:image/png;base64,{{ $brand['logo_png'] }}">
@@ -25,7 +29,7 @@ section img {display:block;max-width:100%;width:auto;max-height:96px} h1,h2,p,st
 @endforeach
 @endif
 </section>
-@empty <p>Standard receipt branding is in use.</p> @endforelse
+@empty <p>{{ $environment === 'production' ? 'No artwork submitted.' : 'Standard receipt branding is in use.' }}</p> @endforelse
 @if($panel === 'fbrpos' && \App\Services\TaxNestConnect\PartnerArt::enabled())
 <p><a href="{{ route('connect.receipt-brand.partner-owner') }}">Manage partner artwork permission</a></p>
 @endif

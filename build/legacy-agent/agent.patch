@@ -115,12 +115,14 @@ index f1cc7bf..9fbb48c 100644
        Accept: 'application/json',
        'X-NestPOS-Device-Uid': getDeviceUid(),
      } });
-@@ -1075,7 +1112,7 @@ const autoConfigureAgent = createCompanyConfigurator({
+@@ -1075,9 +1112,9 @@ const autoConfigureAgent = createCompanyConfigurator({
    onConfigured: config => {
      clearTrustedPosScope();
      stopAgent();
--    startAgent(withAppMeta(config), sendStatusUpdate, handleAgentUpdate);
-+    startAgent(withAppMeta(config), sendStatusUpdate);
+     const scope = withAppMeta(config);
+-    startAgent(scope, sendStatusUpdate, handleAgentUpdate);
++    startAgent(scope, sendStatusUpdate);
+     refreshConnectLocalCapabilities(scope);
      try {
        if (mainWindow && !mainWindow.isDestroyed()) {
          mainWindow.webContents.send('config-autofilled', { companyId: config.companyId });
@@ -146,7 +148,7 @@ index f1cc7bf..9fbb48c 100644
      // Offline Mode telemetry: every heartbeat reports whether NestPOS Desktop
      // Offline Mode is ON and when the sale-screen snapshot was last captured,
      // so admins can spot stale snapshots remotely. Read lazily each beat (the
-@@ -1319,22 +1349,11 @@ if (!gotInstanceLock) {
+@@ -1319,25 +1349,14 @@ if (!gotInstanceLock) {
  
      createWindow(posLaunch);
      createTray();
@@ -165,18 +167,23 @@ index f1cc7bf..9fbb48c 100644
 +    startLegacyUpdater();
  
      const config = getMigratedAgentConfig();
+     let connectScope = null;
      if (config && config.serverUrl && config.apiKey && config.companyId) {
--      startAgent(withAppMeta(config), sendStatusUpdate, handleAgentUpdate);
-+      startAgent(withAppMeta(config), sendStatusUpdate);
+       connectScope = withAppMeta(config);
+-      startAgent(connectScope, sendStatusUpdate, handleAgentUpdate);
++      startAgent(connectScope, sendStatusUpdate);
      }
+     refreshConnectLocalCapabilities(connectScope);
  
      // NestPOS Desktop: open the POS screen when launched with --pos (desktop
-@@ -1444,7 +1463,7 @@ ipcMain.handle('save-config', async (event, config) => {
+@@ -1444,9 +1463,9 @@ ipcMain.handle('save-config', async (event, config) => {
    };
    store.set('config', toStore);
    stopAgent();
--  startAgent(withAppMeta(toStore), sendStatusUpdate, handleAgentUpdate);
-+  startAgent(withAppMeta(toStore), sendStatusUpdate);
+   const scope = withAppMeta(toStore);
+-  startAgent(scope, sendStatusUpdate, handleAgentUpdate);
++  startAgent(scope, sendStatusUpdate);
+   refreshConnectLocalCapabilities(scope);
  
    // Task 1187: if the shopkeeper explicitly chose a real (non-virtual) printer,
    // activate silent receipt printing on the server right now so the very next
@@ -238,7 +245,7 @@ index 2be13cd..dd9fdae 100644
 @@ -1,22 +1,23 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.52",
+-  "version": "1.13.54",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.0",
    "lockfileVersion": 3,
@@ -246,7 +253,7 @@ index 2be13cd..dd9fdae 100644
    "packages": {
      "": {
 -      "name": "taxnest-pra-agent",
--      "version": "1.13.52",
+-      "version": "1.13.54",
 +      "name": "taxnest-pra-agent-win7-pilot",
 +      "version": "7.1.0",
        "license": "Proprietary",
@@ -1021,7 +1028,7 @@ index a5a1376..83ad550 100644
 @@ -1,6 +1,6 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.52",
+-  "version": "1.13.54",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.0",
    "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",

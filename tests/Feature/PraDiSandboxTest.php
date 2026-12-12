@@ -1237,9 +1237,10 @@ class PraDiSandboxTest extends TestCase
         $this->assertSame($before, $r->fresh()->getRawOriginal());
         $this->assertDatabaseCount('pos_transactions', 2);
         $this->assertDatabaseCount('pos_ims_submissions', 1);
-        $crossCompany = DB::table('companies')->insertGetId(['name' => 'Unrelated fictional shop']);
-        $uid = DB::table('users')->insertGetId(['company_id' => $crossCompany]);
-        $this->actingAs(User::findOrFail($uid), 'pos')->get($url)->assertNotFound();
+        $crossCompany = Company::create(['name' => 'Unrelated fictional shop', 'ntn' => '1111111']);
+        $this->owner->update(['company_id' => $crossCompany->id]);
+        // The HTML exception view redirects. JSON asserts the original HTTP denial.
+        $this->getJson($url)->assertNotFound();
         Http::assertNothingSent();
     }
 }

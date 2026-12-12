@@ -31,3 +31,5 @@ Route::get('api/connect/v1/fbr_di/invoices/receipt', [ConnectFiscalSandboxContro
 Route::post('api/connect/v1/native-payment-bindings', \App\Http\Controllers\Api\ConnectNativePaymentBindingController::class)
     ->middleware('throttle:12,1,connect-native-payment-bindings')->withoutMiddleware($statelessMachine)
     ->name('connect.fiscal.native-payment-binding');
+
+require __DIR__.'/taxnest-connect-production-di.php';

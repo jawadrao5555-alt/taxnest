@@ -1190,4 +1190,57 @@ class PraDiSandboxTest extends TestCase
         Http::assertSentCount(1);
     }
 
+
+    public function test_ims_recovery_evidence_is_read_only_and_scoped_to_the_selected_branch(): void
+    {
+        Http::fake();
+        Schema::create('branches', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->string('name');
+            $table->boolean('is_head_office')->default(false);
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+        });
+        $branch = DB::table('branches')->insertGetId(['company_id' => $this->company->id, 'name' => 'Fictional counter', 'is_head_office' => true]);
+        $other = DB::table('branches')->insertGetId(['company_id' => $this->company->id, 'name' => 'Second fictional counter']);
+        $this->imsProfile('sandbox', 'fiscal_device');
+        $svc = app(\App\Services\PosImsReportingService::class);
+        $sale = $this->bill('cash', ['branch_id' => $branch]);
+        $r = $svc->capture($this->company, $sale, $this->owner->id, 'sandbox');
+        $url = route('pos.tax-integrations.ims.show', $r->id);
+        $this->withSession(['active_branch_id' => $branch])->get($url)->assertOk()
+            ->assertSee('data-ims-recovery-evidence="contacted_or_unknown"', false);
+        $svc->prepare($this->company->id, $r->id, $this->imsPayload($r));
+        $svc->submit($this->company->id, $r->id, $this->owner->id);
+        $before = $r->fresh()->getRawOriginal();
+        $this->withSession(['active_branch_id' => $branch])->get($url)->assertOk()
+            ->assertSee('data-ims-recovery-evidence="never_claimed"', false);
+        $this->assertNotNull($r->fresh()->attempted_at);
+        foreach ([$other, 'all'] as $differentScope) {
+            $this->withSession(['active_branch_id' => $differentScope])->get($url)->assertOk()
+                ->assertSee('data-ims-recovery-evidence="branch_unverified"', false);
+        }
+        $this->assertSame($before, $r->fresh()->getRawOriginal());
+        $this->assertDatabaseCount('pos_transactions', 1);
+        $this->assertDatabaseCount('pos_ims_submissions', 1);
+
+        $this->withSession(['active_branch_id' => $branch]);
+        $claim = $svc->claim($this->company->id, 'synthetic-device');
+        $this->assertNotNull($claim);
+        $this->get($url)->assertOk()->assertSee('data-ims-recovery-evidence="contacted_or_unknown"', false);
+        $svc->callback($this->company->id, $r->id, 'synthetic-device', $claim['claim'], ['Code' => '100', 'InvoiceNumber' => 'LOCAL-IMS-123456']);
+        $this->get($url)->assertOk()->assertSee('data-ims-recovery-evidence="local_accepted"', false);
+        $this->bill('cash', ['branch_id' => $branch, 'transaction_type' => 'return', 'parent_transaction_id' => $sale, 'is_archived' => true]);
+        $before = $r->fresh()->getRawOriginal();
+        $this->get($url)->assertOk()->assertSee('data-ims-recovery-evidence="linked_return"', false);
+        $this->assertSame($before, $r->fresh()->getRawOriginal());
+        $this->assertDatabaseCount('pos_transactions', 2);
+        $this->assertDatabaseCount('pos_ims_submissions', 1);
+        $crossCompany = Company::create(['name' => 'Unrelated fictional shop', 'ntn' => '1111111']);
+        $this->owner->update(['company_id' => $crossCompany->id]);
+        // The HTML exception view redirects. JSON asserts the original HTTP denial.
+        $this->getJson($url)->assertNotFound();
+        Http::assertNothingSent();
+    }
 }

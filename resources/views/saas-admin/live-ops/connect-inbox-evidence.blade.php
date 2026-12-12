@@ -5,7 +5,7 @@
         @if($connectEvidence['state'] === 'unavailable')
             <p>Connect inbox evidence is unavailable for the selected scope.</p>
         @else
-            <p>Counts cover at most the latest 100 arrivals per route and environment within the selected branch and dates. Older requests may still be waiting. Provider acceptance, last fiscal success and failure details: Unknown in this view.</p>
+            <p>Counts cover at most the latest 100 arrivals per route and environment within the selected branch and dates. An inbox queue marker may remain after an acknowledgement. Central provider acceptance, last fiscal success, and counter attribution are Unknown here; the selected counter does not filter these branch records.</p>
             <ul class="space-y-2">
                 @foreach($connectEvidence['routes'] as $row)
                     <li class="rounded border p-2">
@@ -21,9 +21,21 @@
                                 Sample capped; these are not complete counts.
                             @endif
                         @endif
+                        @if($row['backlog_sample']['checked'])
+                            <p>Separate stored queue sample: {{ $row['backlog_sample']['checked'] }} checked in insertion order; {{ $row['backlog_sample']['outside_visible_sample'] }} did not appear in the date/capped sample ({{ $row['backlog_sample']['before_period'] }} before selected dates). This is not a complete backlog count.</p>
+                        @endif
+                        @if(isset($row['connect_lab_proof']))
+                            <p>Connect Lab IMS original-link sample: {{ $row['connect_lab_proof']['local_accepted'] }} locally accepted · {{ $row['connect_lab_proof']['local_rejected'] }} locally rejected · {{ $row['connect_lab_proof']['unverified'] }} unverified. Central acceptance: Unknown.</p>
+                        @endif
                     </li>
                 @endforeach
             </ul>
+            @if(isset($connectEvidence['native_lab_proof']))
+                <h3 class="font-semibold">Native Lab vendor originals (separate from Connect)</h3>
+                @foreach($connectEvidence['native_lab_proof'] as $environment => $proof)
+                    <p>{{ ucfirst($environment) }} · {{ $proof['local_accepted'] }} locally accepted · {{ $proof['local_rejected'] }} locally rejected · {{ $proof['unverified'] }} unverified. Central acceptance: Unknown. At most five retained originals sampled.</p>
+                @endforeach
+            @endif
         @endif
     </section>
 @endif

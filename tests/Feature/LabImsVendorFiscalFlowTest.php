@@ -135,6 +135,12 @@ class LabImsVendorFiscalFlowTest extends TestCase
         $this->getJson(self::API.'/'.$ref, $vendor)->assertOk()->assertJsonPath('fiscal_number', $number)
             ->assertJsonPath('qr_payload', $number)->assertJsonPath('central_verification', 'unknown');
 
+        $ops = app(\App\Services\LiveOps\ConnectInboxDiagnostics::class)->read($company->id, $branch, now(), now());
+        self::assertSame(['local_accepted' => 1, 'local_rejected' => 0, 'unverified' => 0], $ops['native_lab_proof'][$environment]);
+        $ims = collect($ops['routes'])->first(fn ($row) => $row['service'] === 'IMS' && $row['environment'] === 'sandbox');
+        self::assertSame(0, $ims['connect_lab_proof']['local_accepted']);
+        self::assertStringNotContainsString($number, json_encode($ops, JSON_THROW_ON_ERROR));
+        self::assertStringNotContainsString($ref, json_encode($ops, JSON_THROW_ON_ERROR));
         config(["lab-ims-vendor.fiscal.{$environment}_enabled" => false]);
         $this->actingAs($operator, 'health')->get(route('health.lab'))->assertOk()->assertSee('Lab IMS receipts');
         $this->get($searchUrl)->assertOk()->assertSee('Open receipt');

@@ -209,6 +209,13 @@ final class TaxNestConnectPilotTest extends TestCase
         config(['taxnest-connect.lab_ims_pilot' => true]);
         $this->assertOrdinaryPosQuotaLeavesOneSlot($company);
         $this->assertDatabaseHas('fbr_pos_transactions', ['id' => $regularSale->id, 'fbr_status' => 'local']);
+        $this->assertDatabaseHas('connect_invoice_inbox', ['reference' => $reference, 'status' => 'queued']);
+        $ops = app(\App\Services\LiveOps\ConnectInboxDiagnostics::class)->read($company->id, $branch, now(), now());
+        $ims = collect($ops['routes'])->first(fn ($row) => $row['service'] === 'IMS' && $row['environment'] === 'sandbox');
+        self::assertSame(['local_accepted' => 1, 'local_rejected' => 0, 'unverified' => 0], $ims['connect_lab_proof']);
+        self::assertSame(0, $ops['native_lab_proof']['sandbox']['local_accepted']);
+        self::assertStringNotContainsString($number, json_encode($ops, JSON_THROW_ON_ERROR));
+        self::assertStringNotContainsString($reference, json_encode($ops, JSON_THROW_ON_ERROR));
         $receiptUrl = self::API.'/'.$reference;
         $recoveryUrl = self::API.'/recovery';
         $recoveryHeader = ['X-Connect-External-Invoice-Id' => $this->invoice()['external_invoice_id']];

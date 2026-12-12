@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdminUser;
 use App\Models\Company;
 use App\Services\LiveOps\ConnectInboxDiagnostics;
 use Carbon\CarbonImmutable;
@@ -58,7 +59,34 @@ final class ConnectInboxDiagnosticsTest extends TestCase
         self::assertSame(['received' => 1, 'queued' => 0, 'other_unverified' => 0], $byRoute['PRA EIMS/production']['counts']);
         self::assertSame(['state' => 'unavailable', 'routes' => []], $service->read($company->id, $foreign, $day, $day));
         self::assertStringNotContainsString('fixture-never-display', json_encode($result, JSON_THROW_ON_ERROR));
+        self::assertSame(['checked' => 2, 'outside_visible_sample' => 1, 'before_period' => 1], $byRoute['FBR DI/production']['backlog_sample']);
         $this->assertDatabaseCount('connect_invoice_inbox', 7);
+
+        for ($i = 0; $i < 101; $i++) {
+            $add($company->id, $branch, 'fbr_di', 'production', 'received', '2026-12-12 15:00:00');
+        }
+        $capped = collect($service->read($company->id, $branch, $day, $day)['routes'])->keyBy(fn ($r) => $r['service'].'/'.$r['environment']);
+        self::assertTrue($capped['FBR DI/production']['truncated']);
+        self::assertSame(['checked' => 2, 'outside_visible_sample' => 2, 'before_period' => 1], $capped['FBR DI/production']['backlog_sample']);
+
+        $this->withoutVite();
+        $url = route('saas.admin.live-ops.product-company', ['id' => $company->id]);
+        $scope = ['product' => 'di', 'date_from' => '2026-12-12', 'date_to' => '2026-12-12'];
+        $support = AdminUser::create(['name' => 'Synthetic support', 'email' => 'support@example.test', 'password' => 'fixture', 'role' => 'admin']);
+        $admin = AdminUser::create(['name' => 'Synthetic admin', 'email' => 'admin@example.test', 'password' => 'fixture', 'role' => 'super_admin']);
+        $primaryUrl = $url.'?'.http_build_query($scope + ['branch_id' => $branch]);
+        $siblingUrl = $url.'?'.http_build_query($scope + ['branch_id' => $sibling]);
+        $this->actingAs($support, 'admin')->get($primaryUrl)->assertForbidden();
+        $this->actingAs($admin, 'admin')->get($url.'?'.http_build_query($scope))->assertOk()->assertDontSee('Connect invoice intake evidence');
+        $this->get($primaryUrl)->assertOk()->assertSee('Connect invoice intake evidence')
+            ->assertSee('2 did not appear in the date/capped sample')->assertDontSee('fixture-never-display');
+        $this->get($siblingUrl)->assertOk()->assertSee('Received 0 · Queued 1 · Other unverified 0.');
+        $this->getJson($url.'?'.http_build_query($scope + ['branch_id' => $foreign]))->assertUnprocessable()->assertJsonValidationErrors('branch_id');
+        $panel = \App\Models\User::factory()->create(['company_id' => $company->id, 'role' => 'company_admin', 'is_active' => true]);
+        $this->actingAs($panel, 'web')->actingAs($admin, 'admin')->withSession(['impersonation' => [
+            'guard' => 'web', 'admin_id' => $admin->id, 'company_id' => $company->id, 'readonly' => true,
+        ]])->get($primaryUrl)->assertOk()->assertDontSee('Connect invoice intake evidence');
+        $this->assertDatabaseCount('connect_invoice_inbox', 108);
         Http::assertNothingSent();
     }
 }

@@ -13,11 +13,13 @@ use App\Models\LiveOpsRemediationRequest;
 use App\Models\PosAgentDevice;
 use App\Services\CompanyProductId;
 use App\Services\FbrPosReconciliationService;
+use App\Services\LiveOps\ConnectInboxDiagnostics;
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
 use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
 use App\Services\LiveOps\LiveOpsProductDiagnostics;
 use App\Services\LiveOps\LiveOpsRemediationService;
 use App\Services\Reporting\ErpAdminFinancialSummary;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Support\NestErps;
 use App\Support\ProductCatalog;
 use Illuminate\Http\Request;
@@ -251,6 +253,9 @@ class AdminLiveOpsController extends Controller
                 : collect(),
             'filters' => $filters,
             'report' => $diagnostics->read($company, $filters),
+            'connectEvidence' => isset($filters['branch_id']) && ! ConnectOwner::delegatedSession()
+                ? app(ConnectInboxDiagnostics::class)->read($id, $filters['branch_id'], $from, $to)
+                : null,
         ])->header('Cache-Control', 'private, no-store');
     }
 

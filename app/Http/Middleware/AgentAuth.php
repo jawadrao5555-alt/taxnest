@@ -54,6 +54,15 @@ class AgentAuth
             return response()->json(['error' => 'Missing agent API key'], 401);
         }
 
+        // Connect API credentials are deliberately namespaced separately from
+        // desktop-agent keys. Refuse the reserved prefix before any lookup so
+        // an accidental copy into the legacy plaintext/hash columns cannot
+        // turn one credential into a valid token for both machine APIs.
+        if (str_starts_with((string) $key, 'tn_sandbox_')) {
+            RateLimiter::hit($failKey, 60);
+            return response()->json(['error' => 'Invalid or disabled agent key'], 401);
+        }
+
         $company = $this->resolveCompany((string) $key);
 
         if (!$company || !$this->companyMayUseAgent($company)) {

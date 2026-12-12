@@ -14,6 +14,9 @@
             $erpsVertical = \App\Support\NestErps::verticalOf($company);
             $isErpWorkspace = \App\Support\NestErps::isProductType($company->product_type);
         @endphp
+        @if($isSuperAdmin && !$company->trashed() && $company->product_type === 'pos' && $company->status === 'approved' && $company->company_status === 'active' && \App\Support\PraDiSandboxGate::setupAvailable())
+            <a class="tn-admin-action rounded-lg px-3 py-2 text-sm font-semibold" href="{{ route('saas.admin.companies.fbr-pos-sandbox', $company->id) }}">Test FBR Sandbox</a>
+        @endif
         @if($canManageBilling)
             <a class="text-sm text-indigo-400 underline" href="{{ route('saas.admin.companies.package-receipts', $company->id) }}">Package receipts</a>
             @if(!$company->trashed() && $company->product_type === 'pos'

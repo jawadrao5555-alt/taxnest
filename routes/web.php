@@ -1636,6 +1636,8 @@ require __DIR__.'/connect-partner-art.php';
 require __DIR__.'/taxnest-connect-receipt-branding.php';
 
 Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
+    Route::get('/companies/{companyId}/fbr-pos-sandbox', [\App\Http\Controllers\SaasAdmin\FbrPosSandboxProbeController::class, 'show'])->whereNumber('companyId')->name('saas.admin.companies.fbr-pos-sandbox');
+    Route::post('/companies/{companyId}/fbr-pos-sandbox', [\App\Http\Controllers\SaasAdmin\FbrPosSandboxProbeController::class, 'store'])->whereNumber('companyId')->name('saas.admin.companies.fbr-pos-sandbox.send');
     Route::get('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'show'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding');
     Route::post('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'store'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding.store');
     Route::post('/companies/{company}/lab-ims-onboarding/route', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'changeRoute'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding.route');

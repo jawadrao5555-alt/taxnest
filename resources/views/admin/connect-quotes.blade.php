@@ -23,7 +23,7 @@
             <li><strong>{{ $quote['terms']['service'] }}</strong> · PKR {{ number_format(intdiv($quote['terms']['quoted_total_minor'], 100)) }}.{{ str_pad((string)($quote['terms']['quoted_total_minor'] % 100), 2, '0', STR_PAD_LEFT) }}
                 · {{ $quote['terms']['term_months'] }} months · expires {{ $quote['terms']['expires_on'] }}<br>
                 <small>{{ $quote['reference'] }}</small>
-                @if(config('taxnest-connect-billing.purchase_enabled') === true)<a class="underline" href="{{ route('admin.connect.billing.proof.show', [$tenant->id, $quote['reference']]) }}">Review this purchase</a>@endif
+                @if($quote['activation'] === 'review_required')<a class="underline" href="{{ route('admin.connect.billing.proof.show', [$tenant->id, $quote['reference']]) }}">Review this purchase</a>@endif
             </li>@empty<li>No Connect quotes have been saved for this company.</li>@endforelse
         </ul></section>
     </main>

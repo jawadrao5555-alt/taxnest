@@ -34,7 +34,9 @@ final class PurchaseController
             ->limit(100)->get()->map(function ($quote) use ($route) {
                 $terms = BillingQuoteSnapshot::verified($quote);
 
-                return $terms ? ['reference' => $quote->reference, 'terms' => $terms, 'url' => route($route, $quote->reference)] : null;
+                return $terms && BillingQuoteSnapshot::payable($terms)
+                    ? ['reference' => $quote->reference, 'terms' => $terms, 'url' => route($route, $quote->reference)]
+                    : null;
             })->filter()->values();
 
         return $request->expectsJson() ? $this->json(['quotes' => $quotes])
@@ -285,8 +287,7 @@ final class PurchaseController
             ->where('reference', strtolower($reference))->when($lock, fn ($q) => $q->lockForUpdate())->first();
         abort_unless($quote, 404);
         $terms = BillingQuoteSnapshot::verified($quote);
-        abort_unless($terms !== null && ($terms['currency'] ?? '') === 'PKR'
-            && is_int($terms['quoted_total_minor']) && $terms['quoted_total_minor'] > 0, 409, 'Quote unavailable.');
+        abort_unless($terms !== null && BillingQuoteSnapshot::payable($terms), 409, 'Quote unavailable.');
 
         return [$quote, $terms];
     }

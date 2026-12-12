@@ -2,21 +2,21 @@
 @php
     $plain = app(\App\Services\LiveOps\PlainDailyReport::class)->build($report, $dailyEvidence);
 @endphp
-<section id="plain-daily" class="mb-6 rounded-xl border border-indigo-500 p-4 text-gray-100">
+<section id="plain-daily" class="mb-6 rounded-xl border tn-ops-line p-4 ">
     <div class="flex flex-wrap items-center gap-3">
         <label>Language / زبان
-            <select data-language class="rounded bg-gray-950 text-white">
+            <select data-language class="rounded tn-ops-inset ">
                 <option value="en">English</option><option value="ur">اردو</option><option value="roman">Roman Urdu</option>
             </select>
         </label>
-        <button type="button" data-copy class="rounded bg-indigo-600 px-4 py-2 text-white">Copy summary</button>
+        <button type="button" data-copy class="rounded tn-ops-action px-4 py-2 ">Copy summary</button>
         <span role="status" aria-live="polite"></span>
     </div>
     <p data-note class="my-3 text-sm"></p>
     <label class="block"><span data-label></span>
-        <select data-item class="block w-full rounded bg-gray-950 text-white"></select>
+        <select data-item class="block w-full rounded tn-ops-inset "></select>
     </label>
-    <textarea readonly data-preview aria-label="Shareable report" class="mt-3 w-full rounded bg-gray-950 p-3 text-base leading-relaxed text-white" rows="10">{{ $plain['en']['header'] }}{{ "\n\n".implode("\n\n",$plain['en']['items']) }}</textarea>
+    <textarea readonly data-preview aria-label="Shareable report" class="mt-3 w-full rounded tn-ops-inset p-3 text-base leading-relaxed " rows="10">{{ $plain['en']['header'] }}{{ "\n\n".implode("\n\n",$plain['en']['items']) }}</textarea>
 </section>
 <script>
 (() => {

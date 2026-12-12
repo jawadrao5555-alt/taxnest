@@ -5,7 +5,7 @@
     $overall = $data['overall'];
     $show = static fn ($v) => is_bool($v) ? ($v ? 'Yes' : 'No') : ($v ?? 'Unknown');
 @endphp
-<section class="mb-6 space-y-4 text-sm text-gray-200">
+<section class="mb-6 space-y-4 text-sm ">
     <h2 class="text-xl font-semibold">Daily Ops · {{ $overall['status'] }}</h2>
     <p>{{ $report['scope']['date_from'] }} through {{ $report['scope']['date_to'] }} · Pakistan time · {{ implode(', ', $report['scope']['product_types']) }}</p>
     @isset($dailyEvidence)
@@ -16,7 +16,7 @@
         <p>Counts include inactive accounts. Choose a product and company for the same dates. Automatic shop checks below cover the configured POS scope only.</p>
         <div class="grid gap-2 sm:grid-cols-2">
             @foreach(\App\Support\ProductCatalog::TYPES as $type)
-                <a class="rounded border border-gray-700 p-3 text-indigo-300" href="{{ route('saas.admin.live-ops', ['product'=>$type, 'date_from'=>$report['scope']['date_from'], 'date_to'=>$report['scope']['date_to']]) }}">{{ \App\Support\ProductCatalog::label($type) }} · {{ $productCounts[$type] ?? 0 }} companies · Open diagnostics</a>
+                <a class="rounded border tn-ops-line p-3 tn-ops-link" href="{{ route('saas.admin.live-ops', ['product'=>$type, 'date_from'=>$report['scope']['date_from'], 'date_to'=>$report['scope']['date_to']]) }}">{{ \App\Support\ProductCatalog::label($type) }} · {{ $productCounts[$type] ?? 0 }} companies · Open diagnostics</a>
             @endforeach
         </div>
         @if(!empty($productCounts['unknown']))<p>Unclassified companies · {{ $productCounts['unknown'] }}. Product checks unavailable.</p>@endif
@@ -47,7 +47,7 @@
             'Failed jobs (last 24 hours)' => 'queue_worker_health.failed_jobs_last_24h',
             'Stuck jobs' => 'queue_worker_health.stuck_jobs_count',
         ] as $label => $key)
-            <div class="rounded border border-gray-700 p-3"><dt>{{ $label }}</dt><dd class="font-semibold break-words">{{ $show(data_get($data, $key)) }}</dd></div>
+            <div class="rounded border tn-ops-line p-3"><dt>{{ $label }}</dt><dd class="font-semibold break-words">{{ $show(data_get($data, $key)) }}</dd></div>
         @endforeach
     </dl>
     <h3 class="font-semibold">Slow requests by log date · whole server</h3>
@@ -64,7 +64,7 @@
     @foreach(['company_activity'=>'Company activity', 'billing_by_company'=>'Retained billing', 'problematic_companies'=>'Company alerts', 'pra_transaction_health'=>'PRA reporting', 'errors'=>'Error summary', 'application_health'=>'Application logs', 'performance'=>'Performance probes', 'websocket_agent_health'=>'Agents and realtime', 'security_auth'=>'Sign-in and security', 'server_health'=>'Host and services', 'queue_worker_health'=>'Queue and email worker', 'scheduler_health'=>'Scheduler', 'database_health'=>'Database'] as $key => $label)
         <details><summary class="cursor-pointer">{{ $label }}</summary><pre class="overflow-auto max-h-64 text-xs">{{ json_encode($data[$key] ?? null, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) }}</pre></details>
     @endforeach
-    <div id="verification-blockers" class="rounded border border-amber-800 p-3">
+    <div id="verification-blockers" class="rounded border tn-ops-line p-3">
         <h3 class="font-semibold">Verification blockers</h3>
         <p>Independent off-host alert delivery, isolated restore rehearsal and physical printer output remain Unverified until their own staged or device evidence is retained. Daily Ops never treats a database ping, Agent signal or saved print job as that proof.</p>
     </div>

@@ -1420,6 +1420,56 @@ async function liveOpsReadability(page,t,v) {
   } finally {await page.evaluate(({theme,dark})=>{applyAdminTheme(theme);document.documentElement.classList.toggle('dark',dark);},saved);}
 }
 
+async function liveOpsDiagnosticReadability(page,t,v) {
+  await page.locator('.tn-live-ops').getByRole('button',{name:'Run Daily Ops',exact:true}).click();
+  const report=page.locator('.tn-ops-report');
+  await report.getByRole('heading',{name:'Diagnostic report',exact:true}).waitFor();
+  await report.getByRole('heading',{name:'Daily Ops at a glance',exact:true}).waitFor();
+  const saved=await page.evaluate(()=>({theme:getAdminTheme(),dark:document.documentElement.classList.contains('dark')}));
+  const mobile=v.width<1024, nav=page.locator('#admin-navigation'), picker=page.locator('#admin-theme-picker');
+  try {
+    for(const theme of ['indigo','emerald','cyan','rose','amber','purple']) {
+      if(mobile)await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+      await picker.selectOption(theme);
+      await page.waitForFunction(name=>document.documentElement.dataset.adminTheme===name,theme);
+      if(mobile&&await nav.getByRole('button',{name:'Close navigation',exact:true}).isVisible())await nav.getByRole('button',{name:'Close navigation',exact:true}).click();
+      for(const dark of [false,true]) {
+        await page.evaluate(d=>document.documentElement.classList.toggle('dark',d),dark);
+        const errors=await report.evaluate(root=>{
+          const rgb=s=>{const m=s.match(/^rgba?\(([^)]+)\)$/);if(!m)throw new Error('Unsupported report colour '+s);const c=m[1].split(/[, /]+/).map(Number);return [...c.slice(0,3),c[3]??1];};
+          const over=(a,b)=>a.slice(0,3).map((x,i)=>x*a[3]+b[i]*(1-a[3]));
+          const bg=el=>{const chain=[];for(let p=el;p;p=p.parentElement)chain.unshift(p);let c=[255,255,255];for(const p of chain)c=over(rgb(getComputedStyle(p).backgroundColor),c);return c;};
+          const lum=c=>c.map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
+          const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
+          const errors=[];let sampled=0;
+          for(const el of root.querySelectorAll('h1,h2,h3,summary,label,input,select,option,textarea,button,a,p,li,dt,dd,th,td,span,pre')) {
+            if(el.tagName!=='OPTION'&&!el.getClientRects().length)continue;
+            if(!el.matches('input,select,option,textarea')&&![...el.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim()))continue;
+            sampled++;
+            const cs=getComputedStyle(el),back=bg(el),ratio=contrast(over(rgb(cs.color),back),back);
+            if(ratio<4.5)errors.push(el.tagName+' text '+ratio.toFixed(2));
+            if(el.placeholder&&contrast(over(rgb(getComputedStyle(el,'::placeholder').color),back),back)<4.5)errors.push(el.tagName+' placeholder');
+            if(el.matches('input,select,textarea')&&!el.disabled&&(parseFloat(cs.borderTopWidth)<1||contrast(over(rgb(cs.borderTopColor),bg(el.parentElement)),bg(el.parentElement))<3))errors.push(el.tagName+' border');
+          }
+          if(sampled<10)throw new Error('Diagnostic contrast sample incomplete: '+sampled);
+          return errors;
+        });
+        if(errors.length)throw new Error('Diagnostic contrast '+theme+'/'+dark+': '+errors.join('; '));
+        const back=report.getByRole('link',{name:'Back',exact:true});
+        await page.keyboard.press('Tab');
+        await back.focus();
+        if(!await back.evaluate(el=>{const s=getComputedStyle(el);return s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>=2;}))throw new Error('Diagnostic Back keyboard focus is not visible');
+        await checkUsability(page,t,new URL(page.url()).pathname,v);
+      }
+    }
+    await saveEvidenceScreenshot(page,'rc-'+v.width+'-live-ops-diagnostic-readability');
+    pass(t.name+'/'+v.width+': actual Daily Ops report text, control edges and keyboard focus across six themes/two modes');
+  } finally {
+    await page.evaluate(({theme,dark})=>{applyAdminTheme(theme);document.documentElement.classList.toggle('dark',dark);},saved);
+    if(mobile&&await nav.getByRole('button',{name:'Close navigation',exact:true}).isVisible())await nav.getByRole('button',{name:'Close navigation',exact:true}).click();
+  }
+}
+
 async function liveOpsProductDiagnostics(page, t, v) {
   for (const fixture of t.liveOpsProducts) {
     await page.goto(baseUrl + '/admin/live-ops', {waitUntil:'domcontentloaded'});
@@ -1633,6 +1683,7 @@ async function workflow(page,t,v,diagnostics) {
   if(t.riderRealtime)return riderRealtimeWorkflow(page,t,v);
   if(t.liveOpsReadability) {
     await liveOpsReadability(page,t,v);
+    await liveOpsDiagnosticReadability(page,t,v);
     await verifyAdminShellWorkflowPages(page, v.width, baseUrl);
     return liveOpsProductDiagnostics(page,t,v);
   }

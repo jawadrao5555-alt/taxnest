@@ -10,6 +10,11 @@
         && \App\Models\SystemSetting::get('pos_whats_new_enabled', '1') === '1') {
         $diUpdateState = \App\Models\AppUpdate::bellForCompany($diUpdateCompany, 'di', (int) $diUpdateUser->id);
     }
+    $diUpdateCanAcknowledge = $diUpdateState !== null
+        && (bool) $diUpdateUser?->is_active
+        && $diUpdateCompany?->company_status === 'active'
+        && ($diUpdateCompany->onboarding_completed || $diUpdateCompany->is_internal_account)
+        && !session('impersonation.readonly');
     $isDarkMode = auth()->check() && auth()->user()->dark_mode;
     $isInternal = auth()->check() && auth()->user()->company_id && optional(\App\Models\Company::find(auth()->user()->company_id))->is_internal_account;
     if ($isInternal && is_null(auth()->user()->dark_mode)) {
@@ -568,8 +573,8 @@
         @if($diUpdateState)
             @include('partials.whats-new-detail-modals', [
                 'updates' => $diUpdateState['updates'], 'seenIds' => $diUpdateState['seenIds'],
-                'seenEndpoint' => session('impersonation.readonly') ? null : route('di.whats-new.seen'),
-                'autoPopupId' => (session('impersonation.readonly') || \App\Support\SharedServiceNotice::isLive()) ? null
+                'seenEndpoint' => $diUpdateCanAcknowledge ? route('di.whats-new.seen') : null,
+                'autoPopupId' => (!$diUpdateCanAcknowledge || \App\Support\SharedServiceNotice::isLive()) ? null
                     : \App\Models\AppUpdate::nextCustomerPopup($diUpdateState['updates'], $diUpdateState['seenIds'])?->id,
             ])
         @endif

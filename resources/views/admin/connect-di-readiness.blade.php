@@ -19,10 +19,10 @@
 
         @if ($branches->isNotEmpty())
             <section>
-                <h4 class="font-semibold">Active branches</h4>
+                <h4 class="font-semibold">Reviewed seller and item profiles by branch</h4>
                 <ul class="list-disc ps-5">
                     @foreach ($branches as $branch)
-                        <li>{{ $branch->name }} ({{ $branch->id }})</li>
+                        <li>{{ $branch->name }} ({{ $branch->id }}) · {{ $profileReady[$branch->id] ? 'Saved profile matches' : 'Needs review' }}</li>
                     @endforeach
                 </ul>
             </section>

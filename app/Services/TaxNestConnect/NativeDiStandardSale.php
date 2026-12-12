@@ -10,6 +10,17 @@ use DomainException;
 
 final class NativeDiStandardSale
 {
+    public static function acceptsMapping(mixed $approved, string $rate): bool
+    {
+        return is_array($approved)
+            && ($approved['schedule_type'] ?? null) === 'standard'
+            && ($approved['tax_rate'] ?? null) === $rate
+            && preg_match('/\A(?!0000\.0000)[0-9]{4}\.[0-9]{4}\z/', is_string($approved['hs_code'] ?? null) ? $approved['hs_code'] : '') === 1
+            && ScheduleEngine::thirdScheduleRecommendation($approved['hs_code']) === null
+            && is_string($approved['description'] ?? null) && trim($approved['description']) !== '' && mb_strlen($approved['description']) <= 255
+            && is_string($approved['default_uom'] ?? null) && trim($approved['default_uom']) !== '' && mb_strlen($approved['default_uom']) <= 100;
+    }
+
     /**
      * Project a normalized original against a reviewed mapping. The caller owns
      * environment, authorization, original identity, and persistence checks.
@@ -26,13 +37,7 @@ final class NativeDiStandardSale
         $lines = [];
         foreach ($payload['lines'] as $line) {
             $approved = $map[$line['item_code']] ?? null;
-            if ($line['item_type'] !== 'goods' || ! is_array($approved)
-                || ($approved['schedule_type'] ?? null) !== 'standard'
-                || ($approved['tax_rate'] ?? null) !== $rate
-                || ! preg_match('/\A(?!0000\.0000)[0-9]{4}\.[0-9]{4}\z/', is_string($approved['hs_code'] ?? null) ? $approved['hs_code'] : '')
-                || ScheduleEngine::thirdScheduleRecommendation($approved['hs_code']) !== null
-                || ! is_string($approved['description'] ?? null) || trim($approved['description']) === '' || mb_strlen($approved['description']) > 255
-                || ! is_string($approved['default_uom'] ?? null) || trim($approved['default_uom']) === '' || mb_strlen($approved['default_uom']) > 100) {
+            if ($line['item_type'] !== 'goods' || ! self::acceptsMapping($approved, $rate)) {
                 throw new DomainException('This DI preview requires an approved standard-rate goods mapping.');
             }
             $item = [

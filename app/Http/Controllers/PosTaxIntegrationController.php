@@ -102,8 +102,28 @@ class PosTaxIntegrationController extends Controller
     }
     public function show(Request $request,int $id,PosImsReportingService $svc)
     {
-        $record=$this->record($this->company($request),$id);$payload=$record->payload ?? $svc->template($record);
-        return response()->view('pos.ims.show',compact('record','payload'))->header('Cache-Control','no-store, private');
+        $company = $this->company($request);
+        $record = $this->record($company, $id);
+        $payload = $record->payload ?? $svc->template($record);
+        $branch = app()->bound('currentBranchId') ? app('currentBranchId') : null;
+        $source = $branch > 0 ? PosTransaction::withoutGlobalScope('hide_archived')
+            ->where('company_id', $company->id)->where('branch_id', $branch)
+            ->find($record->source_transaction_id) : null;
+        $evidence = 'branch_unverified';
+        if ($source) {
+            $returns = $source->returns()->withoutGlobalScope('hide_archived')->where('company_id', $company->id);
+            if ((clone $returns)->where('branch_id', $branch)->exists()) {
+                $evidence = 'linked_return';
+            } elseif ($source->status !== 'completed' || $source->transaction_type !== 'sale'
+                || $source->parent_transaction_id !== null
+                || $source->transaction_type !== ($record->snapshot['transaction_type'] ?? null)
+                || $returns->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', '!=', $branch))->exists()) {
+                $evidence = 'link_unverified';
+            } else {
+                $evidence = $record->recoveryEvidence();
+            }
+        }
+        return response()->view('pos.ims.show', compact('record', 'payload', 'evidence'))->header('Cache-Control', 'no-store, private');
     }
     public function prepare(Request $request,int $id,PosImsReportingService $svc)
     {

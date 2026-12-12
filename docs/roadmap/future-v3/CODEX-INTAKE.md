@@ -14,5 +14,6 @@ Owner decision recorded 12 December 2026, Pakistan time.
 | --- | --- | --- |
 | CX-0001 | #629 | Planning transfer into Codex workspace only |
 | CX-0002 | [#636](https://github.com/jawadrao5555-alt/taxnest/pull/636) | Verified automatic IMS counter handover for PRA POS (Draft planning) |
+| CX-0003 | [#637](https://github.com/jawadrao5555-alt/taxnest/pull/637) | Agent IMS readiness and same-profile regression (implementation Draft; follows CX-0002) |
 
-Next unassigned: **CX-0003**.
+Next unassigned: **CX-0004**.

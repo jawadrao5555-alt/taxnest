@@ -758,17 +758,34 @@
 
   let currentImsMode = null;
   let imsGeneration = 0;
-  async function checkIms() {
+  let imsCheckInFlight = null;
+  async function checkIms({ silent = false } = {}) {
     if (!currentImsMode) return;
     const generation = imsGeneration;
+    if (imsCheckInFlight === generation) return;
+    imsCheckInFlight = generation;
     const badge = $('imsBadge');
-    badge.className = 'badge offline';
-    badge.innerHTML = '<span class="dot"></span> Checking…';
-    const r = await window.agentAPI.checkImsService();
+    if (!silent) {
+      badge.className = 'badge offline';
+      badge.innerHTML = '<span class="dot"></span> Checking…';
+    }
+    let r;
+    try {
+      r = await window.agentAPI.checkImsService();
+    } catch (_) {
+      if (generation === imsGeneration && currentImsMode) {
+        badge.className = 'badge error';
+        badge.textContent = 'IMS connection check unavailable';
+        $('imsOkNote').style.display = 'none';
+      }
+      return;
+    } finally {
+      if (imsCheckInFlight === generation) imsCheckInFlight = null;
+    }
     if (generation !== imsGeneration || !currentImsMode) return;
     if (r.running || (currentImsMode === 'pra' && r.pra_reachable)) {
       badge.className = 'badge online';
-      badge.textContent = r.running ? 'Compatible SOAP IMS detected' : 'Local PRA address responds · identity unverified';
+      badge.textContent = r.running ? 'Compatible SOAP IMS detected · FBR registration unverified' : 'Local PRA address responds · identity unverified';
       $('imsOkNote').textContent = (r.services || []).map(s=>s.url).join(' · ') + (currentImsMode === 'both' ? ' · PRA local address: ' + (r.pra_reachable ? 'responding (identity unverified)' : 'unreachable') : '') + ' — POS registration and environment need verification.';
       $('imsInstallBtn').style.display = 'none';
       $('imsSteps').style.display = 'none';
@@ -776,7 +793,7 @@
       $('imsOkNote').style.display = 'block';
     } else {
       badge.className = 'badge error';
-      badge.innerHTML = '<span class="dot"></span> IMS Not Found';
+      badge.textContent = currentImsMode === 'pra' ? 'Local PRA IMS endpoint not detected' : 'Compatible FBR IMS endpoint not detected';
       $('imsInstallBtn').style.display = ['fbr','both'].includes(currentImsMode) ? 'inline-block' : 'none';
       $('imsSteps').style.display = ['fbr','both'].includes(currentImsMode) ? 'block' : 'none';
       $('praImsSteps').style.display = currentImsMode === 'pra' ? 'block' : 'none';
@@ -784,7 +801,8 @@
     }
   }
 
-  $('imsCheckBtn').addEventListener('click', checkIms);
+  $('imsCheckBtn').addEventListener('click', () => void checkIms());
+  setInterval(() => void checkIms({ silent: true }), 30_000);
 
   $('imsInstallBtn').addEventListener('click', async () => {
     if (!['fbr','both'].includes(currentImsMode)) return;
@@ -799,7 +817,7 @@
       $('imsProgress').textContent = '❌ ' + res.error;
     } else {
       $('imsProgress').style.color = '#10b981';
-      $('imsProgress').textContent = '✅ FBR installer launched — complete it, activate the IMS app, then press Re-check.';
+      $('imsProgress').textContent = '✅ FBR installer launched — complete it and activate IMS. This screen checks again automatically.';
     }
   });
 

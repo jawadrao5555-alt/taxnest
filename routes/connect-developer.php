@@ -2,8 +2,24 @@
 
 use App\Http\Controllers\ConnectDeveloperPortalController;
 use App\Http\Controllers\ConnectDeveloperReadinessController;
+use App\Http\Controllers\ConnectProductionOnboardingController;
 use App\Http\Middleware\ConnectDeveloperPreview;
 use Illuminate\Support\Facades\Route;
+
+Route::prefix('connect/developer/production')->name('connect.developer.production.')
+    ->middleware(['auth:web', 'company', 'throttle:30,1,connect-production-owner'])
+    ->controller(ConnectProductionOnboardingController::class)->group(function (): void {
+        Route::get('/', 'branches')->name('branches');
+        Route::get('{branch}', 'branch')->whereNumber('branch')->name('branch');
+        Route::post('{branch}/requests', 'propose')->whereNumber('branch')->name('propose');
+        Route::post('{branch}/requests/{id}/withdraw', 'withdraw')->whereNumber('branch')->whereUuid('id')->name('withdraw');
+    });
+Route::prefix('admin/connect/production-keys')->name('connect.developer.production.admin.')
+    ->middleware(['admin.auth', 'throttle:30,1,connect-production-review'])
+    ->controller(ConnectProductionOnboardingController::class)->group(function (): void {
+        Route::get('/', 'queue')->name('queue');
+        Route::post('{id}/{decision}', 'review')->whereUuid('id')->whereIn('decision', ['approve', 'decline'])->name('review');
+    });
 
 Route::middleware(ConnectDeveloperPreview::class)->group(function (): void {
     Route::get('/connect/developer', ConnectDeveloperPortalController::class)

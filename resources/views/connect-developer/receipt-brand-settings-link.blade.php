@@ -1,5 +1,6 @@
 @php
-    $connectArtwork = \App\Services\TaxNestConnect\ReceiptBrand::available();
+    $artworkEnvironment = \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment();
+    $connectArtwork = isset($company) && $artworkEnvironment && \App\Services\TaxNestConnect\ReceiptBrand::workspaceEntitled($company, $artworkEnvironment);
     $connectDomains = ($collectionWorkspace ?? false) && \App\Services\TaxNestConnect\CustomDomainEnrollment::available();
 @endphp
 @if (($connectArtwork || $connectDomains) && isset($company)
@@ -10,7 +11,7 @@
         <p>Select a branch to manage its private Connect sandbox receipts.</p>
     @else
         @if ($connectArtwork)
-            <p><a class="underline" href="{{ route('connect.receipt-brand.'.$panel.'.owner') }}">Review this branch’s Connect sandbox receipt artwork</a></p>
+            <p><a class="underline" href="{{ route('connect.receipt-brand.'.$panel.'.owner') }}">Review this branch’s Connect {{ $artworkEnvironment === 'sandbox' ? 'sandbox ' : '' }}receipt artwork</a></p>
         @endif
         @if ($connectDomains)
             <p><a class="underline" href="{{ route($panel.'.connect.domains.index', $currentBranchId) }}">Manage this branch’s private Connect sandbox receipt domains</a></p>

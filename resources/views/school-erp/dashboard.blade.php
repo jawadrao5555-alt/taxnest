@@ -21,10 +21,10 @@
         </form>
     @endif
 
-    @if($canManage && $campusId && \App\Services\TaxNestConnect\ReceiptBrand::available()
-        && \App\Services\TaxNestConnect\ReceiptBrand::entitled($company) && !session()->has('impersonation')
+    @php($artworkEnvironment = $canManage && $campusId ? \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment() : null)
+    @if($artworkEnvironment && \App\Services\TaxNestConnect\ReceiptBrand::workspaceEntitled($company, $artworkEnvironment) && !session()->has('impersonation')
         && !session()->has(\App\Services\ConsultantService::SESSION_KEY))
-        <p><a class="underline" href="{{ route('connect.receipt-brand.schoolerp.owner', $campusId) }}">Review this campus’s Connect sandbox receipt artwork</a></p>
+        <p><a class="underline" href="{{ route('connect.receipt-brand.schoolerp.owner', $campusId) }}">Review this campus’s Connect {{ $artworkEnvironment === 'sandbox' ? 'sandbox ' : '' }}receipt artwork</a></p>
     @endif
 
     @if($canWrite && $canManage)

@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "2ff2b2424675d676b5abf498025eb6453f9f69f9",
-  "reason": "Keep the existing notice deferred during the release branch eligibility update."
+  "base": "8e6b5d68ae774a132fedacfef5e693f9c5f00742",
+  "reason": "The private Connect artwork review workspace is disabled by default and awaits separate activation. Keep the existing Admin-only notice deferred."
 }

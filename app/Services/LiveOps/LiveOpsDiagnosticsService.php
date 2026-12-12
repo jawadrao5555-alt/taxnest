@@ -798,7 +798,8 @@ class LiveOpsDiagnosticsService
             // Legacy schemas/ranges must not erase the other diagnostic signals or leak SQL.
             $dayClose = ['coverage' => ['status' => 'UNAVAILABLE', 'complete' => false, 'reason' => 'Saved cash evidence could not be read. No balance conclusion is available.'], 'records' => []];
         }
-        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment($dayClose);
+        $salesEvidence = app(SalesEvidence::class)->read([$companyId], $from, $to)[$companyId];
+        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment($dayClose, 'pos', $salesEvidence);
 
         return [
             'company' => $company['company'],
@@ -817,7 +818,7 @@ class LiveOpsDiagnosticsService
             'likely_root_cause' => $likely,
             'recommended_fix' => $recommend,
             'day_close' => $dayClose,
-            'sales_evidence' => app(SalesEvidence::class)->read([$companyId], $from, $to)[$companyId],
+            'sales_evidence' => $salesEvidence,
             'coverage' => $coverage,
             'remediation_note' => 'Diagnosis never executes fixes. Owner must explicitly approve a low/medium allow-listed remediation.',
         ];
@@ -1237,7 +1238,7 @@ class LiveOpsDiagnosticsService
         $operationalOverall = $overall;
         // Fleet Daily Ops must expose the unmeasured SaaS families too; POS
         // cards alone are not a platform-wide coverage assessment.
-        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment(null, null);
+        $coverage = app(\App\Services\Reporting\DiagnosticCoverage::class)->assessment(null, null, array_merge([], ...array_column($cards, 'sales_evidence')));
         if ($overall['status'] === 'GREEN') {
             $overall['status'] = 'PARTIAL';
         }

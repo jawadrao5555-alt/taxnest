@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "2ff2b2424675d676b5abf498025eb6453f9f69f9",
-  "reason": "Keep the existing notice deferred during the Legacy Agent download label update."
+  "base": "295a4b0bd51a2df342cc3745d299f0f631544953",
+  "reason": "Keep the tutorial captions notice in Admin review; do not publish a customer announcement automatically."
 }

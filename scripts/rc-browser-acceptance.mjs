@@ -1,3 +1,4 @@
+import { verifyAdminShellLayouts, verifyAdminShellWorkflowPages } from './lib/admin-shell-layouts.mjs';
 import { verifyAdminControlContrast } from './lib/admin-controls-contrast.mjs';
 import {pilotFiscalControlWorkflow} from './lib/pilot-fiscal-control-browser.mjs';
 import { prospectivePolicyWorkflow } from './lib/prospective-policy-browser.mjs';
@@ -8,6 +9,7 @@ import { aiUsageWorkflow } from './lib/ai-usage-browser.mjs';
 import { privateProfileWorkflow } from './lib/private-profile-browser.mjs';
 import { initializeSyntheticPixels } from './lib/synthetic-pixel-capture.mjs';
 import { madadgarReadWorkflow } from './lib/madadgar-read-browser.mjs';
+import { verifyUrduTutorial } from './lib/tutorial-playback-browser.mjs';
 import { greetingTutorialWorkflow } from './lib/greeting-tutorial-browser.mjs';
 import { diInventoryWorkflow } from './lib/di-inventory-browser.mjs';
 import { reviewedDeviceProofWorkflow } from './lib/reviewed-device-proof-browser.mjs';
@@ -1382,6 +1384,7 @@ async function liveOpsReadability(page,t,v) {
   await page.goto(baseUrl+'/admin/live-ops',{waitUntil:'domcontentloaded'});
   const root=page.locator('.tn-live-ops');
   await root.waitFor({state:'attached'});
+  await verifyAdminShellLayouts(page, v.width);
   const saved=await page.evaluate(()=>({theme:getAdminTheme(),dark:document.documentElement.classList.contains('dark')}));
   try {
     for(const theme of ['indigo','emerald','cyan','rose','amber','purple'])for(const dark of [false,true]) {
@@ -1609,6 +1612,12 @@ async function workflow(page,t,v,diagnostics) {
   if(t.expenseCases)return platformExpenseWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
   if(t.diReadCases)return diBoundedReadWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
   if(t.privateProfileCases)return privateProfileWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
+  if (t.tutorialPlayback) {
+    await page.goto(baseUrl+t.paths[0]+'?q='+encodeURIComponent(t.tutorialPlayback), {waitUntil:'domcontentloaded'});
+    await dismiss(page);
+    await verifyUrduTutorial(page, t.tutorialPlayback, () => saveEvidenceScreenshot(page, t.name+'-'+v.width));
+    return pass(t.name+'/'+v.width+': synthetic video played with an active Urdu cue');
+  }
   if(t.greetingCases)return greetingTutorialWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.diInventoryCases)return diInventoryWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.restoreSessionBoundary)return restoreSessionBoundaryWorkflow(page,t,v,{baseUrl,login,saveEvidenceScreenshot,pass});
@@ -1624,6 +1633,7 @@ async function workflow(page,t,v,diagnostics) {
   if(t.riderRealtime)return riderRealtimeWorkflow(page,t,v);
   if(t.liveOpsReadability) {
     await liveOpsReadability(page,t,v);
+    await verifyAdminShellWorkflowPages(page, v.width, baseUrl);
     return liveOpsProductDiagnostics(page,t,v);
   }
   if (t.companyDirectoryContrast) {

@@ -80,19 +80,21 @@ final class DiagnosticCoverage
                 'An available operation covers only part of its feature family. No seven-day durable retention guarantee is established here.']];
     }
 
-    public function assessment(?array $dayClose = null, ?string $product = 'pos'): array
+    public function assessment(?array $dayClose = null, ?string $product = 'pos', array $salesEvidence = []): array
     {
         $features = $this->features($product);
         foreach ($features as &$feature) {
             $feature['result'] = $feature['operation'] ? 'PARTIAL' : 'NOT_IMPLEMENTED';
             if ($feature['id'] === 'pos.day_close') {
                 $feature['result'] = $dayClose['coverage']['status'] ?? 'UNAVAILABLE';
+                // A reconciled bill total is only one part of the Day Close family.
+                $feature['verified_pra_day_close_scopes'] = array_sum(array_column($salesEvidence, 'verified_pra_day_close_scopes'));
             }
         }
         unset($feature);
 
         return ['status' => 'PARTIAL', 'complete' => false, 'registered_feature_families' => count($features),
-            'fully_checked_features' => 0, 'retention_verified' => false, 'features' => $features,
+            'fully_checked_features' => count(array_filter($features, fn ($feature) => $feature['result'] === 'COMPLETE' && $feature['retention_verified'])), 'retention_verified' => false, 'features' => $features,
             'reason' => 'Partial operational samples, retained print attempts and independently compared cash sources are available through scoped reports. Deleted evidence, all features, installed rollout and seven-day completeness are not fully checked.'];
     }
 

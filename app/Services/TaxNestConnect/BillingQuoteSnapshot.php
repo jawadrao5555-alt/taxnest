@@ -7,6 +7,12 @@ final class BillingQuoteSnapshot
     public const WHITE_LABEL = 'white_label';
     public const SERVICES = ['fbr_pos_ims', 'fbr_di', 'pra_eims', self::WHITE_LABEL];
 
+    public static function payable(array $terms): bool
+    {
+        return $terms['currency'] === 'PKR' && is_int($terms['quoted_total_minor'])
+            && $terms['quoted_total_minor'] > 0;
+    }
+
     /** JSON engines may normalize ordering and whitespace. Verify v1 logical bytes. */
     public static function verified(object $quote): ?array
     {

@@ -19,6 +19,7 @@ class TutorialAccessibilityMetadataTest extends TestCase
     protected function tearDown(): void
     {
         @unlink(public_path('videos/synthetic-accessibility-test.mp4'));
+        @unlink(public_path('videos/synthetic-accessibility-test.vtt'));
         parent::tearDown();
     }
 
@@ -42,6 +43,13 @@ class TutorialAccessibilityMetadataTest extends TestCase
         $this->assertFalse($v->show_public);
         $this->assertSame('admin', $v->min_role);
         $this->actingAs($admin, 'admin')->postJson('/admin/tutorial-videos/'.$v->id.'/metadata', ['caption_path' => 'https://external.example/video.vtt', 'superseded' => false])->assertUnprocessable();
+
+        $captionPath = '/videos/synthetic-accessibility-test.vtt';
+        file_put_contents(public_path(ltrim($captionPath, '/')), 'not a WebVTT track');
+        $this->actingAs($admin, 'admin')->postJson('/admin/tutorial-videos/'.$v->id.'/metadata', [
+            'caption_path' => $captionPath, 'caption_language' => 'ur', 'superseded' => false,
+        ])->assertUnprocessable();
+        $this->assertNull($v->fresh()->caption_path);
     }
 
     public function test_metadata_view_escapes_transcript_and_preserves_missing_caption_truth(): void
@@ -52,5 +60,95 @@ class TutorialAccessibilityMetadataTest extends TestCase
         $this->assertStringContainsString('&lt;script&gt;', $html);
         $this->assertStringContainsString('test-build', $html);
         $this->assertStringContainsString('Captions pending',$html);
+    }
+
+    public function test_captions_scan_past_long_notes_without_treating_comments_as_cues(): void
+    {
+        $path = '/videos/synthetic-accessibility-test.vtt';
+        $file = public_path(ltrim($path, '/'));
+        $video = new TutorialVideo(['caption_path' => $path, 'caption_language' => 'ur']);
+        $timing = '00:00.000 --> 00:02.000';
+        $prefix = "WEBVTT\n\nNOTE ".str_repeat('x', 8400)."\n\n";
+        foreach ([
+            [$prefix.$timing."\nExample", true],
+            [$prefix.$timing."\n\n", false],
+            ["WEBVTT\n\nNOTE comment\n".$timing."\nExample\n", false],
+            ["WEBVTT\r\ridentifier\r".$timing."\rExample", true],
+            ["WEBVTT\n\n".$timing."\n".str_repeat(' ', 70000).'Example', true],
+            ["WEBVTT\n\n".$timing."\n".str_repeat(' ', 70000), false],
+            ["WEBVTT\n\nREGION\n".$timing."\nExample", false],
+            ["WEBVTT\n\nSTYLE\n".$timing."\nExample", false],
+            ["WEBVTT\n\nSTYLE example identifier\n".$timing."\nExample", true],
+            ["WEBVTT\n\n00:00.000".str_repeat(' ', 70000)."--> 00:02.000 position:50%\nExample", true],
+            ["WEBVTT\n\n".$timing."\n".str_repeat('x', 70000)." --> invalid", false],
+            // The first CRLF straddles a read boundary.
+            ['WEBVTT '.str_repeat('x', 8184)."\r\n\r\n".$timing."\r\nExample", true],
+        ] as [$contents, $expected]) {
+            file_put_contents($file, $contents);
+            $this->assertSame($expected, $video->hasAvailableCaptions());
+        }
+    }
+
+    public function test_public_tutorial_reports_captions_pending_if_a_saved_track_file_disappears(): void
+    {
+        $captionPath = '/videos/synthetic-accessibility-test.vtt';
+        $file = public_path(ltrim($captionPath, '/'));
+        file_put_contents($file, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic caption\n");
+        TutorialVideo::create([
+            'slug' => 'synthetic-caption-availability',
+            'title' => 'Synthetic Caption Availability',
+            'product' => 'nestpos',
+            'category' => 'billing',
+            'video_url' => '/videos/synthetic-accessibility-test.mp4',
+            'caption_path' => $captionPath,
+            'caption_language' => 'ur',
+            'transcript' => 'Synthetic transcript stays available.',
+            'is_published' => true,
+            'show_public' => true,
+            'controls_applied' => true,
+        ]);
+
+        $url = '/tutorials?q=Synthetic%20Caption%20Availability';
+        $pending = 'Captions abhi faraham nahin kiye gaye.';
+        $this->get($url)->assertOk()
+            ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
+            ->assertDontSee($pending);
+
+        file_put_contents($file, "WEBVTT\n\n");
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+        file_put_contents($file, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n\n");
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+        file_put_contents($file, '');
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+        file_put_contents($file, 'not a WebVTT track');
+        $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+
+        foreach ([
+            '00:00:59.000 --> 00:00:99.000',
+            '00:59:59.000 --> 00:60:00.000',
+            '00:00:02.000 --> 00:00:01.000',
+            '00:00:01.000 --> 00:00:01.000',
+            '100000000000000000000:00:00.000 --> 99999999999999999999:59:59.999',
+        ] as $timing) {
+            file_put_contents($file, "WEBVTT\n\n{$timing}\nSynthetic caption\n");
+            $this->get($url)->assertOk()->assertSee($pending)->assertDontSee($captionPath);
+        }
+
+        file_put_contents($file, "WEBVTT\n\n99999999999999999999:59:59.999 --> 100000000000000000000:00:00.000\nSynthetic caption\n");
+        $this->get($url)->assertOk()
+            ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
+            ->assertDontSee($pending);
+
+        file_put_contents($file, "WEBVTT\n\n00:02.000 --> 00:01.000\nReversed cue\n\n00:59.999 --> 000:01:00.000 position:50%\nValid cue\n");
+        $this->get($url)->assertOk()
+            ->assertSee('<track kind="captions" src="'.$captionPath.'" srclang="ur"', false)
+            ->assertDontSee($pending);
+
+        unlink($file);
+        $this->get($url)->assertOk()
+            ->assertSee('Synthetic Caption Availability')
+            ->assertSee('Synthetic transcript stays available.')
+            ->assertSee($pending)
+            ->assertDontSee($captionPath);
     }
 }

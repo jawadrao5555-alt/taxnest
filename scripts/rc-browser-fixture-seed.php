@@ -1200,9 +1200,19 @@ foreach ([1366, 390] as $width) {
 }
 // Keep synthetic media in existing disposable storage, never mutate committed public/videos.
 File::ensureDirectoryExists(storage_path('app/public/rc-browser-tutorials'));
-File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.mp4'), 'synthetic file placeholder; never played');
-File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.vtt'), "WEBVTT\n\n00:00.000 --> 00:01.000\nSynthetic caption fixture\n");
-\App\Models\TutorialVideo::create(['slug'=>'rc-onboarding-synthetic','product'=>'di','title'=>'Synthetic searchable guide','description'=>'Synthetic accessibility acceptance only','video_url'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.mp4','category'=>'shuruat','is_published'=>true,'show_public'=>true,'controls_applied'=>true,'caption_path'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.vtt','caption_language'=>'en','transcript'=>'Synthetic transcript only','release_version'=>'synthetic-build','reviewed_on'=>'2026-01-01']);
+File::copy(base_path('tests/Fixtures/media/tutorial-playback.webm'), storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.webm'));
+File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.vtt'),
+    "WEBVTT\n\nNOTE ".str_repeat('x', 8400)."\n\n00:00.000 --> 00:03.900\nیہ تربیتی ویڈیو ہے۔\n");
+foreach (['di'=>'Synthetic searchable guide', 'nestpos'=>'Synthetic PRA playback', 'fbrpos'=>'Synthetic FBR playback'] as $product=>$title) {
+    \App\Models\TutorialVideo::create([
+        'slug'=>'rc-onboarding-synthetic-'.$product, 'product'=>$product, 'title'=>$title,
+        'description'=>'Synthetic accessibility acceptance only', 'category'=>'shuruat',
+        'video_url'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.webm',
+        'caption_path'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.vtt', 'caption_language'=>'ur',
+        'is_published'=>true, 'show_public'=>$product==='di', 'controls_applied'=>true,
+        'transcript'=>'Synthetic transcript only', 'release_version'=>'synthetic-build', 'reviewed_on'=>'2026-01-01',
+    ]);
+}
 // Synthetic state fixtures only: no fiscal transport is invoked or configured.
 $diInventoryCases=[];
 foreach ([1366,390] as $width) {
@@ -1434,6 +1444,12 @@ $fixture = [
             'paths' => ['/pos/printer-settings'], 'markers' => ['Delayed print queue', 'Synthetic delayed queue', 'No document; no print submitted', 'Accepted by Windows; paper not verified']],
         ['name' => 'hotel-owner', 'login' => $hotelOwner->email, 'password' => $password, 'loginPath' => '/pos/login', 'paths' => ['/pos/hotel'], 'markers' => ['Hotel front desk'], 'usableSelectors' => ['[data-hotel-desk-menu="1"] a[data-hotel-desk-link="checkin"]', '[data-hotel-reception-summary="1"]', '[data-hotel-room-check-in]']],
         ['name' => 'pra-topnav', 'login' => $hotelOwner->email, 'password' => $password, 'loginPath' => '/pos/login', 'paths' => ['/pos/invoice/create'], 'markers' => ['Current Order'], 'mainMarkers' => ['Current Order'], 'topNavPanel' => 'pra', 'topNavFactory' => 'restaurantPos'],
+        ['name'=>'tutorial-playback-public', 'login'=>$greetingCases[1366]['login'], 'password'=>$password, 'loginPath'=>'/login',
+            'paths'=>['/tutorials'], 'tutorialPlayback'=>'Synthetic searchable guide'],
+        ['name'=>'tutorial-playback-pra', 'login'=>$hotelOwner->email, 'password'=>$password, 'loginPath'=>'/pos/login',
+            'paths'=>['/pos/tutorials'], 'tutorialPlayback'=>'Synthetic PRA playback'],
+        ['name'=>'tutorial-playback-fbr', 'login'=>$fiscalUser->email, 'password'=>$password, 'loginPath'=>'/fbr-pos/login',
+            'paths'=>['/fbr-pos/tutorials'], 'tutorialPlayback'=>'Synthetic FBR playback'],
         ['name' => 'pra-inventory-navigation', 'login' => $inventoryOwner->email, 'password' => $password, 'loginPath' => '/pos/login', 'paths' => ['/pos/inventory'], 'markers' => ['Inventory Dashboard']],
         ['name' => 'pra-admin-view-topnav', 'login' => $admin->email, 'password' => $password, 'loginPath' => '/admin/login', 'submitPath' => "/admin/companies/{$hotel->id}", 'submitSelector' => 'form[action$="/impersonate"]:has(input[name="mode"][value="view"])', 'paths' => ['/pos/invoice/create'], 'markers' => ['Current Order'], 'mainMarkers' => ['Current Order'], 'topNavPanel' => 'pra', 'topNavFactory' => 'restaurantPos'],
         ['name' => 'pra-admin-manage-topnav', 'login' => $admin->email, 'password' => $password, 'loginPath' => '/admin/login', 'submitPath' => "/admin/companies/{$hotel->id}", 'submitSelector' => 'form[action$="/impersonate"]:has(input[name="mode"][value="full"])', 'paths' => ['/pos/invoice/create'], 'markers' => ['Current Order'], 'mainMarkers' => ['Current Order'], 'topNavPanel' => 'pra', 'topNavFactory' => 'restaurantPos'],

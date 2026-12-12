@@ -93,8 +93,9 @@ final class QuoteController
         ];
         $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
         $requestId = strtolower($input['request_id']);
+        $discountField = $request->routeIs('admin.connect.billing.quotes.save-form') ? 'discount_pkr' : 'discount_minor';
 
-        return DB::transaction(function () use ($company, $actor, $snapshot, $encoded, $requestId) {
+        return DB::transaction(function () use ($company, $actor, $snapshot, $encoded, $requestId, $discountField) {
             // Lock the canonical tenant once to serialize quote creation. The unique
             // constraint is an independent safeguard; no subscription rows are written.
             Company::query()->whereKey($company)->lockForUpdate()->firstOrFail();
@@ -106,6 +107,10 @@ final class QuoteController
                     'This request ID was already used for different quote terms.');
 
                 return $this->privateResponse($saved);
+            }
+
+            if (! BillingQuoteSnapshot::payable($snapshot)) {
+                throw ValidationException::withMessages([$discountField => 'The discount must leave at least PKR 0.01 payable.']);
             }
 
             $today = today();
@@ -168,7 +173,7 @@ final class QuoteController
             'quote_state' => $offer['terms']['expires_on'] < today()->toDateString() ? 'expired' : 'valid',
             'existing_product_subscription' => ['phase' => $phase, 'changed' => false],
             'connect_entitlement' => ['service' => $service, 'status' => $entitlementStatus],
-            'activation' => BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true
+            'activation' => $offer['activation'] === 'review_required'
                 ? ['status' => 'review_required', 'review_url' => route('admin.connect.billing.proof.show', [$company, $reference])]
                 : [
                 'status' => 'blocked',
@@ -196,7 +201,8 @@ final class QuoteController
             'reference' => $row->reference,
             'terms' => $terms,
             'created_at' => $row->created_at,
-            'activation' => BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true
+            'activation' => BillingQuoteSnapshot::payable($terms) && BankTransferClaim::enabled()
+                && config('taxnest-connect-billing.activation_enabled') === true
                 ? 'review_required' : 'not_available',
         ];
     }

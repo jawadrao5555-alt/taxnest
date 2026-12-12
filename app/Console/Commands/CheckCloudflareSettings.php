@@ -63,6 +63,12 @@ class CheckCloudflareSettings extends Command
 
     public function handle(): int
     {
+        if (! config('services.cloudflare.monitoring_enabled')) {
+            $this->warn('Skipped — Cloudflare monitoring is disabled.');
+
+            return self::INVALID;
+        }
+
         $token = (string) config('services.cloudflare.api_token', '');
         $zoneId = (string) config('services.cloudflare.zone_id', '');
 

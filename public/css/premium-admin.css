@@ -892,3 +892,31 @@ body.admin-themed main .tn-website-clients .tn-website-client-field {
 @media (prefers-reduced-motion: reduce) {
     .tn-admin-sidebar { transition: none; }
 }
+
+/* Live Ops reports must carry their foreground and surface together. */
+.tn-ops-report {
+    --ops-edge:#64748b; --ops-link:#3730a3; --ops-good:#065f46;
+    --ops-warn:#78350f; --ops-bad:#991b1b; --ops-good-bg:#ecfdf5;
+    --ops-warn-bg:#fffbeb; --ops-bad-bg:#fef2f2;
+    background:var(--tn-surface); color:var(--tn-ink); color-scheme:light;
+}
+html.dark .tn-ops-report {
+    --ops-edge:#94a3b8; --ops-link:#c7d2fe; --ops-good:#a7f3d0;
+    --ops-warn:#fde68a; --ops-bad:#fecaca; --ops-good-bg:#082f25;
+    --ops-warn-bg:#3d2807; --ops-bad-bg:#3f1720; color-scheme:dark;
+}
+.tn-ops-report .tn-ops-muted { color:var(--tn-muted); }
+.tn-ops-report .tn-ops-link { color:var(--ops-link); }
+.tn-ops-report :is(.tn-ops-good,.tn-ops-status-good) { color:var(--ops-good); }
+.tn-ops-report :is(.tn-ops-warn,.tn-ops-status-warn) { color:var(--ops-warn); }
+.tn-ops-report :is(.tn-ops-bad,.tn-ops-status-bad) { color:var(--ops-bad); }
+.tn-ops-report .tn-ops-status-good { background:var(--ops-good-bg); }
+.tn-ops-report .tn-ops-status-warn { background:var(--ops-warn-bg); }
+.tn-ops-report .tn-ops-status-bad { background:var(--ops-bad-bg); }
+.tn-ops-report :is(.tn-ops-line,.tn-ops-inset,.tn-ops-status-good,.tn-ops-status-warn,.tn-ops-status-bad) { border-color:var(--ops-edge); }
+.tn-ops-report .tn-ops-inset { background:var(--tn-canvas); color:var(--tn-ink); }
+.tn-ops-report :is(input,select,textarea,option) { color:var(--tn-ink); background:var(--tn-surface); }
+.tn-ops-report :is(input,select,textarea) { border:1px solid var(--ops-edge); }
+.tn-ops-report :is(input,textarea)::placeholder { color:var(--tn-muted); opacity:1; }
+.tn-ops-report .tn-ops-action { color:#fff; background:#4338ca; }
+.tn-ops-report :is(a,button,summary,input,select,textarea):focus-visible { outline:3px solid var(--tn-focus); outline-offset:2px; }

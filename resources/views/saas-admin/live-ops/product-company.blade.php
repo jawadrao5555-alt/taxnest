@@ -50,6 +50,8 @@
             <p class="text-xs sm:col-span-2 lg:col-span-4">Branch/campus scopes supported business evidence. Counter scopes the Agent and printer card only; fiscal and billing evidence is never attributed to a counter unless its source retains that scope.</p>
         </form>
 
+        @include('saas-admin.live-ops.connect-inbox-evidence')
+
         @if($report['counter'])
             @php($counter = $report['counter'])
             <section class="space-y-2 rounded-lg border p-4" aria-labelledby="counter-evidence-heading">

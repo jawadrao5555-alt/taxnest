@@ -250,6 +250,64 @@ class ConnectResellerAccessTest extends TestCase
         self::assertSame(3, Franchise::count());
     }
 
+    public function test_production_requires_a_fresh_invitation_assignment_and_owner_consent(): void
+    {
+        $this->onboard();
+        $sandboxKey = $this->assignment();
+        $this->share($sandboxKey)->assertRedirect();
+        $this->names($this->a)->assertOk()->assertSee($this->branch->name);
+
+        $this->withSession(['_token' => 'production-reseller-fixture-token'])
+            ->withHeader('X-CSRF-TOKEN', 'production-reseller-fixture-token')
+            ->withHeader('X-Forwarded-Proto', 'https');
+        $this->app->instance('env', 'production');
+        try {
+            $directory = route('connect.reseller.admin');
+            $portal = route('connect.reseller.portal');
+            $consent = route('fbrpos.connect-partner.consent');
+            $this->actingAs($this->admin, 'admin')->getJson($directory)->assertNotFound();
+            $this->actingAs($this->owner, 'fbrpos')->getJson($consent)->assertNotFound();
+
+            config(['taxnest-connect-partner.reseller_production' => true]);
+            $this->names($this->a)->assertNotFound();
+            $this->getJson($portal)->assertNotFound();
+            $this->getJson(route('franchise.connect.customers'))->assertNotFound();
+            $this->share($sandboxKey)->assertConflict();
+            $this->share()->assertConflict();
+
+            $this->actingAs($this->admin, 'admin')->get($directory)->assertOk()->assertSee('Connect resellers');
+            $this->adminMove('invite', 0)->assertRedirect();
+            $this->actingAs($this->a, 'franchise')->get('/franchise/dashboard')
+                ->assertSee(route('connect.reseller.portal', [], false), false);
+            $this->get($portal)->assertOk()->assertSee('Accept reseller invitation')->assertDontSee('Profile approved');
+            $this->postJson(route('connect.reseller.accept'), ['generation' => 1])->assertConflict();
+            $this->postJson(route('connect.reseller.accept'), ['generation' => 2])->assertRedirect();
+            $this->adminMove('approve', 2)->assertRedirect();
+            $productionKey = $this->assignment(2);
+            self::assertNotSame($sandboxKey, $productionKey);
+            $this->names($this->a)->assertOk()->assertDontSee($this->branch->name);
+            $this->share($sandboxKey)->assertConflict();
+            $this->share($productionKey)->assertRedirect();
+            $this->names($this->a)->assertOk()->assertSee($this->branch->name)
+                ->assertDontSee($this->owner->email)->assertDontSee('Private street');
+            $this->names($this->b)->assertNotFound();
+
+            config(['taxnest-connect-partner.reseller_production' => false]);
+            $this->names($this->a)->assertNotFound();
+            $this->share($productionKey)->assertNotFound();
+            $this->actingAs($this->owner, 'fbrpos')->get($consent)->assertOk()->assertSee('Revoke branch consent');
+            $this->postJson(route('fbrpos.connect-partner.revoke', $this->branch->id))->assertRedirect();
+            $this->adminMove('revoke', 2)->assertRedirect();
+            $this->get($directory)->assertOk()->assertSee('Revoked');
+            config(['taxnest-connect-partner.reseller_production' => true]);
+            $this->names($this->a)->assertNotFound();
+            $this->assertDatabaseMissing('connect_partner_branch_grants', ['reseller_assignment_key' => $productionKey, 'revoked_at' => null]);
+            Http::assertNothingSent();
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+    }
+
     public function test_empty_rollback_and_reinstall_leave_historical_preview_consents_unchanged(): void
     {
         $this->share()->assertRedirect();

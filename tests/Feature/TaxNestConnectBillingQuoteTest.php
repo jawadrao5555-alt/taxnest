@@ -339,6 +339,64 @@ final class TaxNestConnectBillingQuoteTest extends TestCase
         return '/admin/connect/billing/companies/'.$company.'/quotes';
     }
 
+    public function test_new_bank_quote_must_have_a_positive_total(): void
+    {
+        config(['taxnest-connect-billing.enabled' => true]);
+        $this->actingAs($this->administrator('super_admin'), 'admin');
+        $company = Company::create(['name' => 'Synthetic payable quotes', 'ntn' => '9990631', 'product_type' => 'di']);
+        $path = $this->routeFor($company->id);
+        $offer = $this->offer();
+        $zero = array_replace($offer, ['discount_minor' => $offer['subtotal_minor']]);
+
+        $this->postJson($path, $zero)->assertUnprocessable()->assertJsonValidationErrors('discount_minor');
+        $save = route('admin.connect.billing.quotes.save-form', [$company->id]);
+        $form = $offer + ['subtotal_pkr' => '100.00', 'discount_pkr' => '100.00', 'overage_unit_pkr' => '0.50'];
+        $this->postJson($save, $form)->assertUnprocessable()->assertJsonValidationErrors('discount_pkr');
+        $this->assertDatabaseCount('connect_billing_quotes', 0);
+
+        $onePaisa = array_replace($offer, ['discount_minor' => $offer['subtotal_minor'] - 1]);
+        $reference = $this->postJson($path, $onePaisa)->assertCreated()
+            ->assertJsonPath('terms.quoted_total_minor', 1)->json('reference');
+        $this->postJson($path, $onePaisa)->assertOk()->assertJsonPath('reference', $reference);
+        $this->postJson($path, $zero)->assertConflict();
+        $this->assertDatabaseCount('payment_proofs', 0);
+    }
+
+    public function test_legacy_zero_quote_is_preserved_but_cannot_be_presented_for_payment(): void
+    {
+        config(['taxnest-connect-billing.enabled' => true, 'taxnest-connect-billing.purchase_enabled' => true,
+            'taxnest-connect-billing.activation_enabled' => true]);
+        $this->actingAs($this->administrator('super_admin'), 'admin');
+        $company = Company::create(['name' => 'Synthetic archived quote', 'ntn' => '9990632', 'product_type' => 'di',
+            'status' => 'approved', 'company_status' => 'active', 'onboarding_completed' => true]);
+        $path = $this->routeFor($company->id);
+        $offer = $this->offer();
+        $reference = $this->postJson($path, $offer)->assertCreated()->json('reference');
+        $record = fn () => DB::table('connect_billing_quotes')->where('reference', $reference);
+        $terms = json_decode($record()->value('snapshot'), true, flags: JSON_THROW_ON_ERROR);
+        $terms['quoted_total_minor'] = 0;
+        $terms['discount_minor'] = $offer['subtotal_minor'];
+        $snapshot = json_encode($terms, JSON_THROW_ON_ERROR);
+        $record()->update(['snapshot' => $snapshot, 'snapshot_hash' => hash('sha256', $snapshot)]);
+
+        $legacyOffer = array_replace($offer, ['discount_minor' => $terms['discount_minor']]);
+        $this->postJson($path, $legacyOffer)->assertOk()
+            ->assertJsonPath('reference', $reference)->assertJsonPath('activation', 'not_available');
+        $this->getJson($path.'/'.$reference.'/preflight')->assertOk()
+            ->assertJsonPath('quote.terms.quoted_total_minor', 0)
+            ->assertJsonPath('activation.status', 'blocked')->assertJsonMissingPath('activation.review_url');
+        $reviewUrl = route('admin.connect.billing.proof.show', [$company->id, $reference]);
+        $this->get(route('admin.connect.billing.quotes.manage', [$company->id]))->assertOk()
+            ->assertSee($reference)->assertDontSee($reviewUrl);
+
+        $owner = User::factory()->create(['company_id' => $company->id, 'role' => 'company_admin', 'is_active' => true]);
+        $this->actingAs($owner, 'web')->getJson('/di/connect/billing/quotes')
+            ->assertOk()->assertJsonCount(0, 'quotes');
+        $this->assertSame($snapshot, $record()->value('snapshot'));
+        $this->assertDatabaseCount('subscription_invoices', 0);
+        $this->assertDatabaseCount('scoped_product_entitlements', 0);
+    }
+
     public function test_admin_can_prepare_a_negotiated_pkr_quote_in_browser_without_charging_or_activating(): void
     {
         config(['taxnest-connect-billing.enabled' => true]);

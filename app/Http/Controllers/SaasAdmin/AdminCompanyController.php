@@ -299,16 +299,32 @@ class AdminCompanyController extends Controller
             $data['cnic'] = \App\Services\LoginIdentifierResolver::normalizeCnic($data['cnic']);
         }
 
-        $oldFranchiseId = $company->franchise_id;
-        $company->update($data);
-        // A pending review belongs to its original franchise. Reassignment
-        // requires a fresh review from the new partner, while the audit log
-        // still preserves the earlier decision.
-        if (array_key_exists('franchise_id', $data)
-            && (string) $oldFranchiseId !== (string) $company->franchise_id
-            && $company->status === 'pending'
-            && \Illuminate\Support\Facades\Schema::hasTable('franchise_company_approvals')) {
-            DB::table('franchise_company_approvals')->where('company_id', $company->id)->delete();
+        if (! array_key_exists('franchise_id', $data)) {
+            $company->update($data);
+        } else {
+            DB::transaction(function () use ($company, $data): void {
+                $current = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+                $priorPartner = $current->franchise_id;
+                $current->update($data);
+                if ((string) $priorPartner === (string) $current->franchise_id) {
+                    return;
+                }
+
+                // Moving a customer (including removing or restoring an assignment)
+                // never transfers the owner's earlier branch consent to that assignment.
+                if (\Illuminate\Support\Facades\Schema::hasTable('connect_partner_branch_grants')) {
+                    $count = DB::table('connect_partner_branch_grants')->where('company_id', $current->id)
+                        ->whereNull('revoked_at')->update(['revoked_at' => now()]);
+                    if ($count) {
+                        AdminAuditLog::log(auth('admin')->id(), 'Connect partner consent revoked on reassignment',
+                            'Company', $current->id, ['revoked_grants' => $count]);
+                    }
+                }
+                if ($current->status === 'pending' && \Illuminate\Support\Facades\Schema::hasTable('franchise_company_approvals')) {
+                    DB::table('franchise_company_approvals')->where('company_id', $current->id)->delete();
+                }
+            }, 3);
+            $company->refresh();
         }
 
         AdminAuditLog::log(auth('admin')->id(), 'Company profile updated', 'Company', $id, ['name' => $company->name]);

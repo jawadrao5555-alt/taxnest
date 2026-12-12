@@ -15,9 +15,13 @@ assert(getStart >= 0 && saveStart > getStart && testStart > saveStart);
 const getBlock = main.slice(getStart, saveStart);
 const saveBlock = main.slice(saveStart, main.indexOf("ipcMain.handle('get-status'", saveStart));
 const testBlock = main.slice(testStart);
+const configuredStart = main.indexOf('onConfigured: config =>');
+const configuredBlock = main.slice(configuredStart, main.indexOf('\n  },\n});', configuredStart));
 
 assert(getBlock.includes('getMigratedAgentConfig()'));
 assert(saveBlock.includes('canonicalAgentServerUrl(config.serverUrl || DEFAULT_SERVER_URL)'));
+assert(saveBlock.includes('refreshConnectLocalCapabilities(scope)'));
+assert(configuredStart >= 0 && configuredBlock.includes('refreshConnectLocalCapabilities(scope)'));
 assert(testBlock.includes('canonicalAgentServerUrl(config.serverUrl || DEFAULT_SERVER_URL)'));
 assert(main.includes('const normalized = migrateAgentConfig(config).config || config || {}'));
 assert(preload.includes('onConfigAutofilled'));

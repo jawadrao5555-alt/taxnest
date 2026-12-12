@@ -66,7 +66,11 @@
     <div role="alert" class="mb-4 rounded-lg bg-red-100 text-red-900 p-4">{{ $errors->first() }}</div>
     @endif
     @include('saas-admin.companies.partials.account-overview')
-    @php($artworkEnvironment = auth('admin')->user()?->isSuperAdmin() ? \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment() : null)
+    @php
+        $artworkEnvironment = auth('admin')->user()?->isSuperAdmin()
+            ? \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment()
+            : null;
+    @endphp
     @if ($artworkEnvironment && !\App\Services\TaxNestConnect\ConnectOwner::delegatedSession()
         && \App\Services\TaxNestConnect\ReceiptBrand::workspaceEntitled($company, $artworkEnvironment))
         <section><h2>Connect {{ $artworkEnvironment === 'sandbox' ? 'sandbox ' : '' }}receipt artwork</h2>

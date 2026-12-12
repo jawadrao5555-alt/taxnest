@@ -21,7 +21,11 @@
         </form>
     @endif
 
-    @php($artworkEnvironment = $canManage && $campusId ? \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment() : null)
+    @php
+        $artworkEnvironment = $canManage && $campusId
+            ? \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment()
+            : null;
+    @endphp
     @if($artworkEnvironment && \App\Services\TaxNestConnect\ReceiptBrand::workspaceEntitled($company, $artworkEnvironment) && !session()->has('impersonation')
         && !session()->has(\App\Services\ConsultantService::SESSION_KEY))
         <p><a class="underline" href="{{ route('connect.receipt-brand.schoolerp.owner', $campusId) }}">Review this campus’s Connect {{ $artworkEnvironment === 'sandbox' ? 'sandbox ' : '' }}receipt artwork</a></p>

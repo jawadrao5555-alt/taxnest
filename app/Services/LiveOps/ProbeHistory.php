@@ -6,7 +6,7 @@ use Illuminate\Support\Carbon;
 
 final class ProbeHistory
 {
-    private const KINDS = ['OK', 'ORIGIN-UNVERIFIED', 'ORIGIN-DOWN', 'ORIGIN-TLS-INVALID', 'CLOUDFLARE-ORIGIN-LINK'];
+    private const KINDS = ['OK', 'ORIGIN-UNVERIFIED', 'ORIGIN-DOWN', 'ORIGIN-TLS-INVALID', 'CLOUDFLARE-ORIGIN-LINK', 'PUBLIC-PATH-FAILURE'];
 
     public function read(Carbon $from, Carbon $to, string $dir): array
     {

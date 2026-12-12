@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "8f92d7eb697acdff77e5c21369a112dd5703da4e",
-  "reason": "Internal desktop readiness and installer verification; do not publish a customer announcement automatically."
+  "base": "295a4b0bd51a2df342cc3745d299f0f631544953",
+  "reason": "Keep the tutorial captions notice in Admin review; do not publish a customer announcement automatically."
 }

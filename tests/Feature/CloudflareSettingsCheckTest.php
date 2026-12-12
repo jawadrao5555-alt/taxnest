@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\AdminUser;
+use Illuminate\Console\Scheduling\Schedule as ConsoleSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schedule;
 use Tests\TestCase;
 
 /**
@@ -30,6 +32,7 @@ class CloudflareSettingsCheckTest extends TestCase
         parent::setUp();
         config([
             'mail.default' => 'array',
+            'services.cloudflare.monitoring_enabled' => true,
             'services.cloudflare.api_token' => 'test-token',
             'services.cloudflare.zone_id' => 'zone123',
         ]);
@@ -39,6 +42,38 @@ class CloudflareSettingsCheckTest extends TestCase
             'password' => 'secret',
             'role' => 'super_admin',
         ]);
+    }
+
+    public function test_disabled_guard_skips_without_contacts_even_with_stored_credentials(): void
+    {
+        config([
+            'services.cloudflare.monitoring_enabled' => false,
+            'services.cloudflare.api_token' => 'test-token',
+            'services.cloudflare.zone_id' => 'zone123',
+        ]);
+        Http::fake();
+
+        $this->artisan('cloudflare:check-settings')
+            ->expectsOutput('Skipped — Cloudflare monitoring is disabled.')
+            ->assertExitCode(2);
+
+        Http::assertNothingSent();
+        $this->assertCount(0, $this->sentMessages());
+    }
+
+    public function test_only_provider_specific_jobs_require_opt_in(): void
+    {
+        foreach ([false, true] as $enabled) {
+            config(['services.cloudflare.monitoring_enabled' => $enabled]);
+            $schedule = new ConsoleSchedule();
+            Schedule::swap($schedule);
+            require base_path('routes/console.php');
+
+            $commands = collect($schedule->events())->pluck('command')->filter()->implode("\n");
+            $this->assertSame($enabled, str_contains($commands, 'cloudflare:check-rocket-loader'));
+            $this->assertSame($enabled, str_contains($commands, 'cloudflare:check-settings'));
+            $this->assertStringContainsString('site:uptime-watch', $commands);
+        }
     }
 
     private function sentMessages(): array

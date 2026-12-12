@@ -44,8 +44,8 @@ class TutorialVideoAdminController extends Controller
             'reviewed_on' => 'nullable|date_format:Y-m-d|before_or_equal:today',
             'superseded' => 'required|boolean',
         ]);
-        if (! empty($data['caption_path']) && (! is_file(public_path(ltrim($data['caption_path'], '/'))) || empty($data['caption_language']))) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['caption_path' => 'Choose an existing local VTT caption file and its language.']);
+        if (! empty($data['caption_path']) && ! (new TutorialVideo($data))->hasAvailableCaptions()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['caption_path' => 'Choose a readable local WebVTT caption file and its language.']);
         }
         $video->update($data); // Never alters publication, product, role or feature permissions.
 

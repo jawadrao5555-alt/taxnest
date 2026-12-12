@@ -53,6 +53,19 @@
                             </td>
                             <td>{{ $day['status'] }}</td>
                         </tr>
+                        @if(array_key_exists('verified_pra_day_close_scopes', $day))
+                            <tr><td colspan="5" class="pb-3">
+                                <strong>Verified PRA close scopes: {{ $day['verified_pra_day_close_scopes'] }}</strong>
+                                @if($day['pra_day_close_missing']) · Missing evidence: {{ $day['pra_day_close_missing'] }} @endif
+                                @foreach($day['pra_day_close'] as $scope)
+                                    <div>{{ $scope['branch_id'] ? 'Branch #'.$scope['branch_id'] : 'Company-wide / unassigned' }}
+                                        · {{ $scope['status'] }} · retained sales / net: {{ $scope['bill_count'] ?? '—' }} / {{ $money($scope['bill_net']) }}
+                                        · saved sales / net: {{ $scope['saved_count'] ?? '—' }} / {{ $money($scope['saved_net']) }}
+                                        @if($scope['reason']) · {{ $scope['reason'] }} @endif
+                                    </div>
+                                @endforeach
+                            </td></tr>
+                        @endif
                         @if(!empty($day['closing']))
                             <tr><td colspan="5" class="pb-3">Saved close ·
                                 @foreach($day['closing'] as $field => $value)

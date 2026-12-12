@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "8e6b5d68ae774a132fedacfef5e693f9c5f00742",
-  "reason": "Keep the existing Admin notice deferred while correcting Connect quote payment eligibility."
+  "base": "8f92d7eb697acdff77e5c21369a112dd5703da4e",
+  "reason": "Keep the tutorial captions notice in Admin review; do not publish a customer announcement automatically."
 }

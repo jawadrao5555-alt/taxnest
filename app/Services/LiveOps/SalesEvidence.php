@@ -21,6 +21,7 @@ final class SalesEvidence
             return [];
         }
         $range = [$from->toDateString(), $to->toDateString()];
+        $comparisons = app(PraDayCloseComparison::class)->read($ids, $range);
         $fields = [];
         $live = $closed = $receipts = $receiptDetails = $undatedReceipts = null;
         $receiptDrillDown = null;
@@ -33,7 +34,7 @@ final class SalesEvidence
         $receiptDetailsLimited = false;
         if (Schema::hasColumns('pos_transactions', ['company_id', 'status', 'total_amount', 'created_at'])) {
             $day = Schema::hasColumn('pos_transactions', 'business_date')
-                ? 'COALESCE(business_date, DATE(created_at))' : 'DATE(created_at)';
+                ? 'DATE(COALESCE(business_date, created_at))' : 'DATE(created_at)';
             $live = DB::table('pos_transactions')->whereIn('company_id', $ids)->where('status', 'completed')
                 ->whereBetween(DB::raw($day), $range)->groupBy('company_id', DB::raw($day))
                 ->selectRaw("company_id, $day as report_day, COUNT(*) as n, SUM(total_amount) as amount")->get();
@@ -43,8 +44,9 @@ final class SalesEvidence
             $extra = implode('', array_map(fn ($field) => ", MAX($field) as $field", $fields));
             // Multiple closes can overlap. Never combine shop and branch snapshots.
             $closed = DB::table('pos_day_close_reports')->whereIn('company_id', $ids)
-                ->whereBetween('report_date', $range)->groupBy('company_id', 'report_date')
-                ->selectRaw('company_id, report_date as report_day, COUNT(*) as copies, MAX(total_invoices) as n, MAX(total_amount) as amount'.$extra)->get();
+                ->where('report_date', '>=', $range[0])->where('report_date', '<', $to->copy()->addDay()->toDateString())
+                ->groupBy('company_id', DB::raw('DATE(report_date)'))
+                ->selectRaw('company_id, DATE(report_date) as report_day, COUNT(*) as copies, MAX(total_invoices) as n, MAX(total_amount) as amount'.$extra)->get();
         }
         if (Schema::hasColumns('pos_rider_settlements', ['company_id', 'business_date', 'panel', 'bill_count', 'total_amount'])) {
             $receipts = DB::table('pos_rider_settlements')->whereIn('company_id', $ids)->where('panel', 'pra')
@@ -203,18 +205,27 @@ final class SalesEvidence
                 $single = (int) ($c->copies ?? 0) === 1;
                 $count = $live === null ? null : (int) ($l->n ?? 0);
                 $amount = $live === null ? null : ($l ? $l->amount : 0);
+                $comparison = $comparisons['days'][$k] ?? [];
+                $results = array_column($comparison, 'status');
+                $verified = count(array_keys($results, 'Match', true));
                 $status = match (true) {
+                    in_array('Difference', $results, true) => 'PRA branch figures differ',
+                    $verified > 0 && $verified === count($results) => 'PRA scope figures agree',
+                    $comparison !== [] => 'Incomplete PRA scope evidence',
                     $closed === null || $live === null => 'Source unavailable',
                     ! $c => 'No saved close',
                     ! $single => 'Multiple closes, review branches',
                     ! isset($c->n, $c->amount, $amount) => 'Incomplete amounts',
                     ! $count && ((int) $c->n || (float) $c->amount) => 'Saved sales, no retained completed rows',
-                    $count !== (int) $c->n || round((float) $amount, 2) !== round((float) $c->amount, 2) => 'Figures differ',
-                    default => 'Figures agree',
+                    default => 'PRA comparison unavailable',
                 };
                 $out[$id][] = [
                     'day' => $day, 'status' => $status, 'rows' => $count, 'amount' => $amount,
                     'closed_bills' => $single ? $c->n : null, 'closed_amount' => $single ? $c->amount : null,
+                    'pra_day_close' => $comparison,
+                    'verified_pra_day_close_scopes' => $verified,
+                    'pra_day_close_missing' => $comparison === []
+                        ? ($comparisons['missing'] ?? 'No retained PRA bill or saved close for this business date.') : null,
                     'closing' => $single ? array_intersect_key((array) $c, array_flip($fields)) : [],
                     'receipts' => $receipts === null ? null : (int) ($r->n ?? 0),
                     'bill_entries' => $r?->bill_entries, 'received' => $r?->amount,

@@ -8,6 +8,12 @@ Owner decision recorded 12 December 2026, Pakistan time.
 - Keep V3 planning separate from implementation. New intake is not an instruction to begin held V3 work, merge to `main`, run Relay or deploy. Use normal owner approval gates for releases.
 - No closure or deletion of legacy branches until their requirements, replacement PRs, deployed proof and dependencies have been reconciled, and the owner approves the explicit deletion list. Do not create separate QA/staging.
 
+## Windows Agent parity
+
+Owner direction, 12 December 2026 PKT. Legacy Windows x86 and modern Windows x64 are two builds of the same TaxNest Agent. Keep the same user-facing billing, IMS discovery and recovery, receipts/printing, sync, status and security behavior wherever supported. When either build reports a bug, check both builds for the same root cause; implement and test the fix in both where affected. Keep shared logic and regression tests in one place, with only OS, installer and updater adapters separated.
+
+Keep independent package identities, version sequences, signatures/checksums under their approved policies, download links and update feeds. Do not rename existing install profiles, change device identity, copy credentials, or let one channel install the other. Verify clean install, supported upgrade/reinstall, scoped pairing continuity and rollback for each affected build on its exact source before release. Record, per build, whether it is affected, the running tests and release evidence. For a platform-specific exception, document the exact incompatibility, safe workaround and a tracked follow-up; do not mark the other build fixed without proof. Owner approval/Relay and post-deploy verification constraints remain in force. Do not provision a separate QA environment.
+
 ## Number register
 
 | Codex ID | GitHub PR | Purpose |

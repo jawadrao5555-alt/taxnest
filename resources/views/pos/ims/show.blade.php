@@ -2,6 +2,18 @@
 @section('title', 'PRA + FBR POS · IMS record')
 @section('content')
 @php($s=$record->snapshot)
+<div class="notice" data-ims-recovery-evidence="{{ $evidence }}">
+    <strong>Saved IMS recovery evidence:</strong>
+    @switch($evidence)
+        @case('never_claimed') No Agent claim in the saved queue history. This does not authorize a retry or a change of device. @break
+        @case('fiscal_accepted') Fiscal acceptance recorded. Do not resend. @break
+        @case('local_accepted') Local IMS accepted; central acceptance is not verified. Do not resend. @break
+        @case('linked_return') A linked return is recorded. Hold this original bill for reconciliation. @break
+        @case('branch_unverified') The original branch is not verified in this view. Hold for reconciliation. @break
+        @case('link_unverified') A return or correction link needs review. Hold for reconciliation. @break
+        @default Dispatch status is uncertain or evidence is incomplete. Check the original IMS route before taking action.
+    @endswitch
+</div>
 @if(isset($s['recovery']))<p class="notice">Original bill amounts were recovered from its stored line and payment facts, checked against the PRA-accepted bill. The original sale was not rewritten. Review this recovered snapshot before submission.</p>@endif
 <p class="notice"><strong>{{ strtoupper($record->environment) }} · {{ $record->connection_mode }}</strong> · The record's environment, POS ID and original sale remain fixed.</p>
 <div class="columns"><section class="card"><h2>{{ $s['invoice_number'] }}</h2><dl><dt>Payment</dt><dd>{{ $s['payment_method'] }}</dd><dt>Original PRA tax</dt><dd>{{ number_format($s['pra_tax'],2) }}</dd><dt>Original customer total</dt><dd>{{ number_format($s['total'],2) }}</dd><dt>PRA status</dt><dd>{{ $s['pra_status'] ?: 'Not reported' }}</dd><dt>PRA number</dt><dd>{{ $s['pra_number'] ?: 'None' }}</dd><dt>FBR POS result</dt><dd>{{ $record->state }}</dd><dt>IMS reference</dt><dd>{{ $record->fiscal_number ?: 'None' }}</dd></dl>

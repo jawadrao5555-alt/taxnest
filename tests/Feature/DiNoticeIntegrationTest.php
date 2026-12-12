@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\Concerns\ControlsSharedServiceNotice;
 use Tests\TestCase;
 
@@ -52,6 +53,9 @@ class DiNoticeIntegrationTest extends TestCase
     public function test_di_popup_waits_until_the_owner_can_acknowledge_it(): void
     {
         $this->withoutVite();
+        Http::fake([
+            'https://api.github.com/repos/jawadrao5555-alt/taxnest/releases/tags/pra-legacy-channel' => Http::response([], 404),
+        ]);
         $this->travelOutsideAnnouncementWindow();
         $company = Company::create(['name' => 'DI onboarding fixture', 'ntn' => 'TEST-DI-SETUP',
             'product_type' => 'di', 'company_status' => 'active', 'status' => 'approved',

@@ -30,6 +30,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'Legacy patch must be refreshed against the current agent' }
           git apply build/legacy-agent/agent.patch
           if ($LASTEXITCODE) { throw 'Legacy patch did not apply' }
+          # Preserve the already-shipped app identity and Windows profile on same-channel upgrades.
+          $manifest = Get-Content pra-agent/package.json -Raw | ConvertFrom-Json
+          if ($manifest.name -cne 'taxnest-pra-agent-win7-pilot' -or
+              $manifest.productName -cne 'TaxNest PRA Agent Legacy Pilot' -or
+              $manifest.build.productName -cne 'TaxNest PRA Agent Legacy Pilot' -or
+              $manifest.build.appId -cne 'com.taxnest.pra-agent.win7-pilot' -or
+              $manifest.build.nsis.deleteAppDataOnUninstall -ne $false) {
+            throw 'A legacy package must retain its installed identity and profile'
+          }
       - name: Test and build x86 installer and update metadata
         working-directory: pra-agent
         shell: pwsh
@@ -38,7 +47,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'npm ci failed' }
           npm audit --omit=dev --audit-level=high
           if ($LASTEXITCODE) { throw "Legacy runtime dependency audit failed" }
-          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/legacy-sale-route.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js
+          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/legacy-sale-route.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-badge-recovery.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js
           if ($LASTEXITCODE) { throw 'Legacy agent tests failed' }
 
       - name: Package legacy installer
@@ -74,13 +83,21 @@ jobs:
           $target = Join-Path $env:LOCALAPPDATA 'TaxNestLegacyUpgradeTest'
           $profile = Join-Path $env:APPDATA 'TaxNest PRA Agent Legacy Pilot'
           New-Item -ItemType Directory -Path $profile -Force | Out-Null
-          $marker = Join-Path $profile 'upgrade-test.marker'
-          Set-Content $marker 'preserve this profile'
+          $configPath = Join-Path $profile 'config.json'
+          if (Test-Path $configPath) { throw 'Installer regression requires a clean test profile' }
+          $deviceUid = 'dev-' + ('4' * 24)
+          # Fictional UID only: no pairing credentials or live connection.
+          @{ deviceUid = $deviceUid } | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM $configPath
+          $profileDigest = (Get-FileHash $configPath -Algorithm SHA256).Hash
           $installedAsar = Join-Path $target 'resources/app.asar'
-          foreach ($installer in @($old, $new.FullName)) {
+          foreach ($installer in @($old, $new.FullName, $new.FullName)) {
             $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -Wait -PassThru
             if ($process.ExitCode -ne 0 -or !(Test-Path $installedAsar)) { throw "Installer failed: $installer" }
-            if ((Get-Content $marker -Raw).Trim() -ne 'preserve this profile') { throw 'Upgrade removed the existing profile' }
+            if (!(Test-Path $configPath) -or
+                (Get-FileHash $configPath -Algorithm SHA256).Hash -cne $profileDigest -or
+                (Get-Content $configPath -Raw | ConvertFrom-Json).deviceUid -cne $deviceUid) {
+              throw 'Installer changed the existing fixture device UID or its profile'
+            }
           }
           $expected = (Get-FileHash pra-agent/dist-legacy-pilot/win-ia32-unpacked/resources/app.asar).Hash
           if ((Get-FileHash $installedAsar).Hash -ne $expected) { throw 'Installed upgrade does not match the candidate' }

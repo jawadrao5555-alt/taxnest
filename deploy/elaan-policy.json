@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "69d5cf027fb651d46c9a06e8a3a94069a523b5e5",
+  "base": "8e6b5d68ae774a132fedacfef5e693f9c5f00742",
   "reason": "Connect DI recovery is restricted to scoped keys. Keep the existing customer notice as an Admin draft."
 }

@@ -13,7 +13,6 @@ Owner decision recorded 12 December 2026, Pakistan time.
 | Codex ID | GitHub PR | Purpose |
 | --- | --- | --- |
 | CX-0001 | #629 | Planning transfer into Codex workspace only |
-
 | CX-0002 | [#636](https://github.com/jawadrao5555-alt/taxnest/pull/636) | Verified automatic IMS counter handover for PRA POS (Draft planning) |
 
 Next unassigned: **CX-0003**.

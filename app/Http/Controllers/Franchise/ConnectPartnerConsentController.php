@@ -44,7 +44,7 @@ final class ConnectPartnerConsentController extends Controller
         $fields = $request->validate(['partner_id' => ['required', 'integer', 'min:1'], 'assignment_key' => ['sometimes', 'uuid']]);
         $consent->change($owner, $branchId, (int) $fields['partner_id'], $fields['assignment_key'] ?? null);
 
-        return redirect()->route('fbrpos.connect-partner.consent')->with('status', isset($fields['assignment_key']) ? 'Branch name shared with the selected sandbox reseller.' : 'Branch consent recorded. Partner visibility is still off.');
+        return redirect()->route('fbrpos.connect-partner.consent')->with('status', isset($fields['assignment_key']) ? 'Branch name shared with the selected reseller.' : 'Branch consent recorded. Partner visibility is still off.');
     }
 
     public function revoke(Request $request, int $branchId, PartnerBranchConsent $consent): RedirectResponse
@@ -62,9 +62,10 @@ final class ConnectPartnerConsentController extends Controller
         $owner = auth('fbrpos')->user()?->fresh();
         abort_unless($owner instanceof User && ConnectOwner::account($owner, 'fbrpos'), 403);
 
-        $on = PartnerBranchConsent::enabled();
-        abort_unless($on || ($reviewOrRevoke && ResellerAccess::installed() && DB::table('connect_partner_branch_grants')
-            ->where('company_id', $owner->company_id)->whereNotNull('reseller_assignment_key')->exists()), 404);
+        $allowed = $reviewOrRevoke
+            ? app(PartnerBranchConsent::class)->canReview(Company::query()->findOrFail($owner->company_id))
+            : PartnerBranchConsent::disclosureEnabled();
+        abort_unless($allowed, 404);
 
         return $owner;
     }

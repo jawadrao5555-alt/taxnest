@@ -104,21 +104,24 @@ upgrade(){
     printf '%s\n' "PASS: native additive entitlement and Distribution rollback and reapply preserve legacy data"
     # The commercial and portal migrations have no real records on this disposable
     # upgrade. Use their actual batch because the legacy rollback rehearsal just ran.
-    local connect_files=(database/migrations/2027_01_01_000{148,149,150,151,152}_*.php)
+    local connect_files=(
+        database/migrations/2027_01_01_000{148,149,150,151,152}_*.php
+        database/migrations/2027_01_01_000156_scope_connect_reseller_profiles_by_environment.php
+    )
     local connect_paths=() path initial_batch tables columns trigger partner_table partner_columns artwork_owner
     local partner_path=database/migrations/2027_01_01_000153_create_connect_partner_art_delegations.php
     local completion_path=database/migrations/2027_01_01_000154_add_connect_di_usage_completions.php
     local completion_id=73422312 completion_columns proof_column
     [[ -f "$completion_path" ]] || fail missing-connect-di-completion-migration
     [[ -f "$partner_path" ]] || fail missing-connect-partner-art-migration
-    [[ ${#connect_files[@]} == 5 ]] || fail connect-migration-file-count
+    [[ ${#connect_files[@]} == 6 ]] || fail connect-migration-file-count
     for path in "${connect_files[@]}"; do [[ -f "$path" ]] || fail missing-connect-migration; connect_paths+=(--path="$path"); done
     initial_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='2027_01_01_000148_create_connect_developer_access'")"
     [[ "$initial_batch" =~ ^[1-9][0-9]*$ ]] || fail connect-upgrade-batch
     tables="SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('connect_developer_access','connect_developer_vendors','connect_developer_requests','connect_reseller_profiles','connect_reseller_assignments','connect_reseller_events','connect_usage_statements','connect_usage_settlements','connect_receipt_brand_versions','connect_custom_domains')"
-    columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME,COLUMN_NAME) IN (('connect_invoice_inbox','receipt_brand_snapshot'),('connect_bank_claims','usage_invoice_id'),('connect_partner_branch_grants','reseller_assignment_key'))"
+    columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME,COLUMN_NAME) IN (('connect_invoice_inbox','receipt_brand_snapshot'),('connect_bank_claims','usage_invoice_id'),('connect_partner_branch_grants','reseller_assignment_key'),('connect_reseller_profiles','access_environment'))"
     trigger="SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='connect_reseller_reassign'"
-    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-upgrade-incomplete
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 4 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-upgrade-incomplete
     completion_columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_invoice_admissions' AND COLUMN_NAME IN ('di_usage_completion_state','di_usage_completion_hash') AND IS_NULLABLE='YES'"
     [[ "$(mysql -N "$UPGRADE_DB" -e "$completion_columns")" == 2 ]] || fail incomplete-connect-di-completion-upgrade
     # Preserve an admission that predates completion metering. Either piece of
@@ -161,7 +164,7 @@ upgrade(){
     clean_php php artisan migrate --force --no-interaction "${connect_paths[@]}" --path="$partner_path" --path="$completion_path"
     [[ "$(mysql -N "$UPGRADE_DB" -e "$completion_columns")" == 2 && "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM connect_invoice_admissions WHERE inbox_id=$completion_id AND admitted_epoch=1700000000 AND identity_hash=REPEAT('b',64) AND di_usage_completion_state IS NULL AND di_usage_completion_hash IS NULL")" == 1 ]] || fail connect-di-completion-backfilled-or-lost-original
     [[ "$(mysql -N "$UPGRADE_DB" -e "$partner_table")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$partner_columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$artwork_owner")" == YES ]] || fail connect-partner-art-reapplication-incomplete
-    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-additive-reapplication-incomplete
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 4 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-additive-reapplication-incomplete
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     printf '%s\n' 'PASS: empty Connect portal, finance and white-label tables roll back and reapply with their columns and trigger while preserving legacy fixtures'
     clean_php php artisan migrate --force --no-interaction | grep -q 'Nothing to migrate' || fail non-idempotent-upgrade-migration

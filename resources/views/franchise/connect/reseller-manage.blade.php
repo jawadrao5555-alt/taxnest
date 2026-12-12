@@ -2,9 +2,9 @@
 <main class="mx-auto max-w-4xl space-y-5 p-6">
     <a class="underline" href="{{ route('connect.reseller.admin') }}">All resellers</a>
     <h1 class="text-2xl font-semibold">{{ $partner->name }}</h1>
-    <p>Sandbox reseller status <strong>{{ ucfirst($profile?->state ?? 'not invited') }}</strong></p>
+    <p>{{ app()->isProduction() ? 'Production' : 'Sandbox' }} reseller status <strong>{{ ucfirst($profile?->state ?? 'not invited') }}</strong></p>
     @php($on = \App\Services\TaxNestConnect\ResellerAccess::enabled())
-    @unless($on)<p>Sandbox disclosure is off. Existing permissions can still be revoked.</p>@endunless
+    @unless($on)<p>Reseller access is paused. Existing permissions can still be revoked.</p>@endunless
     <div class="flex flex-wrap gap-3">
         @foreach(['invite'=>'Invite franchise','approve'=>'Approve accepted invitation','revoke'=>'Revoke reseller access'] as $action=>$label)
             @if(($action==='invite' && $on && $partner->isActive() && in_array($profile?->state,[null,'revoked'],true))

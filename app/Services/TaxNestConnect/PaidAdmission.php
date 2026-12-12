@@ -55,6 +55,16 @@ final class PaidAdmission
             throw new DomainException('Connect credential scope is unavailable.');
         }
 
+        return $this->verifiedTerm($identity);
+    }
+
+    /** Verify the paid term without requiring a grant. The caller locks the current company first. */
+    public function verifiedTerm(InvoiceIdentity $identity): array
+    {
+        if (DB::transactionLevel() < 1 || $identity->environment !== 'production') {
+            throw new LogicException('Connect term verification requires a production scope and transaction.');
+        }
+
         $module = $identity->service === 'fbr_pos' ? 'fbr_pos_ims' : $identity->service;
         $epoch = now()->getTimestamp();
         $terms = ScopedProductEntitlement::query()->where('scope_type', 'company_installation')

@@ -18,6 +18,45 @@ final class ConnectAdminOverviewTest extends TestCase
 
     private const URL = '/admin/taxnest-connect';
 
+    public function test_di_readiness_shows_only_saved_company_scope_without_send_or_credential_disclosure(): void
+    {
+        $company = Company::create([
+            'name' => 'Fictional DI setup', 'ntn' => '4000090', 'product_type' => 'di',
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $other = Company::create(['name' => 'Other company', 'ntn' => '4000091', 'product_type' => 'pos']);
+        $company->forceFill([
+            'fbr_environment' => 'production',
+            'fbr_production_token' => 'synthetic-credential-must-not-render',
+            'fbr_production_url' => 'https://example.test/private-endpoint',
+            'token_expiry_date' => now('Asia/Karachi')->subDay()->toDateString(),
+        ])->save();
+        foreach ([[$company, 'Active DI branch', true], [$company, 'Inactive DI branch', false], [$other, 'Foreign branch', true]] as [$owner, $name, $active]) {
+            DB::table('branches')->insert(['company_id' => $owner->id, 'name' => $name, 'is_active' => $active]);
+        }
+
+        \Illuminate\Support\Facades\Http::fake();
+        $url = route('saas.admin.connect-di-readiness', $company);
+        $this->get($url)->assertRedirect();
+        $this->actingAs($this->admin('admin'), 'admin')->get($url)->assertForbidden();
+        $this->actingAs($this->admin('super_admin'), 'admin')->get($url)->assertOk()
+            ->assertViewHas('checks', [
+                'Approved and active DI company' => true,
+                'Active branch available' => true,
+                'Native DI environment set to production' => true,
+                'Official FBR production endpoint' => false,
+                'FBR production credential on file' => true,
+                'Saved token expiry has not passed' => false,
+            ])
+            ->assertSee('Active DI branch')->assertDontSee('Inactive DI branch')->assertDontSee('Foreign branch')
+            ->assertDontSee('synthetic-credential-must-not-render')->assertDontSee('private-endpoint')
+            ->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->getJson(route('saas.admin.connect-di-readiness', $other))->assertNotFound();
+        $this->postJson($url)->assertStatus(405);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
     public function test_only_the_super_admin_guard_can_use_the_connect_overview(): void
     {
         $this->get(self::URL)->assertRedirect();

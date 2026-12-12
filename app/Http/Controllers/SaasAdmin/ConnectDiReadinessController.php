@@ -1,0 +1,36 @@
+<?php
+
+namespace App\Http\Controllers\SaasAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Models\AdminUser;
+use App\Models\Company;
+use App\Services\PosTaxIntegrationEndpoints;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+
+final class ConnectDiReadinessController extends Controller
+{
+    public function __invoke(Request $request, Company $company): Response
+    {
+        AdminUser::requireSuperAdministrator();
+        abort_if($request->session()->has('impersonation'), 403);
+        abort_unless($company->product_type === 'di', 404);
+
+        $officialUrl = PosTaxIntegrationEndpoints::url('di', 'production');
+        $branches = $company->branches()->where('is_active', true)->orderBy('name')->get(['id', 'name']);
+        $expiry = $company->token_expiry_date;
+        $checks = [
+            'Approved and active DI company' => $company->status === 'approved' && $company->isActive(),
+            'Active branch available' => $branches->isNotEmpty(),
+            'Native DI environment set to production' => $company->fbr_environment === 'production',
+            'Official FBR production endpoint' => in_array($company->fbr_production_url, [null, '', $officialUrl], true),
+            'FBR production credential on file' => filled($company->fbr_production_token),
+            'Saved token expiry has not passed' => $expiry !== null && $expiry->toDateString() >= now('Asia/Karachi')->toDateString(),
+        ];
+
+        return response()->view('admin.connect-di-readiness', compact('company', 'branches', 'checks'))
+            ->header('Cache-Control', 'private, no-store')
+            ->header('Referrer-Policy', 'no-referrer');
+    }
+}

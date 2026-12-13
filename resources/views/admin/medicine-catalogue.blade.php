@@ -1,5 +1,5 @@
 <x-admin-layout>
-    <x-slot name="header">
+    <x-slot name="header" data-mobile-toolbar>
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="font-bold text-xl text-gray-800 dark:text-gray-100 leading-tight">Medicine Catalogue</h2>

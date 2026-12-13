@@ -102,7 +102,7 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
         [root.getByRole('link', {name: 'Verified', exact: true}), 'Verified payment proofs filter'],
       ]],
       ['/admin/medicine-catalogue', 'medicine-catalogue', 'Medicine Catalogue', root => [
-        [root.locator('input[name="brand_name"]'), 'Medicine name placeholder', {placeholder: true}],
+        [root.getByPlaceholder('Brand name *', {exact: true}), 'Medicine name placeholder', {placeholder: true}],
         [root.getByText('Supplementary import (Excel / CSV)', {exact: true}), 'Supplementary import heading'],
       ]],
       ['/admin/madadgar-chats', 'madadgar-chats', 'Madadgar Chats (POS AI Bot)', root => [

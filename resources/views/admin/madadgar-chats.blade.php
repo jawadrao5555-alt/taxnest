@@ -1,5 +1,5 @@
 <x-admin-layout>
-    <x-slot name="header">
+    <x-slot name="header" data-mobile-toolbar>
         <h2 class="font-bold text-xl text-gray-800 dark:text-gray-100 leading-tight">Madadgar Chats (POS AI Bot)</h2>
     </x-slot>
 

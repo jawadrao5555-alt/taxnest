@@ -951,6 +951,12 @@ body.admin-themed main [data-admin-readable="package-requests"] {
     background-color: var(--tn-admin-legacy-panel);
     border-radius: var(--tn-admin-radius);
 }
+/* The shared table stylesheet sets ink directly on th; the dark panel's
+   header must use the same readable palette rather than inheriting via thead. */
+body.admin-themed main [data-admin-readable="package-requests"] thead th {
+    background-color: var(--tn-admin-legacy-raised);
+    color: var(--tn-review-ink);
+}
 body.admin-themed main [data-admin-readable] :is([class~="bg-gray-800/60"], [class~="bg-gray-800/80"]):not(.tn-company-panel *) {
     background-color: var(--tn-admin-legacy-raised) !important;
 }

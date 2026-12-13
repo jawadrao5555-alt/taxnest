@@ -25,9 +25,13 @@ class PosAgentDevice extends Model
         'printers_reported_at',
         'receipt_printer',
         'local_fbr_ims',
+        'counter_observations',
     ];
 
+    protected $hidden = ['counter_observations', 'pra_ack_at', 'ims_local_ack_at', 'ims_central_ack_at'];
+
     protected $casts = [
+        'counter_observations' => 'array',
         'printers' => 'array',
         'local_fbr_ims' => 'array',
         'last_seen_at' => 'datetime',

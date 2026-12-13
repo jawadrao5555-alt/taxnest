@@ -131,7 +131,7 @@
                 @if($legacyAgent = \App\Support\LegacyPraAgentDownload::current())
                 <div id="pra-agent-legacy" class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
                     <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest PRA POS Desktop Agent (Legacy 32-bit)</h3>
-                    <p class="text-xs font-semibold text-gray-600 mb-3">Windows 7 SP1 / 8 / 8.1 · v{{ $legacyAgent['version'] }} · Pilot</p>
+                    <p class="text-xs font-semibold text-gray-600 mb-3">Windows 7 SP1 / 8 / 8.1 · v{{ $legacyAgent['version'] }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Online billing and silent thermal printing for older Windows counters.</p>
                     <a href="{{ route('public.agent.download', ['type' => 'legacy-x86']) }}" class="mt-5 block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg">Download 32-bit installer</a>
                 </div>

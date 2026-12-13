@@ -31,6 +31,16 @@ final class TaxNestConnectPilotTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('invoiceSchemas')]
     public function test_synthetic_pilot_replay_claim_timeout_and_acknowledgement(bool $universal): void
     {
+        $this->exercisePilot($universal);
+    }
+
+    public function test_saved_native_original_blocks_connect_cutover_without_resending(): void
+    {
+        $this->exercisePilot(false, true);
+    }
+
+    private function exercisePilot(bool $universal, bool $nativeCutover = false): void
+    {
         $this->universal = $universal;
         Http::fake();
         $this->withoutVite();
@@ -95,6 +105,38 @@ final class TaxNestConnectPilotTest extends TestCase
         $token = $this->postJson($grantUrl.'issue')->assertOk()->json('token');
         $vendor = ['Authorization' => 'Bearer '.$token];
         $agent = ['Authorization' => 'Bearer '.$agentSecret];
+
+        if ($nativeCutover) {
+            $invoice = $this->invoice();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', true);
+            config([
+                'lab-ims-vendor.fiscal.sandbox_enabled' => true,
+                'lab-ims-vendor.fiscal.service_maps' => ['sandbox' => [$company->id => [$branch => [
+                    'QA-SVC' => ['pct' => '12345678', 'rate' => '16.00', 'name' => 'Test Service'],
+                ]]]],
+            ]);
+            $native = app(\App\Services\LabIms\VendorFiscal::class);
+            $nativeToken = $native->credential($company->id, $branch, 'sandbox', 'issue');
+            self::assertIsString($nativeToken);
+            [$original, $created] = $native->submit($nativeToken, $invoice);
+            self::assertTrue($created);
+            self::assertNull($original['fiscal_number']);
+            self::assertNull($original['qr_payload']);
+            config(['lab-ims-vendor.fiscal.sandbox_enabled' => false]);
+            $before = $this->fiscalState();
+            $this->getJson('/api/connect/v1/capabilities', $vendor)->assertOk()->assertJsonPath('ims_submission_supported', false);
+            $this->postJson(self::API, $invoice, $vendor)->assertConflict();
+            $this->postJson(self::API, [...$invoice, 'payment_method' => 'card'], $vendor)->assertConflict();
+            $this->getJson('/api/connect/v1/invoices/recovery', $vendor + ['X-Connect-External-Invoice-Id' => $invoice['external_invoice_id']])->assertNotFound();
+            self::assertSame($original, $native->lookup($nativeToken, $original['reference']));
+            self::assertSame($before, $this->fiscalState());
+            $this->assertDatabaseCount('lab_ims_fiscal_vendor_invoices', 1);
+            $this->assertDatabaseCount('connect_invoice_inbox', 0);
+            Http::assertNothingSent();
+
+            return;
+        }
+
         $this->postJson(self::API, $this->invoice(), ['Authorization' => 'Bearer invalid'])->assertUnauthorized();
 
         if ($universal) {

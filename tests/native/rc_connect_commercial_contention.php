@@ -7,6 +7,8 @@ use App\Models\Company;
 use App\Models\FbrLog;
 use App\Models\Invoice;
 use App\Models\PaymentProof;
+use App\Models\SubscriptionInvoice;
+use App\Models\SubscriptionPayment;
 use App\Services\DiFiscalSubmissionState;
 use App\Services\FbrService;
 use App\Services\IntegrityHashService;
@@ -107,13 +109,15 @@ if (($argv[1] ?? null) === 'worker') {
         $term=DB::table('connect_invoice_admissions as a')->join('connect_invoice_inbox as i','i.id','=','a.inbox_id')
             ->where('i.company_id',$cid)->first(['a.quote_reference','a.entitlement_id']);
         $finance=app(CommercialFinance::class);
+        // The fixture always starts with ab; neither worker sends the canonical spelling.
+        $reference = $name === 'a' ? strtoupper($term->quote_reference) : 'a'.strtoupper(substr($term->quote_reference, 1));
         try {
             if ($kind === 'issue') {
-                $finance->issue((int)$cid,$term->quote_reference,(string)Str::uuid(),2,today()->addDay()->toDateString());
+                $finance->issue((int)$cid,$reference,(string)Str::uuid(),2,today()->addDay()->toDateString());
             } else {
                 $doc=DB::table('connect_usage_statements as s')->join('subscription_invoices as d','d.id','=','s.subscription_invoice_id')
                     ->where('s.entitlement_id',$term->entitlement_id)->value('d.document_number');
-                $finance->settle((int)$cid,$term->quote_reference,['request_id'=>(string)Str::uuid(),'document_number'=>$doc,'amount_minor'=>250,
+                $finance->settle((int)$cid,$reference,['request_id'=>(string)Str::uuid(),'document_number'=>$doc,'amount_minor'=>250,
                     'transfer_on'=>today()->toDateString(),'bank_reference'=>'RC-OVER-'.$run],'%PDF-SYNTHETIC');
             }
             $result='allocated';
@@ -138,7 +142,7 @@ $newProof = function (string $ref) use ($actor,$c): PaymentProof {
         'discount_minor'=>0,'quoted_total_minor'=>1000,'invoice_allowance'=>1,'overage_unit_minor'=>250,'expires_on'=>today()->addDay()->toDateString()];
     $snapshot=json_encode($terms,JSON_THROW_ON_ERROR);
     $qid=DB::table('connect_billing_quotes')->insertGetId(['company_id'=>$c->id,'created_by_admin_id'=>$actor->id,
-        'reference'=>(string)Str::uuid(),'request_id'=>(string)Str::uuid(),'snapshot'=>$snapshot,'snapshot_hash'=>hash('sha256',$snapshot),'created_at'=>now()]);
+        'reference'=>'ab'.substr((string)Str::uuid(), 2),'request_id'=>(string)Str::uuid(),'snapshot'=>$snapshot,'snapshot_hash'=>hash('sha256',$snapshot),'created_at'=>now()]);
     $proof = new PaymentProof(['company_id'=>$c->id,'request_type'=>PaymentProof::CONNECT_PURCHASE,'status'=>'pending',
         'verified_by'=>$actor->id,'amount'=>'10.00','reference'=>$ref,'payment_method'=>'bank','proof_path'=>'fixture']);
     $proof->forceFill(['connect_quote_id'=>$qid])->save();
@@ -201,6 +205,17 @@ try {
     prove(DB::table('connect_usage_settlements')->where('subscription_invoice_id',$docId)->count()===1
         && DB::table('subscription_payments')->where('subscription_invoice_id',$docId)->count()===1,'Concurrent settlement duplicated receipt.');
     echo "PASS: concurrent cross-product bank allocation, two original DI acceptance accruals, two replays, one included and one overage, no provider contact.\n";
+    $canonical = DB::table('connect_billing_quotes')->where('id', $purchase->connect_quote_id)->value('reference');
+    $document = SubscriptionInvoice::findOrFail($docId);
+    $receipt = SubscriptionPayment::where('subscription_invoice_id', $docId)->sole();
+    prove($document->document_snapshot['connect_quote']['reference'] === $canonical
+        && $receipt->receipt_snapshot['connect_quote']['reference'] === $canonical,
+        'Quote reference casing leaked into immutable finance evidence.');
+    auth('admin')->setUser($actor);
+    $mixed = 'a'.strtoupper(substr($canonical, 1));
+    prove(app(CommercialFinance::class)->settlementEvidence((int) $c->id, $mixed, $document->document_number) === '%PDF-SYNTHETIC',
+        'Original settlement evidence could not be recovered by the mixed-case reference.');
+    echo "PASS: native mixed-case quote issue, settlement and evidence lookup preserve the canonical quote.\n";
     echo "PASS: single reviewed overage invoice and single settlement under concurrent Connect billing workers.\n";
 } finally {
     foreach ($workers as $p) { if ($p->isRunning()) $p->stop(); }

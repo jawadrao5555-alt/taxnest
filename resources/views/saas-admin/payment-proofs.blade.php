@@ -2,7 +2,7 @@
 @php
     $canManageBilling = auth('admin')->user() instanceof \App\Models\AdminUser && auth('admin')->user()->canManageBilling();
 @endphp
-<div class="p-4 sm:p-6 max-w-7xl mx-auto">
+<div class="p-4 sm:p-6 max-w-7xl mx-auto" data-admin-readable="payment-proofs">
     <div class="flex items-center justify-between mb-6">
         <h1 class="text-2xl font-bold text-white">Payment Proofs</h1>
     </div>

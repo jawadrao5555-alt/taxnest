@@ -1,5 +1,5 @@
 <x-admin-layout>
-<div class="p-4 sm:p-6 max-w-5xl mx-auto" x-data="{ compose: {{ $errors->any() ? 'true' : 'false' }} }">
+<div class="p-4 sm:p-6 max-w-5xl mx-auto" data-admin-readable="support-inbox" x-data="{ compose: {{ $errors->any() ? 'true' : 'false' }} }">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
             <h1 class="text-2xl font-bold text-white">Support Inbox</h1>

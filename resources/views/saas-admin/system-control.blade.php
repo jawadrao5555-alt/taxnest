@@ -1,5 +1,5 @@
 <x-admin-layout>
-<div class="p-4 sm:p-6 max-w-3xl mx-auto">
+<div class="p-4 sm:p-6 max-w-3xl mx-auto" data-admin-readable="system-control">
     <h1 class="text-2xl font-bold text-white mb-6">System Control Panel</h1>
 
     {{-- Scheduler heartbeat: proves the schedule:run cron is alive on prod --}}

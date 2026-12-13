@@ -938,10 +938,10 @@ body.admin-themed main [data-admin-readable] {
     --tn-review-muted: #cbd5e1;
     --tn-review-link: #bfdbfe;
 }
-/* These panels stay dark in all presets; define nested tokens rather than
-   inheriting pale labels onto the canvas or light labels into a dark card. */
+/* These legacy panels stay dark except on the Dashboard, where the ledger,
+   reports and audit components already paint theme-aware surfaces. */
 body.admin-themed main [data-admin-readable="package-requests"],
-body.admin-themed main [data-admin-readable] :is(.bg-gray-900, .bg-gray-950, .bg-gray-800, [class~="bg-gray-800/60"], [class~="bg-gray-800/80"]):not(.tn-company-panel, .tn-company-panel *) {
+body.admin-themed main [data-admin-readable]:not(:where([data-admin-readable="dashboard"])) :is(.bg-gray-900, .bg-gray-950, .bg-gray-800, [class~="bg-gray-800/60"], [class~="bg-gray-800/80"]):not(.tn-company-panel, .tn-company-panel *) {
     --tn-review-ink: #f8fafc;
     --tn-review-muted: #cbd5e1;
     --tn-review-link: #bfdbfe;
@@ -986,6 +986,16 @@ body.admin-themed main [data-admin-readable] :is(a, button).bg-blue-600.text-whi
 }
 body.admin-themed main [data-admin-readable] :is(a, button).bg-blue-600.text-white:hover {
     background-color: #1e40af;
+}
+
+/* Keep the status foreground paired with its own surface in either mode. */
+body.admin-themed main [data-admin-readable="madadgar-chats"] [data-madadgar-status="live"] {
+    color: #14532d;
+    background-color: #dcfce7;
+}
+body.admin-themed main [data-admin-readable="madadgar-chats"] [data-madadgar-status="off"] {
+    color: #881337;
+    background-color: #ffe4e6;
 }
 
 /* A tint is a surface, not merely text decoration. Using an opaque paired

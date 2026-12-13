@@ -1,5 +1,5 @@
 <x-admin-layout>
-<div class="p-4 sm:p-6 max-w-7xl mx-auto">
+<div class="p-4 sm:p-6 max-w-7xl mx-auto" data-admin-readable="groups">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
         <h1 class="text-2xl font-bold text-white">Business Groups</h1>
         @if(!$disabled && $canManageCompanyLifecycle)

@@ -1,5 +1,5 @@
 <x-admin-layout>
-<div class="p-4 sm:p-6 max-w-4xl mx-auto" x-data="{ reply: {{ $errors->any() ? 'true' : 'false' }}, lightbox: null }">
+<div class="p-4 sm:p-6 max-w-4xl mx-auto" data-admin-readable="support-inbox" x-data="{ reply: {{ $errors->any() ? 'true' : 'false' }}, lightbox: null }">
     <a href="{{ route('saas.admin.support-inbox', ['tab' => $box]) }}" class="text-sm text-gray-400 hover:text-gray-200">&larr; {{ $box === 'sent' ? 'Sent' : 'Inbox' }} par wapis</a>
 
     <div class="bg-gray-900 border border-gray-800 rounded-xl mt-3 overflow-hidden">

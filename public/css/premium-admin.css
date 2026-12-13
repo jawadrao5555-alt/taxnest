@@ -924,3 +924,147 @@ html.dark .tn-ops-report {
 .tn-ops-report :is(input,textarea)::placeholder { color:var(--tn-muted); opacity:1; }
 .tn-ops-report .tn-ops-action { color:#fff; background:#4338ca; }
 .tn-ops-report :is(a,button,summary,input,select,textarea):focus-visible { outline:3px solid var(--tn-focus); outline-offset:2px; }
+
+/* Opt-in Admin review surfaces (#638). Pair functional ink with the surface
+   that actually paints behind it. Sidebar, Live Ops, and tenant UIs are out
+   of scope. State labels stay visible independently of hue. */
+body.admin-themed main [data-admin-readable] {
+    --tn-review-ink: var(--tn-admin-text);
+    --tn-review-muted: #475569;
+    --tn-review-link: #1e40af;
+    color: var(--tn-review-ink);
+}
+.dark body.admin-themed main [data-admin-readable] {
+    --tn-review-muted: #cbd5e1;
+    --tn-review-link: #bfdbfe;
+}
+/* These panels stay dark in all presets; define nested tokens rather than
+   inheriting pale labels onto the canvas or light labels into a dark card. */
+body.admin-themed main [data-admin-readable="package-requests"],
+body.admin-themed main [data-admin-readable] :is(.bg-gray-900, .bg-gray-950, .bg-gray-800, [class~="bg-gray-800/60"], [class~="bg-gray-800/80"]):not(.tn-company-panel, .tn-company-panel *) {
+    --tn-review-ink: #f8fafc;
+    --tn-review-muted: #cbd5e1;
+    --tn-review-link: #bfdbfe;
+    color: var(--tn-review-ink);
+}
+body.admin-themed main [data-admin-readable="package-requests"] {
+    background-color: var(--tn-admin-legacy-panel);
+    border-radius: var(--tn-admin-radius);
+}
+/* The shared table stylesheet sets ink directly on th; the dark panel's
+   header must use the same readable palette rather than inheriting via thead. */
+body.admin-themed main [data-admin-readable="package-requests"] thead th {
+    background-color: var(--tn-admin-legacy-raised);
+    color: var(--tn-review-ink);
+}
+body.admin-themed main [data-admin-readable] :is([class~="bg-gray-800/60"], [class~="bg-gray-800/80"]):not(.tn-company-panel *) {
+    background-color: var(--tn-admin-legacy-raised) !important;
+}
+/* White cards inside the Medicine and Madadgar pages switch with the mode,
+   so retain light tokens until their own dark surface class is active. */
+.dark body.admin-themed main [data-admin-readable] [class~="dark:bg-gray-800"] {
+    --tn-review-ink: #f8fafc;
+    --tn-review-muted: #cbd5e1;
+    --tn-review-link: #bfdbfe;
+}
+body.admin-themed main [data-admin-readable] :is(.text-gray-400, .text-gray-500, .text-gray-600, [class~="dark:text-gray-400"]):not(.tn-company-panel *) {
+    color: var(--tn-review-muted) !important;
+}
+body.admin-themed main [data-admin-readable] :is(.text-gray-200, .text-gray-300, .text-gray-100, p.text-white):not(.tn-company-panel *) {
+    color: var(--tn-review-ink) !important;
+}
+body.admin-themed main [data-admin-readable] :is(a.text-indigo-300, a.text-indigo-400, a.text-blue-300):not(.tn-company-panel *) {
+    color: var(--tn-review-link) !important;
+    text-underline-offset: .16em;
+}
+body.admin-themed main [data-admin-readable] a[class~="bg-emerald-600"].text-white {
+    background-color: #047857 !important;
+    color: #fff !important;
+}
+body.admin-themed main [data-admin-readable] :is(a, button).bg-blue-600.text-white {
+    background-color: #1d4ed8;
+}
+body.admin-themed main [data-admin-readable] :is(a, button).bg-blue-600.text-white:hover {
+    background-color: #1e40af;
+}
+
+/* A tint is a surface, not merely text decoration. Using an opaque paired
+   foreground/background avoids low contrast when the underlying theme varies. */
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="suspended"], [class~="bg-red-900/10"], [class~="bg-red-900/15"],
+    [class~="bg-red-900/25"], [class~="bg-red-900/30"], [class~="bg-red-900/40"], [class~="bg-red-600/20"]
+) {
+    --tn-review-status-bg: #ffe4e6; --tn-review-status-ink: #881337; --tn-review-status-border: #be123c;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="pending"], [class~="bg-amber-900/10"], [class~="bg-amber-900/15"],
+    [class~="bg-amber-900/20"], [class~="bg-amber-900/30"], [class~="bg-amber-900/50"]
+) {
+    --tn-review-status-bg: #fef3c7; --tn-review-status-ink: #78350f; --tn-review-status-border: #92400e;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="approved"], [data-admin-company-state="active"], [class~="bg-emerald-900/10"],
+    [class~="bg-emerald-900/15"], [class~="bg-emerald-900/30"], [class~="bg-emerald-900/50"], [class~="bg-emerald-600/20"]
+) {
+    --tn-review-status-bg: #dcfce7; --tn-review-status-ink: #14532d; --tn-review-status-border: #166534;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="rejected"], [class~="bg-gray-900/20"]
+) {
+    --tn-review-status-bg: #e2e8f0; --tn-review-status-ink: #1e293b; --tn-review-status-border: #475569;
+}
+body.admin-themed main [data-admin-readable="payment-proofs"] :is(
+    [class~="bg-violet-900/40"], [class~="bg-fuchsia-900/40"], [class~="bg-sky-900/40"]
+) {
+    --tn-review-status-bg: #e0e7ff; --tn-review-status-ink: #312e81; --tn-review-status-border: #4338ca;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state], [class~="bg-red-900/10"], [class~="bg-red-900/15"], [class~="bg-red-900/25"],
+    [class~="bg-red-900/30"], [class~="bg-red-900/40"], [class~="bg-red-600/20"], [class~="bg-amber-900/10"],
+    [class~="bg-amber-900/15"], [class~="bg-amber-900/20"], [class~="bg-amber-900/30"], [class~="bg-amber-900/50"],
+    [class~="bg-emerald-900/10"], [class~="bg-emerald-900/15"], [class~="bg-emerald-900/30"], [class~="bg-emerald-900/50"],
+    [class~="bg-emerald-600/20"], [class~="bg-gray-900/20"],
+    [class~="bg-violet-900/40"], [class~="bg-fuchsia-900/40"], [class~="bg-sky-900/40"]
+) {
+    --tn-review-ink: var(--tn-review-status-ink, #1e293b);
+    --tn-review-muted: var(--tn-review-status-ink, #1e293b);
+    --tn-review-link: var(--tn-review-status-ink, #1e293b);
+    color: var(--tn-review-ink) !important;
+    background-color: var(--tn-review-status-bg, #e2e8f0) !important;
+    border-color: var(--tn-review-status-border, #475569) !important;
+}
+/* Operations text inside a health card must use the paired state ink even
+   when Alpine updates the legacy tone class in place. */
+body.admin-themed main [data-admin-readable="system-control"] :is(
+    [class~="bg-red-900/15"], [class~="bg-amber-900/10"], [class~="bg-emerald-900/10"], [class~="bg-red-900/10"], [class~="bg-gray-900/20"]
+) :is(p, code, span:not([class*="bg-"])) {
+    color: var(--tn-review-ink) !important;
+}
+
+body.admin-themed main [data-admin-readable] :is(input, select, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"]) {
+    background: #fff !important;
+    color: #0f172a !important;
+    border: 1px solid #64748b !important;
+    color-scheme: light;
+}
+.dark body.admin-themed main [data-admin-readable] :is(input, select, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"]) {
+    background: #0f172a !important;
+    color: #f8fafc !important;
+    border-color: #94a3b8 !important;
+    color-scheme: dark;
+}
+/* Match the field surface even when a legacy dark utility also styles its
+   placeholder. Explicit ink avoids Chromium treating currentColor as a
+   keyword when the contrast probe reads the rendered pseudo-element. */
+body.admin-themed main [data-admin-readable] :is(input, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"])::placeholder {
+    color: #475569 !important;
+    opacity: 1;
+}
+.dark body.admin-themed main [data-admin-readable] :is(input, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"])::placeholder {
+    color: #cbd5e1 !important;
+}
+body.admin-themed main [data-admin-readable] :is(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid #0f172a !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px #f8fafc !important;
+}

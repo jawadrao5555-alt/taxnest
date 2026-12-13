@@ -21,7 +21,6 @@ Keep independent package identities, version sequences, signatures/checksums und
 | CX-0001 | #629 | Planning transfer into Codex workspace only |
 | CX-0002 | [#636](https://github.com/jawadrao5555-alt/taxnest/pull/636) | Verified automatic IMS counter handover for PRA POS (Draft planning) |
 | CX-0003 | [#637](https://github.com/jawadrao5555-alt/taxnest/pull/637) | Agent IMS readiness and same-profile regression (implementation Draft; follows CX-0002) |
-
 | CX-0004 | [#642](https://github.com/jawadrao5555-alt/taxnest/pull/642) | Saved IMS queue recovery evidence |
 | CX-0005 | [#643](https://github.com/jawadrao5555-alt/taxnest/pull/643) | Live Ops report contrast and DI notice acknowledgement |
 | CX-0006 | [#644](https://github.com/jawadrao5555-alt/taxnest/pull/644) | TaxNest Connect integration candidate |

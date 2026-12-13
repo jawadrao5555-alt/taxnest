@@ -1,5 +1,5 @@
 <x-admin-layout>
-    <x-slot name="header">
+    <x-slot name="header" data-mobile-toolbar>
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="font-bold text-xl text-gray-800 dark:text-gray-100 leading-tight">Medicine Catalogue</h2>
@@ -26,7 +26,7 @@
         </div>
     </x-slot>
 
-    <div class="py-8">
+    <div class="py-8" data-admin-readable="medicine-catalogue">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
             @unless($ready)
                 <div class="p-4 bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-200 rounded-lg">Catalogue tables are not migrated yet on this server — run <code>php artisan migrate</code>.</div>

@@ -1,5 +1,5 @@
 <x-admin-layout>
-    <section class="p-4 sm:p-6 max-w-3xl mx-auto space-y-5 text-gray-100">
+    <section class="p-4 sm:p-6 max-w-3xl mx-auto space-y-5 text-gray-100" data-admin-readable="package-requests">
         <a class="text-indigo-300 underline" href="{{ route('saas.admin.package-requests.index') }}">Signup package requests</a>
         <h1 class="text-2xl font-bold">{{ $sale->company?->name ?? 'Company #' . $sale->company_id }}</h1>
         <div class="rounded-lg bg-gray-900 border border-gray-700 p-4">

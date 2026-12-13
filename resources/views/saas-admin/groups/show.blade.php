@@ -1,5 +1,5 @@
 <x-admin-layout>
-<div class="p-4 sm:p-6 max-w-5xl mx-auto">
+<div class="p-4 sm:p-6 max-w-5xl mx-auto" data-admin-readable="groups">
     <div class="flex flex-wrap items-center gap-3 mb-6">
         <a href="{{ route('saas.admin.groups') }}" class="text-gray-400 hover:text-indigo-400 transition text-sm">&larr; Back</a>
         <h1 class="text-2xl font-bold text-white">{{ $group->displayName() }}</h1>

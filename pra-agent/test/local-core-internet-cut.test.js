@@ -216,13 +216,19 @@ function cloud() {
       }
       if (req.url === '/v2/events') {
         state.syncRequests++;
+        if (!state.firstFlight) state.firstFlight = payload;
         if (state.cut) { req.socket.destroy(); return; }
         assert.strictEqual(payload.device_uid, scope.device_id);
         assert.strictEqual(payload.version, 1);
+        const duplicates = payload.events.filter(e => state.projected.has(e.event_id)).length;
         state.attempts++;
-        assert.deepStrictEqual(payload.events.map((e) => e.event_type), ['order.held', 'order.settled'],
-          'the outbox carries the hold and its settlement in order; the offline KOT job itself never becomes an outbox event ' +
-          '(only its print.complete/print.fail ACK does, after a real print — no printer is configured here, so none appears)');
+        if (state.attempts <= 2) {
+          assert.deepStrictEqual(payload, state.firstFlight, 'restart and lost ACK must replay the exact cut flight');
+          assert.deepStrictEqual(payload.events.map(e => e.event_type),
+            ['order.held', 'order.settled'].slice(0, payload.events.length));
+        } else {
+          assert.deepStrictEqual(payload.events.map(e => e.event_type), ['order.settled']);
+        }
         payload.events.forEach((event) => {
           verifyEvent(event);
           assert.strictEqual(event.payload.aggregate_id, holdFixture.aggregate_id);
@@ -249,7 +255,7 @@ function cloud() {
             assert.strictEqual(event.payload.data.sale_snapshot.payment.method, 'cash');
           }
           if (!state.projected.has(event.event_id)) state.projected.set(event.event_id, {
-              event_id: event.event_id, status: 'projected', transaction_id: 8801,
+              event_id: event.event_id, event_type: event.event_type, status: 'projected', transaction_id: 8801,
               invoice_number: 'PRA-8801', pra_status: 'reported',
               scope_lease_id: event.scope_lease_id || null,
               lease_sequence: event.lease_chain ? event.lease_chain.sequence : null,
@@ -257,6 +263,8 @@ function cloud() {
         });
         if (state.loseResponse) { state.loseResponse = false; req.socket.destroy(); return; }
         json(); res.end(JSON.stringify({
+          ok: true, received_count: payload.events.length, rejected: [],
+          stored_count: payload.events.length - duplicates, duplicate_count: duplicates,
           acknowledged_ids: payload.events.map((e) => e.event_id),
           results: payload.events.map((e) => state.projected.get(e.event_id)),
         })); return;
@@ -362,11 +370,12 @@ function launch(origin) {
     app = launch(origin);
     await eventually(() => mock.state.attempts >= 1, 'first post-restart cloud attempt');
     await eventually(() => mock.state.attempts >= 2, 'idempotent retry after lost response', 45000);
+    await eventually(() => mock.state.projected.size === 2, 'later settlement delivered', 45000);
     await eventually(() => mock.state.snapshotRequests >= 1, 'canonical scoped snapshot sync');
     assert.strictEqual(mock.state.projected.size, 2, 'exactly one cloud hold + one cloud settlement after relaunch');
     const projected = Array.from(mock.state.projected.values());
-    assert.strictEqual(projected.length, 2);
-    assert.strictEqual(mock.state.syncRequests, cutAttempts + 2, 'cut attempts, then one lost response and one retry');
+    assert.deepStrictEqual(projected.map(row => row.event_type), ['order.held', 'order.settled']);
+    assert.strictEqual(mock.state.syncRequests, cutAttempts + 2 + (2 - mock.state.firstFlight.events.length), 'one retry plus any later settlement');
     console.log('PASS Electron Local Core release-gate harness (incl. offline KOT: local print job + single cloud order.held + single order.settled)');
   } catch (error) {
     const detail = app ? app.output().trim() : '';

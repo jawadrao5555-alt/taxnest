@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "ee4e8b2018712e95c0e238dfddfaf92a0df1fe0d",
-  "reason": "Keep the tutorial captions notice in Admin review; do not publish a customer announcement automatically."
+  "base": "6f6d51b972f6d2d84930f93891fa5a68d6c26d1b",
+  "reason": "Keep Connect Bulk changes in Admin review; do not publish a customer announcement automatically."
 }

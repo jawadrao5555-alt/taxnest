@@ -18,11 +18,11 @@
     $probeFailed = $probeDays->sum(fn ($day) => (int) ($day['failed'] ?? 0));
     $probeMissing = $probeDays->sum(fn ($day) => (int) ($day['missing'] ?? 0));
     $statusClass = static fn (string $status) => match ($status) {
-        'Healthy' => 'border-emerald-700 bg-emerald-950/30 text-emerald-200',
-        'Down' => 'border-red-700 bg-red-950/30 text-red-200',
-        'Attention', 'Stale' => 'border-amber-700 bg-amber-950/30 text-amber-200',
-        'Reporting OFF' => 'border-slate-600 bg-slate-900 text-slate-200',
-        default => 'border-gray-700 bg-gray-950/40 text-gray-200',
+        'Healthy' => 'tn-ops-status-good',
+        'Down' => 'tn-ops-status-bad',
+        'Attention', 'Stale' => 'tn-ops-status-warn',
+        'Reporting OFF' => 'tn-ops-inset',
+        default => 'tn-ops-inset',
     };
     $state = static function ($value, string $bad = 'Down') {
         return $value === true ? 'Healthy' : ($value === false ? $bad : 'No Data');
@@ -162,10 +162,10 @@
         ['title' => 'What to do next', 'items' => $actions],
     ];
 @endphp
-<section aria-labelledby="daily-ops-at-a-glance" class="space-y-4 rounded-xl border border-gray-700 bg-gray-900/60 p-4">
+<section aria-labelledby="daily-ops-at-a-glance" class="space-y-4 rounded-xl border tn-ops-line tn-ops-inset p-4">
     <div>
         <h2 id="daily-ops-at-a-glance" class="text-xl font-semibold">Daily Ops at a glance</h2>
-        <p class="text-gray-400">Read-only · Pakistan time · opening this report does not retry, restart, print or submit anything.</p>
+        <p class="tn-ops-muted">Read-only · Pakistan time · opening this report does not retry, restart, print or submit anything.</p>
     </div>
     <div class="flex flex-wrap gap-2 text-xs" aria-label="Status meanings">
         @foreach(['Healthy','Attention','Down','Stale','No Data','Not Applicable','Reporting OFF'] as $label)
@@ -183,11 +183,11 @@
                             <span class="whitespace-nowrap rounded border px-2 py-0.5 text-xs">{{ $item['status'] }}</span>
                         </div>
                         <p class="mt-1 text-sm">{{ $item['detail'] }}</p>
-                        <p class="mt-2 text-xs opacity-80">Verified: {{ $item['verified'] }} · Source: {{ $item['source'] }}</p>
+                        <p class="mt-2 text-xs">Verified: {{ $item['verified'] }} · Source: {{ $item['source'] }}</p>
                         <a class="mt-1 inline-block text-xs underline" href="{{ $item['link'] }}">Open detail</a>
                     </article>
                 @empty
-                    <p class="rounded border border-gray-700 p-3 text-gray-400">No item was produced for this group.</p>
+                    <p class="rounded border tn-ops-line p-3 tn-ops-muted">No item was produced for this group.</p>
                 @endforelse
             </div>
         @endforeach

@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "31620a1d7bf6497a41433c74fbc34cbb248fdcd3",
+  "base": "ee4e8b2018712e95c0e238dfddfaf92a0df1fe0d",
   "reason": "Keep the tutorial captions notice in Admin review; do not publish a customer announcement automatically."
 }

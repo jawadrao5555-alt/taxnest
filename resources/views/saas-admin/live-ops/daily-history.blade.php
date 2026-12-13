@@ -1,8 +1,8 @@
 @isset($dailyEvidence)
-<section id="availability-history" class="space-y-3 rounded border border-gray-700 p-4">
+<section id="availability-history" class="space-y-3 rounded border tn-ops-line p-4">
     <div data-history-search hidden>
         <label class="block">Search history by Pakistan date, time or words
-            <input type="search" autocomplete="off" maxlength="120" class="block w-full rounded bg-gray-950 p-2 text-white">
+            <input type="search" autocomplete="off" maxlength="120" class="block w-full rounded tn-ops-inset p-2 ">
         </label>
         <button type="button" class="mt-2 rounded border px-3 py-2">Clear search</button>
         <span role="status" aria-live="polite"></span>
@@ -11,11 +11,11 @@
     <h3 class="font-semibold">Availability history · Pakistan time</h3>
     <p>Local probes run every two minutes. Only finished intervals are shown. Gaps may mean missing logs or a stopped monitor. Neither a gap nor a probe classification proves the cause. An independent external check is still needed during host outages.</p>
     @if($dailyEvidence['history']['partial'])
-        <p class="text-amber-300">Partial scan. A file, record or read limit prevented full inspection.</p>
+        <p class="tn-ops-warn">Partial scan. A file, record or read limit prevented full inspection.</p>
     @endif
     @foreach($dailyEvidence['history']['days'] as $day)
         <details data-history-group>
-            <summary class="cursor-pointer {{ $day['failed'] || $day['missing'] ? 'text-amber-300' : '' }}">
+            <summary class="cursor-pointer {{ $day['failed'] || $day['missing'] ? 'tn-ops-warn' : '' }}">
                 {{ $day['day'] }} · {{ $day['ok'] }} successful probes · {{ $day['failed'] }} failed · {{ $day['missing'] }} of {{ $day['end'] }} intervals unobserved
             </summary>
             <p>Changes by interval start. {{ $day['omitted'] }} earlier changes omitted.</p>
@@ -28,7 +28,7 @@
     <p>Coverage begins at the collector's first retained slot and that start marker survives deployments. Earlier unavailable history is shown separately and is never counted as a post-start miss. Cache retention is up to 14 days and can end earlier. Missing samples cannot confirm downtime. Mail reflects the last recorded send state, not inbox delivery. Peaks use completed, retained slots only.</p>
     @foreach($dailyEvidence['samples'] as $sample)
         <details data-history-group>
-            <summary class="cursor-pointer {{ $sample['missing'] ? 'text-amber-300' : '' }}">
+            <summary class="cursor-pointer {{ $sample['missing'] ? 'tn-ops-warn' : '' }}">
                 {{ $sample['date'] }} · {{ $sample['coverage_status'] }} · {{ $sample['observed'] }}/{{ $sample['expected'] }} post-start finished slots recorded · {{ $sample['missing'] }} missing
             </summary>
             <p data-history-entry>Collector started · {{ $sample['collector_started_at'] ?? 'Unknown' }}</p>
@@ -62,7 +62,7 @@
                         <td>{{ $row['reason'] }}</td>
                         <td>{{ $row['count'] ?? '—' }}</td>
                         <td>{{ $row['latest'] ?? '—' }}</td>
-                        <td><a class="text-indigo-300 hover:underline" href="{{ $row['report_url'] }}">Choose company report</a></td>
+                        <td><a class="tn-ops-link hover:underline" href="{{ $row['report_url'] }}">Choose company report</a></td>
                     </tr>
                 @endforeach
                 </tbody>

@@ -1047,9 +1047,15 @@ body.admin-themed main [data-admin-readable] :is(input, select, textarea):not([t
     border-color: #94a3b8 !important;
     color-scheme: dark;
 }
-body.admin-themed main [data-admin-readable] :is(input, textarea)::placeholder {
-    color: currentColor !important;
-    opacity: .82;
+/* Match the field surface even when a legacy dark utility also styles its
+   placeholder. Explicit ink avoids Chromium treating currentColor as a
+   keyword when the contrast probe reads the rendered pseudo-element. */
+body.admin-themed main [data-admin-readable] :is(input, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"])::placeholder {
+    color: #475569 !important;
+    opacity: 1;
+}
+.dark body.admin-themed main [data-admin-readable] :is(input, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"])::placeholder {
+    color: #cbd5e1 !important;
 }
 body.admin-themed main [data-admin-readable] :is(a, button, input, select, textarea, summary):focus-visible {
     outline: 2px solid #0f172a !important;

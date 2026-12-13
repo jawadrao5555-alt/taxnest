@@ -235,7 +235,7 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
             $this->postJson('/api/agent/heartbeat', [
                 'device_uid' => $uid, 'version' => '1.13.55',
                 'agent_diagnostics' => ['queue' => [
-                    'pending_callbacks' => $count, 'last_sync_at' => now()->subSeconds(9)->toIso8601String(),
+                    'pending_callbacks' => $count, 'sampled_at' => now()->toIso8601String(), 'last_sync_at' => now()->subSeconds(9)->toIso8601String(),
                 ]],
                 'update_target' => '1.13.56', 'update_stage' => 'download',
                 'update_error' => 'PRIVATE_DIAGNOSTIC', 'update_attempted_at' => now()->subSeconds(5)->toIso8601String(),
@@ -298,6 +298,22 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
         $this->assertStringStartsWith('Stale', $stale['Last update attempt']);
         $migration->down();
         $this->get($this->path($a, 'pos'))->assertOk()->assertSee('Unknown');
+    }
+
+    public function test_an_old_agent_default_zero_is_not_proof_of_an_empty_queue(): void
+    {
+        $prior = now()->subMinutes(7)->toIso8601String();
+        $device = new \App\Models\PosAgentDevice();
+        foreach ([['pending_callbacks' => 0], ['pending_callbacks' => 0, 'sampled_at' => $prior],
+            ['pending_callbacks' => 3, 'sampled_at' => 'bad'], []] as $queue) {
+            $request = \Illuminate\Http\Request::create('/', 'POST', [
+                'agent_diagnostics' => ['queue' => $queue + ['last_sync_at' => now()->toIso8601String()]],
+            ]);
+            $device->counter_observations = \App\Services\LiveOps\CounterObservations::heartbeat($request, ['queue_at' => $prior]);
+            $rows = \App\Services\LiveOps\CounterObservations::display($device);
+            $this->assertSame((($queue['sampled_at'] ?? null) === $prior ? 'Stale' : 'Unknown').' · '.$prior, $rows['Callback queue']);
+            $this->assertStringStartsWith('Completed', $rows['Last completed poll']);
+        }
     }
 
     public function test_unavailable_or_invalid_monitoring_is_unknown_and_local_ack_is_not_central(): void

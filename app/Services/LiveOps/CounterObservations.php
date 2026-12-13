@@ -48,6 +48,12 @@ final class CounterObservations
     {
         $poll = self::timestamp($request->input('agent_diagnostics.queue.last_sync_at'));
         $count = self::pending($request->input('agent_diagnostics.queue.pending_callbacks'));
+        // Older clients clamp an unreadable count to zero before sending.
+        // A poll timestamp does not prove that the callback queue was sampled.
+        $queueAt = self::timestamp($request->input('agent_diagnostics.queue.sampled_at'));
+        if (! $queueAt && ($count === 0 || $request->has('agent_diagnostics.queue.sampled_at'))) {
+            $count = null;
+        }
         $target = $request->input('update_target');
         $stage = $request->input('update_stage');
         $attempt = self::timestamp($request->input('update_attempted_at'));
@@ -57,7 +63,7 @@ final class CounterObservations
         return [
             'poll_at' => $poll?->toIso8601String() ?? ($previous['poll_at'] ?? null),
             'poll_reported' => $poll !== null,
-            'queue_at' => $count === null ? ($previous['queue_at'] ?? null) : now()->toIso8601String(),
+            'queue_at' => $count === null ? ($previous['queue_at'] ?? null) : ($queueAt ?? now())->toIso8601String(),
             'pending' => $count,
             'update_at' => $validUpdate ? $attempt->toIso8601String() : ($previous['update_at'] ?? null),
             'update' => $validUpdate ? [

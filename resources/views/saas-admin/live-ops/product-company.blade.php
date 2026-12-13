@@ -57,7 +57,7 @@
                     A completed poll does not prove fiscal acceptance. Local IMS acknowledgement does not confirm central receipt.
                     Only production acknowledgements recorded since monitoring began appear here.</p>
                 <p class="text-sm">Unknown means missing or invalid evidence. A time beside Unknown is the last valid reading.
-                    Readings at least two minutes old are stale. Quiet counters may have older acknowledgements.</p>
+                    An empty queue without a sample time is unverified. Readings at least two minutes old are stale. Quiet counters may have older acknowledgements.</p>
                 @foreach($counters as $device)
                     @continue(isset($filters['counter_id']) && (int) $device->id !== $filters['counter_id'])
                     <article class="space-y-2 rounded border p-3">

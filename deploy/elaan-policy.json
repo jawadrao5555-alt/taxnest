@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "6f6d51b972f6d2d84930f93891fa5a68d6c26d1b",
-  "reason": "Admin-only readability correction; do not publish a customer announcement automatically."
+  "base": "7ef9a65ec2b1af381e3ccc76f07e95f0f0395bdb",
+  "reason": "Dependency-only HTML parser security update. Keep customer publication deferred."
 }

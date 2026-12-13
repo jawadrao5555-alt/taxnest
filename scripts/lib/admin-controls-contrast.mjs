@@ -116,6 +116,7 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
       ['/admin/support-inbox', 'support-inbox', 'Support Inbox', root => [
         [root.getByRole('link', {name: 'Support Cases', exact: true}), 'Support Cases link'],
         [root.getByRole('button', {name: 'Compose Email', exact: true}), 'Compose Email button'],
+        [root.getByText('Mailbox load nahi ho saki.', {exact: true}), 'Unconfigured mailbox status'],
       ]],
     ];
     for (const [url, key, heading, controls] of reviewRoutes) {

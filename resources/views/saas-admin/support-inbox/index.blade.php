@@ -68,6 +68,7 @@
         </div>
     @endif
 
+    @if($mailboxConfigured)
     <script>
     (function () {
         var listEl = document.getElementById('si-message-list');
@@ -108,5 +109,6 @@
         poll(); // learn the initial fingerprint right away
     })();
     </script>
+    @endif
 </div>
 </x-admin-layout>

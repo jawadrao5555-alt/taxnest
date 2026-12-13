@@ -47,7 +47,8 @@ class SupportInboxController extends Controller
 
         $error = null;
         $list = ['messages' => [], 'total' => 0, 'page' => 1, 'last_page' => 1];
-        if (! $this->mail->isConfigured()) {
+        $mailboxConfigured = $this->mail->isConfigured();
+        if (! $mailboxConfigured) {
             $error = 'Support mailbox abhi configure nahi hui — SUPPORT_MAIL_PASSWORD set karein.';
         } else {
             try {
@@ -61,6 +62,7 @@ class SupportInboxController extends Controller
             'tab' => $tab,
             'list' => $list,
             'error' => $error,
+            'mailboxConfigured' => $mailboxConfigured,
             'unread' => SupportMailService::cachedUnreadCount(),
         ]);
     }

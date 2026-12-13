@@ -227,10 +227,25 @@ function cloud() {
           assert.deepStrictEqual(payload.events.map(e => e.event_type),
             ['order.held', 'order.settled'].slice(0, payload.events.length));
         } else {
-          assert.deepStrictEqual(payload.events.map(e => e.event_type), ['order.settled']);
+          // Once the hold is acknowledged, the unconfigured local printer
+          // returns its KOT to the cloud. This may share the settlement batch.
+          const remaining = ['order.held', 'order.settled', 'print.requested'].slice(state.projected.size);
+          assert.ok(payload.events.length > 0);
+          assert.deepStrictEqual(payload.events.map(e => e.event_type), remaining.slice(0, payload.events.length));
         }
         payload.events.forEach((event) => {
           verifyEvent(event);
+          if (event.event_type === 'print.requested') {
+            assert.strictEqual(event.payload.command_type, 'print.fail');
+            assert.strictEqual(event.payload.aggregate_id, 'kot:' + holdFixture.aggregate_id);
+            assert.strictEqual(event.payload.data.kind, 'kot');
+            assert.strictEqual(event.payload.data.order_id, holdFixture.aggregate_id);
+            assert.strictEqual(event.payload.data.terminal, true);
+            assert.strictEqual(event.payload.data.error, 'local_kot_printer_unavailable');
+            state.projected.set(event.event_id, { event_id: event.event_id, event_type: event.event_type,
+              status: 'projected' });
+            return;
+          }
           assert.strictEqual(event.payload.aggregate_id, holdFixture.aggregate_id);
           if (event.event_type === 'order.held') {
             assert.deepStrictEqual(event.payload.data.kot_document && event.payload.data.kot_document.lines.map(l => l.line_id),
@@ -370,12 +385,13 @@ function launch(origin) {
     app = launch(origin);
     await eventually(() => mock.state.attempts >= 1, 'first post-restart cloud attempt');
     await eventually(() => mock.state.attempts >= 2, 'idempotent retry after lost response', 45000);
-    await eventually(() => mock.state.projected.size === 2, 'later settlement delivered', 45000);
+    await eventually(() => mock.state.projected.size === 3, 'settlement and single printer hand-back delivered', 150000);
     await eventually(() => mock.state.snapshotRequests >= 1, 'canonical scoped snapshot sync');
-    assert.strictEqual(mock.state.projected.size, 2, 'exactly one cloud hold + one cloud settlement after relaunch');
+    assert.strictEqual(mock.state.projected.size, 3, 'one hold, one settlement and one KOT hand-back');
     const projected = Array.from(mock.state.projected.values());
-    assert.deepStrictEqual(projected.map(row => row.event_type), ['order.held', 'order.settled']);
-    assert.strictEqual(mock.state.syncRequests, cutAttempts + 2 + (2 - mock.state.firstFlight.events.length), 'one retry plus any later settlement');
+    assert.deepStrictEqual(projected.map(row => row.event_type), ['order.held', 'order.settled', 'print.requested']);
+    assert.strictEqual(mock.state.syncRequests, cutAttempts + mock.state.attempts);
+    assert.ok(mock.state.attempts >= 3 && mock.state.attempts <= 4, 'only the lost flight retries');
     console.log('PASS Electron Local Core release-gate harness (incl. offline KOT: local print job + single cloud order.held + single order.settled)');
   } catch (error) {
     const detail = app ? app.output().trim() : '';

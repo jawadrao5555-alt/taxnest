@@ -63,6 +63,40 @@ final class ConnectAdminOverviewTest extends TestCase
         $this->assertDatabaseCount('invoices', 0);
     }
 
+    public function test_di_readiness_reports_only_the_selected_company_purchase_scope(): void
+    {
+        $company = Company::create([
+            'name' => 'Eligible fictional DI installation', 'ntn' => '4000092', 'product_type' => 'di',
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $other = Company::create([
+            'name' => 'Ineligible fictional DI installation', 'ntn' => '4000093', 'product_type' => 'di',
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $this->app->instance('env', 'production');
+        $url = route('saas.admin.connect-di-readiness', $company);
+        $admin = $this->admin('super_admin');
+        \Illuminate\Support\Facades\Http::fake();
+        config([
+            'taxnest-connect-billing.production_purchase_enabled' => false,
+            'taxnest-connect-billing.production_purchase_company_ids' => $company->id.',987654321012',
+        ]);
+
+        $this->actingAs($admin, 'admin')->get($url)->assertOk()
+            ->assertViewHas('purchaseScopeEligible', false);
+        config(['taxnest-connect-billing.production_purchase_enabled' => true]);
+        $this->get($url)->assertOk()->assertViewHas('purchaseScopeEligible', true)
+            ->assertSee('Eligible for controlled purchase rollout')
+            ->assertSee('Production purchases, subscription activation and invoice submission are not enabled here.')
+            ->assertDontSee('987654321012')->assertDontSee($other->name);
+        $this->get(route('saas.admin.connect-di-readiness', $other))->assertOk()
+            ->assertViewHas('purchaseScopeEligible', false);
+        $this->postJson($url)->assertStatus(405);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $this->assertDatabaseCount('scoped_product_entitlements', 0);
+        $this->assertDatabaseCount('payment_proofs', 0);
+    }
+
     public function test_di_readiness_checks_only_an_explicitly_reviewed_mapping_for_each_active_branch(): void
     {
         $company = Company::create([

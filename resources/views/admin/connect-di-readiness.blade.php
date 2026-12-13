@@ -8,6 +8,12 @@
         <h3 class="text-lg font-semibold">{{ $company->name }}</h3>
         <p>These checks use saved TaxNest settings. FBR credential validity and Connect submission require separate verification.</p>
 
+        <section aria-labelledby="connect-purchase-scope-heading">
+            <h4 id="connect-purchase-scope-heading" class="font-semibold">Production paid purchase scope</h4>
+            <p>{{ $purchaseScopeEligible ? 'Eligible for controlled purchase rollout' : 'Not eligible for controlled purchase rollout' }}</p>
+            <p>This is a configuration check only. Production purchases, subscription activation and invoice submission are not enabled here.</p>
+        </section>
+
         <dl class="space-y-2">
             @foreach ($checks as $label => $passed)
                 <div class="flex justify-between gap-4 border-b py-2">

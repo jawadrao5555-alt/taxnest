@@ -7,6 +7,7 @@ use App\Models\AdminUser;
 use App\Models\Company;
 use App\Services\PosTaxIntegrationEndpoints;
 use App\Services\TaxNestConnect\ProductionDiProfile;
+use App\Services\TaxNestConnect\ProductionPurchaseAdmission;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
@@ -31,7 +32,9 @@ final class ConnectDiReadinessController extends Controller
             'Saved token expiry has not passed' => $expiry !== null && $expiry->toDateString() >= now('Asia/Karachi')->toDateString(),
         ];
 
-        return response()->view('admin.connect-di-readiness', compact('company', 'branches', 'checks', 'profileReady'))
+        $purchaseScopeEligible = ProductionPurchaseAdmission::permits($company, 'fbr_di');
+
+        return response()->view('admin.connect-di-readiness', compact('company', 'branches', 'checks', 'profileReady', 'purchaseScopeEligible'))
             ->header('Cache-Control', 'private, no-store')
             ->header('Referrer-Policy', 'no-referrer');
     }

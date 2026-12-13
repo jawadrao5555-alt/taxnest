@@ -25,7 +25,11 @@
                             <p>Separate stored queue sample: {{ $row['backlog_sample']['checked'] }} checked in insertion order; {{ $row['backlog_sample']['outside_visible_sample'] }} did not appear in the date/capped sample ({{ $row['backlog_sample']['before_period'] }} before selected dates). This is not a complete backlog count.</p>
                         @endif
                         @if(isset($row['connect_lab_proof']))
-                            <p>Connect Lab IMS original-link sample: {{ $row['connect_lab_proof']['local_accepted'] }} locally accepted · {{ $row['connect_lab_proof']['local_rejected'] }} locally rejected · {{ $row['connect_lab_proof']['unverified'] }} unverified. Central acceptance: Unknown.</p>
+                            @if(array_sum($row['connect_lab_proof']) === 0)
+                                <p>Sandbox IMS: No retained queued arrivals sampled. Central acceptance: Unknown.</p>
+                            @else
+                                <p>Sandbox IMS queue markers checked for Lab proof ({{ array_sum($row['connect_lab_proof']) }}): {{ $row['connect_lab_proof']['local_accepted'] }} locally accepted · {{ $row['connect_lab_proof']['local_rejected'] }} locally rejected · {{ $row['connect_lab_proof']['unverified'] }} unverified. Central acceptance: Unknown.</p>
+                            @endif
                         @endif
                     </li>
                 @endforeach

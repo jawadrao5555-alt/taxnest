@@ -103,12 +103,17 @@ final class ConnectInboxDiagnostics
             foreach ($scope as $column => $value) {
                 $lab->where('c.'.$column, $value)->where('d.'.$column, $value);
             }
-            if ($lab->exists()) {
-                $original = FrozenInvoiceSource::read($row);
-                $this->countProof($outcomes, $original && ! NativeCollectionBinding::isPayload($original)
-                    ? app(LabImsBridge::class)->status($row)
-                    : null);
+            if (! $lab->exists()) {
+                // Generic IMS markers may not represent Lab; without a scoped link Lab proof stays unknown.
+                $this->countProof($outcomes, null);
+
+                continue;
             }
+
+            $original = FrozenInvoiceSource::read($row);
+            $this->countProof($outcomes, $original && ! NativeCollectionBinding::isPayload($original)
+                ? app(LabImsBridge::class)->status($row)
+                : null);
         }
 
         return $outcomes;

@@ -46,6 +46,7 @@ final class ConnectInboxDiagnosticsTest extends TestCase
         $add($company->id, $sibling, 'fbr_di', 'production', 'queued', '2026-12-12 14:00:00');
         $add($other->id, $foreign, 'fbr_di', 'production', 'queued', '2026-12-12 14:00:00');
         $add($company->id, $branch, 'fbr_di', 'production', 'queued', '2026-12-11 12:00:00');
+        $add($company->id, $branch, 'fbr_pos', 'sandbox', 'queued', '2026-12-11 11:00:00');
         Http::fake();
         $day = CarbonImmutable::parse('2026-12-12', 'Asia/Karachi');
         $service = app(ConnectInboxDiagnostics::class);
@@ -60,7 +61,9 @@ final class ConnectInboxDiagnosticsTest extends TestCase
         self::assertSame(['state' => 'unavailable', 'routes' => []], $service->read($company->id, $foreign, $day, $day));
         self::assertStringNotContainsString('fixture-never-display', json_encode($result, JSON_THROW_ON_ERROR));
         self::assertSame(['checked' => 2, 'outside_visible_sample' => 1, 'before_period' => 1], $byRoute['FBR DI/production']['backlog_sample']);
-        $this->assertDatabaseCount('connect_invoice_inbox', 7);
+        self::assertSame(['local_accepted' => 0, 'local_rejected' => 0, 'unverified' => 1], $byRoute['IMS/sandbox']['connect_lab_proof']);
+        self::assertNull($byRoute['IMS/production']['connect_lab_proof']);
+        $this->assertDatabaseCount('connect_invoice_inbox', 8);
 
         for ($i = 0; $i < 101; $i++) {
             $add($company->id, $branch, 'fbr_di', 'production', 'received', '2026-12-12 15:00:00');
@@ -79,14 +82,19 @@ final class ConnectInboxDiagnosticsTest extends TestCase
         $this->actingAs($support, 'admin')->get($primaryUrl)->assertForbidden();
         $this->actingAs($admin, 'admin')->get($url.'?'.http_build_query($scope))->assertOk()->assertDontSee('Connect invoice intake evidence');
         $this->get($primaryUrl)->assertOk()->assertSee('Connect invoice intake evidence')
-            ->assertSee('2 did not appear in the date/capped sample')->assertDontSee('fixture-never-display');
-        $this->get($siblingUrl)->assertOk()->assertSee('Received 0 · Queued 1 · Other unverified 0.');
+            ->assertSee('2 did not appear in the date/capped sample')
+            ->assertSee('Sandbox IMS queue markers checked for Lab proof (1):')
+            ->assertSee('0 locally accepted · 0 locally rejected · 1 unverified. Central acceptance: Unknown.')
+            ->assertDontSee('fixture-never-display');
+        $this->get($siblingUrl)->assertOk()
+            ->assertSee('Received 0 · Queued 1 · Other unverified 0.')
+            ->assertSee('Sandbox IMS: No retained queued arrivals sampled. Central acceptance: Unknown.');
         $this->getJson($url.'?'.http_build_query($scope + ['branch_id' => $foreign]))->assertUnprocessable()->assertJsonValidationErrors('branch_id');
         $panel = \App\Models\User::factory()->create(['company_id' => $company->id, 'role' => 'company_admin', 'is_active' => true]);
         $this->actingAs($panel, 'web')->actingAs($admin, 'admin')->withSession(['impersonation' => [
             'guard' => 'web', 'admin_id' => $admin->id, 'company_id' => $company->id, 'readonly' => true,
         ]])->get($primaryUrl)->assertOk()->assertDontSee('Connect invoice intake evidence');
-        $this->assertDatabaseCount('connect_invoice_inbox', 108);
+        $this->assertDatabaseCount('connect_invoice_inbox', 109);
         Http::assertNothingSent();
     }
 }

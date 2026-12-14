@@ -66,6 +66,8 @@ class FbrPosReturnCreditNotePayloadTest extends TestCase
             $table->string('invoice_mode')->nullable();
             $table->string('fbr_status')->nullable();
             $table->string('fbr_invoice_number')->nullable();
+            $table->string('fbr_requested_environment_snapshot')->nullable();
+            $table->string('fbr_pos_id_snapshot')->nullable();
             $table->decimal('subtotal', 12, 2)->default(0);
             $table->decimal('discount_amount', 12, 2)->default(0);
             $table->decimal('tax_amount', 12, 2)->default(0);
@@ -117,6 +119,8 @@ class FbrPosReturnCreditNotePayloadTest extends TestCase
             'status' => 'completed',
             'fbr_status' => 'submitted',
             'fbr_invoice_number' => 'FBR-FISCAL-555',
+            'fbr_requested_environment_snapshot' => 'production',
+            'fbr_pos_id_snapshot' => '912345',
             'subtotal' => 1000.00,
             'tax_amount' => 180.00,
             'discount_amount' => 0,
@@ -146,6 +150,8 @@ class FbrPosReturnCreditNotePayloadTest extends TestCase
             'transaction_type' => 'return',
             'status' => 'completed',
             'fbr_status' => 'pending',
+            'fbr_requested_environment_snapshot' => 'production',
+            'fbr_pos_id_snapshot' => '912345',
             'subtotal' => 500.00,
             'tax_amount' => 90.00,
             'discount_amount' => 20.00,

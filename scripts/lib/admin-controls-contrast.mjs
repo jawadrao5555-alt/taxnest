@@ -25,6 +25,7 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
     }
   };
 
+  let verificationError;
   try {
     assert.equal((await page.goto(baseUrl + '/admin/dashboard')).status(), 200);
     const finance = page.getByRole('region', {name: 'ERP invoicing and collections'});
@@ -149,7 +150,17 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
       }
     }
 
+  } catch (error) {
+    // A navigation failure can leave the page without the admin theme helper.
+    // Report the original assertion instead of hiding it behind cleanup.
+    verificationError = error;
+    throw error;
   } finally {
-    await page.evaluate(apply, saved);
+    try {
+      await page.evaluate(apply, saved);
+    } catch (cleanupError) {
+      if (!verificationError) throw cleanupError;
+      console.warn('Admin theme restore also failed:', cleanupError);
+    }
   }
 }

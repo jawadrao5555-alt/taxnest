@@ -25,8 +25,10 @@ Keep independent package identities, version sequences, signatures/checksums und
 | CX-0005 | [#643](https://github.com/jawadrao5555-alt/taxnest/pull/643) | Live Ops report contrast and DI notice acknowledgement |
 | CX-0006 | [#644](https://github.com/jawadrao5555-alt/taxnest/pull/644) | TaxNest Connect integration candidate |
 | CX-0007 | [#645](https://github.com/jawadrao5555-alt/taxnest/pull/645) | Pre-V3 #638 Admin readability: eight priority routes (Draft; #639 separate) |
+| CX-0008 | [#648](https://github.com/jawadrao5555-alt/taxnest/pull/648) | Pre-V3 Admin contrast follow-up |
+| CX-0009 | [#650](https://github.com/jawadrao5555-alt/taxnest/pull/650) | Complete report exports and printable summaries; owner authorized start 14 December 2026; Draft |
 
-Next candidate: **CX-0008**, subject to checking existing reservations and GitHub before assigning it.
+Next candidate: **CX-0010**, subject to checking existing reservations and GitHub before assigning it.
 
 ## V3 feature intake
 

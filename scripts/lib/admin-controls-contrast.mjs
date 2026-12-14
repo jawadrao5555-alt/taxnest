@@ -87,6 +87,12 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
     // Navigate only: never submit changes, sync the catalogue, or send mail.
     const reviewRoutes = [
       ['/admin/dashboard', 'dashboard', 'Admin Dashboard', root => [
+        [root.locator('.tn-metric-ledger > div').filter({hasText: 'Total Companies'}).locator('p').nth(0), 'Company metric label'],
+        [root.locator('.tn-metric-ledger > div').filter({hasText: 'Total Companies'}).locator('p').nth(1), 'Company metric value'],
+        [root.locator('.tn-channel-ledger > div').filter({hasText: 'DI Invoices'}).locator('p').last(), 'DI revenue note'],
+        [root.locator('#erp-financials').getByRole('heading', {name: 'Healthcare company billing'}), 'ERP finance section heading'],
+        [root.locator('.tn-information-grid').getByText('Total Users', {exact: true}), 'Platform statistics label'],
+        [root.locator('.tn-audit-panel :is(.text-gray-300, .text-gray-500)').first(), 'Recent audit activity text'],
         [root.locator('[data-company-panel="di"]').getByText(/^approved$/i).first(), 'DI company status badge'],
       ]],
       ['/admin/groups', 'groups', 'Business Groups', root => [
@@ -108,6 +114,7 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
       ['/admin/madadgar-chats', 'madadgar-chats', 'Madadgar Chats (POS AI Bot)', root => [
         [root.getByText('Bot Enabled', {exact: true}), 'Bot Enabled label'],
         [root.getByText('AI Settings', {exact: true}), 'AI settings heading'],
+        [root.locator('[data-madadgar-status]').filter({hasText: /^(LIVE|OFF)$/}), 'Rendered Madadgar status badge'],
       ]],
       ['/admin/system-control', 'system-control', 'System Control Panel', root => [
         [root.getByText('Background Jobs (Scheduler Heartbeat)', {exact: true}), 'Scheduler heartbeat status'],

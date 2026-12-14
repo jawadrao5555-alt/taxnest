@@ -20,9 +20,9 @@
                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                             Status:
                             @if($botLive)
-                                <span class="font-bold text-green-600">LIVE</span>
+                                <span class="rounded px-1.5 py-0.5 font-bold" data-madadgar-status="live">LIVE</span>
                             @else
-                                <span class="font-bold text-red-600">OFF</span>
+                                <span class="rounded px-1.5 py-0.5 font-bold" data-madadgar-status="off">OFF</span>
                                 @if($keySource === 'none' && $botMode === 'openai') (API key missing) @endif
                             @endif
                             — Mode:

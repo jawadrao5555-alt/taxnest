@@ -35,7 +35,7 @@ class PosCustomerSpend
                 ->where('company_id', $companyId)
                 ->where(function ($query) use ($customer) {
                     $query->where('customer_id', $customer->id);
-                    if (!empty($customer->phone)) {
+                    if (PosCustomerPhoneIdentity::uniquelyIdentifies($customer)) {
                         $query->orWhere(function ($byPhone) use ($customer) {
                             $byPhone->whereNull('customer_id');
                             PosCustomerPhoneIdentity::constrain($byPhone, 'customer_phone', $customer->phone, false);

@@ -12282,6 +12282,9 @@ class PosController extends Controller
                     ->orWhere('city', 'like', $like)
                     ->orWhere('cnic', 'like', $like)
                     ->orWhere('ntn', 'like', $like);
+                if (strlen(\App\Services\PosCustomerPhoneIdentity::searchDigits($q)) >= 3) {
+                    $w->orWhere(fn ($phone) => \App\Services\PosCustomerPhoneIdentity::constrain($phone, 'phone', $q));
+                }
             });
         }
         // except('rows'): the live-search flag must never leak into the pager
@@ -12409,14 +12412,23 @@ class PosController extends Controller
             ->get()
             ->keyBy('customer_id');
 
-        $aggByPhone = PosTransaction::where('company_id', $companyId)
+        $owners = \App\Services\PosCustomerPhoneIdentity::uniquePhoneOwners($customers);
+        $aggByPhone = [];
+        $phoneRows = PosTransaction::where('company_id', $companyId)
             ->where('status', 'completed')
             ->whereNull('customer_id')
             ->whereNotNull('customer_phone')
             ->selectRaw('customer_phone, COUNT(*) as cnt, SUM(total_amount) as spent')
             ->groupBy('customer_phone')
-            ->get()
-            ->keyBy('customer_phone');
+            ->get();
+        foreach ($phoneRows as $row) {
+            $owner = $owners[\App\Services\PosCustomerPhoneIdentity::historyKey($row->customer_phone)] ?? null;
+            if ($owner === null) continue;
+            $aggByPhone[$owner] ??= (object) ['cnt' => 0, 'spent' => 0];
+            $aggByPhone[$owner]->cnt += (int) $row->cnt;
+            $aggByPhone[$owner]->spent += (float) $row->spent;
+        }
+
 
         $filename = 'POS_Customers_' . now()->format('Ymd_His') . '.csv';
         $headers = [
@@ -12434,7 +12446,7 @@ class PosController extends Controller
             fputcsv($file, ['Name', 'Phone', 'Email', 'CNIC', 'NTN', 'City', 'Address', 'Type', 'Status', 'Total Orders', 'Total Spent']);
             foreach ($customers as $c) {
                 $byId = $aggById[$c->id] ?? null;
-                $byPhone = $c->phone ? ($aggByPhone[$c->phone] ?? null) : null;
+                $byPhone = $aggByPhone[$c->id] ?? null;
                 $cnt = (int) ($byId->cnt ?? 0) + (int) ($byPhone->cnt ?? 0);
                 $spent = (float) ($byId->spent ?? 0) + (float) ($byPhone->spent ?? 0);
                 fputcsv($file, [
@@ -12626,7 +12638,7 @@ class PosController extends Controller
             ->where('status', 'completed')
             ->where(function ($q) use ($customer) {
                 $q->where('customer_id', $customer->id);
-                if (!empty($customer->phone)) {
+                if (\App\Services\PosCustomerPhoneIdentity::uniquelyIdentifies($customer)) {
                     $q->orWhere(function ($phoneQuery) use ($customer) {
                         $phoneQuery->whereNull('customer_id')
                             ->where(fn ($legacyPhone) => \App\Services\PosCustomerPhoneIdentity::constrain($legacyPhone, 'customer_phone', $customer->phone, false));

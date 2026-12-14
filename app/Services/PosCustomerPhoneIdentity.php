@@ -160,6 +160,24 @@ final class PosCustomerPhoneIdentity
         ];
     }
 
+    public static function historyKey(?string $phone): string
+    {
+        return self::searchDigits((string) $phone) === '' ? '' : self::canonical($phone);
+    }
+
+    /** One company's profiles, including inactive ones. Never guess between shared numbers. */
+    public static function uniquePhoneOwners(iterable $profiles): array
+    {
+        $owners = [];
+        foreach ($profiles as $profile) {
+            $key = self::historyKey($profile->phone);
+            if ($key === '') continue;
+            $owners[$key] = array_key_exists($key, $owners) ? null : (int) $profile->id;
+        }
+
+        return $owners;
+    }
+
     public static function uniquelyIdentifies(PosCustomer $customer): bool
     {
         if (!$customer->phone) {

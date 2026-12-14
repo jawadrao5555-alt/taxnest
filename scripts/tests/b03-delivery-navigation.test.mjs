@@ -77,3 +77,28 @@ test('a confirmed settlement replaces stale rows with only the server’s outsta
     assert.equal(f.ui.finalDeliveryBills[0], unpaid);
     assert.equal(f.ui.localBillsLoading, false);
 });
+
+test('confirmed board change resumes polling after failed read without losing outstanding cash', async () => {
+    const f = fixture();
+    const start = source.indexOf('        async loadLocalBills() {');
+    const loader = source.slice(start, source.indexOf('\n        },', start) + 11)
+        .replace(/{{[\s\S]*?}}/g, 'fixture');
+    Object.assign(f.ui, vm.runInContext('({' + loader + '})', f.context), {
+        finalDeliveryBills: [{ id: 9, rider_open_amount: 75 }],
+        deliveryReview: true, bulkDeliveryIds: [9], localBillsRequestId: 0,
+        activeLocalIndex: 0, filteredLocalBills: () => [],
+        fetchWithTimeout: async () => ({ ok: false }),
+    });
+    f.context.tnOpenDeliveryBoard();
+    f.committed(true);
+    f.callbacks.load();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.ui.deliveryReview, false);
+    assert.equal(f.ui.bulkDeliveryIds.length, 0);
+    assert.equal(f.ui.deliveryRefreshFailed, true);
+    assert.equal(f.ui.finalDeliveryBills[0].rider_open_amount, 75);
+    f.ui.fetchWithTimeout = async () => ({ ok: true, json: async () => ({ success: true, bills: [], final_deliveries: [] }) });
+    await f.ui.loadLocalBills();
+    assert.equal(f.ui.deliveryRefreshFailed, false);
+    assert.equal(f.ui.finalDeliveryBills.length, 0);
+});

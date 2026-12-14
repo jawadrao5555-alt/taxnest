@@ -4,7 +4,7 @@
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 gap-3">
         <div>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ __('pos.tax_reports') }}</h1>
-            <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">{{ __('pos.month_fbr_tax_summary', ['month' => now()->format('F Y')]) }}</p>
+            <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">{{ $reportPeriod['from'] }} → {{ $reportPeriod['to'] }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
         {{-- CSV/PDF export (Task 698 — PRA parity): carries the bill_type filter. --}}
@@ -17,16 +17,22 @@
             {{ __('pos.download_pdf') }}
         </a>
         {{-- Bill-type filter (Task 695): all / sales-only / credit-notes-only --}}
-        @if($billTypeReady ?? false)
-        <form method="GET" action="{{ route('fbrpos.tax-reports') }}" class="flex items-center gap-2">
+        <form method="GET" action="{{ route('fbrpos.tax-reports') }}" class="flex flex-wrap items-center gap-2">
+            @if(request()->filled('branch_id'))<input type="hidden" name="branch_id" value="{{ (int) request('branch_id') }}">@endif
+            <label for="fbr-tax-date-from">{{ __('From date') }}</label>
+            <input id="fbr-tax-date-from" type="date" name="date_from" value="{{ $reportPeriod['from'] }}" required>
+            <label for="fbr-tax-date-to">{{ __('To date') }}</label>
+            <input id="fbr-tax-date-to" type="date" name="date_to" value="{{ $reportPeriod['to'] }}" required>
+            @if($billTypeReady ?? false)
             <label class="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ __('pos.lbl_bill_type') }}</label>
-            <select name="bill_type" onchange="this.form.submit()" class="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+            <select name="bill_type" class="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
                 <option value="">{{ __('pos.opt_all_bills') }}</option>
                 <option value="sales" {{ ($billTypeFilter ?? '') === 'sales' ? 'selected' : '' }}>{{ __('pos.opt_sales_only') }}</option>
                 <option value="returns" {{ ($billTypeFilter ?? '') === 'returns' ? 'selected' : '' }}>{{ __('pos.opt_credit_notes_only') }}</option>
             </select>
+            @endif
+            <button type="submit" class="rounded bg-blue-700 text-white px-3 py-2">{{ __('Apply filters') }}</button>
         </form>
-        @endif
         </div>
     </div>
 
@@ -93,18 +99,20 @@
                             <th class="px-3 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">{{ __('pos.invoices_word') }}</th>
                             <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">{{ __('pos.sales_word') }}</th>
                             <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">{{ __('pos.tax_word') }}</th>
+                            <th>{{ __('Bill total') }}</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                         @forelse($taxByRate as $rate)
                         <tr>
-                            <td class="px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white">{{ number_format($rate->tax_rate, 0) }}%</td>
+                            <td class="px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white">{{ $rate->tax_rate === null ? __('Unknown') : number_format($rate->tax_rate, 2).'%' }}</td>
                             <td class="px-3 py-2 text-sm text-center text-gray-700 dark:text-gray-300">{{ $rate->count }}</td>
                             <td class="px-3 py-2 text-sm text-right text-gray-700 dark:text-gray-300">PKR {{ number_format($rate->sales_total, 2) }}</td>
                             <td class="px-3 py-2 text-sm text-right font-semibold text-blue-600">PKR {{ number_format($rate->tax_total, 2) }}</td>
+                            <td class="right text-right">PKR {{ number_format($rate->billed_total, 2) }}</td>
                         </tr>
                         @empty
-                        <tr><td colspan="4" class="px-3 py-6 text-center text-gray-400">{{ __('pos.no_tax_data') }}</td></tr>
+                        <tr><td colspan="5" class="px-3 py-6 text-center text-gray-400">{{ __('pos.no_tax_data') }}</td></tr>
                         @endforelse
                     </tbody>
                 </table>

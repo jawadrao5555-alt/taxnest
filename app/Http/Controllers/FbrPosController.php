@@ -6953,10 +6953,10 @@ class FbrPosController extends Controller
 
     public function taxReports(Request $request)
     {
-        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady] =
+        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
             $this->fbrTaxReportData($request);
 
-        return view('fbr-pos.tax-reports', compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady'));
+        return view('fbr-pos.tax-reports', compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady', 'reportPeriod'));
     }
 
     /**
@@ -6965,7 +6965,7 @@ class FbrPosController extends Controller
      * on-screen netted figures exactly (monthly totals, rate-wise table,
      * credit-note count/refunded line), honoring the bill_type filter.
      *
-     * @return array{0:?Company,1:object,2:object,3:\Illuminate\Support\Collection,4:string,5:bool}
+     * @return array{0:?Company,1:object,2:object,3:\Illuminate\Support\Collection,4:string,5:bool,6:array{from:string,to:string}}
      */
     private function fbrTaxReportData(Request $request): array
     {
@@ -6997,10 +6997,29 @@ class FbrPosController extends Controller
             }
         };
 
-        $monthlyTax = FbrPosTransaction::where('company_id', $companyId)
-            ->whereYear('created_at', now()->year)
-            ->whereMonth('created_at', now()->month)
-            ->tap($applyBillType)
+        $dates = $request->validate([
+            'date_from' => ['nullable', 'required_with:date_to', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'required_with:date_from', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'branch_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $reportPeriod = [
+            'from' => $dates['date_from'] ?? now()->startOfMonth()->toDateString(),
+            'to' => $dates['date_to'] ?? now()->endOfMonth()->toDateString(),
+        ];
+        $endExclusive = \Carbon\Carbon::parse($reportPeriod['to'])->addDay()->startOfDay();
+        $baseQuery = FbrPosTransaction::where('company_id', $companyId)
+            ->where('created_at', '>=', $reportPeriod['from'].' 00:00:00')
+            ->where('created_at', '<', $endExclusive)
+            ->tap($applyBillType);
+        $user = Auth::guard('fbrpos')->user();
+        if ($user) {
+            $baseQuery->tap($this->fbrReportBranchScope($request, $user));
+            if (in_array($user->pos_role ?? '', ['pos_cashier', 'local_viewer'], true)) {
+                $baseQuery->where('created_by', $user->id);
+            }
+        }
+
+        $monthlyTax = (clone $baseQuery)
             ->selectRaw("
                 COALESCE(SUM(({$signExpr}) * tax_amount), 0) as total_tax,
                 COALESCE(SUM(({$signExpr}) * subtotal), 0) as total_sales,
@@ -7012,10 +7031,7 @@ class FbrPosController extends Controller
             ")
             ->first();
 
-        $fbrStats = FbrPosTransaction::where('company_id', $companyId)
-            ->whereYear('created_at', now()->year)
-            ->whereMonth('created_at', now()->month)
-            ->tap($applyBillType)
+        $fbrStats = (clone $baseQuery)
             ->selectRaw("
                 COUNT(CASE WHEN fbr_status = 'submitted' THEN 1 END) as submitted,
                 COUNT(CASE WHEN fbr_status = 'pending' THEN 1 END) as pending,
@@ -7023,26 +7039,24 @@ class FbrPosController extends Controller
                 COUNT(CASE WHEN fbr_status = 'local' THEN 1 END) as local_count
             ")->first();
 
-        $taxByRate = FbrPosTransaction::where('company_id', $companyId)
-            ->whereYear('created_at', now()->year)
-            ->whereMonth('created_at', now()->month)
-            ->tap($applyBillType)
+        $taxByRate = (clone $baseQuery)
             ->selectRaw("
                 tax_rate,
                 COALESCE(SUM({$saleRowExpr}), 0) as count,
                 COALESCE(SUM(({$signExpr}) * tax_amount), 0) as tax_total,
                 COALESCE(SUM(({$signExpr}) * subtotal), 0) as sales_total,
+                COALESCE(SUM(({$signExpr}) * total_amount), 0) as billed_total,
                 COALESCE(SUM({$isReturnExpr}), 0) as return_count
             ")
             ->groupBy('tax_rate')
             ->orderBy('tax_rate')
             ->get();
 
-        return [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $typeReady];
+        return [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $typeReady, $reportPeriod];
     }
 
     /**
-     * CSV export of the FBR monthly tax report (Task 698 — PRA parity).
+     * CSV export of the FBR tax report (Task 698 — PRA parity).
      * Same shared data source as the screen, so figures always match exactly.
      */
     public function exportTaxReportCsv(Request $request)
@@ -7050,7 +7064,7 @@ class FbrPosController extends Controller
         if ($resp = $this->fbrPlanGate('reports_enabled')) {
             return $resp;
         }
-        [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady] =
+        [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
             $this->fbrTaxReportData($request);
         $returnsOnly = $billTypeFilter === 'returns';
 
@@ -7060,7 +7074,7 @@ class FbrPosController extends Controller
             'Content-Disposition' => 'attachment; filename="' . $filename . '"',
         ];
 
-        $callback = function () use ($monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $returnsOnly) {
+        $callback = function () use ($monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $returnsOnly, $reportPeriod) {
             $file = fopen('php://output', 'w');
             fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
 
@@ -7070,14 +7084,14 @@ class FbrPosController extends Controller
                 default => 'All Bills',
             };
 
-            fputcsv($file, ['FBR POS Tax Report — ' . now()->format('F Y')]);
+            fputcsv($file, ['FBR POS Tax Report — ' . $reportPeriod['from'] . ' to ' . $reportPeriod['to']]);
             fputcsv($file, ['Generated', now()->format('d/m/Y H:i')]);
             if ($billTypeReady) {
                 fputcsv($file, ['Bill Type', $billTypeLabel]);
             }
             fputcsv($file, []);
 
-            fputcsv($file, ['MONTHLY SUMMARY' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
+            fputcsv($file, ['PERIOD SUMMARY' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
             fputcsv($file, ['Total Sales excl. Tax (PKR)', number_format($monthlyTax->total_sales ?? 0, 2, '.', '')]);
             fputcsv($file, ['Total Tax Collected (PKR)', number_format($monthlyTax->total_tax ?? 0, 2, '.', '')]);
             fputcsv($file, ['FBR POS Fee Collected (PKR)', number_format($monthlyTax->total_pos_fee ?? 0, 2, '.', '')]);
@@ -7097,13 +7111,14 @@ class FbrPosController extends Controller
             fputcsv($file, []);
 
             fputcsv($file, ['TAX BREAKDOWN BY RATE']);
-            fputcsv($file, ['Tax Rate (%)', 'Invoices', 'Sales (PKR)', 'Tax (PKR)']);
+            fputcsv($file, ['Tax Rate (%)', 'Invoices', 'Sales (PKR)', 'Tax (PKR)', 'Bill Total (PKR)']);
             foreach ($taxByRate as $rate) {
                 fputcsv($file, [
-                    number_format($rate->tax_rate, 2, '.', ''),
+                    $rate->tax_rate === null ? 'Unknown' : number_format($rate->tax_rate, 2, '.', ''),
                     (int) $rate->count,
                     number_format($rate->sales_total, 2, '.', ''),
                     number_format($rate->tax_total, 2, '.', ''),
+                    number_format($rate->billed_total, 2, '.', ''),
                 ]);
             }
 
@@ -7114,7 +7129,7 @@ class FbrPosController extends Controller
     }
 
     /**
-     * PDF export of the FBR monthly tax report (Task 698 — PRA parity).
+     * PDF export of the FBR tax report (Task 698 — PRA parity).
      * Same shared data source as the screen, so figures always match exactly.
      */
     public function exportTaxReportPdf(Request $request)
@@ -7122,14 +7137,14 @@ class FbrPosController extends Controller
         if ($resp = $this->fbrPlanGate('reports_enabled')) {
             return $resp;
         }
-        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady] =
+        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
             $this->fbrTaxReportData($request);
 
         $filename = 'NestPOS_FBR_Tax_Report_' . now()->format('Ymd_His') . '.pdf';
 
         return $this->renderReportPdf(
             'fbr-pos.tax-report-pdf',
-            compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady'),
+            compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady', 'reportPeriod'),
             $filename
         );
     }

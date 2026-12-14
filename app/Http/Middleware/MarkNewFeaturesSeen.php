@@ -23,8 +23,7 @@ use Symfony\Component\HttpFoundation\Response;
  * Yaadasht cookie mein hai, database mein nahi:
  *  • naya column PROD par drift karta hai (memory: prod-schema-drift-selfheal)
  *    aur yeh mehez cosmetic cheez kisi settings page ko tor nahi sakti;
- *  • per-DEVICE hone se counter ke doosre computer/staff ko nishan ab bhi
- *    milta hai — jo is feature ka asal maqsad tha.
+ *  • One browser can hold separate markers for several staff and feature revisions.
  *
  * Ehtiyat: sirf kaamyab GET HTML page par likhte hain. POST/redirect/JSON/
  * download par likhna aik aisa page "dekha hua" bana deta jo kabhi khula hi
@@ -56,16 +55,10 @@ class MarkNewFeaturesSeen
                 return $response;
             }
 
-            $all = array_values(array_unique(array_merge(NewFeatureBadges::seenKeys(), $fresh)));
-            // Bandish: kharab/bara cookie kabhi header limit na toray.
-            if (count($all) > 60) {
-                $all = array_slice($all, -60);
-            }
-
             $response->headers->setCookie(
                 Cookie::make(
                     NewFeatureBadges::SEEN_COOKIE,
-                    implode(',', $all),
+                    NewFeatureBadges::cookieWithSeen($fresh),
                     NewFeatureBadges::SEEN_COOKIE_DAYS * 24 * 60
                 )
             );

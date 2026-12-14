@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reviewed: Agent 1.13.55 changes only the two root lockfile version fields.
+// Reviewed: Agent 1.13.56 changes only the two root lockfile version fields.
 // Reviewed 5 Dec 2026: Agent 1.13.50 pins patched cross-spawn, minimatch and glob.
 // Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
 // Agent 1.13.48 retains the Windows compatibility facade and updates upstream tar to 8.0.5.
@@ -96,7 +96,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 287,
     resolved: 286,
-    graph: '793d93782ff06e280b231c5a65eafbeca9d558ee2d321ebdccd96c93e9a95935',
+    graph: 'f0db4516b947f835e3ab6547977b6e1e4a855d2e0b1a0d1d3ae8d16e91f4853e',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

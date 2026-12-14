@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "57b40582d73b107ac20bd3c466d3671ef0109dde",
+  "base": "bd29c3cc901b068312ac7b36c5c9f66893b20545",
   "reason": "Keep Connect Bulk changes in Admin review; do not publish a customer announcement automatically."
 }

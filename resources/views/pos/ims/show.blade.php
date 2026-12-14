@@ -22,6 +22,25 @@
 @if($heldOnOriginalConnection)
 <p class="notice" data-ims-queue-hold="original_connection">Held on the original IMS connection. The currently designated Desktop Agent cannot send this invoice. The original invoice is unchanged. Review the saved evidence before any action.</p>
 @elseif($record->state==='queued_agent')<p>Waiting for the designated Desktop Agent. This queue never changes the existing PRA queue.</p>@endif
+@if($record->state==='queued_agent')
+<p class="notice" data-ims-claim-observation="{{ $claimObservation['reason'] ?? 'no_recent_evidence' }}">
+    <strong>Designated Agent's last IMS queue check (not FBR acceptance):</strong>
+    @if($claimObservation)
+        {{ $claimObservation['at'] }} UTC ·
+        @switch($claimObservation['reason'])
+            @case('checking_older_original') Stopped while checking an older invoice on its original connection. @break
+            @case('no_current_route_bill') No queued bill matches the current connection. @break
+            @case('no_eligible_bill') No eligible queued bill was found. @break
+            @case('soap_support_missing') The Agent did not advertise SOAP support. @break
+            @case('checking_queued_bill') Stopped while checking a queued bill's original evidence or payload. @break
+            @case('claim_saved') A queue claim was saved; this does not mean this bill or any bill was accepted by FBR. @break
+            @default The queue check could not finish.
+        @endswitch
+    @else
+        No recent claim request from the designated Agent is recorded here. An online heartbeat does not confirm an IMS poll.
+    @endif
+</p>
+@endif
 @if($record->state==='local_accepted')<p class="notice">Local FBR IMS acknowledged this invoice. Central FBR synchronization has not been independently verified. @if($record->environment==='production')<a href="{{ route('pos.tax-integrations.ims.report') }}">Match against the FBR Live report</a>. Do not resend.@endif</p>@endif
 <a class="button" href="{{ route('pos.tax-integrations.ims.receipt',['id'=>$record->id,'width'=>80]) }}">80mm receipt preview</a><a class="button" href="{{ route('pos.tax-integrations.ims.receipt',['id'=>$record->id,'width'=>58]) }}">58mm receipt preview</a>
 @if(in_array($record->state,['draft','rejected','queued_agent']))

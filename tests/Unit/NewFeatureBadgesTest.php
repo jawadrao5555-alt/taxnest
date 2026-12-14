@@ -219,4 +219,35 @@ class NewFeatureBadgesTest extends TestCase
             }
         }
     }
+
+    public function test_shared_counter_keeps_read_state_per_account_and_feature_revision(): void
+    {
+        Carbon::setTestNow('2026-12-14 12:00:00');
+        $route = (new \Illuminate\Routing\Route('GET', '/pos/customize', fn () => 'ok'))->name('pos.customize');
+        request()->setRouteResolver(fn () => $route);
+        $entry = ['panel' => 'pos', 'pages' => ['pos.customize'], 'since' => '2026-12-13', 'version' => 1];
+        NewFeatureBadges::fake(['sample' => $entry]);
+        $a = (new \App\Models\User())->forceFill(['id' => 41, 'company_id' => 12]);
+        $b = (new \App\Models\User())->forceFill(['id' => 42, 'company_id' => 12]);
+        $this->actingAs($a, 'pos');
+        request()->cookies->set(NewFeatureBadges::SEEN_COOKIE, 'sample');
+        $this->assertTrue(NewFeatureBadges::isNew('sample'));
+        $save = function () {
+            $result = (new \App\Http\Middleware\MarkNewFeaturesSeen())->handle(request(), fn () => response('ok'));
+            $cookie = collect($result->headers->getCookies())->first(fn ($item) => $item->getName() === NewFeatureBadges::SEEN_COOKIE);
+            $this->assertNotNull($cookie);
+            request()->cookies->set(NewFeatureBadges::SEEN_COOKIE, $cookie->getValue());
+        };
+        $save();
+        $this->assertFalse(NewFeatureBadges::isNew('sample'));
+        $this->actingAs($b, 'pos');
+        $this->assertTrue(NewFeatureBadges::isNew('sample'));
+        $save();
+        $this->actingAs($a, 'pos');
+        NewFeatureBadges::fake(['sample' => $entry + ['title' => 'Corrected copy']]);
+        $this->assertFalse(NewFeatureBadges::isNew('sample'));
+        $entry['version']++;
+        NewFeatureBadges::fake(['sample' => $entry]);
+        $this->assertTrue(NewFeatureBadges::isNew('sample'));
+    }
 }

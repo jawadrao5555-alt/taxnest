@@ -1,7 +1,7 @@
 <?php
 namespace App\Services;
 
-use App\Models\Company;
+use App\Models\{Company, PosFederalRule};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 
@@ -12,11 +12,19 @@ final class PosImsFee
     {
         if (!Schema::hasColumn('pos_transactions','fbr_service_charge')
             || !Schema::hasTable('pos_ims_profiles') || !Schema::hasTable('pos_di_sandbox_profiles')) return 0;
-        $selected=app(PosFederalAutomation::class)->selected($companyId);
+        $automation=app(PosFederalAutomation::class);
+        if (!$automation->available()) return 0;
+        $selected=$automation->selected($companyId);
         if (!$selected || $selected[0]!=='ims') return 0;
         $p=$selected[1]; $env=$p->environment;
         if ($env!=='production' || !$p->production_confirmed_at || !config('pra_di_sandbox.production_enabled')
             || (int)$p->{$env.'_pos_id'}<1) return 0;
+        // A saved connection alone does not put a PRA bill on the federal route.
+        $company=Company::find($companyId);
+        if (!$company || $company->product_type!=='pos' || $company->status!=='approved'
+            || $company->company_status!=='active' || !PosFederalAddonAccess::allows($company,'federal_ims')
+            || !PosFederalRule::where('company_id',$companyId)->where('channel','ims')
+                ->where('environment','production')->where('enabled',true)->exists()) return 0;
         if ($p->connection_mode==='fiscal_device') {
             $port=(int)parse_url((string)$p->local_ims_url,PHP_URL_PORT);
             return Schema::hasColumn('companies','agent_enabled')

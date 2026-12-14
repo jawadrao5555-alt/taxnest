@@ -323,6 +323,34 @@ class PosFederalAutomationTest extends TestCase
         $this->assertSame(0,\App\Models\PosImsSubmission::count());Http::assertNothingSent();
     }
 
+    public function test_pra_checkout_fee_requires_an_active_production_ims_rule(): void
+    {
+        (require database_path('migrations/2026_11_05_080000_add_pra_ims_service_fee.php'))->up();
+        config(['pra_di_sandbox.automatic_enabled' => true, 'pra_di_sandbox.paid_addon_policy_starts_at' => null]);
+        $checkout = \Illuminate\Http\Request::create('/local-test', 'POST');
+        $quote = fn () => \App\Services\PosImsFee::forCheckout($checkout, $this->company->id, true);
+
+        $this->assertSame(0.0, $quote(), 'PRA-only');
+        PosImsProfile::create([
+            'company_id' => $this->company->id, 'enabled' => true, 'environment' => 'production',
+            'connection_mode' => 'cloud', 'production_pos_id' => 209999,
+            'production_token' => 'fictional-fee-test-token', 'production_confirmed_at' => now(),
+        ]);
+        $this->assertSame(0.0, $quote(), 'Connection without a reporting rule');
+
+        $rule = PosFederalRule::create([
+            'company_id' => $this->company->id, 'channel' => 'ims', 'environment' => 'production',
+            'enabled' => true, 'version' => 1, 'mapping' => [],
+            'reviewed_by' => $this->owner->id, 'reviewed_at' => now(),
+        ]);
+        $this->assertSame(1.0, $quote(), 'Active production FBR IMS route');
+        $this->assertSame(0.0, \App\Services\PosImsFee::forCheckout($checkout, $this->company->id, false));
+        $rule->update(['enabled' => false]);
+        $this->assertSame(0.0, $quote(), 'Disabled federal reporting');
+        $this->assertSame(1.0, \App\Services\PosImsFee::forCheckout($checkout, $this->company->id, true, ['fbr_service_charge' => 1]));
+        Http::assertNothingSent();
+    }
+
     public function test_fee_migration_preserves_old_money_and_old_offline_packets(): void
     {
         $id=$this->bill();$before=(array)DB::table('pos_transactions')->find($id);

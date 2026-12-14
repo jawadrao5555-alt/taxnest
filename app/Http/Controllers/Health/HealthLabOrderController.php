@@ -114,6 +114,18 @@ class HealthLabOrderController extends HealthPanelController
         return redirect()->route('health.lab.orders.show', $order)->with('success', __('lab_workflow.collected'));
     }
 
+    public function transport(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
+    {
+        $data = $request->validate([
+            'specimen_id' => ['required', 'integer', 'min:1'],
+            'operation' => ['required', 'in:dispatch,receive'],
+            'destination' => ['required_if:operation,dispatch', 'nullable', 'string', 'max:120'],
+        ]);
+        $workflow->transport($this->user(), $order, $item, $data);
+
+        return redirect()->route('health.lab.orders.show', $order);
+    }
+
     public function reject(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
     {
         $data = $request->validate([
@@ -164,7 +176,7 @@ class HealthLabOrderController extends HealthPanelController
         ], $requested->barcode)->header('Cache-Control', 'private, no-store');
     }
 
-    public function report(int $order)
+    public function report(Request $request, int $order)
     {
         $record = $this->findOrder($order);
         $lines = $record->items->map(fn (HealthLabOrderItem $item) => [
@@ -172,6 +184,11 @@ class HealthLabOrderController extends HealthPanelController
             'result' => $item->results->first(fn ($result) => $result->verified_at !== null),
         ]);
         abort_if($lines->isEmpty() || $lines->contains(fn (array $line) => !$line['result']), 404);
+
+        $design = $request->validate([
+            'layout' => ['sometimes', 'string', 'in:standard,compact,large'],
+            'accent' => ['sometimes', 'string', 'in:plain,teal,navy'],
+        ]);
 
         HealthAuditRecorder::record('lab.report_opened', [
             'actor' => $this->user(),
@@ -191,6 +208,7 @@ class HealthLabOrderController extends HealthPanelController
             'order' => $record,
             'company' => $this->company(),
             'lines' => $lines,
+            'design' => $design,
         ], $record->order_no)->header('Cache-Control', 'private, no-store');
     }
 

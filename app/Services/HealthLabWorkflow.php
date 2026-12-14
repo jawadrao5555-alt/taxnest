@@ -222,12 +222,48 @@ class HealthLabWorkflow
         }, 3);
     }
 
+    public function transport(User $user, int $orderId, int $itemId, array $data): void
+    {
+        DB::transaction(function () use ($user, $orderId, $itemId, $data): void {
+            [$order, $item] = $this->lockItem($user, $orderId, $itemId, 'lab.collect');
+            $sample = $this->lockedSpecimen($item, (int) $data['specimen_id']);
+            if ($sample->status !== HealthLabSpecimen::COLLECTED || $item->results()->exists()) {
+                $this->invalid('specimen', 'state_changed');
+            }
+
+            if ($data['operation'] === 'dispatch') {
+                if ($sample->inTransit() && $sample->transport_destination === $data['destination']) {
+                    return;
+                }
+                if ($sample->transport_sent_at !== null) {
+                    $this->invalid('specimen', 'state_changed');
+                }
+                $sample->transport_destination = $data['destination'];
+                $sample->transport_sent_at = now();
+                $sample->transport_sent_by = $user->id;
+                $action = 'specimen_dispatched';
+            } elseif ($data['operation'] === 'receive' && $sample->transport_sent_at !== null) {
+                if ($sample->transport_received_at !== null) {
+                    return;
+                }
+                $sample->transport_received_at = now();
+                $sample->transport_received_by = $user->id;
+                $action = 'specimen_received';
+            } else {
+                $this->invalid('specimen', 'state_changed');
+            }
+
+            $sample->save();
+            $this->record($user, $order, $action, $item->id);
+        }, 3);
+    }
+
     public function reject(User $user, int $orderId, int $itemId, int $specimenId, string $reason): void
     {
         DB::transaction(function () use ($user, $orderId, $itemId, $specimenId, $reason): void {
             [$order, $item] = $this->lockItem($user, $orderId, $itemId, 'lab.collect');
             $specimen = $this->lockedSpecimen($item, $specimenId);
-            if ($specimen->status !== HealthLabSpecimen::COLLECTED || $item->results()->exists()) {
+            if ($specimen->inTransit() || $specimen->status !== HealthLabSpecimen::COLLECTED || $item->results()->exists()) {
                 $this->invalid('specimen', 'cannot_reject');
             }
             $specimen->update([
@@ -246,7 +282,7 @@ class HealthLabWorkflow
         DB::transaction(function () use ($user, $orderId, $itemId, $data): void {
             [$order, $item] = $this->lockItem($user, $orderId, $itemId, 'lab.result');
             $specimen = $this->lockedSpecimen($item, (int) $data['specimen_id']);
-            if ($specimen->status !== HealthLabSpecimen::COLLECTED) {
+            if ($specimen->inTransit() || $specimen->status !== HealthLabSpecimen::COLLECTED) {
                 $this->invalid('specimen', 'collection_required');
             }
             $result = $item->results()->first();

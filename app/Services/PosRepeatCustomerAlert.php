@@ -217,29 +217,26 @@ class PosRepeatCustomerAlert
             ->selectRaw('customer_id as cid, COUNT(*) as c, MAX(created_at) as last')
             ->get());
 
-        // (b) Walk-in bills carrying only a phone — matched to the customer by
-        //     phone, exactly like the history page (customer_id NULL rows only,
-        //     so a linked bill is never counted twice).
-        $merge(DB::table('pos_transactions as t')
-            ->join('pos_customers as pc', function ($j) use ($companyId) {
-                $j->on('pc.phone', '=', 't.customer_phone')
-                    ->where('pc.company_id', '=', $companyId);
-            })
-            ->where('t.company_id', $companyId)
-            ->where('t.status', 'completed')
-            ->whereNull('t.customer_id')
-            ->whereNotNull('t.customer_phone')
-            ->where('t.customer_phone', '!=', '')
-            ->tap(function ($q) use ($typeReady) {
-                if ($typeReady) {
-                    $q->where(function ($w) {
-                        $w->whereNull('t.transaction_type')->orWhere('t.transaction_type', '!=', 'return');
-                    });
-                }
-            })
-            ->groupBy('pc.id')
-            ->selectRaw('pc.id as cid, COUNT(*) as c, MAX(t.created_at) as last')
-            ->get());
+        // Aggregate once per raw number, then merge variants only for an unambiguous profile.
+        $phoneRows = DB::table('pos_transactions')
+            ->where('company_id', $companyId)
+            ->where('status', 'completed')
+            ->whereNull('customer_id')
+            ->whereNotNull('customer_phone')
+            ->where('customer_phone', '!=', '')
+            ->tap($notReturn)
+            ->groupBy('customer_phone')
+            ->selectRaw('customer_phone, COUNT(*) as c, MAX(created_at) as last')
+            ->get();
+        if ($phoneRows->isNotEmpty()) {
+            $owners = PosCustomerPhoneIdentity::uniquePhoneOwners(
+                DB::table('pos_customers')->where('company_id', $companyId)->get(['id', 'phone'])
+            );
+            foreach ($phoneRows as $row) {
+                $row->cid = $owners[PosCustomerPhoneIdentity::historyKey($row->customer_phone)] ?? null;
+            }
+            $merge($phoneRows);
+        }
 
         // (c) Completed restaurant orders that never got a linked bill row —
         //     linked ones are already counted from pos_transactions.

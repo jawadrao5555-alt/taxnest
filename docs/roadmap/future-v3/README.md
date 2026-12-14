@@ -1,5 +1,9 @@
 # TaxNest future roadmap V3
 
+**Current decision (14 December 2026 PKT):** See the [current V3 implementation status](INDEX.md#current-status--14-december-2026-pkt). Authorized features can proceed separately alongside #403 closure; this archive never ships.
+
+## Original transfer instructions (historical)
+
 **HOLD — planning only. Do not start implementation.**
 
 Start only after the work of **all pre-existing PRs** is complete and its disposition and acceptance are recorded in #403 and the V3 master. This includes the existing bulk and the separately owned Connect work. A green check, a partial landing or the passage of time cannot lift this hold. Sources may remain open for evidence. Count duplicate or superseded work only through its accepted successor. Unresolved holds stay pending. The V3 planning PRs themselves are outside this prerequisite.

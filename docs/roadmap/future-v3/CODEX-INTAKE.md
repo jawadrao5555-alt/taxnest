@@ -1,6 +1,6 @@
 # TaxNest Codex intake and audit sequence
 
-Owner decision recorded 12 December 2026, Pakistan time.
+Owner decision recorded 12 December 2026, Pakistan time. For the 14 December parallel-work update and the specific features authorized to start, see the [current V3 status](INDEX.md#current-status--14-december-2026-pkt).
 
 - Every genuinely new TaxNest issue or feature raised from this handover onward, regardless of module or channel, goes into the Codex intake on `codex/workspace`. For each new implementation, use a dedicated `codex/*` work branch and open a new PR with its own GitHub number. Do not start new work on Cursor or Replit branches.
 - Place a unique sequential identifier at the beginning of each new Codex PR title: `[CX-0002]`, `[CX-0003]`, and so on. Keep the GitHub PR number alongside it. Before opening PRs in parallel, reserve distinct numbers in the shared audit register; never recycle a number.
@@ -32,4 +32,4 @@ Next candidate: **CX-0010**, subject to checking existing reservations and GitHu
 
 ## V3 feature intake
 
-- [Coming Soon, elaan and Customise POS NEW badges](COMING-SOON-AND-NEW-BADGES.md) — agreed 14 December 2026; implementation held with V3.
+- [Coming Soon, elaan and Customise POS NEW badges](COMING-SOON-AND-NEW-BADGES.md) — agreed 14 December 2026; recorded, no implementation branch yet.

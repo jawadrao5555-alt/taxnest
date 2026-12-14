@@ -1,5 +1,13 @@
 # V3-PLAN — planning index
 
+## Current status · 14 December 2026 PKT
+
+The owner authorized separate V3 work in parallel with pre-V3 closure ([#403 checkpoint](https://github.com/jawadrao5555-alt/taxnest/pull/403#issuecomment-7690024496)). The workspace and planning files are not release candidates. Start each specifically approved feature on its own Codex branch/Draft PR. [#650 / CX-0009](https://github.com/jawadrao5555-alt/taxnest/pull/650) is authorized and underway. Coming Soon/NEW badges are recorded; no implementation branch or publication for that feature is claimed. Unassigned V3 work is not implicitly started. Approval, main merge, Relay, deployment and publication remain separate gates.
+
+Keep older requirements and field checks in #403. Reuse verified predecessor work rather than replaying it: V3 offline/print (#590/#589) should build on #646; V3 cash (#588) should not duplicate #575/#551/#558; Coming Soon release announcements reuse #622/#643 behavior but do not replace its actual popup acknowledgement proof. No Cursor/Replit deletions.
+
+## Historical transfer gate
+
 **HOLD. Planning only. Not a release candidate.** The [pre-V3 closure register #403](https://github.com/jawadrao5555-alt/taxnest/pull/403) remains independent. When cleared by the owner, start implementation in new work branches and PRs, not this snapshot or the workspace branch. The owner moved only the Android OTA requirement of #571/#572/#578 into V3; other older obligations remain in #403. Do not count the moved Android OTA requirement as a prerequisite to V3. The original Draft PRs are preserved for history, not a second implementation queue.
 
 ## Exact original sources

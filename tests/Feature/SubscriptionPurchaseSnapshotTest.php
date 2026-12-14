@@ -12,6 +12,34 @@ class SubscriptionPurchaseSnapshotTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_branch_renewal_review_keeps_the_saved_period_amount_and_slots_after_repricing(): void
+    {
+        config(['billing.shared_configured_cycles' => true]);
+        $admin = AdminUser::create(['name' => 'Reviewer', 'email' => 'review@example.test',
+            'password' => bcrypt('SyntheticOnly123!'), 'role' => 'super_admin']);
+        $company = Company::create(['name' => 'Renewal shop', 'ntn' => 'RCBR001', 'product_type' => 'pos',
+            'email' => 'shop@example.test', 'status' => 'approved', 'company_status' => 'active', 'extra_branch_slots' => 2]);
+        $plan = PricingPlan::create(['name' => 'Starter', 'product_type' => 'pos', 'price' => 24999,
+            'price_quarterly' => 7199, 'branch_limit' => 2, 'is_trial' => false]);
+        $quote = \App\Services\DistributorDiscountService::quote($company, $plan, 'quarterly');
+        $proof = PaymentProof::create(['company_id' => $company->id, 'pricing_plan_id' => $plan->id,
+            'billing_cycle' => 'quarterly', 'amount' => 12198.75, 'proof_path' => 'synthetic-renewal',
+            'status' => 'pending', 'distributor_quote_snapshot' => $quote]);
+        $plan->update(['price_quarterly' => 9000]);
+        $this->actingAs($admin, 'admin');
+        foreach ([true, false] as $enabled) {
+            config(['billing.shared_configured_cycles' => $enabled]);
+            $this->get(route('saas.admin.payment-proofs', ['company_id' => $company->id]))
+                ->assertOk()->assertSee('Expected total PKR 12,199.00')
+                ->assertSee('Package after discounts PKR 7,199.00')->assertSee('Extra branches PKR 5,000.00')
+                ->assertSee('Quoted slots 2')->assertSee('Short by PKR 0.25')
+                ->assertSee('name="billing_cycle" value="quarterly"', false)
+                ->assertDontSee('name="extra_branch_slots"', false);
+        }
+        $this->assertSame('pending', $proof->fresh()->status);
+        $this->assertSame(2, $company->fresh()->extra_branch_slots);
+    }
+
     public static function products(): array
     {
         return [['pos'], ['fbrpos'], ['di']];

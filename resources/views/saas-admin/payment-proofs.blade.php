@@ -451,7 +451,9 @@
                                                             <p>Shop payment not stated. Check the receipt.</p>
                                                         @else
                                                             <p>Shop says paid PKR {{ number_format($proof->amount, 2) }}</p>
-                                                            @php($difference = round($validFrozenQuote['net_quote'] - $proof->amount, 2))
+                                                            @php
+                                                                $difference = round($validFrozenQuote['net_quote'] - $proof->amount, 2);
+                                                            @endphp
                                                             @if($difference > 0)
                                                                 <p class="text-amber-400">Short by PKR {{ number_format($difference, 2) }}</p>
                                                             @elseif($difference < 0)

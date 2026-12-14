@@ -20,7 +20,7 @@ class SubscriptionPurchaseSnapshotTest extends TestCase
         $company = Company::create(['name' => 'Renewal shop', 'ntn' => 'RCBR001', 'product_type' => 'pos',
             'email' => 'shop@example.test', 'status' => 'approved', 'company_status' => 'active', 'extra_branch_slots' => 2]);
         $plan = PricingPlan::create(['name' => 'Starter', 'product_type' => 'pos', 'price' => 24999,
-            'price_quarterly' => 7199, 'branch_limit' => 2, 'is_trial' => false]);
+            'price_quarterly' => 7199, 'branch_limit' => 2, 'is_trial' => false, 'invoice_limit' => 100]);
         $quote = \App\Services\DistributorDiscountService::quote($company, $plan, 'quarterly');
         $proof = PaymentProof::create(['company_id' => $company->id, 'pricing_plan_id' => $plan->id,
             'billing_cycle' => 'quarterly', 'amount' => 12198.75, 'proof_path' => 'synthetic-renewal',

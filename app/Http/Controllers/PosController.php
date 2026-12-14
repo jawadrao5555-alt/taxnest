@@ -7657,15 +7657,16 @@ class PosController extends Controller
 
         // Custom date range (analytics block) wins; default stays last 30 days.
         $hasRange = $request->filled('from') || $request->filled('to');
-        [$rangeFrom, $rangeTo] = $this->resolveReportRange($request);
+        $reconciliation = $request->boolean('reconciliation');
+        [$rangeFrom, $rangeTo] = $this->resolveReportRange($request, limitAnalyticsRange: $reconciliation);
 
-        if ($request->boolean('reconciliation')) {
+        if ($reconciliation) {
             $history = \App\Services\PosFinancialHistory::report($companyId, $rangeFrom->toDateString(), $rangeTo->toDateString(), $tab, $cashierFilter, $user,
                 fn ($q) => $this->applyReportFilters($q, $tab, $cashierFilter, $user));
             return $this->financialHistoryCsv($history, PosFeatureService::planAllows($company, 'analytics_enabled'));
         }
 
-        $transactions = PosTransaction::where('company_id', $companyId)
+        $query = PosTransaction::where('company_id', $companyId)
             ->where('status', 'completed')
             ->when($hasRange,
                 fn ($q) => $q->whereBetween('business_date', [$rangeFrom->toDateString(), $rangeTo->toDateString()]),
@@ -7673,11 +7674,14 @@ class PosController extends Controller
             // Task 1186: derived viewers export their own cross-stream rows too.
             ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
             ->when($cashierFilter && $cashierFilter !== 'all', fn($q) => $q->where('created_by', $cashierFilter))
-            ->with('creator')
-            ->orderBy('created_at', 'desc')
-            ->get();
+            ->with('creator');
 
-        $filterLabel = $cashierFilter === 'all' ? 'All Staff' : ($transactions->first()?->creator?->name ?? 'Staff #' . $cashierFilter);
+        // Freeze the upper transaction ID before streaming so later inserts
+        // cannot extend this export. Existing rows are not copied or retained.
+        $upperId = (clone $query)->max('id');
+        $query->where('id', '<=', $upperId ?? 0)
+            ->orderByDesc('created_at')->orderByDesc('id');
+        $filterLabel = $cashierFilter === 'all' ? 'All Staff' : ((clone $query)->first()?->creator?->name ?? 'Staff #' . $cashierFilter);
         $filename = 'POS_Report_' . ($cashierFilter === 'all' ? 'AllStaff' : 'Staff') . '_' . now()->format('Ymd_His') . '.csv';
 
         $headers = [
@@ -7690,7 +7694,7 @@ class PosController extends Controller
             ? 'Period: ' . $rangeFrom->format('d M Y') . ' — ' . $rangeTo->format('d M Y')
             : 'Period: Last 30 days';
 
-        $callback = function () use ($transactions, $filterLabel, $tab, $company, $periodLabel) {
+        $callback = function () use ($query, $filterLabel, $tab, $company, $periodLabel) {
             $file = fopen('php://output', 'w');
             // CSV numerics must stay Excel-parseable — NO thousands separators.
             $n = fn ($v) => number_format((float) $v, 2, '.', '');
@@ -7699,26 +7703,46 @@ class PosController extends Controller
             fputcsv($file, []);
             fputcsv($file, ['Date', 'Invoice #', 'Customer', 'Payment Method', 'Subtotal', 'Tax', 'Total', 'Staff']);
 
-            foreach ($transactions as $t) {
-                $sign = $t->transaction_type === 'return' ? -1 : 1;
-                fputcsv($file, [
-                    $t->created_at->format('d M Y H:i'),
-                    $t->invoice_number,
-                    $t->customer_name ?: 'Walk-in',
-                    \App\Support\PosPaymentLabels::label($t->payment_method),
-                    $n($sign * $t->subtotal),
-                    $n($sign * $t->tax_amount),
-                    $n($sign * $t->total_amount),
-                    $t->creator?->name ?? '-',
-                ]);
-            }
+            $count = 0;
+            $totalSubtotal = $totalTax = $totalRevenue = 0;
+            $last = null;
+            do {
+                $page = clone $query;
+                if ($last !== null) {
+                    // Preserve the existing newest-first ordering, including
+                    // deterministic traversal of rows with equal timestamps.
+                    $timestamp = $last->getRawOriginal('created_at');
+                    $page->where(fn ($q) => $q->where('created_at', '<', $timestamp)
+                        ->orWhere(fn ($sameTime) => $sameTime->where('created_at', $timestamp)->where('id', '<', $last->id)));
+                }
 
-            $totalSubtotal = $transactions->sum(fn ($t) => ($t->transaction_type === 'return' ? -1 : 1) * (float) $t->subtotal);
-            $totalRevenue = $transactions->sum(fn ($t) => ($t->transaction_type === 'return' ? -1 : 1) * (float) $t->total_amount);
-            $totalTax = $transactions->sum(fn ($t) => ($t->transaction_type === 'return' ? -1 : 1) * (float) $t->tax_amount);
+                $batch = $page->limit(500)->get();
+                foreach ($batch as $t) {
+                    $last = $t;
+                    $sign = $t->transaction_type === 'return' ? -1 : 1;
+                    $subtotal = $sign * (float) $t->subtotal;
+                    $tax = $sign * (float) $t->tax_amount;
+                    $total = $sign * (float) $t->total_amount;
+                    $count++;
+                    $totalSubtotal += $subtotal;
+                    $totalTax += $tax;
+                    $totalRevenue += $total;
+                    fputcsv($file, [
+                        $t->created_at->format('d M Y H:i'),
+                        $t->invoice_number,
+                        $t->customer_name ?: 'Walk-in',
+                        \App\Support\PosPaymentLabels::label($t->payment_method),
+                        $n($subtotal),
+                        $n($tax),
+                        $n($total),
+                        $t->creator?->name ?? '-',
+                    ]);
+                }
+            } while ($batch->count() === 500);
+
             fputcsv($file, []);
             fputcsv($file, ['', '', '', 'TOTALS', $n($totalSubtotal), $n($totalTax), $n($totalRevenue), '']);
-            fputcsv($file, ['Total Transactions: ' . $transactions->count()]);
+            fputcsv($file, ['Total Transactions: ' . $count]);
             fclose($file);
         };
 
@@ -16066,7 +16090,7 @@ class PosController extends Controller
      *
      * @return array{0:\Carbon\Carbon,1:\Carbon\Carbon}
      */
-    private function resolveReportRange(Request $request): array
+    private function resolveReportRange(Request $request, bool $limitAnalyticsRange = true): array
     {
         $request->validate(['from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
         $defaultDate = now()->toDateString();
@@ -16088,7 +16112,7 @@ class PosController extends Controller
         if ($from->gt($to)) {
             [$from, $to] = [$to->copy()->startOfDay(), $from->copy()->endOfDay()];
         }
-        if ($from->diffInDays($to) > 366) {
+        if ($limitAnalyticsRange && $from->diffInDays($to) > 366) {
             $from = $to->copy()->subDays(366)->startOfDay();
         }
 

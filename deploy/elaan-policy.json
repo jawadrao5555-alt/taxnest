@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "7ef9a65ec2b1af381e3ccc76f07e95f0f0395bdb",
-  "reason": "Dependency-only HTML parser security update. Keep customer publication deferred."
+  "base": "c9f1f2371674246062995f1be200702dca71f4fe",
+  "reason": "Distribution variance preview remains non-posting and is not a commercial release."
 }

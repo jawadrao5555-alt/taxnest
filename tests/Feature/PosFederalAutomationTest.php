@@ -451,6 +451,14 @@ class PosFederalAutomationTest extends TestCase
         };
         $this->assertStringContainsString('Fiscalized · IMS accepted', $receipt());
         $this->assertStringNotContainsString('central check pending', $receipt());
+        // Supply the stored bill and attempt facts that the production audit view renders.
+        $record->update([
+            'snapshot' => [
+                'invoice_number' => 'A', 'payment_method' => 'cash', 'pra_tax' => 16,
+                'total' => 117, 'pra_status' => 'submitted', 'pra_number' => 'TEST-PRA-ONLY',
+            ],
+            'attempts' => [['at' => '2026-01-05T14:00:05+05:00', 'state' => 'local_accepted']],
+        ]);
         $this->get(route('pos.tax-integrations.ims.show',$record->id))->assertOk()
             ->assertSee('Central FBR synchronization has not been independently verified.');
         $this->assertStringContainsString('012345TEST101', $receipt());

@@ -256,6 +256,22 @@ class PosImsReportingService
         return strtoupper(trim($number));
     }
 
+    /** Explicit refresh-and-review can leave history before the last ordinary enqueue. */
+    private function hasCurrentEnqueueEvidence(PosImsSubmission $record): bool
+    {
+        $attempts=$record->attempts;
+        $last=is_array($attempts) && array_is_list($attempts) && $attempts !== []
+            ? $attempts[array_key_last($attempts)] : null;
+        return $record->agent_claim === null && $record->device_uid === null
+            && blank($record->fiscal_number) && is_array($last)
+            && ($last['state'] ?? null) === 'queued_agent'
+            && ($last['environment'] ?? null) === $record->environment
+            && array_diff(array_keys($last), ['actor_id','at','state','environment','hash','payload']) === []
+            && is_string($record->payload_hash) && preg_match('/^[a-f0-9]{64}$/D',$record->payload_hash)
+            && ($last['hash'] ?? null) === $record->payload_hash
+            && is_array($record->payload) && ($last['payload'] ?? null) === $record->payload;
+    }
+
     public function claim(int $companyId,string $deviceUid,bool $supportsSoap=false,?\Closure $observe=null): ?array
     {
         return DB::transaction(function() use($companyId,$deviceUid,$supportsSoap,$observe){
@@ -268,7 +284,7 @@ class PosImsReportingService
             $held=[];
             foreach ($queue as $candidate) {
                 if (!$this->matchesFrozenConnection($candidate,$p)
-                    || $candidate->recoveryEvidence() !== 'never_claimed') {
+                    || !$this->hasCurrentEnqueueEvidence($candidate)) {
                     $observe?->__invoke($p, 'checking_older_original');
                     $identity=$this->heldQueueIdentity($candidate);
                     abort_unless($identity !== null,409,'An older IMS queue entry has no verifiable original identity.');

@@ -247,7 +247,8 @@ class AdminLiveOpsController extends Controller
                 ->where('company_id', $id)->orderBy('name')->orderBy('id')->get(['id', 'name']),
             'counters' => Schema::hasTable('pos_agent_devices')
                 ? PosAgentDevice::query()->where('company_id', $id)->orderBy('name')->orderBy('id')
-                    ->get(['id', 'name', 'hostname', 'device_uid'])
+                    ->get(array_intersect(['id', 'name', 'hostname', 'device_uid', 'agent_version', 'counter_observations',
+                        'pra_ack_at', 'ims_local_ack_at', 'ims_central_ack_at'], Schema::getColumnListing('pos_agent_devices')))
                 : collect(),
             'filters' => $filters,
             'report' => $diagnostics->read($company, $filters),

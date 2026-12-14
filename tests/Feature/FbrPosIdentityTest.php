@@ -98,7 +98,7 @@ class FbrPosIdentityTest extends TestCase {
      $table = DB::table('fbr_pos_transactions');
      $saleId = $table->insertGetId([
          'company_id' => 1, 'transaction_type' => 'sale', 'invoice_number' => 'LOCAL-1',
-         'fbr_invoice_number' => '1234ABC5678', 'fbr_status' => 'submitted',
+         'fbr_invoice_number' => '1234ABC5678', 'fbr_pos_id_snapshot' => '001234', 'fbr_status' => 'submitted',
          'fbr_requested_environment_snapshot' => 'sandbox', 'created_at' => now(),
      ]);
      $returnId = $table->insertGetId([
@@ -121,12 +121,12 @@ class FbrPosIdentityTest extends TestCase {
      foreach ([
          ['fbr_requested_environment_snapshot' => 'production'],
          ['fbr_requested_environment_snapshot' => null],
-         ['company_id' => 2], ['fbr_status' => 'verification_pending'],
+         ['fbr_pos_id_snapshot' => '5678'], ['company_id' => 2], ['fbr_status' => 'verification_pending'],
          ['fbr_invoice_number' => null], ['transaction_type' => 'return'],
      ] as $change) {
          DB::table('fbr_pos_transactions')->where('id', $saleId)->update(array_merge([
              'company_id' => 1, 'transaction_type' => 'sale', 'fbr_status' => 'submitted',
-             'fbr_invoice_number' => '1234ABC5678', 'fbr_requested_environment_snapshot' => 'sandbox',
+             'fbr_invoice_number' => '1234ABC5678', 'fbr_pos_id_snapshot' => '001234', 'fbr_requested_environment_snapshot' => 'sandbox',
          ], $change));
          DB::table('fbr_pos_transactions')->where('id', $returnId)->update(['fbr_status' => 'pending']);
          try {

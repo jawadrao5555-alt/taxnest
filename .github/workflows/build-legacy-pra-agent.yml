@@ -67,7 +67,7 @@ jobs:
           $installerHash = (Get-FileHash "dist-legacy-pilot/$installer" -Algorithm SHA512).Hash
           $actual = [Convert]::ToBase64String([Convert]::FromHexString($installerHash))
           if ($actual -cne $digest.Groups[1].Value) { throw 'Legacy installer SHA-512 mismatch' }
-      - name: Verify silent installer upgrade from the v7.0.0 pilot
+      - name: Verify silent installer upgrade through published v7.1.1
         if: github.event_name == 'pull_request'
         shell: pwsh
         env:
@@ -79,28 +79,45 @@ jobs:
           $old = Join-Path $pilot 'TaxNest-PRA-Agent-Legacy-x86-7.0.0-Setup.exe'
           $hash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne 'ddd87058489e8323d213d0e7844ca5acec52c2b97e3a6121d275e5bd5438ca77') { throw 'Unexpected v7.0.0 installer digest' }
-          $new = Get-ChildItem pra-agent/dist-legacy-pilot/TaxNest-PRA-Agent-Legacy-x86-*-Setup.exe
+          $channel = 'pra-legacy-channel'
+          $release = gh release view $channel --repo $env:GITHUB_REPOSITORY --json name,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -or $release.name -cne 'TaxNest PRA Legacy 7.1.1') { throw 'Refresh published baseline' }
+          $version = (Get-Content pra-agent/package.json -Raw | ConvertFrom-Json).version
+          $candidate = "TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
+          if ($version -ne '7.1.2' -or $release.assets.name -contains $candidate) { throw 'Expected unused next legacy version' }
+          $baseline = 'TaxNest-PRA-Agent-Legacy-x86-7.1.1-Setup.exe'
+          gh release download $channel --repo $env:GITHUB_REPOSITORY --pattern $baseline --pattern legacy.yml --dir $pilot
+          if ($LASTEXITCODE) { throw 'Missing published legacy package' }
+          $published = Join-Path $pilot $baseline
+          $meta = Get-Content (Join-Path $pilot legacy.yml) -Raw
+          $sha = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $published -Algorithm SHA512).Hash))
+          if ($meta -notmatch ('(?m)^path: ' + [regex]::Escape($baseline) + '\s*$') -or
+              $meta -cnotmatch ('(?m)^sha512: ' + [regex]::Escape($sha) + '\s*$')) { throw 'Published installer mismatch' }
+          Write-Host "Published 7.1.1 verified ($sha), $version unused"
+          $new = Get-Item "pra-agent/dist-legacy-pilot/$candidate"
           $target = Join-Path $env:LOCALAPPDATA 'TaxNestLegacyUpgradeTest'
           $profile = Join-Path $env:APPDATA 'TaxNest PRA Agent Legacy Pilot'
-          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          if (Test-Path $profile) { throw 'Requires a clean runner profile' }
+          New-Item -ItemType Directory -Path $profile | Out-Null
           $configPath = Join-Path $profile 'config.json'
-          if (Test-Path $configPath) { throw 'Installer regression requires a clean test profile' }
-          $deviceUid = 'dev-' + ('4' * 24)
-          # Fictional UID only: no pairing credentials or live connection.
-          @{ deviceUid = $deviceUid } | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM $configPath
-          $profileDigest = (Get-FileHash $configPath -Algorithm SHA256).Hash
           $installedAsar = Join-Path $target 'resources/app.asar'
-          foreach ($installer in @($old, $new.FullName, $new.FullName)) {
+          $expected = (Get-FileHash pra-agent/dist-legacy-pilot/win-ia32-unpacked/resources/app.asar).Hash
+          function Install-LegacyFixture($installer) {
             $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -Wait -PassThru
             if ($process.ExitCode -ne 0 -or !(Test-Path $installedAsar)) { throw "Installer failed: $installer" }
-            if (!(Test-Path $configPath) -or
-                (Get-FileHash $configPath -Algorithm SHA256).Hash -cne $profileDigest -or
-                (Get-Content $configPath -Raw | ConvertFrom-Json).deviceUid -cne $deviceUid) {
-              throw 'Installer changed the existing fixture device UID or its profile'
-            }
           }
-          $expected = (Get-FileHash pra-agent/dist-legacy-pilot/win-ia32-unpacked/resources/app.asar).Hash
-          if ((Get-FileHash $installedAsar).Hash -ne $expected) { throw 'Installed upgrade does not match the candidate' }
+          Install-LegacyFixture $old
+          Install-LegacyFixture $published
+          node pra-agent/scripts/verify-legacy-upgrade.cjs seed $installedAsar $profile 7.1.1
+          if ($LASTEXITCODE) { throw 'Published package fixture failed' }
+          $profileDigest = (Get-FileHash $configPath).Hash
+          foreach ($phase in @('upgrade', 'reinstall')) {
+            Install-LegacyFixture $new.FullName
+            if ((Get-FileHash $installedAsar).Hash -ne $expected) { throw 'Installed package mismatch' }
+            if ((Get-FileHash $configPath).Hash -ne $profileDigest) { throw 'Pairing profile changed' }
+            node pra-agent/scripts/verify-legacy-upgrade.cjs $phase $installedAsar $profile $version
+            if ($LASTEXITCODE) { throw "Legacy $phase failed" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: legacy-pra-x86

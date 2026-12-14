@@ -247,7 +247,7 @@ index 2be13cd..dd9fdae 100644
 -  "name": "taxnest-pra-agent",
 -  "version": "1.13.56",
 +  "name": "taxnest-pra-agent-win7-pilot",
-+  "version": "7.1.1",
++  "version": "7.1.2",
    "lockfileVersion": 3,
    "requires": true,
    "packages": {
@@ -255,7 +255,7 @@ index 2be13cd..dd9fdae 100644
 -      "name": "taxnest-pra-agent",
 -      "version": "1.13.56",
 +      "name": "taxnest-pra-agent-win7-pilot",
-+      "version": "7.1.1",
++      "version": "7.1.2",
        "license": "Proprietary",
        "dependencies": {
          "axios": "^1.7.7",
@@ -1030,7 +1030,7 @@ index a5a1376..83ad550 100644
 -  "name": "taxnest-pra-agent",
 -  "version": "1.13.56",
 +  "name": "taxnest-pra-agent-win7-pilot",
-+  "version": "7.1.1",
++  "version": "7.1.2",
    "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",
    "main": "main.js",
    "author": "TaxNest (Pvt) Ltd",

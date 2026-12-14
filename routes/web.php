@@ -896,6 +896,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
         Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
+        Route::post('/setup/clear-counter', 'clearImsBinding')->middleware('throttle:6,1')->name('.clear-counter');
         Route::post('/capture', 'capture')->name('.capture');
         Route::get('/{id}', 'show')->whereNumber('id')->name('.show');
         Route::post('/{id}/prepare', 'prepare')->whereNumber('id')->name('.prepare');

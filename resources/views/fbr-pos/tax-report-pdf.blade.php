@@ -41,7 +41,7 @@
 <body>
     <div class="header">
         <div class="company-name">{{ $company->company_name ?? $company->name ?? 'Company' }}</div>
-        <div class="report-title">{{ __('pos.tax_reports') }} &mdash; {{ __('pos.month_fbr_tax_summary', ['month' => now()->format('F Y')]) }}{{ ($billTypeFilter ?? '') === 'returns' ? ' — ' . __('pos.opt_credit_notes_only') : (($billTypeFilter ?? '') === 'sales' ? ' — ' . __('pos.opt_sales_only') : '') }}</div>
+        <div class="report-title">{{ __('pos.tax_reports') }} &mdash; {{ $reportPeriod['from'] }} → {{ $reportPeriod['to'] }}{{ ($billTypeFilter ?? '') === 'returns' ? ' — ' . __('pos.opt_credit_notes_only') : (($billTypeFilter ?? '') === 'sales' ? ' — ' . __('pos.opt_sales_only') : '') }}</div>
         <div class="report-meta">
             <span>{{ __('pos.dcp_generated') }} {{ now()->format('d M Y, h:i A') }}</span>
             <span>NTN: {{ $company->ntn ?? 'N/A' }}</span>
@@ -109,18 +109,20 @@
                     <th class="center">{{ __('pos.invoices_word') }}</th>
                     <th class="right">{{ __('pos.sales_word') }}</th>
                     <th class="right">{{ __('pos.tax_word') }}</th>
+                            <th>{{ __('Bill total') }}</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse($taxByRate as $rate)
                 <tr>
-                    <td style="font-weight:bold;">{{ number_format($rate->tax_rate, 0) }}%</td>
+                    <td style="font-weight:bold;">{{ $rate->tax_rate === null ? __('Unknown') : number_format($rate->tax_rate, 2).'%' }}</td>
                     <td class="center">{{ number_format($rate->count) }}</td>
                     <td class="right">PKR {{ number_format($rate->sales_total, 2) }}</td>
                     <td class="right" style="font-weight:bold;color:#2563eb;">PKR {{ number_format($rate->tax_total, 2) }}</td>
+                            <td class="right text-right">PKR {{ number_format($rate->billed_total, 2) }}</td>
                 </tr>
                 @empty
-                <tr><td colspan="4" style="text-align:center;color:#9ca3af;padding:12px;">{{ __('pos.no_tax_data') }}</td></tr>
+                <tr><td colspan="5" style="text-align:center;color:#9ca3af;padding:12px;">{{ __('pos.no_tax_data') }}</td></tr>
                 @endforelse
             </tbody>
         </table>

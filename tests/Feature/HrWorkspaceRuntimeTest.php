@@ -73,6 +73,7 @@ final class HrWorkspaceRuntimeTest extends TestCase
             'company_id' => $company->id, 'billing_cycle' => 'annual', 'start_date' => now()->toDateString(),
             'end_date' => now()->addYear()->toDateString(), 'active' => true, 'final_price' => 19999,
         ]);
+        $beforeBilling = \Illuminate\Support\Facades\DB::table('subscriptions')->orderBy('id')->get()->toArray();
         $admin = AdminUser::create(['role' => 'super_admin', 'name' => 'Fixture link approver',
             'email' => 'link-approver@example.test', 'password' => 'SyntheticOnly123!']);
         $input = ['name' => 'Fictional HR workspace', 'timezone' => 'Asia/Karachi', 'owner_id' => $owner->id,
@@ -96,6 +97,8 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->assertDatabaseCount('hr_organization_memberships', 1);
         $this->assertSame('pos', $company->refresh()->product_type);
         $this->assertDatabaseHas('subscriptions', ['id' => $subscription->id, 'active' => true, 'final_price' => 19999]);
+        // Linking and retrying must neither create a second bill nor change any subscription fields.
+        $this->assertEquals($beforeBilling, \Illuminate\Support\Facades\DB::table('subscriptions')->orderBy('id')->get()->toArray());
         $this->actingAs($employee, 'hr')->get('/hr/workspaces/'.$workspace->id)->assertForbidden();
     }
 

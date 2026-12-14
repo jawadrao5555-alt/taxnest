@@ -5,6 +5,7 @@ use App\Models\{Company, PosTransaction, PosImsProfile, PosImsSubmission, PosDiS
 use App\Support\PraDiSandboxGate;
 use Illuminate\Support\Facades\{DB, Http, Validator};
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /** PRA operational sale + separate IMS fiscal evidence; never an FbrPosTransaction. */
 class PosImsReportingService
@@ -132,7 +133,8 @@ class PosImsReportingService
         abort_unless($r->recoveryEvidence() === 'never_claimed' && ($r->snapshot['transaction_type'] ?? null) === 'sale', 409, $message);
         $source=PosTransaction::withoutGlobalScope('hide_archived')->where('company_id',$r->company_id)->find($r->source_transaction_id);
         abort_unless($source && array_key_exists('branch_id',$source->getAttributes())
-            && $source->status === 'completed' && $source->transaction_type === 'sale' && $source->parent_transaction_id === null, 409, $message);
+            && $source->status === 'completed' && $source->transaction_type === 'sale' && $source->parent_transaction_id === null
+            && $source->invoice_number === ($r->snapshot['invoice_number'] ?? null), 409, $message);
         abort_if($source->returns()->withoutGlobalScope('hide_archived')->where('company_id',$r->company_id)->exists(), 409, $message);
         self::preventOtherFederalRecord($r->company_id,$r->source_transaction_id,$r->environment,'ims');
         $this->validatePayload($r,$r->payload);
@@ -237,35 +239,92 @@ class PosImsReportingService
             $r->fill(['state'=>$result['state'],'fiscal_number'=>$result['reference'],'attempts'=>$a])->save();return $r;
         });
     }
-    public function claim(int $companyId,string $deviceUid,bool $supportsSoap=false): ?array
+    /** A held invoice may be left untouched only if its original identity is known. */
+    private function heldQueueIdentity(PosImsSubmission $record): ?string
     {
-        return DB::transaction(function() use($companyId,$deviceUid,$supportsSoap){
+        $snapshot = $record->snapshot;
+        $payload = $record->payload;
+        $number = $snapshot['invoice_number'] ?? null;
+        $pos = $snapshot['pos_id'] ?? null;
+        if (!is_string($number) || trim($number) === '' || strlen($number) > 100
+            || (!is_int($pos) && !is_string($pos)) || !ctype_digit((string)$pos) || (int)$pos <= 0
+            || !is_array($payload) || ($payload['USIN'] ?? null) !== $number
+            || (string)($payload['POSID'] ?? '') !== (string)$pos) {
+            return null;
+        }
+        // Compare conservatively across POS changes as well as a new counter.
+        return strtoupper(trim($number));
+    }
+
+    /** Explicit refresh-and-review can leave history before the last ordinary enqueue. */
+    private function hasCurrentEnqueueEvidence(PosImsSubmission $record): bool
+    {
+        $attempts=$record->attempts;
+        $last=is_array($attempts) && array_is_list($attempts) && $attempts !== []
+            ? $attempts[array_key_last($attempts)] : null;
+        return $record->agent_claim === null && $record->device_uid === null
+            && blank($record->fiscal_number) && is_array($last)
+            && ($last['state'] ?? null) === 'queued_agent'
+            && ($last['environment'] ?? null) === $record->environment
+            && array_diff(array_keys($last), ['actor_id','at','state','environment','hash','payload']) === []
+            && is_string($record->payload_hash) && preg_match('/^[a-f0-9]{64}$/D',$record->payload_hash)
+            && ($last['hash'] ?? null) === $record->payload_hash
+            && is_array($record->payload) && ($last['payload'] ?? null) === $record->payload;
+    }
+
+    public function claim(int $companyId,string $deviceUid,bool $supportsSoap=false,?\Closure $observe=null): ?array
+    {
+        return DB::transaction(function() use($companyId,$deviceUid,$supportsSoap,$observe){
             Company::whereKey($companyId)->lockForUpdate()->firstOrFail();$p=$this->profile($companyId);
             abort_unless($p->connection_mode==='fiscal_device' && $p->device_uid === $deviceUid,409);
+            $observe?->__invoke($p, 'reading_queue');
             $queue=PosImsSubmission::where('company_id',$companyId)->where('environment',$p->environment)
                 ->where('state','queued_agent')->lockForUpdate()->lazyById(100);
             $r=null;
-            $hasHeld=false;
+            $held=[];
             foreach ($queue as $candidate) {
-                if (!$this->matchesFrozenConnection($candidate,$p)) {
-                    // Do not rebind or mutate the old invoice. Only a proven undispatched
-                    // standalone sale can be left behind while another connection progresses.
-                    $this->assertSafeToLeaveOnOriginalConnection($candidate);
-                    $hasHeld=true;
+                if (!$this->matchesFrozenConnection($candidate,$p)
+                    || !$this->hasCurrentEnqueueEvidence($candidate)) {
+                    $observe?->__invoke($p, 'checking_older_original');
+                    $identity=$this->heldQueueIdentity($candidate);
+                    abort_unless($identity !== null,409,'An older IMS queue entry has no verifiable original identity.');
+                    $held[$identity]=true;
+                    continue;
+                }
+                if (str_ends_with($candidate->snapshot['local_ims_url'] ?? '', '/TcpService/IMSHttp') && !$supportsSoap) {
+                    $observe?->__invoke($p, 'soap_support_missing');
+                    return null;
+                }
+                $observe?->__invoke($p, 'checking_queued_bill');
+                try {
+                    if ($held !== []) {
+                        // Do not dispatch a return or a bill with unresolved original or competing evidence past a hold.
+                        $identity=$this->heldQueueIdentity($candidate);
+                        abort_unless($identity !== null && !isset($held[$identity]),409,'The current bill cannot be separated from a held original.');
+                        $this->assertSafeToLeaveOnOriginalConnection($candidate);
+                    } else {
+                        self::preventOtherFederalRecord($companyId,$candidate->source_transaction_id,$candidate->environment,'ims');
+                        $this->validatePayload($candidate,$candidate->payload);
+                        abort_unless(hash_equals($candidate->payload_hash,hash('sha256',json_encode($candidate->payload,JSON_THROW_ON_ERROR))),409);
+                    }
+                } catch (ValidationException|HttpExceptionInterface $error) {
+                    if ($error instanceof HttpExceptionInterface && $error->getStatusCode() !== 409) throw $error;
+                    // Keep the rejected candidate's exact row, attempts and frozen data. Only unrelated sales can proceed.
+                    $identity=$this->heldQueueIdentity($candidate);
+                    if ($identity === null) throw $error;
+                    $held[$identity]=true;
                     continue;
                 }
                 $r=$candidate;
                 break;
             }
             if (!$r) {
-                abort_if($hasHeld,409,'Older IMS invoices are held on their original connection; no current-route invoice is queued.');
+                $observe?->__invoke($p, $held !== [] ? 'no_current_route_bill' : 'no_eligible_bill');
+                abort_if($held !== [],409,'IMS invoices are held for reconciliation; no independent eligible sale is queued.');
                 return null;
             }
-            if (str_ends_with($r->snapshot['local_ims_url'] ?? '', '/TcpService/IMSHttp') && !$supportsSoap) return null;
-            $this->activeRecord($r); self::preventOtherFederalRecord($companyId,$r->source_transaction_id,$r->environment,'ims');
-            $this->validatePayload($r,$r->payload);
-            abort_unless(hash_equals($r->payload_hash,hash('sha256',json_encode($r->payload,JSON_THROW_ON_ERROR))),409);
             $a=$r->attempts;$a[array_key_last($a)]['state']='submitting';
+            $observe?->__invoke($p, 'writing_claim');
             $r->fill(['state'=>'submitting','agent_claim'=>bin2hex(random_bytes(32)),'device_uid'=>$deviceUid,'attempted_at'=>now(),'attempts'=>$a])->save();
             return ['id'=>$r->id,'claim'=>$r->agent_claim,'payload'=>$r->payload,'endpoint'=>$r->snapshot['local_ims_url'],'environment'=>$r->environment];
         });

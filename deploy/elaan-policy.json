@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "57b40582d73b107ac20bd3c466d3671ef0109dde",
-  "reason": "Keep the seven-workstream pre-V3 closure batch in review; do not publish a customer announcement automatically."
+  "base": "bd29c3cc901b068312ac7b36c5c9f66893b20545",
+  "reason": "Keep the pre-V3 closure batch in review; do not publish a customer announcement automatically."
 }

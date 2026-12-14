@@ -22,12 +22,13 @@ final class FbrPosReturnReference
             return null;
         }
 
-        // A terminal can be remapped after the sale. Leading zeroes do
-        // not change the numeric POSID transmitted in the IMS payload.
+        // A terminal can be remapped after the sale. Missing original POS
+        // evidence cannot authorize the current POS. Leading zeroes do not
+        // change the numeric POSID transmitted in the IMS payload.
         $originalPos = trim((string) $sale->fbr_pos_id_snapshot);
         $returnPos = trim((string) $return->fbr_pos_id_snapshot);
-        if ($originalPos !== '' && (!ctype_digit($originalPos) || !ctype_digit($returnPos)
-            || ltrim($originalPos, '0') === '' || ltrim($originalPos, '0') !== ltrim($returnPos, '0'))) {
+        if (!ctype_digit($originalPos) || !ctype_digit($returnPos)
+            || ltrim($originalPos, '0') === '' || ltrim($originalPos, '0') !== ltrim($returnPos, '0')) {
             return null;
         }
 

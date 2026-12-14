@@ -92,6 +92,7 @@ class FbrPosIdentityTest extends TestCase {
          $t->integer('parent_transaction_id')->nullable();
          $t->string('fbr_requested_environment_snapshot')->nullable();
          $t->string('fbr_status');
+         $t->string('status')->nullable();
          $t->string('fbr_submission_hash')->nullable();
          $t->string('invoice_number');
      });
@@ -103,7 +104,7 @@ class FbrPosIdentityTest extends TestCase {
      ]);
      $returnId = $table->insertGetId([
          'company_id' => 1, 'transaction_type' => 'return', 'invoice_number' => 'RET-1',
-         'parent_transaction_id' => $saleId, 'fbr_status' => 'pending',
+         'parent_transaction_id' => $saleId, 'status' => 'completed', 'fbr_status' => 'pending',
          'fbr_requested_environment_snapshot' => 'sandbox', 'created_at' => now(),
      ]);
      $service = app(\App\Services\FbrService::class);
@@ -114,6 +115,7 @@ class FbrPosIdentityTest extends TestCase {
      ]]));
      $payload = $service->buildFbrPosPayload($return);
      $this->assertSame(3, $payload['InvoiceType']);
+     $this->assertSame(1234, $payload['POSID']); // Original 001234 matches captured return 1234.
      $this->assertSame('1234ABC5678', $payload['RefUSIN']);
      $this->assertSame('1234ABC5678', $payload['Items'][0]['RefUSIN']);
      $this->assertSame(118.0, $payload['TotalBillAmount']);
@@ -121,7 +123,9 @@ class FbrPosIdentityTest extends TestCase {
      foreach ([
          ['fbr_requested_environment_snapshot' => 'production'],
          ['fbr_requested_environment_snapshot' => null],
-         ['fbr_pos_id_snapshot' => '5678'], ['company_id' => 2], ['fbr_status' => 'verification_pending'],
+         ['fbr_pos_id_snapshot' => null], ['fbr_pos_id_snapshot' => '  '], ['fbr_pos_id_snapshot' => '0000'],
+         ['fbr_pos_id_snapshot' => 'not-numeric'], ['fbr_pos_id_snapshot' => '5678'],
+         ['company_id' => 2], ['fbr_status' => 'verification_pending'],
          ['fbr_invoice_number' => null], ['transaction_type' => 'return'],
      ] as $change) {
          DB::table('fbr_pos_transactions')->where('id', $saleId)->update(array_merge([
@@ -134,6 +138,7 @@ class FbrPosIdentityTest extends TestCase {
              $this->fail('An unverified credit reference reached the payload.');
          } catch (\DomainException $e) {
              $this->assertSame('verification_pending', $return->fresh()->fbr_status);
+             $this->assertSame('completed', $return->fresh()->status);
          }
      }
      DB::table('fbr_pos_transactions')->where('id', $returnId)->update([
@@ -142,5 +147,12 @@ class FbrPosIdentityTest extends TestCase {
      \App\Services\FbrPosReturnReference::holdUnclaimed($return);
      $this->assertSame('pending', $return->fresh()->fbr_status);
      $this->assertSame('owned', $return->fresh()->fbr_submission_hash);
+
+     DB::table('fbr_pos_transactions')->where('id', $returnId)->update([
+         'fbr_status' => 'submitted', 'fbr_invoice_number' => '1234RET5678', 'fbr_submission_hash' => null,
+     ]);
+     \App\Services\FbrPosReturnReference::holdUnclaimed($return);
+     $this->assertSame('submitted', $return->fresh()->fbr_status);
+     $this->assertSame('1234RET5678', $return->fresh()->fbr_invoice_number);
  }
 }

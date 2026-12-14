@@ -237,11 +237,12 @@ class PosImsReportingService
             $r->fill(['state'=>$result['state'],'fiscal_number'=>$result['reference'],'attempts'=>$a])->save();return $r;
         });
     }
-    public function claim(int $companyId,string $deviceUid,bool $supportsSoap=false): ?array
+    public function claim(int $companyId,string $deviceUid,bool $supportsSoap=false,?\Closure $observe=null): ?array
     {
-        return DB::transaction(function() use($companyId,$deviceUid,$supportsSoap){
+        return DB::transaction(function() use($companyId,$deviceUid,$supportsSoap,$observe){
             Company::whereKey($companyId)->lockForUpdate()->firstOrFail();$p=$this->profile($companyId);
             abort_unless($p->connection_mode==='fiscal_device' && $p->device_uid === $deviceUid,409);
+            $observe?->__invoke($p, 'reading_queue');
             $queue=PosImsSubmission::where('company_id',$companyId)->where('environment',$p->environment)
                 ->where('state','queued_agent')->lockForUpdate()->lazyById(100);
             $r=null;
@@ -250,6 +251,7 @@ class PosImsReportingService
                 if (!$this->matchesFrozenConnection($candidate,$p)) {
                     // Do not rebind or mutate the old invoice. Only a proven undispatched
                     // standalone sale can be left behind while another connection progresses.
+                    $observe?->__invoke($p, 'checking_older_original');
                     $this->assertSafeToLeaveOnOriginalConnection($candidate);
                     $hasHeld=true;
                     continue;
@@ -258,14 +260,20 @@ class PosImsReportingService
                 break;
             }
             if (!$r) {
+                $observe?->__invoke($p, $hasHeld ? 'no_current_route_bill' : 'no_eligible_bill');
                 abort_if($hasHeld,409,'Older IMS invoices are held on their original connection; no current-route invoice is queued.');
                 return null;
             }
-            if (str_ends_with($r->snapshot['local_ims_url'] ?? '', '/TcpService/IMSHttp') && !$supportsSoap) return null;
+            if (str_ends_with($r->snapshot['local_ims_url'] ?? '', '/TcpService/IMSHttp') && !$supportsSoap) {
+                $observe?->__invoke($p, 'soap_support_missing');
+                return null;
+            }
+            $observe?->__invoke($p, 'checking_queued_bill');
             $this->activeRecord($r); self::preventOtherFederalRecord($companyId,$r->source_transaction_id,$r->environment,'ims');
             $this->validatePayload($r,$r->payload);
             abort_unless(hash_equals($r->payload_hash,hash('sha256',json_encode($r->payload,JSON_THROW_ON_ERROR))),409);
             $a=$r->attempts;$a[array_key_last($a)]['state']='submitting';
+            $observe?->__invoke($p, 'writing_claim');
             $r->fill(['state'=>'submitting','agent_claim'=>bin2hex(random_bytes(32)),'device_uid'=>$deviceUid,'attempted_at'=>now(),'attempts'=>$a])->save();
             return ['id'=>$r->id,'claim'=>$r->agent_claim,'payload'=>$r->payload,'endpoint'=>$r->snapshot['local_ims_url'],'environment'=>$r->environment];
         });

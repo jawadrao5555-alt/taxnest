@@ -2,7 +2,7 @@
 namespace App\Http\Controllers;
 use App\Models\{AuditLog, Company, PosImsProfile, PosImsSubmission, PosDiSandboxProfile, PosTransaction};
 use App\Services\{PosImsPortalReport, PosImsPortalBatch, PosFederalAddonAccess, PosImsReportingService, PosTaxIntegrationEndpoints};
-use App\Support\PraDiSandboxGate;
+use App\Support\{PosImsClaimObservation, PraDiSandboxGate};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB, Validator};
 
@@ -187,7 +187,10 @@ class PosTaxIntegrationController extends Controller
         }
         $profile=$record->state==='queued_agent' ? PosImsProfile::where('company_id',$company->id)->first() : null;
         $heldOnOriginalConnection=$profile && $profile->enabled && !$svc->matchesFrozenConnection($record,$profile);
-        return response()->view('pos.ims.show', compact('record', 'payload', 'evidence', 'heldOnOriginalConnection'))->header('Cache-Control', 'no-store, private');
+        $claimObservation=$profile && $profile->enabled && $profile->connection_mode==='fiscal_device'
+            && $profile->environment===$record->environment
+            ? PosImsClaimObservation::read($profile) : null;
+        return response()->view('pos.ims.show', compact('record', 'payload', 'evidence', 'heldOnOriginalConnection', 'claimObservation'))->header('Cache-Control', 'no-store, private');
     }
     public function prepare(Request $request,int $id,PosImsReportingService $svc)
     {
@@ -292,7 +295,19 @@ class PosTaxIntegrationController extends Controller
     {
         $c=$request->attributes->get('agent_company');
         $d=$request->validate(['device_uid'=>'required|string|max:100']);
-        return response()->json(['invoice'=>$svc->claim($c->id,$d['device_uid'],in_array('soap',(array)$request->input('supported_protocols',[]),true))])->header('Cache-Control','no-store, private');
+        $profile=null;
+        $phase=null;
+        try {
+            $invoice=$svc->claim($c->id,$d['device_uid'],in_array('soap',(array)$request->input('supported_protocols',[]),true),
+                static function (PosImsProfile $p, string $reason) use (&$profile,&$phase): void {
+                    $profile=$p;
+                    $phase=$reason;
+                });
+            if ($invoice !== null) $phase='claim_saved';
+            return response()->json(['invoice'=>$invoice])->header('Cache-Control','no-store, private');
+        } finally {
+            if ($profile && $phase) PosImsClaimObservation::record($profile,$phase);
+        }
     }
     public function agentResult(Request $request,PosImsReportingService $svc)
     {

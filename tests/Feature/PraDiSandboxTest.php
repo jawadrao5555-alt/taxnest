@@ -1303,6 +1303,44 @@ class PraDiSandboxTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_ims_claim_observation_reports_the_blocking_stage_without_changing_records(): void
+    {
+        Http::fake();
+        config(['cache.default'=>'array']);
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $controller=app(\App\Http\Controllers\PosTaxIntegrationController::class);
+        $old=$this->enqueueImsSaleForCounter();
+        $attempts=$old->attempts;
+        $attempts[]=['state'=>'submitting'];
+        $old->update(['attempts'=>$attempts]);
+        $old=$old->fresh();
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $next=$this->enqueueImsSaleForCounter()->fresh();
+
+        $request=\Illuminate\Http\Request::create('/agent/pra-fbr-ims/claim','POST', [
+            'device_uid'=>'synthetic-replacement','supported_protocols'=>['soap'],
+        ]);
+        $request->attributes->set('agent_company',$this->company);
+        try { $controller->agentClaim($request,$svc); $this->fail('ambiguous old item bypassed'); }
+        catch (HttpException $e) { $this->assertSame(409,$e->getStatusCode()); }
+
+        $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
+        $this->assertSame($next->getRawOriginal(),$next->fresh()->getRawOriginal());
+        $this->get(route('pos.tax-integrations.ims.show',$next->id))->assertOk()
+            ->assertSee('data-ims-claim-observation="checking_older_original"',false);
+        $request->merge(['device_uid'=>'synthetic-unassigned']);
+        try { $controller->agentClaim($request,$svc); $this->fail('unassigned device claimed'); }
+        catch (HttpException $e) { $this->assertSame(409,$e->getStatusCode()); }
+        $this->assertSame('checking_older_original', \App\Support\PosImsClaimObservation::read($p->fresh())['reason']);
+        $other=clone $p;
+        $other->company_id=$this->company->id+1;
+        $this->assertNull(\App\Support\PosImsClaimObservation::read($other));
+        $p->update(['device_uid'=>'synthetic-new-device']);
+        $this->assertNull(\App\Support\PosImsClaimObservation::read($p->fresh()));
+        Http::assertNothingSent();
+    }
+
     public function test_ims_replacement_counter_does_not_bypass_stale_original_with_archived_return(): void
     {
         Http::fake();

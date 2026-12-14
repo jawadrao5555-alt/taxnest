@@ -1013,6 +1013,56 @@ class PraDiSandboxTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_ims_counter_replacement_is_atomic_and_a_stale_form_cannot_restore_the_old_counter(): void
+    {
+        Schema::create('audit_logs', function (Blueprint $table) {
+            $table->id(); $table->unsignedBigInteger('company_id'); $table->unsignedBigInteger('user_id');
+            $table->string('action'); $table->string('entity_type'); $table->unsignedBigInteger('entity_id');
+            $table->json('old_values'); $table->json('new_values'); $table->string('sha256_hash');
+            $table->timestamp('created_at');
+        });
+        Schema::create('pos_agent_devices', function (Blueprint $table) {
+            $table->id(); $table->unsignedBigInteger('company_id'); $table->string('device_uid');
+            $table->timestamp('last_seen_at'); $table->text('local_fbr_ims'); $table->timestamps();
+        });
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $this->company->update(['agent_enabled'=>true]);
+        $companyBefore=$this->company->fresh()->getRawOriginal();
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $inFlight=$this->enqueueImsSaleForCounter();
+        $claim=$svc->claim($this->company->id,'synthetic-device');
+        $oldQueued=$this->enqueueImsSaleForCounter()->fresh();
+        $this->withSession(['_token'=>'csrf-binding']);
+        $proof=$this->imsCounterBindingProof();
+        $newUrl='http://127.0.0.1:8526/api/IMSFiscal/GetInvoiceNumberByModel';
+        $counter=\App\Models\PosAgentDevice::create(['company_id'=>$this->company->id,'device_uid'=>'synthetic-replacement',
+            'last_seen_at'=>now()->subMinutes(3),'local_fbr_ims'=>[['url'=>$newUrl]]]);
+        $data=['_token'=>'csrf-binding','expected_ims_binding'=>$proof,'enabled'=>1,'environment'=>'sandbox',
+            'connection_mode'=>'fiscal_device','device_uid'=>'synthetic-replacement','local_ims_url'=>$newUrl,
+            'confirm_setup'=>1];
+        $route=route('pos.tax-integrations.ims.save');
+        $this->postJson($route,$data)->assertUnprocessable();
+        $this->assertSame('synthetic-device',$p->fresh()->device_uid);
+        $counter->update(['last_seen_at'=>now()]);
+        $this->postJson($route,$data)->assertRedirect(route('pos.tax-integrations.ims'));
+        $this->assertSame('synthetic-replacement',$p->fresh()->device_uid);
+        $this->assertSame($newUrl,$p->fresh()->local_ims_url);
+        $this->assertSame($companyBefore,$this->company->fresh()->getRawOriginal());
+        $this->assertSame($oldQueued->getRawOriginal(),$oldQueued->fresh()->getRawOriginal());
+        $this->assertSame('pra_fbr_ims_counter_replaced',\App\Models\AuditLog::sole()->action);
+        $this->postJson($route,array_replace($data,['device_uid'=>'synthetic-device','local_ims_url'=>$p->local_ims_url]))->assertConflict();
+        try{$svc->claim($this->company->id,'synthetic-device');$this->fail('old counter claimed after replacement');}
+        catch(HttpException $error){$this->assertSame(409,$error->getStatusCode());}
+        $next=$this->enqueueImsSaleForCounter();
+        $this->assertSame($next->id,$svc->claim($this->company->id,'synthetic-replacement')['id']);
+        $this->assertSame($oldQueued->getRawOriginal(),$oldQueued->fresh()->getRawOriginal());
+        $original=$svc->callback($this->company->id,$inFlight->id,'synthetic-device',$claim['claim'],
+            ['Code'=>'100','InvoiceNumber'=>'ORIGINAL-IMS-123456']);
+        $this->assertSame('local_accepted',$original->state);
+        Http::assertNothingSent();
+    }
+
     public function test_fbr_counter_unbind_blocks_read_only_impersonation_in_controller(): void
     {
         $p=$this->imsProfile('sandbox','fiscal_device');

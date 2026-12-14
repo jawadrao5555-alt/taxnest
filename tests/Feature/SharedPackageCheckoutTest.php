@@ -78,6 +78,33 @@ class SharedPackageCheckoutTest extends TestCase
         $this->assertDatabaseCount('subscription_payments', 0);
     }
 
+    public function test_di_review_uses_the_saved_name_and_net_total_for_the_monthly_equivalent(): void
+    {
+        $this->withoutMiddleware();
+        $this->withoutVite();
+        view()->share('errors', new \Illuminate\Support\ViewErrorBag);
+        $company = Company::create(['name' => 'Synthetic DI buyer', 'ntn' => 'DIREVIEW', 'product_type' => 'di']);
+        $plan = PricingPlan::create(['name' => 'Original DI', 'product_type' => 'di', 'price' => 1000,
+            'price_quarterly' => 2971, 'invoice_limit' => 100, 'is_trial' => false, 'is_public' => true]);
+        $owner = User::create(['name' => 'Owner', 'email' => 'di-review@example.test',
+            'password' => 'unused', 'role' => 'company_admin', 'company_id' => $company->id]);
+        $this->actingAs($owner, 'web');
+        app()->instance('currentCompanyId', $company->id);
+        app()->instance('currentBranchGuard', 'web');
+        app()->instance('currentBranchId', null);
+        $this->post(route('billing.package-checkout.select'), [
+            'plan_id' => $plan->id, 'billing_cycle' => 'quarterly',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $plan->update(['name' => 'Replacement DI', 'price_quarterly' => 3300]);
+        $this->get(route('billing.package-checkout', ['plan_id' => $plan->id]))
+            ->assertOk()->assertSee('Selected package: Original DI')->assertDontSee('Selected package: Replacement DI')
+            ->assertSeeInOrder(['Payable total: PKR 2,971.00', 'Monthly equivalent: PKR 990.33 over 3 months'])
+            ->assertSee('value="2971"', false);
+        $this->assertDatabaseCount('payment_proofs', 0);
+        $this->assertDatabaseCount('subscriptions', 0);
+    }
+
     public function test_checkout_displays_and_submits_the_same_saved_monthly_price_after_catalogue_changes(): void
     {
         Mail::fake();

@@ -47,8 +47,17 @@
         @endif
         @if($selectedPlan && $quote)
         <section id="selected-package-quote" class="rounded-xl border p-4 space-y-3">
-            <h2 class="font-bold">Selected package: {{ $selectedPlan->name }}</h2>
+            <h2 class="font-bold">Selected package: {{ $quote['plan_snapshot']['name'] ?? $selectedPlan->name }}</h2>
             <p>{{ \App\Models\Subscription::getCycleLabel($quote['cycle']) }} · Payable total: PKR {{ number_format($quote['net_quote'], 2) }}</p>
+            @if($selectedPlan->product_type === 'di')
+                @php($termMonths = \App\Models\Subscription::getMonthsForCycle($quote['cycle']))
+                @if($termMonths > 1)
+                    <p>Monthly equivalent: PKR {{ number_format($quote['net_quote'] / $termMonths, 2) }} over {{ $termMonths }} months. The full amount above is due for this period.</p>
+                @endif
+                @if(($quote['discount_amount'] ?? 0) > 0)
+                    <p>Distributor discount included: PKR {{ number_format($quote['discount_amount'], 2) }}</p>
+                @endif
+            @endif
             @include('billing._pra-signup-bundle', ['bundle' => $frozenPraBundle])
             @unless($frozenPraBundle)
                 <p>This saved quote is used for the receipt review. Submitting evidence does not confirm payment; the existing review and temporary-access policy still applies.</p>

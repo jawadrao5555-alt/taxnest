@@ -33,3 +33,10 @@ Route::post('api/connect/v1/native-payment-bindings', \App\Http\Controllers\Api\
     ->name('connect.fiscal.native-payment-binding');
 
 require __DIR__.'/taxnest-connect-production-di.php';
+require __DIR__.'/taxnest-connect-production-ims.php';
+require __DIR__.'/taxnest-connect-production-pra.php';
+
+Route::get('api/connect/v1/production/{service}/guide', [\App\Http\Controllers\ConnectProductionOnboardingController::class, 'guide'])
+    ->whereIn('service', array_keys(\App\Services\TaxNestConnect\ProductionGrant::LABELS))
+    ->middleware('throttle:30,1,connect-production-guide')->withoutMiddleware($statelessMachine)
+    ->name('connect.production.guide');

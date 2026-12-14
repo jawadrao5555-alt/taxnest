@@ -3,8 +3,13 @@
 namespace App\Services\TaxNestConnect;
 
 use App\Models\AdminUser;
+use App\Models\Branch;
 use App\Models\Company;
+use App\Models\SystemSetting;
 use App\Models\User;
+use App\Services\FbrService;
+use App\Services\HealthAccessService;
+use App\Services\LabImsTransport;
 use Closure;
 use DomainException;
 use Illuminate\Database\Query\Builder;
@@ -28,19 +33,21 @@ final class ProductionOnboarding
     private function owner(Company $company, int $userId): User
     {
         $owner = User::whereKey($userId)->where('company_id', $company->id)->lockForUpdate()->first();
-        abort_unless(ConnectOwner::account($owner, 'di'), 403);
+        abort_unless($owner?->is_active && (ProductionGrant::serviceFor($company) === 'fbr_pos'
+            ? HealthAccessService::isOwner($owner)
+            : ConnectOwner::account($owner, $company->product_type)), 403);
 
         return $owner;
     }
 
-    public function ownerWorkspace(User $actor, ?int $branch, Closure $operation): mixed
+    public function ownerWorkspace(User $actor, ?int $branch, Closure $operation, string $panel): mixed
     {
         $this->gate();
         abort_unless($actor->company_id, 403);
 
-        return DB::transaction(function () use ($actor, $branch, $operation) {
+        return DB::transaction(function () use ($actor, $branch, $operation, $panel) {
             $company = Company::whereKey($actor->company_id)->lockForUpdate()->first();
-            abort_unless($company && ProductionGrant::supports($company), 403);
+            abort_unless($company && ProductionGrant::supports($company, DeveloperWorkspace::PANELS[$panel]), 403);
             $owner = $this->owner($company, (int) $actor->id);
             $selected = $branch !== null
                 ? ProductionGrant::branch((int) $company->id, $branch)->lockForUpdate()->first(['id', 'name'])
@@ -57,17 +64,17 @@ final class ProductionOnboarding
             ->orderBy('name')->orderBy('id')->get(['id', 'name']);
     }
 
-    private function grant(int $company, int $branch): Builder
+    private function grant(Company $company, int $branch): Builder
     {
-        return DB::table('connect_api_grants')->where(ProductionGrant::scope($company, $branch));
+        return DB::table('connect_api_grants')->where(ProductionGrant::scope($company->id, $branch, ProductionGrant::serviceFor($company)));
     }
 
-    private function requests(int $company, int $branch): Builder
+    private function requests(Company $company, int $branch): Builder
     {
-        return DB::table(self::REQUESTS)->where(['company_id' => $company, 'branch_id' => $branch, 'service' => ProductionGrant::SERVICE]);
+        return DB::table(self::REQUESTS)->where(['company_id' => $company->id, 'branch_id' => $branch, 'service' => ProductionGrant::serviceFor($company)]);
     }
 
-    private function grantState(int $company, int $branch): array
+    private function grantState(Company $company, int $branch): array
     {
         $row = $this->grant($company, $branch)->select('generation')
             ->selectRaw('CASE WHEN token_hash IS NULL THEN 0 ELSE 1 END AS active')->lockForUpdate()->first();
@@ -75,10 +82,10 @@ final class ProductionOnboarding
         return [(int) ($row->generation ?? 0), (bool) ($row->active ?? false)];
     }
 
-    private function hasPaidTerm(int $company, int $branch): bool
+    private function hasPaidTerm(Company $company, int $branch): bool
     {
         try {
-            $this->admission->verifiedTerm(new InvoiceIdentity($company, $branch, 'production', ProductionGrant::SERVICE, 'key-onboarding'));
+            $this->admission->verifiedTerm(new InvoiceIdentity($company->id, $branch, 'production', ProductionGrant::serviceFor($company), 'key-onboarding'));
         } catch (DomainException) {
             return false;
         }
@@ -86,7 +93,45 @@ final class ProductionOnboarding
         return true;
     }
 
-    public function summary(int $company, int $branch): array
+    private function allowsIssuance(Company $company, int $branch): bool
+    {
+        if (app()->environment('production') && ! ProductionPurchaseAdmission::usageEnabled($company->id)) {
+            return false;
+        }
+
+        return match (ProductionGrant::serviceFor($company)) {
+            'fbr_pos' => LabImsTransport::profile($company, $branch, 'production') !== null
+                && ProductionImsDispatch::mapped($company->id, $branch),
+            'pra_eims' => app()->environment('production') && config('taxnest-connect.pra_cloud_production') === true
+                && ProductionPraDispatch::profileReady($company, $branch),
+            'fbr_di' => ! app()->environment('production') || (
+                config('taxnest-connect.di_production_dispatch') === true
+                && SystemSetting::get('demo_mode', 'false') !== 'true'
+                && preg_match('/\A[!-~]{8,512}\z/', app(FbrService::class)->resolveDiToken($company, 'production'))
+                && ($row = Branch::where('company_id', $company->id)->find($branch))
+                && app(ProductionDiProfile::class)->matches($company, $row)
+            ),
+            default => false,
+        };
+    }
+
+    private function pairing(?Company $company, int $branch): ?array
+    {
+        if (! $company || ! ProductionGrant::supports($company, 'fbr_pos')
+            || ! ($pair = LabImsTransport::profile($company, $branch, 'production'))) {
+            return null;
+        }
+        $device = DB::table('pos_agent_devices')->where('company_id', $company->id)
+            ->where('device_uid', $pair->device_uid)->first(['name', 'device_uid', 'last_seen_at']);
+        if (! $device || $device->device_uid !== $pair->device_uid) {
+            return null;
+        }
+
+        return ['pos' => $pair->pos_id, 'agent' => $device->name ?: 'Desktop Agent',
+            'suffix' => substr($pair->device_uid, -6), 'heartbeat' => $device->last_seen_at];
+    }
+
+    public function summary(Company $company, int $branch): array
     {
         [$generation, $active] = $this->grantState($company, $branch);
         $eligible = $this->hasPaidTerm($company, $branch);
@@ -99,37 +144,38 @@ final class ProductionOnboarding
             }
         }
         $actions = $active ? ['revoke'] : [];
-        $allowsIssuance = ProductionGrant::allowsIssuance();
+        $allowsIssuance = $this->allowsIssuance($company, $branch);
         if ($eligible && $allowsIssuance) {
             array_unshift($actions, $active ? 'rotate' : 'issue');
         }
 
-        return ['generation' => $generation, 'active' => $active, 'eligible' => $eligible, 'allowsIssuance' => $allowsIssuance,
+        return ['service' => ProductionGrant::serviceFor($company), 'pairing' => $this->pairing($company, $branch),
+            'generation' => $generation, 'active' => $active, 'eligible' => $eligible, 'allowsIssuance' => $allowsIssuance,
             'history' => $history, 'actions' => $history->contains('status', 'pending') ? [] : $actions];
     }
 
-    private function validateAction(int $company, int $branch, int $expectedGeneration, string $action): void
+    private function validateAction(Company $company, int $branch, int $expectedGeneration, string $action): void
     {
         [$generation, $active] = $this->grantState($company, $branch);
         abort_unless($generation === $expectedGeneration && ($action === 'issue' ? ! $active : $active), 409);
-        abort_unless($action === 'revoke' || ProductionGrant::allowsIssuance(), 403, 'Production key issuance is paused.');
-        abort_unless($action === 'revoke' || $this->hasPaidTerm($company, $branch), 409, 'A verified active Connect DI term is required.');
+        abort_unless($action === 'revoke' || $this->allowsIssuance($company, $branch), 403, 'Production key issuance is paused.');
+        abort_unless($action === 'revoke' || $this->hasPaidTerm($company, $branch), 409, 'A verified active Connect term is required.');
     }
 
-    public function request(int $company, int $branch, int $owner, int $generation, string $action): void
+    public function request(Company $company, int $branch, int $owner, int $generation, string $action): void
     {
         abort_unless(in_array($action, ['issue', 'rotate', 'revoke'], true), 422);
         $this->validateAction($company, $branch, $generation, $action);
         $pending = $this->requests($company, $branch)->where('status', 'pending');
         (clone $pending)->where('expires_at', '<=', now())->update(['status' => 'expired', 'updated_at' => now()]);
         abort_if($pending->exists(), 409);
-        DB::table(self::REQUESTS)->insert(['id' => (string) Str::uuid(), 'company_id' => $company,
-            'branch_id' => $branch, 'service' => ProductionGrant::SERVICE, 'owner_id' => $owner,
+        DB::table(self::REQUESTS)->insert(['id' => (string) Str::uuid(), 'company_id' => $company->id,
+            'branch_id' => $branch, 'service' => ProductionGrant::serviceFor($company), 'owner_id' => $owner,
             'generation' => $generation, 'action' => $action, 'status' => 'pending',
             'expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
     }
 
-    public function withdraw(int $company, int $branch, string $id): void
+    public function withdraw(Company $company, int $branch, string $id): void
     {
         abort_unless($this->requests($company, $branch)->where('id', $id)->where('status', 'pending')
             ->where('expires_at', '>', now())->update(['status' => 'withdrawn', 'updated_at' => now()]) === 1, 409);
@@ -140,34 +186,42 @@ final class ProductionOnboarding
         $this->gate();
         AdminUser::requireSuperAdministrator();
 
-        return DB::table(self::REQUESTS)->where('service', ProductionGrant::SERVICE)->where('status', 'pending')
+        $requests = DB::table(self::REQUESTS)->whereIn('service', array_keys(ProductionGrant::LABELS))->where('status', 'pending')
             ->where('expires_at', '>', now())->orderBy('created_at')->orderBy('id')->simplePaginate(25);
+        foreach ($requests as $item) {
+            if ($item->service === 'fbr_pos') {
+                $item->pairing = $this->pairing(Company::find($item->company_id), $item->branch_id);
+            }
+        }
+
+        return $requests;
     }
 
     public function review(string $id, string $decision, array $expected): ?string
     {
         $this->gate();
         $admin = AdminUser::requireSuperAdministrator();
-        $seed = DB::table(self::REQUESTS)->where('id', $id)->where('service', ProductionGrant::SERVICE)->first(['company_id', 'branch_id']);
+        $seed = DB::table(self::REQUESTS)->where('id', $id)->whereIn('service', array_keys(ProductionGrant::LABELS))->first(['company_id', 'branch_id']);
         abort_unless($seed, 404);
 
         return DB::transaction(function () use ($seed, $id, $decision, $expected, $admin) {
             $companyId = (int) $seed->company_id;
             $branch = (int) $seed->branch_id;
             $company = Company::whereKey($companyId)->lockForUpdate()->first();
-            $row = $this->requests($companyId, $branch)->where('id', $id)->lockForUpdate()->first();
+            $row = DB::table(self::REQUESTS)->where(['company_id' => $companyId, 'branch_id' => $branch, 'id' => $id])
+                ->lockForUpdate()->first();
             abort_unless($row && $row->status === 'pending' && $row->expires_at > now()->toDateTimeString(), 409);
             foreach (['company_id', 'branch_id', 'service', 'generation', 'action'] as $field) {
                 abort_unless((string) $row->$field === ($expected[$field] ?? null), 409);
             }
             $secret = null;
             if ($decision === 'approve') {
-                abort_unless($company && ProductionGrant::supports($company)
+                abort_unless($company && ProductionGrant::supports($company, $row->service)
                     && ProductionGrant::branch($companyId, $branch)->lockForUpdate()->first(['id']), 403);
                 $this->owner($company, (int) $row->owner_id);
-                $this->validateAction($companyId, $branch, (int) $row->generation, $row->action);
+                $this->validateAction($company, $branch, (int) $row->generation, $row->action);
                 $secret = $row->action === 'revoke' ? null : 'tn_live_'.bin2hex(random_bytes(32));
-                DB::table('connect_api_grants')->upsert([ProductionGrant::scope($companyId, $branch) + [
+                DB::table('connect_api_grants')->upsert([ProductionGrant::scope($companyId, $branch, $row->service) + [
                     'token_hash' => $secret === null ? null : hash('sha256', $secret),
                     'generation' => (int) $row->generation + 1, 'created_at' => now(), 'updated_at' => now(),
                 ]], ['company_id', 'branch_id', 'environment', 'service'], ['token_hash', 'generation', 'updated_at']);

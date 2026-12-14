@@ -216,6 +216,8 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_pos_offline_day_close_replay.php" | tee "$EVIDENCE_DIR/pos-offline-day-close-replay.log"
     grep -Fqx "PASS: native POS simultaneous retries acknowledge the original deleted Local cash bill without sale payment close history inventory fiscal or print mutations" "$EVIDENCE_DIR/pos-offline-day-close-replay.log" || fail pos-offline-day-close-replay-missing-proof
     clean_php php "$ROOT/tests/native/rc_mariadb_concurrency.php"
+    clean_php php "$ROOT/tests/native/rc_connect_ims_dispatch.php" | tee "$EVIDENCE_DIR/connect-ims-concurrency.log"
+    grep -Fqx 'PASS CONNECT-IMS two workers, one original and one Agent queue entry.' "$EVIDENCE_DIR/connect-ims-concurrency.log" || fail connect-ims-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_connect_pra_dispatch.php" | tee "$EVIDENCE_DIR/connect-pra-concurrency.log"
     grep -Fqx 'PASS: two concurrent MariaDB/PRA workers, one committed reservation and sandbox HTTP fake, one pending read, one saved original receipt.' "$EVIDENCE_DIR/connect-pra-concurrency.log" || fail connect-pra-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_connect_di_dispatch.php" | tee "$EVIDENCE_DIR/connect-di-concurrency.log"

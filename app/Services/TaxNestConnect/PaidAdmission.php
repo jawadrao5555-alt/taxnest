@@ -34,14 +34,16 @@ final class PaidAdmission
             throw new LogicException('Connect admission requires the invoice transaction.');
         }
         if ($identity->environment !== 'production'
-            || ! CommercialRehearsal::enabled()
-            || config('taxnest-connect-billing.admission_enabled', false) !== true
+            || ! (CommercialRehearsal::enabled() && config('taxnest-connect-billing.admission_enabled', false) === true
+                || ProductionPurchaseAdmission::usageEnabled($identity->companyId))
             || session('impersonation.readonly')) {
             throw new DomainException('Connect commercial admission is disabled.');
         }
 
         $company = Company::query()->whereKey($identity->companyId)->lockForUpdate()->first();
         if (! $company || $company->status !== 'approved' || ! $company->isActive()
+            || (app()->environment('production') && ! ProductionPurchaseAdmission::permits($company,
+                $identity->service === 'fbr_pos' ? 'fbr_pos_ims' : $identity->service))
             || DB::table('branches')->where('company_id', $identity->companyId)->where('id', $identity->branchId)
                 ->where('is_active', true)->lockForUpdate()->first() === null) {
             throw new DomainException('Connect credential scope is unavailable.');

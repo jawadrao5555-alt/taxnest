@@ -91,6 +91,14 @@ final class VendorFiscal
                 return [$this->statusForRecord($existing), false];
             }
 
+            // Serialize both paths on the existing company lock, including after cutover.
+            if ($grant->environment === 'production' && Schema::hasTable('connect_invoice_inbox')) {
+                $connect = new \App\Services\TaxNestConnect\InvoiceIdentity(
+                    $grant->company_id, $grant->branch_id, 'production', 'fbr_pos', $payload['external_invoice_id']
+                );
+                abort_if(DB::table('connect_invoice_inbox')->where('identity_hash', $connect->key())
+                    ->lockForUpdate()->first(), 409, 'Reconcile the original Connect invoice.');
+            }
             $map = $this->requireDispatchAndMapping($grant->company_id, $grant->branch_id, $grant->environment);
             $retainedMap = [];
             foreach ($payload['lines'] as $line) {

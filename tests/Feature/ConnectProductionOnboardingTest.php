@@ -13,11 +13,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Tests\Concerns\ConnectPaidFixture;
 use Tests\TestCase;
 
 final class ConnectProductionOnboardingTest extends TestCase
 {
-    use RefreshDatabase;
+    use ConnectPaidFixture, RefreshDatabase;
 
     private const OWNER = '/connect/developer/production';
 
@@ -116,6 +117,162 @@ final class ConnectProductionOnboardingTest extends TestCase
         $this->assertDatabaseHas(self::REQUESTS, ['id' => $request->id, 'status' => 'declined']);
         $this->assertDatabaseCount('connect_api_grants', 0);
         Http::assertNothingSent();
+    }
+
+    public function test_enrolled_lab_portal_rechecks_paired_production_identity_before_approval(): void
+    {
+        $this->exerciseProductionPortal('health', 'fbr_pos', [
+            'product_type' => 'erps', 'erps_vertical' => 'health', 'health_org_type' => 'lab',
+            'fbr_pos_enabled' => true, 'fbr_reporting_enabled' => true, 'agent_enabled' => true,
+            'fbr_connection_mode' => 'fiscal_device', 'fbr_pos_environment' => 'production',
+        ]);
+    }
+
+    public function test_enrolled_pra_portal_rechecks_scoped_cloud_profile_before_approval(): void
+    {
+        $this->exerciseProductionPortal('pos', 'pra_eims', [
+            'product_type' => 'pos', 'pra_environment' => 'production', 'pra_pos_id' => '123',
+            'pra_reporting_enabled' => true, 'pra_production_token' => 'synthetic-only',
+            'agent_enabled' => false, 'pra_connection_mode' => 'cloud',
+        ]);
+    }
+
+    public function test_approved_di_profile_and_paid_account_are_required_at_review_in_production(): void
+    {
+        [$company, $branch, $owner] = $this->owner();
+        $admin = $this->admin();
+        $this->paidConnectTerm($company, 'fbr_di');
+        $company->forceFill(['ntn' => '9990432', 'address' => 'Fixture street', 'province' => 'Punjab', 'standard_tax_rate' => 18,
+            'fbr_production_token' => \Illuminate\Support\Facades\Crypt::encryptString(str_repeat('test', 10))])->save();
+        config(['taxnest-connect-billing.production_purchase_enabled' => true,
+            'taxnest-connect-billing.production_usage_enabled' => true,
+            'taxnest-connect-billing.production_purchase_company_ids' => (string) $company->id,
+            'taxnest-connect.di_production_dispatch' => true,
+            'taxnest-connect.di_production_profiles' => [$company->id => [$branch => [
+                'review_reference' => 'TEST-REVIEW', 'seller_tax_id' => $company->ntn, 'seller_name' => $company->name,
+                'seller_address' => 'Fixture street', 'seller_province' => 'Punjab',
+                'items' => ['CODE' => ['hs_code' => '2523.2900', 'description' => 'Fixture item',
+                    'default_uom' => 'Numbers, pieces, units', 'schedule_type' => 'standard', 'tax_rate' => '18.00']],
+            ]]]]);
+        $csrf = Str::random(40);
+        $this->app->instance('env', 'production');
+        try {
+            $this->actingAs($owner, 'web')->withSession(['_token' => $csrf])
+                ->post('https://localhost'.self::OWNER.'/'.$branch.'/requests', [
+                    'company' => (string) $company->id, 'branch' => (string) $branch, '_token' => $csrf,
+                    'action' => 'issue', 'generation' => '0',
+                ])->assertOk();
+            $request = DB::table(self::REQUESTS)->where('status', 'pending')->sole();
+            $approve = 'https://localhost'.self::ADMIN.'/'.$request->id.'/approve';
+            $form = $this->form($request) + ['_token' => $csrf];
+            $this->actingAs($admin, 'admin');
+            config(['taxnest-connect-billing.production_purchase_company_ids' => '']);
+            $this->post($approve, $form)->assertForbidden();
+            config(['taxnest-connect-billing.production_purchase_company_ids' => (string) $company->id]);
+            $token = $this->token($this->post($approve, $form)->assertOk()->getContent());
+            self::assertTrue(ProductionGrant::run($token, 'fbr_di', fn ($grant) => ProductionGrant::reviewed($grant)));
+            Http::assertNothingSent();
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+    }
+
+    private function exerciseProductionPortal(string $guard, string $service, array $attributes): void
+    {
+        [$company, $branch, $owner] = $this->owner();
+        $company->forceFill($attributes)->save();
+        $other = $this->branch($company, 'Unenrolled branch');
+        $admin = $this->admin();
+        $this->paidConnectTerm($company, $service === 'fbr_pos' ? 'fbr_pos_ims' : $service);
+        $lab = $service === 'fbr_pos';
+        if ($lab) {
+            $device = 'synthetic-device-314159';
+            $scope = ['company_id' => $company->id, 'branch_id' => $branch];
+            DB::table('lab_ims_onboarding_requests')->insert($scope + ['setup_case' => 'SYNTHETIC', 'authorized_environment' => 'production']);
+            DB::table('fbr_pos_identities')->insert($scope + ['terminal_id' => 0, 'pos_id' => '999999', 'device_uid' => $device]);
+            DB::table('pos_agent_devices')->insert(['company_id' => $company->id, 'device_uid' => $device, 'last_seen_at' => '2026-11-01 00:00:00']);
+            DB::table('reviewed_device_proofs')->insert([
+                'company_id' => $company->id, 'device_uid' => $device, 'pos_id' => '999999', 'environment' => 'production',
+                'action' => 'approve', 'actor_id' => $admin->id, 'evidence_reference' => 'TEST ONLY',
+                'evidence_sha256' => str_repeat('a', 64), 'review_note' => 'Synthetic pairing only.', 'created_at' => now(),
+            ]);
+            config(['lab-ims.production_enabled' => true, 'taxnest-connect.ims_production_dispatch' => true,
+                'lab-ims-vendor.fiscal.service_maps' => ['production' => [$company->id => [$branch => [
+                    'SVC' => ['name' => 'Synthetic', 'pct' => '12345678', 'rate' => '16.00'],
+                ]]]]]);
+        } else {
+            config(['taxnest-connect.pra_cloud_production' => true, 'taxnest-connect.pra_production_profiles' => [
+                $company->id.':'.$branch => ['pos_id' => 123, 'services' => ['SVC' => ['pct' => '01234567', 'rate' => '16.00', 'name' => 'Fixture']]],
+            ]]);
+        }
+        config(['taxnest-connect-billing.production_purchase_enabled' => true,
+            'taxnest-connect-billing.production_usage_enabled' => true,
+            'taxnest-connect-billing.production_purchase_company_ids' => (string) $company->id]);
+        $base = 'https://localhost'.self::OWNER.'/'.$guard;
+        $adminBase = 'https://localhost'.self::ADMIN;
+        $csrf = Str::random(40);
+        $scope = ['company' => (string) $company->id, 'branch' => (string) $branch, '_token' => $csrf];
+        $this->app->instance('env', 'production');
+        try {
+            $this->actingAs($owner, $guard)->withSession(['_token' => $csrf]);
+            $endpoint = '/api/connect/v1/production/'.$service;
+            $guide = 'https://localhost'.$endpoint.'/guide';
+            $this->get($base)->assertOk()->assertSee(ProductionGrant::LABELS[$service])->assertSee('Connect purchase and billing');
+            $this->get($base.'/'.$other)->assertOk()->assertDontSee('Request issue')->assertDontSee('999999');
+            $view = $this->get($base.'/'.$branch)->assertOk()->assertSee('Request issue')
+                ->assertSee($endpoint.'/guide')->assertSee($endpoint.'/invoices/recovery');
+            $this->get($guide, ['Accept' => 'application/json'])->assertUnauthorized();
+            if ($lab) {
+                $view->assertSee('999999')->assertSee('314159')->assertSee('2026-11-01 00:00:00')->assertDontSee($device);
+            }
+            foreach (['issue', 'rotate', 'revoke'] as $generation => $action) {
+                $this->actingAs($owner, $guard)->post($base.'/'.$branch.'/requests', $scope + [
+                    'action' => $action, 'generation' => (string) $generation,
+                ])->assertOk();
+                $request = DB::table(self::REQUESTS)->where('status', 'pending')->sole();
+                self::assertSame($service, $request->service);
+                $queue = $this->actingAs($admin, 'admin')->get($adminBase)->assertOk()->assertSee(ProductionGrant::LABELS[$service]);
+                if ($lab) {
+                    $queue->assertSee('999999')->assertDontSee($device);
+                    config(['taxnest-connect.enabled' => false]);
+                    $this->get('https://localhost/admin/taxnest-connect?company='.$company->id.'&branch='.$branch)
+                        ->assertOk()->assertSee('Production enrollment')->assertSee('999999')
+                        ->assertSee('Negotiated quotes')->assertDontSee('Sandbox FBR POS credential')->assertDontSee($device);
+                }
+                $approve = $adminBase.'/'.$request->id.'/approve';
+                $form = $this->form($request) + ['_token' => $csrf];
+                if ($action === 'issue') {
+                    $this->post($approve, ['service' => 'fbr_di'] + $form)->assertConflict();
+                    $setting = $lab ? 'lab-ims.production_enabled' : 'taxnest-connect.pra_cloud_production';
+                    config([$setting => false]);
+                    $this->post($approve, $form)->assertForbidden();
+                    config([$setting => true]);
+                }
+                $response = $this->post($approve, $form)->assertOk();
+                if ($action !== 'issue') {
+                    $this->assertDatabaseMissing('connect_api_grants', ['token_hash' => hash('sha256', $token)]);
+                    $this->get($guide, ['Accept' => 'application/json', 'Authorization' => 'Bearer '.$token])->assertUnauthorized();
+                }
+                if ($action !== 'revoke') {
+                    $token = $this->token($response->getContent());
+                    self::assertTrue(ProductionGrant::run($token, $service, fn ($grant) => ProductionGrant::reviewed($grant)));
+                    $this->rejectToken($token, 401);
+                    $headers = ['Authorization' => 'Bearer '.$token];
+                    $this->get($guide, $headers)->assertOk()->assertSee('Company '.$company->id.' · Branch '.$branch)
+                        ->assertSee($endpoint.'/invoices')->assertSee($endpoint.'/invoices/recovery')
+                        ->assertSee('X-Connect-External-Invoice-Id')->assertSee('fiscal_number')
+                        ->assertDontSee('Request rotate')->assertDontSee($token)->assertDontSee('tn_live_');
+                    $this->get($guide.'?branch='.$other, $headers + ['Accept' => 'application/json'])->assertUnprocessable();
+                    $this->get('https://localhost/api/connect/v1/production/fbr_di/guide', $headers + ['Accept' => 'application/json'])->assertUnauthorized();
+                }
+            }
+            $this->assertDatabaseHas('connect_api_grants', ProductionGrant::scope($company->id, $branch, $service)
+                + ['generation' => 3, 'token_hash' => null]);
+            $this->assertDatabaseCount('connect_api_grants', 1);
+            Http::assertNothingSent();
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
     }
 
     private function owner(): array

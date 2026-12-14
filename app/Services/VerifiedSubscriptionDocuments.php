@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\TaxNestConnect\ProductionPurchaseAdmission;
 use App\Models\{AdminUser, Company, PaymentProof, Subscription, SubscriptionInvoice, SubscriptionPayment};
 use App\Services\TaxNestConnect\BillingQuoteSnapshot;
 use Illuminate\Support\Facades\{DB, Schema};
@@ -73,7 +74,8 @@ final class VerifiedSubscriptionDocuments
     /** Internal documentary seam for an already-reviewed Connect proof. No approval or access grant. */
     public static function recordConnectPurchase(int $companyId, int $proofId): SubscriptionInvoice
     {
-        if (! \App\Services\TaxNestConnect\CommercialRehearsal::enabled() || DB::transactionLevel() < 1
+        if ((! \App\Services\TaxNestConnect\CommercialRehearsal::enabled() && ! ProductionPurchaseAdmission::enrolled($companyId))
+            || DB::transactionLevel() < 1
             || session('impersonation.readonly')
             || ! Schema::hasTable('connect_billing_quotes')
             || ! Schema::hasColumn('payment_proofs', 'connect_quote_id')
@@ -92,6 +94,11 @@ final class VerifiedSubscriptionDocuments
             ->where('id', $proof->connect_quote_id)->lockForUpdate()->first();
         $terms = $quote ? BillingQuoteSnapshot::verified($quote) : null;
         $minor = $terms['quoted_total_minor'] ?? null;
+        if (app()->environment('production') && (! ProductionPurchaseAdmission::permits($company, $terms['service'] ?? '')
+            || ! DB::table('connect_bank_claims')->where('connect_proof_id', $proof->id)
+                ->where('transfer_hash', hash('sha256', strtolower(trim((string) $proof->reference))))->lockForUpdate()->first())) {
+            throw new \LogicException('Production Connect documents require a scoped, allocated transfer.');
+        }
         // Native documents take decimals but proof comparison uses its exact DECIMAL value.
         if (! is_int($minor) || $minor <= 0 || $minor > 100000000000
             || ($terms['currency'] ?? null) !== 'PKR'

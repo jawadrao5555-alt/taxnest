@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Company;
+use App\Services\TaxNestConnect\ProductionImsDispatch;
 use App\Services\TaxNestConnect\ImsSaleProfile;
 use App\Models\FbrPosTransaction;
 use App\Models\FbrPosTransactionItem;
@@ -126,14 +127,23 @@ final class LabImsTransport
                 }
             };
 
+            if ($hasConnectLinks && ProductionImsDispatch::enabled()) {
+                $available->where(function (Builder $production) use ($mirror) {
+                    $production->where('lab_ims_dispatch_links.environment', 'production')
+                        ->where('lab_ims_dispatch_links.source', self::SOURCE_CONNECT)
+                        ->whereExists(fn (Builder $connect) => $mirror($connect)
+                            ->where('connect_ims_links.environment', 'production')
+                            ->whereColumn('connect_ims_links.dispatch_link_id', 'lab_ims_dispatch_links.id'));
+                });
+            }
             if (! $sandbox) {
-                $available->where($native);
+                $available->orWhere($native);
 
                 return;
             }
 
             // A sandbox pilot must never authorize a production Connect claim.
-            $available->where(function (Builder $pilot) use ($hasConnectLinks, $mirror) {
+            $available->orWhere(function (Builder $pilot) use ($hasConnectLinks, $mirror) {
                 $pilot->where('lab_ims_dispatch_links.environment', 'sandbox');
                 if ($hasConnectLinks) {
                     $pilot->whereNotExists(fn (Builder $connect) => $mirror($connect)
@@ -153,7 +163,9 @@ final class LabImsTransport
             && self::restrictAgentDispatch(DB::table('lab_ims_dispatch_links')->where('id', $link->id))->exists()
             ? self::profile($company, (int) $bill->branch_id, $link->environment) : null;
 
-        return $profile && $profile->pos_id === $link->pos_id && $profile->device_uid === $link->device_uid;
+        return $profile && $profile->pos_id === $link->pos_id && $profile->device_uid === $link->device_uid
+            && ($link->source !== self::SOURCE_CONNECT || $link->environment !== 'production'
+                || ProductionImsDispatch::canClaim($bill, $link));
     }
 
     public static function link(Company $company, FbrPosTransaction $bill): ?object

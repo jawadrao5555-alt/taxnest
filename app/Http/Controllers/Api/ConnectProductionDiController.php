@@ -9,6 +9,7 @@ use App\Services\TaxNestConnect\FrozenInvoiceSource;
 use App\Services\TaxNestConnect\InvoiceIdentity;
 use App\Services\TaxNestConnect\NativeDiSandboxBinding;
 use App\Services\TaxNestConnect\OriginalDiProviderEvidence;
+use App\Services\TaxNestConnect\ProductionDiSubmission;
 use App\Services\TaxNestConnect\ProductionGrant;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,21 +19,36 @@ final class ConnectProductionDiController extends Controller
 {
     public function capabilities(Request $request): JsonResponse
     {
-        return ProductionGrant::run($request->bearerToken(), ProductionGrant::SERVICE, fn () => $this->json([
+        return ProductionGrant::run($request->bearerToken(), ProductionGrant::SERVICE, fn ($grant, $company) => $this->json([
             'service' => ProductionGrant::SERVICE,
             'environment' => 'production',
-            'dispatch_enabled' => false,
+            'dispatch_enabled' => ProductionDiSubmission::canSubmit($grant, $company),
             'external_invoice_recovery_supported' => true,
         ]));
     }
 
+    public function submit(Request $request, ProductionDiSubmission $submission): JsonResponse
+    {
+        abort_unless($request->isJson(), 415);
+        abort_if(strlen($request->getContent()) > 32768, 413);
+        abort_unless(! $request->query->count() && $request->headers->all('x-connect-mode') === ['production-submit'], 422);
+        $id = $submission->submit($request->bearerToken(), $request->json()->all());
+
+        return $this->original($request, $id);
+    }
+
     public function recover(Request $request): JsonResponse
     {
-        return ProductionGrant::run($request->bearerToken(), ProductionGrant::SERVICE, function ($grant) use ($request) {
-            $ids = $request->headers->all('x-connect-external-invoice-id');
-            abort_unless(count($ids) === 1 && preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/', $ids[0]), 422);
+        $ids = $request->headers->all('x-connect-external-invoice-id');
+        abort_unless(count($ids) === 1 && preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/', $ids[0]), 422);
 
-            $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id, 'production', ProductionGrant::SERVICE, $ids[0]);
+        return $this->original($request, $ids[0]);
+    }
+
+    private function original(Request $request, string $externalId): JsonResponse
+    {
+        return ProductionGrant::run($request->bearerToken(), ProductionGrant::SERVICE, function ($grant) use ($externalId) {
+            $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id, 'production', ProductionGrant::SERVICE, $externalId);
             $inbox = DB::table('connect_invoice_inbox')
                 ->where(ProductionGrant::scope($identity->companyId, $identity->branchId))
                 ->where('identity_hash', $identity->key())->lockForUpdate()->first();
@@ -58,6 +74,11 @@ final class ConnectProductionDiController extends Controller
                 ->where('di_api_request_hash', $inbox->payload_hash)
                 ->where('fiscal_submission_environment', 'production')
                 ->lockForUpdate()->first() : null;
+            if ($native && $native->fiscal_submission_state === DiFiscalSubmissionState::REJECTED
+                && $native->fiscal_submission_provenance === 'explicit_regulator_rejection'
+                && $native->status === 'failed' && ! $native->fbr_invoice_number && ! $native->fbr_invoice_id) {
+                $result['status'] = 'rejected';
+            }
             if ($native && $native->fiscal_submission_state === DiFiscalSubmissionState::ACCEPTED
                 && $native->fiscal_submission_provenance === 'fbr_authoritative_acknowledgement'
                 && $native->status === 'locked' && $native->fbr_status === 'production'

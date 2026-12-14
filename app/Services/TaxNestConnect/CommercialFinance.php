@@ -19,9 +19,9 @@ use Illuminate\Support\Str;
 final class CommercialFinance
 {
     /** Every mutation resolves its company, quote, term, original invoice and receipt together. */
-    private function purchase(int $companyId, string $reference): array
+    private function purchase(int $companyId, string $reference, bool $statement = false): array
     {
-        abort_unless(CommercialRehearsal::finance(), 404);
+        abort_unless(CommercialRehearsal::finance() || ($statement && ProductionPurchaseAdmission::usageEnabled($companyId)), 404);
         abort_if(session()->has('impersonation') || session('impersonation.readonly'), 403);
         $actor = AdminUser::requireBillingAdministrator();
         $company = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
@@ -30,6 +30,9 @@ final class CommercialFinance
             ->where('reference', strtolower($reference))->lockForUpdate()->first();
         abort_unless($quote, 404);
         $terms = BillingQuoteSnapshot::verified($quote);
+        if (app()->environment('production')) {
+            abort_unless(ProductionPurchaseAdmission::permits($company, $terms['service'] ?? ''), 404);
+        }
         $proof = PaymentProof::where('company_id', $companyId)->where('connect_quote_id', $quote->id)
             ->where('request_type', PaymentProof::CONNECT_PURCHASE)->lockForUpdate()->first();
         $invoice = $proof ? SubscriptionInvoice::where('company_id', $companyId)->where('payment_proof_id', $proof->id)->lockForUpdate()->first() : null;
@@ -49,7 +52,7 @@ final class CommercialFinance
     public function issue(int $company, string $reference, string $requestId, int $through, string $due): SubscriptionInvoice
     {
         return DB::transaction(function () use ($company, $reference, $requestId, $through, $due) {
-            [$actor, $quote, $terms, $purchase, $term] = $this->purchase($company, $reference);
+            [$actor, $quote, $terms, $purchase, $term] = $this->purchase($company, $reference, true);
             $statements = DB::table('connect_usage_statements');
             $prior = (clone $statements)->where('request_id', $requestId)->lockForUpdate()->first();
             if ($prior) {
@@ -59,7 +62,8 @@ final class CommercialFinance
 
                 return $doc;
             }
-            abort_unless($terms['service'] === 'fbr_di' && $terms['overage_unit_minor'] > 0, 409, 'No billable source for this term.');
+            $service = $terms['service'] === 'fbr_pos_ims' ? 'fbr_pos' : $terms['service'];
+            abort_unless(isset(ProductionGrant::LABELS[$service]) && $terms['overage_unit_minor'] > 0, 409, 'No billable source for this term.');
             abort_if($due < today()->toDateString(), 422, 'Choose a due date on or after today.');
             $last = (clone $statements)->where('entitlement_id', $term->id)->orderByDesc('last_ordinal')->lockForUpdate()->first();
             $first = 1 + (int) ($last->last_ordinal ?? $terms['invoice_allowance']);
@@ -71,7 +75,7 @@ final class CommercialFinance
             $amount = 0;
             foreach ($rows as $i => $row) {
                 $inbox = DB::table('connect_invoice_inbox')->where('company_id', $company)->where('environment', 'production')
-                    ->where('service', 'fbr_di')->where('id', $row->inbox_id)->lockForUpdate()->first();
+                    ->where('service', $service)->where('id', $row->inbox_id)->lockForUpdate()->first();
                 abort_unless($inbox, 409, 'Original accrual is unavailable.');
                 try {
                     $data = json_decode(Crypt::decryptString($inbox->payload_encrypted), true, flags: JSON_THROW_ON_ERROR);
@@ -80,7 +84,8 @@ final class CommercialFinance
                         throw new DomainException;
                     }
                     $identity = new InvoiceIdentity($company, (int) $inbox->branch_id, $inbox->environment, $inbox->service, $key);
-                    $verified = app(PaidInvoiceUsage::class)->verifyRecordedDi($identity);
+                    $usage = app(PaidInvoiceUsage::class);
+                    $verified = $service === 'fbr_di' ? $usage->verifyRecordedDi($identity) : $usage->verifyRecordedPos($identity);
                 } catch (DecryptException|\JsonException|\InvalidArgumentException|DomainException) {
                     $verified = null;
                 }
@@ -96,7 +101,7 @@ final class CommercialFinance
                 'amount' => self::decimal($amount), 'status' => 'pending', 'due_date' => $due,
                 'document_number' => 'CON-USG-'.strtoupper((string) Str::uuid()),
                 'document_snapshot' => ['version' => 1, 'kind' => SubscriptionInvoice::CONNECT_USAGE, 'currency' => 'PKR',
-                    'company' => $purchase->document_snapshot['company'], 'purchase' => ['label' => 'TaxNest Connect DI accepted overage',
+                    'company' => $purchase->document_snapshot['company'], 'purchase' => ['label' => 'TaxNest Connect '.ProductionGrant::LABELS[$service].' accepted overage',
                         'period' => ['start' => gmdate('Y-m-d', $term->starts_at_epoch), 'end' => gmdate('Y-m-d', $term->ends_at_epoch)]],
                     'amount_due' => self::decimal($amount), 'remaining_balance' => self::decimal($amount), 'connect_quote' => ['reference' => $quote->reference, 'snapshot_hash' => $quote->snapshot_hash],
                     'purchase_invoice_number' => $purchase->document_number, 'term_id' => (int) $term->id, 'service' => $terms['service'],
@@ -114,7 +119,7 @@ final class CommercialFinance
     /** Tenant-scoped original documents. Private bank files and review notes never appear in the owner panel. */
     public function history(int $company, object $quote, ?PaymentProof $proof, ?ScopedProductEntitlement $term): ?array
     {
-        if (! CommercialRehearsal::finance() || ! $proof || ! $term || (int) $quote->company_id !== $company
+        if ((! CommercialRehearsal::finance() && ! ProductionPurchaseAdmission::enrolled($company)) || ! $proof || ! $term || (int) $quote->company_id !== $company
             || (int) $term->scope_id !== $company || $term->source_reference !== 'connect-purchase:'.$quote->reference) {
             return null;
         }
@@ -131,7 +136,7 @@ final class CommercialFinance
         $adjustments = Adjustment::where('company_id', $company)->whereIn('subscription_invoice_id', $docs->modelKeys())->orderBy('id')
             ->get(['id', 'subscription_invoice_id', 'reverses_adjustment_id', 'kind', 'amount']);
         $next = (int) ($statements->first()->last_ordinal ?? $terms['invoice_allowance']) + 1;
-        $highest = $terms['service'] === 'fbr_di' ? (int) DB::table('connect_accepted_usage')->where('entitlement_id', $term->id)->max('ordinal') : 0;
+        $highest = $terms['service'] !== BillingQuoteSnapshot::WHITE_LABEL ? (int) DB::table('connect_accepted_usage')->where('entitlement_id', $term->id)->max('ordinal') : 0;
 
         return ['next_ordinal' => $next, 'through_ordinal' => $terms['overage_unit_minor'] > 0 && $highest >= $next ? min($highest, $next + 99) : null,
             'documents' => $docs->map(function ($doc) use ($adjustments) {

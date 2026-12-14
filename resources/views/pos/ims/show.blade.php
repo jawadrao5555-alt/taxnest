@@ -19,7 +19,9 @@
 <div class="columns"><section class="card"><h2>{{ $s['invoice_number'] }}</h2><dl><dt>Payment</dt><dd>{{ $s['payment_method'] }}</dd><dt>Original PRA tax</dt><dd>{{ number_format($s['pra_tax'],2) }}</dd><dt>Original customer total</dt><dd>{{ number_format($s['total'],2) }}</dd><dt>PRA status</dt><dd>{{ $s['pra_status'] ?: 'Not reported' }}</dd><dt>PRA number</dt><dd>{{ $s['pra_number'] ?: 'None' }}</dd><dt>FBR POS result</dt><dd>{{ $record->state }}</dd><dt>IMS reference</dt><dd>{{ $record->fiscal_number ?: 'None' }}</dd></dl>
 @if($record->payload)<p>IMS payload tax: {{ number_format($record->payload['TotalTaxCharged'],2) }} · IMS payload total: {{ number_format($record->payload['TotalBillAmount'],2) }}</p>@endif
 @if(in_array($record->state,['submitting','verification_required']))<p class="error">Dispatch may have reached FBR IMS. Replay is blocked. Check the IMS component/FBR evidence before creating another invoice.</p>@endif
-@if($record->state==='queued_agent')<p>Waiting for the designated Desktop Agent. This queue never changes the existing PRA queue.</p>@endif
+@if($heldOnOriginalConnection)
+<p class="notice" data-ims-queue-hold="original_connection">Held on the original IMS connection. The currently designated Desktop Agent cannot send this invoice. The original invoice is unchanged. Review the saved evidence before any action.</p>
+@elseif($record->state==='queued_agent')<p>Waiting for the designated Desktop Agent. This queue never changes the existing PRA queue.</p>@endif
 @if($record->state==='local_accepted')<p class="notice">Local FBR IMS acknowledged this invoice. Central FBR synchronization has not been independently verified. @if($record->environment==='production')<a href="{{ route('pos.tax-integrations.ims.report') }}">Match against the FBR Live report</a>. Do not resend.@endif</p>@endif
 <a class="button" href="{{ route('pos.tax-integrations.ims.receipt',['id'=>$record->id,'width'=>80]) }}">80mm receipt preview</a><a class="button" href="{{ route('pos.tax-integrations.ims.receipt',['id'=>$record->id,'width'=>58]) }}">58mm receipt preview</a>
 @if(in_array($record->state,['draft','rejected','queued_agent']))

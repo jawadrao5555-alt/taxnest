@@ -343,7 +343,8 @@
                                                 $proof->company, $reviewPlan, $reqCycleSel, $proof->amount, $validFrozenQuote
                                             );
                                             $frozenPraBundle = isset($validFrozenQuote[\App\Services\PosSignupBundle::KEY]);
-                                            if ($frozenPraBundle) {
+                                            $frozenRenewal = !$frozenPraBundle && $validFrozenQuote && ($ebReview['applies'] || $ebReview['addon_price'] > 0);
+                                            if ($frozenPraBundle || $frozenRenewal) {
                                                 $ebReview['applies'] = false;
                                             }
 
@@ -432,11 +433,36 @@
                                         @endif
                                         <form method="POST" action="{{ route('saas.admin.payment-proofs.approve', $proof->id) }}" class="space-y-2">
                                             @csrf
-                                            @if($frozenPraBundle)
+                                            @if($frozenPraBundle || $frozenRenewal)
                                                 <input type="hidden" name="pricing_plan_id" value="{{ $proof->pricing_plan_id }}">
                                                 <input type="hidden" name="billing_cycle" value="{{ $reqCycleSel }}">
                                                 <p class="text-xs text-white">{{ $validFrozenQuote['plan_snapshot']['name'] ?? $proof->pricingPlan->name }} · {{ \App\Models\Subscription::getCycleLabel($reqCycleSel) }} · PKR {{ number_format($validFrozenQuote['net_quote'], 2) }}</p>
-                                                <p class="text-[11px] text-gray-400">Original signup package and add-ons</p>
+                                                @if($frozenPraBundle)
+                                                    <p class="text-[11px] text-gray-400">Original signup package and add-ons</p>
+                                                @else
+                                                    <div class="text-xs text-gray-300">
+                                                        <p>Expected total PKR {{ number_format($validFrozenQuote['net_quote'], 2) }}</p>
+                                                        <p>Package after discounts PKR {{ number_format($ebReview['base_price'], 2) }}</p>
+                                                        <p>Extra branches PKR {{ number_format($ebReview['addon_price'], 2) }}</p>
+                                                        @if(isset($validFrozenQuote['pricing_snapshot']['extra_branch_slots']))
+                                                            <p>Quoted slots {{ (int) $validFrozenQuote['pricing_snapshot']['extra_branch_slots'] }}</p>
+                                                        @endif
+                                                        @if($proof->amount === null)
+                                                            <p>Shop payment not stated. Check the receipt.</p>
+                                                        @else
+                                                            <p>Shop says paid PKR {{ number_format($proof->amount, 2) }}</p>
+                                                            @php
+                                                                $difference = round($validFrozenQuote['net_quote'] - $proof->amount, 2);
+                                                            @endphp
+                                                            @if($difference > 0)
+                                                                <p class="text-amber-400">Short by PKR {{ number_format($difference, 2) }}</p>
+                                                            @elseif($difference < 0)
+                                                                <p class="text-amber-400">Above quote by PKR {{ number_format(-$difference, 2) }}</p>
+                                                            @endif
+                                                        @endif
+                                                        <p>Request a fresh quote to change the period or branch slots.</p>
+                                                    </div>
+                                                @endif
                                             @else
                                             <select name="pricing_plan_id" x-model="plan" required class="w-full bg-gray-900 border border-gray-700 rounded-lg text-white text-xs px-2 py-2">
                                                 <option value="">Select Plan</option>

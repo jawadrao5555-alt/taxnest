@@ -260,12 +260,18 @@ class HealthLabWorkflowTest extends TestCase
         $queue = route('health.lab', ['stage' => 'collection']);
         $this->get($queue)->assertOk()->assertSee($order->order_no)->assertSee($private->order_no);
 
+        $sampleItem = $order->items()->sole();
+        $transport = route('health.lab.orders.transport', [$order, $sampleItem]);
+        $dispatch = ['operation' => 'dispatch', 'destination' => 'Fixture centre',
+            'specimen_id' => $sampleItem->specimens()->sole()->id];
         $this->actingAs($outside, 'health');
+        $this->postJson($transport, $dispatch)->assertNotFound();
         $this->get($queue)->assertOk()->assertDontSee($order->order_no)->assertDontSee($private->order_no);
         $this->getJson(route('health.lab.orders.show', $order))->assertNotFound();
         $this->getJson(route('health.lab.catalogue.edit', $test))->assertNotFound();
 
         $this->actingAs($secondTech, 'health');
+        $this->postJson($transport, $dispatch)->assertNotFound();
         $this->get($queue)->assertOk()->assertDontSee($order->order_no);
         $this->get(route('health.lab'))->assertOk()->assertDontSee($order->order_no);
         $this->getJson(route('health.lab.orders.show', $order))->assertNotFound();

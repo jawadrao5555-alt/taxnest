@@ -84,4 +84,63 @@ class FbrPosIdentityTest extends TestCase {
    $bill=$this->bill($attrs);$s->capture($bill);$this->assertNull($bill->fresh()->fbr_identity_captured_at);
   }
  }
+
+ public function test_credit_note_uses_only_an_accepted_sale_in_its_original_environment(): void
+ {
+     Schema::table('fbr_pos_transactions', function (Blueprint $t) {
+         $t->string('transaction_type');
+         $t->integer('parent_transaction_id')->nullable();
+         $t->string('fbr_requested_environment_snapshot')->nullable();
+         $t->string('fbr_status');
+         $t->string('fbr_submission_hash')->nullable();
+         $t->string('invoice_number');
+     });
+     $table = DB::table('fbr_pos_transactions');
+     $saleId = $table->insertGetId([
+         'company_id' => 1, 'transaction_type' => 'sale', 'invoice_number' => 'LOCAL-1',
+         'fbr_invoice_number' => '1234ABC5678', 'fbr_status' => 'submitted',
+         'fbr_requested_environment_snapshot' => 'sandbox', 'created_at' => now(),
+     ]);
+     $returnId = $table->insertGetId([
+         'company_id' => 1, 'transaction_type' => 'return', 'invoice_number' => 'RET-1',
+         'parent_transaction_id' => $saleId, 'fbr_status' => 'pending',
+         'fbr_requested_environment_snapshot' => 'sandbox', 'created_at' => now(),
+     ]);
+     $service = app(\App\Services\FbrService::class);
+     $return = FbrPosTransaction::findOrFail($returnId);
+     $return->setRelation('items', collect([(object) [
+         'quantity' => 1, 'is_tax_exempt' => false, 'tax_rate' => 18, 'subtotal' => 100,
+         'tax_amount' => 18, 'product_id' => 1, 'item_name' => 'Fixture',
+     ]]));
+     $payload = $service->buildFbrPosPayload($return);
+     $this->assertSame(3, $payload['InvoiceType']);
+     $this->assertSame('1234ABC5678', $payload['RefUSIN']);
+     $this->assertSame('1234ABC5678', $payload['Items'][0]['RefUSIN']);
+     $this->assertSame(118.0, $payload['TotalBillAmount']);
+
+     foreach ([
+         ['fbr_requested_environment_snapshot' => 'production'],
+         ['fbr_requested_environment_snapshot' => null],
+         ['company_id' => 2], ['fbr_status' => 'verification_pending'],
+         ['fbr_invoice_number' => null], ['transaction_type' => 'return'],
+     ] as $change) {
+         DB::table('fbr_pos_transactions')->where('id', $saleId)->update(array_merge([
+             'company_id' => 1, 'transaction_type' => 'sale', 'fbr_status' => 'submitted',
+             'fbr_invoice_number' => '1234ABC5678', 'fbr_requested_environment_snapshot' => 'sandbox',
+         ], $change));
+         DB::table('fbr_pos_transactions')->where('id', $returnId)->update(['fbr_status' => 'pending']);
+         try {
+             $service->buildFbrPosPayload($return);
+             $this->fail('An unverified credit reference reached the payload.');
+         } catch (\DomainException $e) {
+             $this->assertSame('verification_pending', $return->fresh()->fbr_status);
+         }
+     }
+     DB::table('fbr_pos_transactions')->where('id', $returnId)->update([
+         'fbr_status' => 'pending', 'fbr_submission_hash' => 'owned',
+     ]);
+     \App\Services\FbrPosReturnReference::holdUnclaimed($return);
+     $this->assertSame('pending', $return->fresh()->fbr_status);
+     $this->assertSame('owned', $return->fresh()->fbr_submission_hash);
+ }
 }

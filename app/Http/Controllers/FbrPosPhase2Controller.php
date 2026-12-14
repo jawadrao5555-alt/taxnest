@@ -1237,6 +1237,7 @@ class FbrPosPhase2Controller extends Controller
 
             $return = FbrPosTransaction::create([
                 'company_id' => $this->companyId(),
+                'branch_id' => $original->branch_id,
                 'terminal_id' => $original->terminal_id,
                 'shift_id' => $shift?->id,
                 'invoice_number' => $invNum,
@@ -1379,7 +1380,8 @@ class FbrPosPhase2Controller extends Controller
             if ($company && $company->fbr_reporting_enabled
                 && !empty($original->fbr_invoice_number)
                 && $company->agentServesFbr() && $company->agent_enabled) {
-                $return->update(['fbr_status' => 'pending']);
+                $reference = \App\Services\FbrPosReturnReference::resolve($return, $original);
+                $return->update(['fbr_status' => $reference === null ? 'verification_pending' : 'pending']);
             }
 
             return redirect()->route('fbrpos.show', $return->id)

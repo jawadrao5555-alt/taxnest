@@ -47,3 +47,22 @@ test('explicit Local logo visibility overrides the legacy finals-only rule; inhe
   state.optional={show_logo:'hide'}; assert.equal(state.showLogoNow(),false);
   state.optional={}; assert.equal(state.showLogoNow(),false);
 });
+
+test('payment preview follows the fiscal QR and local fallback without duplicating the row', () => {
+  const state = make();
+  assert.equal(state.paymentLayout(), 'row');
+  state.optional.show_payment = 'show';
+  assert.equal(state.paymentLayout(), 'fiscal');
+  state.tab = 'local';
+  for (const menu of ['hide', 'show']) {
+    state.optional.show_menu_qr = menu;
+    assert.equal(state.paymentLayout(), 'compact');
+  }
+  state.optional.show_payment = 'hide';
+  assert.equal(state.paymentLayout(), 'hidden');
+  state.tab = 'pra';
+  assert.equal(state.qrNow(), true);
+  assert.equal(state.paymentLayout(), 'hidden');
+  state.optional.show_payment = 'inherit';
+  assert.equal(state.paymentLayout(), 'row');
+});

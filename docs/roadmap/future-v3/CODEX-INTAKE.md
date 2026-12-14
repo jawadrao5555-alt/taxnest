@@ -27,3 +27,7 @@ Keep independent package identities, version sequences, signatures/checksums und
 | CX-0007 | [#645](https://github.com/jawadrao5555-alt/taxnest/pull/645) | Pre-V3 #638 Admin readability: eight priority routes (Draft; #639 separate) |
 
 Next candidate: **CX-0008**, subject to checking existing reservations and GitHub before assigning it.
+
+## V3 feature intake
+
+- [Coming Soon, elaan and Customise POS NEW badges](COMING-SOON-AND-NEW-BADGES.md) — agreed 14 December 2026; implementation held with V3.

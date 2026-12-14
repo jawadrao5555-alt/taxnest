@@ -947,6 +947,110 @@ class PraDiSandboxTest extends TestCase
         $this->assertSame($token,$profile->fresh()->sandbox_token);
         $this->assertSame('7654321',$this->company->fresh()->fbr_registration_no);
     }
+    private function imsCounterBindingProof(): string
+    {
+        $html=$this->get(route('pos.tax-integrations.ims'))->assertOk()->getContent();
+        $this->assertSame(1,preg_match('/name="expected_binding" value="([a-f0-9]{64})"/',$html,$match));
+        return $match[1];
+    }
+
+    public function test_fbr_counter_unbind_clears_only_local_fbr_designation_and_keeps_original_callback(): void
+    {
+        Schema::create('audit_logs', function (Blueprint $table) {
+            $table->id(); $table->unsignedBigInteger('company_id'); $table->unsignedBigInteger('user_id');
+            $table->string('action'); $table->string('entity_type'); $table->unsignedBigInteger('entity_id');
+            $table->json('old_values'); $table->json('new_values'); $table->string('sha256_hash');
+            $table->timestamp('created_at');
+        });
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $this->company->update(['agent_enabled'=>true]);
+        $companyBefore=$this->company->fresh()->getRawOriginal();
+        $di=PosDiSandboxProfile::updateOrCreate(['company_id'=>$this->company->id],[
+            'enabled'=>false,'environment'=>'sandbox','updated_by'=>$this->owner->id,
+        ]);
+        $diBefore=$di->fresh()->getRawOriginal();
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $inFlight=$this->enqueueImsSaleForCounter();
+        $claim=$svc->claim($this->company->id,'synthetic-device');
+        $queued=$this->enqueueImsSaleForCounter()->fresh();
+        $inFlightBefore=$inFlight->fresh()->getRawOriginal();
+        $profileBefore=$p->fresh()->getRawOriginal();
+        $this->withSession(['_token'=>'csrf-binding']);
+        $proof=$this->imsCounterBindingProof();
+        $this->assertSame($profileBefore,$p->fresh()->getRawOriginal());
+        $this->assertDatabaseCount('audit_logs',0);
+        $this->postJson(route('pos.tax-integrations.ims.save'),[
+            '_token'=>'csrf-binding','enabled'=>0,'environment'=>'sandbox','connection_mode'=>'fiscal_device',
+            'device_uid'=>'synthetic-unreviewed-device',
+        ])->assertUnprocessable();
+        $this->assertSame($profileBefore,$p->fresh()->getRawOriginal());
+        $url=route('pos.tax-integrations.ims.clear-counter');
+        $post=['_token'=>'csrf-binding','expected_binding'=>$proof,'confirm_clear_binding'=>'1'];
+        $this->postJson($url,array_diff_key($post,['confirm_clear_binding'=>true]))->assertUnprocessable();
+        $this->assertSame($profileBefore,$p->fresh()->getRawOriginal());
+        $this->post($url,$post)->assertRedirect(route('pos.tax-integrations.ims'));
+        $this->get(route('pos.tax-integrations.ims'))->assertOk()->assertSee('data-ims-saved-counter="unbound"',false);
+        $fresh=$p->fresh();
+        $this->assertFalse($fresh->enabled);
+        $this->assertNull($fresh->device_uid);
+        $this->assertNull($fresh->local_ims_url);
+        $ignored=array_flip(['enabled','device_uid','local_ims_url','updated_by','updated_at']);
+        $this->assertSame(array_diff_key($profileBefore,$ignored),array_diff_key($fresh->getRawOriginal(),$ignored));
+        $this->assertSame($companyBefore,$this->company->fresh()->getRawOriginal());
+        $this->assertSame($diBefore,$di->fresh()->getRawOriginal());
+        $this->assertSame($queued->getRawOriginal(),$queued->fresh()->getRawOriginal());
+        $this->assertSame($inFlightBefore,$inFlight->fresh()->getRawOriginal());
+        $audit=\App\Models\AuditLog::sole();
+        $this->assertSame('pra_fbr_ims_counter_unbound',$audit->action);
+        $this->assertSame($this->owner->id,(int)$audit->user_id);
+        $this->assertSame(['mode'=>'fiscal_device','environment'=>'sandbox','enabled'=>false,'has_device'=>false,'has_local_url'=>false],$audit->new_values);
+        $this->postJson($url,$post)->assertConflict();
+        $this->assertDatabaseCount('audit_logs',1);
+        $r=$svc->callback($this->company->id,$inFlight->id,'synthetic-device',$claim['claim'],['Code'=>'100','InvoiceNumber'=>'ORIGINAL-IMS-123456']);
+        $this->assertSame('local_accepted',$r->state);
+        $this->assertSame('ORIGINAL-IMS-123456',$r->fiscal_number);
+        Http::assertNothingSent();
+    }
+
+    public function test_fbr_counter_unbind_blocks_read_only_impersonation_in_controller(): void
+    {
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $this->withSession(['_token'=>'csrf-binding']);
+        $proof=$this->imsCounterBindingProof();
+        $this->withoutMiddleware(\App\Http\Middleware\ReadOnlyImpersonation::class);
+        $this->withSession(['impersonation'=>['readonly'=>true]]);
+        $this->get(route('pos.tax-integrations.ims'))->assertOk()->assertDontSee('name="expected_binding"',false);
+        $this->postJson(route('pos.tax-integrations.ims.clear-counter'),[
+            '_token'=>'csrf-binding','expected_binding'=>$proof,'confirm_clear_binding'=>'1',
+        ])->assertForbidden();
+        $this->assertSame('synthetic-device',$p->fresh()->device_uid);
+    }
+
+    public function test_fbr_counter_unbind_rejects_stale_and_cross_company_proof_and_cashier(): void
+    {
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $this->withSession(['_token'=>'csrf-binding']);
+        $proof=$this->imsCounterBindingProof();
+        $url=route('pos.tax-integrations.ims.clear-counter');
+        $p->update(['device_uid'=>'synthetic-new-designation']);
+        $data=['_token'=>'csrf-binding','expected_binding'=>$proof,'confirm_clear_binding'=>'1'];
+        $this->postJson($url,$data)->assertConflict();
+        $this->assertSame('synthetic-new-designation',$p->fresh()->device_uid);
+        $freshProof=$this->imsCounterBindingProof();
+        $this->owner->update(['role'=>'employee','pos_role'=>'pos_cashier']);
+        $this->postJson($url,array_replace($data,['expected_binding'=>$freshProof]))->assertForbidden();
+        $this->owner->update(['role'=>'company_admin','pos_role'=>'pos_admin']);
+        $other=Company::create(['name'=>'Other synthetic tenant','ntn'=>'1111111']);
+        $otherProfile=$p->replicate();
+        $otherProfile->company_id=$other->id;
+        $otherProfile->save();
+        $this->owner->update(['company_id'=>$other->id]);
+        $this->postJson($url,array_replace($data,['expected_binding'=>$freshProof]))->assertConflict();
+        $this->assertSame('synthetic-new-designation',$otherProfile->fresh()->device_uid);
+        $this->assertSame('synthetic-new-designation',$p->fresh()->device_uid);
+    }
+
     public function test_ims_manual_preparation_keeps_no_catalogue_code_compatibility_and_rejects_invalid_pct(): void
     {
         $this->imsProfile();
@@ -1143,6 +1247,76 @@ class PraDiSandboxTest extends TestCase
         $claim=$svc->claim($this->company->id,'synthetic-device',true);
         $this->assertSame($r->id,$claim['id']);
         $this->assertSame('http://127.0.0.1:8524/TcpService/IMSHttp',$claim['endpoint']);
+    }
+
+    private function enqueueImsSaleForCounter(): \App\Models\PosImsSubmission
+    {
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $r=$svc->capture($this->company,$this->bill('cash',['branch_id'=>null]),$this->owner->id,'sandbox');
+        $svc->prepare($this->company->id,$r->id,$this->imsPayload($r));
+        return $svc->submit($this->company->id,$r->id,$this->owner->id);
+    }
+
+    public function test_ims_new_counter_claims_oldest_compatible_sale_without_changing_stale_branchless_original(): void
+    {
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $before=$this->enqueueImsSaleForCounter()->fresh();
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $first=$this->enqueueImsSaleForCounter();
+        $second=$this->enqueueImsSaleForCounter();
+
+        try{$svc->claim($this->company->id,'synthetic-device');$this->fail('unbound counter allowed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        foreach ([$first,$second] as $expected) {
+            $claim=$svc->claim($this->company->id,'synthetic-replacement');
+            $this->assertSame($expected->id,$claim['id']);
+            $this->assertSame($expected->payload,$claim['payload']);
+            $this->assertSame('submitting',$expected->fresh()->state);
+            $this->assertSame($before->getRawOriginal(),$before->fresh()->getRawOriginal());
+        }
+        $this->get(route('pos.tax-integrations.ims.show',$before->id))->assertOk()
+            ->assertSee('data-ims-queue-hold="original_connection"',false);
+        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('stale-only queue allowed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        $this->assertSame($before->getRawOriginal(),$before->fresh()->getRawOriginal());
+        Http::assertNothingSent();
+    }
+
+    public function test_ims_replacement_counter_does_not_bypass_ambiguous_older_queue_evidence(): void
+    {
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $old=$this->enqueueImsSaleForCounter();
+        $attempts=$old->attempts;
+        $attempts[]=['state'=>'submitting'];
+        $old->update(['attempts'=>$attempts]);
+        $old=$old->fresh();
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $next=$this->enqueueImsSaleForCounter();
+        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('ambiguous stale item bypassed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        $this->assertSame('queued_agent',$next->fresh()->state);
+        $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
+        Http::assertNothingSent();
+    }
+
+    public function test_ims_replacement_counter_does_not_bypass_stale_original_with_archived_return(): void
+    {
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $old=$this->enqueueImsSaleForCounter()->fresh();
+        $this->bill('cash',['transaction_type'=>'return','parent_transaction_id'=>$old->source_transaction_id,'is_archived'=>true]);
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $next=$this->enqueueImsSaleForCounter();
+        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('linked stale sale bypassed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        $this->assertSame('queued_agent',$next->fresh()->state);
+        $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
+        Http::assertNothingSent();
     }
 
     public function test_ims_rejects_wrong_tenant_device_stale_identity_and_unbalanced_mapping(): void

@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "7ef9a65ec2b1af381e3ccc76f07e95f0f0395bdb",
-  "reason": "Dependency-only HTML parser security update. Keep customer publication deferred."
+  "base": "a5e89e04e77d46f99c9a75c7960c7c9bbe2771d8",
+  "reason": "POS delivery list refresh recovery and focused regression only. Keep customer publication deferred."
 }

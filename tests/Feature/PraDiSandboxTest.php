@@ -967,7 +967,7 @@ class PraDiSandboxTest extends TestCase
         $this->company->update(['agent_enabled'=>true]);
         $companyBefore=$this->company->fresh()->getRawOriginal();
         $di=PosDiSandboxProfile::updateOrCreate(['company_id'=>$this->company->id],[
-            'enabled'=>false,'environment'=>'sandbox',
+            'enabled'=>false,'environment'=>'sandbox','updated_by'=>$this->owner->id,
         ]);
         $diBefore=$di->fresh()->getRawOriginal();
         $svc=app(\App\Services\PosImsReportingService::class);

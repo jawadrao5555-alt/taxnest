@@ -34,7 +34,7 @@ $statelessMachine = [
     \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
     \Illuminate\Session\Middleware\StartSession::class,
     \Illuminate\View\Middleware\ShareErrorsFromSession::class,
-    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
     \App\Http\Middleware\ReadOnlyImpersonation::class,
     \App\Http\Middleware\LogImpersonatedWrites::class,
     \App\Http\Middleware\ConsultantSwitchGuard::class,
@@ -840,11 +840,11 @@ Route::middleware(['pos.auth'])->prefix('pos/madadgar')->group(function () {
 
 // FBR POS twins (Task 1275) — same controllers detect the panel by URL prefix.
 // Push registration: fbrpos.auth ONLY (same rationale as PRA). /fbr-pos/* is
-// NOT in the platform CSRF-exempt list, so ValidateCsrfToken is dropped at
+// NOT in the platform CSRF-exempt list, so PreventRequestForgery is dropped at
 // route level — the required X-TaxNest-App header stays the forgery guard.
 Route::middleware(['fbrpos.auth'])->post('/fbr-pos/app/fcm-token', [\App\Http\Controllers\PosAppPushController::class, 'registerFbr'])
     ->middleware('throttle:30,1')
-    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class)
+    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class)
     ->name('fbrpos.app.fcm-token');
 // Stateless logout-time clear — token possession IS the auth; clear() is
 // guard-agnostic (deletes by token_hash), so the FBR shell gets its own alias.
@@ -886,6 +886,7 @@ Route::middleware(['fbrpos.auth'])->prefix('fbr-pos/grid-prefs')->group(function
 });
 
 Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(function () {
+    Route::get('/browser-print-check', \App\Http\Controllers\BrowserPrintCheckController::class)->name('pos.browser-print-check');
     Route::get('/tax-integrations', [\App\Http\Controllers\PosTaxIntegrationController::class,'index'])->name('pos.tax-integrations');
     Route::get('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'index'])->name('pos.federal-auto');
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
@@ -1623,9 +1624,16 @@ use App\Http\Controllers\SaasAdmin\AdminPaymentProofController;
 use App\Http\Controllers\Franchise\FranchiseAuthController;
 use App\Http\Controllers\Franchise\FranchiseDashboardController;
 
+require __DIR__.'/taxnest-connect-billing.php';
+
 Route::get('/admin/login', [AdminAuthController::class, 'showLogin'])->name('admin.login');
 Route::post('/admin/login', [AdminAuthController::class, 'login']);
 Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
+
+require __DIR__.'/connect-admin.php';
+require __DIR__.'/connect-resellers.php';
+require __DIR__.'/connect-partner-art.php';
+require __DIR__.'/taxnest-connect-receipt-branding.php';
 
 Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/companies/{company}/lab-ims-onboarding', [\App\Http\Controllers\SaasAdmin\LabImsOnboardingController::class, 'show'])->whereNumber('company')->name('saas.admin.lab-ims-onboarding');
@@ -1933,6 +1941,9 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
     Route::get('/system-control', [AdminSystemController::class, 'index'])->name('saas.admin.system');
     Route::get('/system-control/mysql-health', [AdminSystemController::class, 'mysqlHealth'])->name('saas.admin.system.mysql-health');
     Route::post('/system-control/{key}/toggle', [AdminSystemController::class, 'toggle'])->name('saas.admin.system.toggle');
+    // Isolated TaxNest Connect branding preview under existing admin authentication.
+    require __DIR__.'/connect-branding-preview.php';
+
     Route::get('/settings', [AdminSettingsController::class, 'index'])->name('saas.admin.settings');
     Route::post('/settings', [AdminSettingsController::class, 'update'])->name('saas.admin.settings.update');
     Route::post('/settings/erp-registration', [AdminSettingsController::class, 'updateErpRegistration'])->name('saas.admin.settings.erp-registration');
@@ -1985,6 +1996,7 @@ Route::post('/franchise/login', [FranchiseAuthController::class, 'login']);
 Route::post('/franchise/logout', [FranchiseAuthController::class, 'logout'])->name('franchise.logout');
 
 Route::prefix('franchise')->middleware(['franchise.auth'])->group(function () {
+    require __DIR__.'/taxnest-connect-partner.php';
     Route::get('/dashboard', [FranchiseDashboardController::class, 'dashboard'])->name('franchise.dashboard');
     Route::get('/companies', [FranchiseDashboardController::class, 'companies'])->name('franchise.companies');
     Route::get('/revenue', [FranchiseDashboardController::class, 'revenue'])->name('franchise.revenue');
@@ -2652,6 +2664,7 @@ Route::prefix('health')->middleware(['health.auth', 'company.approval'])->group(
 });
 
 Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval', \App\Http\Middleware\SchoolWorkspace::class])->group(function () {
+    Route::get('/browser-print-check', \App\Http\Controllers\BrowserPrintCheckController::class)->name('fbrpos.browser-print-check');
     Route::post('/survey/{id}/respond', [\App\Http\Controllers\PosSurveyController::class, 'respond'])->defaults('survey_guard', 'fbrpos')->name('fbrpos.survey.respond');
     Route::post('/survey/{id}/dismiss', [\App\Http\Controllers\PosSurveyController::class, 'dismiss'])->defaults('survey_guard', 'fbrpos')->name('fbrpos.survey.dismiss');
     // Same shared users.dark_mode preference as PRA POS. This is deliberately
@@ -2731,6 +2744,7 @@ Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval', \App\Ht
     Route::post('/fail-queue/{id}/retry', [FbrPosController::class, 'failQueueRetryOne'])->name('fbrpos.failQueue.retryOne');
     Route::match(['get', 'post'], '/settings/identities', [\App\Http\Controllers\FbrPosIdentityController::class, 'index'])->name('fbrpos.identities');
     Route::match(['get', 'post'], '/settings', [FbrPosController::class, 'fbrSettings'])->name('fbrpos.settings');
+    require __DIR__.'/taxnest-connect-partner-consent.php';
     // 🖥 Desktop Agent — FBR-owned page (Task 1403). MODE-INDEPENDENT: the
     // agent is what makes silent BILL + STORE SLIP printing work, so a cloud
     // shop must be able to pair one too. Minting a key here never touches
@@ -3312,6 +3326,26 @@ Route::post('/admin/companies/{company}/branches/{branch}/lab-ims-vendor-credent
     ->middleware(['admin.auth', 'throttle:12,1'])->name('saas.admin.lab-ims.vendor-credential');
 
 // Real-capable path (disabled by default in both fiscal environments).
+// Connect sandbox intake only; fiscal dispatch remains disabled.
+Route::post('/admin/companies/{company}/branches/{branch}/connect/sandbox/credential/{action}', [
+    \App\Http\Controllers\Api\TaxNestConnectController::class, 'changeGrant',
+])->whereNumber(['company', 'branch'])->whereIn('action', ['issue', 'rotate', 'revoke'])
+    ->middleware(['admin.auth', 'throttle:12,1,connect-admin'])->name('connect.admin.credential');
+
+require __DIR__.'/taxnest-connect-sandbox.php';
+require __DIR__.'/taxnest-connect-ims-receipt.php';
+require __DIR__.'/taxnest-connect-domains.php';
+
+Route::prefix('api/connect/v1')->middleware(['throttle:60,1,connect-sandbox-api'])
+    ->withoutMiddleware($statelessMachine)
+    ->controller(\App\Http\Controllers\Api\TaxNestConnectController::class)
+    ->group(function () {
+        Route::get('/capabilities', 'capabilities')->name('connect.capabilities');
+        Route::post('/invoices', 'store')->name('connect.invoices.store');
+        Route::get('/invoices/recovery', 'recover')->name('connect.invoices.recover');
+        Route::get('/invoices/{reference}', 'show')->whereUuid('reference')->name('connect.invoices.show');
+    });
+
 Route::prefix('api/lab-ims/fiscal/v1')->middleware(['throttle:60,1,lab-ims-fiscal-api'])
     ->withoutMiddleware($statelessMachine)
     ->controller(\App\Http\Controllers\Api\Lab\VendorImsFiscalController::class)

@@ -19,6 +19,13 @@
     $purchase = $snapshot['purchase'] ?? data_get($invoice->document_snapshot, 'purchase') ?? $invoice->subscription?->purchase_snapshot ?? [];
     $purchaseKind = $snapshot['kind'] ?? 'subscription';
     $purchaseLabel = data_get($purchase, 'plan.name') ?? ($purchase['label'] ?? null) ?? $invoice->subscription?->pricingPlan?->name ?? 'Purchase details unavailable';
+    if ($purchaseKind === \App\Models\PaymentProof::CONNECT_PURCHASE) {
+        $purchaseLabel = match ($purchase['service'] ?? null) {
+            'fbr_di' => 'TaxNest Connect FBR Digital Invoicing', 'pra_eims' => 'TaxNest Connect PRA EIMS',
+            'fbr_pos_ims' => 'TaxNest Connect FBR POS IMS', 'white_label' => 'TaxNest Connect white-label branding',
+            default => 'TaxNest Connect purchase',
+        };
+    }
     $cycle = data_get($purchase, 'price.cycle') ?? data_get($purchase, 'cycle');
     if ($purchaseKind === 'subscription') {
         $cycle ??= $invoice->subscription?->billing_cycle;
@@ -41,7 +48,7 @@
     $received = $snapshot['verified_received'] ?? $payment?->amount;
 @endphp
 <div class="brand">TaxNest</div>
-<h1>{{ $kind === 'receipt' ? 'Payment Receipt' : ($purchaseKind === 'subscription' ? 'Subscription Invoice' : 'Add-on Invoice') }}</h1>
+<h1>{{ $kind === 'receipt' ? 'Payment Receipt' : ($purchaseKind === 'subscription' ? 'Subscription Invoice' : ($purchaseKind === \App\Models\SubscriptionInvoice::CONNECT_USAGE ? 'Connect Overage Invoice' : 'Add-on Invoice')) }}</h1>
 <p class="muted">{{ $historical ? 'Historical payment record' : 'Document' }} {{ $number }}</p>
 <div class="box">
     <strong>{{ $kind === 'receipt' ? 'Received from' : 'Billed to' }}</strong>
@@ -75,6 +82,11 @@
         @if($bundle['branch_slots'] > 0)
             <tr><td>Extra branches × {{ $bundle['branch_slots'] }}</td><td class="amount">PKR {{ number_format($bundle['branch_amount'], 2) }}</td></tr>
         @endif
+    @endif
+    @if($kind === 'invoice' && $purchaseKind === \App\Models\SubscriptionInvoice::CONNECT_USAGE)
+        @foreach($snapshot['lines'] as $line)
+        <tr><td>Accepted invoice {{ $line['ordinal'] }} · {{ $line['reference'] }}</td><td class="amount">PKR {{ number_format($line['charge_minor'] / 100, 2) }}</td></tr>
+        @endforeach
     @endif
     @unless($historical)
         <tr><td>Invoice amount</td><td class="amount">PKR {{ number_format((float) ($snapshot['amount_due'] ?? $invoice->amount), 2) }}</td></tr>

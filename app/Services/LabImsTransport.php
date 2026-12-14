@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\Company;
+use App\Services\TaxNestConnect\ImsSaleProfile;
 use App\Models\FbrPosTransaction;
 use App\Models\FbrPosTransactionItem;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -16,6 +18,8 @@ use Illuminate\Validation\ValidationException;
  */
 final class LabImsTransport
 {
+    public const SOURCE_CONNECT = 'connect';
+
     public static function profile(Company $company, int $branch, string $environment): ?object
     {
         if (! in_array($environment, ['sandbox', 'production'], true)
@@ -48,14 +52,15 @@ final class LabImsTransport
         int $companyId, int $branch, string $environment, string $source, string $sourceId,
         string $frozenDigest, array $header, array $items,
     ): object {
-        if (! in_array($source, ['vendor', 'native'], true) || $sourceId === '' || strlen($sourceId) > 128
+        if (! in_array($source, ['vendor', 'native', self::SOURCE_CONNECT, ImsSaleProfile::SOURCE], true) || $sourceId === '' || strlen($sourceId) > 128
             || ! preg_match('/\A[a-f0-9]{64}\z/', $frozenDigest) || empty($items)) {
             throw ValidationException::withMessages(['invoice' => 'A finalized source invoice and its validated lines are required.']);
         }
 
         return DB::transaction(function () use ($companyId, $branch, $environment, $source, $sourceId, $frozenDigest, $header, $items) {
             $company = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
-            abort_unless(LabImsOnboarding::eligible($company), 404);
+            $sale = $source === ImsSaleProfile::SOURCE;
+            abort_unless($sale ? $environment === 'sandbox' : LabImsOnboarding::eligible($company), 404);
             $scope = ['company_id' => $companyId, 'branch_id' => $branch, 'source' => $source, 'source_hash' => hash('sha256', $sourceId)];
             $original = DB::table('lab_ims_dispatch_links')->where($scope)->first();
             if ($original) {
@@ -64,14 +69,17 @@ final class LabImsTransport
 
                 return $original;
             }
-            $profile = self::profile($company, $branch, $environment);
+            $profile = $sale ? ImsSaleProfile::reviewed($company, $branch) : self::profile($company, $branch, $environment);
+            if (is_array($profile)) {
+                $profile = (object) $profile;
+            }
             abort_unless($profile, 409, 'IMS reporting is not authorized for this company, branch and environment.');
 
             $bill = new FbrPosTransaction(array_intersect_key($header, array_flip([
                 'subtotal', 'tax_amount', 'discount_amount', 'total_amount', 'payment_method', 'cash_received',
             ])) + [
-                'company_id' => $companyId, 'branch_id' => $branch, 'invoice_number' => 'LAB-'.Str::uuid(),
-                'invoice_mode' => 'fbr', 'status' => 'completed', 'transaction_type' => 'sale', 'fbr_status' => 'pending',
+                'company_id' => $companyId, 'branch_id' => $branch, 'invoice_number' => ($sale ? 'CIMS-' : 'LAB-').Str::uuid(),
+                'invoice_mode' => $sale ? ImsSaleProfile::MODE : 'fbr', 'status' => 'completed', 'transaction_type' => 'sale', 'fbr_status' => 'pending',
             ]);
             if (isset($header['created_at'])) {
                 $bill->created_at = $header['created_at'];
@@ -97,10 +105,33 @@ final class LabImsTransport
         }, 3);
     }
 
+    /** Exclude paused Connect work before the Agent poll limit and recheck at claim. */
+    public static function restrictAgentDispatch(Builder $links): Builder
+    {
+        if (\App\Services\TaxNestConnect\SandboxRuntime::permitsNewWork() && config('taxnest-connect.enabled') === true && config('taxnest-connect.lab_ims_pilot') === true) {
+            return $links;
+        }
+
+        $links->where('lab_ims_dispatch_links.source', '!=', self::SOURCE_CONNECT);
+        if (Schema::hasTable('connect_ims_links')) {
+            // Earlier draft mirrors used the shared vendor source. Keep these paused too.
+            $links->whereNotExists(fn (Builder $connect) => $connect->selectRaw('1')->from('connect_ims_links')
+                ->whereColumn('connect_ims_links.company_id', 'lab_ims_dispatch_links.company_id')
+                ->whereColumn('connect_ims_links.branch_id', 'lab_ims_dispatch_links.branch_id')
+                ->whereColumn('connect_ims_links.transaction_id', 'lab_ims_dispatch_links.transaction_id'));
+        }
+
+        return $links;
+    }
+
     public static function allowedAgentBill(Company $company, FbrPosTransaction $bill, ?string $deviceUid): bool
     {
         $link = self::link($company, $bill);
+        if ($bill->invoice_mode === ImsSaleProfile::MODE) {
+            return $link && $deviceUid && $link->device_uid === $deviceUid && ImsSaleProfile::canClaim($company, $bill, $link);
+        }
         $profile = $link && $deviceUid && $link->device_uid === $deviceUid
+            && self::restrictAgentDispatch(DB::table('lab_ims_dispatch_links')->where('id', $link->id))->exists()
             ? self::profile($company, (int) $bill->branch_id, $link->environment) : null;
 
         return $profile && $profile->pos_id === $link->pos_id && $profile->device_uid === $link->device_uid;
@@ -108,13 +139,14 @@ final class LabImsTransport
 
     public static function link(Company $company, FbrPosTransaction $bill): ?object
     {
-        if (! Schema::hasTable('lab_ims_dispatch_links') || $bill->invoice_mode !== 'fbr') {
+        if (! Schema::hasTable('lab_ims_dispatch_links') || !in_array($bill->invoice_mode, ['fbr', ImsSaleProfile::MODE], true)) {
             return null;
         }
         $link = DB::table('lab_ims_dispatch_links')->where('company_id', $company->id)
             ->where('branch_id', $bill->branch_id)->where('transaction_id', $bill->id)->first();
 
-        return $link && $link->environment === $bill->fbr_requested_environment_snapshot
+        return $link && ($link->source === ImsSaleProfile::SOURCE) === ($bill->invoice_mode === ImsSaleProfile::MODE)
+            && $link->environment === $bill->fbr_requested_environment_snapshot
             && $link->pos_id === (string) $bill->fbr_pos_id_snapshot
             && $link->device_uid === $bill->fbr_device_uid_snapshot ? $link : null;
     }

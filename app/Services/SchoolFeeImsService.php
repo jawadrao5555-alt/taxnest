@@ -56,6 +56,9 @@ final class SchoolFeeImsService
                 return ['queued' => true, 'transaction_id' => $existing->id, 'existing' => true];
             }
 
+            if (!\App\Services\TaxNestConnect\NativeCollectionBinding::mirrorAllowed($company, \App\Services\TaxNestConnect\NativeCollectionBinding::SCHOOL, $receipt)) {
+                return ['queued'=>false,'reason'=>'original_native_binding_unavailable'];
+            }
             [$pct, $rate] = self::fiscalDefaults($companyId, $receipt);
             $gross = round(((int) $receipt->amount_paisa) / 100, 2);
             $subtotal = $rate > 0 ? round($gross / (1 + ($rate / 100)), 2) : $gross;
@@ -105,13 +108,16 @@ final class SchoolFeeImsService
                 'is_tax_exempt' => $rate <= 0,
             ]);
 
-            DB::table('school_fee_receipts')->where('id', $receiptId)->update([
+            // MariaDB may auto-update its first TIMESTAMP; preserve a bound original's collection instant.
+            $originalTime = !empty($receipt->connect_collection_intent_id) ? ['collected_at' => $receipt->collected_at] : [];
+            DB::table('school_fee_receipts')->where('id', $receiptId)->update($originalTime + [
                 'fbr_pos_transaction_id' => $mirror->id,
                 'fbr_status' => 'pending',
                 'fbr_error_message' => null,
                 'updated_at' => now(),
             ]);
 
+            \App\Services\TaxNestConnect\NativeCollectionBinding::linkMirror($receipt, $mirror);
             CollectionFbrSubmission::dispatch($mirror);
 
             return ['queued' => true, 'transaction_id' => $mirror->id, 'existing' => false];
@@ -148,6 +154,7 @@ final class SchoolFeeImsService
 
     private static function copyBack(int $receiptId, FbrPosTransaction $mirror): void
     {
+        if (\App\Services\TaxNestConnect\NativeCollectionBinding::copyIfBound(\App\Services\TaxNestConnect\NativeCollectionBinding::SCHOOL, $receiptId, $mirror)) return;
         $number = trim((string) ($mirror->fbr_invoice_number ?? ''));
         DB::table('school_fee_receipts')->where('id', $receiptId)
             ->where('company_id', $mirror->company_id)->update([

@@ -24,13 +24,18 @@ test('real settings IPC preserves PC profiles across legacy saves and separate c
   const source=main.slice(main.indexOf("ipcMain.handle('get-config'"),main.indexOf('// Task 1187: enumerate this PC'));
   const savedProfiles = {Kitchen: 58, 'Offline receipt queue': 'receipt', Office: 'driver'};
   const data={printerPaperProfiles:savedProfiles,config:{companyId:'first',receiptPrinter:'Kitchen'}};
-  const handlers={};let active;
+  const handlers = {};
+  const startedScopes = [];
+  const refreshedScopes = [];
+  let active;
   vm.runInNewContext(source,{
     ipcMain:{handle:(name,fn)=>{handlers[name]=fn;}},
     store:{get:(key,fallback)=>data[key]??fallback,set:(key,value)=>{data[key]=value;}},
     normalizePaperProfiles,setPaperProfiles:value=>{active=value;},
     getMigratedAgentConfig:()=>data.config,canonicalAgentServerUrl:value=>value,
-    DEFAULT_SERVER_URL:'http://127.0.0.1',stopAgent:()=>{},startAgent:()=>{},withAppMeta:value=>value,
+    DEFAULT_SERVER_URL:'http://127.0.0.1',stopAgent:()=>{},withAppMeta:value=>value,
+    startAgent: scope => { startedScopes.push(scope); },
+    refreshConnectLocalCapabilities: scope => { refreshedScopes.push(scope); },
     sendStatusUpdate:()=>{},handleAgentUpdate:()=>{},
   });
   await handlers['save-config'](null,{companyId:'second',receiptPrinter:'Counter'});
@@ -44,4 +49,10 @@ test('real settings IPC preserves PC profiles across legacy saves and separate c
   assert.equal(Object.hasOwn(data.config,'printerPaperProfiles'),false,'never store physical queue settings in company configuration');
   await handlers['save-config'](null,{companyId:'second',receiptPrinter:'Counter',printerPaperProfiles:{}});
   assert.deepEqual(data.printerPaperProfiles,{});
+  assert.equal(startedScopes.length, 3);
+  assert.equal(refreshedScopes.length, startedScopes.length);
+  for (const [index, scope] of startedScopes.entries()) {
+    assert.equal(scope.companyId, 'second');
+    assert.strictEqual(refreshedScopes[index], scope);
+  }
 });

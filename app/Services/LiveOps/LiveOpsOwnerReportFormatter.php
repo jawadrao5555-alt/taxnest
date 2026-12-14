@@ -193,27 +193,49 @@ class LiveOpsOwnerReportFormatter
         $lines = ['Billing'];
         foreach ($data['companies'] ?? [] as $row) {
             $lines[] = sprintf(
-                '%s — Rs. %s — %d bills',
+                '%s — Rs. %s net — %d sales; returns Rs. %s (%d)',
                 $row['company_name'] ?? 'Company',
-                $this->money($row['gross_total'] ?? 0),
-                (int) ($row['invoice_count'] ?? 0)
+                $this->money($row['net_total'] ?? $row['gross_total'] ?? 0),
+                (int) ($row['invoice_count'] ?? 0),
+                $this->money($row['return_total'] ?? 0),
+                (int) ($row['return_count'] ?? 0)
             );
         }
         $tot = $data['totals'] ?? [];
+        $coverage = $data['coverage'] ?? [
+            'total' => count($data['companies'] ?? []),
+            'returned' => count($data['companies'] ?? []),
+            'truncated' => false,
+        ];
+        $truncated = (bool) ($coverage['truncated'] ?? false);
         $lines[] = sprintf(
-            'Total: Rs. %s across %d shops (%d bills)',
-            $this->money($tot['gross_total'] ?? 0),
-            (int) ($tot['company_count'] ?? 0),
-            (int) ($tot['invoice_count'] ?? 0)
+            'Company detail: %d of %d%s',
+            (int) ($coverage['returned'] ?? 0),
+            (int) ($coverage['total'] ?? 0),
+            $truncated ? ' (lower-ranked rows omitted; open a company diagnostic for detail)' : ''
         );
+        $lines[] = sprintf(
+            'Whole-scope total: Rs. %s across %d shops (%d sales); gross Rs. %s; returns Rs. %s (%d credit notes)',
+            $this->money($tot['net_total'] ?? $tot['gross_total'] ?? 0),
+            (int) ($tot['company_count'] ?? 0),
+            (int) ($tot['invoice_count'] ?? 0),
+            $this->money($tot['gross_total'] ?? 0),
+            $this->money($tot['return_total'] ?? 0),
+            (int) ($tot['return_count'] ?? 0)
+        );
+
+        $unresolved = $truncated
+            ? ['Company detail is capped. Whole-scope totals include omitted company rows, but their individual details are not shown here.']
+            : [];
 
         return [
             'title' => 'Billing',
-            'overall' => 'GREEN',
+            'overall' => $truncated ? 'PARTIAL' : 'GREEN',
+            'coverage' => $coverage,
             'text' => implode("\n", $lines),
             'companies' => [],
             'platform' => [],
-            'unresolved' => [],
+            'unresolved' => $unresolved,
             'actions_taken' => [],
         ];
     }
@@ -380,7 +402,7 @@ class LiveOpsOwnerReportFormatter
             $cards[] = [
                 'company_id' => $id,
                 'name' => $name,
-                'billing_amount' => (float) ($b['gross_total'] ?? 0),
+                'billing_amount' => (float) ($b['net_total'] ?? $b['gross_total'] ?? 0),
                 'bill_count' => (int) ($b['invoice_count'] ?? 0),
                 'successful_bills' => (int) ($b['pra_submitted'] ?? 0),
                 'failed_abnormal' => $praFailed,
@@ -445,7 +467,7 @@ class LiveOpsOwnerReportFormatter
         return [
             'company_id' => $company['id'] ?? $data['scope']['company_id'] ?? null,
             'name' => $company['name'] ?? 'Company',
-            'billing_amount' => (float) ($billing['gross_total'] ?? 0),
+            'billing_amount' => (float) ($billing['net_total'] ?? $billing['gross_total'] ?? 0),
             'bill_count' => (int) ($billing['invoice_count'] ?? 0),
             'successful_bills' => (int) ($billing['pra_submitted'] ?? $pra['submitted'] ?? 0),
             'failed_abnormal' => $praFailed,

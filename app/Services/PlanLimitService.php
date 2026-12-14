@@ -314,11 +314,7 @@ class PlanLimitService
                     ->where('company_id', $companyId)
                     ->whereBetween('created_at', [ProspectiveQuotaRetention::monthStart($companyId), now()->endOfMonth()])->count();
             }
-            $live = \App\Models\FbrPosTransaction::where('company_id', $companyId)
-                ->where('status', 'completed')
-                ->where('transaction_type', 'sale')
-                ->whereBetween('created_at', [ProspectiveQuotaRetention::monthStart($companyId), now()->endOfMonth()])
-                ->count();
+            $live = FbrProspectiveQuotaRetention::liveSales($companyId, ProspectiveQuotaRetention::monthStart($companyId))->count();
             return $live + FbrProspectiveQuotaRetention::deletedCount($companyId);
         };
 
@@ -686,7 +682,11 @@ class PlanLimitService
         $branchLimit = $company?->branch_limit_override
             ?? ($blanketGrant ? -1 : (((int) $planBranches === -1) ? -1 : (int) $planBranches + $branchSlots));
 
-        $invoiceCount = Invoice::where('company_id', $companyId)->count();
+        $invoiceCount = Invoice::where('company_id', $companyId)
+            ->when(\Illuminate\Support\Facades\Schema::hasColumn('invoices', 'source'),
+                fn ($q) => $q->where(fn ($scope) => $scope->whereNull('source')
+                    ->orWhere('source', '!=', \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE)))
+            ->count();
         $userCount = User::where('company_id', $companyId)->where('is_active', true)->count();
         $branchCount = Branch::where('company_id', $companyId)->count();
 

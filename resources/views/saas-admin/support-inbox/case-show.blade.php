@@ -1,5 +1,5 @@
 <x-admin-layout>
-<div class="p-4 sm:p-6 max-w-4xl mx-auto">
+<div class="p-4 sm:p-6 max-w-4xl mx-auto" data-admin-readable="support-inbox">
     <a href="{{ route('saas.admin.support-cases') }}" class="text-sm text-gray-400 hover:text-gray-200">&larr; Support cases</a>
     <div class="mt-3 rounded-xl border border-gray-800 bg-gray-900 p-5">
         <div class="flex flex-wrap items-start justify-between gap-3">

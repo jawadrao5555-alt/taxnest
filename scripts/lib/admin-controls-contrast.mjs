@@ -82,6 +82,66 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
     await page.getByRole('button', {name: 'Reject', exact: true}).click();
     const reject = page.getByRole('button', {name: 'Confirm Reject', exact: true});
     await check([[reject, 'Confirm Reject']], reject);
+
+    // These routes are separate from the generic admin shell smoke check.
+    // Navigate only: never submit changes, sync the catalogue, or send mail.
+    const reviewRoutes = [
+      ['/admin/dashboard', 'dashboard', 'Admin Dashboard', root => [
+        [root.locator('[data-company-panel="di"]').getByText(/^approved$/i).first(), 'DI company status badge'],
+      ]],
+      ['/admin/groups', 'groups', 'Business Groups', root => [
+        [root.locator('input[name="q"]'), 'Business group search placeholder', {placeholder: true}],
+        [root.getByRole('button', {name: 'Search', exact: true}), 'Search groups'],
+      ]],
+      ['/admin/package-requests', 'package-requests', 'Signup package requests', root => [
+        [root.getByRole('link', {name: 'Pending', exact: true}), 'Pending package-request filter'],
+        [root.getByRole('columnheader', {name: 'Status', exact: true}), 'Package request status heading'],
+      ]],
+      ['/admin/payment-proofs?status=pending&company_id=' + proofCompanyId, 'payment-proofs', 'Payment Proofs', root => [
+        [root.getByLabel('Company ID or account code'), 'Payment proof filter input'],
+        [root.getByRole('link', {name: 'Verified', exact: true}), 'Verified payment proofs filter'],
+      ]],
+      ['/admin/medicine-catalogue', 'medicine-catalogue', 'Medicine Catalogue', root => [
+        [root.getByPlaceholder('Brand name *', {exact: true}), 'Medicine name placeholder', {placeholder: true}],
+        [root.getByText('Supplementary import (Excel / CSV)', {exact: true}), 'Supplementary import heading'],
+      ]],
+      ['/admin/madadgar-chats', 'madadgar-chats', 'Madadgar Chats (POS AI Bot)', root => [
+        [root.getByText('Bot Enabled', {exact: true}), 'Bot Enabled label'],
+        [root.getByText('AI Settings', {exact: true}), 'AI settings heading'],
+      ]],
+      ['/admin/system-control', 'system-control', 'System Control Panel', root => [
+        [root.getByText('Background Jobs (Scheduler Heartbeat)', {exact: true}), 'Scheduler heartbeat status'],
+        [root.getByText('MySQL Connections', {exact: true}), 'MySQL health status'],
+      ]],
+      ['/admin/support-inbox', 'support-inbox', 'Support Inbox', root => [
+        [root.getByRole('link', {name: 'Support Cases', exact: true}), 'Support Cases link'],
+        [root.getByRole('button', {name: 'Compose Email', exact: true}), 'Compose Email button'],
+        [root.getByText('Mailbox load nahi ho saki.', {exact: true}), 'Unconfigured mailbox status'],
+      ]],
+    ];
+    for (const [url, key, heading, controls] of reviewRoutes) {
+      const response = await page.goto(baseUrl + url, {waitUntil: 'domcontentloaded'});
+      assert.equal(response?.status(), 200, `contrast review requires authenticated ${url}`);
+      await page.getByRole('heading', {name: heading, exact: true}).waitFor({state: 'visible'});
+      const root = page.locator('main');
+      for (const theme of palettes) {
+        for (const dark of [false, true]) {
+          await page.evaluate(apply, {theme, dark});
+          const label = `${url} ${theme}/${dark ? 'dark' : 'light'}`;
+          for (const [item, name, options] of controls(root)) {
+            await assertControlContrast(item, label + ' ' + name, options);
+          }
+          if (key === 'groups') {
+            const search = root.locator('input[name="q"]');
+            await search.press('Tab');
+            await page.keyboard.press('Shift+Tab');
+            assert(await search.evaluate(el => el === document.activeElement), label + ': search must be keyboard reachable');
+            await assertControlContrast(search, label + ' search focus', {minimum: 3, focus: true});
+          }
+        }
+      }
+    }
+
   } finally {
     await page.evaluate(apply, saved);
   }

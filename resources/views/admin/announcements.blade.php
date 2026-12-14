@@ -217,26 +217,52 @@
             var result = document.getElementById('announcementPreviewResult');
             var audienceFields = ['target', 'target_company_id', 'audience_panel', 'audience_scope', 'target_categories[]'];
             var audienceVersion = 0;
+            var previewedAudience = null;
+            function audienceKey(data) {
+                return JSON.stringify(audienceFields.map(function (name) { return data.getAll(name); }));
+            }
+            function invalidatePreview() {
+                audienceVersion++;
+                previewedAudience = null;
+                button.disabled = true;
+                result.textContent = 'Audience changed. Preview again before publishing.';
+            }
             form.addEventListener('change', function (event) {
-                if (audienceFields.includes(event.target.name)) {
-                    audienceVersion++;
-                    button.disabled = true;
-                    result.textContent = 'Audience changed. Preview again before publishing.';
+                if (audienceFields.includes(event.target.name)) invalidatePreview();
+            });
+            form.addEventListener('submit', function (event) {
+                if (button.disabled || previewedAudience !== audienceKey(new FormData(form))) {
+                    event.preventDefault();
+                    invalidatePreview();
                 }
             });
             document.getElementById('announcementPreviewButton').addEventListener('click', async function () {
                 button.disabled = true;
-                var version = audienceVersion;
+                previewedAudience = null;
+                var version = ++audienceVersion;
+                var body = new FormData(form);
+                var requestedAudience = audienceKey(body);
                 result.textContent = 'Checking audience…';
                 try {
                     var response = await fetch('/admin/announcements/audience-preview', {
-                        method: 'POST', body: new FormData(form), headers: { 'Accept': 'application/json' }
+                        method: 'POST', body: body, headers: { 'Accept': 'application/json' }
                     });
                     var data = await response.json();
                     if (version !== audienceVersion) return;
                     if (!response.ok) throw new Error(Object.values(data.errors || {}).flat().join(' ') || 'Preview unavailable.');
+                    if (requestedAudience !== audienceKey(new FormData(form))) {
+                        invalidatePreview();
+                        return;
+                    }
+                    // The controller returns one name per matching company, capped at five.
+                    if (!Number.isSafeInteger(data.count) || data.count < 0 || !Array.isArray(data.examples)
+                        || data.examples.length !== Math.min(data.count, 5)
+                        || data.examples.some(name => typeof name !== 'string' || !name.trim())) {
+                        throw new Error('Preview unavailable.');
+                    }
                     result.textContent = data.count + ' companies: ' + (data.examples.length ? data.examples.join(', ') : 'none') + (data.count > 5 ? '…' : '');
                     button.disabled = data.count === 0;
+                    if (!button.disabled) previewedAudience = requestedAudience;
                 } catch (error) {
                     if (version !== audienceVersion) return;
                     result.textContent = error.message;

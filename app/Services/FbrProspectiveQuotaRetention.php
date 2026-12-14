@@ -64,14 +64,34 @@ final class FbrProspectiveQuotaRetention
         }
     }
 
+    /** Legacy counter quota, excluding only durably linked Connect sandbox mirrors. */
+    public static function liveSales(int $companyId, \Carbon\CarbonInterface $from): \Illuminate\Database\Query\Builder
+    {
+        $query = DB::table('fbr_pos_transactions')->where('fbr_pos_transactions.company_id', $companyId)
+            ->where('fbr_pos_transactions.status', 'completed')
+            ->where('fbr_pos_transactions.transaction_type', 'sale')
+            ->whereBetween('fbr_pos_transactions.created_at', [$from, now()->endOfMonth()]);
+
+        if (Schema::hasTable('connect_ims_links')) {
+            // A join lets the locked capacity path read provenance at the same
+            // isolation level as the sale, rather than via a snapshot subquery.
+            $query->leftJoin('connect_ims_links as connect_ims_quota', function ($join) {
+                $join->on('connect_ims_quota.transaction_id', '=', 'fbr_pos_transactions.id')
+                    ->on('connect_ims_quota.company_id', '=', 'fbr_pos_transactions.company_id')
+                    ->on('connect_ims_quota.branch_id', '=', 'fbr_pos_transactions.branch_id')
+                    ->where('connect_ims_quota.environment', 'sandbox');
+            })->whereNull('connect_ims_quota.transaction_id');
+        }
+
+        return $query;
+    }
+
     public static function assertCapacity(int $companyId, ?array $context): void
     {
         if (!$context || $context['limit'] < 0) return;
         if (DB::transactionLevel() < 1) throw new \LogicException('FBR capacity requires the locked write transaction.');
-        $live = DB::table('fbr_pos_transactions')->where('company_id', $companyId)
-            ->where('status', 'completed')->where('transaction_type', 'sale')
-            ->whereBetween('created_at', [$context['from'], now()->endOfMonth()])
-            ->orderBy('id')->lockForUpdate()->get(['id'])->count();
+        $live = self::liveSales($companyId, $context['from'])
+            ->orderBy('fbr_pos_transactions.id')->lockForUpdate()->get(['fbr_pos_transactions.id'])->count();
         if ($live + self::deletedCount($companyId, true, $context['from']) >= $context['limit']) {
             ProspectiveQuotaGuard::deny();
         }

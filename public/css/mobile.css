@@ -287,7 +287,8 @@ body {
 
 /* ----- 11. Sidebar drawer width on small phones ----- */
 @media (max-width: 480px) {
-    nav#sidebarDrawer, aside.fixed.lg\:static {
+    /* Admin presets size their own rails and sheets in premium-admin.css. */
+    nav#sidebarDrawer, aside.fixed.lg\:static:not(.tn-admin-sidebar) {
         width: 88vw !important;
         max-width: 320px;
     }

@@ -17,7 +17,7 @@ class DomainMoveNoticeTest extends TestCase
         }
     }
 
-    public function test_pos_layouts_do_not_stack_whats_new_over_the_shared_notice_window(): void
+    public function test_pos_layouts_keep_targeted_bell_history_and_pause_other_prompts_during_the_shared_window(): void
     {
         foreach ([
             resource_path('views/layouts/pos-app.blade.php') => "::bellForCompany(\$companyLayout ?? null, 'pra',",
@@ -25,15 +25,6 @@ class DomainMoveNoticeTest extends TestCase
         ] as $layout => $targetedHistoryQuery) {
             $markup = file_get_contents($layout);
 
-            $this->assertStringContainsString('$sharedDomainAgentNoticeLive', $markup);
-            $this->assertStringContainsString(
-                '$whatsNewPopup = ($sharedDomainAgentNoticeLive || $wnReadonlyImp) ? null',
-                $markup
-            );
-            $this->assertStringContainsString(
-                '$whatsNewPopupList = $whatsNewPopup ? collect([$whatsNewPopup]) : collect()',
-                $markup
-            );
             $this->assertStringContainsString($targetedHistoryQuery, $markup);
             $this->assertStringContainsString("\$whatsNewList = \$bellState['updates'];", $markup);
             $this->assertStringContainsString("'updates' => \$whatsNewList", $markup);

@@ -5,7 +5,9 @@
  const storageKey=@json('taxnest.hospital.pending.'.$company->id.'.'.($hospitalCampusId??0).'.'.auth('fbrpos')->id().'.'.$invoiceKey);
  const message=@json(__('hospital.recovery'));let pending=null,ready=true,busy=false;
  const show=s=>{notice.textContent=s;notice.hidden=false;};
- try{pending=sessionStorage.getItem(storageKey);if(pending){if(!/^[0-9a-f-]{36}$/i.test(pending))throw Error();key.value=pending;show(message);}}catch(_){ready=false;show(@json(__('hospital.storage')));}
+ try{pending=sessionStorage.getItem(storageKey);if(pending){if(!/^[0-9a-f-]{36}$/i.test(pending))throw Error();key.value=pending;
+            const nativeLink = form.querySelector('[data-connect-native-link]');
+            if (nativeLink) nativeLink.hidden = true;show(message);}}catch(_){ready=false;show(@json(__('hospital.storage')));}
  const controls=()=>{button.disabled=!ready||busy||(form.dataset.closed==='1'&&!pending);}; controls();
  window.addEventListener('pageshow',event=>{
   if(event.persisted&&!busy){

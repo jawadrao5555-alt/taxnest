@@ -109,6 +109,29 @@ class LiveOpsAdminAndRunnerTest extends LiveOpsTestCase
             ->assertDontSee('Synthetic FBR Lookup');
     }
 
+    public function test_missing_report_history_is_distinct_from_empty_audit_history(): void
+    {
+        $admin = $this->actingAsAdmin();
+        $schema = \Illuminate\Support\Facades\Schema::getFacadeRoot();
+        $proxy = \Mockery::mock($schema);
+        $proxy->shouldReceive('hasTable')->andReturnUsing(
+            static function (string $table) use ($schema): bool {
+                return $table === 'live_ops_diagnostic_reports'
+                    ? false
+                    : $schema->hasTable($table);
+            }
+        );
+        \Illuminate\Support\Facades\Schema::swap($proxy);
+        try {
+            $admin->get('/admin/live-ops')->assertOk()
+                ->assertSee('History unavailable. The number of records is unknown.')
+                ->assertDontSee('No diagnostic reports yet.')
+                ->assertSee('No audit events yet.');
+        } finally {
+            \Illuminate\Support\Facades\Schema::swap($schema);
+        }
+    }
+
     public function test_empty_history_explains_each_section_without_enabling_actions(): void
     {
         $this->actingAsAdmin()->get('/admin/live-ops')->assertOk()
@@ -120,6 +143,42 @@ class LiveOpsAdminAndRunnerTest extends LiveOpsTestCase
             ->assertSee('tn-live-ops');
         $this->assertSame(0, DB::table('live_ops_remediation_requests')->count());
         $this->assertSame(0, DB::table('live_ops_agent_commands')->count());
+    }
+
+    public function test_bounded_history_lists_disclose_older_retained_records_without_reading_them(): void
+    {
+        $now = now();
+        foreach (range(1, 21) as $id) {
+            DB::table('live_ops_diagnostic_reports')->insert([
+                'report_id' => 'report-'.$id,
+                'operation' => 'SERVER_HEALTH',
+                'artifact_digest' => str_repeat((string) ($id % 10), 64),
+                'result_count' => 0,
+                'created_at' => $now->copy()->addSeconds($id),
+                'updated_at' => $now->copy()->addSeconds($id),
+            ]);
+        }
+        foreach (range(1, 31) as $id) {
+            DB::table('live_ops_audit_events')->insert([
+                'event_type' => 'diagnose',
+                'operation' => 'SERVER_HEALTH',
+                'created_at' => $now->copy()->addSeconds($id),
+                'updated_at' => $now->copy()->addSeconds($id),
+            ]);
+        }
+
+        $response = $this->actingAsAdmin()->get('/admin/live-ops')->assertOk()
+            ->assertSee('Earlier diagnostic reports omitted')
+            ->assertSee('Earlier audit events omitted')
+            ->assertSee('Showing the latest 20 retained records')
+            ->assertSee('Showing the latest 30 retained records');
+
+        $this->assertCount(20, $response->viewData('recentReports'));
+        $this->assertCount(30, $response->viewData('recentAudit'));
+        $this->assertFalse($response->viewData('recentReports')->contains('report_id', 'report-1'));
+        $this->assertTrue($response->viewData('recentReports')->contains('report_id', 'report-21'));
+        $this->assertTrue($response->viewData('historyCoverage')['reports']['omitted']);
+        $this->assertTrue($response->viewData('historyCoverage')['audit']['omitted']);
     }
 
     public function test_admin_propose_approve_execute_flow(): void

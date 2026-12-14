@@ -36,6 +36,7 @@ class SiteUptimeWatchTest extends TestCase
 
         config([
             'mail.default' => 'array',
+            'services.cloudflare.monitoring_enabled' => true,
             'services.uptime_watch.url' => self::URL,
             'services.uptime_watch.origin_ip' => '203.0.113.7',
         ]);
@@ -124,6 +125,25 @@ class SiteUptimeWatchTest extends TestCase
         $this->assertStringContainsString('CLOUDFLARE-ORIGIN-LINK', $this->watchLog());
     }
 
+    public function test_direct_host_public_failure_still_alerts_when_origin_is_healthy(): void
+    {
+        config(['services.cloudflare.monitoring_enabled' => false]);
+        Http::fake([self::URL . '*' => Http::sequence()
+            ->push('unavailable', 503)->push('OK', 200)
+            ->push('unavailable', 503)->push('OK', 200),
+        ]);
+
+        $this->probeRun();
+        $this->probeRun();
+
+        $messages = $this->sentMessages();
+        $this->assertCount(1, $messages);
+        $email = $messages[0]->getOriginalMessage();
+        $this->assertStringContainsString('PUBLIC-PATH-FAILURE', (string) $email->getSubject());
+        $this->assertStringContainsString('public HTTPS check failed', $email->getTextBody());
+        $this->assertStringNotContainsString('Cloudflare', $email->getTextBody());
+    }
+
     public function test_origin_answering_only_without_tls_verification_is_classified_as_bad_certificate(): void
     {
         // Per run: edge (525), origin WITH verification (TLS error), origin
@@ -170,6 +190,22 @@ class SiteUptimeWatchTest extends TestCase
         $this->assertCount(0, $this->sentMessages());
     }
 
+    public function test_absent_origin_pin_does_not_claim_an_origin_outage(): void
+    {
+        config(['services.cloudflare.monitoring_enabled' => false, 'services.uptime_watch.origin_ip' => '']);
+        Http::fake([self::URL . '*' => Http::response('unavailable', 503)]);
+
+        $this->probeRun();
+        $this->probeRun();
+
+        $messages = $this->sentMessages();
+        $this->assertCount(1, $messages);
+        $email = $messages[0]->getOriginalMessage();
+        $this->assertStringContainsString('ORIGIN-UNVERIFIED', (string) $email->getSubject());
+        $this->assertStringContainsString('No origin was probed', $email->getTextBody());
+        Http::assertSentCount(2);
+    }
+
     public function test_both_legs_failing_is_classified_as_origin_down(): void
     {
         Http::fake([self::URL . '*' => Http::response('boom', 503)]);
@@ -181,7 +217,7 @@ class SiteUptimeWatchTest extends TestCase
         $this->assertCount(1, $messages);
         $this->assertStringContainsString('ORIGIN-DOWN', (string) $messages[0]->getOriginalMessage()->getSubject());
         $this->assertStringContainsString(
-            'server or the application itself is down',
+            'Both public HTTPS and the pinned origin failed',
             $messages[0]->getOriginalMessage()->getTextBody()
         );
     }

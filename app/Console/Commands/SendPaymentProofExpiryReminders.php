@@ -37,7 +37,7 @@ class SendPaymentProofExpiryReminders extends Command
         // Include already-lapsed pending grants from the last day too: if the
         // scheduler was down over the boundary, the admin still hears about it
         // once instead of never.
-        $proofs = PaymentProof::with(['company', 'pricingPlan'])
+        $proofs = PaymentProof::withoutConnectPurchase()->with(['company', 'pricingPlan'])
             ->where('status', 'pending')
             ->whereNotNull('auto_access_until')
             ->whereBetween('auto_access_until', [now()->subDay(), now()->addDays(2)->endOfDay()])

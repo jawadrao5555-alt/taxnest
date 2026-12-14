@@ -20,7 +20,7 @@ use Tests\TestCase;
  * PRA POS (pos-app) and FBR POS (fbr-pos-app) layouts. Invariants:
  *
  *   1. Unseen featured update → hero popup marker present (both panels).
- *   2. Only non-featured unseen updates → bell history without auto-popup.
+ *   2. New routine announcements use the bell detail as their popup. Historical rows stay manual.
  *   3. Featured update already seen → no popup at all (dismiss sticks).
  *   4. Cashier never sees the hero popup (same isPosAdmin gate).
  *   5. While a shared domain/Agent announcement window is live, NO What's New
@@ -170,6 +170,11 @@ class FeaturedWhatsNewTest extends TestCase
             $table->string('type', 20)->nullable(); // Task 1286: feature|improvement (null = legacy)
             $table->boolean('is_published')->default(true);
             $table->boolean('is_featured')->default(false);
+            $table->string('notification_key')->nullable()->index();
+            $table->string('deployment_key')->nullable();
+            $table->string('announcement_revision')->nullable();
+            $table->unsignedBigInteger('announcement_parent_id')->nullable();
+            $table->timestamp('archived_at')->nullable();
             $table->unsignedBigInteger('created_by')->nullable();
             $table->timestamps();
         });
@@ -181,6 +186,7 @@ class FeaturedWhatsNewTest extends TestCase
             $table->unique(['app_update_id', 'user_id']);
         });
 
+        $this->popupMigration()->up();
         $this->seedFixtures();
     }
 
@@ -190,6 +196,11 @@ class FeaturedWhatsNewTest extends TestCase
         $this->releaseAnnouncementWindow();
 
         parent::tearDown();
+    }
+
+    private function popupMigration(): \Illuminate\Database\Migrations\Migration
+    {
+        return require database_path('migrations/2027_01_01_000095_add_popup_on_publish_to_app_updates.php');
     }
 
     private function seedFixtures(): void
@@ -293,16 +304,16 @@ class FeaturedWhatsNewTest extends TestCase
     // 2. Non-featured updates keep the NORMAL popup (no hero marker)
     // ════════════════════════════════════════════════════════════════════
 
-    public function test_plain_update_stays_in_bell_without_auto_popup(): void
+    public function test_new_plain_update_opens_its_bell_detail_without_the_featured_style(): void
     {
-        $this->makeUpdate(self::T_PLAIN, 'pos', false);
+        $plain = $this->makeUpdate(self::T_PLAIN, 'pos', false);
 
         $resp = $this->actingAs(User::find($this->posAdminId), 'pos')->get('/pos/my-profile');
 
         $resp->assertStatus(200);
         $resp->assertSee(self::T_PLAIN);
         $resp->assertDontSee(self::HERO_MARKER, false);
-        $resp->assertDontSee(self::WN_POPUP_MARKER, false);
+        $resp->assertSee('data-tn-auto-popup="'.$plain->id.'"', false);
     }
 
     // ════════════════════════════════════════════════════════════════════
@@ -370,12 +381,12 @@ class FeaturedWhatsNewTest extends TestCase
         $this->makeUpdate(self::T_PLAIN, 'all', false);
 
         $pra = $this->actingAs(User::find($this->posAdminId), 'pos')->get('/pos/my-profile');
-        $pra->assertStatus(200);
-        $pra->assertDontSee(self::WN_POPUP_MARKER, false);
+        $pra->assertOk()->assertSee('id="tn-domain-move-notice"', false)->assertSee(self::T_PLAIN);
+        $pra->assertDontSee(self::WN_POPUP_MARKER, false)->assertDontSee('data-tn-auto-popup=', false);
 
         $fbr = $this->actingAs(User::find($this->fbrAdminId), 'fbrpos')->get('/fbr-pos/my-profile');
-        $fbr->assertStatus(200);
-        $fbr->assertDontSee(self::WN_POPUP_MARKER, false);
+        $fbr->assertOk()->assertSee('id="tn-domain-move-notice"', false)->assertSee(self::T_PLAIN);
+        $fbr->assertDontSee(self::WN_POPUP_MARKER, false)->assertDontSee('data-tn-auto-popup=', false);
     }
 
     /**
@@ -397,32 +408,55 @@ class FeaturedWhatsNewTest extends TestCase
         $after->assertSee(self::HERO_MARKER, false);
     }
 
-    public function test_seven_routine_updates_do_not_form_a_refresh_popup_queue(): void
+    public function test_historical_routine_updates_do_not_form_a_refresh_popup_queue(): void
     {
+        $this->popupMigration()->down();
         for ($i = 1; $i <= 7; $i++) {
             $this->makeUpdate('Routine update '.$i, 'all', false);
         }
+        $this->popupMigration()->up();
         foreach (['pos' => $this->posAdminId, 'fbrpos' => $this->fbrAdminId] as $guard => $id) {
             $path = $guard === 'pos' ? '/pos/my-profile' : '/fbr-pos/my-profile';
             for ($refresh = 0; $refresh < 2; $refresh++) {
                 $response = $this->actingAs(User::find($id), $guard)->get($path);
                 $response->assertOk()->assertSee('Routine update 7')
-                    ->assertDontSee(self::WN_POPUP_MARKER, false);
+                    ->assertDontSee(self::WN_POPUP_MARKER, false)->assertDontSee('data-tn-auto-popup=', false);
             }
         }
         $this->assertSame(0, AppUpdateSeen::count(), 'visibility is not proof of reading');
     }
 
-    public function test_dismissed_featured_update_leaves_routine_updates_without_a_popup(): void
+    public function test_shared_pos_notice_reaches_both_pos_products_only_and_acknowledges_one_item(): void
+    {
+        $other = $this->makeUpdate(self::T_PLAIN, 'all', false);
+        $featured = $this->makeUpdate(self::T_FEATURED_POS, 'all', true);
+        foreach (['pos' => $this->posAdminId, 'fbrpos' => $this->fbrAdminId] as $guard => $id) {
+            $path = $guard === 'pos' ? '/pos' : '/fbr-pos';
+            $this->actingAs(User::find($id), $guard);
+            $page = $this->get($path.'/my-profile')->assertOk();
+            $page->assertSee("new CustomEvent('whats-new-seen', { detail: { id: ".$featured->id." } })", false);
+            $this->postJson($path.'/whats-new/seen', ['update_id' => $featured->id])->assertOk();
+            $this->assertDatabaseMissing('app_update_seens', ['user_id' => $id, 'app_update_id' => $other->id]);
+        }
+        foreach (['di', 'hr', 'unknown'] as $product) {
+            $company = new \App\Models\Company();
+            $company->product_type = $product;
+            foreach (['pra', 'fbr', 'di'] as $panel) {
+                $this->assertFalse(AppUpdate::forCompany($company, $panel)->whereKey($featured->id)->exists());
+            }
+        }
+    }
+
+    public function test_dismissing_one_featured_update_keeps_the_other_new_notice_due(): void
     {
         $featured = $this->makeUpdate(self::T_FEATURED_POS, 'pos', true);
-        $this->makeUpdate(self::T_PLAIN, 'pos', false);
+        $plain = $this->makeUpdate(self::T_PLAIN, 'pos', false);
         $this->actingAs(User::find($this->posAdminId), 'pos')
             ->postJson('/pos/whats-new/seen', ['update_id' => $featured->id])
             ->assertOk()->assertJson(['ok' => true]);
         $response = $this->get('/pos/my-profile');
         $response->assertOk()->assertSee(self::T_PLAIN)
-            ->assertDontSee(self::WN_POPUP_MARKER, false);
+            ->assertSee('data-tn-auto-popup="'.$plain->id.'"', false);
         $this->assertSame(1, AppUpdateSeen::count());
     }
 
@@ -517,15 +551,104 @@ class FeaturedWhatsNewTest extends TestCase
         $this->assertSame(0, AppUpdateSeen::count());
     }
 
-    public function test_complete_history_does_not_start_old_featured_popup_queue(): void
+    public function test_normal_popup_requires_matching_category_role_enabled_delivery_and_a_specific_acknowledgement(): void
     {
-        $old = $this->makeUpdate('Older featured notice in history', 'pos', true);
-        $old->forceFill(['created_at' => now()->subHour()])->save();
-        for ($i = 1; $i <= 13; $i++) $this->makeUpdate('Recent routine '.$i, 'pos', false);
+        Schema::table('companies', fn (Blueprint $table) => $table->string('business_category')->nullable());
+        Schema::table('app_updates', fn (Blueprint $table) => $table->text('target_categories')->nullable());
+        DB::table('companies')->where('id', $this->posCompanyId)->update(['business_category' => 'salon']);
+        $target = $this->makeUpdate('Salon notice', 'pos', false);
+        $target->update(['target_categories' => ['salon']]);
+        $other = $this->makeUpdate('Restaurant notice', 'pos', false);
+        $other->update(['target_categories' => ['restaurant']]);
         $this->actingAs(User::find($this->posAdminId), 'pos')->get('/pos/my-profile')
-            ->assertOk()->assertSee('Older featured notice in history')
-            ->assertDontSee(self::WN_POPUP_MARKER, false);
+            ->assertOk()->assertSee('data-tn-auto-popup="'.$target->id.'"', false)->assertDontSee($other->title);
+        $this->postJson('/pos/whats-new/seen')->assertOk();
+        $this->postJson('/pos/whats-new/seen', ['update_id' => $other->id])->assertNotFound();
+        $this->assertSame(0, AppUpdateSeen::count());
+        $this->actingAs(User::find($this->cashierId), 'pos')->get('/pos/my-profile')
+            ->assertOk()->assertDontSee('data-tn-auto-popup=', false);
+        $this->actingAs(User::find($this->fbrAdminId), 'fbrpos')->get('/fbr-pos/my-profile')
+            ->assertOk()->assertDontSee('data-tn-auto-popup=', false);
+        \App\Models\SystemSetting::set('pos_whats_new_enabled', '0');
+        $this->actingAs(User::find($this->posAdminId), 'pos')->get('/pos/my-profile')
+            ->assertOk()->assertDontSee('data-tn-auto-popup=', false);
+        $this->postJson('/pos/whats-new/seen', ['update_id' => $target->id])->assertNotFound();
         $this->assertSame(0, AppUpdateSeen::count());
     }
 
+    public function test_new_unread_notices_beyond_ten_can_open_on_each_product_after_dismissal(): void
+    {
+        $first = $this->makeUpdate('Earlier new notice', 'all', false);
+        $later = [];
+        for ($i = 1; $i <= 13; $i++) {
+            $later[] = $this->makeUpdate('Recent routine '.$i, 'all', false)->id;
+        }
+        foreach (['pos' => $this->posAdminId, 'fbrpos' => $this->fbrAdminId] as $guard => $userId) {
+            $path = $guard === 'pos' ? '/pos' : '/fbr-pos';
+            $this->actingAs(User::find($userId), $guard);
+            foreach (array_reverse($later) as $id) {
+                $this->get($path.'/my-profile')->assertOk()->assertSee('data-tn-auto-popup="'.$id.'"', false);
+                $this->postJson($path.'/whats-new/seen', ['update_id' => $id])->assertOk();
+            }
+            $this->get($path.'/my-profile')->assertOk()->assertSee('data-tn-auto-popup="'.$first->id.'"', false);
+            $this->postJson($path.'/whats-new/seen', ['update_id' => $first->id])->assertOk();
+            $this->get($path.'/my-profile')->assertOk()->assertDontSee('data-tn-auto-popup=', false);
+        }
+    }
+
+    public function test_cutover_keeps_edits_unhide_revisions_backfills_and_retried_release_receipts_manual(): void
+    {
+        $this->popupMigration()->down();
+        $old = $this->makeUpdate('Historical release', 'all', true);
+        $this->actingAs(User::find($this->posAdminId), 'pos')->get('/pos/my-profile')
+            ->assertOk()->assertDontSee(self::HERO_MARKER, false);
+        $this->popupMigration()->up();
+        $old->refresh()->update(['is_published' => false, 'points' => ['Updated instructions']]);
+        $retry = $old->replicate();
+        $retry->deployment_key = str_repeat('b', 40);
+        $retry->is_published = true;
+        $retry->save();
+        $this->assertNull(AppUpdate::nextCustomerPopup(collect([$retry->fresh()]), []));
+        $old->update(['is_published' => true]);
+        $this->assertFalse($old->fresh()->popup_on_publish);
+
+        $revision = $old->replicate();
+        $revision->announcement_parent_id = $old->id;
+        $revision->announcement_revision = (string) \Illuminate\Support\Str::uuid();
+        $revision->save();
+        $this->assertFalse($revision->fresh()->popup_on_publish);
+        $this->get('/pos/my-profile')->assertOk()->assertSee('Historical release')
+            ->assertDontSee(self::HERO_MARKER, false)->assertDontSee('data-tn-auto-popup=', false);
+
+        $old->update(['archived_at' => now()]);
+        DB::table('app_updates')->whereIn('id', [$old->id, $retry->id])->update(['notification_key' => null]);
+        $legacyRetry = $old->replicate(['archived_at']);
+        $legacyRetry->save();
+        $this->assertNull(AppUpdate::nextCustomerPopup(collect([$legacyRetry->fresh()]), []));
+        $restyled = $old->replicate(['archived_at']);
+        $restyled->is_featured = false;
+        $restyled->type = 'feature';
+        $restyled->image_path = 'changed-style.png';
+        $restyled->save();
+        $this->assertNull(AppUpdate::nextCustomerPopup(collect([$restyled]), []));
+
+        $draft = AppUpdate::create(['title' => 'Prospective draft', 'points' => ['Draft copy'],
+            'audience' => 'all', 'is_published' => false]);
+        $draft->update(['title' => $old->title, 'points' => $old->points, 'is_published' => true]);
+        $this->assertNull(AppUpdate::nextCustomerPopup(collect([$draft]), []));
+
+        DB::table('app_updates')->insert(['title' => 'Raw legacy copy', 'points' => '["Original point"]',
+            'audience' => 'pos', 'is_published' => false, 'created_at' => now(), 'updated_at' => now()]);
+        $rawRetry = AppUpdate::create(['title' => 'Raw legacy copy', 'points' => ['Original point'],
+            'audience' => 'pos', 'is_published' => true, 'is_featured' => true]);
+        $this->assertNull(AppUpdate::nextCustomerPopup(collect([$rawRetry]), []));
+
+        $differentAudience = $restyled->replicate();
+        $differentAudience->audience = 'fbr_pos';
+        $differentAudience->save();
+        $this->assertSame($differentAudience->id, AppUpdate::nextCustomerPopup(collect([$differentAudience]), [])?->id);
+        $fresh = $this->makeUpdate('Genuinely new notice', 'all', false);
+        $this->get('/pos/my-profile')->assertOk()->assertSee('data-tn-auto-popup="'.$fresh->id.'"', false);
+        $this->assertSame(0, AppUpdateSeen::count());
+    }
 }

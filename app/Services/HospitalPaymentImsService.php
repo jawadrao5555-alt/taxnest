@@ -27,6 +27,9 @@ final class HospitalPaymentImsService
             abort_unless((int)$payment->amount_paisa>0&&$payment->collected_at!==null,422);
             $existing=$payment->fbr_pos_transaction_id?FbrPosTransaction::where('company_id',$companyId)->find($payment->fbr_pos_transaction_id):null;
             if($existing){self::copyBack($paymentId,$existing);return ['queued'=>true,'transaction_id'=>$existing->id,'existing'=>true];}
+            if (!\App\Services\TaxNestConnect\NativeCollectionBinding::mirrorAllowed($company, \App\Services\TaxNestConnect\NativeCollectionBinding::HOSPITAL, $payment)) {
+                return ['queued'=>false,'reason'=>'original_native_binding_unavailable'];
+            }
             $invoice=DB::table('hospital_invoices')->where('company_id',$companyId)->where('id',$payment->invoice_id)->firstOrFail();
             [$pct,$rate]=self::fiscalDefaults($companyId,$invoice);
             $gross=round(((int)$payment->amount_paisa)/100,2);
@@ -42,8 +45,10 @@ final class HospitalPaymentImsService
             FbrPosTransactionItem::create(['transaction_id'=>$mirror->id,'item_name'=>'Hospital payment','hs_code'=>$pct?:null,
                 'uom'=>'U','quantity'=>1,'unit_price'=>$subtotal,'discount'=>0,'item_discount'=>0,
                 'tax_rate'=>$rate,'tax_amount'=>$tax,'subtotal'=>$subtotal,'total'=>$gross,'is_tax_exempt'=>$rate<=0]);
-            DB::table('hospital_payments')->where('id',$paymentId)->update(['fbr_pos_transaction_id'=>$mirror->id,
+            $originalTime = !empty($payment->connect_collection_intent_id) ? ['collected_at' => $payment->collected_at] : [];
+            DB::table('hospital_payments')->where('id',$paymentId)->update($originalTime + ['fbr_pos_transaction_id'=>$mirror->id,
                 'fbr_status'=>'pending','fbr_error_message'=>null,'updated_at'=>now()]);
+            \App\Services\TaxNestConnect\NativeCollectionBinding::linkMirror($payment, $mirror);
             CollectionFbrSubmission::dispatch($mirror);
             return ['queued'=>true,'transaction_id'=>$mirror->id,'existing'=>false];
         },3);
@@ -62,6 +67,7 @@ final class HospitalPaymentImsService
     }
     private static function copyBack(int $paymentId,FbrPosTransaction $mirror): void
     {
+        if (\App\Services\TaxNestConnect\NativeCollectionBinding::copyIfBound(\App\Services\TaxNestConnect\NativeCollectionBinding::HOSPITAL, $paymentId, $mirror)) return;
         $number=trim((string)($mirror->fbr_invoice_number??''));
         DB::table('hospital_payments')->where('id',$paymentId)->where('company_id',$mirror->company_id)->update([
             'fbr_status'=>$mirror->fbr_status,'fbr_invoice_number'=>$number!==''?$number:null,

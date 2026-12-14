@@ -308,6 +308,7 @@ class FbrPosSchoolFeeController extends Controller
         abort_if((bool) $request->session()->get('impersonation.readonly'), 403);
         $data = $request->validate([
             'request_key' => 'required|uuid',
+            'connect_binding_reference' => ['nullable','uuid'],
             'expected_branch_key' => 'required|integer|min:0',
             'student_reference' => 'required|string|max:100',
             'fee_head' => 'nullable|string|max:20',
@@ -358,6 +359,7 @@ class FbrPosSchoolFeeController extends Controller
                     || ($existing->branch_id === null ? null : (int) $existing->branch_id) !== $branchId) {
                     throw ValidationException::withMessages(['request_key' => __('pos.school_retry_conflict')]);
                 }
+                \App\Services\TaxNestConnect\NativeCollectionBinding::replay($data['connect_binding_reference'] ?? null, $existing);
                 return $existing->id;
             }
             if (ErpUpgradeCutoverService::sourceIsCutOver((int) $company->id, lock: true)) {
@@ -420,7 +422,7 @@ class FbrPosSchoolFeeController extends Controller
             } elseif ($data['payment_reference'] !== '') {
                 throw ValidationException::withMessages(['payment_reference' => __('school_audit.upgrade_required')]);
             }
-            return DB::table('school_fee_receipts')->insertGetId((\Illuminate\Support\Facades\Schema::hasColumn('school_fee_receipts','fiscal_route_snapshot')
+            $newId = DB::table('school_fee_receipts')->insertGetId((\Illuminate\Support\Facades\Schema::hasColumn('school_fee_receipts','fiscal_route_snapshot')
                 ? ['fiscal_route_snapshot'=>\App\Services\PilotFiscalRouteSnapshot::newBill($company,'school','school_receipt')] : []) + $referenceFields + [
                 'account_id' => $accountId, 'requested_account_id' => $data['account_id'] ?? null, 'student_name' => $data['student_name'] ?: null, 'payment_method' => $data['payment_method'],
                 'fee_lines' => json_encode($savedLines), 'payable_paisa' => $payable, 'paid_paisa' => $paid, 'balance_paisa' => $payable - $paid,
@@ -434,6 +436,9 @@ class FbrPosSchoolFeeController extends Controller
                 'cashier_name' => Auth::guard('fbrpos')->user()->name,
                 'collected_at' => $collectedAt, 'created_at' => $collectedAt, 'updated_at' => $collectedAt,
             ]);
+            \App\Services\TaxNestConnect\NativeCollectionBinding::confirm($data['connect_binding_reference'] ?? null, $company,
+                \App\Services\TaxNestConnect\NativeCollectionBinding::SCHOOL, (int) $newId);
+            return $newId;
         }, 3);
 
         // The receipt is already durable at this point. Queue its received

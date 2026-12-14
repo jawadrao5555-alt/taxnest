@@ -28,6 +28,10 @@ class PaymentProofController extends Controller
 {
     public function store(Request $request)
     {
+        // This legacy endpoint must never reinterpret a Connect purchase as a base renewal.
+        abort_if($request->input('request_type') === PaymentProof::CONNECT_PURCHASE, 422,
+            'Connect payment submission is not available.');
+
         $companyId = $this->resolveCompanyId();
         if (!$companyId) {
             return back()->with('error', 'Unable to identify your company. Please log in again.')

@@ -185,6 +185,21 @@
     <div id="errorBox" class="error-text" style="display:none;"></div>
   </div>
 
+  <div class="card" id="connectLabCard" hidden>
+    <h3>Lab sandbox setup</h3>
+    <p id="connectLabDevice"></p>
+    <label>Setup key from the signed-in Health owner
+      <input type="password" autocomplete="off" id="connectLabKey" maxlength="77">
+    </label>
+    <button type="button" class="btn" id="connectLabSend">Check this device with reporting OFF</button>
+    <p id="connectLabResult" role="status"></p>
+  </div>
+  <div class="card" id="connectPrintCard" hidden>
+    <h3>Sandbox IMS acknowledgement</h3>
+    <label>Original external invoice ID <input type="text" id="connectPrintId" maxlength="128"></label>
+    <button type="button" class="btn" id="connectPrint">Recover and print one copy</button>
+    <p id="connectPrintResult" role="status"></p>
+  </div>
   <details class="card" id="printHistory">
     <summary><strong>Printers &amp; Print History</strong></summary>
     <p id="printHistoryStatus" class="last-sync" role="status"></p>
@@ -474,6 +489,36 @@
     });
   }
 
+  async function refreshConnectOptions() {
+    const options = await window.agentAPI.connectLabOptions();
+    $('connectLabCard').hidden = !options?.id;
+    $('connectPrintCard').hidden = !options?.canPrint;
+    if (options?.id) $('connectLabDevice').textContent = 'PC ' + options.pc + ' · Device setup ID ' + options.id
+      + (options.setupOrigin ? ' · Private sandbox ' + options.setupOrigin : '');
+  }
+  void refreshConnectOptions().catch(() => {});
+  $('connectLabSend').onclick = async () => {
+    const key = $('connectLabKey').value;
+    $('connectLabKey').value = '';
+    $('connectLabSend').disabled = true;
+    try {
+      const ok = await window.agentAPI.connectLabHeartbeat(key);
+      $('connectLabResult').textContent = ok ? 'Device seen in sandbox. Fiscal reporting remains OFF.'
+        : 'Setup unavailable. Check the reviewed device, branch and key expiry.';
+    } finally { $('connectLabSend').disabled = false; }
+  };
+  $('connectPrint').onclick = async () => {
+    $('connectPrint').disabled = true;
+    try {
+      const status = await window.agentAPI.printConnectAcknowledgement($('connectPrintId').value);
+      $('connectPrintResult').textContent = ({
+        sent_to_printer: 'Sent to the selected printer. Check the paper copy.',
+        print_outcome_unknown: 'Print outcome unknown. Check the printer before requesting another copy.',
+        cancelled: 'Print cancelled.', no_acknowledgement: 'No verified local acknowledgement is available.',
+        printer_unavailable: 'The configured receipt printer is unavailable.',
+      })[status] || 'Printing is unavailable for this device.';
+    } finally { $('connectPrint').disabled = false; }
+  };
   function renderStatus(s) {
     const mode = window.TaxNestImsVisibility.imsMode(s);
     $('imsDeviceInfo').textContent = 'This PC: ' + (s.deviceUid || 'Not paired') + ' · ' + (s.localIms || []).map(x=>x.url).join(' · ');
@@ -713,17 +758,34 @@
 
   let currentImsMode = null;
   let imsGeneration = 0;
-  async function checkIms() {
+  let imsCheckInFlight = null;
+  async function checkIms({ silent = false } = {}) {
     if (!currentImsMode) return;
     const generation = imsGeneration;
+    if (imsCheckInFlight === generation) return;
+    imsCheckInFlight = generation;
     const badge = $('imsBadge');
-    badge.className = 'badge offline';
-    badge.innerHTML = '<span class="dot"></span> Checking…';
-    const r = await window.agentAPI.checkImsService();
+    if (!silent) {
+      badge.className = 'badge offline';
+      badge.innerHTML = '<span class="dot"></span> Checking…';
+    }
+    let r;
+    try {
+      r = await window.agentAPI.checkImsService();
+    } catch (_) {
+      if (generation === imsGeneration && currentImsMode) {
+        badge.className = 'badge error';
+        badge.textContent = 'IMS connection check unavailable';
+        $('imsOkNote').style.display = 'none';
+      }
+      return;
+    } finally {
+      if (imsCheckInFlight === generation) imsCheckInFlight = null;
+    }
     if (generation !== imsGeneration || !currentImsMode) return;
     if (r.running || (currentImsMode === 'pra' && r.pra_reachable)) {
       badge.className = 'badge online';
-      badge.textContent = r.running ? 'Compatible SOAP IMS detected' : 'Local PRA address responds · identity unverified';
+      badge.textContent = r.running ? 'Compatible SOAP IMS detected · FBR registration unverified' : 'Local PRA address responds · identity unverified';
       $('imsOkNote').textContent = (r.services || []).map(s=>s.url).join(' · ') + (currentImsMode === 'both' ? ' · PRA local address: ' + (r.pra_reachable ? 'responding (identity unverified)' : 'unreachable') : '') + ' — POS registration and environment need verification.';
       $('imsInstallBtn').style.display = 'none';
       $('imsSteps').style.display = 'none';
@@ -731,7 +793,7 @@
       $('imsOkNote').style.display = 'block';
     } else {
       badge.className = 'badge error';
-      badge.innerHTML = '<span class="dot"></span> IMS Not Found';
+      badge.textContent = currentImsMode === 'pra' ? 'Local PRA IMS endpoint not detected' : 'Compatible FBR IMS endpoint not detected';
       $('imsInstallBtn').style.display = ['fbr','both'].includes(currentImsMode) ? 'inline-block' : 'none';
       $('imsSteps').style.display = ['fbr','both'].includes(currentImsMode) ? 'block' : 'none';
       $('praImsSteps').style.display = currentImsMode === 'pra' ? 'block' : 'none';
@@ -739,7 +801,8 @@
     }
   }
 
-  $('imsCheckBtn').addEventListener('click', checkIms);
+  $('imsCheckBtn').addEventListener('click', () => void checkIms());
+  setInterval(() => void checkIms({ silent: true }), 30_000);
 
   $('imsInstallBtn').addEventListener('click', async () => {
     if (!['fbr','both'].includes(currentImsMode)) return;
@@ -754,7 +817,7 @@
       $('imsProgress').textContent = '❌ ' + res.error;
     } else {
       $('imsProgress').style.color = '#10b981';
-      $('imsProgress').textContent = '✅ FBR installer launched — complete it, activate the IMS app, then press Re-check.';
+      $('imsProgress').textContent = '✅ FBR installer launched — complete it and activate IMS. This screen checks again automatically.';
     }
   });
 

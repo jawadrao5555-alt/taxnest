@@ -107,6 +107,45 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
             ->assertOk()->assertSee('Module-specific diagnostics are unavailable')->assertDontSee('Healthcare federal submissions');
     }
 
+    public function test_counter_filter_is_tenant_scoped_and_shows_signal_printer_and_last_attempt_without_action(): void
+    {
+        $company = $this->makeCompany('Counter scope');
+        $other = $this->makeCompany('Other counter scope');
+        $counter = \App\Models\PosAgentDevice::create([
+            'company_id' => $company,
+            'device_uid' => 'counter-a',
+            'name' => 'Front counter',
+            'agent_version' => '2.4.1',
+            'last_seen_at' => now()->subMinute(),
+            'printers' => [['name' => 'Receipt 80']],
+            'printers_reported_at' => now()->subMinute(),
+            'receipt_printer' => 'Receipt 80',
+        ]);
+        $foreign = \App\Models\PosAgentDevice::create([
+            'company_id' => $other,
+            'device_uid' => 'counter-b',
+            'name' => 'Foreign counter',
+        ]);
+        DB::table('pos_print_jobs')->insert([
+            'company_id' => $company,
+            'device_uid' => 'counter-a',
+            'status' => 'printed',
+            'attempts' => 1,
+            'target_printer' => 'Receipt 80',
+            'created_at' => now()->subMinute(),
+            'updated_at' => now()->subMinute(),
+        ]);
+        $before = DB::table('pos_print_jobs')->get()->toArray();
+
+        $response = $this->actingAsAdmin()->get($this->path($company, 'pos', ['counter_id' => $counter->id]))
+            ->assertOk()->assertSee('Selected counter')->assertSee('Front counter')
+            ->assertSee('Healthy')->assertSee('Receipt 80')->assertSee('printed');
+        $this->assertSame('Healthy', $response->viewData('report')['counter']['state']);
+        $this->assertEquals($before, DB::table('pos_print_jobs')->get()->toArray());
+        $this->getJson($this->path($company, 'pos', ['counter_id' => $foreign->id]))
+            ->assertUnprocessable()->assertJsonValidationErrors('counter_id');
+    }
+
     public function test_school_and_hospital_receipt_and_fiscal_state_are_branch_scoped_and_read_only(): void
     {
         Http::fake();

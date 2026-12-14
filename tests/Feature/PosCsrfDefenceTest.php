@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\RejectCrossSitePosWrites;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\StartSession;
 use Tests\TestCase;
 
 /**
@@ -15,6 +17,24 @@ use Tests\TestCase;
  */
 class PosCsrfDefenceTest extends TestCase
 {
+    public function test_web_and_machine_routes_keep_their_existing_middleware_boundaries(): void
+    {
+        app(\Illuminate\Contracts\Http\Kernel::class);
+        $router = app('router');
+        $stack = function (string $name) use ($router): array {
+            $route = $router->getRoutes()->getByName($name);
+            $this->assertNotNull($route, $name);
+
+            return $router->gatherRouteMiddleware($route);
+        };
+
+        $this->assertContains(PreventRequestForgery::class, $stack('two-step.verify'));
+        $this->assertContains(StartSession::class, $stack('fbrpos.app.fcm-token'));
+        $this->assertNotContains(PreventRequestForgery::class, $stack('fbrpos.app.fcm-token'));
+        $this->assertNotContains(StartSession::class, $stack('pos.bio-sync.adms-post'));
+        $this->assertNotContains(PreventRequestForgery::class, $stack('pos.bio-sync.adms-post'));
+    }
+
     private function throughGuard(Request $request): int
     {
         try {

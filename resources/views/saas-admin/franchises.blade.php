@@ -2,8 +2,11 @@
 <div class="p-4 sm:p-6 max-w-7xl mx-auto">
     <h1 class="text-2xl font-bold text-white mb-6">Franchises</h1>
 
+    @if(auth('admin')->user()?->isSuperAdmin() && \Illuminate\Support\Facades\Route::has('connect.reseller.admin') && \App\Services\TaxNestConnect\ResellerAccess::enabled())
+        <a class="inline-block mb-4 underline" href="{{ route('connect.reseller.admin') }}">Manage Connect sandbox resellers</a>
+    @endif
     @if(auth('admin')->user()?->isSuperAdmin())
-    <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-6" x-data="{ showForm: false }">
+    <div id="create-franchise" class="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-6" x-data="{ showForm: window.location.hash === '#create-franchise' }">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-sm font-semibold text-white">Create Franchise</h3>
             <button @click="showForm = !showForm" class="text-xs text-indigo-400 hover:underline" x-text="showForm ? 'Hide' : 'New Franchise'"></button>

@@ -12,7 +12,7 @@
             @endif
         </header>
 
-        <form method="GET" action="{{ route('saas.admin.live-ops.product-company', $company->id) }}" class="grid gap-3 rounded-lg border p-4 sm:grid-cols-3">
+        <form method="GET" action="{{ route('saas.admin.live-ops.product-company', $company->id) }}" class="grid gap-3 rounded-lg border p-4 sm:grid-cols-2 lg:grid-cols-4">
             <input type="hidden" name="product" value="{{ $product }}">
             @if(\App\Support\NestErps::hasVertical($vertical))
                 <input type="hidden" name="vertical" value="{{ $vertical }}">
@@ -33,11 +33,44 @@
                     </select>
                 </label>
             @endif
+            @if($counters->isNotEmpty())
+                <label>Counter
+                    <select name="counter_id" class="block w-full rounded border-gray-500 bg-white dark:bg-gray-900">
+                        <option value="">All counters</option>
+                        @foreach($counters as $counter)
+                            <option value="{{ $counter->id }}" @selected(($filters['counter_id'] ?? null) === $counter->id)>{{ $counter->name ?: ($counter->hostname ?: substr($counter->device_uid, 0, 12)) }}</option>
+                        @endforeach
+                    </select>
+                </label>
+            @endif
             @foreach($errors->all() as $error)
                 <p class="text-sm text-red-400 sm:col-span-3">{{ $error }}</p>
             @endforeach
             <button class="justify-self-start rounded bg-indigo-600 px-4 py-2 text-white">Run diagnostics</button>
+            <p class="text-xs sm:col-span-2 lg:col-span-4">Branch/campus scopes supported business evidence. Counter scopes the Agent and printer card only; fiscal and billing evidence is never attributed to a counter unless its source retains that scope.</p>
         </form>
+
+        @if($report['counter'])
+            @php($counter = $report['counter'])
+            <section class="space-y-2 rounded-lg border p-4" aria-labelledby="counter-evidence-heading">
+                <h2 id="counter-evidence-heading" class="text-lg font-semibold">Selected counter · {{ $counter['label'] }}</h2>
+                <p><strong>{{ $counter['state'] }}</strong> · {{ $counter['reason'] }}</p>
+                <dl class="grid gap-2 text-sm sm:grid-cols-2">
+                    <div><dt>Agent version</dt><dd>{{ $counter['agent_version'] ?? 'No Data' }}</dd></div>
+                    <div><dt>Last signal</dt><dd>{{ $counter['last_signal_at'] ?? 'No Data' }}</dd></div>
+                    <div><dt>Assigned receipt printer</dt><dd>{{ $counter['assigned_receipt_printer'] ?? 'No Data' }}</dd></div>
+                    <div><dt>Reported printers</dt><dd>{{ $counter['reported_printer_count'] }} · {{ $counter['printers_reported_at'] ?? 'No Data' }}</dd></div>
+                    <div class="sm:col-span-2"><dt>Last print attempt in range</dt><dd>
+                        @if($counter['last_print_attempt'])
+                            {{ $counter['last_print_attempt']['status'] }} · {{ $counter['last_print_attempt']['at'] }} · attempts {{ $counter['last_print_attempt']['attempts'] }} · {{ $counter['last_print_attempt']['target_printer'] ?? 'target unavailable' }}
+                        @else
+                            No Data
+                        @endif
+                    </dd></div>
+                </dl>
+                <p class="text-sm">Saved printer and job evidence does not prove physical paper output.</p>
+            </section>
+        @endif
 
         <section class="space-y-3" aria-labelledby="stored-evidence-heading">
             <h2 id="stored-evidence-heading" class="text-lg font-semibold">Stored evidence</h2>

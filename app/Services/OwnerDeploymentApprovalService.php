@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 class OwnerDeploymentApprovalService
 {
     public const REPOSITORY = 'jawadrao5555-alt/taxnest';
-    public const TRUSTED_HEAD_BRANCH_PREFIXES = ['cursor/', 'replit/'];
+    public const TRUSTED_HEAD_BRANCH_PREFIXES = ['cursor/', 'replit/', 'codex/'];
 
     public static function isTrustedHeadBranch(?string $ref): bool
     {

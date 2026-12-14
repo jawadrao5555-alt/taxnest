@@ -789,3 +789,282 @@ body.admin-themed main .tn-website-clients .tn-website-client-field {
     outline: 2px solid var(--tn-admin-text);
     outline-offset: 3px;
 }
+
+/* Saved admin_theme keys also select a shell layout. All presets share the
+   same authorized links, page controls, colour tokens and scroll containers. */
+.tn-admin-theme-picker label { display: block; color: #e2e8f0; font-size: .75rem; }
+.tn-admin-theme-picker select {
+    width: 100%; min-height: 2.75rem; margin-top: .2rem; padding-inline: .45rem;
+    border: 1px solid #94a3b8; border-radius: .4rem;
+    background: var(--tn-admin-rail); color: #fff; color-scheme: dark;
+}
+.tn-admin-account > div { flex-wrap: wrap; gap: .25rem; }
+.tn-admin-account > div > div { min-width: 0; overflow-wrap: anywhere; }
+.tn-admin-account a { color: #e2e8f0; text-decoration: underline; text-underline-offset: .2em; }
+.tn-admin-theme-picker select:focus-visible, .tn-admin-drawer-close:focus-visible,
+.tn-admin-account :is(a,button):focus-visible {
+    outline: 3px solid #fcd34d; outline-offset: 2px;
+}
+.tn-admin-skip {
+    position: fixed; top: .5rem; left: .5rem; z-index: 60;
+    transform: translateY(-180%); padding: .6rem 1rem;
+    background: #fff; color: #18212f; border: 2px solid currentColor;
+}
+.tn-admin-skip:focus { transform: none; }
+.tn-admin-drawer-close { display: none; }
+
+/* Directory: a two-column index with group labels spanning both columns. */
+[data-admin-theme="emerald"] .tn-admin-sidebar nav {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: max-content; align-content: start; gap: .35rem;
+}
+[data-admin-theme="emerald"] .tn-admin-sidebar nav > :is(p,div) { grid-column: 1 / -1; }
+[data-admin-theme="emerald"] .tn-admin-sidebar nav > a {
+    margin: 0; padding-inline: .5rem; gap: .4rem; overflow-wrap: anywhere;
+    border: 1px solid var(--tn-admin-rail-line);
+}
+[data-admin-theme="emerald"] .tn-admin-sidebar nav svg { flex-shrink: 0; }
+
+/* Ledger: a narrow, dense list and an aligned, high-density page header. */
+[data-admin-theme="amber"] .tn-admin-sidebar nav > a {
+    min-height: 2.1rem; padding-block: .35rem; margin-block: 0;
+    border-bottom: 1px solid var(--tn-admin-rail-line); border-radius: 0 !important;
+}
+[data-admin-theme="amber"] .tn-admin-workspace-header { min-height: 3.2rem; padding-block: .55rem; }
+[data-admin-theme="amber"] .tn-admin-brand { padding-block: .7rem; }
+
+@media (min-width: 1024px) {
+    [data-admin-theme="emerald"] .tn-admin-sidebar { width: clamp(18rem, 25vw, 23rem); }
+    [data-admin-theme="amber"] .tn-admin-sidebar { width: 14rem; }
+
+    /* Top navigation: use the original scrollable links, including on zoom. */
+    [data-admin-theme="cyan"] .tn-admin-shell { flex-direction: column; }
+    [data-admin-theme="cyan"] .tn-admin-sidebar {
+        display: grid; width: 100%; height: auto;
+        grid-template-columns: minmax(8rem, 1fr) auto auto;
+        grid-template-areas: "brand picker account" "nav nav nav";
+        flex: none; align-items: center;
+    }
+    [data-admin-theme="cyan"] .tn-admin-brand { grid-area: brand; padding-block: .5rem; }
+    [data-admin-theme="cyan"] .tn-admin-theme-picker { grid-area: picker; }
+    [data-admin-theme="cyan"] .tn-admin-account { grid-area: account; max-width: 23rem; }
+    [data-admin-theme="cyan"] .tn-admin-sidebar nav {
+        grid-area: nav; display: flex; align-items: center; overflow: auto;
+        white-space: nowrap; min-width: 0; gap: .35rem; padding-block: .4rem;
+    }
+    [data-admin-theme="cyan"] .tn-admin-sidebar nav > * { flex: none; margin: 0; }
+    [data-admin-theme="cyan"] .tn-admin-sidebar nav > p { padding-block: 0; }
+
+    /* Right rail and floating workspace retain the same DOM and route guards. */
+    [data-admin-theme="rose"] .tn-admin-shell { flex-direction: row-reverse; }
+    [data-admin-theme="rose"] .tn-admin-sidebar { border-left: 1px solid var(--tn-admin-rail-line); }
+    [data-admin-theme="purple"] .tn-admin-shell { padding: .75rem; gap: .75rem; }
+    [data-admin-theme="purple"] .tn-admin-sidebar { width: 15.5rem; border-radius: 1.25rem; overflow: hidden; }
+    [data-admin-theme="purple"] .tn-admin-workspace {
+        border: 1px solid var(--tn-admin-line); border-radius: 1.25rem; overflow: hidden;
+        box-shadow: var(--tn-admin-shadow);
+    }
+}
+@media (max-width: 1023px) {
+    .tn-admin-sidebar { top: 0; left: 0; max-width: calc(100vw - 2.5rem); }
+    .tn-admin-sidebar:not([data-open="true"]) { visibility: hidden; }
+    .tn-admin-drawer-close {
+        display: grid; place-items: center; position: absolute; right: .35rem; top: .35rem;
+        min-width: 2.75rem; min-height: 2.75rem; color: white; font-size: 1.4rem;
+    }
+    .tn-admin-brand { padding-right: 3.1rem; }
+    [data-admin-theme="emerald"] .tn-admin-sidebar { width: 23rem; }
+    [data-admin-theme="cyan"] .tn-admin-sidebar {
+        width: 100%; max-width: none; height: min(82dvh, 40rem);
+        border-radius: 0 0 1rem 1rem;
+    }
+    [data-admin-theme="rose"] .tn-admin-sidebar { left: auto; right: 0; }
+    [data-admin-theme="amber"] .tn-admin-sidebar { width: 15rem; }
+    [data-admin-theme="purple"] .tn-admin-sidebar {
+        top: .5rem; left: .5rem; height: calc(100dvh - 1rem); border-radius: 1rem;
+    }
+}
+@media (max-height: 31rem) {
+    /* Short and zoomed windows must still expose every link and account action. */
+    .tn-admin-sidebar { overflow-y: auto !important; }
+    .tn-admin-sidebar nav { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .tn-admin-sidebar { transition: none; }
+}
+
+/* Live Ops reports must carry their foreground and surface together. */
+.tn-ops-report {
+    --ops-edge:#64748b; --ops-link:#3730a3; --ops-good:#065f46;
+    --ops-warn:#78350f; --ops-bad:#991b1b; --ops-good-bg:#ecfdf5;
+    --ops-warn-bg:#fffbeb; --ops-bad-bg:#fef2f2;
+    background:var(--tn-surface); color:var(--tn-ink); color-scheme:light;
+}
+html.dark .tn-ops-report {
+    --ops-edge:#94a3b8; --ops-link:#c7d2fe; --ops-good:#a7f3d0;
+    --ops-warn:#fde68a; --ops-bad:#fecaca; --ops-good-bg:#082f25;
+    --ops-warn-bg:#3d2807; --ops-bad-bg:#3f1720; color-scheme:dark;
+}
+.tn-ops-report .tn-ops-muted { color:var(--tn-muted); }
+.tn-ops-report .tn-ops-link { color:var(--ops-link); }
+.tn-ops-report :is(.tn-ops-good,.tn-ops-status-good) { color:var(--ops-good); }
+.tn-ops-report :is(.tn-ops-warn,.tn-ops-status-warn) { color:var(--ops-warn); }
+.tn-ops-report :is(.tn-ops-bad,.tn-ops-status-bad) { color:var(--ops-bad); }
+.tn-ops-report .tn-ops-status-good { background:var(--ops-good-bg); }
+.tn-ops-report .tn-ops-status-warn { background:var(--ops-warn-bg); }
+.tn-ops-report .tn-ops-status-bad { background:var(--ops-bad-bg); }
+.tn-ops-report :is(.tn-ops-line,.tn-ops-inset,.tn-ops-status-good,.tn-ops-status-warn,.tn-ops-status-bad) { border-color:var(--ops-edge); }
+.tn-ops-report .tn-ops-inset { background:var(--tn-canvas); color:var(--tn-ink); }
+.tn-ops-report :is(input,select,textarea,option) { color:var(--tn-ink); background:var(--tn-surface); }
+/* Match the shared input selector specificity so its pale edge cannot override this report. */
+.tn-ops-report input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+.tn-ops-report :is(select,textarea) {
+    border:1px solid var(--ops-edge);
+}
+.tn-ops-report :is(input,textarea)::placeholder { color:var(--tn-muted); opacity:1; }
+.tn-ops-report .tn-ops-action { color:#fff; background:#4338ca; }
+.tn-ops-report :is(a,button,summary,input,select,textarea):focus-visible { outline:3px solid var(--tn-focus); outline-offset:2px; }
+
+/* Opt-in Admin review surfaces (#638). Pair functional ink with the surface
+   that actually paints behind it. Sidebar, Live Ops, and tenant UIs are out
+   of scope. State labels stay visible independently of hue. */
+body.admin-themed main [data-admin-readable] {
+    --tn-review-ink: var(--tn-admin-text);
+    --tn-review-muted: #475569;
+    --tn-review-link: #1e40af;
+    color: var(--tn-review-ink);
+}
+.dark body.admin-themed main [data-admin-readable] {
+    --tn-review-muted: #cbd5e1;
+    --tn-review-link: #bfdbfe;
+}
+/* These panels stay dark in all presets; define nested tokens rather than
+   inheriting pale labels onto the canvas or light labels into a dark card. */
+body.admin-themed main [data-admin-readable="package-requests"],
+body.admin-themed main [data-admin-readable] :is(.bg-gray-900, .bg-gray-950, .bg-gray-800, [class~="bg-gray-800/60"], [class~="bg-gray-800/80"]):not(.tn-company-panel, .tn-company-panel *) {
+    --tn-review-ink: #f8fafc;
+    --tn-review-muted: #cbd5e1;
+    --tn-review-link: #bfdbfe;
+    color: var(--tn-review-ink);
+}
+body.admin-themed main [data-admin-readable="package-requests"] {
+    background-color: var(--tn-admin-legacy-panel);
+    border-radius: var(--tn-admin-radius);
+}
+/* The shared table stylesheet sets ink directly on th; the dark panel's
+   header must use the same readable palette rather than inheriting via thead. */
+body.admin-themed main [data-admin-readable="package-requests"] thead th {
+    background-color: var(--tn-admin-legacy-raised);
+    color: var(--tn-review-ink);
+}
+body.admin-themed main [data-admin-readable] :is([class~="bg-gray-800/60"], [class~="bg-gray-800/80"]):not(.tn-company-panel *) {
+    background-color: var(--tn-admin-legacy-raised) !important;
+}
+/* White cards inside the Medicine and Madadgar pages switch with the mode,
+   so retain light tokens until their own dark surface class is active. */
+.dark body.admin-themed main [data-admin-readable] [class~="dark:bg-gray-800"] {
+    --tn-review-ink: #f8fafc;
+    --tn-review-muted: #cbd5e1;
+    --tn-review-link: #bfdbfe;
+}
+body.admin-themed main [data-admin-readable] :is(.text-gray-400, .text-gray-500, .text-gray-600, [class~="dark:text-gray-400"]):not(.tn-company-panel *) {
+    color: var(--tn-review-muted) !important;
+}
+body.admin-themed main [data-admin-readable] :is(.text-gray-200, .text-gray-300, .text-gray-100, p.text-white):not(.tn-company-panel *) {
+    color: var(--tn-review-ink) !important;
+}
+body.admin-themed main [data-admin-readable] :is(a.text-indigo-300, a.text-indigo-400, a.text-blue-300):not(.tn-company-panel *) {
+    color: var(--tn-review-link) !important;
+    text-underline-offset: .16em;
+}
+body.admin-themed main [data-admin-readable] a[class~="bg-emerald-600"].text-white {
+    background-color: #047857 !important;
+    color: #fff !important;
+}
+body.admin-themed main [data-admin-readable] :is(a, button).bg-blue-600.text-white {
+    background-color: #1d4ed8;
+}
+body.admin-themed main [data-admin-readable] :is(a, button).bg-blue-600.text-white:hover {
+    background-color: #1e40af;
+}
+
+/* A tint is a surface, not merely text decoration. Using an opaque paired
+   foreground/background avoids low contrast when the underlying theme varies. */
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="suspended"], [class~="bg-red-900/10"], [class~="bg-red-900/15"],
+    [class~="bg-red-900/25"], [class~="bg-red-900/30"], [class~="bg-red-900/40"], [class~="bg-red-600/20"]
+) {
+    --tn-review-status-bg: #ffe4e6; --tn-review-status-ink: #881337; --tn-review-status-border: #be123c;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="pending"], [class~="bg-amber-900/10"], [class~="bg-amber-900/15"],
+    [class~="bg-amber-900/20"], [class~="bg-amber-900/30"], [class~="bg-amber-900/50"]
+) {
+    --tn-review-status-bg: #fef3c7; --tn-review-status-ink: #78350f; --tn-review-status-border: #92400e;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="approved"], [data-admin-company-state="active"], [class~="bg-emerald-900/10"],
+    [class~="bg-emerald-900/15"], [class~="bg-emerald-900/30"], [class~="bg-emerald-900/50"], [class~="bg-emerald-600/20"]
+) {
+    --tn-review-status-bg: #dcfce7; --tn-review-status-ink: #14532d; --tn-review-status-border: #166534;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state="rejected"], [class~="bg-gray-900/20"]
+) {
+    --tn-review-status-bg: #e2e8f0; --tn-review-status-ink: #1e293b; --tn-review-status-border: #475569;
+}
+body.admin-themed main [data-admin-readable="payment-proofs"] :is(
+    [class~="bg-violet-900/40"], [class~="bg-fuchsia-900/40"], [class~="bg-sky-900/40"]
+) {
+    --tn-review-status-bg: #e0e7ff; --tn-review-status-ink: #312e81; --tn-review-status-border: #4338ca;
+}
+body.admin-themed main [data-admin-readable] :is(
+    [data-admin-company-state], [class~="bg-red-900/10"], [class~="bg-red-900/15"], [class~="bg-red-900/25"],
+    [class~="bg-red-900/30"], [class~="bg-red-900/40"], [class~="bg-red-600/20"], [class~="bg-amber-900/10"],
+    [class~="bg-amber-900/15"], [class~="bg-amber-900/20"], [class~="bg-amber-900/30"], [class~="bg-amber-900/50"],
+    [class~="bg-emerald-900/10"], [class~="bg-emerald-900/15"], [class~="bg-emerald-900/30"], [class~="bg-emerald-900/50"],
+    [class~="bg-emerald-600/20"], [class~="bg-gray-900/20"],
+    [class~="bg-violet-900/40"], [class~="bg-fuchsia-900/40"], [class~="bg-sky-900/40"]
+) {
+    --tn-review-ink: var(--tn-review-status-ink, #1e293b);
+    --tn-review-muted: var(--tn-review-status-ink, #1e293b);
+    --tn-review-link: var(--tn-review-status-ink, #1e293b);
+    color: var(--tn-review-ink) !important;
+    background-color: var(--tn-review-status-bg, #e2e8f0) !important;
+    border-color: var(--tn-review-status-border, #475569) !important;
+}
+/* Operations text inside a health card must use the paired state ink even
+   when Alpine updates the legacy tone class in place. */
+body.admin-themed main [data-admin-readable="system-control"] :is(
+    [class~="bg-red-900/15"], [class~="bg-amber-900/10"], [class~="bg-emerald-900/10"], [class~="bg-red-900/10"], [class~="bg-gray-900/20"]
+) :is(p, code, span:not([class*="bg-"])) {
+    color: var(--tn-review-ink) !important;
+}
+
+body.admin-themed main [data-admin-readable] :is(input, select, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"]) {
+    background: #fff !important;
+    color: #0f172a !important;
+    border: 1px solid #64748b !important;
+    color-scheme: light;
+}
+.dark body.admin-themed main [data-admin-readable] :is(input, select, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"]) {
+    background: #0f172a !important;
+    color: #f8fafc !important;
+    border-color: #94a3b8 !important;
+    color-scheme: dark;
+}
+/* Match the field surface even when a legacy dark utility also styles its
+   placeholder. Explicit ink avoids Chromium treating currentColor as a
+   keyword when the contrast probe reads the rendered pseudo-element. */
+body.admin-themed main [data-admin-readable] :is(input, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"])::placeholder {
+    color: #475569 !important;
+    opacity: 1;
+}
+.dark body.admin-themed main [data-admin-readable] :is(input, textarea):not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [type="range"])::placeholder {
+    color: #cbd5e1 !important;
+}
+body.admin-themed main [data-admin-readable] :is(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid #0f172a !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px #f8fafc !important;
+}

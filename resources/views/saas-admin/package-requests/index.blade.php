@@ -1,5 +1,5 @@
 <x-admin-layout>
-    <section class="p-4 sm:p-6 max-w-6xl mx-auto text-gray-100">
+    <section class="p-4 sm:p-6 max-w-6xl mx-auto text-gray-100" data-admin-readable="package-requests">
         <h1 class="text-2xl font-bold mb-4">Signup package requests</h1>
         <nav aria-label="Request status" class="flex flex-wrap gap-2 mb-5">
             @foreach(['pending', 'approved', 'rejected', 'all'] as $filter)

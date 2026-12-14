@@ -10272,6 +10272,7 @@ class FbrPosController extends Controller
         }
 
         $baseQuery = FbrPosTransaction::where('company_id', $companyId)
+            ->where(fn ($q) => \App\Services\TaxNestConnect\NativeCollectionBinding::excludeBound($q))
             ->whereNull('fbr_invoice_number')
             ->where(function ($q) {
                 $q->whereNull('invoice_mode')->orWhere('invoice_mode', '!=', 'local');
@@ -10341,6 +10342,7 @@ class FbrPosController extends Controller
         if (!$isManual) {
             $capCheck = FbrPosTransaction::where('company_id', $companyId)
                 ->where('id', $id)
+                ->where(fn ($q) => \App\Services\TaxNestConnect\NativeCollectionBinding::excludeBound($q))
                 ->whereNull('fbr_invoice_number')
                 ->whereIn('fbr_status', ['failed', 'offline', 'pending'])
                 ->where(function ($q) {
@@ -10373,6 +10375,7 @@ class FbrPosController extends Controller
         // only returns IN ('failed','offline','pending')), so this path is manual-only.
         $claimQuery = FbrPosTransaction::where('company_id', $companyId)
             ->where('id', $id)
+            ->where(fn ($q) => \App\Services\TaxNestConnect\NativeCollectionBinding::excludeBound($q))
             ->whereNull('fbr_invoice_number')
             ->whereNull('fbr_submission_hash')
             ->whereIn('fbr_status', ['failed', 'offline', 'pending', 'config_error'])

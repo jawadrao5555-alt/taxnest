@@ -72,7 +72,7 @@ class EligibleDeploymentPullRequestService
         $this->availabilityWarning = null;
         $response = app(DeploymentGitHubReader::class)->get('pulls/'.$number, 'pull_request');
         if (! $this->basicEligibility($response->json())) {
-            throw new \InvalidArgumentException('Pull request is not an eligible open cursor/* or replit/* release.');
+            throw new \InvalidArgumentException('Pull request is not an eligible open cursor/*, replit/* or codex/* release.');
         }
 
         $pr = $response->json();

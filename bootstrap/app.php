@@ -29,6 +29,7 @@ return Application::configure(basePath: dirname(__DIR__))
             __DIR__.'/../routes/web.php',
             __DIR__.'/../routes/website-clients.php',
             __DIR__.'/../routes/upcoming-products.php',
+            __DIR__.'/../routes/connect-developer.php',
         ],
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
@@ -42,6 +43,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // host's remoteip layer already restored it — spoof-safe either way).
         // Must run BEFORE TrustProxies / everything else.
         $middleware->prepend(\App\Http\Middleware\TrustCloudflare::class);
+        $middleware->prepend(\App\Http\Middleware\ConnectPrivateReceiptIngress::class);
         // Trust proxies for PROTO only — deliberately NOT X-Forwarded-For/
         // Host/Port/Prefix. Client IP must come from REMOTE_ADDR alone
         // (TrustCloudflare sets it for Cloudflare traffic), and host/port/
@@ -61,7 +63,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // Slow-request telemetry: near-zero overhead on fast requests; logs
         // >2s requests to storage/logs/slow-requests-*.log in terminate().
         $middleware->append(\App\Http\Middleware\SlowRequestLogger::class);
-        $middleware->validateCsrfTokens(except: [
+        $middleware->preventRequestForgery(except: [
             'pos/*',
             'api/agent/*',
             'api/rider-app/*',
@@ -95,10 +97,13 @@ return Application::configure(basePath: dirname(__DIR__))
             'feature' => \App\Http\Middleware\FeatureEnabled::class,
         ]);
 
+        $middleware->web(prepend: [\App\Http\Middleware\PublicDomainTrial::class]);
+
         // VIEW-ONLY "View as Company" enforcement. Must sit on the web group (runs
         // AFTER StartSession) — a global append would run before sessions boot and
         // silently no-op.
         $middleware->web(append: [
+            \App\Http\Middleware\ConnectPosCsrf::class,
             \App\Http\Middleware\RestoreSessionBoundary::class,
             \App\Http\Middleware\CanonicalGuestEntry::class,
             \App\Http\Middleware\CompanySessionGeneration::class,
@@ -118,7 +123,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['sandbox_token', 'production_token', 'fbr_pos_token', 'fbr_access_code']);
+        $exceptions->dontFlash(['sandbox_token', 'production_token', 'fbr_pos_token', 'fbr_access_code', 'developer_code', 'developer_email', 'workspace_id']);
         // ── DB unreachable (shared-host MySQL blips) → friendly fail-fast page ──
         // ONLY connection failures are intercepted (DatabaseDown gate); every
         // ordinary query error returns null here and keeps default handling.

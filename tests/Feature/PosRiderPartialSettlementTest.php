@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Tests\TestCase;
+use App\Models\PosRiderSettlement;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -66,6 +67,7 @@ class PosRiderPartialSettlementTest extends TestCase
             // Task 525 columns
             $table->decimal('outstanding_after', 12, 2)->nullable();
             $table->text('allocation')->nullable();
+            $table->text('scope_snapshot')->nullable();
             $table->string('panel', 10)->nullable();
             $table->timestamps();
         });
@@ -320,6 +322,10 @@ class PosRiderPartialSettlementTest extends TestCase
         $this->assertSame(200.0, (float) $this->tx($selected)->rider_partial_paid);
         $this->assertNull($this->tx($selected)->rider_settlement_id);
         $this->assertSame(0.0, (float) $this->tx($unselected)->rider_partial_paid);
+        $snapshot = PosRiderSettlement::firstOrFail()->scope_snapshot;
+        $this->assertSame(2, $snapshot['open_bill_count']);
+        $this->assertSame(1, $snapshot['selected_bill_count']);
+        $this->assertSame('selected', $snapshot['selection_mode']);
     }
 
     // ── 7. FBR twin ──────────────────────────────────────────────────────────

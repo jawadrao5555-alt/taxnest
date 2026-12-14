@@ -1,3 +1,4 @@
+import { verifyAdminShellLayouts, verifyAdminShellWorkflowPages } from './lib/admin-shell-layouts.mjs';
 import { verifyAdminControlContrast } from './lib/admin-controls-contrast.mjs';
 import {pilotFiscalControlWorkflow} from './lib/pilot-fiscal-control-browser.mjs';
 import { prospectivePolicyWorkflow } from './lib/prospective-policy-browser.mjs';
@@ -8,6 +9,7 @@ import { aiUsageWorkflow } from './lib/ai-usage-browser.mjs';
 import { privateProfileWorkflow } from './lib/private-profile-browser.mjs';
 import { initializeSyntheticPixels } from './lib/synthetic-pixel-capture.mjs';
 import { madadgarReadWorkflow } from './lib/madadgar-read-browser.mjs';
+import { verifyUrduTutorial } from './lib/tutorial-playback-browser.mjs';
 import { greetingTutorialWorkflow } from './lib/greeting-tutorial-browser.mjs';
 import { diInventoryWorkflow } from './lib/di-inventory-browser.mjs';
 import { reviewedDeviceProofWorkflow } from './lib/reviewed-device-proof-browser.mjs';
@@ -84,7 +86,7 @@ async function dismissOverlay(overlay, action, label, hiddenTimeout=5000) {
   await overlay.waitFor({state:'hidden',timeout:hiddenTimeout});
   return true;
 }
-async function dismiss(page) {
+async function dismiss(page, { handleDayClose = true } = {}) {
   // Announcement and survey components are mounted after the initial Alpine tick.
   await page.waitForTimeout(350);
   for (let i=0;i<8;i++) {
@@ -111,7 +113,7 @@ async function dismiss(page) {
     if (await dismissOverlay(pra,pra.locator('button').last(),'PRA announcement')) { await page.waitForTimeout(250); continue; }
     // The pending-day check is asynchronous and may finish after Alpine mounts.
     const dayClose = page.locator('[x-data="dayClosePendingPopup()"]').first();
-    if (await dayClose.count() && await page.evaluate(() => navigator.onLine)) {
+    if (handleDayClose && await dayClose.count() && await page.evaluate(() => navigator.onLine)) {
       await page.waitForFunction(() =>
         performance.getEntriesByName(new URL('/pos/api/day-close-pending', location.href).href).length > 0,
         null, { timeout: 5000 });
@@ -130,6 +132,30 @@ async function waitForOperationalSurface(page) {
     { timeout: 15000 },
   ).catch(() => {});
   await page.waitForTimeout(300);
+}
+// The checkout tests may span a business-day cutoff or retain prior-day fixture
+// sales. Wait for the actual POS state and follow its ordinary "Later" action.
+async function openPraSale(page) {
+  const [pendingResponse] = await Promise.all([
+    page.waitForResponse(response => response.url() === baseUrl+'/pos/api/day-close-pending'
+      && response.request().method() === 'GET', {timeout:15000}),
+    page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'}),
+  ]);
+  if (!pendingResponse.ok()) throw Error('Day Close status could not be checked: '+pendingResponse.status());
+  const pending = await pendingResponse.json();
+  await waitForOperationalSurface(page);
+  // The response below owns the Day Close assertion and its single Later click.
+  await dismiss(page, { handleDayClose: false });
+  const overlay = page.locator('[x-data="dayClosePendingPopup()"]');
+  if (pending.pending && pending.can_close) {
+    await overlay.waitFor({state:'visible'});
+    const later = overlay.locator(`xpath=.//button[@*[name()="@click"]="laterDismiss()"]`);
+    if (!await dismissOverlay(overlay,later,'Prior business day reminder')) {
+      throw Error('Prior business day reminder disappeared without a cashier action');
+    }
+  } else {
+    await overlay.waitFor({state:'hidden'});
+  }
 }
 async function openMobileCart(page, v, markers = []) {
   if (v.width >= 768 || !markers.includes('Current Order')) return;
@@ -1058,10 +1084,24 @@ async function notificationWorkflow(page, t, v, diagnostics) {
   if(!ack.ok()||!(await ack.json()).ok)throw new Error('notification retry was not acknowledged by the real server');
   await modal.waitFor({state:'hidden',timeout:5000});
   }
+  if(panel!=='di'){
+    await page.reload({waitUntil:'domcontentloaded'});
+    await waitForOperationalSurface(page);
+  }
+  const prospective=page.locator('[data-tn-auto-popup]:visible');
+  await prospective.getByRole('heading',{name:'Synthetic new routine '+panel,exact:true}).waitFor();
+  const prospectiveId=Number(await prospective.getAttribute('data-tn-auto-popup'));
+  const [prospectiveAck]=await Promise.all([
+    page.waitForResponse(r=>r.url()===expectedFailureUrl && r.request().method()==='POST'),
+    prospective.locator('button').last().click(),
+  ]);
+  if(!prospectiveAck.ok() || !(await prospectiveAck.json()).ok
+      || prospectiveAck.request().postDataJSON().update_id!==prospectiveId)throw new Error('new popup did not persist its own acknowledgement');
+  await prospective.waitFor({state:'hidden'});
   for(let refresh=0;refresh<2;refresh++){
     await page.reload({waitUntil:'domcontentloaded'});
     await waitForOperationalSurface(page);
-    if(await page.locator('[x-show="wnOpen"]:visible').count())throw new Error('refresh reopened an acknowledged featured notice or routine queue');
+    if(await page.locator('[x-show="wnOpen"]:visible, [data-tn-auto-popup]:visible').count())throw new Error('refresh replayed an acknowledged notice or a historical unread notice');
     await page.locator('[data-tn-topnav-control="notification"]').first().click();
     const bell=page.locator('[x-show="bellOpen"]:visible').first();
     await bell.waitFor({state:'visible',timeout:5000});
@@ -1344,6 +1384,7 @@ async function liveOpsReadability(page,t,v) {
   await page.goto(baseUrl+'/admin/live-ops',{waitUntil:'domcontentloaded'});
   const root=page.locator('.tn-live-ops');
   await root.waitFor({state:'attached'});
+  await verifyAdminShellLayouts(page, v.width);
   const saved=await page.evaluate(()=>({theme:getAdminTheme(),dark:document.documentElement.classList.contains('dark')}));
   try {
     for(const theme of ['indigo','emerald','cyan','rose','amber','purple'])for(const dark of [false,true]) {
@@ -1355,7 +1396,7 @@ async function liveOpsReadability(page,t,v) {
         const lum=c=>c.map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
         const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
         const errors=[];
-        const controls=root.querySelectorAll('.bg-gray-900 :is(label,p,li,input,select,option,textarea,button)');
+        const controls=root.querySelectorAll('h2, label, input, select, option, textarea, button, .bg-gray-900 :is(p, li)');
         if(!controls.length)throw new Error('Live Ops readability sample is empty');
         for(const el of controls) {
           if(el.tagName!=='OPTION'&&!el.getClientRects().length)continue;
@@ -1377,6 +1418,56 @@ async function liveOpsReadability(page,t,v) {
     await saveEvidenceScreenshot(page,'rc-'+v.width+'-live-ops-readability');
     pass(t.name+'/'+v.width+': actual read-only Live Ops cards, controls, options and placeholders >=4.5 across six themes/two modes; descriptive empty states');
   } finally {await page.evaluate(({theme,dark})=>{applyAdminTheme(theme);document.documentElement.classList.toggle('dark',dark);},saved);}
+}
+
+async function liveOpsDiagnosticReadability(page,t,v) {
+  await page.locator('.tn-live-ops').getByRole('button',{name:'Run Daily Ops',exact:true}).click();
+  const report=page.locator('.tn-ops-report');
+  await report.getByRole('heading',{name:'Diagnostic report',exact:true}).waitFor();
+  await report.getByRole('heading',{name:'Daily Ops at a glance',exact:true}).waitFor();
+  const saved=await page.evaluate(()=>({theme:getAdminTheme(),dark:document.documentElement.classList.contains('dark')}));
+  const mobile=v.width<1024, nav=page.locator('#admin-navigation'), picker=page.locator('#admin-theme-picker');
+  try {
+    for(const theme of ['indigo','emerald','cyan','rose','amber','purple']) {
+      if(mobile)await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+      await picker.selectOption(theme);
+      await page.waitForFunction(name=>document.documentElement.dataset.adminTheme===name,theme);
+      if(mobile&&await nav.getByRole('button',{name:'Close navigation',exact:true}).isVisible())await nav.getByRole('button',{name:'Close navigation',exact:true}).click();
+      for(const dark of [false,true]) {
+        await page.evaluate(d=>document.documentElement.classList.toggle('dark',d),dark);
+        const errors=await report.evaluate(root=>{
+          const rgb=s=>{const m=s.match(/^rgba?\(([^)]+)\)$/);if(!m)throw new Error('Unsupported report colour '+s);const c=m[1].split(/[, /]+/).map(Number);return [...c.slice(0,3),c[3]??1];};
+          const over=(a,b)=>a.slice(0,3).map((x,i)=>x*a[3]+b[i]*(1-a[3]));
+          const bg=el=>{const chain=[];for(let p=el;p;p=p.parentElement)chain.unshift(p);let c=[255,255,255];for(const p of chain)c=over(rgb(getComputedStyle(p).backgroundColor),c);return c;};
+          const lum=c=>c.map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
+          const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
+          const errors=[];let sampled=0;
+          for(const el of root.querySelectorAll('h1,h2,h3,summary,label,input,select,option,textarea,button,a,p,li,dt,dd,th,td,span,pre')) {
+            if(el.tagName!=='OPTION'&&!el.getClientRects().length)continue;
+            if(!el.matches('input,select,option,textarea')&&![...el.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim()))continue;
+            sampled++;
+            const cs=getComputedStyle(el),back=bg(el),ratio=contrast(over(rgb(cs.color),back),back);
+            if(ratio<4.5)errors.push(el.tagName+' text '+ratio.toFixed(2));
+            if(el.placeholder&&contrast(over(rgb(getComputedStyle(el,'::placeholder').color),back),back)<4.5)errors.push(el.tagName+' placeholder');
+            if(el.matches('input,select,textarea')&&!el.disabled&&(parseFloat(cs.borderTopWidth)<1||contrast(over(rgb(cs.borderTopColor),bg(el.parentElement)),bg(el.parentElement))<3))errors.push(el.tagName+' border');
+          }
+          if(sampled<10)throw new Error('Diagnostic contrast sample incomplete: '+sampled);
+          return errors;
+        });
+        if(errors.length)throw new Error('Diagnostic contrast '+theme+'/'+dark+': '+errors.join('; '));
+        const back=report.getByRole('link',{name:'Back',exact:true});
+        await page.keyboard.press('Tab');
+        await back.focus();
+        if(!await back.evaluate(el=>{const s=getComputedStyle(el);return s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>=2;}))throw new Error('Diagnostic Back keyboard focus is not visible');
+        await checkUsability(page,t,new URL(page.url()).pathname,v);
+      }
+    }
+    await saveEvidenceScreenshot(page,'rc-'+v.width+'-live-ops-diagnostic-readability');
+    pass(t.name+'/'+v.width+': actual Daily Ops report text, control edges and keyboard focus across six themes/two modes');
+  } finally {
+    await page.evaluate(({theme,dark})=>{applyAdminTheme(theme);document.documentElement.classList.toggle('dark',dark);},saved);
+    if(mobile&&await nav.getByRole('button',{name:'Close navigation',exact:true}).isVisible())await nav.getByRole('button',{name:'Close navigation',exact:true}).click();
+  }
 }
 
 async function liveOpsProductDiagnostics(page, t, v) {
@@ -1571,6 +1662,12 @@ async function workflow(page,t,v,diagnostics) {
   if(t.expenseCases)return platformExpenseWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
   if(t.diReadCases)return diBoundedReadWorkflow(page,t,v,{baseUrl,login,loopback,saveEvidenceScreenshot,pass});
   if(t.privateProfileCases)return privateProfileWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
+  if (t.tutorialPlayback) {
+    await page.goto(baseUrl+t.paths[0]+'?q='+encodeURIComponent(t.tutorialPlayback), {waitUntil:'domcontentloaded'});
+    await dismiss(page);
+    await verifyUrduTutorial(page, t.tutorialPlayback, () => saveEvidenceScreenshot(page, t.name+'-'+v.width));
+    return pass(t.name+'/'+v.width+': synthetic video played with an active Urdu cue');
+  }
   if(t.greetingCases)return greetingTutorialWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.diInventoryCases)return diInventoryWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.restoreSessionBoundary)return restoreSessionBoundaryWorkflow(page,t,v,{baseUrl,login,saveEvidenceScreenshot,pass});
@@ -1586,6 +1683,8 @@ async function workflow(page,t,v,diagnostics) {
   if(t.riderRealtime)return riderRealtimeWorkflow(page,t,v);
   if(t.liveOpsReadability) {
     await liveOpsReadability(page,t,v);
+    await liveOpsDiagnosticReadability(page,t,v);
+    await verifyAdminShellWorkflowPages(page, v.width, baseUrl);
     return liveOpsProductDiagnostics(page,t,v);
   }
   if (t.companyDirectoryContrast) {
@@ -1723,7 +1822,7 @@ async function workflow(page,t,v,diagnostics) {
     pass(`${t.name}/${v.width}: all 13 cards opened, returned, filtered, exported and isolated invoice PDFs previewed/downloaded`);
     return;
   }
-  if(t.b02Deal)return b02DealWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
+  if(t.b02Deal)return b02DealWorkflow(page,t,v,{baseUrl,openPraSale,dismiss,saveEvidenceScreenshot,pass});
   if(t.deliveryCredit)return deliveryCreditWorkflow(page,t,v,{baseUrl,login,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
   if(t.reviewedDeviceProof)return reviewedDeviceProofWorkflow(page,t,v,{baseUrl,login,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
   if(t.cashierPolicy)return cashierPolicyWorkflow(page,t,v,{baseUrl,login,dismiss,waitForOperationalSurface,saveEvidenceScreenshot,pass,loopback});
@@ -1734,7 +1833,7 @@ async function workflow(page,t,v,diagnostics) {
   if(t.billingSelection)return billingSelectionWorkflow(page,t,v,{baseUrl,saveEvidenceScreenshot,pass});
   if(t.smartImport)return smartImportWorkflow(page,t,v);
   if(t.ingredientUnitAudit)return ingredientUnitAudit(page,t,v);
-  if (t.mixedFulfillment) return mixedFulfillmentWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,openMobileCart,saveEvidenceScreenshot,pass});
+  if (t.mixedFulfillment) return mixedFulfillmentWorkflow(page,t,v,{baseUrl,openPraSale,saveEvidenceScreenshot,pass});
   if (t.toastViewportWorkflow) return saleToastViewportWorkflow(page,t,v);
   if (t.tableOrderWorkflow) return tableOrderWorkflow(page,t,v);
   if (t.hotelSettingsWorkflow) return hotelSettingsWorkflow(page,t,v,diagnostics);

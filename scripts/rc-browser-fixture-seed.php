@@ -483,15 +483,16 @@ foreach ([1366, 390] as $width) {
     }
 }
 
+// Existing bell history does not represent a new publication during these unrelated navigation tests.
 foreach (['pos', 'fbr_pos'] as $audience) {
-    AppUpdate::create([
+    AppUpdate::withoutEvents(fn () => AppUpdate::create([
         'title' => "Synthetic {$audience} top navigation check",
         'points' => ['Browser fixture notification'],
         'audience' => $audience,
         'audience_family' => 'all',
         'type' => 'improvement',
         'is_published' => true,
-    ]);
+    ]));
 }
 
 $bulkRiderCompany = $company('Synthetic Bulk Rider Cash', 'bulk-rider@rc-browser.invalid', 'RCBULKRIDER', 'pos', [
@@ -556,9 +557,15 @@ $topSellingOrder = RestaurantOrder::create(['company_id' => $topSellingCompany->
 for ($i = 1; $i <= 16; $i++) {
     RestaurantOrderItem::create(['order_id' => $topSellingOrder->id, 'item_type' => 'manual', 'item_name' => 'Synthetic complete item '.$i, 'quantity' => $i, 'unit_price' => 100, 'subtotal' => $i * 100]);
 }
-$notificationDi = $company('Synthetic Notification DI', 'notification-di@rc-browser.invalid', 'RCNOTICEDI', 'di', ['sector_type' => 'Retail']);
+// Dedicated recipient categories keep the newly published fixtures out of other customer journeys.
+$noticePosSettings = ['business_category' => 'electronics', 'pos_type' => 'retail', 'pos_setup_completed' => true];
+$notificationPra = $company('Synthetic Notification PRA', 'notification-pra@rc-browser.invalid', 'RCNOTICEPRA', 'pos', $noticePosSettings);
+$notificationFbr = $company('Synthetic Notification FBR', 'notification-fbr@rc-browser.invalid', 'RCNOTICEFBR', 'fbrpos', $noticePosSettings + ['fbr_pos_enabled' => true]);
+$notificationDi = $company('Synthetic Notification DI', 'notification-di@rc-browser.invalid', 'RCNOTICEDI', 'di', ['sector_type' => 'Agriculture']);
 $notificationUsers = [];
-foreach (['pra' => $hotel, 'fbr' => $fiscal, 'di' => $notificationDi] as $panel => $noticeCompany) {
+foreach (['pra' => $notificationPra, 'fbr' => $notificationFbr, 'di' => $notificationDi] as $panel => $noticeCompany) {
+    $noticeAudience = ['pra' => 'pos', 'fbr' => 'fbr_pos', 'di' => 'di'][$panel];
+    $noticeCategories = [$panel === 'di' ? 'di_agriculture' : 'electronics'];
     foreach (['desktop', 'mobile', 'preflight-desktop', 'preflight-mobile'] as $viewport) {
         $account = $user($noticeCompany, 'Synthetic Notification '.$panel.' '.$viewport,
             'notice-'.$panel.'-'.$viewport.'@rc-browser.invalid', 'company_admin', 'pos_admin');
@@ -566,22 +573,27 @@ foreach (['pra' => $hotel, 'fbr' => $fiscal, 'di' => $notificationDi] as $panel 
         $notificationUsers[$panel][$viewport] = $account->email;
     }
     for ($i = 1; $i <= 7; $i++) {
-        AppUpdate::create([
+        AppUpdate::withoutEvents(fn () => AppUpdate::create([
             'title' => 'Synthetic routine '.$panel.' '.$i, 'points' => $i === 1
                 ? ['Reception notice', 'Build date packaging se aye gi; metadata na ho to unavailable bataya jaye ga.']
                 : ['Reception notice'],
-            'audience' => $panel === 'di' ? 'di' : ($panel === 'fbr' ? 'fbr_pos' : 'pos'),
-            'target_categories' => [$panel === 'di' ? 'di_retail' : ($panel === 'fbr' ? 'retail' : 'hotel')],
+            'audience' => $noticeAudience,
+            'target_categories' => $noticeCategories,
             'is_published' => true, 'is_featured' => false,
-        ]);
+        ]));
     }
+    AppUpdate::create([
+        'title' => 'Synthetic new routine '.$panel,
+        'points' => ['Published after the historical notifications'],
+        'audience' => $noticeAudience, 'target_categories' => $noticeCategories, 'is_published' => true,
+    ]);
     if ($panel === 'di') continue;
     foreach (['a', 'b'] as $receipt) {
         AppUpdate::create([
             'title' => 'Synthetic featured '.$panel, 'points' => ['Important reception notice',
                 'Build date packaging se aye gi; metadata na ho to unavailable bataya jaye ga.'],
-            'audience' => $panel === 'di' ? 'di' : ($panel === 'fbr' ? 'fbr_pos' : 'pos'),
-            'target_categories' => [$panel === 'di' ? 'di_retail' : ($panel === 'fbr' ? 'retail' : 'hotel')],
+            'audience' => $noticeAudience,
+            'target_categories' => $noticeCategories,
             'is_published' => true, 'is_featured' => true,
             'deployment_key' => sha1('synthetic-notification-'.$panel.'-'.$receipt),
         ]);
@@ -1188,9 +1200,19 @@ foreach ([1366, 390] as $width) {
 }
 // Keep synthetic media in existing disposable storage, never mutate committed public/videos.
 File::ensureDirectoryExists(storage_path('app/public/rc-browser-tutorials'));
-File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.mp4'), 'synthetic file placeholder; never played');
-File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.vtt'), "WEBVTT\n\n00:00.000 --> 00:01.000\nSynthetic caption fixture\n");
-\App\Models\TutorialVideo::create(['slug'=>'rc-onboarding-synthetic','product'=>'di','title'=>'Synthetic searchable guide','description'=>'Synthetic accessibility acceptance only','video_url'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.mp4','category'=>'shuruat','is_published'=>true,'show_public'=>true,'controls_applied'=>true,'caption_path'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.vtt','caption_language'=>'en','transcript'=>'Synthetic transcript only','release_version'=>'synthetic-build','reviewed_on'=>'2026-01-01']);
+File::copy(base_path('tests/Fixtures/media/tutorial-playback.webm'), storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.webm'));
+File::put(storage_path('app/public/rc-browser-tutorials/rc-onboarding-synthetic.vtt'),
+    "WEBVTT\n\nNOTE ".str_repeat('x', 8400)."\n\n00:00.000 --> 00:03.900\nیہ تربیتی ویڈیو ہے۔\n");
+foreach (['di'=>'Synthetic searchable guide', 'nestpos'=>'Synthetic PRA playback', 'fbrpos'=>'Synthetic FBR playback'] as $product=>$title) {
+    \App\Models\TutorialVideo::create([
+        'slug'=>'rc-onboarding-synthetic-'.$product, 'product'=>$product, 'title'=>$title,
+        'description'=>'Synthetic accessibility acceptance only', 'category'=>'shuruat',
+        'video_url'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.webm',
+        'caption_path'=>'/storage/rc-browser-tutorials/rc-onboarding-synthetic.vtt', 'caption_language'=>'ur',
+        'is_published'=>true, 'show_public'=>$product==='di', 'controls_applied'=>true,
+        'transcript'=>'Synthetic transcript only', 'release_version'=>'synthetic-build', 'reviewed_on'=>'2026-01-01',
+    ]);
+}
 // Synthetic state fixtures only: no fiscal transport is invoked or configured.
 $diInventoryCases=[];
 foreach ([1366,390] as $width) {
@@ -1422,6 +1444,12 @@ $fixture = [
             'paths' => ['/pos/printer-settings'], 'markers' => ['Delayed print queue', 'Synthetic delayed queue', 'No document; no print submitted', 'Accepted by Windows; paper not verified']],
         ['name' => 'hotel-owner', 'login' => $hotelOwner->email, 'password' => $password, 'loginPath' => '/pos/login', 'paths' => ['/pos/hotel'], 'markers' => ['Hotel front desk'], 'usableSelectors' => ['[data-hotel-desk-menu="1"] a[data-hotel-desk-link="checkin"]', '[data-hotel-reception-summary="1"]', '[data-hotel-room-check-in]']],
         ['name' => 'pra-topnav', 'login' => $hotelOwner->email, 'password' => $password, 'loginPath' => '/pos/login', 'paths' => ['/pos/invoice/create'], 'markers' => ['Current Order'], 'mainMarkers' => ['Current Order'], 'topNavPanel' => 'pra', 'topNavFactory' => 'restaurantPos'],
+        ['name'=>'tutorial-playback-public', 'login'=>$greetingCases[1366]['login'], 'password'=>$password, 'loginPath'=>'/login',
+            'paths'=>['/tutorials'], 'tutorialPlayback'=>'Synthetic searchable guide'],
+        ['name'=>'tutorial-playback-pra', 'login'=>$hotelOwner->email, 'password'=>$password, 'loginPath'=>'/pos/login',
+            'paths'=>['/pos/tutorials'], 'tutorialPlayback'=>'Synthetic PRA playback'],
+        ['name'=>'tutorial-playback-fbr', 'login'=>$fiscalUser->email, 'password'=>$password, 'loginPath'=>'/fbr-pos/login',
+            'paths'=>['/fbr-pos/tutorials'], 'tutorialPlayback'=>'Synthetic FBR playback'],
         ['name' => 'pra-inventory-navigation', 'login' => $inventoryOwner->email, 'password' => $password, 'loginPath' => '/pos/login', 'paths' => ['/pos/inventory'], 'markers' => ['Inventory Dashboard']],
         ['name' => 'pra-admin-view-topnav', 'login' => $admin->email, 'password' => $password, 'loginPath' => '/admin/login', 'submitPath' => "/admin/companies/{$hotel->id}", 'submitSelector' => 'form[action$="/impersonate"]:has(input[name="mode"][value="view"])', 'paths' => ['/pos/invoice/create'], 'markers' => ['Current Order'], 'mainMarkers' => ['Current Order'], 'topNavPanel' => 'pra', 'topNavFactory' => 'restaurantPos'],
         ['name' => 'pra-admin-manage-topnav', 'login' => $admin->email, 'password' => $password, 'loginPath' => '/admin/login', 'submitPath' => "/admin/companies/{$hotel->id}", 'submitSelector' => 'form[action$="/impersonate"]:has(input[name="mode"][value="full"])', 'paths' => ['/pos/invoice/create'], 'markers' => ['Current Order'], 'mainMarkers' => ['Current Order'], 'topNavPanel' => 'pra', 'topNavFactory' => 'restaurantPos'],

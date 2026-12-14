@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AdminUser;
+use App\Models\AppUpdate;
 use App\Models\FeatureSuggestion;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -513,69 +514,52 @@ class PraElaanPopupTest extends TestCase
         });
     }
 
+    private function migrateCustomerPopups(): void
+    {
+        (require database_path('migrations/2027_01_01_000095_add_popup_on_publish_to_app_updates.php'))->up();
+    }
+
     public function test_elaan_hidden_when_whats_new_popup_is_pending(): void
     {
         $this->createAppUpdatesTables();
-
-        // Ensure the What's New master switch is on (default, but be explicit).
-        \App\Models\SystemSetting::set('pos_whats_new_enabled', '1', 'test');
-
-        // Insert an unseen published AppUpdate aimed at the POS audience.
-        $updateId = DB::table('app_updates')->insertGetId([
-            'title'        => 'New POS feature',
-            'points'       => json_encode(['Check it out']),
-            'audience'     => 'pos',
-            'is_published' => true,
-            'is_featured'  => true,
-            'created_at'   => now(),
-            'updated_at'   => now(),
+        $this->migrateCustomerPopups();
+        $notice = AppUpdate::create([
+            'title' => 'New POS feature', 'points' => ['Check it out'], 'audience' => 'pos', 'is_published' => true,
         ]);
 
-        // Admin has NOT seen the update → $whatsNewPopup is set in the layout.
-        // The elaan condition $praElaanShow && !$whatsNewPopup must evaluate to
-        // false, so data-pra-elaan-popup must NOT appear.
-        $resp = $this->actingAs(User::find($this->adminId), 'pos')
-            ->get('/pos/my-profile');
-
-        $resp->assertStatus(200);
-        $resp->assertDontSee(self::MARKER, false);
+        $this->actingAs(User::find($this->adminId), 'pos')->get('/pos/my-profile')->assertOk()
+            ->assertSee('data-tn-auto-popup="'.$notice->id.'"', false)->assertDontSee(self::MARKER, false);
     }
 
     public function test_elaan_appears_once_whats_new_is_marked_seen(): void
     {
         $this->createAppUpdatesTables();
-
-        \App\Models\SystemSetting::set('pos_whats_new_enabled', '1', 'test');
-
-        $updateId = DB::table('app_updates')->insertGetId([
-            'title'        => 'New POS feature',
-            'points'       => json_encode(['Check it out']),
-            'audience'     => 'pos',
-            'is_published' => true,
-            'is_featured'  => true,
-            'created_at'   => now(),
-            'updated_at'   => now(),
+        $this->migrateCustomerPopups();
+        $notice = AppUpdate::create([
+            'title' => 'Featured POS notice', 'points' => ['Check it out'], 'audience' => 'pos',
+            'is_published' => true, 'is_featured' => true,
         ]);
 
-        // Sanity: elaan is hidden while the update is unseen.
-        $hidden = $this->actingAs(User::find($this->adminId), 'pos')
-            ->get('/pos/my-profile');
-        $hidden->assertStatus(200);
-        $hidden->assertDontSee(self::MARKER, false);
+        $this->actingAs(User::find($this->adminId), 'pos')->get('/pos/my-profile')->assertOk()
+            ->assertSee('data-wn-featured="1"', false)->assertDontSee(self::MARKER, false);
+        $this->postJson('/pos/whats-new/seen', ['update_id' => $notice->id])->assertOk();
+        $this->get('/pos/my-profile')->assertOk()->assertSee(self::MARKER, false)->assertSee($notice->title)
+            ->assertDontSee('data-wn-featured="1"', false)->assertDontSee('data-tn-auto-popup=', false);
+    }
 
-        // Mark the update as seen for this admin → $whatsNewPopup becomes null.
-        DB::table('app_update_seens')->insert([
-            'app_update_id' => $updateId,
-            'user_id'       => $this->adminId,
-            'created_at'    => now(),
-            'updated_at'    => now(),
+    public function test_unread_featured_notice_from_before_cutover_leaves_the_pra_elaan_available(): void
+    {
+        $this->createAppUpdatesTables();
+        $notice = AppUpdate::create([
+            'title' => 'Historical featured POS notice', 'points' => ['Previous release'], 'audience' => 'pos',
+            'is_published' => true, 'is_featured' => true,
         ]);
+        $this->migrateCustomerPopups();
 
-        // Now the elaan popup should be free to render.
-        $visible = $this->actingAs(User::find($this->adminId), 'pos')
-            ->get('/pos/my-profile');
-        $visible->assertStatus(200);
-        $visible->assertSee(self::MARKER, false);
+        $this->actingAs(User::find($this->adminId), 'pos')->get('/pos/my-profile')->assertOk()
+            ->assertSee(self::MARKER, false)->assertSee($notice->title)
+            ->assertDontSee('data-wn-featured="1"', false)->assertDontSee('data-tn-auto-popup=', false);
+        $this->assertDatabaseMissing('app_update_seens', ['app_update_id' => $notice->id, 'user_id' => $this->adminId]);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

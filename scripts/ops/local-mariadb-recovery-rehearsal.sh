@@ -61,7 +61,7 @@ mysql_cmd() {
 dump_cmd() {
     env -i PATH="$MARIADB_BIN:/usr/bin:/bin" "$MARIADB_BIN/mysqldump" --no-defaults --protocol=SOCKET --socket="$SOCKET" -u root "$@"
 }
-for tool in openssl gzip sha256sum tar; do command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: missing local tool: $tool" >&2; exit 2; }; done
+for tool in openssl python3 gzip sha256sum tar; do command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: missing local tool: $tool" >&2; exit 2; }; done
 
 existing="$(mysql_cmd -N -B -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name IN ('$SOURCE_DB','$RESTORE_DB') ORDER BY schema_name")"
 [[ -z "$existing" ]] || {
@@ -120,23 +120,37 @@ manifest_for "$SOURCE_DB" >"$WORK/source-data.tsv"
 schema_proof_for "$SOURCE_DB" >"$WORK/source-schema.tsv"
 dump_cmd --single-transaction --quick --routines --triggers --events "$SOURCE_DB" | gzip -c >"$WORK/synthetic.sql.gz"
 printf '%s  synthetic.sql.gz\n' "$(sha256sum "$WORK/synthetic.sql.gz" | awk '{print $1}')" >"$WORK/synthetic.sql.gz.sha256"
-MASTER_KEY="$WORK/ephemeral-master-key"
 ENC_KEY="$WORK/encryption-key"
 MAC_KEY="$WORK/authentication-key"
-head -c 32 </dev/urandom >"$MASTER_KEY"
-chmod 0600 "$MASTER_KEY"
-printf 'taxnest-local-recovery-encryption-v1' | openssl dgst -sha256 -mac HMAC -macopt "key:file:$MASTER_KEY" -binary >"$ENC_KEY"
-printf 'taxnest-local-recovery-authentication-v1' | openssl dgst -sha256 -mac HMAC -macopt "key:file:$MASTER_KEY" -binary >"$MAC_KEY"
+# OpenSSL reads a file password as one line. Keep the separate MAC key binary.
+openssl rand -hex 32 >"$ENC_KEY"
+openssl rand -out "$MAC_KEY" 32
 chmod 0600 "$ENC_KEY" "$MAC_KEY"
-openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$WORK/synthetic.sql.gz" -out "$WORK/synthetic.sql.gz.enc" -pass "file:$ENC_KEY"
-openssl dgst -sha256 -mac HMAC -macopt "key:file:$MAC_KEY" -r "$WORK/synthetic.sql.gz.enc" | awk '{print $1}' >"$WORK/synthetic.sql.gz.enc.hmac"
-verify_hmac() {
-    local ciphertext="$1" expected actual
-    expected="$(cat "$ciphertext.hmac")"
-    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
-    actual="$(openssl dgst -sha256 -mac HMAC -macopt "key:file:$MAC_KEY" -r "$ciphertext" | awk '{print $1}')"
-    [[ "$actual" == "$expected" ]]
+
+archive_hmac() {
+    python3 - "$MAC_KEY" "$@" <<'PYMAC'
+import hmac
+from pathlib import Path
+import sys
+
+key = Path(sys.argv[1]).read_bytes()
+if len(key) != 32:
+    sys.exit("Invalid rehearsal authentication key")
+digest = hmac.new(key, digestmod="sha256")
+with open(sys.argv[2], "rb") as ciphertext:
+    for chunk in iter(lambda: ciphertext.read(64 * 1024), b""):
+        digest.update(chunk)
+tag = digest.hexdigest() + "\n"
+if len(sys.argv) == 4:
+    sys.exit(0 if hmac.compare_digest(Path(sys.argv[3]).read_bytes(), tag.encode("ascii")) else 1)
+sys.stdout.write(tag)
+PYMAC
 }
+verify_hmac() {
+    archive_hmac "$1" "$1.hmac"
+}
+openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$WORK/synthetic.sql.gz" -out "$WORK/synthetic.sql.gz.enc" -pass "file:$ENC_KEY"
+archive_hmac "$WORK/synthetic.sql.gz.enc" >"$WORK/synthetic.sql.gz.enc.hmac"
 TRANSFER="$WORK/transfer"
 mkdir -p "$TRANSFER"
 mv -- "$WORK/synthetic.sql.gz.enc" "$TRANSFER/synthetic.sql.gz.enc"

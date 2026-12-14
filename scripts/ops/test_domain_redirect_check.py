@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from domain_redirect_check import PUBLIC_APKS, probe
+from domain_redirect_check import PUBLIC_APKS, main, probe
 
 
 class RedirectTest(unittest.TestCase):
@@ -31,3 +31,21 @@ class RedirectTest(unittest.TestCase):
         run.return_value.stdout = b"200 1.1 0 {}"
         self.assertEqual(probe(target, "1.1", {"200"}), "pass")
         self.assertNotIn("--location", run.call_args.args[0])
+
+
+    @patch("builtins.print")
+    @patch("sys.argv", ["check", "trial", "/", "/compare", "/product-guide", "/our-clients"])
+    @patch("domain_redirect_check.probe", return_value="pass")
+    def test_trial_keeps_existing_permanent_homepages(self, check, _print):
+        self.assertEqual(main(), 0)
+        self.assertEqual(check.call_count, 32)
+        for call in check.call_args_list:
+            url, protocol, expected, target = call.args
+            self.assertIn(protocol, ("1.1", "2"))
+            if target is None:
+                self.assertTrue(url.startswith("https://taxnest.pk/"))
+                self.assertEqual(expected, {"200"})
+            elif ".com.pk/?" in url:
+                self.assertEqual(expected, {"301", "308"})
+            else:
+                self.assertEqual(expected, {"302"})

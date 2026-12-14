@@ -37,7 +37,22 @@
             document.documentElement.style.setProperty('--admin-sidebar', t.sidebar);
             document.documentElement.style.setProperty('--admin-sidebar-border', t.sidebarBorder);
             document.documentElement.style.setProperty('--admin-body', t.body);
+            var picker = document.getElementById('admin-theme-picker');
+            if (picker) picker.value = name;
             try { localStorage.setItem('admin_theme', name); } catch (_) { /* Apply the palette even when browser storage is unavailable. */ }
+        }
+        function keepFocusInAdminDrawer(event) {
+            var drawer = event.currentTarget;
+            var controls = Array.from(drawer.querySelectorAll('a[href], button:not(:disabled), select:not(:disabled)'))
+                .filter(function (el) { return el.getClientRects().length > 0; });
+            var first = controls[0], last = controls[controls.length - 1];
+            if (event.shiftKey && (document.activeElement === drawer || document.activeElement === first)) {
+                event.preventDefault();
+                last?.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+            }
         }
         applyAdminTheme(getAdminTheme());
     </script>
@@ -69,11 +84,16 @@
     @include('partials.premium-ui')
     <link rel="stylesheet" href="{{ asset('css/premium-admin.css') }}?v={{ @filemtime(public_path('css/premium-admin.css')) }}">
 </head>
-<body class="h-full bg-gray-950 text-gray-100 admin-themed tn-premium-shell" x-data="{ sidebarOpen: false, themeOpen: false }">
+<body class="h-full bg-gray-950 text-gray-100 admin-themed tn-premium-shell" x-data="{ sidebarOpen: false, closeNavigation() { this.sidebarOpen = false; this.$nextTick(() => this.$refs.openNavigation.focus()); } }"
+      @keydown.escape.window="if (sidebarOpen) closeNavigation()"
+      @resize.window="if (sidebarOpen && window.matchMedia('(min-width: 1024px)').matches) sidebarOpen = false">
+    <a class="tn-admin-skip" href="#admin-workspace-main">Skip to workspace</a>
     <div class="flex h-full tn-admin-shell">
-        <div x-show="sidebarOpen" @click="sidebarOpen = false" class="fixed inset-0 bg-black/50 z-30 lg:hidden" x-transition.opacity></div>
+        <div x-show="sidebarOpen" @click="closeNavigation()" class="fixed inset-0 bg-black/50 z-30 lg:hidden" x-transition.opacity></div>
 
-        <aside :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'" class="fixed lg:static lg:translate-x-0 z-40 h-full admin-sidebar tn-admin-sidebar flex flex-col transition-transform duration-200">
+        <aside id="admin-navigation" x-ref="navigation" tabindex="-1" aria-label="Administration navigation"
+               :role="sidebarOpen ? 'dialog' : null" :aria-modal="sidebarOpen ? 'true' : null"
+               @keydown.tab="if (sidebarOpen) keepFocusInAdminDrawer($event)" :data-open="sidebarOpen ? 'true' : 'false'" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'" class="fixed lg:static lg:translate-x-0 z-40 h-full admin-sidebar tn-admin-sidebar flex flex-col transition-transform duration-200">
             <div class="px-5 py-5 admin-sidebar-border tn-admin-brand border-b">
                 <div class="flex items-center gap-3">
                     <div class="tn-admin-brand-mark" aria-hidden="true">TN</div>
@@ -84,7 +104,8 @@
                 </div>
             </div>
 
-            <nav class="flex-1 overflow-y-auto py-4 px-3 space-y-1">
+            <button type="button" class="tn-admin-drawer-close" @click="closeNavigation()" aria-label="Close navigation">×</button>
+            <nav aria-label="Administration" class="flex-1 overflow-y-auto py-4 px-3 space-y-1">
                 @php $current = request()->route()->getName() ?? ''; @endphp
 
                 <a href="{{ route('saas.admin.dashboard') }}" @if(str_starts_with($current, 'saas.admin.dashboard')) aria-current="page" @endif class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm {{ str_starts_with($current, 'saas.admin.dashboard') ? 'admin-active-link font-medium' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200' }} transition">
@@ -380,36 +401,18 @@
                 </a>
             </nav>
 
-            <div class="admin-sidebar-border border-t px-4 py-2">
-                <div class="relative" x-data="{ tp: false }">
-                    <button @click="tp = !tp" class="flex items-center gap-2 w-full px-2 py-1.5 rounded-lg text-xs text-gray-400 hover:text-gray-200 hover:bg-gray-800/50 transition">
-                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
-                        Theme
-                        <svg class="w-3 h-3 ml-auto transition-transform" :class="tp ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/></svg>
-                    </button>
-                    <div x-show="tp" x-transition @click.away="tp = false" class="absolute bottom-full left-0 mb-1 w-full bg-gray-900 border border-gray-700 rounded-lg shadow-xl p-2 space-y-1 z-50">
-                        <button onclick="applyAdminTheme('indigo'); location.reload();" class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-gray-800 transition">
-                            <span class="w-3 h-3 rounded-full" style="background:#6366f1;"></span> Indigo
-                        </button>
-                        <button onclick="applyAdminTheme('emerald'); location.reload();" class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-gray-800 transition">
-                            <span class="w-3 h-3 rounded-full" style="background:#059669;"></span> Emerald
-                        </button>
-                        <button onclick="applyAdminTheme('cyan'); location.reload();" class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-gray-800 transition">
-                            <span class="w-3 h-3 rounded-full" style="background:#0891b2;"></span> Cyan
-                        </button>
-                        <button onclick="applyAdminTheme('rose'); location.reload();" class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-gray-800 transition">
-                            <span class="w-3 h-3 rounded-full" style="background:#e11d48;"></span> Rose
-                        </button>
-                        <button onclick="applyAdminTheme('amber'); location.reload();" class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-gray-800 transition">
-                            <span class="w-3 h-3 rounded-full" style="background:#d97706;"></span> Amber
-                        </button>
-                        <button onclick="applyAdminTheme('purple'); location.reload();" class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-gray-800 transition">
-                            <span class="w-3 h-3 rounded-full" style="background:#7c3aed;"></span> Purple
-                        </button>
-                    </div>
-                </div>
+            <div class="tn-admin-theme-picker admin-sidebar-border border-t px-4 py-2">
+                <label for="admin-theme-picker">Theme and layout</label>
+                <select id="admin-theme-picker" x-init="$el.value = getAdminTheme()" @change="applyAdminTheme($el.value)">
+                    <option value="indigo">Indigo · Classic sidebar</option>
+                    <option value="emerald">Emerald · Directory</option>
+                    <option value="cyan">Cyan · Top navigation</option>
+                    <option value="rose">Rose · Right sidebar</option>
+                    <option value="amber">Amber · Compact ledger</option>
+                    <option value="purple">Purple · Floating workspace</option>
+                </select>
             </div>
-            <div class="admin-sidebar-border border-t px-4 py-3">
+            <div class="tn-admin-account admin-sidebar-border border-t px-4 py-3">
                 <div class="flex items-center justify-between">
                     <div>
                         <p class="text-sm font-medium text-gray-300">{{ auth('admin')->user()->name ?? auth()->user()->name ?? 'Admin' }}</p>
@@ -426,9 +429,11 @@
             </div>
         </aside>
 
-        <div class="flex-1 flex flex-col min-h-0 tn-admin-workspace">
+        <div :inert="sidebarOpen" class="flex-1 flex flex-col min-h-0 tn-admin-workspace">
             <header class="admin-header-border tn-admin-workspace-header border-b px-4 py-3 lg:hidden flex items-center gap-3">
-                <button @click="sidebarOpen = !sidebarOpen" class="text-gray-400 hover:text-white" type="button" aria-label="Open navigation">
+                <button x-ref="openNavigation" @click="sidebarOpen = true; $nextTick(() => $refs.navigation.focus())"
+                        aria-controls="admin-navigation" :aria-expanded="String(sidebarOpen)"
+                        class="text-gray-400 hover:text-white" type="button" aria-label="Open navigation">
                     <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
                 </button>
                 <div>
@@ -437,9 +442,12 @@
                 </div>
             </header>
 
-            <main class="flex-1 overflow-y-auto overflow-x-hidden tn-fab-pad">
+            <main id="admin-workspace-main" tabindex="-1" class="flex-1 overflow-y-auto overflow-x-hidden tn-fab-pad">
                 @if(isset($header))
-                <div class="tn-admin-workspace-header border-b px-6 py-4 hidden lg:block">
+                <div @class([
+                    'tn-admin-workspace-header border-b px-6 py-4',
+                    'hidden lg:block' => ! isset($header->attributes['data-mobile-toolbar']),
+                ])>
                     {{ $header }}
                 </div>
                 @endif

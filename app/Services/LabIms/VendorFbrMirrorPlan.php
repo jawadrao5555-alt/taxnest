@@ -16,6 +16,14 @@ use Illuminate\Validation\ValidationException;
  */
 final class VendorFbrMirrorPlan
 {
+    public static function hasApprovedMappingShape(mixed $mapping): bool
+    {
+        return is_array($mapping)
+            && is_string($mapping['pct'] ?? null) && preg_match('/\A[0-9]{8}\z/', $mapping['pct']) === 1 && $mapping['pct'] !== '00000000'
+            && is_string($mapping['name'] ?? null) && preg_match('/\A[\pL\pN][\pL\pN .()\/-]{0,149}\z/u', $mapping['name']) === 1
+            && is_string($mapping['rate'] ?? null) && preg_match('/\A(?:100\.00|(?:0|[1-9][0-9]?)\.[0-9]{2})\z/', $mapping['rate']) === 1;
+    }
+
     public function fromInvoice(string $reference, array $invoice, array $approvedServiceMap): array
     {
         $invoice = VendorInvoice::normalize($invoice);
@@ -35,10 +43,7 @@ final class VendorFbrMirrorPlan
         $items = [];
         foreach ($invoice['lines'] as $line) {
             $mapping = $approvedServiceMap[$line['service_code']] ?? null;
-            $check(is_array($mapping)
-                && is_string($mapping['pct'] ?? null) && preg_match('/\A[0-9]{8}\z/', $mapping['pct']) === 1 && $mapping['pct'] !== '00000000'
-                && is_string($mapping['name'] ?? null) && preg_match('/\A[\pL\pN][\pL\pN .()\/-]{0,149}\z/u', $mapping['name']) === 1
-                && is_string($mapping['rate'] ?? null) && preg_match('/\A(?:100\.00|(?:0|[1-9][0-9]?)\.[0-9]{2})\z/', $mapping['rate']) === 1,
+            $check(self::hasApprovedMappingShape($mapping),
                 'Every line requires an approved service name, non-placeholder PCT code and explicit tax rate.');
             $tax = $scaled($line['tax_amount']);
             $netSale = $scaled($line['line_total']) - $tax;

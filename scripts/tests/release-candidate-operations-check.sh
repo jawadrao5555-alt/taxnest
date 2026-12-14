@@ -40,4 +40,44 @@ if bash scripts/ops/production-backup-restore.sh backup >/dev/null 2>&1; then
 fi
 monitor="$(bash scripts/ops/monitoring-readiness-guard.sh)"
 grep -q '^DRY RUN' <<<"$monitor"
+
+# A private monitor config is consumed by more than one component. Accepting
+# duplicate required keys would let different parsers select different alert
+# routes or metric sources, so the readiness proof must fail closed.
+monitor_fixture="$(mktemp -d)"
+trap 'rm -rf -- "$monitor_fixture"' EXIT
+monitor_config="$monitor_fixture/monitoring.env"
+{
+    for key in QUEUE_LAG_SOURCE SCHEDULER_HEARTBEAT_SOURCE REALTIME_HEARTBEAT_SOURCE \
+        DISK_SOURCE MEMORY_SOURCE DB_CONNECTIONS_SOURCE TLS_EXPIRY_SOURCE \
+        AGENT_VERSION_SOURCE FISCAL_FAILURE_SOURCE ALERT_ROUTE; do
+        printf '%s=private-reference\n' "$key"
+    done
+} >"$monitor_config"
+chmod 600 "$monitor_config"
+bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null
+sed -i 's/^ALERT_ROUTE=.*/ALERT_ROUTE=   /' "$monitor_config"
+if bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null 2>&1; then
+    echo "FAIL: monitoring readiness accepted a whitespace-only alert route" >&2
+    exit 1
+fi
+sed -i 's/^ALERT_ROUTE=.*/ALERT_ROUTE=private-reference/' "$monitor_config"
+sed -i 's/^QUEUE_LAG_SOURCE=.*/QUEUE_LAG_SOURCE=\r/' "$monitor_config"
+if bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null 2>&1; then
+    echo "FAIL: monitoring readiness accepted an empty CRLF metric source" >&2
+    exit 1
+fi
+sed -i 's/^QUEUE_LAG_SOURCE=.*/QUEUE_LAG_SOURCE=private-reference/' "$monitor_config"
+bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null
+printf 'ALERT_ROUTE=\n' >>"$monitor_config"
+if bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null 2>&1; then
+    echo "FAIL: monitoring readiness accepted a duplicate empty required key" >&2
+    exit 1
+fi
+sed -i '$d' "$monitor_config"
+printf 'ALERT_ROUTE=second-private-reference\n' >>"$monitor_config"
+if bash scripts/ops/monitoring-readiness-guard.sh --config "$monitor_config" >/dev/null 2>&1; then
+    echo "FAIL: monitoring readiness accepted a duplicate required key" >&2
+    exit 1
+fi
 echo "release-candidate-operations-check: PASS (local synthetic only; no production/network calls)"

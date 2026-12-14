@@ -1,6 +1,9 @@
 <x-fbr-pos-layout>
 <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
     @include('fbr-pos.partials.back-link')
+    @if(\App\Services\TaxNestConnect\PartnerBranchConsent::enabled() && \App\Services\TaxNestConnect\ConnectOwner::account(auth('fbrpos')->user(), 'fbrpos') && !session()->has('impersonation') && (!isset($company) || !$company->isLocalCollectionPilot()))
+        <a class="block mb-4 text-blue-600 underline" href="{{ route('fbrpos.connect-partner.consent') }}">TaxNest Connect partner consent</a>
+    @endif
     @if(auth('fbrpos')->user()?->role === 'company_admin')<a class="block mb-4 text-blue-600 underline" href="{{ route('fbrpos.identities') }}">Branch / terminal FBR identity</a>@endif
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">{{ __('pos.fbr_integration_settings') }}</h1>
 

@@ -3,6 +3,7 @@
 <h1>{{ __('hospital_workspace.settings') }}</h1>
 <p class="notice">{{ __('hospital.scope') }}</p>
 @if($errors->any())<p role="alert" class="error">{{ $errors->first() }}</p>@endif
+@include('connect-developer.receipt-brand-settings-link', ['panel' => 'fbrpos', 'collectionWorkspace' => true])
 @if(session('status'))<p role="status" class="notice">{{ session('status') }}</p>@endif
 @include('fbr-pos.partials.collection-fbr-settings-link')
 <section class="card"><h2>{{ __('hospital_workspace.profile_printing') }}</h2>

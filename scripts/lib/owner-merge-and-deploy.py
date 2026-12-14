@@ -15,7 +15,7 @@ import sys
 
 VALIDATE_CHECK_NAME = "validate"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-TRUSTED_HEAD_BRANCH_PREFIXES = ("cursor/", "replit/")
+TRUSTED_HEAD_BRANCH_PREFIXES = ("cursor/", "replit/", "codex/")
 TRUSTED_REPOSITORY = "jawadrao5555-alt/taxnest"
 
 
@@ -95,7 +95,7 @@ def decide(payload: dict) -> dict:
     if not head_ref.startswith(TRUSTED_HEAD_BRANCH_PREFIXES):
         return {
             "action": "reject",
-            "reason": "branch must use cursor/* or replit/*",
+            "reason": "branch must use cursor/*, replit/* or codex/*",
             "dispatch_sha": None,
         }
     head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name") or ""
@@ -283,6 +283,8 @@ def _self_test() -> int:
         pr={**base_pr, "head": {**base_pr["head"], "ref": "replit/bootstrap-0f83"}},
     )
     check("replit branch accepted", replit, "merge_and_dispatch")
+    codex = dict(replit, pr={**base_pr, "head": {**base_pr["head"], "ref": "codex/example"}})
+    check("codex branch accepted", codex, "merge_and_dispatch")
 
     non_main = dict(good, pr={**base_pr, "base": {"ref": "develop"}})
     check("non-main rejected", non_main, "reject")

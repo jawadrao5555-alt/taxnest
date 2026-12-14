@@ -1,5 +1,6 @@
 <x-app-layout>
     <div class="py-8">
+    @include('connect-developer.receipt-brand-settings-link', ['panel' => 'web'])
         <div class="{{ $allowed ? 'max-w-7xl' : 'max-w-4xl' }} mx-auto px-4 sm:px-6 lg:px-8">
             <div class="mb-6">
                 <h2 class="font-bold text-xl text-gray-800 dark:text-gray-100 leading-tight">Invoice Branding</h2>

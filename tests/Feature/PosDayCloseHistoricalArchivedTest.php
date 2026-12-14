@@ -271,6 +271,50 @@ class PosDayCloseHistoricalArchivedTest extends TestCase
         ], $attrs));
     }
 
+    public function test_live_ops_reconciles_the_written_branch_close_against_its_own_pra_bills(): void
+    {
+        Schema::table('pos_transactions', fn (Blueprint $table) => $table->unsignedBigInteger('branch_id')->nullable());
+        Schema::table('pos_day_close_reports', fn (Blueprint $table) => $table->unsignedBigInteger('branch_id')->default(0));
+        $company = $this->makeCompany();
+        $otherCompany = $this->makeCompany();
+        $user = $this->makePosUser($company);
+        $day = now()->subDay()->toDateString();
+        $nextDay = now()->toDateString();
+        $base = ['business_date' => $day, 'branch_id' => 3, 'created_by' => $user->id];
+        $sale = $this->makeTxn($company, 'SALE', ['total_amount' => 100.99] + $base);
+        $this->makeTxn($company, 'RETURN', ['total_amount' => 10.11, 'transaction_type' => 'return'] + $base);
+        $this->makeTxn($company, 'LOCAL', ['invoice_mode' => 'local', 'total_amount' => 33] + $base);
+        $this->makeTxn($company, 'OTHER-BRANCH', ['branch_id' => 9, 'total_amount' => 12] + $base);
+        $this->makeTxn($company, 'OTHER-DATE', ['business_date' => $nextDay, 'total_amount' => 14] + $base);
+        $this->makeTxn($otherCompany, 'OTHER-COMPANY', ['total_amount' => 15] + $base);
+
+        $saved = (new PosController())->performDayClose($company, $day, $user->id, branchId: 3)['report'];
+        $this->assertEquals(3, $saved->branch_id);
+        $this->assertEquals(1, $saved->total_invoices);
+        $this->assertEquals(90.88, $saved->total_amount);
+        $read = fn ($end) => app(\App\Services\LiveOps\PraDayCloseComparison::class)
+            ->read([$company], [$day, $end])['days'];
+        $results = $read($nextDay);
+        $scopes = array_column($results[$company.'|'.$day], null, 'branch_id');
+        $this->assertSame('Match', $scopes[3]['status']);
+        $singleDay = $read($day);
+        $this->assertSame([$company.'|'.$day], array_keys($singleDay));
+        $this->assertSame('Match', $singleDay[$company.'|'.$day][0]['status']);
+        $salesEvidence = app(\App\Services\LiveOps\SalesEvidence::class)
+            ->read([$company], now()->subDay(), now()->subDay())[$company][0];
+        $this->assertEquals(1, $salesEvidence['closed_bills']);
+        $this->assertEquals(90.88, $salesEvidence['closed_amount']);
+        $this->assertSame('Missing evidence', $scopes[9]['status']);
+        $this->assertSame('Missing evidence', $results[$company.'|'.$nextDay][0]['status']);
+        $this->assertArrayNotHasKey($otherCompany.'|'.$day, $results);
+
+        DB::table('pos_transactions')->where('id', $sale)->update(['total_amount' => 99.99]);
+        $scopes = array_column($read($day)[$company.'|'.$day], null, 'branch_id');
+        $this->assertSame('Difference', $scopes[3]['status']);
+        $this->assertEquals(89.88, $scopes[3]['bill_net']);
+        $this->assertEquals(90.88, $scopes[3]['saved_net']);
+    }
+
     // ── 1. closed-day page recovers archived PRA rows (mirrors the PDF) ───────
 
     public function test_closed_day_page_includes_archived_pra_rows(): void

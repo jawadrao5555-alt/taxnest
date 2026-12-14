@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: false
+      all_website_apps:
+        description: Also build PRA POS, FBR POS, DI and Waiter for phone testing
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -69,11 +74,26 @@ jobs:
           test -n "$KEYSTORE_BASE64" && test -n "$FIREBASE_BASE64" && test -n "$KEYSTORE_PASSWORD"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/taxnest-rider.p12"
           printf '%s' "$FIREBASE_BASE64" | base64 --decode > rider-app/app/google-services.json
+      - name: Materialize the PRA and FBR POS Firebase inputs
+        if: inputs.all_website_apps
+        env:
+          POS_FIREBASE_BASE64: ${{ secrets.POS_FIREBASE_BASE64 }}
+          FBR_POS_FIREBASE_BASE64: ${{ secrets.FBR_POS_FIREBASE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$POS_FIREBASE_BASE64" || -z "$FBR_POS_FIREBASE_BASE64" ]]; then
+            echo 'Configure both POS Firebase inputs in the protected android-signing environment.'
+            exit 1
+          fi
+          printf '%s' "$POS_FIREBASE_BASE64" | base64 --decode > pos-app/app/google-services.json
+          printf '%s' "$FBR_POS_FIREBASE_BASE64" | base64 --decode > fbr-pos-app/app/google-services.json
       - name: Build and validate exact signed beta artifacts
         env:
           RIDER_KS: ${{ runner.temp }}/taxnest-rider.p12
           RIDER_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           TARGET_SHA: ${{ inputs.target_sha }}
+          ALL_WEBSITE_APPS: ${{ inputs.all_website_apps }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
@@ -84,13 +104,24 @@ jobs:
           cp rider-app/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android-beta/taxnest-rider.apk"
           cp caller-app/app/build/outputs/apk/sim/release/app-sim-release.apk "$RUNNER_TEMP/android-beta/taxnest-caller.apk"
           cp caller-app/app/build/outputs/apk/plus/release/app-plus-release.apk "$RUNNER_TEMP/android-beta/taxnest-caller-plus.apk"
-          bash scripts/apk-release-check.sh "$RUNNER_TEMP/android-beta/"*.apk
+          manifest_args=()
+          if [[ "$ALL_WEBSITE_APPS" == 'true' ]]; then
+            for app in pos fbr-pos di waiter; do
+              gradle -p "$app-app" --no-daemon --console=plain :app:testReleaseUnitTest :app:assembleRelease
+              cp "$app-app/app/build/outputs/apk/release/app-release.apk" "$RUNNER_TEMP/android-beta/taxnest-$app.apk"
+            done
+            for app in pos fbr-pos; do
+              bash scripts/verify-apk-firebase.sh "$RUNNER_TEMP/android-beta/taxnest-$app.apk" "$app-app/app/google-services.json"
+            done
+            manifest_args+=(all-website-apps)
+          fi
+          bash scripts/apk-release-check.sh --require-canonical-host "$RUNNER_TEMP/android-beta/"*.apk
           bash scripts/verify-apk-firebase.sh "$RUNNER_TEMP/android-beta/taxnest-rider.apk" rider-app/app/google-services.json
           # Cryptographic signature verification is mandatory, not optional SDK discovery.
           for apk in "$RUNNER_TEMP/android-beta/"*.apk; do
             "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"
           done
-          node scripts/android-beta-manifest.mjs "$TARGET_SHA" "$RUNNER_TEMP/android-beta"
+          node scripts/android-beta-manifest.mjs "$TARGET_SHA" "$RUNNER_TEMP/android-beta" "${manifest_args[@]}"
           INPUTS_SHA=$(node -p 'require(process.env.RUNNER_TEMP+"/android-beta/beta-manifest.json").build_inputs_sha256')
           bash scripts/android-release-provenance-check.sh --manifest "$RUNNER_TEMP/android-beta/beta-manifest.json" --source-sha "$TARGET_SHA" --build-inputs-sha "$INPUTS_SHA" "$RUNNER_TEMP/android-beta/"*.apk
       - name: Upload beta for owner phone testing only
@@ -132,4 +163,5 @@ jobs:
       - name: Remove signing inputs
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/taxnest-rider.p12" rider-app/app/google-services.json
+          rm -f "$RUNNER_TEMP/taxnest-rider.p12" rider-app/app/google-services.json \
+            pos-app/app/google-services.json fbr-pos-app/app/google-services.json

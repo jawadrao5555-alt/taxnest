@@ -20,6 +20,12 @@ class SubscriptionPayment extends Model
 
     protected static function booted(): void
     {
+        static::saving([\App\Services\TaxNestConnect\BankTransferClaim::class, 'payment']);
+        static::deleting(function (self $payment): void {
+            if (in_array($payment->receipt_snapshot['kind'] ?? null, [PaymentProof::CONNECT_PURCHASE, SubscriptionInvoice::CONNECT_USAGE], true)) {
+                throw new \LogicException('Retain issued Connect billing receipts. Record corrections separately.');
+            }
+        });
         static::updating(function (self $payment) {
             if ($payment->getRawOriginal('receipt_snapshot') !== null && $payment->isDirty()) {
                 throw new \LogicException('Issued subscription payment receipts are immutable.');

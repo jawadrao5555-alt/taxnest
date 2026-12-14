@@ -94,7 +94,28 @@ class CollectionFbrSubmissionTest extends TestCase
     public function test_portal_evidence_recovers_existing_number_without_queuing_again(string $category): void
     {
         [$company, $table, $id, $mirror] = $this->receipt($category);
-        $mirror->forceFill(['fbr_status' => 'verification_pending'])->save();
+        // Force the second boundary between the model's timestamp and the SQL builder's timestamp.
+        $tick = $mirror->updated_at->copy()->setMicrosecond(999999);
+        \Illuminate\Support\DateFactory::useFactory(new class($tick) {
+            private int $reads = 0;
+            public function __construct(private readonly \Illuminate\Support\Carbon $tick) {}
+            public function now(): \Illuminate\Support\Carbon
+            {
+                return $this->reads++ === 0 ? $this->tick->copy() : $this->tick->copy()->addMicrosecond();
+            }
+            public function __call(string $method, array $args): mixed
+            {
+                return \Illuminate\Support\Carbon::{$method}(...$args);
+            }
+        });
+        try {
+            $mirror->forceFill(['fbr_status' => 'verification_pending'])->save();
+        } finally {
+            \Illuminate\Support\DateFactory::useDefault();
+        }
+        // Like the owner review page, read the committed row after the fixture's update.
+        // Never recompute a submitted fingerprint inside the reconciliation service.
+        $mirror->refresh();
         $owner = (new User)->forceFill(['id' => 1, 'company_id' => $company->id, 'role' => 'company_admin']);
         $evidence = [
             'request_key' => (string) Str::uuid(),

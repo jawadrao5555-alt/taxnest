@@ -44,6 +44,20 @@ jobs:
           node --test scripts/tests/synthetic-pixels-check.mjs
           python3 scripts/tests/synthetic-pixels-check.py
           bash scripts/tests/rc-failure-observability-check.sh
+      - name: Run offline operations and announcement preview regressions
+        run: |
+          set -euo pipefail
+          python3 scripts/ops/test-public-access.py
+          python3 scripts/ops/test-public-alert-outbox.py
+          python3 scripts/ops/test-public-certificates.py
+          python3 scripts/ops/test-public-coverage-incidents.py
+          python3 scripts/ops/test-public-incidents.py
+          python3 scripts/ops/test-public-summary.py
+          python3 scripts/ops/test-recovery-inventory.py
+          python3 scripts/ops/test-backup-rehearsal.py
+          python3 scripts/ops/test-production-backup-restore.py
+          python3 scripts/tests/release-audience-check.py
+          node --test scripts/tests/admin-announcement-preview.test.mjs
       - name: Mandatory PR-check DAG contract
         run: bash scripts/tests/rc-ci-gates-check.sh
       - name: MariaDB container and evidence contract
@@ -312,6 +326,12 @@ jobs:
           RC_BROWSER_STATE_ROOT=/tmp/taxnest-rc-browser-${{ github.run_id }}-${{ github.job }} \
             bash scripts/rc-playwright-install.sh
           node scripts/tests/local-browser-discovery-check.mjs
+      - name: Verify private Connect purchase pages and original receipt layouts
+        env:
+          RC_BROWSER_STATE_ROOT: /tmp/taxnest-rc-browser-${{ github.run_id }}-${{ github.job }}
+        run: |
+          bash scripts/rc-safe-run -- env PLAYWRIGHT_BROWSERS_PATH="$RC_BROWSER_STATE_ROOT/playwright-cache" node scripts/connect-receipt-brand-browser.mjs
+          bash scripts/rc-safe-run -- env PLAYWRIGHT_BROWSERS_PATH="$RC_BROWSER_STATE_ROOT/playwright-cache" node scripts/connect-finance-browser.mjs
       - name: Check online POS recovery with real service-worker navigation
         env:
           RC_BROWSER_STATE_ROOT: /tmp/taxnest-rc-browser-${{ github.run_id }}-${{ github.job }}
@@ -376,6 +396,7 @@ jobs:
           RC_BROWSER_ONLY=agent-build-identity bash scripts/rc-browser-fixture.sh run
           RC_BROWSER_ONLY=readonly-reporting-connection bash scripts/rc-browser-fixture.sh run
           RC_BROWSER_ONLY=admin-company-directory-contrast bash scripts/rc-browser-fixture.sh run
+          RC_BROWSER_ONLY=admin-live-ops-readability bash scripts/rc-browser-fixture.sh run
           RC_BROWSER_ONLY=rider-realtime-map bash scripts/rc-browser-fixture.sh run
           RC_BROWSER_ONLY=companyAdminSmartImport bash scripts/rc-browser-fixture.sh run
           test -s "$RC_BROWSER_STATE_ROOT/safe-runtime/browser-state/tutorial-videos/recording-manifest.json"
@@ -476,6 +497,12 @@ jobs:
           bash scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund
           (cd pra-agent && bash ../scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund)
           (cd agent-realtime-gateway && bash ../scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund)
+      - name: Run TaxNest Connect demo CLI tests with egress blocked
+        run: bash scripts/rc-safe-run -- node --test examples/taxnest-connect-demo/demo.test.mjs
+      - name: Verify redacted fiscal field evidence and exact-build Windows handoff
+        run: |
+          bash scripts/rc-safe-run -- python3 scripts/tests/connect-field-evidence-test.py
+          bash scripts/rc-safe-run -- node --test scripts/tests/connect-field-windows-bundle.test.cjs
       - name: Run PRA Agent JavaScript tests with egress blocked
         run: |
           mapfile -t tests < <(find pra-agent/test -maxdepth 1 -type f -name '*.test.js' ! -name 'local-core-internet-cut.test.js' -printf '%p\n' | sort)
@@ -522,11 +549,12 @@ jobs:
         run: |
           sdkmanager "platforms;android-34" "build-tools;34.0.0"
           gradle -p rider-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
-      - name: Compile PRA, DI and FBR Android shells without release credentials
+      - name: Compile PRA, DI, FBR and Waiter Android shells without release credentials
         run: |
-          gradle -p pos-app --no-daemon --console=plain :app:assembleDebug
-          gradle -p di-app --no-daemon --console=plain :app:assembleDebug
-          gradle -p fbr-pos-app --no-daemon --console=plain :app:assembleDebug
+          gradle -p pos-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+          gradle -p di-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+          gradle -p fbr-pos-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+          gradle -p waiter-app --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
       - name: Check sale cache recovery and offline trust boundaries
         run: bash scripts/rc-safe-run -- node scripts/sw-smoke-check.mjs
       - name: Check complete catalog search and exact scanner priority
@@ -593,6 +621,16 @@ jobs:
         run: bash scripts/rc-safe-run -- bash scripts/tests/agent-release-chain-check.sh
       - name: Verify canonical manifest server-side rejection rules
         run: bash scripts/rc-safe-run -- vendor/bin/phpunit tests/Unit/AgentReleaseManifestTest.php
+      - name: Verify Connect demo against disposable Laravel over loopback
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch .env.testing >/dev/null
+          git diff --exit-code HEAD -- .env.testing
+          test -f .env.testing && test ! -L .env.testing
+          held="$(mktemp "$RUNNER_TEMP/connect-contract-env.XXXXXX")"
+          mv .env.testing "$held"
+          trap 'mv "$held" .env.testing' EXIT
+          bash scripts/rc-safe-run --runtime "$RUNNER_TEMP/connect-contract-runtime" -- php scripts/rc-connect-cli-laravel.php
       - name: Sanitize CI evidence
         id: sanitize_evidence
         if: always()

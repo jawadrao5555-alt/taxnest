@@ -177,12 +177,14 @@ class DistributionStockLedgerTest extends TestCase
         $unit = DB::table('distribution_item_units')->where('company_id', $actor->company_id)
             ->where('id', $units['pack']);
 
-        foreach (['6.5', '6 packs', '6.000000000000001'] as $invalid) {
+        foreach (['6.5', '6 packs', '6.000000000000001', '4294967296'] as $invalid) {
             $unit->update(['base_units_per_unit' => $invalid]);
             $this->assertInvalid(fn () => $ledger->previewGoodsReceipt($actor, $warehouse, [$line]), 'lines');
         }
         $unit->update(['base_units_per_unit' => 6]);
         $this->assertSame(6, $ledger->previewGoodsReceipt($actor, $warehouse, [$line])[0]['accepted_base_units']);
+        $unit->update(['base_units_per_unit' => 4_294_967_295]);
+        $this->assertSame(4_294_967_295, $ledger->previewGoodsReceipt($actor, $warehouse, [$line])[0]['accepted_base_units']);
         $this->assertDatabaseCount('distribution_stock_movements', 0);
         $this->assertDatabaseCount('distribution_stock_balances', 0);
     }

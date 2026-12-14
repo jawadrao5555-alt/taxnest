@@ -1,13 +1,12 @@
 export async function b02DealWorkflow(page,t,v,helpers) {
-  const {baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass}=helpers;
+  const {baseUrl,openPraSale,dismiss,saveEvidenceScreenshot,pass}=helpers;
   const mutations=[];
   page.on('response',response=>{if(response.request().method()==='POST')mutations.push({path:new URL(response.request().url()).pathname,status:response.status()});});
   const responseFor=(predicate,label)=>page.waitForResponse(predicate).catch(async error=>{
     const state=await page.evaluate(()=>{const root=document.querySelector('[data-tn-sale-root]');if(!root)return {page:location.pathname};const d=window.Alpine.$data(root);return {page:location.pathname,restaurant:d.isRestaurantMode,total:d.roundedTotal,submitting:d.submitting,paymentOpen:d.showPayModal,toast:d.toast?.message};});
     throw Error(label+': '+error.message+'; '+JSON.stringify({state,mutations:mutations.slice(-12)}));
   });
-  await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});
-  await waitForOperationalSurface(page);await dismiss(page);
+  await openPraSale(page);
   const root=page.locator('[data-tn-sale-root]');
   // Match the tile's own title, never the component names shown inside a deal.
   const catalogTile=name=>root.locator('.prod-card').filter({has:page.getByText(name,{exact:true}).and(page.locator('p[x-text="item.name"]'))});
@@ -54,8 +53,7 @@ export async function b02DealWorkflow(page,t,v,helpers) {
   await form.locator('input[type="checkbox"][name="is_active"]').check();
   await Promise.all([page.waitForURL(baseUrl+'/pos/promotions'), form.locator('button[type="submit"]').click()]);
   await page.locator('summary').filter({hasText:offerName}).waitFor();
-  await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});
-  await waitForOperationalSurface(page);await dismiss(page);
+  await openPraSale(page);
   await root.locator('[x-ref="searchInput"]:visible').fill(t.b02Deal.product);
   await catalogTile(t.b02Deal.product).click();
   await page.waitForFunction(name=>{const cart=window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).cart;return cart.length===1&&cart[0].item_type==='product'&&cart[0].item_name===name;},t.b02Deal.product);
@@ -97,8 +95,7 @@ export async function b02DealWorkflow(page,t,v,helpers) {
   if(await saved.locator('input[type="checkbox"][name="is_active"]').isChecked())throw Error('Disabled promotion was not persisted');
   const historical=await page.request.get(baseUrl+'/pos/transaction/'+offerBill.transaction_id+'/receipt');
   if(!historical.ok()||!(await historical.text()).includes(offerName))throw Error('Disabling campaign changed historical receipt');
-  await page.goto(baseUrl+'/pos/invoice/create',{waitUntil:'domcontentloaded'});
-  await waitForOperationalSurface(page);await dismiss(page);
+  await openPraSale(page);
   await root.locator('[x-ref="searchInput"]:visible').fill(t.b02Deal.product);
   await catalogTile(t.b02Deal.product).click();
   await page.waitForFunction(name=>{const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));return d.cart.length===1&&d.cart[0].item_type==='product'&&d.cart[0].item_name===name&&!d.cart[0].promotion_quote&&d.roundedTotal===928;},t.b02Deal.product);

@@ -74,6 +74,8 @@ final class FbrPosOwnerReconciliation
         return DB::transaction(function () use ($actor, $companyId, $id, $data) {
             $company = Company::where('id', $companyId)->lockForUpdate()->firstOrFail();
             $bill = FbrPosTransaction::withoutGlobalScopes()->where('company_id', $companyId)->lockForUpdate()->findOrFail($id);
+            // Connect owns the original route and claim, including after a company mode change.
+            abort_if(\App\Services\TaxNestConnect\NativeCollectionBinding::owns($bill), 409);
             $audit = DB::table('fbr_pos_owner_reconciliations')->where('company_id', $companyId)
                 ->where('transaction_id', $id)->where('request_key', $data['request_key'])->first();
             $fiscalHash = empty($data['fiscal_number']) ? null : hash('sha256', $data['fiscal_number']);

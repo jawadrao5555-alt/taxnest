@@ -21,6 +21,8 @@
     </div>
     @endif
 
+    @include('pos.partials.cloud-browser-printing', ['browserPrintCheckUrl' => route('pos.browser-print-check', ['paper' => $company->receipt_printer_size === '58mm' ? '58mm' : '80mm'])])
+
     {{-- Agent status --}}
     <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 mb-5">
         <div class="flex items-center justify-between gap-3 flex-wrap">

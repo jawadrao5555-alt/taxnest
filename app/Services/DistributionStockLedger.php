@@ -171,7 +171,8 @@ final class DistributionStockLedger
             $factor = is_int($rawFactor) || is_string($rawFactor)
                 ? filter_var($rawFactor, FILTER_VALIDATE_INT)
                 : false;
-            if ($factor === false || $factor < 1) {
+            // Use the same unsigned-integer bound in SQLite previews and MariaDB.
+            if ($factor === false || $factor < 1 || $factor > 4_294_967_295) {
                 throw ValidationException::withMessages(['lines' => 'The unit conversion is unavailable.']);
             }
             try {

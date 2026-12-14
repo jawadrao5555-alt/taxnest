@@ -32,6 +32,10 @@ final class CollectionFbrSubmission
 
     public static function canSubmit(FbrPosTransaction $transaction): bool
     {
+        if (\App\Services\TaxNestConnect\NativeCollectionBinding::owns($transaction)) {
+            // This marked original can only be claimed by its reviewed sandbox Agent.
+            return false;
+        }
         $company = $transaction->company;
         if (!$company?->isLocalCollectionPilot() || $transaction->invoice_mode !== 'fbr') {
             return false;

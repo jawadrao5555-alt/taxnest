@@ -83,7 +83,7 @@ class FbrPosHospitalController extends Controller
     public function payment(Request $r,int $id) { return $this->collect($r,$id); }
     private function collect(Request $r,?int $invoiceId) {
         $company=$this->company($invoiceId !== null); $this->writable($r);
-        $rules=['request_key'=>'required|uuid','expected_branch_key'=>'required|integer|min:0',
+        $rules=['request_key'=>'required|uuid','connect_binding_reference'=>['nullable','uuid'],'expected_branch_key'=>'required|integer|min:0',
             'amount'=>$this->amountRule(),'payment_method'=>'required|in:cash,card,bank','payment_reference'=>'nullable|string|max:100'];
         if ($invoiceId===null) $rules+=['patient_reference'=>'nullable|string|max:100',
             'patient_name'=>'nullable|string|max:100','service_head'=>'required|in:consultation,lab,procedure','total_amount'=>$this->amountRule(),
@@ -117,6 +117,7 @@ class FbrPosHospitalController extends Controller
                     || ($invoice->patient_name??'')!==$d['patient_name']
                     || ($invoice->service_lines && array_map(fn($l)=>['service_head'=>$l['service_head'],'amount_paisa'=>$l['amount_paisa']],json_decode($invoice->service_lines,true))!==$lineInputs)
                     || $invoice->service_head!==$d['service_head'] || (int)$invoice->total_paisa!==$total)) $this->error('request_key','retry_conflict');
+                \App\Services\TaxNestConnect\NativeCollectionBinding::replay($d['connect_binding_reference'] ?? null, $saved);
                 return (int)$saved->id;
             }
             if ($invoiceId === null && ErpUpgradeCutoverService::sourceIsCutOver((int) $company->id, lock: true)) {
@@ -151,10 +152,13 @@ class FbrPosHospitalController extends Controller
             // Each finalized payment is a distinct event; never inherit a bill-era route.
             $routeFields = \Illuminate\Support\Facades\Schema::hasColumn('hospital_payments', 'fiscal_route_snapshot')
                 ? ['fiscal_route_snapshot' => \App\Services\PilotFiscalRouteSnapshot::newHospitalPayment($company, (int) $invoiceId)] : [];
-            return DB::table('hospital_payments')->insertGetId($routeFields + ['company_id'=>$company->id,'branch_id'=>$this->branch(),'invoice_id'=>$invoiceId,
+            $newId=DB::table('hospital_payments')->insertGetId($routeFields + ['company_id'=>$company->id,'branch_id'=>$this->branch(),'invoice_id'=>$invoiceId,
                 'request_key'=>$d['request_key'],'amount_paisa'=>$amount,'payment_reference'=>$d['payment_reference']?:null,'payment_method'=>$d['payment_method'],'balance_paisa'=>$total-$paid-$amount,
                 'collected_by'=>Auth::guard('fbrpos')->id(),'cashier_name'=>Auth::guard('fbrpos')->user()->name,'campus_name'=>$this->campus($company),
                 'collected_at'=>$at,'created_at'=>$at,'updated_at'=>$at]);
+            \App\Services\TaxNestConnect\NativeCollectionBinding::confirm($d['connect_binding_reference'] ?? null, $company,
+                \App\Services\TaxNestConnect\NativeCollectionBinding::HOSPITAL, (int)$newId);
+            return $newId;
         },3);
         \App\Services\HospitalPaymentImsService::queueFinalizedReceipt((int)$company->id,(int)$id);
         \App\Services\HospitalPaymentImsService::reconcileReceipt((int)$company->id,(int)$id);

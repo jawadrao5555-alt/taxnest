@@ -14,6 +14,7 @@ class ShareController extends Controller
             ->where('share_uuid', $uuid)
             ->with('items', 'company', 'branch')
             ->firstOrFail();
+        abort_if($invoice->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE, 404);
 
         // The buyer must see the business the sale was made from — the branch,
         // not the registered head office beside it.
@@ -32,6 +33,7 @@ class ShareController extends Controller
             ->where('share_uuid', $uuid)
             ->with('items', 'company', 'branch')
             ->firstOrFail();
+        abort_if($invoice->source === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE, 404);
 
         // PDF build logic lives in InvoicePdfService (shared with the
         // in-panel pdf routes and the email-send attachment).

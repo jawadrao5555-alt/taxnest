@@ -11,16 +11,21 @@ for (const layout of ['pos-app', 'fbr-pos-app']) {
         const expression = match[1].replace(/\{\{ \(int\) \$whatsNewPopup->id \}\}/g, '123')
             .replace(/@if[^\n]*@endif/g, '');
         const window = { TnModalA11y: { close() {} }, location: { href: '' } };
+        const events = [];
+        window.dispatchEvent = event => events.push([event.type, event.detail.id]);
+        class CustomEvent {
+            constructor(type, { detail }) { Object.assign(this, { type, detail }); }
+        }
         const notice = vm.runInNewContext('(' + expression + ')', {
-            fetch, window, document: { querySelector: () => ({ content: 'synthetic-csrf' }) },
+            fetch, window, CustomEvent, document: { querySelector: () => ({ content: 'synthetic-csrf' }) },
         });
         notice.$refs = { wnDialog: {} };
         notice.$nextTick = callback => callback();
-        return { notice, window };
+        return { notice, window, events };
     }
     test(layout + ': failed acknowledgement keeps notice visible, retry closes only after server success', async () => {
         let calls = 0;
-        const { notice } = component(async (url, options) => {
+        const { notice, events } = component(async (url, options) => {
             assert.equal(url, layout === 'pos-app' ? '/pos/whats-new/seen' : '/fbr-pos/whats-new/seen');
             assert.equal(JSON.parse(options.body).update_id, 123);
             calls++;
@@ -30,7 +35,9 @@ for (const layout of ['pos-app', 'fbr-pos-app']) {
         assert.equal(notice.wnOpen, true);
         assert.ok(notice.wnError);
         assert.equal(notice.wnSaving, false);
+        assert.deepEqual(events, []);
         assert.equal(await notice.wnDismiss(), true);
+        assert.deepEqual(events, [['whats-new-seen', 123]]);
         assert.equal(notice.wnOpen, false);
         assert.equal(notice.wnError, '');
     });

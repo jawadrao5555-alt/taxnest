@@ -1,5 +1,5 @@
 <x-admin-layout>
-<div class="tn-admin-main">
+<div class="tn-admin-main" data-admin-readable="dashboard">
     <div class="tn-dashboard-head">
         <div>
             <p class="tn-eyebrow">Platform overview</p>
@@ -193,7 +193,7 @@
                             <td class="px-4 py-3 text-center text-gray-300 hidden md:table-cell">{{ $company->invoices_count }}</td>
                             <td class="px-4 py-3 text-right text-emerald-400 text-xs hidden lg:table-cell">PKR {{ number_format($company->di_revenue, 0) }}</td>
                             <td class="px-4 py-3 text-center">
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}">{{ $company->status }}</span>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}" data-admin-company-state="{{ $company->status }}">{{ $company->status }}</span>
                             </td>
                             <td class="px-4 py-3 text-center">
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="px-2 py-1 bg-indigo-600/20 text-indigo-400 text-[10px] rounded hover:bg-indigo-600/40 transition">Manage</a>
@@ -242,7 +242,7 @@
                             <td class="px-4 py-3 text-center text-gray-300 hidden md:table-cell">{{ number_format($company->pos_transaction_count) }}</td>
                             <td class="px-4 py-3 text-right text-purple-400 text-xs hidden lg:table-cell">PKR {{ number_format($company->pos_revenue, 0) }}</td>
                             <td class="px-4 py-3 text-center">
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}">{{ $company->status }}</span>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}" data-admin-company-state="{{ $company->status }}">{{ $company->status }}</span>
                             </td>
                             <td class="px-4 py-3 text-center">
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="px-2 py-1 bg-purple-600/20 text-purple-400 text-[10px] rounded hover:bg-purple-600/40 transition">Manage</a>
@@ -295,7 +295,7 @@
                                 @endif</td>
                             <td class="px-4 py-3 text-right text-blue-400 text-xs hidden lg:table-cell">{{ $company->isLocalCollectionPilot() ? 'Retail archive only' : 'PKR '.number_format($company->fbrpos_revenue ?? 0, 0) }}</td>
                             <td class="px-4 py-3 text-center">
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}">{{ $company->status }}</span>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium {{ $sc[$company->status] ?? 'bg-gray-800 text-gray-400' }}" data-admin-company-state="{{ $company->status }}">{{ $company->status }}</span>
                             </td>
                             <td class="px-4 py-3 text-center">
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="px-2 py-1 bg-blue-600/20 text-blue-400 text-[10px] rounded hover:bg-blue-600/40 transition">Manage</a>

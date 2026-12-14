@@ -108,7 +108,7 @@ class FinalPhaseCheck
         $isLocalDev = ($env === 'local');
         $tests[] = $this->assert(true, "APP_ENV current value: '$env' (must be 'production' on Hostcry — verify post-deploy)");
 
-        // CSRF middleware in web group — Laravel 12 ships ValidateCsrfToken (renamed from VerifyCsrfToken).
+        // Check the middleware registered by the HTTP kernel.
         $kernel = app(\Illuminate\Contracts\Http\Kernel::class);
         $reflect = new \ReflectionClass($kernel);
         $prop = $reflect->getProperty('middlewareGroups');
@@ -117,12 +117,12 @@ class FinalPhaseCheck
         $webMiddleware = $groups['web'] ?? [];
         $hasCsrf = false;
         foreach ($webMiddleware as $mw) {
-            if (str_contains($mw, 'ValidateCsrfToken') || str_contains($mw, 'VerifyCsrfToken')) {
+            if ($mw === \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class) {
                 $hasCsrf = true;
                 break;
             }
         }
-        $tests[] = $this->assert($hasCsrf, 'CSRF middleware (ValidateCsrfToken) in web group');
+        $tests[] = $this->assert($hasCsrf, 'CSRF middleware (PreventRequestForgery) in web group');
 
         $this->results['PHASE 7 — SECURITY'] = $tests;
     }

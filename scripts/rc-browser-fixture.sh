@@ -301,6 +301,7 @@ run() {
   if [[ "${RC_BROWSER_ONLY:-}" == agent-build-identity ]]; then
     safe_browser node scripts/agent-build-display-smoke.mjs
   else
+  safe_browser node --test scripts/tests/live-ops-history-browser.test.mjs scripts/tests/live-ops-summary-browser.test.mjs scripts/tests/live-ops-index-coverage.test.mjs scripts/tests/live-ops-status-board-browser.test.mjs
   if [[ -f "$ROOT/scripts/public-website-checks.mjs" ]]; then
     safe_browser env BASE_URL="http://127.0.0.1:$BROWSER_PORT" node scripts/public-website-checks.mjs
   fi

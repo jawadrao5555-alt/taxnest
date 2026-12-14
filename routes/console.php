@@ -33,6 +33,10 @@ Schedule::call(function () {
 Schedule::call(fn () => \App\Services\PraAgentDiagnosticEvidence::prune())
     ->everyFiveMinutes()->name('pra-diagnostic-sample-retention')->withoutOverlapping();
 
+// Keep a bounded, non-identifying history even when nobody opens Daily Ops.
+Schedule::call(fn () => app(\App\Services\LiveOps\PlatformSamples::class)->capture())
+    ->everyFiveMinutes()->name('live-ops-platform-samples')->withoutOverlapping(4);
+
 // Scheduler heartbeat: records the last time the cron actually fired so the
 // admin System Control page can show whether background jobs run on prod.
 Schedule::call(function () {
@@ -232,17 +236,11 @@ Schedule::command('fbrpos:auto-dayclose')->hourly()->withoutOverlapping();
 // ("PC/agent chalu karein") — dedup via agent_offline_notified_at, cleared on
 // the next heartbeat. Every 30 min keeps detection prompt without hammering.
 Schedule::command('pos:agent-offline-alerts')->everyThirtyMinutes()->withoutOverlapping();
-// Cloudflare guard: Rocket Loader rewrites inline scripts and kills the POS
-// sale screen's Alpine boot. Every 30 min: GET the live homepage; if the
-// rocket-loader injection marker is found the command auto-turns it OFF via
-// the Cloudflare API and emails admins (throttled inside the command so a
-// lingering edge-cached marker can't spam one email per run).
-Schedule::command('cloudflare:check-rocket-loader')->everyThirtyMinutes();
-// Cloudflare guard #2: other dangerous zone settings read straight from the
-// Cloudflare API — Auto Minify must be OFF, SSL mode Full (strict), Browser
-// Cache TTL "Respect Existing Headers". Drift is auto-PATCHed back and admins
-// get a "detected + auto-fixed" email; API failures send an urgent email.
-Schedule::command('cloudflare:check-settings')->dailyAt('05:20');
+// Only Cloudflare-managed sites opt into zone monitoring and automatic repairs.
+if (config('services.cloudflare.monitoring_enabled')) {
+    Schedule::command('cloudflare:check-rocket-loader')->everyThirtyMinutes();
+    Schedule::command('cloudflare:check-settings')->dailyAt('05:20');
+}
 // Logging-health watchdog: deploy-live.sh only checks LOG_LEVEL/laravel.log at
 // deploy time — between deploys a quiet LOG_LEVEL=error or dead log file would
 // go unnoticed for weeks. Daily end-to-end probe (Log::warning nonce must land

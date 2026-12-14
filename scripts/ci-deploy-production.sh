@@ -18,11 +18,9 @@
 # Optional:
 #   NO_ELAAN=1 / --no-elaan
 #   ALLOW_SETTINGS / --allow-settings=a,b
-#   deploy/elaan.yml — committed What's New spec; inserted on live after SSH
-#                      (idempotent by title; never re-dates) then the freshness
-#                      gate runs. NEW SHA needs a time-fresh row; SAME-SHA
-#                      rerun may pass when marker commit == TARGET_SHA and the
-#                      committed title still exists as published pos/all.
+#   Normal releases publish deploy/elaan.yml and verify exact scope and SHA.
+#   Explicit internal or deferred releases verify a private decision record
+#   instead. See docs/ops/owner-merge-and-deploy.md.
 #
 # Usage (Actions):
 #   TARGET_SHA="$GITHUB_SHA" bash scripts/ci-deploy-production.sh
@@ -150,11 +148,31 @@ LIVE_HEAD_BEFORE=$(run_ssh "cd $LIVE_DIR && git rev-parse HEAD" 2>/dev/null) \
   || fail "cannot reach live server over SSH (or live git repo broken)"
 echo "live HEAD (before): $LIVE_HEAD_BEFORE"
 
+# Resolve before any possible publication. An internal or deferred decision
+# needs its own durable proof and never enters the published AppUpdate path.
+ELAAN_POLICY=$(python3 "$ROOT/scripts/lib/elaan-policy.py" "$TARGET_SHA") \
+  || fail "invalid release announcement decision"
+if [ "$ELAAN_POLICY" != publish ]; then
+  [[ "$ELAAN_POLICY" =~ ^(internal|deferred)\|[0-9a-f]{40}\|$TARGET_SHA\|[0-9a-f]{64}$ ]] \
+    || fail "invalid announcement decision protocol"
+  [ "$NO_ELAAN" = 0 ] || fail "cannot skip a recorded decision"
+  [[ "$LIVE_HEAD_BEFORE" =~ ^[0-9a-f]{40}$ ]] || fail "invalid live SHA"
+fi
+
+verify_elaan_decision() {
+  local result
+  result=$(run_ssh "bash -s -- '$LIVE_DEPLOY_MARKER' '$1' '$ELAAN_POLICY'" \
+    < "$ROOT/scripts/lib/elaan-record.sh") || fail "cannot verify announcement decision against deploy marker"
+  [ "$result" = "DECISION_VERIFIED $ELAAN_POLICY" ] || fail "wrong decision receipt"
+  echo "$result (no automatic customer publication)"
+}
+
 # After proven SSH, insert the committed spec (if any)
 # using the existing elaan-insert.sh path. Then the unchanged freshness gate
 # still has to pass. Unattended Deploy Production refuses skip_elaan; the
 # workstation path scripts/deploy-live.sh --no-elaan remains the emergency skip.
 insert_committed_elaan_spec() {
+  [ "$ELAAN_POLICY" = publish ] || return 0
   step "Committed Elaan spec (deploy/elaan.yml) — insert on live if present"
   if [ "$NO_ELAAN" = "1" ] || [ "${SKIP_ELAAN:-}" = "1" ] || [ "${SKIP_ELAAN:-}" = "true" ]; then
     echo "skip_elaan set — not inserting a committed spec (emergency path)."
@@ -187,6 +205,10 @@ insert_committed_elaan_spec() {
 # only when marker commit == TARGET_SHA and the committed deploy/elaan.yml
 # title still exists as published pos/all (see scripts/lib/elaan-freshness-*).
 check_elaan_freshness() {
+  if [ "$ELAAN_POLICY" != publish ]; then
+    verify_elaan_decision "$LIVE_HEAD_BEFORE"
+    return
+  fi
   elaan_freshness_check "$LIVE_HEAD_BEFORE" "$TARGET_SHA"
 }
 insert_committed_elaan_spec
@@ -194,7 +216,15 @@ check_elaan_freshness
 
 if [ "$LIVE_HEAD_BEFORE" = "$TARGET_SHA" ]; then
   step "Live already at TARGET_SHA — refresh migrate/caches/OPcache under lock (no code checkout)"
-  APPLY_OUT=$(remote_apply 0 0 1); APPLY_RC=$?
+  # A failed first apply may already have checked out the new framework
+  # without finishing Composer. Recorded decisions prove the exact parent.
+  NEED_COMPOSER=0
+  if [ "$ELAAN_POLICY" != publish ]; then
+    CHANGED_DEPS=$(git diff --name-only "$TARGET_SHA^" "$TARGET_SHA" -- composer.json composer.lock) \
+      || fail "cannot verify dependency changes on retry"
+    if [ -n "$CHANGED_DEPS" ]; then NEED_COMPOSER=1; fi
+  fi
+  APPLY_OUT=$(remote_apply 0 "$NEED_COMPOSER" 1); APPLY_RC=$?
   echo "$APPLY_OUT"
   [ $APPLY_RC -eq 0 ] || fail "$(apply_fail_reason $APPLY_RC)"
   echo "$APPLY_OUT" | grep -q "OPCACHE_RESET_OK" || fail "web OPcache reset did not confirm"
@@ -271,6 +301,9 @@ case "$OUT" in
   *) fail "cache-freshness probe could not run (output: ${OUT:-empty})" ;;
 esac
 
+if [ "$ELAAN_POLICY" != publish ]; then
+  verify_elaan_decision "$LIVE_HEAD_AFTER"
+fi
 step "Recording deploy marker"
 NOW_TS=$(date +%s)
 run_ssh "printf '%s\n' '${NOW_TS}|${TARGET_SHA}' > '$LIVE_DEPLOY_MARKER' && echo MARKER_WRITTEN" 2>/dev/null \

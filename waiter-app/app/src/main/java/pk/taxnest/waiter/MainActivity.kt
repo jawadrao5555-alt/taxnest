@@ -192,7 +192,7 @@ class MainActivity : Activity() {
         val restored =
             if (savedInstanceState != null) web.restoreState(savedInstanceState) else null
         val startAt = if (restored != null) {
-            web.url?.takeIf { it.startsWith("http") } ?: START_URL
+            CanonicalResumeUrl.select(web.url, BASE_HOST, START_URL)
         } else {
             START_URL
         }
@@ -666,7 +666,7 @@ class MainActivity : Activity() {
      * instead of showing a blank window (or being killed by the platform).
      */
     private fun rebuildWebView(reason: String) {
-        val url = lastMainFrameUrl.takeIf { it.startsWith("http") } ?: START_URL
+        val url = CanonicalResumeUrl.select(lastMainFrameUrl, BASE_HOST, START_URL)
         cancelWatchdog()
         cancelProbeDeadline()
         // The dying view may still own a fullscreen overlay or an unanswered
@@ -849,7 +849,13 @@ class MainActivity : Activity() {
             web.webChromeClient?.onHideCustomView()
             return
         }
-        if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
+        // A restored WebView may still have pre-migration pages behind the
+        // canonical page. Do not send Back to an old or external host.
+        val history = web.copyBackForwardList()
+        val previous = if (history.currentIndex > 0)
+            history.getItemAtIndex(history.currentIndex - 1)?.url else null
+        if (web.canGoBack() && CanonicalResumeUrl.isCanonical(previous, BASE_HOST))
+            web.goBack() else moveTaskToBack(true)
     }
 
     override fun onDestroy() {

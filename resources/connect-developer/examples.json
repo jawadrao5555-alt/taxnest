@@ -1,0 +1,43 @@
+{
+  "invoice": {
+    "external_invoice_id": "DEMO-INV-0001",
+    "issued_at": "2026-12-01T10:00:00+05:00",
+    "currency": "PKR",
+    "lines": [
+      {
+        "service_code": "DEMO_SERVICE",
+        "quantity": "1.000",
+        "unit_price": "100.00",
+        "discount_amount": "0.00",
+        "tax_amount": "0.00",
+        "line_total": "100.00"
+      }
+    ],
+    "subtotal": "100.00",
+    "discount_amount": "0.00",
+    "tax_amount": "0.00",
+    "invoice_total": "100.00",
+    "received_amount": "100.00",
+    "payment_method": "cash"
+  },
+  "intake_response": {
+    "reference": "00000000-0000-4000-8000-000000000001",
+    "environment": "sandbox",
+    "service": "fbr_pos",
+    "reported": false,
+    "status": "received",
+    "fiscal_number": null,
+    "qr_payload": null,
+    "central_verification": "unknown"
+  },
+  "recovery_pending_response": {
+    "reference": "00000000-0000-4000-8000-000000000001",
+    "environment": "sandbox",
+    "service": "fbr_pos",
+    "reported": false,
+    "status": "verification_pending",
+    "fiscal_number": null,
+    "qr_payload": null,
+    "central_verification": "unknown"
+  }
+}

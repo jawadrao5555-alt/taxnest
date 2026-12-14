@@ -28,6 +28,7 @@ class FbrPosIdentity {
   if(!Schema::hasTable('fbr_pos_owner_reconciliations')) throw ValidationException::withMessages(['identity'=>'Complete owner reconciliation before replacing the IMS PC.']);
   DB::transaction(function() use($owner,$id,$uid,$posId,$reference) {
    $bill=FbrPosTransaction::withoutGlobalScopes()->where('company_id',$owner->company_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+   abort_if(\App\Services\TaxNestConnect\NativeCollectionBinding::owns($bill),409);
    $evidence=DB::table('fbr_pos_owner_reconciliations')->where('company_id',$owner->company_id)->where('transaction_id',$id)->orderByDesc('id')->first();
    $valid=$bill->fbr_status==='failed' && !$bill->fbr_invoice_number && !$bill->fbr_submission_hash && $bill->fbr_identity_captured_at
     && $evidence && $evidence->decision==='not_accepted' && $evidence->evidence_source==='ims_log'

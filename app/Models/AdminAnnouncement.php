@@ -43,11 +43,22 @@ class AdminAnnouncement extends Model
             });
     }
 
+    // The POS settings helper defaults unknown products to PRA. That fallback
+    // is inappropriate for notices restricted to a POS panel or its categories.
+    private static function noticePanel(?Company $company): ?string
+    {
+        return match ($company?->product_type) {
+            'pos' => 'pra',
+            'fbrpos' => 'fbr',
+            default => null,
+        };
+    }
+
     public function scopeForCompany($query, $companyId, ?Company $company = null)
     {
         $company ??= Company::find($companyId);
-        $panel = PosFeatureService::panelFor($company);
-        $category = PosFeatureService::resolveCategory($company);
+        $panel = self::noticePanel($company);
+        $category = $panel === null ? null : PosFeatureService::resolveCategory($company);
 
         return $query->where(function ($q) use ($companyId) {
             $q->where('target', 'all')
@@ -57,11 +68,12 @@ class AdminAnnouncement extends Model
         })->when(Schema::hasColumn('admin_announcements', 'audience_panel'), function ($q) use ($panel) {
             $q->where(function ($w) use ($panel) {
                 $w->whereNull('audience_panel')->orWhere('audience_panel', 'all')
-                    ->orWhere('audience_panel', $panel);
+                    ->when($panel !== null, fn ($q) => $q->orWhere('audience_panel', $panel));
             });
         })->when(Schema::hasColumn('admin_announcements', 'target_categories'), function ($q) use ($category) {
             $q->where(function ($w) use ($category) {
-                $w->whereNull('target_categories')->orWhereJsonContains('target_categories', $category);
+                $w->whereNull('target_categories')
+                    ->when($category !== null, fn ($q) => $q->orWhereJsonContains('target_categories', $category));
             });
         });
     }
@@ -75,10 +87,16 @@ class AdminAnnouncement extends Model
         if ($this->target !== 'specific' && $this->target !== 'all') {
             return false;
         }
-        if (!in_array($this->audience_panel ?: 'all', ['all', PosFeatureService::panelFor($company)], true)) {
+        $panel = self::noticePanel($company);
+        $audience = $this->audience_panel ?? 'all';
+        if ($audience !== 'all' && $audience !== $panel) {
             return false;
         }
+        if (!isset($this->attributes['target_categories'])) {
+            return true;
+        }
         $categories = $this->target_categories;
-        return !$categories || in_array(PosFeatureService::resolveCategory($company), $categories, true);
+        return $panel !== null && is_array($categories)
+            && in_array(PosFeatureService::resolveCategory($company), $categories, true);
     }
 }

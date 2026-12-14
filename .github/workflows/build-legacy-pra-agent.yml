@@ -86,10 +86,11 @@ jobs:
           $candidate = "TaxNest-PRA-Agent-Legacy-x86-$version-Setup.exe"
           if ($version -ne '7.1.2' -or $release.assets.name -contains $candidate) { throw 'Expected unused next legacy version' }
           $baseline = 'TaxNest-PRA-Agent-Legacy-x86-7.1.1-Setup.exe'
-          gh release download $channel --repo $env:GITHUB_REPOSITORY --pattern $baseline --pattern legacy.yml --dir $pilot
+          $releaseDir = Join-Path $env:RUNNER_TEMP 'legacy-v711'
+          gh release download $channel --repo $env:GITHUB_REPOSITORY --pattern $baseline --pattern legacy.yml --dir $releaseDir
           if ($LASTEXITCODE) { throw 'Missing published legacy package' }
-          $published = Join-Path $pilot $baseline
-          $meta = Get-Content (Join-Path $pilot legacy.yml) -Raw
+          $published = Join-Path $releaseDir $baseline
+          $meta = Get-Content (Join-Path $releaseDir legacy.yml) -Raw
           $sha = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $published -Algorithm SHA512).Hash))
           if ($meta -notmatch ('(?m)^path: ' + [regex]::Escape($baseline) + '\s*$') -or
               $meta -cnotmatch ('(?m)^sha512: ' + [regex]::Escape($sha) + '\s*$')) { throw 'Published installer mismatch' }
@@ -106,7 +107,11 @@ jobs:
             $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -Wait -PassThru
             if ($process.ExitCode -ne 0 -or !(Test-Path $installedAsar)) { throw "Installer failed: $installer" }
           }
+          $uid = 'dev-' + ('4' * 24)
+          @{ deviceUid = $uid } | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM $configPath
+          $initialDigest = (Get-FileHash $configPath).Hash
           Install-LegacyFixture $old
+          if ((Get-FileHash $configPath).Hash -ne $initialDigest) { throw 'Pilot profile changed' }
           Install-LegacyFixture $published
           node pra-agent/scripts/verify-legacy-upgrade.cjs seed $installedAsar $profile 7.1.1
           if ($LASTEXITCODE) { throw 'Published package fixture failed' }

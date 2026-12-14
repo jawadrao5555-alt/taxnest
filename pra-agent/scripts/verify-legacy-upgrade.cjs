@@ -18,7 +18,10 @@ const deviceUid = 'dev-' + '4'.repeat(24);
 const config = { companyId: 'company-1', apiKey: 'fixture-only', serverUrl: 'https://example.invalid', receiptPrinter: 'Fixture' };
 const file = path.join(profile, 'config.json');
 const pairing = { deviceUid, config };
-if (phase === 'seed') fs.writeFileSync(file, JSON.stringify(pairing), {flag: 'wx'});
+if (phase === 'seed') {
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { deviceUid });
+    fs.writeFileSync(file, JSON.stringify(pairing));
+}
 assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), pairing);
 const partition = crypto.createHash('sha256').update(config.companyId + '\n' + deviceUid).digest('hex');
 const root = path.join(profile, 'local-core');

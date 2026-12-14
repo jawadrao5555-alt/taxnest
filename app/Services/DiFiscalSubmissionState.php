@@ -52,7 +52,7 @@ class DiFiscalSubmissionState
                 // unknown send boundary. Expiry never unlocks it for replay.
                 self::verificationRequired(
                     $invoice,
-                    $quotaContext ? ($invoice->fiscal_submission_environment ?: $environment) : ($environment ?: ($invoice->fiscal_submission_environment ?? 'sandbox')),
+                    $invoice->fiscal_submission_environment,
                     'expired_submission_lease'
                 );
                 $invoice->save();
@@ -64,6 +64,16 @@ class DiFiscalSubmissionState
                 || $invoice->is_fbr_processing
                 || !empty($invoice->fbr_invoice_number)
                 || $invoice->status === 'pending_verification') {
+                return null;
+            }
+
+            // A provider success can outlive the worker that should lock the
+            // invoice. A draft or failed flag alone cannot authorize a new POST.
+            // Keep the recorded environment, including unknown on older rows.
+            if (Schema::hasTable('fbr_logs') && DB::table('fbr_logs')
+                ->where('invoice_id', $invoice->id)->where('status', 'success')->exists()) {
+                self::verificationRequired($invoice, $invoice->fiscal_submission_environment, 'prior_success_requires_reconciliation');
+                $invoice->save();
                 return null;
             }
 
@@ -128,7 +138,7 @@ class DiFiscalSubmissionState
         ]);
     }
 
-    public static function verificationRequired(Invoice $invoice, string $environment, string $reason): void
+    public static function verificationRequired(Invoice $invoice, ?string $environment, string $reason): void
     {
         $invoice->status = 'pending_verification';
         $invoice->fbr_status = 'pending_verification';

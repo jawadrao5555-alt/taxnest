@@ -1,6 +1,20 @@
 <?php
 
 return [
+    'worklist_transport' => 'In transit',
+    'dispatch' => 'Dispatch sample',
+    'receive' => 'Confirm receipt',
+    'received' => 'Received',
+    'destination' => 'Destination lab',
+    'design' => 'Report design',
+    'layout' => 'Layout',
+    'accent' => 'Heading colour',
+    'standard' => 'Standard',
+    'compact' => 'Compact',
+    'large' => 'Large print',
+    'plain' => 'Default',
+    'teal' => 'Teal',
+    'navy' => 'Navy',
     'new_order' => 'New laboratory order',
     'catalogue' => 'Test catalogue',
     'worklist_search' => 'Order number, patient MRN or specimen barcode',

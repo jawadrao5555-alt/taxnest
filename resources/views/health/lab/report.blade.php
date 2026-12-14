@@ -8,6 +8,17 @@
         h2 { font-size: 12pt; margin: 0 0 2mm; }
         .test { border-top: 0.3mm solid #9ca3af; margin-top: 5mm; padding-top: 3mm; page-break-inside: avoid; }
         .meta { font-size: 8pt; }
+        @if(($design['layout'] ?? '') === 'compact')
+            .test { margin-top: 2mm; padding-top: 1mm; }
+            .test p { margin: 1mm 0; }
+        @elseif(($design['layout'] ?? '') === 'large')
+            body { font-size: 13pt; }
+            h2 { font-size: 15pt; }
+            .meta { font-size: 11pt; }
+        @endif
+        @if(in_array($design['accent'] ?? '', ['teal', 'navy'], true))
+            h1, h2 { color: {{ $design['accent'] === 'teal' ? '#115e59' : '#1e3a5f' }}; }
+        @endif
         @media print { .print-action { display: none; } }
     </style>
 </head>

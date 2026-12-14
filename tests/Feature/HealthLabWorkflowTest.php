@@ -124,7 +124,28 @@ class HealthLabWorkflowTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('specimen');
 
         $this->post(route('health.lab.orders.collect', $args), ['specimen_id' => $replacement->id])->assertRedirect($orderUrl);
+        $transport = route('health.lab.orders.transport', $args);
+        $dispatch = ['specimen_id' => $replacement->id, 'operation' => 'dispatch', 'destination' => 'Fixture centre'];
+        $receive = ['specimen_id' => $replacement->id, 'operation' => 'receive'];
+        $queue = route('health.lab', ['stage' => 'transport', 'q' => $replacement->barcode]);
+        $this->postJson($transport, $receive)->assertUnprocessable();
+        $this->postJson($transport, ['specimen_id' => $initial->id] + $dispatch)->assertUnprocessable();
+        $this->post($transport, $dispatch)->assertRedirect($orderUrl);
+        $this->post($transport, $dispatch)->assertRedirect($orderUrl);
+        $this->postJson($transport, ['destination' => 'Changed'] + $dispatch)->assertUnprocessable();
+        $this->get($queue)->assertOk()->assertSee($order->order_no);
+        $this->get($resultQueue)->assertOk()->assertDontSee($order->order_no);
+        $this->get($orderUrl)->assertOk()->assertSee('Fixture centre');
+        $this->postJson(route('health.lab.orders.reject', $args), $receive + ['reason' => 'In transit'])
+            ->assertUnprocessable();
         $result = ['specimen_id' => $replacement->id, 'expected_revision' => 0, 'expected_version' => 0, 'value' => 'First synthetic value'];
+        $this->postJson(route('health.lab.orders.result', $args), $result)->assertUnprocessable();
+        $this->post($transport, $receive)->assertRedirect($orderUrl);
+        $this->post($transport, $receive)->assertRedirect($orderUrl);
+        $this->postJson($transport, $dispatch)->assertUnprocessable();
+        $this->assertEquals($technician->id, $replacement->fresh()->transport_received_by);
+        $this->get($queue)->assertOk()->assertDontSee($order->order_no);
+        $this->get($resultQueue)->assertOk()->assertSee($order->order_no);
         $this->post(route('health.lab.orders.result', $args), $result)->assertRedirect($orderUrl);
         $draft = $item->results()->sole();
         $this->get($resultQueue)->assertOk()->assertDontSee($order->order_no);
@@ -147,6 +168,8 @@ class HealthLabWorkflowTest extends TestCase
         $this->get($verificationQueue)->assertOk()->assertDontSee($order->order_no);
         $original = $draft->fresh();
         $this->assertEquals($verifier->id, $original->verified_by);
+        $this->getJson($report.'?layout=custom-html')->assertUnprocessable();
+        $this->get($report.'?layout=compact&accent=teal')->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $pdf = $this->get($report)->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->assertStringStartsWith('%PDF-', $pdf->getContent());
         $this->assertStringContainsString('no-store', (string) $pdf->headers->get('Cache-Control'));
@@ -164,7 +187,8 @@ class HealthLabWorkflowTest extends TestCase
             $this->assertStringStartsWith('inline', (string) $fallbackReport->headers->get('Content-Disposition'));
 
             $verifier->update(['language' => PosLocale::URDU_SCRIPT]);
-            $fallbackPrint = $this->get($report)->assertOk()
+            $fallbackPrint = $this->get($report.'?layout=large&accent=teal')->assertOk()
+                ->assertSee('font-size: 13pt', false)->assertSee('#115e59', false)
                 ->assertSee('dir="rtl"', false)->assertSee('Edited synthetic value')
                 ->assertSee(__('lab_workflow.report', [], PosLocale::URDU_SCRIPT))
                 ->assertSee('window.print()', false);

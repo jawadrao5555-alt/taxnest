@@ -1,6 +1,20 @@
 <?php
 
 return [
+    'worklist_transport' => 'Raaste mein',
+    'dispatch' => 'Sample bhejein',
+    'receive' => 'Wasooli ki tasdeeq karein',
+    'received' => 'Wasool hua',
+    'destination' => 'Manzil ki lab',
+    'design' => 'Report design',
+    'layout' => 'Layout',
+    'accent' => 'Surkhi ka rang',
+    'standard' => 'Mamool',
+    'compact' => 'Mukhtasar',
+    'large' => 'Bari likhai',
+    'plain' => 'Asal',
+    'teal' => 'Sabz neela',
+    'navy' => 'Gehra neela',
     'new_order' => 'Naya laboratory order',
     'catalogue' => 'Test catalogue',
     'worklist_search' => 'Order number, mareez ka record number ya sample barcode',

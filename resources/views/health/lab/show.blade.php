@@ -33,6 +33,21 @@
                 @endif
                 @if($order->items_count > 0 && $order->items_count === $order->verified_items_count && in_array('lab.report', $caps, true))
                     <a href="{{ route('health.lab.orders.report', $order) }}" class="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white">{{ __('lab_workflow.open_report') }}</a>
+                    <details class="mt-3">
+                        <summary class="cursor-pointer">{{ __('lab_workflow.design') }}</summary>
+                        <form method="GET" action="{{ route('health.lab.orders.report', $order) }}" class="mt-2 flex flex-wrap items-end gap-2">
+                            @foreach(['layout' => ['standard','compact','large'], 'accent' => ['plain','teal','navy']] as $field => $options)
+                                <label>{{ __('lab_workflow.'.$field) }}
+                                    <select name="{{ $field }}" class="block rounded-lg dark:bg-gray-800">
+                                        @foreach($options as $option)
+                                            <option value="{{ $option }}">{{ __('lab_workflow.'.$option) }}</option>
+                                        @endforeach
+                                    </select>
+                                </label>
+                            @endforeach
+                            <button class="rounded-lg border px-3 py-2">{{ __('lab_workflow.open_report') }}</button>
+                        </form>
+                    </details>
                 @endif
             </div>
         </div>
@@ -50,6 +65,13 @@
                 @if($specimen)
                     <div class="flex flex-wrap items-center gap-3">
                         <p>{{ __('lab_workflow.specimen') }} <bdi dir="ltr">{{ $specimen->barcode }}</bdi> · {{ __('lab_workflow.status_'.$specimen->status) }}</p>
+                        @if($specimen->transport_sent_at)
+                            <p>{{ __('lab_workflow.dispatch') }} · {{ $specimen->transport_destination }} · {{ $specimen->transport_sent_at }}
+                                @if($specimen->transport_received_at)
+                                    · {{ __('lab_workflow.received') }} {{ $specimen->transport_received_at }}
+                                @endif
+                            </p>
+                        @endif
                         @if(in_array('lab.collect', $caps, true))
                             <a href="{{ route('health.lab.orders.label', [$order, $item, $specimen]) }}" class="font-semibold text-teal-700 underline dark:text-teal-300">{{ __('lab_workflow.print_label') }}</a>
                         @endif
@@ -62,6 +84,21 @@
                                 <button class="rounded-lg bg-teal-700 px-4 py-2 text-white">{{ __('lab_workflow.mark_collected') }}</button>
                             </form>
                         @elseif(!$item->results_exists && $specimen->status === 'collected')
+                            @unless($specimen->transport_received_at)
+                                <form method="POST" action="{{ route('health.lab.orders.transport', [$order, $item]) }}" class="flex flex-wrap items-end gap-2">
+                                    @csrf
+                                    <input type="hidden" name="specimen_id" value="{{ $specimen->id }}">
+                                    @unless($specimen->inTransit())
+                                        <label>{{ __('lab_workflow.destination') }}
+                                            <input name="destination" required maxlength="120" class="block rounded-lg dark:bg-gray-800">
+                                        </label>
+                                    @endunless
+                                    <button name="operation" value="{{ $specimen->inTransit() ? 'receive' : 'dispatch' }}" class="rounded-lg border px-3 py-2">
+                                        {{ __('lab_workflow.'.($specimen->inTransit() ? 'receive' : 'dispatch')) }}
+                                    </button>
+                                </form>
+                            @endunless
+                            @unless($specimen->inTransit())
                             <form method="POST" action="{{ route('health.lab.orders.reject', [$order, $item]) }}" class="flex flex-wrap items-end gap-2">
                                 @csrf
                                 <input type="hidden" name="specimen_id" value="{{ $specimen->id }}">
@@ -71,6 +108,7 @@
                                 </label>
                                 <button class="rounded-lg border border-red-700 px-4 py-2 text-red-700 dark:border-red-300 dark:text-red-300">{{ __('lab_workflow.reject') }}</button>
                             </form>
+                            @endunless
                         @endif
                     @endif
                     @if($item->specimens->count() > 1)
@@ -110,7 +148,7 @@
                     </div>
                 @endif
 
-                @if($canEnter && $specimen?->status === 'collected')
+                @if($canEnter && $specimen?->status === 'collected' && !$specimen->inTransit())
                     <details @unless($latest?->verified_at) open @endunless>
                         <summary class="font-semibold">{{ __('lab_workflow.'.($latest?->verified_at ? 'amend_result' : 'enter_result')) }}</summary>
                         <form method="POST" action="{{ route('health.lab.orders.result', [$order, $item]) }}" class="mt-3 space-y-3">

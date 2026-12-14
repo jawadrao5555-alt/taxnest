@@ -27,7 +27,6 @@
       const saved = {{ \Illuminate\Support\Js::from(old('local_ims_url',$profile?->local_ims_url)) }};
       const savedDevice = {{ \Illuminate\Support\Js::from(old('device_uid',$profile?->device_uid)) }};
       const pc=document.getElementById('device'), url=document.getElementById('local-url');
-      if(!pc.value && !savedDevice) { const online=devices.filter(d=>d.online); if(online.length===1) pc.value=online[0].uid; }
       function update() {
         const device=devices.find(d=>d.uid===pc.value);
         const values=device?.online ? (device.services || []).map(s=>s.url) : [];
@@ -43,6 +42,23 @@
     <label><input name="confirm_production" type="checkbox" value="1">For Production: this company's FBR POS registration and credentials are live; the selected local component (if used) belongs to this POS and environment. Enable live reporting.</label>
     <button>Save FBR POS setup</button>
 </form></section>
+<section class="card">
+    <h2>Saved FBR IMS counter designation</h2>
+    @if($profile?->device_uid)
+        <p data-ims-saved-counter="designated">{{ $savedCounter?->label() ?? 'Previously designated counter (not in the current device list)' }}. A device being online or detected does not change this saved designation.</p>
+    @elseif($profile?->local_ims_url)
+        <p data-ims-saved-counter="incomplete">No designated counter. A saved local connection remains.</p>
+    @else
+        <p data-ims-saved-counter="unbound">No counter designated for local FBR IMS.</p>
+    @endif
+    @if($bindingProof)
+        <form method="post" action="{{ route('pos.tax-integrations.ims.clear-counter') }}">@csrf
+            <input type="hidden" name="expected_binding" value="{{ $bindingProof }}">
+            <label><input name="confirm_clear_binding" type="checkbox" value="1" required>Clear the saved local FBR IMS designation. If local IMS is selected, FBR IMS reporting pauses until new setup is saved. PRA pairing, printing, and existing invoices are not changed.</label>
+            <button>Clear FBR IMS counter designation</button>
+        </form>
+    @endif
+</section>
 <section class="card"><h2>Prepare one completed bill</h2><p>Capture never sends or creates a second sale. Review the federal mapping before explicitly submitting.</p>
 @if($profile?->enabled)<form method="post" action="{{ route('pos.tax-integrations.ims.capture') }}">@csrf<input type="hidden" name="environment" value="{{ $profile->environment }}">
     <label for="bill">Completed POS bill</label><select id="bill" name="transaction_id" required><option value="">Select a bill</option>@foreach($sales as $sale)<option value="{{ $sale->id }}">{{ $sale->invoice_number }} · {{ $sale->payment_method }} · Rs {{ number_format($sale->total_amount,2) }}</option>@endforeach</select>

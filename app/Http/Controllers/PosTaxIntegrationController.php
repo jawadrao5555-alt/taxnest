@@ -1,6 +1,6 @@
 <?php
 namespace App\Http\Controllers;
-use App\Models\{Company, PosImsProfile, PosImsSubmission, PosDiSandboxProfile, PosTransaction};
+use App\Models\{AuditLog, Company, PosImsProfile, PosImsSubmission, PosDiSandboxProfile, PosTransaction};
 use App\Services\{PosImsPortalReport, PosImsPortalBatch, PosFederalAddonAccess, PosImsReportingService, PosTaxIntegrationEndpoints};
 use App\Support\PraDiSandboxGate;
 use Illuminate\Http\Request;
@@ -34,8 +34,67 @@ class PosTaxIntegrationController extends Controller
         $devices=\Illuminate\Support\Facades\Schema::hasTable('pos_agent_devices') ? \App\Models\PosAgentDevice::where('company_id',$company->id)->orderBy('id')->get() : collect();
         $deviceOptions=$devices->map(fn($d)=>['uid'=>$d->device_uid,'online'=>$d->isOnline(),'services'=>$d->local_fbr_ims ?? []])->values();
         $sales=PosTransaction::where('company_id',$company->id)->where('status','completed')->latest('id')->limit(30)->get();
-        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions'))->header('Cache-Control','no-store, private');
+        $savedCounter=$profile?->device_uid ? $devices->firstWhere('device_uid',$profile->device_uid) : null;
+        $bindingProof=$profile && $this->hasStoredImsBinding($profile) && !$this->isImsBindingReadOnly($request)
+            ? $this->imsBindingProof($request,$profile) : null;
+        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof'))->header('Cache-Control','no-store, private');
     }
+    private function hasStoredImsBinding(PosImsProfile $p): bool
+    {
+        return filled($p->device_uid) || filled($p->local_ims_url);
+    }
+
+    private function isImsBindingReadOnly(Request $request): bool
+    {
+        return (bool)($request->session()->get('impersonation.readonly') ?? false);
+    }
+
+    private function imsBindingProof(Request $request, PosImsProfile $p): string
+    {
+        return hash_hmac('sha256',json_encode([
+            $p->getKey(), $p->company_id, auth('pos')->id(), $p->environment, $p->connection_mode,
+            $p->{$p->environment.'_pos_id'}, $p->enabled, $p->device_uid, $p->local_ims_url,
+            $p->getRawOriginal('updated_at'),
+        ],JSON_THROW_ON_ERROR), $request->session()->token());
+    }
+
+    public function clearImsBinding(Request $request)
+    {
+        $company=$this->company($request);
+        abort_unless(PraDiSandboxGate::setupAvailable(),404);
+        abort_if($this->isImsBindingReadOnly($request),403);
+        $data=$request->validate([
+            'expected_binding'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'confirm_clear_binding'=>'required|accepted',
+        ]);
+
+        DB::transaction(function() use($company,$request,$data) {
+            $locked=Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            $actor=auth('pos')->user()?->fresh();
+            abort_unless($actor && $actor->is_active && $actor->isCompanyAdmin()
+                && (int)$actor->company_id === (int)$locked->id
+                && $locked->product_type==='pos' && $locked->status==='approved' && $locked->company_status==='active',403);
+            $p=PosImsProfile::where('company_id',$locked->id)->lockForUpdate()->first();
+            abort_unless($p && $this->hasStoredImsBinding($p)
+                && hash_equals($this->imsBindingProof($request,$p),$data['expected_binding']),409,
+                'The saved FBR IMS counter designation changed. Refresh before clearing it.');
+            $before=['mode'=>$p->connection_mode,'environment'=>$p->environment,'enabled'=>$p->enabled,
+                'has_device'=>filled($p->device_uid),'has_local_url'=>filled($p->local_ims_url)];
+            $p->device_uid=null;
+            $p->local_ims_url=null;
+            if ($p->connection_mode==='fiscal_device') $p->enabled=false;
+            $p->updated_by=$actor->id;
+            $p->save();
+            AuditLog::create([
+                'company_id'=>$locked->id,'user_id'=>$actor->id,'action'=>'pra_fbr_ims_counter_unbound',
+                'entity_type'=>'pos_ims_profile','entity_id'=>$p->getKey(),'old_values'=>$before,
+                'new_values'=>array_replace($before,['enabled'=>$p->enabled,'has_device'=>false,'has_local_url'=>false]),
+            ]);
+        });
+        return redirect()->route('pos.tax-integrations.ims')
+            ->with('success','Saved FBR IMS counter designation cleared. No invoice was sent. PRA pairing and queues were not changed.');
+    }
+
     public function saveIms(Request $request)
     {
         $tokens=$request->only(['sandbox_token','production_token']);
@@ -59,8 +118,8 @@ class PosTaxIntegrationController extends Controller
             $c = Company::whereKey($c->id)->lockForUpdate()->firstOrFail();
             $p=PosImsProfile::firstOrNew(['company_id'=>$c->id]);
             $writesToken = array_filter($tokens, fn ($token) => is_string($token) && $token !== '') !== [];
-            $deviceUid = array_key_exists('device_uid', $data) ? $data['device_uid'] : $p->device_uid;
-            $localUrl = array_key_exists('local_ims_url', $data) ? $data['local_ims_url'] : $p->local_ims_url;
+            $deviceUid = $data['device_uid'] ?? $p->device_uid;
+            $localUrl = $data['local_ims_url'] ?? $p->local_ims_url;
             $writesDeviceConnection = $deviceUid && $localUrl
                 && ($deviceUid !== $p->device_uid || $localUrl !== $p->local_ims_url);
             // Check access before changing the credentials or local connection that qualify a legacy profile.
@@ -72,9 +131,12 @@ class PosTaxIntegrationController extends Controller
                 if(is_string($tokens[$env.'_token'] ?? null) && $tokens[$env.'_token']!=='')$p->{$env.'_token'}=$tokens[$env.'_token'];
             }
             if (!empty($data['device_uid'])) {
+                abort_if($data['device_uid'] !== $p->device_uid && blank($data['local_ims_url'] ?? null),422,
+                    'Select the local FBR IMS service on the newly designated PC.');
                 abort_unless($p->device_uid === $data['device_uid'] || \App\Models\PosAgentDevice::where('company_id',$c->id)->where('device_uid',$data['device_uid'])->exists(),422,'Select a connected company PC.');
             }
-            foreach(['device_uid','local_ims_url'] as $k) if(array_key_exists($k,$data))$p->$k=$data[$k];
+            // Blank setup fields do not unbind a counter. Use the confirmed FBR-only action.
+            foreach(['device_uid','local_ims_url'] as $k) if(isset($data[$k]))$p->$k=$data[$k];
             if($data['enabled']) {
                 Validator::make($data,['confirm_setup'=>'accepted'])->validate();
                 Validator::make(['pos_id'=>$p->{$data['environment'].'_pos_id'}],['pos_id'=>'required'])->validate();

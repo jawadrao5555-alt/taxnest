@@ -1284,7 +1284,7 @@ class PraDiSandboxTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_ims_replacement_counter_does_not_bypass_ambiguous_older_queue_evidence(): void
+    public function test_ims_distinct_new_sale_progresses_without_mutating_an_uncertain_old_sale(): void
     {
         Http::fake();
         $p=$this->imsProfile('sandbox','fiscal_device');
@@ -1296,9 +1296,9 @@ class PraDiSandboxTest extends TestCase
         $old=$old->fresh();
         $p->update(['device_uid'=>'synthetic-replacement']);
         $next=$this->enqueueImsSaleForCounter();
-        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('ambiguous stale item bypassed');}
-        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
-        $this->assertSame('queued_agent',$next->fresh()->state);
+        $claim=$svc->claim($this->company->id,'synthetic-replacement');
+        $this->assertSame($next->id,$claim['id']);
+        $this->assertSame('submitting',$next->fresh()->state);
         $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
         Http::assertNothingSent();
     }
@@ -1313,7 +1313,9 @@ class PraDiSandboxTest extends TestCase
         $old=$this->enqueueImsSaleForCounter();
         $attempts=$old->attempts;
         $attempts[]=['state'=>'submitting'];
-        $old->update(['attempts'=>$attempts]);
+        $snapshot=$old->snapshot;
+        $snapshot['invoice_number']='';
+        $old->update(['attempts'=>$attempts,'snapshot'=>$snapshot]);
         $old=$old->fresh();
         $p->update(['device_uid'=>'synthetic-replacement']);
         $next=$this->enqueueImsSaleForCounter()->fresh();
@@ -1341,7 +1343,32 @@ class PraDiSandboxTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_ims_replacement_counter_does_not_bypass_stale_original_with_archived_return(): void
+    public function test_ims_an_older_held_identity_cannot_be_dispatched_again_on_the_current_counter(): void
+    {
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $old=$this->enqueueImsSaleForCounter()->fresh();
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $next=$this->enqueueImsSaleForCounter();
+        $snapshot=$next->snapshot;
+        $snapshot['invoice_number']=$old->snapshot['invoice_number'];
+        $payload=$next->payload;
+        $payload['USIN']=$old->payload['USIN'];
+        $hash=hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR));
+        $attempts=$next->attempts;
+        $attempts[0]['hash']=$hash;
+        $attempts[0]['payload']=$payload;
+        $next->update(['snapshot'=>$snapshot,'payload'=>$payload,'payload_hash'=>$hash,'attempts'=>$attempts]);
+        $next=$next->fresh();
+        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('duplicate original identity dispatched');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
+        $this->assertSame($next->getRawOriginal(),$next->fresh()->getRawOriginal());
+        Http::assertNothingSent();
+    }
+
+    public function test_ims_new_sale_can_progress_but_old_original_and_archived_return_are_untouched(): void
     {
         Http::fake();
         $p=$this->imsProfile('sandbox','fiscal_device');
@@ -1350,9 +1377,8 @@ class PraDiSandboxTest extends TestCase
         $this->bill('cash',['transaction_type'=>'return','parent_transaction_id'=>$old->source_transaction_id,'is_archived'=>true]);
         $p->update(['device_uid'=>'synthetic-replacement']);
         $next=$this->enqueueImsSaleForCounter();
-        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('linked stale sale bypassed');}
-        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
-        $this->assertSame('queued_agent',$next->fresh()->state);
+        $this->assertSame($next->id,$svc->claim($this->company->id,'synthetic-replacement')['id']);
+        $this->assertSame('submitting',$next->fresh()->state);
         $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
         Http::assertNothingSent();
     }

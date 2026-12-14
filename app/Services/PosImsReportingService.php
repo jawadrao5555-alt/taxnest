@@ -113,11 +113,32 @@ class PosImsReportingService
     private function activeRecord(PosImsSubmission $r): PosImsProfile
     {
         $p=$this->profile($r->company_id,$r->environment);
-        abort_if($p->connection_mode !== $r->connection_mode || (int)$p->{$r->environment.'_pos_id'} !== (int)$r->snapshot['pos_id']
-            || ($r->connection_mode === 'fiscal_device' && ($p->device_uid !== ($r->snapshot['device_uid'] ?? null) || $p->local_ims_url !== ($r->snapshot['local_ims_url'] ?? null))),409,
+        abort_unless($this->matchesFrozenConnection($r, $p), 409,
             'IMS connection changed after capture; this record cannot be submitted with another identity or device.');
         return $p;
     }
+    public function matchesFrozenConnection(PosImsSubmission $r, PosImsProfile $p): bool
+    {
+        $s=$r->snapshot;
+        return $p->environment === $r->environment && $p->connection_mode === $r->connection_mode
+            && (int)$p->{$r->environment.'_pos_id'} === (int)($s['pos_id'] ?? 0)
+            && ($r->connection_mode !== 'fiscal_device'
+                || ($p->device_uid === ($s['device_uid'] ?? null) && $p->local_ims_url === ($s['local_ims_url'] ?? null)));
+    }
+
+    private function assertSafeToLeaveOnOriginalConnection(PosImsSubmission $r): void
+    {
+        $message='An older IMS queue entry needs reconciliation on its original connection.';
+        abort_unless($r->recoveryEvidence() === 'never_claimed' && ($r->snapshot['transaction_type'] ?? null) === 'sale', 409, $message);
+        $source=PosTransaction::withoutGlobalScope('hide_archived')->where('company_id',$r->company_id)->find($r->source_transaction_id);
+        abort_unless($source && array_key_exists('branch_id',$source->getAttributes())
+            && $source->status === 'completed' && $source->transaction_type === 'sale' && $source->parent_transaction_id === null, 409, $message);
+        abort_if($source->returns()->withoutGlobalScope('hide_archived')->where('company_id',$r->company_id)->exists(), 409, $message);
+        self::preventOtherFederalRecord($r->company_id,$r->source_transaction_id,$r->environment,'ims');
+        $this->validatePayload($r,$r->payload);
+        abort_unless(hash_equals($r->payload_hash,hash('sha256',json_encode($r->payload,JSON_THROW_ON_ERROR))),409);
+    }
+
     /** Explicit recovery only before dispatch or after an unambiguous rejection. */
     public function refreshConnection(int $companyId,int $id,int $actor): PosImsSubmission
     {
@@ -221,9 +242,25 @@ class PosImsReportingService
         return DB::transaction(function() use($companyId,$deviceUid,$supportsSoap){
             Company::whereKey($companyId)->lockForUpdate()->firstOrFail();$p=$this->profile($companyId);
             abort_unless($p->connection_mode==='fiscal_device' && $p->device_uid === $deviceUid,409);
-            $r=PosImsSubmission::where('company_id',$companyId)->where('environment',$p->environment)
-                ->where('state','queued_agent')->orderBy('id')->lockForUpdate()->first();
-            if (!$r) return null;
+            $queue=PosImsSubmission::where('company_id',$companyId)->where('environment',$p->environment)
+                ->where('state','queued_agent')->lockForUpdate()->lazyById(100);
+            $r=null;
+            $hasHeld=false;
+            foreach ($queue as $candidate) {
+                if (!$this->matchesFrozenConnection($candidate,$p)) {
+                    // Do not rebind or mutate the old invoice. Only a proven undispatched
+                    // standalone sale can be left behind while another connection progresses.
+                    $this->assertSafeToLeaveOnOriginalConnection($candidate);
+                    $hasHeld=true;
+                    continue;
+                }
+                $r=$candidate;
+                break;
+            }
+            if (!$r) {
+                abort_if($hasHeld,409,'Older IMS invoices are held on their original connection; no current-route invoice is queued.');
+                return null;
+            }
             if (str_ends_with($r->snapshot['local_ims_url'] ?? '', '/TcpService/IMSHttp') && !$supportsSoap) return null;
             $this->activeRecord($r); self::preventOtherFederalRecord($companyId,$r->source_transaction_id,$r->environment,'ims');
             $this->validatePayload($r,$r->payload);

@@ -123,7 +123,9 @@ class PosTaxIntegrationController extends Controller
                 $evidence = $record->recoveryEvidence();
             }
         }
-        return response()->view('pos.ims.show', compact('record', 'payload', 'evidence'))->header('Cache-Control', 'no-store, private');
+        $profile=$record->state==='queued_agent' ? PosImsProfile::where('company_id',$company->id)->first() : null;
+        $heldOnOriginalConnection=$profile && $profile->enabled && !$svc->matchesFrozenConnection($record,$profile);
+        return response()->view('pos.ims.show', compact('record', 'payload', 'evidence', 'heldOnOriginalConnection'))->header('Cache-Control', 'no-store, private');
     }
     public function prepare(Request $request,int $id,PosImsReportingService $svc)
     {

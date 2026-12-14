@@ -1145,6 +1145,76 @@ class PraDiSandboxTest extends TestCase
         $this->assertSame('http://127.0.0.1:8524/TcpService/IMSHttp',$claim['endpoint']);
     }
 
+    private function enqueueImsSaleForCounter(): \App\Models\PosImsSubmission
+    {
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $r=$svc->capture($this->company,$this->bill('cash',['branch_id'=>null]),$this->owner->id,'sandbox');
+        $svc->prepare($this->company->id,$r->id,$this->imsPayload($r));
+        return $svc->submit($this->company->id,$r->id,$this->owner->id);
+    }
+
+    public function test_ims_new_counter_claims_oldest_compatible_sale_without_changing_stale_branchless_original(): void
+    {
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $before=$this->enqueueImsSaleForCounter()->fresh();
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $first=$this->enqueueImsSaleForCounter();
+        $second=$this->enqueueImsSaleForCounter();
+
+        try{$svc->claim($this->company->id,'synthetic-device');$this->fail('unbound counter allowed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        foreach ([$first,$second] as $expected) {
+            $claim=$svc->claim($this->company->id,'synthetic-replacement');
+            $this->assertSame($expected->id,$claim['id']);
+            $this->assertSame($expected->payload,$claim['payload']);
+            $this->assertSame('submitting',$expected->fresh()->state);
+            $this->assertSame($before->getRawOriginal(),$before->fresh()->getRawOriginal());
+        }
+        $this->get(route('pos.tax-integrations.ims.show',$before->id))->assertOk()
+            ->assertSee('data-ims-queue-hold="original_connection"',false);
+        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('stale-only queue allowed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        $this->assertSame($before->getRawOriginal(),$before->fresh()->getRawOriginal());
+        Http::assertNothingSent();
+    }
+
+    public function test_ims_replacement_counter_does_not_bypass_ambiguous_older_queue_evidence(): void
+    {
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $old=$this->enqueueImsSaleForCounter();
+        $attempts=$old->attempts;
+        $attempts[]=['state'=>'submitting'];
+        $old->update(['attempts'=>$attempts]);
+        $old=$old->fresh();
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $next=$this->enqueueImsSaleForCounter();
+        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('ambiguous stale item bypassed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        $this->assertSame('queued_agent',$next->fresh()->state);
+        $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
+        Http::assertNothingSent();
+    }
+
+    public function test_ims_replacement_counter_does_not_bypass_stale_original_with_archived_return(): void
+    {
+        Http::fake();
+        $p=$this->imsProfile('sandbox','fiscal_device');
+        $svc=app(\App\Services\PosImsReportingService::class);
+        $old=$this->enqueueImsSaleForCounter()->fresh();
+        $this->bill('cash',['transaction_type'=>'return','parent_transaction_id'=>$old->source_transaction_id,'is_archived'=>true]);
+        $p->update(['device_uid'=>'synthetic-replacement']);
+        $next=$this->enqueueImsSaleForCounter();
+        try{$svc->claim($this->company->id,'synthetic-replacement');$this->fail('linked stale sale bypassed');}
+        catch(HttpException $e){$this->assertSame(409,$e->getStatusCode());}
+        $this->assertSame('queued_agent',$next->fresh()->state);
+        $this->assertSame($old->getRawOriginal(),$old->fresh()->getRawOriginal());
+        Http::assertNothingSent();
+    }
+
     public function test_ims_rejects_wrong_tenant_device_stale_identity_and_unbalanced_mapping(): void
     {
         $p=$this->imsProfile();$svc=app(\App\Services\PosImsReportingService::class);

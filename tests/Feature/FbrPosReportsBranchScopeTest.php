@@ -249,6 +249,53 @@ class FbrPosReportsBranchScopeTest extends TestCase
         ]));
     }
 
+
+    public function test_sales_csv_exports_full_date_range_across_chunks_with_branch_scope(): void
+    {
+        DB::table('companies')->where('id', $this->companyId)->update(['is_internal_account' => true]);
+        \App\Services\PosFeatureService::flushGateCaches();
+        $manager = $this->makeUser('pos_manager', null, 'user');
+        DB::table('branch_user')->insert([
+            'branch_id' => $this->mainBranchId, 'user_id' => $manager->id,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->actAs($manager, $this->mainBranchId);
+        $old = now()->subDays(500)->toDateString();
+        $rows = [];
+        for ($i = 0; $i < 501; $i++) {
+            $rows[] = [
+                'company_id' => $this->companyId, 'branch_id' => $this->mainBranchId,
+                'invoice_number' => "RANGE-{$i}", 'status' => 'completed',
+                'created_at' => $old.' 00:00:00', 'updated_at' => now(),
+            ];
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('fbr_pos_transactions')->insert($chunk);
+        }
+
+        // Authenticate and freeze scope before sending the streamed payload.
+        $response = (new FbrPosController())->exportReportCsv(Request::create('/fbr-pos/reports/export-csv', 'GET', [
+            'from' => $old, 'to' => now()->toDateString(), 'branch_id' => $this->mainBranchId,
+        ]));
+        $this->makeBill('LATE-INSERT', 700, $this->mainBranchId);
+        ob_start();
+        try {
+            $response->sendContent();
+        } finally {
+            $csv = (string) ob_get_clean();
+        }
+        $lines = preg_split('/\r?\n/', trim($csv));
+        $invoiceNumbers = array_map(fn ($line) => str_getcsv($line)[1], array_slice($lines, 1));
+        $this->assertCount(502, $invoiceNumbers);
+        $this->assertCount(502, array_unique($invoiceNumbers));
+        $this->assertContains('F-MAIN', $invoiceNumbers);
+        $this->assertContains('RANGE-0', $invoiceNumbers);
+        $this->assertContains('RANGE-500', $invoiceNumbers);
+        $this->assertNotContains('F-CITY', $invoiceNumbers);
+        $this->assertNotContains('F-OLD', $invoiceNumbers);
+        $this->assertNotContains('LATE-INSERT', $invoiceNumbers);
+    }
+
     public function test_a_shop_without_branches_still_sees_every_bill(): void
     {
         DB::table('branches')->delete();

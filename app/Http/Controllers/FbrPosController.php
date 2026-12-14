@@ -5997,12 +5997,15 @@ class FbrPosController extends Controller
         // entitlement (analytics_enabled — Pro on the FBR ladder). Ineligible
         // plans get NULL; the view renders an upgrade-locked card instead.
         $rangeAnalytics = null;
+        $exportRange = null;
         if (\App\Services\PosFeatureService::planAllows($company, 'analytics_enabled')) {
             [$from, $to] = $this->resolveFbrReportRange($request);
+            [$fullFrom, $fullTo] = $this->resolveFbrReportRange($request, bounded: false);
+            $exportRange = ['from' => $fullFrom->toDateString(), 'to' => $fullTo->toDateString()];
             $rangeAnalytics = $this->buildFbrReportRangeAnalytics($companyId, $from, $to, Auth::guard('fbrpos')->user(), $branchScope);
         }
 
-        return view('fbr-pos.reports', compact('company', 'todayStats', 'monthStats', 'dailySales', 'paymentBreakdown', 'rangeAnalytics'));
+        return view('fbr-pos.reports', compact('company', 'todayStats', 'monthStats', 'dailySales', 'paymentBreakdown', 'rangeAnalytics', 'exportRange'));
     }
 
     /**
@@ -6430,14 +6433,21 @@ class FbrPosController extends Controller
     {
         if ($resp = $this->fbrPlanGate('reports_enabled')) return $resp;
 
+        $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => $request->filled('from')
+                ? ['nullable', 'date_format:Y-m-d', 'after_or_equal:from']
+                : ['nullable', 'date_format:Y-m-d'],
+            'branch_id' => ['nullable', 'integer', 'min:1'],
+        ]);
         $companyId = app('currentCompanyId');
-        [$from, $to] = $this->resolveFbrReportRange($request);
+        [$from, $to] = $this->resolveFbrReportRange($request, bounded: false);
         $user = Auth::guard('fbrpos')->user();
 
         $q = FbrPosTransaction::where('company_id', $companyId)
-            ->whereBetween('created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
-            ->with('creator:id,name')
-            ->orderBy('created_at');
+            ->where('created_at', '>=', $from)
+            ->where('created_at', '<', $to->copy()->addDay()->startOfDay())
+            ->with('creator:id,name');
         if ($user && in_array($user->pos_role ?? '', ['pos_cashier', 'local_viewer'], true)) {
             $q->where('created_by', $user->id);
         }
@@ -6455,11 +6465,16 @@ class FbrPosController extends Controller
             $branchCtx->applyToQuery($q);
         }
 
+        // Freeze the upper ID before streaming so newly inserted bills cannot
+        // extend a running export. Keyset pagination avoids offset drift.
+        $maxId = $q->max('id');
+        $q->where('id', '<=', $maxId ?? 0);
+
         $filename = 'FBR-Sales-' . $from->toDateString() . '-to-' . $to->toDateString() . '.csv';
         return response()->streamDownload(function () use ($q) {
             $out = fopen('php://output', 'w');
             fputcsv($out, ['Date', 'Invoice #', 'FBR Invoice #', 'Customer', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'FBR Status', 'Staff']);
-            $q->chunk(500, function ($rows) use ($out) {
+            $q->chunkById(500, function ($rows) use ($out) {
                 foreach ($rows as $t) {
                     fputcsv($out, [
                         $t->created_at->format('Y-m-d H:i'),
@@ -6714,7 +6729,7 @@ class FbrPosController extends Controller
         return $download ? $pdf->download($filename) : $pdf->stream($filename);
     }
 
-    private function resolveFbrReportRange(Request $request): array
+    private function resolveFbrReportRange(Request $request, bool $bounded = true): array
     {
         try {
             $from = $request->filled('from') ? \Carbon\Carbon::parse($request->input('from'))->startOfDay() : now()->startOfDay();
@@ -6729,7 +6744,7 @@ class FbrPosController extends Controller
         if ($from->gt($to)) {
             [$from, $to] = [$to->copy()->startOfDay(), $from->copy()->endOfDay()];
         }
-        if ($from->diffInDays($to) > 366) {
+        if ($bounded && $from->diffInDays($to) > 366) {
             $from = $to->copy()->subDays(366)->startOfDay();
         }
 

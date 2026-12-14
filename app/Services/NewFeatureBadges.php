@@ -28,10 +28,8 @@ use Illuminate\Support\Facades\Route;
  *   aur window guzarne par nishan khud gayab (koi cron/cleanup nahi chahiye).
  *
  * Design ke faislay:
- *  • Waqt se chalta hai, per-user "seen" state se nahi. Koi nayi table/column
- *    nahi (PROD schema drift se bacha), har device par aik jaisa, aur DEFAULT_DAYS
- *    guzarte hi khud khatam. Shop ne dekh liya ho ya nahi — nishan utna hi arsa
- *    rehta hai jitna elaan taza hai.
+ *  • The release window limits visibility. Signed-in readers have separate
+ *    feature revision markers even when sharing the same counter browser.
  *  • Route names se bandha hai, hardcoded URLs se nahi; Route::has() guard is
  *    liye ke aik ghalat naam kabhi settings page ko 500 na kar de (yeh feature
  *    mehez cosmetic hai, isay kuch tordne ka haq nahi).
@@ -41,20 +39,7 @@ class NewFeatureBadges
     /** Nishan kitne din chamke (entry apna 'days' de kar badal sakti hai). */
     public const DEFAULT_DAYS = 21;
 
-    /**
-     * "Yeh dekh liya" ki yaadasht — ZFC feedback, 1 Sep 2026.
-     *
-     * Shikayat: "NEW bar bar aa raha hai." Sach yeh tha ke nishan sirf tareekh
-     * se chalta tha, is liye jab tak window khuli rehti woh HAR page load par
-     * chamakta rehta — chahe shop us switch tak ja bhi chuki ho.
-     *
-     * Hal: jis din shop us switch wale page par pohanch jaye, us feature ki
-     * yaadasht is COOKIE mein likh do aur aainda uska nishan khamosh. Cookie is
-     * liye (na ke naya column): PROD par naye column hi drift karte hain aur yeh
-     * mehez cosmetic cheez kisi settings page ko tor nahi sakti (memory:
-     * prod-schema-drift-selfheal). Yaadasht per-DEVICE hai, is liye counter ke
-     * doosre computer/staff ko nishan ab bhi milta hai — wahi asal maqsad tha.
-     */
+    /** Preserve the existing browser lifetime and cookie name. */
     public const SEEN_COOKIE = 'tn_new_seen';
 
     /** Yaadasht kitni der chale (din). Window se lamba — warna faida hi khatam. */
@@ -205,22 +190,61 @@ class NewFeatureBadges
         return $out;
     }
 
-    /**
-     * Is device ne kin features ko "dekh liya" hai. Cookie kharab/ghair-mojood
-     * ho to khali list — nishan dikhana kabhi crash na bane.
-     */
+    /** Keep independent readers in one bounded, encrypted browser cookie. */
+    private static function reader(): ?array
+    {
+        $route = request()->route()?->getName() ?? '';
+        $guard = explode('.', $route, 2)[0];
+        if (!in_array($guard, ['pos', 'fbrpos'], true)) {
+            return null;
+        }
+        $user = auth($guard)->user();
+
+        return $user ? [$guard, $user->company_id, $user->getAuthIdentifier()] : null;
+    }
+
+    private static function cookieEntries(): array
+    {
+        $raw = request()->cookie(self::SEEN_COOKIE);
+        return is_string($raw) ? array_values(array_filter(array_map('trim', explode(',', $raw)), 'strlen')) : [];
+    }
+
+    private static function token(array $reader, string $key, array $feature): string
+    {
+        // A copy correction must not reopen a badge. Only a new revision does.
+        $revision = $feature['version'] ?? $feature['since'] ?? '';
+        return 'v1.'.substr(hash('sha256', json_encode([$reader, $key, $revision])), 0, 24);
+    }
+
     public static function seenKeys(): array
     {
         try {
-            $raw = request()?->cookie(self::SEEN_COOKIE);
+            $entries = self::cookieEntries();
+            if (!$entries || !($reader = self::reader())) {
+                return $entries;
+            }
+            $seen = [];
+            foreach (self::registry() as $key => $feature) {
+                if (in_array(self::token($reader, $key, $feature), $entries, true)) {
+                    $seen[] = $key;
+                }
+            }
+            return $seen;
         } catch (\Throwable $e) {
             return [];
         }
-        if (!is_string($raw) || trim($raw) === '') {
-            return [];
+    }
+
+    public static function cookieWithSeen(array $fresh): string
+    {
+        $reader = self::reader();
+        $entries = self::cookieEntries();
+        $registry = self::registry();
+        foreach ($fresh as $key) {
+            $entries[] = $reader ? self::token($reader, $key, $registry[$key]) : $key;
         }
 
-        return array_values(array_filter(array_map('trim', explode(',', $raw)), fn ($k) => $k !== ''));
+        return implode(',', array_slice(array_values(array_unique($entries)), -60));
     }
 
     /**

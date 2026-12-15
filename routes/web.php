@@ -1218,6 +1218,10 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::get('/folios', [HotelController::class, 'folios'])->name('pos.hotel.folios');
         Route::get('/folios/csv', [\App\Http\Controllers\HotelBillingController::class, 'csv'])->name('pos.hotel.folios.csv');
         Route::get('/folios/pdf', [\App\Http\Controllers\HotelBillingController::class, 'pdf'])->name('pos.hotel.folios.pdf');
+        Route::post('/folios/paid-print-snapshots', [\App\Http\Controllers\HotelBillingController::class, 'createPaidPrintSnapshot'])
+            ->middleware('throttle:3,1')->name('pos.hotel.paid-print.create');
+        Route::get('/folios/paid-print-snapshots/{snapshot}/{part}', [\App\Http\Controllers\HotelBillingController::class, 'paidPrintSnapshot'])
+            ->whereUuid('snapshot')->whereNumber('part')->name('pos.hotel.paid-print.download');
         Route::get('/reports', [HotelController::class, 'reports'])->name('pos.hotel.reports');
         // Separated Restaurant Outlet (saved restaurant_mode ON only).
         Route::get('/restaurant', [HotelController::class, 'restaurantOutlet'])->name('pos.hotel.restaurant-outlet');

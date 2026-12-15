@@ -23,6 +23,11 @@ Schedule::call(function () {
         \App\Services\PosReconciliationArchive::prune();
     }
 })->everyFifteenMinutes()->name('pos-reconciliation-archive-retention')->withoutOverlapping(5);
+Schedule::call(function () {
+    if (\Illuminate\Support\Facades\Schema::hasTable(\App\Services\HotelPaidPrintSnapshot::TABLE)) {
+        \App\Services\HotelPaidPrintSnapshot::prune();
+    }
+})->everyFifteenMinutes()->name('hotel-paid-print-retention')->withoutOverlapping(5);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

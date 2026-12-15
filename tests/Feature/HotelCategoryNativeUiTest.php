@@ -226,6 +226,23 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->get(route('pos.hotel.folios.pdf', ['summary' => 1, 'payment_state' => 'paid']))
             ->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->get(route('pos.hotel.folios.pdf', ['parts' => 1, 'payment_state' => 'paid']))->assertUnprocessable();
+
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->post(route('pos.hotel.paid-print.create'), ['payment_state' => 'paid', 'stream' => 'pra'])->assertRedirect();
+        $snapshot = $db::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('actor_id', $owner->id)->first();
+        $this->assertSame('ready', $snapshot->status);
+        $this->assertSame(2, (int) $snapshot->rows);
+        $this->assertSame(1, (int) $snapshot->parts);
+        $stored = \App\Services\HotelPaidPrintSnapshot::part($snapshot, 1);
+        $this->assertSame(['LINKED-1', 'LINKED-2'], array_column($stored, 'invoice'));
+        $this->assertEquals([100, 100], array_column($stored, 'stay_paid'));
+        // Snapshot amounts/selection are fixed even if the live stay changes.
+        HotelFolioEntry::where('stay_id', $stay->id)->where('entry_type', 'payment')->update(['amount' => 5]);
+        $this->assertSame($stored, \App\Services\HotelPaidPrintSnapshot::part($snapshot, 1));
+        $download = route('pos.hotel.paid-print.download', [$snapshot->id, 1]);
+        $this->get($download)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $other = $this->owner($company);
+        $this->actingAs($other, 'pos')->get($download)->assertNotFound();
     }
 
     public function test_owner_can_edit_and_remove_unused_room_without_a_default_rate(): void

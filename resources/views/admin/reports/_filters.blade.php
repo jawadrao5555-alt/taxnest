@@ -1,12 +1,12 @@
 <form method="GET" action="{{ $action }}" class="tn-admin-report-filters bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 mb-6 flex flex-wrap items-end gap-3">
-    <label class="block text-xs font-bold text-slate-700 dark:text-slate-200">
-        Period
-        <select name="period" class="block rounded-lg tn-admin-report-field text-sm shadow-sm">
+    <div>
+        <label for="admin-report-period" class="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">Period</label>
+        <select id="admin-report-period" name="period" class="block rounded-lg tn-admin-report-field text-sm shadow-sm">
             @foreach(['custom' => 'Custom dates', 'daily' => 'Today', 'monthly' => 'Month to date', 'yearly' => 'Year to date', 'two_year' => 'Compare with last year'] as $value => $label)
                 <option value="{{ $value }}" @selected($period === $value)>{{ $label }}</option>
             @endforeach
         </select>
-    </label>
+    </div>
     <div>
         <label for="report-date-from" class="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase tracking-wide">Custom from</label>
         <input id="report-date-from" type="date" name="date_from" value="{{ old('date_from', $from) }}" class="rounded-lg tn-admin-report-field text-sm shadow-sm">

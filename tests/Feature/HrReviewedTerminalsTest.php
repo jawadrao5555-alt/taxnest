@@ -40,6 +40,9 @@ final class HrReviewedTerminalsTest extends TestCase
             }
         };
 
+        $denied(fn () => $service->import($site->id, 99, [
+            'source'=>'adms','serial'=>'synthetic-untrusted-serial',
+        ]), 403);
         $this->actingAs($manager, 'hr');
         $denied(fn () => $service->register($site->id, 'fictional-terminal'), 403);
         $this->actingAs($owner, 'hr');
@@ -52,6 +55,16 @@ final class HrReviewedTerminalsTest extends TestCase
 
         $event = ['event_id'=>'synthetic-event','binding_id'=>$bindingId,'action'=>'check_in',
             'occurred_at_utc'=>'2027-02-01T11:00:00Z'];
+        try {
+            $service->import($site->id, $terminalId, $event + [
+                'source'=>'adms','device_pin'=>'synthetic-not-accepted','raw_data'=>'synthetic legacy row',
+            ]);
+            $this->fail('A raw legacy ADMS row was accepted as reviewed HR evidence.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $this->assertArrayHasKey('event', $exception->errors());
+            $this->assertDatabaseCount('hr_terminal_attendance_evidence', 0);
+        }
+
         $id = $service->import($site->id, $terminalId, $event);
         $this->assertSame($id, $service->import($site->id, $terminalId, $event));
         $service->revoke($site->id, $terminalId, $bindingId);

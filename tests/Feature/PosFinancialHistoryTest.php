@@ -526,6 +526,38 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertSame('bytes 1-15/'.$manifest['bytes'], $download->headers->get('Content-Range'));
         $this->assertSame('"'.$manifest['sha256'].'"', $download->getEtag());
 
+        (new \App\Jobs\BuildPosReconciliationPackage($id))->handle();
+        $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+        $this->assertSame('ready', $manifest['package_status']);
+        $this->assertGreaterThan(0, $manifest['package_files']['xlsx']['bytes']);
+        $this->assertGreaterThan(0, $manifest['package_files']['zip']['bytes']);
+        $xlsx = $controller->downloadReconciliationPackage($id, 'xlsx');
+        $zip = $controller->downloadReconciliationPackage($id, 'zip');
+        $this->assertSame('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $xlsx->headers->get('Content-Type'));
+        $this->assertSame('application/zip', $zip->headers->get('Content-Type'));
+        $this->assertSame('"'.$manifest['package_files']['xlsx']['sha256'].'"', $xlsx->getEtag());
+        if (class_exists(\ZipArchive::class)) {
+            $package = new \ZipArchive();
+            $this->assertTrue($package->open($zip->getFile()->getPathname()));
+            try {
+                $this->assertSame(file_get_contents($path), $package->getFromName('reconciliation.csv'));
+                $this->assertSame(file_get_contents($xlsx->getFile()->getPathname()), $package->getFromName('reconciliation.xlsx'));
+                $this->assertSame($manifest['sha256'], json_decode($package->getFromName('manifest.json'), true, flags: JSON_THROW_ON_ERROR)['sha256']);
+            } finally {
+                $package->close();
+            }
+            $workbook = new \ZipArchive();
+            $this->assertTrue($workbook->open($xlsx->getFile()->getPathname()));
+            try {
+                $xml = $workbook->getFromName('xl/worksheets/sheet1.xml');
+                $this->assertStringContainsString('t="inlineStr"', $xml);
+                $this->assertStringContainsString('t="n"><v>125.0</v>', $xml);
+                $this->assertStringNotContainsString('<f>', $xml);
+            } finally {
+                $workbook->close();
+            }
+        }
+
         // Same company and same role still do not confer someone else's file.
         $otherId = DB::table('users')->insertGetId([
             'name' => 'Second owner', 'email' => 'second@test.local', 'company_id' => $company,

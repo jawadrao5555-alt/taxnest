@@ -30,4 +30,7 @@ return [
     'archive_progress' => 'Prepared :done of :total CSV records.',
     'archive_continue' => 'Continue preparing',
     'archive_refresh' => 'Check progress',
+    'archive_package_pending' => 'CSV is ready. Excel and ZIP are built separately by the background worker.',
+    'archive_package_failed' => 'Excel or ZIP could not be completed. The verified CSV remains available.',
+    'archive_package_prepare' => 'Prepare Excel and ZIP',
 ];

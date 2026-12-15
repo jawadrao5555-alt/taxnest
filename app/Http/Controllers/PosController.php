@@ -7825,7 +7825,10 @@ class PosController extends Controller
     public function advanceReconciliationArchive(string $archive)
     {
         $this->scopedReconciliationArchive($archive);
-        \App\Services\PosReconciliationArchive::advance($archive);
+        $more = \App\Services\PosReconciliationArchive::advance($archive);
+        if (!$more && config('queue.default') !== 'sync') {
+            \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
+        }
 
         return redirect()->route('pos.reconciliation-archive.status', $archive);
     }
@@ -7834,17 +7837,39 @@ class PosController extends Controller
     {
         $report = $this->scopedReconciliationArchive($archive);
         abort_unless($report->status === 'ready', 409);
-        $parts = json_decode($report->parts ?? '[]', true, flags: JSON_THROW_ON_ERROR);
-        return response()->json([
-            'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status,
-            'scope' => ['company_id' => $report->company_id, 'actor_id' => $report->actor_id,
-                'branch_id' => $report->branch_id, 'tab' => $report->tab, 'cashier' => $report->cashier_scope,
-                'from' => $report->date_from, 'to' => $report->date_to],
-            'captured_at' => $report->created_at, 'expires_at' => $report->expires_at,
-            'source_complete' => (bool) $report->source_complete, 'disclosed_history_gaps' => (int) $report->gap_count,
-            'records' => (int) $report->completed_rows, 'bytes' => (int) $report->size, 'sha256' => $report->sha256,
-            'parts' => $parts, 'part_usage' => 'Byte-exact CSV segments in manifest order; only part one contains the document header.',
+        return response()->json(\App\Services\PosReconciliationArchive::manifest($report) + [
+            'package_status' => $report->package_status,
+            'package_files' => json_decode($report->package_files ?? '[]', true, flags: JSON_THROW_ON_ERROR),
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function prepareReconciliationPackage(string $archive)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready', 409);
+        if (config('queue.default') !== 'sync') {
+            \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
+        }
+
+        return redirect()->route('pos.reconciliation-archive.status', $archive);
+    }
+
+    public function downloadReconciliationPackage(string $archive, string $format)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready' && $report->package_status === 'ready'
+            && in_array($format, ['xlsx', 'zip'], true), 404);
+        $manifest = json_decode($report->package_files, true, flags: JSON_THROW_ON_ERROR);
+        abort_unless(isset($manifest[$format]), 404);
+        $base = \App\Services\PosReconciliationArchive::packageDirectory($archive, $report->package_lease);
+        $path = \Illuminate\Support\Facades\Storage::disk('local')->path($base.'/reconciliation.'.$format);
+        clearstatcache(true, $path);
+        abort_unless(is_file($path) && filesize($path) === (int) $manifest[$format]['bytes'], 409, 'Package is unavailable or incomplete.');
+        return response()->download($path, 'POS-Reconciliation-'.$report->date_from.'-to-'.$report->date_to.'.'.$format, [
+            'Content-Type' => $format === 'zip' ? 'application/zip'
+                : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control' => 'private, no-store',
+        ])->setEtag($manifest[$format]['sha256']);
     }
 
     public function downloadReconciliationArchive(string $archive, ?int $part = null)

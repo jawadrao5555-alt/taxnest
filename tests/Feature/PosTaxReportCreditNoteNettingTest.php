@@ -163,7 +163,17 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
             $table->string('payment_method')->nullable();
             $table->string('fbr_invoice_number')->nullable();
             $table->decimal('discount_amount', 12, 2)->default(0);
+            $table->decimal('loyalty_redemption_amount', 12, 2)->default(0);
             $table->timestamps();
+        });
+        Schema::create('fbr_pos_transaction_items', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('transaction_id')->index();
+            $table->decimal('tax_rate', 8, 2)->nullable();
+            $table->decimal('subtotal', 12, 2);
+            $table->decimal('tax_amount', 12, 2);
+            $table->boolean('is_tax_exempt')->default(false);
+            $table->decimal('deal_unit_price', 12, 2)->nullable();
         });
     }
 
@@ -709,8 +719,8 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $this->assertTrue($download->headers->hasCacheControlDirective('private'));
         $taxCsv = file_get_contents($download->getFile()->getPathname());
         $this->assertStringContainsString('"Bill Total (PKR)",5500', $taxCsv);
-        $this->assertStringContainsString('Unknown,501,5010,501,5511', $taxCsv);
-        $this->assertStringContainsString("0,0,-10,-1,-11", $taxCsv);
+        $this->assertStringContainsString('"Unknown (header only)",501,5010,501,5511', $taxCsv);
+        $this->assertStringContainsString('"0.00% (header only)",0,-10,-1,-11', $taxCsv);
         $this->assertSame('fbr-tax', $controller->reconciliationArchiveManifest($taxId)->getData(true)['source']);
 
         DB::table('companies')->where('id', $this->companyId)->update(['fbr_pos_enabled' => false]);
@@ -718,6 +728,56 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $this->assertFalse(\App\Services\PosReconciliationArchive::authorized($stored));
         $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
         $controller->downloadReconciliationArchive($id);
+    }
+
+    public function test_fbr_mixed_rate_lines_reconcile_to_saved_bill_without_allocating_header_adjustments(): void
+    {
+        $stamp = now()->subDays(600)->startOfDay();
+        $period = ['date_from' => $stamp->toDateString(), 'date_to' => $stamp->toDateString()];
+        $add = function (string $number, array $header, array $lines, ?int $company = null) use ($stamp): void {
+            $id = DB::table('fbr_pos_transactions')->insertGetId($header + [
+                'company_id' => $company ?? $this->companyId, 'invoice_number' => $number,
+                'created_at' => $stamp, 'tax_rate' => 18,
+            ]);
+            foreach ($lines as [$rate, $value, $tax, $exempt]) {
+                DB::table('fbr_pos_transaction_items')->insert([
+                    'transaction_id' => $id, 'tax_rate' => $rate, 'subtotal' => $value,
+                    'tax_amount' => $tax, 'is_tax_exempt' => $exempt,
+                    'deal_unit_price' => 223, // Repeated display metadata, never a line amount.
+                ]);
+            }
+        };
+        $add('MIXED', ['subtotal' => 200, 'tax_amount' => 23, 'fbr_service_charge' => 1,
+            'discount_amount' => 12, 'loyalty_redemption_amount' => 4, 'total_amount' => 208],
+            [[18, 100, 18, false], [5, 100, 5, false]]);
+        $add('RETURN', ['subtotal' => 50, 'tax_amount' => 9, 'total_amount' => 59, 'transaction_type' => 'return'],
+            [[18, 50, 9, false]]);
+        $add('FOREIGN', ['subtotal' => 900, 'tax_amount' => 162, 'total_amount' => 1062],
+            [[18, 900, 162, false]], $this->companyId + 1);
+
+        $data = $this->fbrTaxReport($period);
+        $byRate = $data['taxByRate']->keyBy('rate_label');
+        $this->assertEquals([50, 9, 59], [$byRate['18.00%']->sales_total, $byRate['18.00%']->tax_total, $byRate['18.00%']->gross_total]);
+        $this->assertEquals([100, 5, 105], [$byRate['5.00%']->sales_total, $byRate['5.00%']->tax_total, $byRate['5.00%']->gross_total]);
+        $summary = $data['monthlyTax'];
+        $this->assertEquals([150, 14, 164, 1, 12, 4, 0, 149], [
+            $summary->total_sales, $summary->total_tax, $summary->rate_gross_total, $summary->total_pos_fee,
+            $summary->cart_discount, $summary->loyalty_discount, $summary->unallocated_adjustment, $summary->billed_total,
+        ]);
+        $this->assertSame(1, (int) $summary->invoice_count);
+        $returns = $this->fbrTaxReport($period + ['bill_type' => 'returns']);
+        $this->assertSame(59.0, $returns['taxByRate']->sole()->gross_total);
+        $this->assertEquals(59, $returns['monthlyTax']->billed_total);
+
+        $request = Request::create('/fbr-pos/tax-reports', 'GET', $period);
+        $rows = iterator_to_array((new FbrPosController())->fbrTaxSummaryExportRows($request, typed: true));
+        $this->assertContains(['18.00%', 1, 50.0, 9.0, 59.0], $rows);
+        $this->assertContains(['Bill Total (PKR)', 149.0], $rows);
+
+        $add('ZERO-EXEMPT-UNKNOWN', ['subtotal' => 175, 'tax_amount' => 0, 'total_amount' => 175],
+            [[0, 50, 0, false], [0, 100, 0, true], [null, 25, 0, false]]);
+        $rates = $this->fbrTaxReport($period)['taxByRate']->keyBy('rate_label');
+        $this->assertEquals([50, 100, 25], [$rates['0.00%']->sales_total, $rates['Exempt']->sales_total, $rates['Unknown']->sales_total]);
     }
 
     public function test_fbr_monthly_totals_and_rate_breakdown_are_netted(): void

@@ -6963,7 +6963,7 @@ class FbrPosController extends Controller
     public function taxReports(Request $request)
     {
         [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
-            $this->fbrTaxReportData($request);
+            \App\Services\PosFinancialHistory::consistentReportRead(fn () => $this->fbrTaxReportData($request));
 
         return view('fbr-pos.tax-reports', compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady', 'reportPeriod'));
     }
@@ -6976,7 +6976,7 @@ class FbrPosController extends Controller
      *
      * @return array{0:?Company,1:object,2:object,3:\Illuminate\Support\Collection,4:string,5:bool,6:array{from:string,to:string}}
      */
-    private function fbrTaxReportData(Request $request, bool $boundedRows = false): array
+    private function fbrTaxReportData(Request $request): array
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
@@ -7028,11 +7028,17 @@ class FbrPosController extends Controller
             }
         }
 
+        $schema = \Illuminate\Support\Facades\Schema::getFacadeRoot();
+        $loyaltyExpr = $schema->hasColumn('fbr_pos_transactions', 'loyalty_redemption_amount')
+            ? 'COALESCE(loyalty_redemption_amount, 0)' : '0';
+
         $monthlyTax = (clone $baseQuery)
             ->selectRaw("
                 COALESCE(SUM(({$signExpr}) * tax_amount), 0) as total_tax,
                 COALESCE(SUM(({$signExpr}) * subtotal), 0) as total_sales,
                 COALESCE(SUM(({$signExpr}) * fbr_service_charge), 0) as total_pos_fee,
+                COALESCE(SUM(({$signExpr}) * COALESCE(discount_amount, 0)), 0) as cart_discount,
+                COALESCE(SUM(({$signExpr}) * ({$loyaltyExpr})), 0) as loyalty_discount,
                 COALESCE(SUM(({$signExpr}) * total_amount), 0) as billed_total,
                 COALESCE(SUM({$saleRowExpr}), 0) as invoice_count,
                 COALESCE(SUM({$isReturnExpr}), 0) as return_count,
@@ -7049,18 +7055,46 @@ class FbrPosController extends Controller
                 COUNT(CASE WHEN fbr_status = 'local' THEN 1 END) as local_count
             ")->first();
 
-        $taxByRate = (clone $baseQuery)
-            ->selectRaw("
-                tax_rate,
-                COALESCE(SUM({$saleRowExpr}), 0) as count,
-                COALESCE(SUM(({$signExpr}) * tax_amount), 0) as tax_total,
-                COALESCE(SUM(({$signExpr}) * subtotal), 0) as sales_total,
-                COALESCE(SUM(({$signExpr}) * total_amount), 0) as billed_total,
-                COALESCE(SUM({$isReturnExpr}), 0) as return_count
+        // Line amounts are the saved after-item-discount values. Deals are
+        // persisted as allocated component rows; never reuse the per-deal price.
+        // For old bills without lines, disclose header-only evidence explicitly.
+        $scopedBills = (clone $baseQuery)->select(['id', 'tax_rate', 'subtotal', 'tax_amount'])
+            ->selectRaw("({$signExpr}) AS bill_sign, ({$saleRowExpr}) AS sale_flag, ({$isReturnExpr}) AS return_flag");
+        $rateQuery = DB::query()->fromSub($scopedBills, 'bills');
+        $rate = 'bills.tax_rate';
+        $kind = "'header'";
+        $value = 'bills.subtotal';
+        $tax = 'bills.tax_amount';
+        if ($schema->hasTable('fbr_pos_transaction_items')) {
+            $rateQuery->leftJoin('fbr_pos_transaction_items as lines', 'lines.transaction_id', '=', 'bills.id');
+            $kind = "CASE WHEN lines.id IS NULL THEN 'header' WHEN lines.is_tax_exempt = 1 THEN 'exempt'
+                WHEN lines.tax_rate IS NULL THEN 'unknown' ELSE 'rate' END";
+            $rate = 'CASE WHEN lines.id IS NULL THEN bills.tax_rate WHEN lines.is_tax_exempt = 1 THEN NULL ELSE lines.tax_rate END';
+            $value = 'CASE WHEN lines.id IS NULL THEN bills.subtotal ELSE lines.subtotal END';
+            $tax = 'CASE WHEN lines.id IS NULL THEN bills.tax_amount ELSE lines.tax_amount END';
+        }
+        $taxByRate = $rateQuery->selectRaw("
+                {$kind} AS evidence_kind, {$rate} AS tax_rate,
+                COUNT(DISTINCT CASE WHEN bills.sale_flag = 1 THEN bills.id END) AS count,
+                COUNT(DISTINCT CASE WHEN bills.return_flag = 1 THEN bills.id END) AS return_count,
+                COALESCE(SUM(bills.bill_sign * ({$value})), 0) AS sales_total,
+                COALESCE(SUM(bills.bill_sign * ({$tax})), 0) AS tax_total
             ")
-            ->groupBy('tax_rate')
-            ->orderBy('tax_rate');
-        $taxByRate = $boundedRows ? $taxByRate->lazy(250) : $taxByRate->get();
+            ->groupByRaw("{$kind}, {$rate}")
+            ->orderBy('evidence_kind')->orderBy('tax_rate')->get();
+        foreach ($taxByRate as $row) {
+            $row->rate_label = match ($row->evidence_kind) {
+                'exempt' => 'Exempt',
+                'unknown' => 'Unknown',
+                'header' => $row->tax_rate === null ? 'Unknown (header only)' : number_format((float) $row->tax_rate, 2).'% (header only)',
+                default => number_format((float) $row->tax_rate, 2).'%',
+            };
+            $row->gross_total = round((float) $row->sales_total + (float) $row->tax_total, 2);
+        }
+        $monthlyTax->rate_gross_total = round($taxByRate->sum('gross_total'), 2);
+        $monthlyTax->unallocated_adjustment = round((float) $monthlyTax->billed_total
+            - ($monthlyTax->rate_gross_total + (float) $monthlyTax->total_pos_fee
+                - (float) $monthlyTax->cart_discount - (float) $monthlyTax->loyalty_discount), 2);
 
         return [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $typeReady, $reportPeriod];
     }
@@ -7095,7 +7129,7 @@ class FbrPosController extends Controller
     public function fbrTaxSummaryExportRows(Request $request, bool $typed = false): \Generator
     {
         [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
-            $this->fbrTaxReportData($request, boundedRows: true);
+            $this->fbrTaxReportData($request);
         $returnsOnly = $billTypeFilter === 'returns';
         $money = static fn ($amount) => $typed ? round((float) $amount, 2) : number_format($amount, 2, '.', '');
 
@@ -7116,6 +7150,10 @@ class FbrPosController extends Controller
         yield ['Total Sales excl. Tax (PKR)', $money($monthlyTax->total_sales ?? 0)];
         yield ['Total Tax Collected (PKR)', $money($monthlyTax->total_tax ?? 0)];
         yield ['FBR POS Fee Collected (PKR)', $money($monthlyTax->total_pos_fee ?? 0)];
+        yield ['Value plus tax before bill adjustments (PKR)', $money($monthlyTax->rate_gross_total)];
+        yield ['Cart discounts (PKR)', $money($monthlyTax->cart_discount)];
+        yield ['Loyalty redemption (PKR)', $money($monthlyTax->loyalty_discount)];
+        yield ['Unallocated bill difference (PKR)', $money($monthlyTax->unallocated_adjustment)];
         yield ['Bill Total (PKR)', $money($monthlyTax->billed_total ?? 0)];
         yield ['Total Invoices', (int) ($monthlyTax->invoice_count ?? 0)];
         if ($billTypeReady) {
@@ -7133,14 +7171,14 @@ class FbrPosController extends Controller
         yield [];
 
         yield ['TAX BREAKDOWN BY RATE'];
-        yield ['Tax Rate (%)', 'Invoices', 'Sales (PKR)', 'Tax (PKR)', 'Bill Total (PKR)'];
+        yield ['Tax rate / evidence', 'Invoices in bucket', 'Sales (PKR)', 'Tax (PKR)', 'Value + Tax (PKR)'];
         foreach ($taxByRate as $rate) {
             yield [
-                $rate->tax_rate === null ? 'Unknown' : $money($rate->tax_rate),
+                $rate->rate_label,
                 (int) $rate->count,
                 $money($rate->sales_total),
                 $money($rate->tax_total),
-                $money($rate->billed_total),
+                $money($rate->gross_total),
             ];
         }
 
@@ -7156,7 +7194,7 @@ class FbrPosController extends Controller
             return $resp;
         }
         [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
-            $this->fbrTaxReportData($request);
+            \App\Services\PosFinancialHistory::consistentReportRead(fn () => $this->fbrTaxReportData($request));
 
         $filename = 'NestPOS_FBR_Tax_Report_' . now()->format('Ymd_His') . '.pdf';
 

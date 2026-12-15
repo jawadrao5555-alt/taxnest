@@ -85,6 +85,13 @@
         </div>
         @endif
 
+        <p class="mb-4">
+        {{ __('Cart discounts') }}: PKR {{ number_format($monthlyTax->cart_discount, 2) }} ·
+        {{ __('Loyalty redemption') }}: PKR {{ number_format($monthlyTax->loyalty_discount, 2) }}
+        @if($monthlyTax->unallocated_adjustment != 0)
+            · {{ __('Unallocated bill difference') }}: PKR {{ number_format($monthlyTax->unallocated_adjustment, 2) }}
+        @endif
+    </p>
         <div class="section-title">{{ __('pos.fbr_submission_status') }}</div>
         <table>
             <thead>
@@ -106,6 +113,7 @@
         </table>
 
         <div class="section-title">{{ __('pos.tax_breakdown_by_rate') }}</div>
+        <p>{{ __('A mixed-rate invoice is counted once in each applicable rate row. Value + tax excludes bill-level adjustments.') }}</p>
         <table>
             <thead>
                 <tr>
@@ -113,17 +121,17 @@
                     <th class="center">{{ __('pos.invoices_word') }}</th>
                     <th class="right">{{ __('pos.sales_word') }}</th>
                     <th class="right">{{ __('pos.tax_word') }}</th>
-                            <th>{{ __('Bill total') }}</th>
+                            <th>{{ __('Value + tax') }}</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse($taxByRate as $rate)
                 <tr>
-                    <td style="font-weight:bold;">{{ $rate->tax_rate === null ? __('Unknown') : number_format($rate->tax_rate, 2).'%' }}</td>
+                    <td style="font-weight:bold;">{{ __($rate->rate_label) }}</td>
                     <td class="center">{{ number_format($rate->count) }}</td>
                     <td class="right">PKR {{ number_format($rate->sales_total, 2) }}</td>
                     <td class="right" style="font-weight:bold;color:#2563eb;">PKR {{ number_format($rate->tax_total, 2) }}</td>
-                            <td class="right text-right">PKR {{ number_format($rate->billed_total, 2) }}</td>
+                            <td class="right text-right">PKR {{ number_format($rate->gross_total, 2) }}</td>
                 </tr>
                 @empty
                 <tr><td colspan="5" style="text-align:center;color:#9ca3af;padding:12px;">{{ __('pos.no_tax_data') }}</td></tr>

@@ -84,6 +84,13 @@
         </div>
     </div>
 
+    <p class="mb-4">
+        {{ __('Cart discounts') }}: PKR {{ number_format($monthlyTax->cart_discount, 2) }} ·
+        {{ __('Loyalty redemption') }}: PKR {{ number_format($monthlyTax->loyalty_discount, 2) }}
+        @if($monthlyTax->unallocated_adjustment != 0)
+            · {{ __('Unallocated bill difference') }}: PKR {{ number_format($monthlyTax->unallocated_adjustment, 2) }}
+        @endif
+    </p>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5">
             <h3 class="font-semibold text-gray-900 dark:text-white mb-4">{{ __('pos.fbr_submission_status') }}</h3>
@@ -109,6 +116,7 @@
 
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5">
             <h3 class="font-semibold text-gray-900 dark:text-white mb-4">{{ __('pos.tax_breakdown_by_rate') }}</h3>
+    <p>{{ __('A mixed-rate invoice is counted once in each applicable rate row. Value + tax excludes bill-level adjustments.') }}</p>
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 table-cards">
                     <thead>
@@ -117,17 +125,17 @@
                             <th class="px-3 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">{{ __('pos.invoices_word') }}</th>
                             <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">{{ __('pos.sales_word') }}</th>
                             <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">{{ __('pos.tax_word') }}</th>
-                            <th>{{ __('Bill total') }}</th>
+                            <th>{{ __('Value + tax') }}</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                         @forelse($taxByRate as $rate)
                         <tr>
-                            <td class="px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white">{{ $rate->tax_rate === null ? __('Unknown') : number_format($rate->tax_rate, 2).'%' }}</td>
+                            <td class="px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white">{{ __($rate->rate_label) }}</td>
                             <td class="px-3 py-2 text-sm text-center text-gray-700 dark:text-gray-300">{{ $rate->count }}</td>
                             <td class="px-3 py-2 text-sm text-right text-gray-700 dark:text-gray-300">PKR {{ number_format($rate->sales_total, 2) }}</td>
                             <td class="px-3 py-2 text-sm text-right font-semibold text-blue-600">PKR {{ number_format($rate->tax_total, 2) }}</td>
-                            <td class="right text-right">PKR {{ number_format($rate->billed_total, 2) }}</td>
+                            <td class="right text-right">PKR {{ number_format($rate->gross_total, 2) }}</td>
                         </tr>
                         @empty
                         <tr><td colspan="5" class="px-3 py-6 text-center text-gray-400">{{ __('pos.no_tax_data') }}</td></tr>

@@ -8369,192 +8369,127 @@ class PosController extends Controller
         if ($r = $this->planGate('reports_enabled')) {
             return $r;
         }
-        $companyId = app('currentCompanyId');
-        $company = Company::find($companyId);
-        // Local export is ADMIN-ONLY — cashiers always export PRA data.
-        // Task 705: manager PRA-only default — Local export needs local-check mode ON.
+        // Local export is ADMIN-ONLY and honors the saved hide-local switch.
         $tab = ($request->get('tab') === 'local' && auth('pos')->user()?->isPosAdmin()
             && !(auth('pos')->user()?->posHidesLocalStream() ?? false)) ? 'local' : 'pra';
-
-        $taxRateFilter = $request->filled('tax_rate') ? $request->tax_rate : null;
-        // Credit-note netting (Task 695): CSV honors the bill-type filter and
-        // uses the same SIGNED math as the screen — returns subtract, unless
-        // the credit-notes-only view is active (positive refunded figures).
+        $rate = $request->filled('tax_rate') ? (string) $request->input('tax_rate') : null;
         $netting = $this->taxReportNettingExprs($request);
-        [$typeReady, $returnsOnly, $signExpr] = $netting;
-        $rowIsReturn = fn ($t) => $typeReady && ($t->transaction_type ?? 'sale') === 'return';
-        $rowSign = fn ($t) => ($rowIsReturn($t) && !$returnsOnly) ? -1 : 1;
-
-        $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
-        $dateLabel = $this->getReportDateLabel($request);
+        [$typeReady, $returnsOnly] = $netting;
+        $query = $this->buildTaxReportQuery($request, $tab, $rate !== null);
         if ($request->boolean('summary')) {
-            return $this->streamTaxSummaryCsv($query, $taxRateFilter, $netting, $dateLabel, $tab);
+            return $this->streamTaxSummaryCsv($query, $rate, $netting, $this->getReportDateLabel($request), $tab);
         }
 
-        $transactions = $query->get();
-        $taxRateLabel = 'All Taxes';
-        if ($taxRateFilter !== null) {
-            $taxRateLabel = $taxRateFilter === 'exempt' ? 'Exempt Items' : $taxRateFilter . '% Tax';
-        }
+        $rateLabel = $rate === null ? 'All Taxes' : ($rate === 'exempt' ? 'Exempt Items' : $rate . '% Tax');
+        $filename = 'NestPOS_Tax_Report_' . str_replace([' ', '/', '(', ')'], '_', $rateLabel) . '_' . now()->format('Ymd_His') . '.csv';
+        $maxId = (clone $query)->reorder()->max('pos_transactions.id');
+        $query->where('pos_transactions.id', '<=', $maxId ?? 0)->reorder()
+            ->orderByRaw('CASE WHEN pos_transactions.created_at IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderByDesc('pos_transactions.created_at')->orderByDesc('pos_transactions.id');
 
-        $itemValues = [];
-        if ($taxRateFilter !== null) {
-            $itemValues = $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter);
-        }
-
-        $filename = 'NestPOS_Tax_Report_' . str_replace([' ', '/', '(', ')'], '_', $taxRateLabel) . '_' . now()->format('Ymd_His') . '.csv';
-
-        $headers = [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-        ];
-
-        $callback = function () use ($transactions, $taxRateFilter, $itemValues, $taxRateLabel, $typeReady, $returnsOnly, $signExpr, $rowIsReturn, $rowSign) {
-            $file = fopen('php://output', 'w');
-            fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
-
-            if ($taxRateFilter !== null) {
-                fputcsv($file, [
-                    'POS Invoice Number',
-                    'PRA Fiscal Invoice Number',
-                    'Invoice Date',
-                    'Customer Name',
-                    'Bill Type',
-                    'Payment Method',
-                    $taxRateLabel . ' Value (PKR)',
-                    $taxRateLabel . ' Tax Amount (PKR)',
-                    $taxRateLabel . ' Total (PKR)',
-                    'Terminal Name',
-                    'PRA Status',
-                ]);
-
-                $totalValue = 0;
-                $totalTax = 0;
-                $totalWithTax = 0;
-                $returnCount = 0;
-                $returnRefunded = 0;
-
-                foreach ($transactions as $t) {
-                    $iv = $itemValues[$t->id] ?? null;
-                    if (!$iv) continue;
-
-                    $sign = $rowSign($t);
-                    $itemSub = $sign * (float)($iv['item_subtotal'] ?? 0);
-                    $itemTax = $sign * (float)($iv['item_tax'] ?? 0);
-                    $itemTotal = $itemSub + $itemTax;
-
-                    $totalValue += $itemSub;
-                    $totalTax += $itemTax;
-                    $totalWithTax += $itemTotal;
-                    if ($rowIsReturn($t)) {
-                        $returnCount++;
-                        $returnRefunded += (float)($iv['item_subtotal'] ?? 0) + (float)($iv['item_tax'] ?? 0);
+        return response()->streamDownload(function () use ($query, $netting, $rate, $rateLabel, $typeReady, $returnsOnly) {
+            \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $netting, $rate, $rateLabel, $typeReady, $returnsOnly) {
+                // Summary and details reconcile to the same scoped snapshot.
+                $summary = $this->summarizeTaxReport($query, $rate, $netting);
+                $expected = (clone $query)->reorder()->count();
+                $out = fopen('php://output', 'w');
+                if (!$out) throw new \RuntimeException('Cannot open tax CSV output.');
+                $write = function (array $row) use ($out) {
+                    if (fputcsv($out, $row, ',', '"', '') === false) {
+                        throw new \RuntimeException('Tax CSV output could not be written in full.');
                     }
+                };
+                $money = fn ($n) => number_format((float) $n, 2, '.', '');
+                $text = function ($value) {
+                    $value = (string) $value;
+                    return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $value) ? "'".$value : $value;
+                };
+                try {
+                    fwrite($out, "\xEF\xBB\xBF");
+                    $prefix = ['POS Invoice Number', 'PRA Fiscal Invoice Number', 'Invoice Date', 'Customer Name', 'Bill Type', 'Payment Method'];
+                    $amounts = $rate === null
+                        ? ['Subtotal (PKR)', 'Discount Amount (PKR)', 'Taxable Amount (PKR)', 'Tax Exempt Amount (PKR)', 'Tax Rate (%)', 'Tax Amount (PKR)', 'Total Amount (PKR)']
+                        : [$rateLabel . ' Value (PKR)', $rateLabel . ' Tax Amount (PKR)', $rateLabel . ' Total (PKR)'];
+                    $write([...$prefix, ...$amounts, 'Terminal Name', 'PRA Status']);
+                    $scanned = $withPositiveItems = 0;
+                    $last = null;
+                    do {
+                        $page = clone $query;
+                        if ($last !== null) {
+                            $stamp = $last->getRawOriginal('created_at');
+                            $page->where(function ($next) use ($last, $stamp) {
+                                if ($stamp === null) {
+                                    $next->whereNull('pos_transactions.created_at')->where('pos_transactions.id', '<', $last->id);
+                                } else {
+                                    $next->where('pos_transactions.created_at', '<', $stamp)
+                                        ->orWhere(fn ($tied) => $tied->where('pos_transactions.created_at', $stamp)->where('pos_transactions.id', '<', $last->id))
+                                        ->orWhereNull('pos_transactions.created_at');
+                                }
+                            });
+                        }
+                        $bills = $page->limit(250)->get();
+                        $itemValues = $rate === null ? [] : $this->getItemLevelValuesForTransactions($bills, $rate);
+                        foreach ($bills as $bill) {
+                            $last = $bill;
+                            $isReturn = $typeReady && $bill->transaction_type === 'return';
+                            $sign = $isReturn && !$returnsOnly ? -1 : 1;
+                            if ($rate === null) {
+                                $amounts = [$money($sign * $bill->subtotal), $money($sign * $bill->discount_amount),
+                                    $money($sign * ($bill->subtotal - $bill->discount_amount - ($bill->exempt_amount ?? 0))),
+                                    $money($sign * ($bill->exempt_amount ?? 0)), $bill->tax_rate === null ? 'Unknown' : $money($bill->tax_rate),
+                                    $money($sign * $bill->tax_amount), $money($sign * $bill->total_amount)];
+                            } else {
+                                if (!isset($itemValues[$bill->id])) {
+                                    throw new \RuntimeException('A rate-filtered bill has no matching lines in the tax CSV snapshot.');
+                                }
+                                $item = $itemValues[$bill->id];
+                                $base = (float) ($item['item_subtotal'] ?? 0);
+                                $tax = (float) ($item['item_tax'] ?? 0);
+                                $withPositiveItems += $base > 0 ? 1 : 0;
+                                $amounts = [$money($sign * $base), $money($sign * $tax), $money($sign * ($base + $tax))];
+                            }
+                            $write([$text($bill->invoice_number), $text($bill->pra_invoice_number ?? 'N/A'), $bill->created_at?->format('d/m/Y H:i'),
+                                $text($bill->customer_name ?? 'Walk-in'), $isReturn ? 'Credit Note' : 'Sale',
+                                $text(\App\Support\PosPaymentLabels::label($bill->payment_method)),
+                                ...$amounts, $text($bill->terminal?->terminal_name ?? 'N/A'), $text(strtoupper($bill->pra_status ?? 'N/A'))]);
+                            ++$scanned;
+                        }
+                    } while ($bills->count() === 250);
 
-                    fputcsv($file, [
-                        $t->invoice_number,
-                        $t->pra_invoice_number ?? 'N/A',
-                        $t->created_at->format('d/m/Y H:i'),
-                        $t->customer_name ?? 'Walk-in',
-                        $rowIsReturn($t) ? 'Credit Note' : 'Sale',
-                        \App\Support\PosPaymentLabels::label($t->payment_method),
-                        number_format($itemSub, 2, '.', ''),
-                        number_format($itemTax, 2, '.', ''),
-                        number_format($itemTotal, 2, '.', ''),
-                        $t->terminal?->terminal_name ?? 'N/A',
-                        strtoupper($t->pra_status ?? 'N/A'),
-                    ]);
-                }
-
-                fputcsv($file, []);
-                fputcsv($file, ['SUMMARY — ' . $taxRateLabel . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
-                fputcsv($file, ['Invoices with ' . $taxRateLabel . ' items', count(array_filter($itemValues, fn($v) => ($v['item_subtotal'] ?? 0) > 0))]);
-                fputcsv($file, [$taxRateLabel . ' Value (PKR)', number_format($totalValue, 2, '.', '')]);
-                fputcsv($file, [$taxRateLabel . ' Tax Amount (PKR)', number_format($totalTax, 2, '.', '')]);
-                fputcsv($file, [$taxRateLabel . ' Total (PKR)', number_format($totalWithTax, 2, '.', '')]);
-                if ($typeReady) {
-                    fputcsv($file, ['Credit Notes (count)', $returnCount]);
-                    fputcsv($file, ['Credit Notes Refunded (PKR)', number_format($returnRefunded, 2, '.', '')]);
-                }
-            } else {
-                fputcsv($file, [
-                    'POS Invoice Number',
-                    'PRA Fiscal Invoice Number',
-                    'Invoice Date',
-                    'Customer Name',
-                    'Bill Type',
-                    'Payment Method',
-                    'Subtotal (PKR)',
-                    'Discount Amount (PKR)',
-                    'Taxable Amount (PKR)',
-                    'Tax Exempt Amount (PKR)',
-                    'Tax Rate (%)',
-                    'Tax Amount (PKR)',
-                    'Total Amount (PKR)',
-                    'Terminal Name',
-                    'PRA Status',
-                ]);
-
-                foreach ($transactions as $t) {
-                    $sign = $rowSign($t);
-                    fputcsv($file, [
-                        $t->invoice_number,
-                        $t->pra_invoice_number ?? 'N/A',
-                        $t->created_at->format('d/m/Y H:i'),
-                        $t->customer_name ?? 'Walk-in',
-                        $rowIsReturn($t) ? 'Credit Note' : 'Sale',
-                        \App\Support\PosPaymentLabels::label($t->payment_method),
-                        number_format($sign * $t->subtotal, 2, '.', ''),
-                        number_format($sign * $t->discount_amount, 2, '.', ''),
-                        number_format($sign * ($t->subtotal - $t->discount_amount - ($t->exempt_amount ?? 0)), 2, '.', ''),
-                        number_format($sign * ($t->exempt_amount ?? 0), 2, '.', ''),
-                        $t->tax_rate === null ? 'Unknown' : number_format($t->tax_rate, 2, '.', ''),
-                        number_format($sign * $t->tax_amount, 2, '.', ''),
-                        number_format($sign * $t->total_amount, 2, '.', ''),
-                        $t->terminal?->terminal_name ?? 'N/A',
-                        strtoupper($t->pra_status ?? 'N/A'),
-                    ]);
-                }
-
-                fputcsv($file, []);
-                // Third Schedule breakdown for CSV summary — SIGNED (returns subtract)
-                $csvThirdTotal = 0;
-                if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transaction_items', 'is_third_schedule')) {
-                    $csvAllIds = $transactions->pluck('id')->toArray();
-                    if (!empty($csvAllIds)) {
-                        $base2 = $this->thirdScheduleBaseSqlExpr();
-                        $csvThirdTotal = (float) (\App\Models\PosTransactionItem::query()
-                            ->join('pos_transactions', 'pos_transactions.id', '=', 'pos_transaction_items.transaction_id')
-                            ->whereIn('pos_transaction_items.transaction_id', $csvAllIds)
-                                                        ->selectRaw("COALESCE(SUM(({$signExpr}) * ({$base2})), 0) as ts_total")
-                            ->value('ts_total') ?? 0);
+                    if ($scanned !== $expected) {
+                        throw new \RuntimeException('Tax CSV rows did not match the scoped invoice count.');
                     }
+                    $write([]);
+                    $heading = $rate === null ? 'Monthly Return Breakup' : $rateLabel;
+                    $write(['SUMMARY — ' . $heading . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
+                    if ($rate === null) {
+                        $write(['Total Invoices', (int) $summary->total_invoices]);
+                        $write(['Total Sales Amount (PKR)', $money($summary->total_sales)]);
+                        $write(['Total Discount Amount (PKR)', $money($summary->total_discount)]);
+                        $write(['Taxable Sales (PKR)', $money($summary->total_taxable)]);
+                        $write(['Third Schedule Sales (PKR)', $money($summary->total_third_schedule)]);
+                        $write(['Exempt Sales — Other (PKR)', $money($summary->total_exempt_other)]);
+                        $write(['Total Tax Exempt Amount (PKR)', $money($summary->total_exempt)]);
+                        $write(['Total Tax Amount (PKR)', $money($summary->total_tax)]);
+                    } else {
+                        $write(['Invoices with ' . $rateLabel . ' items', $withPositiveItems]);
+                        $write([$rateLabel . ' Value (PKR)', $money($summary->total_sales)]);
+                        $write([$rateLabel . ' Tax Amount (PKR)', $money($summary->total_tax)]);
+                        $write([$rateLabel . ' Total (PKR)', $money($summary->total_sales + $summary->total_tax)]);
+                    }
+                    if ($typeReady) {
+                        $write(['Credit Notes (count)', (int) $summary->return_count]);
+                        $write(['Credit Notes Refunded (PKR)', $money($summary->return_amount)]);
+                        if ($rate === null) {
+                            $write(['Credit Notes Tax Reversed (PKR)', $money($summary->return_tax)]);
+                        }
+                    }
+                    $write(['Exported detail rows', $scanned]);
+                } finally {
+                    fclose($out);
                 }
-                $csvTotalExempt = $transactions->sum(fn ($t) => $rowSign($t) * ($t->exempt_amount ?? 0));
-                $csvExemptOther = max(0, $csvTotalExempt - $csvThirdTotal);
-                $csvSaleCount = $transactions->filter(fn ($t) => !$rowIsReturn($t))->count();
-                $csvReturns = $transactions->filter($rowIsReturn);
-
-                fputcsv($file, ['SUMMARY — Monthly Return Breakup' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
-                fputcsv($file, ['Total Invoices', $returnsOnly ? $transactions->count() : $csvSaleCount]);
-                fputcsv($file, ['Total Sales Amount (PKR)', number_format($transactions->sum(fn ($t) => $rowSign($t) * $t->total_amount), 2, '.', '')]);
-                fputcsv($file, ['Total Discount Amount (PKR)', number_format($transactions->sum(fn ($t) => $rowSign($t) * $t->discount_amount), 2, '.', '')]);
-                fputcsv($file, ['Taxable Sales (PKR)', number_format($transactions->sum(fn($t) => $rowSign($t) * ($t->subtotal - $t->discount_amount - ($t->exempt_amount ?? 0))), 2, '.', '')]);
-                fputcsv($file, ['Third Schedule Sales (PKR)', number_format($csvThirdTotal, 2, '.', '')]);
-                fputcsv($file, ['Exempt Sales — Other (PKR)', number_format($csvExemptOther, 2, '.', '')]);
-                fputcsv($file, ['Total Tax Exempt Amount (PKR)', number_format($csvTotalExempt, 2, '.', '')]);
-                fputcsv($file, ['Total Tax Amount (PKR)', number_format($transactions->sum(fn ($t) => $rowSign($t) * $t->tax_amount), 2, '.', '')]);
-                if ($typeReady) {
-                    fputcsv($file, ['Credit Notes (count)', $csvReturns->count()]);
-                    fputcsv($file, ['Credit Notes Refunded (PKR)', number_format($csvReturns->sum('total_amount'), 2, '.', '')]);
-                    fputcsv($file, ['Credit Notes Tax Reversed (PKR)', number_format($csvReturns->sum('tax_amount'), 2, '.', '')]);
-                }
-            }
-
-            fclose($file);
-        };
-
-        return response()->stream($callback, 200, $headers);
+            });
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function exportTaxReportPdf(Request $request)

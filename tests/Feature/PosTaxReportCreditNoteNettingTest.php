@@ -413,6 +413,30 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $this->assertStringNotContainsString('SUMMARY-1', $csv);
     }
 
+    public function test_full_rate_detail_pages_scoped_old_mixed_bills_with_signed_totals_and_safe_text(): void
+    {
+        $old = now()->subDays(600)->toDateString();
+        $item = ['item_name' => '0% line', 'subtotal' => 10, 'tax_rate' => 0, 'tax_amount' => 0];
+        $otherItem = ['item_name' => '17% line', 'subtotal' => 100, 'tax_rate' => 17, 'tax_amount' => 17];
+        $bill = ['subtotal' => 110, 'tax_rate' => 17, 'tax_amount' => 17, 'total_amount' => 127,
+            'created_at' => $old.' 12:00:00', 'customer_name' => '  =SUM(A1:A3)'];
+        for ($i = 1; $i <= 503; $i++) {
+            $this->makeTxn($this->companyId, 'CSV-'.$i, $bill, [$item, $otherItem]);
+        }
+        $this->makeTxn($this->companyId, 'CSV-CREDIT', $bill + ['transaction_type' => 'return'], [$item, $otherItem]);
+        $this->makeTxn($this->companyId + 1, 'OUTSIDE-COMPANY', $bill, [$item]);
+        $this->makeTxn($this->companyId, 'OUTSIDE-RATE', $bill, [$otherItem]);
+
+        $csv = $this->csvExport(['tax_rate' => '0', 'date_from' => $old, 'date_to' => $old]);
+        $this->assertSame(503, preg_match_all('/^CSV-\d+,/m', $csv));
+        $this->assertStringContainsString('CSV-CREDIT,PRA-CSV-CREDIT,', $csv);
+        $this->assertStringContainsString(',-10.00,0.00,-10.00,', $csv);
+        $this->assertStringContainsString("\"'  =SUM(A1:A3)\"", $csv);
+        $this->assertStringContainsString('"0% Tax Value (PKR)",5020.00', $csv);
+        $this->assertStringContainsString('"Exported detail rows",504', $csv);
+        $this->assertStringNotContainsString('OUTSIDE-', $csv);
+    }
+
     public function test_csv_export_totals_are_netted_and_credit_notes_reported(): void
     {
         $csv = $this->csvExport();

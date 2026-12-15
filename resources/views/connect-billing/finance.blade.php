@@ -1,6 +1,8 @@
 @if($finance)
 <section aria-label="Billing documents"><h2>Billing documents</h2>
+@if(\App\Services\TaxNestConnect\CommercialRehearsal::finance())
 <p>Staging rehearsal. Use fictional bank evidence only. This screen cannot move money.</p>
+@endif
 @foreach($finance['documents'] as $document)
 <article><h3>{{ $document['number'] }}</h3>
 <p>{{ $document['kind'] === 'connect_usage' ? 'Accepted invoice overage' : 'Connect purchase' }} · PKR {{ $document['amount'] }}
@@ -22,7 +24,7 @@
 <p>Adjustment #{{ $adjustment['id'] }} · {{ $adjustment['kind'] }} · PKR {{ $adjustment['amount'] }}
 @if($adjustment['reverses']) · Reverses #{{ $adjustment['reverses'] }} @endif</p>
 @endforeach
-@if($reviewing)
+@if($reviewing && \App\Services\TaxNestConnect\CommercialRehearsal::finance())
 @if($document['kind'] === 'connect_usage')
 @if($document['receipt'])<p><a href="{{ route('admin.connect.billing.usage.evidence', [$company, $reference, $document['number']]) }}">Download original reviewed bank evidence</a></p>
 @else
@@ -48,7 +50,7 @@
 <button>Record adjustment evidence</button></form></details>
 @endif
 </article>@endforeach
-@if($reviewing && $finance['through_ordinal'] !== null)
+@if($reviewing && $finance['through_ordinal'] !== null && (\App\Services\TaxNestConnect\CommercialRehearsal::finance() || \App\Services\TaxNestConnect\ProductionPurchaseAdmission::usageEnabled((int) $company)))
 <h3>Issue an overage invoice</h3><p>The additional original acceptances from {{ $finance['next_ordinal'] }} to {{ $finance['through_ordinal'] }} are available for review.</p>
 <form method="post" action="{{ route('admin.connect.billing.usage.issue', [$company, $reference]) }}">@csrf
 <input type="hidden" name="request_id" value="{{ \Illuminate\Support\Str::uuid() }}">

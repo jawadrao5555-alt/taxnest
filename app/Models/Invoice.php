@@ -96,11 +96,17 @@ class Invoice extends Model
     {
         parent::boot();
         static::addGlobalScope(new \App\Models\Scopes\CompanyScope);
-        // Once Connect binds a real sandbox dispatch, ordinary panel, override and retry
+        // Once Connect binds a dispatch, ordinary panel, override and retry
         // paths must not change the fiscal original. The scoped settlement worker owns the write.
         $protectConnect = static function (Invoice $invoice): void {
-            if ($invoice->getRawOriginal('source') === \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE
-                && \Illuminate\Support\Facades\Schema::hasTable('connect_di_sandbox_dispatches')
+            if ($invoice->getRawOriginal('source') !== \App\Services\TaxNestConnect\NativeDiSandboxBinding::SOURCE) {
+                return;
+            }
+            if ($invoice->getRawOriginal('fiscal_submission_environment') === 'production'
+                && $invoice->getRawOriginal('fiscal_payload_hash') !== null) {
+                abort(409, 'This Connect production invoice is immutable.');
+            }
+            if (\Illuminate\Support\Facades\Schema::hasTable('connect_di_sandbox_dispatches')
                 && \Illuminate\Support\Facades\DB::table('connect_di_sandbox_dispatches')->where('native_invoice_id', $invoice->id)->exists()) {
                 abort(409, 'This Connect sandbox invoice is immutable.');
             }

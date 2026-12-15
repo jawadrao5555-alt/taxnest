@@ -30,15 +30,35 @@ final class ReceiptBrand
             && app(ScopedProductEntitlementService::class)->allows($company, 'taxnest_connect', 'white_label', currentRead: DB::transactionLevel() > 0);
     }
 
-    public static function versions(int $company, int $branch)
+    public static function workspaceEnvironment(): ?string
     {
-        return DB::table(self::TABLE)->where('company_id', $company)->where('branch_id', $branch);
+        if (app()->environment('production')) {
+            return config('taxnest-connect-branding.production_workspace') === true
+                && Schema::hasColumn(self::TABLE, 'environment') ? 'production' : null;
+        }
+
+        return self::available() ? 'sandbox' : null;
+    }
+
+    public static function workspaceEntitled(Company $company, string $environment): bool
+    {
+        return $environment === 'production' ? PaidWhiteLabelTerm::allows($company) : self::entitled($company);
+    }
+
+    public static function versions(int $company, int $branch, string $environment = 'sandbox')
+    {
+        $versions = DB::table(self::TABLE)->where('company_id', $company)->where('branch_id', $branch);
+
+        return $environment === 'production' || Schema::hasColumn(self::TABLE, 'environment')
+            ? $versions->where('environment', $environment) : $versions;
     }
 
     /** Caller holds the company and branch locks; existing approved material remains active during review. */
-    public static function stage(int $company, int $branch, ?int $owner, string $name, string $accent, string $png, ?object $partner = null): void
+    public static function stage(int $company, int $branch, ?int $owner, string $name, string $accent, string $png, ?object $partner = null, string $environment = 'sandbox'): void
     {
-        $versions = self::versions($company, $branch);
+        abort_unless($environment === 'sandbox' || ($environment === 'production' && $partner === null
+            && self::workspaceEnvironment() === 'production'), 404);
+        $versions = self::versions($company, $branch, $environment);
         $staged = (clone $versions)->where('state', 'staged');
         if ($partner !== null) {
             abort_unless($owner === null && (int) $partner->company_id === $company && (int) $partner->branch_id === $branch, 403);
@@ -51,13 +71,15 @@ final class ReceiptBrand
         $versions->insert(['id' => (string) Str::uuid(), 'company_id' => $company, 'branch_id' => $branch,
             'state' => 'staged', 'display_name' => trim($name), 'accent' => DiBrandingService::sanitizeAccent($accent),
             'logo_base64' => base64_encode($png), 'logo_sha256' => hash('sha256', $png), 'staged_by' => $owner,
-            'created_at' => now(), 'updated_at' => now()] + ($partner ? ['partner_delegation_id' => $partner->id,
+            'created_at' => now(), 'updated_at' => now()]
+            + ($environment === 'production' ? ['environment' => $environment] : []) + ($partner ? ['partner_delegation_id' => $partner->id,
                 'staged_by_franchise' => $partner->franchise_id] : []));
     }
 
-    public static function review(int $company, int $branch, int $admin, string $id, string $action): void
+    public static function review(int $company, int $branch, int $admin, string $id, string $action, string $environment = 'sandbox'): void
     {
-        $versions = self::versions($company, $branch);
+        abort_unless($environment === 'sandbox' || ($environment === 'production' && self::workspaceEnvironment() === 'production'), 404);
+        $versions = self::versions($company, $branch, $environment);
         $version = (clone $versions)->where('id', $id)->lockForUpdate()->first();
         abort_unless($version && $version->state === ($action === 'retire' ? 'approved' : 'staged'), 409, 'Review has changed. Reload this page.');
         if ($action === 'approve') {
@@ -68,7 +90,8 @@ final class ReceiptBrand
         $versions->where('id', $id)->update(['state' => match ($action) {
             'approve' => 'approved', 'reject' => 'rejected', 'retire' => 'retired',
         }, 'reviewed_by' => $admin, 'reviewed_at' => now(), 'updated_at' => now()]);
-        AdminAuditLog::log($admin, 'connect_receipt_brand_'.$action, 'company', $company, ['branch_id' => $branch, 'version' => $id]);
+        AdminAuditLog::log($admin, 'connect_receipt_brand_'.$action, 'company', $company, ['branch_id' => $branch, 'version' => $id]
+            + ($environment === 'production' ? ['environment' => $environment] : []));
     }
 
     /** Capture an immutable identity while admitting the first original, never during lookup/reprint. */

@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\Franchise;
 use App\Models\User;
 use App\Services\AuditLogService;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -18,6 +19,24 @@ final class PartnerBranchConsent
         return SandboxRuntime::permitsNewWork() && config('taxnest-connect-partner.enabled') === true;
     }
 
+    public static function disclosureEnabled(): bool
+    {
+        return app()->isProduction() ? ResellerAccess::enabled() : self::enabled();
+    }
+
+    public function canReview(Company $company): bool
+    {
+        return self::disclosureEnabled() || (ResellerAccess::installed()
+            && $this->companyGrants($company)->whereNotNull('reseller_assignment_key')->exists());
+    }
+
+    private function companyGrants(Company $company): Builder
+    {
+        return DB::table(self::TABLE)->where('company_id', $company->id)
+            ->when(app()->isProduction(), fn (Builder $query) => $query->whereIn('reseller_assignment_key',
+                ResellerAccess::recordedAssignments((int) $company->id)->select('a.assignment_key')));
+    }
+
     public function branchesForOwner(Company $company): Collection
     {
         return DB::table('branches')->where('company_id', $company->id)
@@ -26,7 +45,7 @@ final class PartnerBranchConsent
 
     public function currentShares(Company $company): Collection
     {
-        return DB::table(self::TABLE)->where('company_id', $company->id)->whereNull('revoked_at')
+        return $this->companyGrants($company)->whereNull('revoked_at')
             ->pluck('franchise_id', 'branch_id');
     }
 
@@ -39,6 +58,7 @@ final class PartnerBranchConsent
             ->where('company_id', $company->id)
             ->where('entity_type', 'ConnectPartnerBranchGrant')
             ->whereIn('action', ['connect_partner_branch_consent_recorded', 'connect_partner_branch_consent_revoked'])
+            ->when(app()->isProduction(), fn ($query) => $query->where('new_values->scope', 'production_branch_name_read'))
             ->orderByDesc('id')->limit(25)->get(['id', 'action', 'new_values', 'created_at'])
             ->map(static fn ($event) => [
                 'recorded' => $event->action === 'connect_partner_branch_consent_recorded',
@@ -50,7 +70,8 @@ final class PartnerBranchConsent
 
     public function change(User $actor, int $branchId, ?int $expectedPartnerId, ?string $expectedAssignmentKey = null): void
     {
-        abort_unless(SandboxRuntime::permitsNewWork() && ($expectedPartnerId === null || self::enabled()), 404);
+        $mayRevoke = $expectedPartnerId === null && (SandboxRuntime::permitsNewWork() || ResellerAccess::installed());
+        abort_unless($mayRevoke || self::disclosureEnabled(), 404);
         DB::transaction(function () use ($actor, $branchId, $expectedPartnerId, $expectedAssignmentKey): void {
             $owner = User::query()->lockForUpdate()->findOrFail($actor->id);
             abort_unless(ConnectOwner::account($owner, 'fbrpos') && $owner->company_id === $actor->company_id, 403);
@@ -64,7 +85,7 @@ final class PartnerBranchConsent
 
             $scoped = DB::table(self::TABLE)->where('company_id', $company->id)->where('branch_id', $branchId);
             if ($expectedPartnerId === null) {
-                $active = $scoped->whereNull('revoked_at');
+                $active = $this->companyGrants($company)->where('branch_id', $branchId)->whereNull('revoked_at');
                 foreach ((clone $active)->get(['id', 'franchise_id']) as $grant) {
                     DB::table(self::TABLE)->where('id', $grant->id)->update(['revoked_at' => now()]);
                     $this->audit($company, $owner, (int) $grant->id, $branchId, (int) $grant->franchise_id, false);
@@ -79,7 +100,8 @@ final class PartnerBranchConsent
             abort_unless($franchise?->isActive(), 409, 'The assigned partner is not active.');
 
             $key = app(ResellerAccess::class)->assignmentKey($company);
-            abort_unless($expectedAssignmentKey === $key, 409, 'The reseller assignment changed. Review the current permission before sharing.');
+            abort_unless($expectedAssignmentKey === $key && (! app()->isProduction() || $key !== null),
+                409, 'The reseller assignment changed. Review the current permission before sharing.');
             $existing = (clone $scoped)->where('franchise_id', $franchise->id)->lockForUpdate()->first();
             if ($existing && $existing->revoked_at === null && ($key === null || ($existing->reseller_assignment_key ?? null) === $key)
                 && ($key === null || ! PartnerArt::enabled() || ($existing->art_consent_nonce ?? null) !== null)) {
@@ -122,7 +144,8 @@ final class PartnerBranchConsent
             'ConnectPartnerBranchGrant',
             $id,
             null,
-            ['branch_id' => $branchId, 'franchise_id' => $franchiseId, 'scope' => 'sandbox_branch_name_read'],
+            ['branch_id' => $branchId, 'franchise_id' => $franchiseId,
+                'scope' => app()->isProduction() ? 'production_branch_name_read' : 'sandbox_branch_name_read'],
             (int) $company->id,
             (int) $owner->id,
         );

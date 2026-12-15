@@ -31,10 +31,11 @@
         {{-- Only the cards this person can actually open. --}}
         @php
             $cards = [];
-            if ($isOwner && \App\Services\TaxNestConnect\ReceiptBrand::available() && \App\Services\TaxNestConnect\ReceiptBrand::entitled($company)
+            $artworkEnvironment = $isOwner ? \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment() : null;
+            if ($artworkEnvironment && \App\Services\TaxNestConnect\ReceiptBrand::workspaceEntitled($company, $artworkEnvironment)
                 && !session()->has('impersonation') && !session()->has(\App\Services\ConsultantService::SESSION_KEY)) {
                 $cards[] = ['url' => route('connect.receipt-brand.health.owner'), 'title' => 'Connect receipt artwork',
-                    'desc' => 'Submit the active branch logo for review on sandbox fiscal receipts.', 'meta' => 'Sandbox'];
+                    'desc' => 'Submit the active branch logo for review.', 'meta' => ucfirst($artworkEnvironment)];
             }
             if ($isOwner && \Illuminate\Support\Facades\Route::has('health.package-checkout')) {
                 $cards[] = ['url' => route('health.package-checkout'), 'title' => __('greetings.package_review'), 'desc' => __('greetings.package_review_note'), 'meta' => ''];

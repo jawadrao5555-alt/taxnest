@@ -28,7 +28,7 @@ final class BankTransferClaim
             return;
         }
 
-        if (! self::enabled()) {
+        if (! self::enabled() && ! ($proof->isConnectPurchase() && ProductionPurchaseAdmission::enrolled((int) $proof->company_id))) {
             if (! $proof->isConnectPurchase()) {
                 self::protectExisting($ref);
             }
@@ -76,7 +76,8 @@ final class BankTransferClaim
         if ($payment->payment_method !== 'bank' || $ref === '') {
             return;
         }
-        if (! self::enabled()) {
+        if (! self::enabled() && ! (($invoice?->document_snapshot['kind'] ?? null) === PaymentProof::CONNECT_PURCHASE
+            && ProductionPurchaseAdmission::enrolled((int) $invoice->company_id))) {
             self::protectExisting($ref);
 
             return;

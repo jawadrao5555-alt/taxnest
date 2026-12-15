@@ -21,6 +21,9 @@
 @if(auth('admin')->user()?->isSuperAdmin() && \App\Services\LabImsOnboarding::eligible($company))
 <a class="block my-3 underline" href="{{ route('saas.admin.lab-ims-onboarding', $company) }}">Lab IMS-only onboarding (sandbox setup only)</a>
 @endif
+@if($company->product_type === 'di' && !$company->trashed() && auth('admin')->user()?->isSuperAdmin() && !session()->has('impersonation'))
+<a class="block my-3 underline" href="{{ route('saas.admin.connect-di-readiness', $company->id) }}">Check Connect DI setup</a>
+@endif
 <section id="company-account-overview" data-company-account data-company-control="{{ $account['control'] }}" data-subscription-allowed="{{ $account['access']['allowed'] === null ? 'unknown' : ($account['access']['allowed'] ? 'yes' : 'no') }}" class="mb-6 space-y-4 min-w-0">
     <div class="{{ $panelClass }}">
         <h2 class="text-lg font-bold">Subscription and access</h2>

@@ -12,11 +12,19 @@ $profile = static function (string $key): array {
 };
 
 return [
+    'ims_review_public_key' => env('TAXNEST_CONNECT_IMS_REVIEW_PUBLIC_KEY', ''),
+    'ims_production_dispatch' => env('TAXNEST_CONNECT_IMS_PRODUCTION_DISPATCH', false) === true,
     'ims_sale_profiles' => $profile('TAXNEST_CONNECT_IMS_SALE_PROFILES'),
     'di_sandbox_intake' => env('TAXNEST_CONNECT_DI_SANDBOX_INTAKE', false) === true,
     'di_sandbox_dispatch' => env('TAXNEST_CONNECT_DI_SANDBOX_DISPATCH', false) === true,
     'di_sandbox_profiles' => $profile('TAXNEST_CONNECT_DI_SANDBOX_PROFILES'),
     'di_sandbox_item_maps' => $profile('TAXNEST_CONNECT_DI_SANDBOX_ITEM_MAPS'),
+    // The deployment custodian supplies this company- and branch-scoped profile from a retained private review record.
+    // This configuration does not record provider acceptance or grant dispatch permission.
+    'di_production_dispatch' => env('TAXNEST_CONNECT_DI_PRODUCTION_DISPATCH', false) === true,
+    'di_production_profiles' => $profile('TAXNEST_CONNECT_DI_PRODUCTION_PROFILES'),
+    'pra_cloud_production' => env('TAXNEST_CONNECT_PRA_CLOUD_PRODUCTION', false) === true,
+    'pra_production_profiles' => $profile('TAXNEST_CONNECT_PRA_PRODUCTION_PROFILES'),
     'pra_cloud_sandbox' => env('TAXNEST_CONNECT_PRA_CLOUD_SANDBOX', false) === true,
     'pra_sandbox_profiles' => $profile('TAXNEST_CONNECT_PRA_SANDBOX_PROFILES'),
     'enabled' => env('TAXNEST_CONNECT_SANDBOX_ENABLED', false) === true,

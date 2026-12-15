@@ -8006,7 +8006,7 @@ class PosController extends Controller
      * @return array{0: bool, 1: bool, 2: string, 3: string, 4: string}
      *         [$typeReady, $returnsOnly, $signExpr, $saleRowExpr, $isReturnExpr]
      */
-    private function taxReportNettingExprs(Request $request): array
+    protected function taxReportNettingExprs(Request $request): array
     {
         $typeReady = false;
         try {
@@ -8078,7 +8078,7 @@ class PosController extends Controller
         ")->first();
     }
 
-    private function getItemLevelValuesForTransactions($transactions, $taxRateFilter)
+    protected function getItemLevelValuesForTransactions($transactions, $taxRateFilter)
     {
         $transactionIds = $transactions->pluck('id')->toArray();
         if (empty($transactionIds)) return [];

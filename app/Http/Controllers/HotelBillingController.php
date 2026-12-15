@@ -65,6 +65,11 @@ class HotelBillingController extends PosController
 
     protected function buildTaxReportQuery(Request $request, $tab = 'pra', $skipTaxRateFilter = false)
     {
+        return $this->hotelReportQuery($request, $tab, $skipTaxRateFilter);
+    }
+
+    private function hotelReportQuery(Request $request, string $tab, bool $skipTaxRateFilter, bool $filterPayment = true)
+    {
         $query = parent::buildTaxReportQuery($request, $tab, $skipTaxRateFilter);
         $companyId = (int) app('currentCompanyId');
         $branchId = app(BranchContextService::class)->getActiveBranchId();
@@ -105,47 +110,102 @@ class HotelBillingController extends PosController
             elseif ($request->pra_status === 'submitted') $query->where('pra_status', 'submitted')->whereNotNull('pra_invoice_number');
             else $query->where('pra_status', $request->pra_status);
         }
-        if ($request->filled('payment_state')) {
+        if ($filterPayment && $request->filled('payment_state')) {
             $details = app(HotelBillingDirectory::class)->describe((clone $query)->get());
-            $ids = collect($details['rows'])->filter(fn ($row) => $row['money'] !== null
-                && ($request->payment_state === 'due' ? $row['money']['balance'] > 0.009 : $row['money']['balance'] <= 0.009))->keys();
+            $ids = collect($details['rows'])->filter(fn ($row) => $this->matchesPaymentState($row, $request->payment_state))->keys();
             $query->whereIn('id', $ids);
         }
         return $query;
+    }
+
+    private function matchesPaymentState(?array $row, ?string $state): bool
+    {
+        if ($state === null) return true;
+        $money = $row['money'] ?? null;
+
+        return $money !== null && ($state === 'due' ? $money['balance'] > 0.009 : $money['balance'] <= 0.009);
     }
 
     public function csv(Request $request)
     {
         $this->prepare($request);
         if ($r = $this->planGate('reports_enabled')) return $r;
-        [$data] = $this->buildTaxReportPdfData($request);
-        $directory = app(HotelBillingDirectory::class)->describe($data['transactions']);
-        return response()->streamDownload(function () use ($data, $directory) {
+
+        // Preserve the same company, branch, stream, cashier and hotel-link
+        // predicates. Apply payment-state to each authorized page instead of
+        // loading all invoices and building an unbounded whereIn ID list.
+        $rate = $request->filled('tax_rate') ? (string) $request->input('tax_rate') : null;
+        $paymentState = $request->filled('payment_state') ? (string) $request->input('payment_state') : null;
+        [$typeReady, $returnsOnly] = $this->taxReportNettingExprs($request);
+        $query = $this->hotelReportQuery($request, $this->stream, $rate !== null, filterPayment: false);
+        $upper = (clone $query)->reorder()->max('pos_transactions.id');
+        $query->where('pos_transactions.id', '<=', $upper ?? 0)->reorder()
+            ->orderByRaw('CASE WHEN pos_transactions.created_at IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderByDesc('pos_transactions.created_at')
+            ->orderByDesc('pos_transactions.id');
+
+        return response()->streamDownload(function () use ($query, $rate, $paymentState, $typeReady, $returnsOnly) {
             $f = fopen('php://output', 'w');
-            fwrite($f, "\xEF\xBB\xBF");
-            fputcsv($f, ['Invoice', 'Type', 'Date', 'Stay', 'Guest', 'Room', 'Payment Method', 'PRA Fiscal Number', 'PRA Status', 'Tax Base', 'Tax', 'Total', 'Stay Paid (net refunds)', 'Stay Due (cash estimate)']);
-            foreach ($data['transactions'] as $t) {
-                $row = $directory['rows'][$t->id] ?? null;
-                $return = $t->transaction_type === 'return';
-                $sign = $return && $data['billTypeFilter'] !== 'returns' ? -1 : 1;
-                $iv = $data['itemValues'][$t->id] ?? null;
-                $base = $data['taxRateFilter'] ? ($iv['item_subtotal'] ?? 0) : $t->subtotal - $t->discount_amount;
-                $tax = $data['taxRateFilter'] ? ($iv['item_tax'] ?? 0) : $t->tax_amount;
-                $total = $data['taxRateFilter'] ? $base + $tax : $t->total_amount;
-                $safe = fn ($s) => preg_match('/^[=+\-@\t\r]/u', (string) $s) ? "'".$s : $s;
-                fputcsv($f, [$safe($t->invoice_number), $return ? 'Credit Note' : 'Sale', $t->created_at->format('Y-m-d H:i'),
-                    $safe($row['stay']->stay_number ?? ''), $safe($row['stay']->guest_name ?? $t->customer_name),
-                    $safe($row['stay']->room?->room_number ?? ''), \App\Support\PosPaymentLabels::label($t->payment_method),
-                    $safe($t->pra_invoice_number ?? ''), $t->pra_status ?? 'local',
-                    number_format($sign * $base, 2, '.', ''), number_format($sign * $tax, 2, '.', ''), number_format($sign * $total, 2, '.', ''),
-                    $row && $row['money'] !== null ? number_format($row['money']['paid'], 2, '.', '') : '',
-                    $row && $row['money'] !== null ? number_format($row['money']['balance'], 2, '.', '') : '']);
+            $directory = app(HotelBillingDirectory::class);
+            $write = fn (array $fields) => fputcsv($f, $fields, ',', '"', '');
+            $money = fn ($amount) => number_format((float) $amount, 2, '.', '');
+            $safe = function ($value) {
+                $text = (string) $value;
+                return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $text) ? "'".$text : $text;
+            };
+            try {
+                fwrite($f, "\xEF\xBB\xBF");
+                $write(['Invoice', 'Type', 'Date', 'Stay', 'Guest', 'Room', 'Payment Method', 'PRA Fiscal Number', 'PRA Status', 'Tax Base', 'Tax', 'Total', 'Stay Paid (net refunds)', 'Stay Due (cash estimate)']);
+                $last = null;
+                $netTax = $netTotal = 0;
+                do {
+                    $page = clone $query;
+                    if ($last !== null) {
+                        $stamp = $last->getRawOriginal('created_at');
+                        $page->where(function ($next) use ($stamp, $last) {
+                            if ($stamp === null) {
+                                $next->whereNull('pos_transactions.created_at')->where('pos_transactions.id', '<', $last->id);
+                            } else {
+                                $next->where('pos_transactions.created_at', '<', $stamp)
+                                    ->orWhere(fn ($tied) => $tied->where('pos_transactions.created_at', $stamp)->where('pos_transactions.id', '<', $last->id))
+                                    ->orWhereNull('pos_transactions.created_at');
+                            }
+                        });
+                    }
+                    $bills = $page->limit(250)->get();
+                    $stayRows = $bills->isEmpty() ? [] : $directory->describe($bills)['rows'];
+                    $itemValues = $rate === null ? [] : $this->getItemLevelValuesForTransactions($bills, $rate);
+                    foreach ($bills as $t) {
+                        $last = $t;
+                        $row = $stayRows[$t->id] ?? null;
+                        if (!$this->matchesPaymentState($row, $paymentState)) continue;
+                        $return = $typeReady && $t->transaction_type === 'return';
+                        $sign = $return && !$returnsOnly ? -1 : 1;
+                        $iv = $itemValues[$t->id] ?? null;
+                        $base = $rate !== null ? ($iv['item_subtotal'] ?? 0) : $t->subtotal - $t->discount_amount;
+                        $tax = $rate !== null ? ($iv['item_tax'] ?? 0) : $t->tax_amount;
+                        $total = $rate !== null ? $base + $tax : $t->total_amount;
+                        // Footer reconciles to the two exported monetary columns.
+                        $signedTax = $money($sign * $tax);
+                        $signedTotal = $money($sign * $total);
+                        $netTax += (int) round((float) $signedTax * 100);
+                        $netTotal += (int) round((float) $signedTotal * 100);
+                        $write([$safe($t->invoice_number), $return ? 'Credit Note' : 'Sale', $t->created_at?->format('Y-m-d H:i') ?? '',
+                            $safe($row['stay']->stay_number ?? ''), $safe($row['stay']->guest_name ?? $t->customer_name),
+                            $safe($row['stay']->room?->room_number ?? ''), $safe(\App\Support\PosPaymentLabels::label($t->payment_method)),
+                            $safe($t->pra_invoice_number ?? ''), $safe($t->pra_status ?? 'local'),
+                            $money($sign * $base), $signedTax, $signedTotal,
+                            isset($row['money']) ? $money($row['money']['paid']) : '',
+                            isset($row['money']) ? $money($row['money']['balance']) : '']);
+                    }
+                } while ($bills->count() === 250);
+                $write([]);
+                $write(['Filtered net total', $money($netTotal / 100)]);
+                $write(['Filtered net tax', $money($netTax / 100)]);
+                $write(['Stay payment columns repeat for the same stay; do not add invoice rows. Security deposits are excluded.']);
+            } finally {
+                fclose($f);
             }
-            fputcsv($f, []);
-            fputcsv($f, ['Filtered net total', number_format($data['summary']->total_sales, 2, '.', '')]);
-            fputcsv($f, ['Filtered net tax', number_format($data['summary']->total_tax, 2, '.', '')]);
-            fputcsv($f, ['Stay payment columns repeat for the same stay; do not add invoice rows. Security deposits are excluded.']);
-            fclose($f);
         }, 'Hotel_Bills_'.now()->format('Ymd_His').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 

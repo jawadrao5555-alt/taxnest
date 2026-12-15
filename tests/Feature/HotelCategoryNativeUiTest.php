@@ -96,6 +96,94 @@ class HotelCategoryNativeUiTest extends TestCase
         return $user->fresh();
     }
 
+    public function test_hotel_csv_pages_archived_zero_rate_mixed_bills_and_keeps_refunds_signed(): void
+    {
+        $company = $this->company();
+        $foreign = $this->company();
+        $owner = $this->owner($company);
+        $ownBranch = Branch::create(['company_id' => $company->id, 'name' => 'Export branch', 'code' => 'EX1', 'is_active' => true]);
+        $otherBranch = Branch::create(['company_id' => $company->id, 'name' => 'Other branch', 'code' => 'EX2', 'is_active' => true]);
+        $stamp = now()->subDays(550)->startOfDay();
+        $bill = [
+            'company_id' => $company->id, 'branch_id' => $ownBranch->id, 'created_by' => $owner->id,
+            'invoice_number' => 'BILL', 'invoice_mode' => 'pra', 'pra_status' => 'submitted',
+            'pra_invoice_number' => 'SYNTHETIC-ACK', 'status' => 'completed', 'transaction_type' => 'sale',
+            'subtotal' => 30.25, 'tax_amount' => 3.40, 'total_amount' => 33.65,
+            'business_date' => $stamp->toDateString(), 'created_at' => $stamp, 'updated_at' => $stamp,
+        ];
+        $insert = function (array $attributes) use ($bill) {
+            $id = \Illuminate\Support\Facades\DB::table('pos_transactions')->insertGetId(array_replace($bill, $attributes, ['pra_invoice_number' => 'SYNTHETIC-'.$attributes['invoice_number']]));
+            \Illuminate\Support\Facades\DB::table('pos_transaction_items')->insert([
+                ['transaction_id' => $id, 'item_name' => 'Zero line', 'subtotal' => 10.25, 'tax_rate' => 0, 'tax_amount' => 0],
+                ['transaction_id' => $id, 'item_name' => 'Other rate', 'subtotal' => 20, 'tax_rate' => 17, 'tax_amount' => 3.40],
+            ]);
+            return $id;
+        };
+        for ($i = 1; $i <= 251; $i++) {
+            $insert(['invoice_number' => 'PAGE-'.$i, 'is_archived' => $i === 1]);
+        }
+        $insert(['invoice_number' => 'CREDIT', 'transaction_type' => 'return']);
+        $insert(['invoice_number' => 'OUTSIDE-BRANCH', 'branch_id' => $otherBranch->id]);
+        $insert(['invoice_number' => 'OUTSIDE-COMPANY', 'company_id' => $foreign->id, 'branch_id' => null, 'created_by' => null]);
+        $insert(['invoice_number' => 'OUTSIDE-DATE', 'created_at' => $stamp->copy()->subDay()]);
+
+        $response = $this->actingAs($owner, 'pos')->withSession(['active_branch_id' => $ownBranch->id])
+            ->get(route('pos.hotel.folios.csv', ['tax_rate' => '0', 'date_from' => $stamp->toDateString(), 'date_to' => now()->toDateString()]))
+            ->assertOk();
+        $insert(['invoice_number' => 'INSERTED-LATER']);
+        $csv = $response->streamedContent();
+        $this->assertStringContainsString("CREDIT,\"Credit Note\",", $csv);
+        $this->assertStringContainsString(",-10.25,0.00,-10.25,", $csv);
+        $this->assertStringContainsString('"Filtered net total",2562.50', $csv);
+        $this->assertStringContainsString('"Filtered net tax",0.00', $csv);
+        $this->assertSame(251, preg_match_all('/^PAGE-\d+,/m', $csv));
+        $this->assertStringContainsString("\nPAGE-1,Sale,", $csv);
+        $this->assertStringNotContainsString('OUTSIDE-', $csv);
+        $this->assertStringNotContainsString('INSERTED-LATER', $csv);
+    }
+
+    public function test_hotel_csv_payment_filter_excludes_standalone_bills_and_keeps_stay_amounts_non_additive(): void
+    {
+        $company = $this->company();
+        $owner = $this->owner($company);
+        $stays = app(HotelStayService::class);
+        $room = $stays->createRoom((int) $company->id, ['room_number' => 'EXPORT-PAID', 'rate_amount' => 100, 'capacity' => 2]);
+        $stay = $stays->book((int) $company->id, (int) $owner->id, [
+            'room_id' => $room->id, 'check_in_date' => now()->toDateString(),
+            'check_out_date' => now()->addDay()->toDateString(), 'guest_name' => 'Synthetic paid stay',
+            'walk_in' => true,
+        ]);
+        $db = \Illuminate\Support\Facades\DB::class;
+        $insert = fn ($number) => $db::table('pos_transactions')->insertGetId([
+            'company_id' => $company->id, 'branch_id' => $stay->branch_id, 'created_by' => $owner->id,
+            'invoice_number' => $number, 'invoice_mode' => 'pra', 'pra_status' => 'submitted',
+            'pra_invoice_number' => 'SYNTH-'.$number, 'status' => 'completed', 'transaction_type' => 'sale',
+            'subtotal' => 50, 'tax_amount' => 0, 'total_amount' => 50,
+            'business_date' => now()->toDateString(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $first = $insert('LINKED-1');
+        $second = $insert('LINKED-2');
+        $insert('STANDALONE');
+        HotelFolioEntry::where('stay_id', $stay->id)->where('entry_type', 'charge')->update(['pos_transaction_id' => $first]);
+        $entry = [
+            'company_id' => $company->id, 'stay_id' => $stay->id, 'category' => 'other',
+            'description' => 'Synthetic export fixture', 'quantity' => 1, 'created_by' => $owner->id,
+        ];
+        HotelFolioEntry::create($entry + ['entry_type' => 'adjustment', 'amount' => 50, 'unit_amount' => 50, 'pos_transaction_id' => $second]);
+        HotelFolioEntry::create($entry + ['entry_type' => 'payment', 'amount' => 100, 'unit_amount' => 100, 'payment_method' => 'cash']);
+        HotelFolioEntry::create($entry + ['entry_type' => 'deposit', 'amount' => 5000, 'unit_amount' => 5000, 'payment_method' => 'cash', 'is_deposit' => true]);
+
+        $csv = $this->actingAs($owner, 'pos')->get(route('pos.hotel.folios.csv', ['payment_state' => 'paid']))
+            ->assertOk()->streamedContent();
+        $this->assertStringContainsString('LINKED-1', $csv);
+        $this->assertStringContainsString('LINKED-2', $csv);
+        $this->assertStringNotContainsString('STANDALONE', $csv);
+        $this->assertStringNotContainsString('5000.00', $csv);
+        $this->assertSame(2, preg_match_all('/^LINKED-.+?,50\.00,100\.00,0\.00$/m', $csv));
+        $this->assertStringContainsString('"Filtered net total",100.00', $csv);
+        $this->assertStringContainsString('Stay payment columns repeat for the same stay', $csv);
+    }
+
     public function test_owner_can_edit_and_remove_unused_room_without_a_default_rate(): void
     {
         $company = $this->company();

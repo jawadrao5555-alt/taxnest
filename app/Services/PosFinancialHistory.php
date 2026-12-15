@@ -140,24 +140,71 @@ class PosFinancialHistory
 
     public static function report(int $companyId, string $from, string $to, string $tab, mixed $cashier, ?User $user, callable $scopeLive): array
     {
+        return self::consistentReportRead(fn () => self::readReport($companyId, $from, $to, $tab, $cashier, $user, $scopeLive));
+    }
+
+    /** Keep every read of a single accounting summary on the same snapshot. */
+    public static function consistentReportRead(callable $read): mixed
+    {
+        $db = DB::connection();
+        if ($db->transactionLevel() !== 0) {
+            return $read();
+        }
+
+        // Day close can move final bills into retained aggregates in a single
+        // transaction. Read both sources from one snapshot to avoid seeing
+        // the same bill in both sets (or in neither) during that move.
+        $driver = $db->getDriverName();
+        if (in_array($driver, ['mysql', 'mariadb'], true)) {
+            $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+
+        return $db->transaction(function () use ($db, $driver, $read) {
+            if ($driver === 'pgsql') {
+                $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            }
+            return $read();
+        });
+    }
+
+    private static function readReport(int $companyId, string $from, string $to, string $tab, mixed $cashier, ?User $user, callable $scopeLive): array
+    {
         $live = PosTransaction::withoutGlobalScope('hide_archived')->where('company_id', $companyId)->where('status', 'completed')
-            ->whereBetween('business_date', [$from, $to])->tap($scopeLive)->with('items')->get();
-        $groups = self::groups($live);
-        $retained = collect();
-        if (Schema::hasTable('pos_deleted_history_totals')) {
-            $q = DB::table('pos_deleted_history_totals')->where('company_id', $companyId)->whereBetween('business_date', [$from, $to]);
-            app(BranchContextService::class)->applyToQuery($q);
-            if ($tab !== 'combined') $q->where(function ($w) use ($tab, $user) {
+            ->whereBetween('business_date', [$from, $to])->tap($scopeLive)->with('items')->reorder();
+        $retained = null;
+        $hasRetained = Schema::hasTable('pos_deleted_history_totals');
+        if ($hasRetained) {
+            $retained = DB::table('pos_deleted_history_totals')->where('company_id', $companyId)->whereBetween('business_date', [$from, $to]);
+            app(BranchContextService::class)->applyToQuery($retained);
+            if ($tab !== 'combined') $retained->where(function ($w) use ($tab, $user) {
                 $w->where('stream', $tab);
                 if ($user && $user->posBillingScopeIsDerived() && in_array($tab, ['pra', 'local'], true)) $w->orWhere('created_by', $user->id);
             });
-            if ($cashier && $cashier !== 'all') $q->where('created_by', $cashier);
-            $retained = $q->get()->map(function ($r) {
-                $row = (array) $r; $row['totals'] = json_decode($r->totals, true); $row['products'] = json_decode($r->products, true); return $row;
-            });
+            if ($cashier && $cashier !== 'all') $retained->where('created_by', $cashier);
         }
+
+        $liveCount = $retainedCount = 0;
+        $groups = function () use ($live, $retained, &$liveCount, &$retainedCount) {
+            foreach ($live->lazyById(250)->chunk(250) as $batch) {
+                $liveCount += $batch->count();
+                yield from self::groups($batch->collect());
+            }
+            if ($retained !== null) {
+                foreach ($retained->lazyById(250) as $retainedRow) {
+                    $row = (array) $retainedRow;
+                    $row['totals'] = json_decode($retainedRow->totals, true, flags: JSON_THROW_ON_ERROR);
+                    $row['products'] = json_decode($retainedRow->products, true, flags: JSON_THROW_ON_ERROR);
+                    if (!is_array($row['totals']) || !is_array($row['products'])) {
+                        throw new \UnexpectedValueException('Retained POS totals or product breakdown are unreadable.');
+                    }
+                    $retainedCount += (int) ($row['totals']['sales'] ?? 0);
+                    yield $row;
+                }
+            }
+        };
+
         $summary = self::zero(); $provisional = self::zero(); $daily = []; $payments = []; $cashiers = []; $products = []; $orderTypes = []; $streams = []; $delivery = 0; $deliveryKnown = true;
-        foreach ($groups->concat($retained) as $g) {
+        foreach ($groups() as $g) {
             if ($g['stage'] !== 'final') { self::add($provisional, $g['totals']); continue; }
             self::add($summary, $g['totals']);
             $streams[$g['stream']] ??= self::zero(); self::add($streams[$g['stream']],$g['totals']);
@@ -185,9 +232,10 @@ class PosFinancialHistory
                 ->where(fn ($w) => $w->where('deleted_final_count', '>', 0)->orWhere('deleted_provisional_count', '>', 0));
             $branch = app(BranchContextService::class)->getActiveBranchId();
             if ($branch !== null && Schema::hasColumn('pos_day_close_reports', 'branch_id')) $q->whereIn('branch_id', [$branch, 0]);
-            foreach ($q->get() as $z) {
-                $captured = Schema::hasTable('pos_deleted_history_totals') ? DB::table('pos_deleted_history_totals')
-                    ->where('company_id', $companyId)->where('dayclose_report_id', $z->id)->get()->sum(fn ($r) => (int) (json_decode($r->totals, true)['sales'] ?? 0)) : 0;
+            foreach ($q->lazyById(250) as $z) {
+                $captured = $hasRetained ? DB::table('pos_deleted_history_totals')
+                    ->where('company_id', $companyId)->where('dayclose_report_id', $z->id)->lazyById(250)
+                    ->sum(fn ($r) => (int) (json_decode($r->totals, true, flags: JSON_THROW_ON_ERROR)['sales'] ?? 0)) : 0;
                 if ($captured < (int) $z->deleted_final_count + (int) $z->deleted_provisional_count) $gaps[] = [
                     'date' => $z->report_date->toDateString(), 'id' => $z->id, 'number' => $z->report_number,
                     'reason' => 'Older deleted detail / breakdown unavailable; retained Z report is separate evidence.',
@@ -196,7 +244,7 @@ class PosFinancialHistory
         }
         return ['from' => $from, 'to' => $to, 'tab' => $tab, 'summary' => $summary, 'provisional' => $provisional,
             'daily' => $daily, 'payments' => $payments, 'cashiers' => $cashiers, 'products' => array_values($products), 'order_types' => $orderTypes, 'streams'=>$streams, 'delivery'=>$deliveryKnown ? round($delivery,2):null,
-            'retained_count' => (int) $retained->sum(fn ($r) => $r['totals']['sales']), 'live_count' => $live->count(),
+            'retained_count' => $retainedCount, 'live_count' => $liveCount,
             'gaps' => $gaps, 'complete' => !$gaps];
     }
 }

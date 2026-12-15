@@ -46,7 +46,7 @@
 <body>
     <div class="header">
         <div class="company-name">{{ $company->company_name ?? $company->name ?? 'Company' }}</div>
-        <div class="report-title">{{ __('pos.tr_report_title') }} &mdash; {{ $taxRateLabel }}</div>
+        <div class="report-title">{{ __('pos.tr_report_title') }} &mdash; {{ $taxRateLabel }}@if($summaryOnly ?? false) · {{ __('pos.tr_summary_title') }}@endif</div>
         <div class="report-meta">
             <span>{{ __('pos.tr_period') }} {{ $dateLabel }}</span>
             <span>{{ __('pos.dcp_generated') }} {{ now()->format('d M Y, h:i A') }}</span>
@@ -56,6 +56,16 @@
 
     <div class="content">
         @include('pos.partials.tax-report-summary')
+        @if($printPart ?? null)
+        <div class="cn-line">
+            {{ __('pos.tr_print_part', ['part' => $printPart['part'], 'first' => $printPart['first'], 'last' => $printPart['last'], 'total' => $printPart['total']]) }}
+            <br>{{ __('pos.tr_print_live_scope') }}
+            @if($printPart['next'])
+                <br><a href="{{ $printPart['next'] }}">{{ __('pos.tr_print_next') }}</a>
+            @endif
+        </div>
+        @endif
+        @unless($summaryOnly ?? false)
         @php
             $rows = (($taxRateFilter ?? null) !== null)
                 ? $transactions->filter(fn ($transaction) => isset($itemValues[$transaction->id]))
@@ -141,7 +151,7 @@
                     </td>
                 </tr>
                 @endforeach
-                @if($loop->last)
+                @if($loop->last && !($printPart ?? null))
                 <tr class="total-row">
                     @if(($taxRateFilter ?? null) !== null)
                     <td colspan="5" style="font-size:9px;">{{ $taxRateLabel }} {{ __('pos.tr_totals', ['count' => $summary->total_invoices]) }}</td>
@@ -165,6 +175,7 @@
             </tbody>
         </table>
         @endforeach
+        @endunless
 
         {{-- Credit-note summary line (Task 695): refunds are never hidden — the
              netted totals above already subtract them. --}}

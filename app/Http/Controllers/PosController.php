@@ -7648,7 +7648,7 @@ class PosController extends Controller
         $user = auth('pos')->user();
         $isCashier = ($user->pos_role ?? 'pos_admin') === 'pos_cashier';
         $tab = $this->salesReportTab($request, $user);
-        $cashierFilter = $request->get('cashier', 'all');
+        $cashierFilter = (string) ($request->get('cashier') ?: 'all');
 
         // Owner rule (5 Aug 2026): a cashier ALWAYS sees only their own sales
         // in reports — 'all' and other members' ids are force-overridden.
@@ -7659,7 +7659,7 @@ class PosController extends Controller
         // Custom date range (analytics block) wins; default stays last 30 days.
         $hasRange = $request->filled('from') || $request->filled('to');
         $reconciliation = $request->boolean('reconciliation');
-        [$rangeFrom, $rangeTo] = $this->resolveReportRange($request, limitAnalyticsRange: $reconciliation);
+        [$rangeFrom, $rangeTo] = $this->resolveReportRange($request, limitAnalyticsRange: false);
 
         if ($reconciliation) {
             $history = \App\Services\PosFinancialHistory::report($companyId, $rangeFrom->toDateString(), $rangeTo->toDateString(), $tab, $cashierFilter, $user,
@@ -7667,118 +7667,318 @@ class PosController extends Controller
             return $this->financialHistoryCsv($history, PosFeatureService::planAllows($company, 'analytics_enabled'));
         }
 
-        $query = PosTransaction::where('company_id', $companyId)
-            ->where('status', 'completed')
-            ->when($hasRange,
-                fn ($q) => $q->whereBetween('business_date', [$rangeFrom->toDateString(), $rangeTo->toDateString()]),
-                fn ($q) => $q->where('business_date', '>=', now()->subDays(30)->toDateString()))
-            // Task 1186: derived viewers export their own cross-stream rows too.
-            ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
-            ->when($cashierFilter && $cashierFilter !== 'all', fn($q) => $q->where('created_by', $cashierFilter))
-            ->with('creator');
-
-        // Freeze the upper transaction ID before streaming so later inserts
-        // cannot extend this export. Existing rows are not copied or retained.
-        $upperId = (clone $query)->max('id');
-        $query->where('id', '<=', $upperId ?? 0)
-            ->orderByDesc('created_at')->orderByDesc('id');
+        $query = $this->salesArchiveQuery($companyId, $tab, $cashierFilter, $user, $hasRange ? $rangeFrom->toDateString() : now()->subDays(30)->toDateString(),
+            $hasRange ? $rangeTo->toDateString() : null);
         $filterLabel = $cashierFilter === 'all' ? 'All Staff' : ((clone $query)->first()?->creator?->name ?? 'Staff #' . $cashierFilter);
         $filename = 'POS_Report_' . ($cashierFilter === 'all' ? 'AllStaff' : 'Staff') . '_' . now()->format('Ymd_His') . '.csv';
+        $periodLabel = $hasRange ? 'Period: ' . $rangeFrom->format('d M Y') . ' — ' . $rangeTo->format('d M Y') : 'Period: Last 30 days';
 
-        $headers = [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-        ];
-
-        // Period label so the export is self-describing (range vs default window).
-        $periodLabel = $hasRange
-            ? 'Period: ' . $rangeFrom->format('d M Y') . ' — ' . $rangeTo->format('d M Y')
-            : 'Period: Last 30 days';
-
-        $callback = function () use ($query, $filterLabel, $tab, $company, $periodLabel) {
-            $file = fopen('php://output', 'w');
-            // CSV numerics must stay Excel-parseable — NO thousands separators.
-            $n = fn ($v) => number_format((float) $v, 2, '.', '');
-            fputcsv($file, ['POS Sales Report — ' . $company->name]);
-            fputcsv($file, ['Mode: ' . strtoupper($tab), 'Filter: ' . $filterLabel, $periodLabel, 'Generated: ' . now()->format('d M Y H:i')]);
-            fputcsv($file, []);
-            fputcsv($file, ['Date', 'Invoice #', 'Customer', 'Payment Method', 'Subtotal', 'Tax', 'Total', 'Staff']);
-
-            $count = 0;
-            $totalSubtotal = $totalTax = $totalRevenue = 0;
-            $last = null;
-            do {
-                $page = clone $query;
-                if ($last !== null) {
-                    // Preserve the existing newest-first ordering, including
-                    // deterministic traversal of rows with equal timestamps.
-                    $timestamp = $last->getRawOriginal('created_at');
-                    $page->where(fn ($q) => $q->where('created_at', '<', $timestamp)
-                        ->orWhere(fn ($sameTime) => $sameTime->where('created_at', $timestamp)->where('id', '<', $last->id)));
+        return response()->streamDownload(function () use ($query, $filterLabel, $tab, $company, $periodLabel) {
+            \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $filterLabel, $tab, $company, $periodLabel) {
+                $out = fopen('php://output', 'w');
+                try {
+                    foreach ($this->salesExportRows($query, $filterLabel, $tab, $company, $periodLabel) as $row) {
+                        if (fputcsv($out, $row, ',', '"', '') === false) throw new \RuntimeException('Sales report could not be written in full.');
+                    }
+                } finally {
+                    fclose($out);
                 }
+            });
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
 
-                $batch = $page->limit(500)->get();
-                foreach ($batch as $t) {
-                    $last = $t;
-                    $sign = $t->transaction_type === 'return' ? -1 : 1;
-                    $subtotal = $sign * (float) $t->subtotal;
-                    $tax = $sign * (float) $t->tax_amount;
-                    $total = $sign * (float) $t->total_amount;
-                    $count++;
-                    $totalSubtotal += $subtotal;
-                    $totalTax += $tax;
-                    $totalRevenue += $total;
-                    fputcsv($file, [
-                        $t->created_at->format('d M Y H:i'),
-                        $t->invoice_number,
-                        $t->customer_name ?: 'Walk-in',
-                        \App\Support\PosPaymentLabels::label($t->payment_method),
-                        $n($subtotal),
-                        $n($tax),
-                        $n($total),
-                        $t->creator?->name ?? '-',
-                    ]);
-                }
-            } while ($batch->count() === 500);
+    private function salesArchiveQuery(int $companyId, string $tab, string $cashier, ?User $user, string $from, ?string $to)
+    {
+        $query = PosTransaction::where('company_id', $companyId)
+            ->where('status', 'completed')->where('business_date', '>=', $from)
+            ->when($to !== null, fn ($q) => $q->where('business_date', '<=', $to))
+            ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
+            ->when($cashier !== 'all', fn ($q) => $q->where('created_by', $cashier))
+            ->with('creator');
 
-            fputcsv($file, []);
-            fputcsv($file, ['', '', '', 'TOTALS', $n($totalSubtotal), $n($totalTax), $n($totalRevenue), '']);
-            fputcsv($file, ['Total Transactions: ' . $count]);
-            fclose($file);
-        };
+        $upper = (clone $query)->max('id');
+        return $query->where('id', '<=', $upper ?? 0)
+            ->orderByRaw('CASE WHEN created_at IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderByDesc('created_at')->orderByDesc('id');
+    }
 
-        return response()->stream($callback, 200, $headers);
+    private function salesExportRows($query, string $filter, string $tab, Company $company, string $period, bool $typed = false): \Generator
+    {
+        $number = fn ($n) => $typed ? round((float) $n, 2) : number_format((float) $n, 2, '.', '');
+        $text = fn ($value) => preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', (string) $value)
+            ? "'" . $value : (string) $value;
+        $expected = (clone $query)->reorder()->count();
+        yield ['POS Sales Report — ' . $company->name];
+        yield ['Mode: ' . strtoupper($tab), 'Filter: ' . $filter, $period, 'Generated: ' . now()->format('d M Y H:i')];
+        yield [];
+        yield ['Date', 'Invoice #', 'Customer', 'Payment Method', 'Subtotal', 'Tax', 'Total', 'Staff'];
+
+        $count = 0;
+        $subtotal = $tax = $total = 0;
+        $last = null;
+        do {
+            $page = clone $query;
+            if ($last !== null) {
+                $stamp = $last->getRawOriginal('created_at');
+                $page->where(function ($next) use ($stamp, $last) {
+                    if ($stamp === null) {
+                        $next->whereNull('created_at')->where('id', '<', $last->id);
+                    } else {
+                        $next->where('created_at', '<', $stamp)
+                            ->orWhere(fn ($tied) => $tied->where('created_at', $stamp)->where('id', '<', $last->id))
+                            ->orWhereNull('created_at');
+                    }
+                });
+            }
+            $batch = $page->limit(500)->get();
+            foreach ($batch as $row) {
+                $last = $row;
+                $sign = $row->transaction_type === 'return' ? -1 : 1;
+                $subtotal += $sign * $row->subtotal;
+                $tax += $sign * $row->tax_amount;
+                $total += $sign * $row->total_amount;
+                ++$count;
+                yield [$row->created_at?->format('d M Y H:i') ?? '', $text($row->invoice_number), $text($row->customer_name ?: 'Walk-in'),
+                    $text(\App\Support\PosPaymentLabels::label($row->payment_method)), $number($sign * $row->subtotal),
+                    $number($sign * $row->tax_amount), $number($sign * $row->total_amount), $text($row->creator?->name ?? '-')];
+            }
+        } while ($batch->count() === 500);
+
+        if ($count !== $expected) throw new \RuntimeException('Sales detail rows do not match the captured source count.');
+        yield [];
+        yield ['', '', '', 'TOTALS', $number($subtotal), $number($tax), $number($total), ''];
+        yield ['Total Transactions: ' . $count];
     }
 
     private function financialHistoryCsv(array $history, bool $includeProducts)
     {
-        return response()->streamDownload(function () use ($history, $includeProducts) {
+        $rows = $this->financialHistoryRows($history, $includeProducts, auth('pos')->user()?->isPosAdmin() === true);
+        return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
-            $write = function (array $row) use ($out) {
-                fputcsv($out, array_map(fn ($v) => is_string($v) && preg_match('/^[=+@\t\r-]/u', $v) ? "'" . $v : $v, $row));
-            };
-            $write(['Business-day reconciliation', $history['from'], $history['to'], $history['tab'], $history['complete'] ? 'Known totals reconciled' : 'PARTIAL: older deleted breakdown unavailable']);
-            $write(['Basis', 'Surviving/archived rows + retained deletion aggregates; provisional amounts separate. Refund/credit note is not proof of cash payout.']);
-            $write(['Metric', 'Value']);
-            foreach ($history['summary'] as $key => $value) $write([$key, $value]);
-            $write(['Provisional amount (excluded from final net)', $history['provisional']['net']]);
-            foreach (['daily' => 'Business date', 'payments' => 'Payment method', 'cashiers' => 'Cashier ID'] as $field => $label) {
-                $write([]); $write([$label, 'Sales', 'Returns', 'Gross', 'Returned', 'Net', 'Tax', 'Discount', 'Base']);
-                foreach ($history[$field] as $key => $totals) $write(array_merge([$key], array_values($totals)));
+            try {
+                foreach ($rows as $row) {
+                    fputcsv($out, $row, ',', '"', '');
+                }
+            } finally {
+                fclose($out);
             }
-            if ($includeProducts) {
-                $write([]); $write(['Product ID', 'Product', 'Category', 'Size', 'Channel', 'Label basis', 'Net quantity', 'Base', 'Tax', 'Net']);
-                foreach ($history['products'] as $row) $write(array_values($row));
-            }
-            foreach ($history['gaps'] as $gap) $write(['DETAIL UNAVAILABLE', $gap['date'], $gap['number'], $gap['reason']]);
-            fclose($out);
         }, 'POS-Reconciliation-' . $history['from'] . '-to-' . $history['to'] . '.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    private function financialHistoryRows(array $history, bool $includeProducts, bool $includeGapReferences): \Generator
+    {
+        $safe = fn (array $row) => array_map(fn ($v) => is_string($v)
+            && preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $v) ? "'" . $v : $v, $row);
+        yield ['Business-day reconciliation', $history['from'], $history['to'], $history['tab'], $history['complete'] ? 'Known totals reconciled' : 'PARTIAL: older deleted breakdown unavailable'];
+        yield ['Basis', 'Surviving/archived rows + retained deletion aggregates; provisional amounts separate. Refund/credit note is not proof of cash payout.'];
+        yield ['Metric', 'Value'];
+        foreach ($history['summary'] as $key => $value) yield $safe([$key, $value]);
+        yield ['Provisional amount (excluded from final net)', $history['provisional']['net']];
+        foreach (['daily' => 'Business date', 'payments' => 'Payment method', 'cashiers' => 'Cashier ID'] as $field => $label) {
+            yield [];
+            yield [$label, 'Sales', 'Returns', 'Gross', 'Returned', 'Net', 'Tax', 'Discount', 'Base'];
+            foreach ($history[$field] as $key => $totals) yield $safe(array_merge([$key], array_values($totals)));
+        }
+        if ($includeProducts) {
+            yield [];
+            yield ['Product ID', 'Product', 'Category', 'Size', 'Channel', 'Label basis', 'Net quantity', 'Base', 'Tax', 'Net'];
+            foreach ($history['products'] as $row) yield $safe(array_values($row));
+        }
+        foreach ($history['gaps'] as $gap) {
+            yield $safe(['DETAIL UNAVAILABLE', $gap['date'], $includeGapReferences ? $gap['number'] : '', $gap['reason']]);
+        }
+    }
+
+    /** Capture only the existing read-only accounting aggregates, never bill or customer records. */
+    public function createReconciliationArchive(Request $request)
+    {
+        if ($r = $this->planGate('reports_enabled')) return $r;
+        [$company, $user, $branch, $scopeKey, $includeProducts] = $this->reconciliationArchiveActor();
+        $filters = $request->validate([
+            'cashier' => ['nullable', 'regex:/^(all|[1-9][0-9]*)$/'],
+            'source' => ['nullable', 'in:reconciliation,sales,pra-tax'],
+        ]);
+        $cashier = $user->isPosCashier() ? (string) $user->id : ($filters['cashier'] ?? 'all');
+        $tab = $this->salesReportTab($request, $user);
+        $source = $filters['source'] ?? 'reconciliation';
+        if ($source !== 'reconciliation') {
+            $request->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from']]);
+        }
+        [$from, $to] = $this->resolveReportRange($request, limitAnalyticsRange: false);
+        $metadata = [
+            'company_id' => $company->id, 'actor_id' => $user->id, 'branch_id' => $branch, 'scope_key' => $scopeKey,
+            'date_from' => $from->toDateString(), 'date_to' => $to->toDateString(), 'tab' => $tab,
+            'cashier_scope' => $cashier, 'source' => $source,
+        ];
+
+        if ($source === 'sales') {
+            $query = $this->salesArchiveQuery($company->id, $tab, $cashier, $user, $metadata['date_from'], $metadata['date_to']);
+            $label = $cashier === 'all' ? 'All Staff' : ((clone $query)->first()?->creator?->name ?? 'Staff #' . $cashier);
+            $period = 'Period: ' . $from->format('d M Y') . ' — ' . $to->format('d M Y');
+            $rows = function (callable $emit) use ($query, $label, $tab, $company, $period) {
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $label, $tab, $company, $period, $emit) {
+                    foreach ($this->salesExportRows($query, $label, $tab, $company, $period, typed: true) as $row) $emit($row);
+                });
+            };
+            $id = \App\Services\PosReconciliationArchive::capture($metadata + ['source_complete' => true, 'gap_count' => 0], $rows);
+        } elseif ($source === 'pra-tax') {
+            // Use the canonical tax role gate (which is stricter than Sales).
+            $taxTab = $request->input('tab') === 'local' && $user->isPosAdmin() && !$user->posHidesLocalStream() ? 'local' : 'pra';
+            $taxFilters = $request->validate([
+                'tax_rate' => ['nullable', 'regex:/^(exempt|[0-9]{1,3}(\.[0-9]{1,2})?)$/'],
+                'bill_type' => ['nullable', 'in:sales,returns'],
+                'payment_method' => ['nullable', 'string', 'max:64'],
+                'customer' => ['nullable', 'string', 'max:255'],
+            ]);
+            $taxRequest = Request::create('/pos/tax-reports', 'GET', $taxFilters + [
+                'date_from' => $metadata['date_from'], 'date_to' => $metadata['date_to'],
+            ]);
+            $rate = $taxRequest->filled('tax_rate') ? (string) $taxRequest->input('tax_rate') : null;
+            $label = $rate === null ? 'All Taxes' : ($rate === 'exempt' ? 'Exempt Items' : $rate . '% Tax');
+            $query = $this->scopedTaxDetailQuery($this->buildTaxReportQuery($taxRequest, $taxTab, $rate !== null));
+            $netting = $this->taxReportNettingExprs($taxRequest);
+            $rows = function (callable $emit) use ($query, $rate, $label, $netting) {
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $rate, $label, $netting, $emit) {
+                    foreach ($this->taxDetailRows($query, $rate, $label, $netting, typed: true) as $row) $emit($row);
+                });
+            };
+            $metadata['tab'] = $taxTab;
+            $metadata['cashier_scope'] = 'tax-report-policy';
+            $id = \App\Services\PosReconciliationArchive::capture($metadata + [
+                'source_complete' => true, 'gap_count' => 0, 'filters' => json_encode($taxFilters, JSON_THROW_ON_ERROR),
+            ], $rows);
+        } else {
+            $history = \App\Services\PosFinancialHistory::report($company->id, $metadata['date_from'], $metadata['date_to'], $tab, $cashier, $user,
+                fn ($q) => $this->applyReportFilters($q, $tab, $cashier, $user));
+            $id = \App\Services\PosReconciliationArchive::capture($metadata + [
+                'source_complete' => $history['complete'], 'gap_count' => count($history['gaps']),
+            ], $this->financialHistoryRows($history, $includeProducts, $user->isPosAdmin()));
+        }
+        try {
+            if (config('queue.default') !== 'sync') {
+                \App\Jobs\BuildPosReconciliationArchive::dispatch($id);
+            }
+        } catch (\Throwable $error) {
+            report($error); // The explicit continuation action also works without a queue worker.
+        }
+
+        return redirect()->route('pos.reconciliation-archive.status', $id);
+    }
+
+    public function reconciliationArchiveStatus(string $archive)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        $archivePrefix = $this->archiveRoutePrefix();
+        return response()->view('pos.reconciliation-archive', compact('report', 'archivePrefix'))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function advanceReconciliationArchive(string $archive)
+    {
+        $this->scopedReconciliationArchive($archive);
+        $more = \App\Services\PosReconciliationArchive::advance($archive);
+        if (!$more && config('queue.default') !== 'sync') {
+            \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
+        }
+
+        return redirect()->route($this->archiveRoutePrefix().'.status', $archive);
+    }
+
+    public function reconciliationArchiveManifest(string $archive)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready', 409);
+        return response()->json(\App\Services\PosReconciliationArchive::manifest($report) + [
+            'package_status' => $report->package_status,
+            'package_files' => json_decode($report->package_files ?? '[]', true, flags: JSON_THROW_ON_ERROR),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function prepareReconciliationPackage(string $archive)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready', 409);
+        if (config('queue.default') !== 'sync') {
+            \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
+        }
+
+        return redirect()->route($this->archiveRoutePrefix().'.status', $archive);
+    }
+
+    public function downloadReconciliationPackage(string $archive, string $format)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready' && $report->package_status === 'ready'
+            && in_array($format, ['xlsx', 'zip'], true), 404);
+        $manifest = json_decode($report->package_files, true, flags: JSON_THROW_ON_ERROR);
+        abort_unless(isset($manifest[$format]), 404);
+        $base = \App\Services\PosReconciliationArchive::packageDirectory($archive, $report->package_lease);
+        $path = \Illuminate\Support\Facades\Storage::disk('local')->path($base.'/reconciliation.'.$format);
+        clearstatcache(true, $path);
+        abort_unless(is_file($path) && filesize($path) === (int) $manifest[$format]['bytes'], 409, 'Package is unavailable or incomplete.');
+        return response()->download($path, (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', 'hotel-folio' => 'Hotel-Invoices-', 'di-wht' => 'DI-WHT-', 'di-annual' => 'DI-Annual-Tax-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to.'.'.$format, [
+            'Content-Type' => $format === 'zip' ? 'application/zip'
+                : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control' => 'private, no-store',
+        ])->setEtag($manifest[$format]['sha256']);
+    }
+
+    public function downloadReconciliationArchive(string $archive, ?int $part = null)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready', 409);
+        $parts = json_decode($report->parts ?? '[]', true, flags: JSON_THROW_ON_ERROR);
+        abort_if($part !== null && ($part < 1 || !isset($parts[$part - 1])), 404);
+        $path = \App\Services\PosReconciliationArchive::file($archive, $part);
+        $size = $part === null ? $report->size : $parts[$part - 1]['bytes'];
+        $sha = $part === null ? $report->sha256 : $parts[$part - 1]['sha256'];
+        clearstatcache(true, $path);
+        abort_unless(is_file($path) && filesize($path) === (int) $size, 409, 'Archive copy is unavailable or incomplete.');
+        $name = (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', 'hotel-folio' => 'Hotel-Invoices-', 'di-wht' => 'DI-WHT-', 'di-annual' => 'DI-Annual-Tax-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to
+            .($part === null ? '' : '-part-'.$part).'.csv';
+        // BinaryFileResponse supports byte ranges and If-Range. The immutable
+        // artifact has an ETag over all bytes and is never publicly cacheable.
+        return response()->download($path, $name, ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store'])
+            ->setEtag($sha);
+    }
+
+    private function reconciliationArchiveActor(): array
+    {
+        abort_unless(Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE), 503);
+        $user = auth('pos')->user();
+        $company = Company::findOrFail(app('currentCompanyId'));
+        abort_unless($user && $user->is_active && (int) $user->company_id === (int) $company->id, 403);
+        $branch = app(\App\Services\BranchContextService::class)->getActiveBranchId();
+        $scopeKey = \App\Services\PosReconciliationArchive::scopeKey($company, $user, $branch);
+        abort_unless($scopeKey !== null, 403);
+        $includeProducts = PosFeatureService::planAllows($company, 'analytics_enabled');
+
+        return [$company, $user, $branch, $scopeKey, $includeProducts];
+    }
+
+    protected function archiveRoutePrefix(): string
+    {
+        return 'pos.reconciliation-archive';
+    }
+
+    protected function scopedReconciliationArchive(string $archive): object
+    {
+        [$company, $user, , $scopeKey] = $this->reconciliationArchiveActor();
+        $row = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $archive)
+            ->where('company_id', $company->id)->where('actor_id', $user->id)->where('expires_at', '>', now())->first();
+        abort_unless($row && hash_equals($row->scope_key, $scopeKey), 404);
+
+        return $row;
+    }
+
+    protected function taxReportCompanyId(): int
+    {
+        return (int) app('currentCompanyId');
     }
 
     protected function buildTaxReportQuery(Request $request, $tab = 'pra', $skipTaxRateFilter = false)
     {
         $request->validate(['tax_rate' => ['nullable', 'regex:/^(exempt|[0-9]{1,3}(\.[0-9]{1,2})?)$/']]);
-        $companyId = app('currentCompanyId');
+        $companyId = $this->taxReportCompanyId();
         $query = PosTransaction::where('company_id', $companyId)
             ->where('status', 'completed')
             ->with('terminal');
@@ -7899,7 +8099,7 @@ class PosController extends Controller
         return $period === '' ? 'all' : $period;
     }
 
-    private function getReportDateLabel(Request $request): string
+    protected function getReportDateLabel(Request $request): string
     {
         $hasDateRange = $request->filled('date_from') || $request->filled('date_to');
 
@@ -8114,7 +8314,7 @@ class PosController extends Controller
     }
 
     /** Shared signed totals for the screen, PDF data and bounded summary CSV. */
-    private function summarizeTaxReport($scope, ?string $rate, array $netting): object
+    protected function summarizeTaxReport($scope, ?string $rate, array $netting): object
     {
         [$typeReady, $returnsOnly, $signExpr, $saleRowExpr, $isReturnExpr] = $netting;
 
@@ -8249,192 +8449,136 @@ class PosController extends Controller
         if ($r = $this->planGate('reports_enabled')) {
             return $r;
         }
-        $companyId = app('currentCompanyId');
-        $company = Company::find($companyId);
-        // Local export is ADMIN-ONLY — cashiers always export PRA data.
-        // Task 705: manager PRA-only default — Local export needs local-check mode ON.
+        // Local export is ADMIN-ONLY and honors the saved hide-local switch.
         $tab = ($request->get('tab') === 'local' && auth('pos')->user()?->isPosAdmin()
             && !(auth('pos')->user()?->posHidesLocalStream() ?? false)) ? 'local' : 'pra';
-
-        $taxRateFilter = $request->filled('tax_rate') ? $request->tax_rate : null;
-        // Credit-note netting (Task 695): CSV honors the bill-type filter and
-        // uses the same SIGNED math as the screen — returns subtract, unless
-        // the credit-notes-only view is active (positive refunded figures).
+        $rate = $request->filled('tax_rate') ? (string) $request->input('tax_rate') : null;
         $netting = $this->taxReportNettingExprs($request);
-        [$typeReady, $returnsOnly, $signExpr] = $netting;
-        $rowIsReturn = fn ($t) => $typeReady && ($t->transaction_type ?? 'sale') === 'return';
-        $rowSign = fn ($t) => ($rowIsReturn($t) && !$returnsOnly) ? -1 : 1;
-
-        $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
-        $dateLabel = $this->getReportDateLabel($request);
+        $query = $this->buildTaxReportQuery($request, $tab, $rate !== null);
         if ($request->boolean('summary')) {
-            return $this->streamTaxSummaryCsv($query, $taxRateFilter, $netting, $dateLabel, $tab);
+            return $this->streamTaxSummaryCsv($query, $rate, $netting, $this->getReportDateLabel($request), $tab);
         }
 
-        $transactions = $query->get();
-        $taxRateLabel = 'All Taxes';
-        if ($taxRateFilter !== null) {
-            $taxRateLabel = $taxRateFilter === 'exempt' ? 'Exempt Items' : $taxRateFilter . '% Tax';
-        }
+        $rateLabel = $rate === null ? 'All Taxes' : ($rate === 'exempt' ? 'Exempt Items' : $rate . '% Tax');
+        $filename = 'NestPOS_Tax_Report_' . str_replace([' ', '/', '(', ')'], '_', $rateLabel) . '_' . now()->format('Ymd_His') . '.csv';
+        $query = $this->scopedTaxDetailQuery($query);
 
-        $itemValues = [];
-        if ($taxRateFilter !== null) {
-            $itemValues = $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter);
-        }
-
-        $filename = 'NestPOS_Tax_Report_' . str_replace([' ', '/', '(', ')'], '_', $taxRateLabel) . '_' . now()->format('Ymd_His') . '.csv';
-
-        $headers = [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-        ];
-
-        $callback = function () use ($transactions, $taxRateFilter, $itemValues, $taxRateLabel, $typeReady, $returnsOnly, $signExpr, $rowIsReturn, $rowSign) {
-            $file = fopen('php://output', 'w');
-            fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
-
-            if ($taxRateFilter !== null) {
-                fputcsv($file, [
-                    'POS Invoice Number',
-                    'PRA Fiscal Invoice Number',
-                    'Invoice Date',
-                    'Customer Name',
-                    'Bill Type',
-                    'Payment Method',
-                    $taxRateLabel . ' Value (PKR)',
-                    $taxRateLabel . ' Tax Amount (PKR)',
-                    $taxRateLabel . ' Total (PKR)',
-                    'Terminal Name',
-                    'PRA Status',
-                ]);
-
-                $totalValue = 0;
-                $totalTax = 0;
-                $totalWithTax = 0;
-                $returnCount = 0;
-                $returnRefunded = 0;
-
-                foreach ($transactions as $t) {
-                    $iv = $itemValues[$t->id] ?? null;
-                    if (!$iv) continue;
-
-                    $sign = $rowSign($t);
-                    $itemSub = $sign * (float)($iv['item_subtotal'] ?? 0);
-                    $itemTax = $sign * (float)($iv['item_tax'] ?? 0);
-                    $itemTotal = $itemSub + $itemTax;
-
-                    $totalValue += $itemSub;
-                    $totalTax += $itemTax;
-                    $totalWithTax += $itemTotal;
-                    if ($rowIsReturn($t)) {
-                        $returnCount++;
-                        $returnRefunded += (float)($iv['item_subtotal'] ?? 0) + (float)($iv['item_tax'] ?? 0);
+        return response()->streamDownload(function () use ($query, $netting, $rate, $rateLabel) {
+            \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $netting, $rate, $rateLabel) {
+                $out = fopen('php://output', 'w');
+                if (!$out) throw new \RuntimeException('Cannot open tax CSV output.');
+                try {
+                    fwrite($out, "\xEF\xBB\xBF");
+                    foreach ($this->taxDetailRows($query, $rate, $rateLabel, $netting) as $row) {
+                        if (fputcsv($out, $row, ',', '"', '') === false) {
+                            throw new \RuntimeException('Tax CSV output could not be written in full.');
+                        }
                     }
-
-                    fputcsv($file, [
-                        $t->invoice_number,
-                        $t->pra_invoice_number ?? 'N/A',
-                        $t->created_at->format('d/m/Y H:i'),
-                        $t->customer_name ?? 'Walk-in',
-                        $rowIsReturn($t) ? 'Credit Note' : 'Sale',
-                        \App\Support\PosPaymentLabels::label($t->payment_method),
-                        number_format($itemSub, 2, '.', ''),
-                        number_format($itemTax, 2, '.', ''),
-                        number_format($itemTotal, 2, '.', ''),
-                        $t->terminal?->terminal_name ?? 'N/A',
-                        strtoupper($t->pra_status ?? 'N/A'),
-                    ]);
+                } finally {
+                    fclose($out);
                 }
+            });
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
 
-                fputcsv($file, []);
-                fputcsv($file, ['SUMMARY — ' . $taxRateLabel . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
-                fputcsv($file, ['Invoices with ' . $taxRateLabel . ' items', count(array_filter($itemValues, fn($v) => ($v['item_subtotal'] ?? 0) > 0))]);
-                fputcsv($file, [$taxRateLabel . ' Value (PKR)', number_format($totalValue, 2, '.', '')]);
-                fputcsv($file, [$taxRateLabel . ' Tax Amount (PKR)', number_format($totalTax, 2, '.', '')]);
-                fputcsv($file, [$taxRateLabel . ' Total (PKR)', number_format($totalWithTax, 2, '.', '')]);
-                if ($typeReady) {
-                    fputcsv($file, ['Credit Notes (count)', $returnCount]);
-                    fputcsv($file, ['Credit Notes Refunded (PKR)', number_format($returnRefunded, 2, '.', '')]);
-                }
-            } else {
-                fputcsv($file, [
-                    'POS Invoice Number',
-                    'PRA Fiscal Invoice Number',
-                    'Invoice Date',
-                    'Customer Name',
-                    'Bill Type',
-                    'Payment Method',
-                    'Subtotal (PKR)',
-                    'Discount Amount (PKR)',
-                    'Taxable Amount (PKR)',
-                    'Tax Exempt Amount (PKR)',
-                    'Tax Rate (%)',
-                    'Tax Amount (PKR)',
-                    'Total Amount (PKR)',
-                    'Terminal Name',
-                    'PRA Status',
-                ]);
+    private function scopedTaxDetailQuery($query)
+    {
+        $maxId = (clone $query)->reorder()->max('pos_transactions.id');
 
-                foreach ($transactions as $t) {
-                    $sign = $rowSign($t);
-                    fputcsv($file, [
-                        $t->invoice_number,
-                        $t->pra_invoice_number ?? 'N/A',
-                        $t->created_at->format('d/m/Y H:i'),
-                        $t->customer_name ?? 'Walk-in',
-                        $rowIsReturn($t) ? 'Credit Note' : 'Sale',
-                        \App\Support\PosPaymentLabels::label($t->payment_method),
-                        number_format($sign * $t->subtotal, 2, '.', ''),
-                        number_format($sign * $t->discount_amount, 2, '.', ''),
-                        number_format($sign * ($t->subtotal - $t->discount_amount - ($t->exempt_amount ?? 0)), 2, '.', ''),
-                        number_format($sign * ($t->exempt_amount ?? 0), 2, '.', ''),
-                        $t->tax_rate === null ? 'Unknown' : number_format($t->tax_rate, 2, '.', ''),
-                        number_format($sign * $t->tax_amount, 2, '.', ''),
-                        number_format($sign * $t->total_amount, 2, '.', ''),
-                        $t->terminal?->terminal_name ?? 'N/A',
-                        strtoupper($t->pra_status ?? 'N/A'),
-                    ]);
-                }
+        return $query->where('pos_transactions.id', '<=', $maxId ?? 0)->reorder()
+            ->orderByRaw('CASE WHEN pos_transactions.created_at IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderByDesc('pos_transactions.created_at')->orderByDesc('pos_transactions.id');
+    }
 
-                fputcsv($file, []);
-                // Third Schedule breakdown for CSV summary — SIGNED (returns subtract)
-                $csvThirdTotal = 0;
-                if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transaction_items', 'is_third_schedule')) {
-                    $csvAllIds = $transactions->pluck('id')->toArray();
-                    if (!empty($csvAllIds)) {
-                        $base2 = $this->thirdScheduleBaseSqlExpr();
-                        $csvThirdTotal = (float) (\App\Models\PosTransactionItem::query()
-                            ->join('pos_transactions', 'pos_transactions.id', '=', 'pos_transaction_items.transaction_id')
-                            ->whereIn('pos_transaction_items.transaction_id', $csvAllIds)
-                                                        ->selectRaw("COALESCE(SUM(({$signExpr}) * ({$base2})), 0) as ts_total")
-                            ->value('ts_total') ?? 0);
-                    }
-                }
-                $csvTotalExempt = $transactions->sum(fn ($t) => $rowSign($t) * ($t->exempt_amount ?? 0));
-                $csvExemptOther = max(0, $csvTotalExempt - $csvThirdTotal);
-                $csvSaleCount = $transactions->filter(fn ($t) => !$rowIsReturn($t))->count();
-                $csvReturns = $transactions->filter($rowIsReturn);
-
-                fputcsv($file, ['SUMMARY — Monthly Return Breakup' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
-                fputcsv($file, ['Total Invoices', $returnsOnly ? $transactions->count() : $csvSaleCount]);
-                fputcsv($file, ['Total Sales Amount (PKR)', number_format($transactions->sum(fn ($t) => $rowSign($t) * $t->total_amount), 2, '.', '')]);
-                fputcsv($file, ['Total Discount Amount (PKR)', number_format($transactions->sum(fn ($t) => $rowSign($t) * $t->discount_amount), 2, '.', '')]);
-                fputcsv($file, ['Taxable Sales (PKR)', number_format($transactions->sum(fn($t) => $rowSign($t) * ($t->subtotal - $t->discount_amount - ($t->exempt_amount ?? 0))), 2, '.', '')]);
-                fputcsv($file, ['Third Schedule Sales (PKR)', number_format($csvThirdTotal, 2, '.', '')]);
-                fputcsv($file, ['Exempt Sales — Other (PKR)', number_format($csvExemptOther, 2, '.', '')]);
-                fputcsv($file, ['Total Tax Exempt Amount (PKR)', number_format($csvTotalExempt, 2, '.', '')]);
-                fputcsv($file, ['Total Tax Amount (PKR)', number_format($transactions->sum(fn ($t) => $rowSign($t) * $t->tax_amount), 2, '.', '')]);
-                if ($typeReady) {
-                    fputcsv($file, ['Credit Notes (count)', $csvReturns->count()]);
-                    fputcsv($file, ['Credit Notes Refunded (PKR)', number_format($csvReturns->sum('total_amount'), 2, '.', '')]);
-                    fputcsv($file, ['Credit Notes Tax Reversed (PKR)', number_format($csvReturns->sum('tax_amount'), 2, '.', '')]);
-                }
-            }
-
-            fclose($file);
+    private function taxDetailRows($query, ?string $rate, string $rateLabel, array $netting, bool $typed = false): \Generator
+    {
+        [$typeReady, $returnsOnly] = $netting;
+        $summary = $this->summarizeTaxReport($query, $rate, $netting);
+        $expected = (clone $query)->reorder()->count();
+        $money = fn ($n) => $typed ? round((float) $n, 2) : number_format((float) $n, 2, '.', '');
+        $text = function ($value) {
+            $value = (string) $value;
+            return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $value) ? "'".$value : $value;
         };
+        $prefix = ['POS Invoice Number', 'PRA Fiscal Invoice Number', 'Invoice Date', 'Customer Name', 'Bill Type', 'Payment Method'];
+        $amounts = $rate === null
+            ? ['Subtotal (PKR)', 'Discount Amount (PKR)', 'Taxable Amount (PKR)', 'Tax Exempt Amount (PKR)', 'Tax Rate (%)', 'Tax Amount (PKR)', 'Total Amount (PKR)']
+            : [$rateLabel . ' Value (PKR)', $rateLabel . ' Tax Amount (PKR)', $rateLabel . ' Total (PKR)'];
+        yield [...$prefix, ...$amounts, 'Terminal Name', 'PRA Status'];
+        $scanned = $withPositiveItems = 0;
+        $last = null;
+        do {
+            $page = clone $query;
+            if ($last !== null) {
+                $stamp = $last->getRawOriginal('created_at');
+                $page->where(function ($next) use ($last, $stamp) {
+                    if ($stamp === null) {
+                        $next->whereNull('pos_transactions.created_at')->where('pos_transactions.id', '<', $last->id);
+                    } else {
+                        $next->where('pos_transactions.created_at', '<', $stamp)
+                            ->orWhere(fn ($tied) => $tied->where('pos_transactions.created_at', $stamp)->where('pos_transactions.id', '<', $last->id))
+                            ->orWhereNull('pos_transactions.created_at');
+                    }
+                });
+            }
+            $bills = $page->limit(250)->get();
+            $itemValues = $rate === null ? [] : $this->getItemLevelValuesForTransactions($bills, $rate);
+            foreach ($bills as $bill) {
+                $last = $bill;
+                $isReturn = $typeReady && $bill->transaction_type === 'return';
+                $sign = $isReturn && !$returnsOnly ? -1 : 1;
+                if ($rate === null) {
+                    $amounts = [$money($sign * $bill->subtotal), $money($sign * $bill->discount_amount),
+                        $money($sign * ($bill->subtotal - $bill->discount_amount - ($bill->exempt_amount ?? 0))),
+                        $money($sign * ($bill->exempt_amount ?? 0)), $bill->tax_rate === null ? 'Unknown' : $money($bill->tax_rate),
+                        $money($sign * $bill->tax_amount), $money($sign * $bill->total_amount)];
+                } else {
+                    if (!isset($itemValues[$bill->id])) {
+                        throw new \RuntimeException('A rate-filtered bill has no matching lines in the tax CSV snapshot.');
+                    }
+                    $item = $itemValues[$bill->id];
+                    $base = (float) ($item['item_subtotal'] ?? 0);
+                    $tax = (float) ($item['item_tax'] ?? 0);
+                    $withPositiveItems += $base > 0 ? 1 : 0;
+                    $amounts = [$money($sign * $base), $money($sign * $tax), $money($sign * ($base + $tax))];
+                }
+                yield [$text($bill->invoice_number), $text($bill->pra_invoice_number ?? 'N/A'), $bill->created_at?->format('d/m/Y H:i'),
+                    $text($bill->customer_name ?? 'Walk-in'), $isReturn ? 'Credit Note' : 'Sale',
+                    $text(\App\Support\PosPaymentLabels::label($bill->payment_method)),
+                    ...$amounts, $text($bill->terminal?->terminal_name ?? 'N/A'), $text(strtoupper($bill->pra_status ?? 'N/A'))];
+                ++$scanned;
+            }
+        } while ($bills->count() === 250);
 
-        return response()->stream($callback, 200, $headers);
+        if ($scanned !== $expected) {
+            throw new \RuntimeException('Tax CSV rows did not match the scoped invoice count.');
+        }
+        yield [];
+        $heading = $rate === null ? 'Monthly Return Breakup' : $rateLabel;
+        yield ['SUMMARY — ' . $heading . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')];
+        if ($rate === null) {
+            yield ['Total Invoices', (int) $summary->total_invoices];
+            yield ['Total Sales Amount (PKR)', $money($summary->total_sales)];
+            yield ['Total Discount Amount (PKR)', $money($summary->total_discount)];
+            yield ['Taxable Sales (PKR)', $money($summary->total_taxable)];
+            yield ['Third Schedule Sales (PKR)', $money($summary->total_third_schedule)];
+            yield ['Exempt Sales — Other (PKR)', $money($summary->total_exempt_other)];
+            yield ['Total Tax Exempt Amount (PKR)', $money($summary->total_exempt)];
+            yield ['Total Tax Amount (PKR)', $money($summary->total_tax)];
+        } else {
+            yield ['Invoices with ' . $rateLabel . ' items', $withPositiveItems];
+            yield [$rateLabel . ' Value (PKR)', $money($summary->total_sales)];
+            yield [$rateLabel . ' Tax Amount (PKR)', $money($summary->total_tax)];
+            yield [$rateLabel . ' Total (PKR)', $money($summary->total_sales + $summary->total_tax)];
+        }
+        if ($typeReady) {
+            yield ['Credit Notes (count)', (int) $summary->return_count];
+            yield ['Credit Notes Refunded (PKR)', $money($summary->return_amount)];
+            if ($rate === null) {
+                yield ['Credit Notes Tax Reversed (PKR)', $money($summary->return_tax)];
+            }
+        }
+        yield ['Exported detail rows', $scanned];
     }
 
     public function exportTaxReportPdf(Request $request)
@@ -8444,7 +8588,7 @@ class PosController extends Controller
         }
         [$data, $filename] = $this->buildTaxReportPdfData($request);
 
-        return $this->renderReportPdf('pos.tax-report-pdf', $data, $filename, 'landscape');
+        return $this->renderReportPdf('pos.tax-report-pdf', $data, $filename, $data['summaryOnly'] ? 'portrait' : 'landscape');
     }
 
     /**
@@ -8453,7 +8597,8 @@ class PosController extends Controller
      * summary figures against the screen's without rendering DomPDF — the
      * owner files taxes from the printed copy, so these MUST never drift.
      */
-    protected function buildTaxReportPdfData(Request $request): array
+    protected function buildTaxReportPdfData(Request $request, string $partsRoute = 'pos.tax-reports.pdf',
+        array $partFilters = [], ?callable $summaryResolver = null): array
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
@@ -8470,11 +8615,23 @@ class PosController extends Controller
         $billTypeFilter = $typeReady && in_array($request->get('bill_type'), ['sales', 'returns'], true)
             ? $request->get('bill_type') : '';
 
-        $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
-        $transactions = $query->get();
+        $summaryOnly = $request->boolean('summary');
+        $splitPrint = !$summaryOnly && $request->boolean('parts');
+        $printPart = null;
 
-        $summary = $this->summarizeTaxReport($query, $taxRateFilter, $netting);
-        $itemValues = $taxRateFilter !== null
+        if ($summaryOnly && $summaryResolver !== null) {
+            $transactions = collect();
+            $summary = $summaryResolver($taxRateFilter, $netting);
+        } else {
+            $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
+            if ($splitPrint) {
+                [$transactions, $printPart, $query] = $this->taxPrintPart($request, $query, $tab, $partsRoute, $partFilters);
+            } else {
+                $transactions = $summaryOnly ? collect() : $query->get();
+            }
+            $summary = $this->summarizeTaxReport($query, $taxRateFilter, $netting);
+        }
+        $itemValues = !$summaryOnly && $taxRateFilter !== null
             ? $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter) : [];
 
         $dateLabel = $this->getReportDateLabel($request);
@@ -8493,11 +8650,73 @@ class PosController extends Controller
         $filenamePart = $taxRateFilter !== null
             ? ($taxRateFilter === 'exempt' ? 'Exempt' : $taxRateFilter . 'pct')
             : 'All_Taxes';
-        $filename = 'NestPOS_Tax_Report_' . $filenamePart . '_' . now()->format('Ymd_His') . '.pdf';
+        $variant = $summaryOnly ? 'Summary_' : ($printPart ? 'Part_' . $printPart['part'] . '_' : '');
+        $filename = 'NestPOS_Tax_Report_' . $variant . $filenamePart . '_' . now()->format('Ymd_His') . '.pdf';
 
-        $data = compact('company', 'transactions', 'summary', 'dateLabel', 'taxRateLabel', 'taxRateFilter', 'itemValues', 'billTypeFilter') + ['billTypeReady' => $typeReady];
+        $data = compact('company', 'transactions', 'summary', 'dateLabel', 'taxRateLabel', 'taxRateFilter', 'itemValues', 'billTypeFilter', 'summaryOnly', 'printPart') + ['billTypeReady' => $typeReady];
 
         return [$data, $filename];
+    }
+
+    /**
+     * One small printable part of the selected tax range. This is a scoped
+     * continuation, not a saved invoice copy or a frozen fiscal snapshot.
+     */
+    private function taxPrintPart(Request $request, $query, string $tab, string $route, array $extraFilters): array
+    {
+        $actor = auth('pos')->user();
+        $scope = hash('sha256', json_encode([
+            app('currentCompanyId'), $actor?->id, $actor?->role, $actor?->pos_role,
+            $actor?->posBillingScope(), $actor?->posHidesLocalStream(),
+            app(\App\Services\BranchContextService::class)->getActiveBranchId(), $route, $tab,
+            (!$request->filled('date_from') || !$request->filled('date_to')) ? today()->toDateString() : null,
+        ], JSON_THROW_ON_ERROR));
+        $continued = $request->hasAny(['cursor', 'ceiling', 'expected', 'sent', 'page_number', 'print_scope']);
+        if ($continued) {
+            abort_unless(\Illuminate\Support\Facades\URL::hasValidSignature($request), 403);
+            $state = $request->validate([
+                'cursor' => ['required', 'integer', 'min:1'],
+                'ceiling' => ['required', 'integer', 'min:1'],
+                'expected' => ['required', 'integer', 'min:1'],
+                'sent' => ['required', 'integer', 'min:1'],
+                'page_number' => ['required', 'integer', 'min:2'],
+                'print_scope' => ['required', 'string', 'size:64'],
+            ]);
+            abort_unless(hash_equals($scope, $state['print_scope']), 403);
+            $ceiling = (int) $state['ceiling'];
+            $cursor = (int) $state['cursor'];
+            $sent = (int) $state['sent'];
+            $part = (int) $state['page_number'];
+            $expected = (int) $state['expected'];
+        } else {
+            $ceiling = (int) (clone $query)->reorder()->max('pos_transactions.id');
+            $cursor = $sent = 0;
+            $part = 1;
+            $expected = null;
+        }
+        $bounded = (clone $query)->where('pos_transactions.id', '<=', $ceiling)->reorder();
+        $eligible = (clone $bounded)->count();
+        if ($expected !== null) {
+            abort_unless($eligible === $expected, 409, 'The selected report has changed. Start again from part one.');
+        }
+        $rows = (clone $bounded)->where('pos_transactions.id', '>', $cursor)
+            ->orderBy('pos_transactions.id')->limit(250)->get();
+        $last = $sent + $rows->count();
+        abort_if($last > $eligible || ($rows->count() < 250 && $last !== $eligible), 409,
+            'The selected report has changed. Start again from part one.');
+
+        $next = null;
+        if ($last < $eligible) {
+            $filters = $request->only([...['tab', 'tax_rate', 'bill_type', 'payment_method', 'customer', 'period', 'date_from', 'date_to'], ...$extraFilters]);
+            $next = \Illuminate\Support\Facades\URL::temporarySignedRoute($route, now()->addMinutes(30), $filters + [
+                'parts' => 1, 'cursor' => $rows->last()->id, 'ceiling' => $ceiling, 'expected' => $eligible, 'sent' => $last,
+                'page_number' => $part + 1, 'print_scope' => $scope,
+            ]);
+        }
+
+        return [$rows, [
+            'first' => $rows->isEmpty() ? 0 : $sent + 1, 'last' => $last, 'total' => $eligible, 'part' => $part, 'next' => $next,
+        ], $bounded];
     }
 
     public function services()

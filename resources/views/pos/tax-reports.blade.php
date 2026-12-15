@@ -3,6 +3,20 @@
 <div class="pos-report-document max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
     <x-pos.report-header :title="($tab ?? 'pra') === 'local' ? __('pos.local_tax_reports') : __('pos.tax_reports')" :subtitle="$dateLabel . ' — ' . $taxRateLabel">
         <x-slot:actions>
+            @if(request()->filled('date_from') && request()->filled('date_to')
+                && \Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+                <form method="POST" action="{{ route('pos.reconciliation-archive.create') }}">
+                    @csrf
+                    <input type="hidden" name="source" value="pra-tax">
+                    <input type="hidden" name="tab" value="{{ $tab }}">
+                    <input type="hidden" name="from" value="{{ request('date_from') }}">
+                    <input type="hidden" name="to" value="{{ request('date_to') }}">
+                    @foreach(request()->only(['tax_rate', 'bill_type', 'payment_method', 'customer']) as $key => $value)
+                        @if(is_scalar($value))<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endif
+                    @endforeach
+                    <button class="rounded bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.prepare_archive') }}</button>
+                </form>
+            @endif
             <a href="{{ route('pos.tax-reports.csv', array_replace(request()->except(['page']), ['summary' => 1])) }}" class="inline-flex items-center px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
                 {{ __('pos.tr_summary_title') }} · CSV
             </a>
@@ -10,7 +24,13 @@
                 <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                 {{ __('pos.download_csv') }}
             </a>
-            <a href="{{ route('pos.tax-reports.pdf', request()->all()) }}" class="inline-flex items-center px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
+            <a href="{{ route('pos.tax-reports.pdf', array_replace(request()->except('page'), ['summary' => 1])) }}" class="inline-flex items-center px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
+                {{ __('pos.tr_summary_title') }} · PDF
+            </a>
+            <a href="{{ route('pos.tax-reports.pdf', array_replace(request()->except(['summary', 'page']), ['parts' => 1])) }}" class="inline-flex items-center px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
+                {{ __('pos.tr_print_in_parts') }}
+            </a>
+            <a href="{{ route('pos.tax-reports.pdf', request()->except(['summary', 'parts', 'page'])) }}" class="inline-flex items-center px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
                 <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
                 {{ __('pos.download_pdf') }}
             </a>

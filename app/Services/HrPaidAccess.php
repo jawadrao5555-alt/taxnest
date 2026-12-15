@@ -26,7 +26,9 @@ final class HrPaidAccess
             ->where('product', 'hr')
             ->where('enabled', true)
             ->where('starts_at_utc', '<=', $now)->where('ends_at_utc', '>', $now)
-            ->where('reviewed_by', '>', 0)->where('reviewed_at_utc', '<=', $now)
+            ->where('reviewed_at_utc', '<=', $now)
+            ->whereExists(fn ($reviewer) => $reviewer->selectRaw('1')->from('admin_users')
+                ->whereColumn('admin_users.id', 'hr_paid_access_terms.reviewed_by')->where('role', 'super_admin'))
             ->orderBy('id')->limit(2)->get();
         $term = $terms->count() === 1 ? $terms->first() : null;
 

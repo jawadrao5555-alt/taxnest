@@ -81,6 +81,17 @@
                 <a href="{{ route('fbrpos.reports.analytics-pdf', ['from' => $ra->from, 'to' => $ra->to] + (request()->filled('branch_id') ? ['branch_id' => (int) request('branch_id')] : [])) }}" class="px-4 py-2 bg-emerald-600 text-white text-sm font-semibold rounded-lg hover:bg-emerald-700 transition">{{ __('pos.pdf_word') }}</a>
                 @endif
                 @if(\App\Services\PosFeatureService::planAllows($company, 'reports_enabled'))
+                @if(\Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+                    <form method="POST" action="{{ route('fbrpos.sales-archive.create') }}">
+                        @csrf
+                        @foreach($exportRange + (request()->filled('branch_id') ? ['branch_id' => (int) request('branch_id')] : []) as $key => $value)
+                            @if(in_array($key, ['from', 'to', 'branch_id'], true))
+                                <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                            @endif
+                        @endforeach
+                        <button class="px-4 py-2 border border-teal-600 rounded-lg text-sm font-semibold">{{ __('pos_history.archive_create') }}</button>
+                    </form>
+                @endif
                 <a href="{{ route('fbrpos.reports.export-csv', $exportRange + (request()->filled('branch_id') ? ['branch_id' => (int) request('branch_id')] : [])) }}" class="px-4 py-2 bg-teal-600 text-white text-sm font-semibold rounded-lg hover:bg-teal-700 transition">{{ __('pos.export_csv') }}</a>
                 @endif
             </form>

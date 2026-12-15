@@ -96,6 +96,16 @@ class HotelCategoryNativeUiTest extends TestCase
         return $user->fresh();
     }
 
+    public function test_hotel_csv_rejects_non_numeric_non_exempt_tax_rate_filters(): void
+    {
+        $company = $this->company();
+        $owner = $this->owner($company);
+        $this->actingAs($owner, 'pos')->getJson(route('pos.hotel.folios.csv', ['tax_rate' => 'bogus']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['tax_rate']);
+        $this->getJson(route('pos.hotel.folios.csv', ['tax_rate' => '0.000']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['tax_rate']);
+    }
+
     public function test_hotel_csv_pages_archived_zero_rate_mixed_bills_and_keeps_refunds_signed(): void
     {
         $company = $this->company();
@@ -140,6 +150,43 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->assertStringContainsString("\nPAGE-1,Sale,", $csv);
         $this->assertStringNotContainsString('OUTSIDE-', $csv);
         $this->assertStringNotContainsString('INSERTED-LATER', $csv);
+
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        $archiveUrl = $this->post(route('pos.hotel.folio-archive.create'), [
+            'tax_rate' => '0', 'date_from' => $stamp->toDateString(), 'date_to' => now()->toDateString(), 'stream' => 'pra',
+        ])->assertRedirect()->headers->get('Location');
+        $archiveId = basename($archiveUrl);
+        $this->post(route('pos.hotel.folio-archive.advance', $archiveId))->assertRedirect();
+        $this->get(route('pos.hotel.folio-archive.manifest', $archiveId))->assertOk()
+            ->assertJsonPath('source', 'hotel-folio')->assertJsonPath('filters.tax_rate', '0');
+        $artifact = file_get_contents(\App\Services\PosReconciliationArchive::file($archiveId));
+        $this->assertStringContainsString('"Exported detail rows",253', $artifact);
+        $this->assertStringContainsString('"Filtered net total",2572.75', $artifact);
+        $this->assertStringNotContainsString('OUTSIDE-', $artifact);
+        $this->withSession(['active_branch_id' => $otherBranch->id])
+            ->get(route('pos.hotel.folio-archive.download', $archiveId))->assertNotFound();
+        $this->withSession(['active_branch_id' => $ownBranch->id]);
+
+        $hotel = new \App\Http\Controllers\HotelBillingController();
+        $prepare = new \ReflectionMethod($hotel, 'prepare');
+        $build = new \ReflectionMethod($hotel, 'buildTaxReportPdfData');
+        $print = \Illuminate\Http\Request::create('/pos/hotel/folios/pdf', 'GET', [
+            'tax_rate' => '0', 'date_from' => $stamp->toDateString(), 'date_to' => now()->toDateString(),
+            'parts' => '1', 'stream' => 'pra',
+        ]);
+        $prepare->invoke($hotel, $print);
+        $filters = ['stream', 'invoice', 'room', 'pra_status', 'payment_state'];
+        [$first] = $build->invoke($hotel, $print, 'pos.hotel.folios.pdf', $filters);
+        $this->assertCount(250, $first['transactions']);
+        $this->assertSame('PAGE-1', $first['transactions']->first()->invoice_number);
+        $this->assertSame(253, $first['printPart']['total']);
+        $this->assertStringContainsString('/pos/hotel/folios/pdf', $first['printPart']['next']);
+        $next = \Illuminate\Http\Request::create($first['printPart']['next'], 'GET');
+        $prepare->invoke($hotel, $next);
+        [$last] = $build->invoke($hotel, $next, 'pos.hotel.folios.pdf', $filters);
+        $this->assertSame(['PAGE-251', 'CREDIT', 'INSERTED-LATER'], $last['transactions']->pluck('invoice_number')->all());
+        $this->assertNull($last['printPart']['next']);
     }
 
     public function test_hotel_csv_payment_filter_excludes_standalone_bills_and_keeps_stay_amounts_non_additive(): void
@@ -182,6 +229,50 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->assertSame(2, preg_match_all('/^LINKED-.+?,50\.00,100\.00,0\.00$/m', $csv));
         $this->assertStringContainsString('"Filtered net total",100.00', $csv);
         $this->assertStringContainsString('Stay payment columns repeat for the same stay', $csv);
+
+        $hotel = new \App\Http\Controllers\HotelBillingController();
+        $prepare = new \ReflectionMethod($hotel, 'prepare');
+        $summarize = new \ReflectionMethod($hotel, 'paymentFilteredTaxSummary');
+        $print = \Illuminate\Http\Request::create('/pos/hotel/folios/pdf', 'GET', ['summary' => '1', 'payment_state' => 'paid']);
+        $prepare->invoke($hotel, $print);
+        $netting = new \ReflectionMethod($hotel, 'taxReportNettingExprs');
+        $statutory = $summarize->invoke($hotel, $print, null, $netting->invoke($hotel, $print));
+        $this->assertSame(2, (int) $statutory->total_invoices);
+        $this->assertSame(100.0, (float) $statutory->total_sales);
+        $this->assertSame(0.0, (float) $statutory->total_tax);
+        $this->get(route('pos.hotel.folios.pdf', ['summary' => 1, 'payment_state' => 'paid']))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->get(route('pos.hotel.folios.pdf', ['parts' => 1, 'payment_state' => 'paid']))->assertUnprocessable();
+
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        $this->post(route('pos.hotel.paid-print.create'), ['payment_state' => 'paid', 'stream' => 'pra'])->assertRedirect();
+        $pending = $db::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('actor_id', $owner->id)->first();
+        $this->assertSame('queued', $pending->status);
+        $this->assertSame(0, (int) $pending->rows);
+        // The worker reads stored tenant and actor, not a request session.
+        \Illuminate\Support\Facades\Auth::guard('pos')->forgetUser();
+        app()->forgetInstance('currentCompanyId');
+        (new \App\Jobs\BuildHotelPaidPrintSnapshot($pending->id))->handle();
+        $snapshot = $db::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('id', $pending->id)->first();
+        $this->assertSame('ready', $snapshot->status);
+        $this->assertSame(2, (int) $snapshot->rows);
+        $this->assertSame(1, (int) $snapshot->parts);
+        $stored = \App\Services\HotelPaidPrintSnapshot::part($snapshot, 1);
+        $this->assertSame(['LINKED-1', 'LINKED-2'], array_column($stored, 'invoice'));
+        $this->assertEquals([100, 100], array_column($stored, 'stay_paid'));
+        // Snapshot amounts/selection are fixed even if the live stay changes.
+        HotelFolioEntry::where('stay_id', $stay->id)->where('entry_type', 'payment')->update(['amount' => 5]);
+        $this->assertSame($stored, \App\Services\HotelPaidPrintSnapshot::part($snapshot, 1));
+        $download = route('pos.hotel.paid-print.download', [$snapshot->id, 1]);
+        $this->actingAs($owner, 'pos')->get($download)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $other = $this->owner($company);
+        $this->actingAs($other, 'pos')->get($download)->assertNotFound();
+        $this->actingAs($owner, 'pos')->post(route('pos.hotel.paid-print.create'), ['payment_state' => 'due'])->assertRedirect();
+        $revoked = $db::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('actor_id', $owner->id)->where('status', 'queued')->first();
+        $db::table('users')->where('id', $owner->id)->update(['is_active' => false]);
+        (new \App\Jobs\BuildHotelPaidPrintSnapshot($revoked->id))->handle();
+        $this->assertDatabaseHas(\App\Services\HotelPaidPrintSnapshot::TABLE, ['id' => $revoked->id, 'status' => 'revoked', 'rows' => 0]);
     }
 
     public function test_owner_can_edit_and_remove_unused_room_without_a_default_rate(): void

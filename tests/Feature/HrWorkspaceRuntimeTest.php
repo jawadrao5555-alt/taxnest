@@ -158,19 +158,23 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $foreign = $this->workspace('Fictional beta workspace');
         $owner = $this->member($workspace, 'owner');
         $otherOwner = $this->member($foreign, 'owner');
+        $reviewer = AdminUser::create(['role' => 'super_admin', 'name' => 'Fictional term reviewer',
+            'email' => 'hr-term-reviewer@example.test', 'password' => 'SyntheticOnly123!']);
+        $nonReviewer = AdminUser::create(['role' => 'viewer', 'name' => 'Fictional unapproved reviewer',
+            'email' => 'hr-unapproved-reviewer@example.test', 'password' => 'SyntheticOnly123!']);
         DB::table('hr_organizations')->where('id', $workspace->id)->update(['paid_access_required' => true]);
         $url = '/hr/workspaces/'.$workspace->id;
         $data = ['employee_number' => 'PAY-01', 'full_name' => 'Fictional protected membership'];
         $term = [
             'organization_id' => $workspace->id, 'product' => 'hr', 'enabled' => true,
             'starts_at_utc' => '2027-01-04 12:00:00', 'ends_at_utc' => '2027-01-05 12:00:00',
-            'reviewed_by' => 10, 'reviewed_at_utc' => '2027-01-04 11:00:00',
+            'reviewed_by' => $reviewer->id, 'reviewed_at_utc' => '2027-01-04 11:00:00',
         ];
         DB::table('hr_paid_access_terms')->insert([
             array_replace($term, ['organization_id' => $foreign->id, 'review_reference_hash' => str_repeat('a', 64)]),
             array_replace($term, ['product' => 'pos', 'review_reference_hash' => str_repeat('b', 64)]),
             array_replace($term, ['enabled' => false, 'review_reference_hash' => str_repeat('c', 64)]),
-            array_replace($term, ['reviewed_by' => 0, 'review_reference_hash' => str_repeat('d', 64)]),
+            array_replace($term, ['reviewed_by' => $nonReviewer->id, 'review_reference_hash' => str_repeat('d', 64)]),
         ]);
         $this->actingAs($owner, 'hr')->postJson($url.'/employees', $data)->assertForbidden();
         $this->get($url.'/payroll')->assertOk();

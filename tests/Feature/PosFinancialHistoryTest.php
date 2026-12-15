@@ -359,6 +359,60 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertFalse(collect($report['products'])->contains('name','Bundle'));
     }
 
+    public function test_reconciliation_csv_covers_old_archives_and_retained_rows_without_inventing_missing_details(): void
+    {
+        $this->migrateHistory();
+        $company = $this->makeCompany(['is_internal_account' => true]);
+        $foreign = $this->makeCompany();
+        $owner = $this->makePosUser($company);
+        $owner->pos_billing_scope = 'both';
+        $owner->save();
+        Auth::guard('pos')->setUser($owner);
+        app()->instance('currentCompanyId', $company);
+        $old = now()->subDays(550)->toDateString();
+        $base = ['business_date' => $old, 'created_by' => $owner->id, 'total_amount' => 10.25, 'is_archived' => true];
+        for ($i = 1; $i <= 251; $i++) {
+            $this->makeTxn($company, 'ARCHIVE-'.$i, $base);
+        }
+        $this->makeTxn($company, 'CREDIT', $base + ['transaction_type' => 'return']);
+        $this->makeTxn($company, 'PROVISIONAL', array_replace($base, ['invoice_mode' => 'local', 'pra_status' => 'local', 'pra_invoice_number' => null, 'total_amount' => 80]));
+        $deleted = $this->makeTxn($company, 'CONFIDENTIAL-DELETED', array_replace($base, ['total_amount' => 39.50, 'pra_status' => null, 'pra_invoice_number' => null]));
+        DB::transaction(function () use ($deleted) {
+            $rows = PosTransaction::withoutGlobalScope('hide_archived')->whereKey($deleted)->get();
+            \App\Services\PosFinancialHistory::captureDeleted($rows, null, 'test');
+            DB::table('pos_transactions')->where('id', $deleted)->delete();
+        });
+        $this->makeTxn($foreign, 'OTHER-COMPANY', array_replace($base, ['total_amount' => 99999]));
+        $this->makeTxn($company, 'OTHER-CASHIER', array_replace($base, ['created_by' => 999, 'total_amount' => 99999]));
+        DB::table('pos_day_close_reports')->insert([
+            'company_id' => $company, 'report_date' => $old, 'report_number' => 'LEGACY-PARTIAL',
+            'deleted_final_count' => 1, 'total_amount' => 99999,
+        ]);
+
+        $response = (new PosController())->exportReportCsv(Request::create('/pos/reports/csv', 'GET', [
+            'tab' => 'combined', 'cashier' => (string) $owner->id,
+            'from' => $old, 'to' => now()->toDateString(), 'reconciliation' => '1',
+        ]));
+        $this->assertInstanceOf(\Symfony\Component\HttpFoundation\StreamedResponse::class, $response);
+        ob_start();
+        try {
+            $response->sendContent();
+            $csv = (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->assertStringContainsString($old.',', $csv);
+        $this->assertStringContainsString('net,2602', $csv);
+        $this->assertStringContainsString('sales,252', $csv);
+        $this->assertStringContainsString('returns,1', $csv);
+        $this->assertStringContainsString('"Provisional amount (excluded from final net)",80', $csv);
+        $this->assertStringContainsString('PARTIAL: older deleted breakdown unavailable', $csv);
+        $this->assertStringContainsString('LEGACY-PARTIAL', $csv);
+        $this->assertStringNotContainsString('99999', $csv);
+        $this->assertStringNotContainsString('CONFIDENTIAL-DELETED', $csv);
+    }
+
     public function test_report_range_rejects_invalid_calendar_date(): void
     {
         $this->expectException(\Illuminate\Validation\ValidationException::class);

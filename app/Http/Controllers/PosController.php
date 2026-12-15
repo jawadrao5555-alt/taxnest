@@ -7659,7 +7659,7 @@ class PosController extends Controller
         // Custom date range (analytics block) wins; default stays last 30 days.
         $hasRange = $request->filled('from') || $request->filled('to');
         $reconciliation = $request->boolean('reconciliation');
-        [$rangeFrom, $rangeTo] = $this->resolveReportRange($request, limitAnalyticsRange: $reconciliation);
+        [$rangeFrom, $rangeTo] = $this->resolveReportRange($request, limitAnalyticsRange: false);
 
         if ($reconciliation) {
             $history = \App\Services\PosFinancialHistory::report($companyId, $rangeFrom->toDateString(), $rangeTo->toDateString(), $tab, $cashierFilter, $user,
@@ -7752,7 +7752,8 @@ class PosController extends Controller
 
     private function financialHistoryCsv(array $history, bool $includeProducts)
     {
-        return response()->streamDownload(function () use ($history, $includeProducts) {
+        $includeGapReferences = auth('pos')->user()?->isPosAdmin() === true;
+        return response()->streamDownload(function () use ($history, $includeProducts, $includeGapReferences) {
             $out = fopen('php://output', 'w');
             $write = function (array $row) use ($out) {
                 fputcsv($out, array_map(fn ($v) => is_string($v) && preg_match('/^[=+@\t\r-]/u', $v) ? "'" . $v : $v, $row));
@@ -7770,7 +7771,9 @@ class PosController extends Controller
                 $write([]); $write(['Product ID', 'Product', 'Category', 'Size', 'Channel', 'Label basis', 'Net quantity', 'Base', 'Tax', 'Net']);
                 foreach ($history['products'] as $row) $write(array_values($row));
             }
-            foreach ($history['gaps'] as $gap) $write(['DETAIL UNAVAILABLE', $gap['date'], $gap['number'], $gap['reason']]);
+            foreach ($history['gaps'] as $gap) {
+                $write(['DETAIL UNAVAILABLE', $gap['date'], $includeGapReferences ? $gap['number'] : '', $gap['reason']]);
+            }
             fclose($out);
         }, 'POS-Reconciliation-' . $history['from'] . '-to-' . $history['to'] . '.csv', ['Content-Type' => 'text/csv']);
     }

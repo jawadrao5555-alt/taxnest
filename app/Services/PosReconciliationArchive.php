@@ -53,6 +53,16 @@ final class PosReconciliationArchive
             $actor->isPosAdmin(), $actor->isPosCashier(), PosFeatureService::planAllows($company, 'analytics_enabled')], JSON_THROW_ON_ERROR));
     }
 
+    public static function hotelScopeKey(Company $company, User $actor, ?int $branch): ?string
+    {
+        if (in_array($company->status, ['suspended', 'rejected', 'pending'], true)
+            || !HotelAccessService::canFrontDesk($actor)) return null;
+        $base = self::scopeKey($company, $actor, $branch);
+        if ($base === null || !PosFeatureService::moduleAvailable($company, 'rooms')) return null;
+
+        return hash('sha256', 'hotel-folio:'.$base);
+    }
+
     public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch, string $source = 'fbr-sales'): ?string
     {
         PosFeatureService::flushGateCaches();
@@ -240,7 +250,8 @@ final class PosReconciliationArchive
         $explicitBranch = isset($filters['branch_id']) ? (int) $filters['branch_id'] : null;
         $currentScope = !$company || !$actor ? null : (in_array($job->source, ['fbr-sales', 'fbr-tax'], true)
             ? self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source)
-            : self::scopeKey($company, $actor, $branch));
+            : ($job->source === 'hotel-folio' ? self::hotelScopeKey($company, $actor, $branch)
+                : self::scopeKey($company, $actor, $branch)));
 
         return $currentScope !== null && hash_equals($job->scope_key, $currentScope);
     }
@@ -263,6 +274,7 @@ final class PosReconciliationArchive
             'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status, 'source' => $report->source,
             'source_basis' => match ($report->source) {
                 'sales' => 'Only sales rows allowed by the selected tab and scope. Deleted detail is not reconstructed.',
+                'hotel-folio' => 'Hotel invoice and stay report; payment figures repeat by stay and exclude deposits.',
                 'fbr-tax' => 'Standalone FBR POS rate and status summary only; not a list of invoices.',
                 'fbr-sales' => 'Standalone FBR POS sales report scope; no archived rows reconstructed.',
                 'pra-tax' => 'Only tax detail rows within the selected stream, branch and exact saved rate filters.',

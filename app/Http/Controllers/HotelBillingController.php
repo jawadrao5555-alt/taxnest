@@ -155,6 +155,27 @@ class HotelBillingController extends PosController
         $this->prepare($request);
         if ($r = $this->planGate('reports_enabled')) return $r;
 
+        // Preserve the direct-download upper ID chosen before the response starts.
+        $upper = (int) $this->hotelReportQuery($request, $this->stream, $request->filled('tax_rate'), filterPayment: false)
+            ->reorder()->max('pos_transactions.id');
+
+        return response()->streamDownload(function () use ($request, $upper) {
+            $f = fopen('php://output', 'w');
+            try {
+                fwrite($f, "\xEF\xBB\xBF");
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $f, $upper) {
+                    foreach ($this->hotelFolioArchiveRows($request, upper: $upper) as $row) {
+                        if (fputcsv($f, $row, ',', '"', '') === false) throw new \RuntimeException('Cannot write full Hotel invoice report.');
+                    }
+                });
+            } finally {
+                fclose($f);
+            }
+        }, 'Hotel_Bills_'.now()->format('Ymd_His').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function hotelFolioArchiveRows(Request $request, bool $typed = false, ?int $upper = null): \Generator
+    {
         // Preserve the same company, branch, stream, cashier and hotel-link
         // predicates. Apply payment-state to each authorized page instead of
         // loading all invoices and building an unbounded whereIn ID list.
@@ -162,75 +183,137 @@ class HotelBillingController extends PosController
         $paymentState = $request->filled('payment_state') ? (string) $request->input('payment_state') : null;
         [$typeReady, $returnsOnly] = $this->taxReportNettingExprs($request);
         $query = $this->hotelReportQuery($request, $this->stream, $rate !== null, filterPayment: false);
-        $upper = (clone $query)->reorder()->max('pos_transactions.id');
+        $upper ??= (clone $query)->reorder()->max('pos_transactions.id');
         $query->where('pos_transactions.id', '<=', $upper ?? 0)->reorder()
             ->orderByRaw('CASE WHEN pos_transactions.created_at IS NULL THEN 1 ELSE 0 END ASC')
             ->orderByDesc('pos_transactions.created_at')
             ->orderByDesc('pos_transactions.id');
 
-        return response()->streamDownload(function () use ($query, $rate, $paymentState, $typeReady, $returnsOnly) {
-            $f = fopen('php://output', 'w');
-            $directory = app(HotelBillingDirectory::class);
-            $write = fn (array $fields) => fputcsv($f, $fields, ',', '"', '');
-            $money = fn ($amount) => number_format((float) $amount, 2, '.', '');
-            $safe = function ($value) {
-                $text = (string) $value;
-                return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $text) ? "'".$text : $text;
-            };
-            try {
-                fwrite($f, "\xEF\xBB\xBF");
-                $write(['Invoice', 'Type', 'Date', 'Stay', 'Guest', 'Room', 'Payment Method', 'PRA Fiscal Number', 'PRA Status', 'Tax Base', 'Tax', 'Total', 'Stay Paid (net refunds)', 'Stay Due (cash estimate)']);
-                $last = null;
-                $netTax = $netTotal = 0;
-                do {
-                    $page = clone $query;
-                    if ($last !== null) {
-                        $stamp = $last->getRawOriginal('created_at');
-                        $page->where(function ($next) use ($stamp, $last) {
-                            if ($stamp === null) {
-                                $next->whereNull('pos_transactions.created_at')->where('pos_transactions.id', '<', $last->id);
-                            } else {
-                                $next->where('pos_transactions.created_at', '<', $stamp)
-                                    ->orWhere(fn ($tied) => $tied->where('pos_transactions.created_at', $stamp)->where('pos_transactions.id', '<', $last->id))
-                                    ->orWhereNull('pos_transactions.created_at');
-                            }
-                        });
+        $directory = app(HotelBillingDirectory::class);
+        $money = fn ($amount) => $typed ? round((float) $amount, 2) : number_format((float) $amount, 2, '.', '');
+        $safe = function ($value) {
+            $text = (string) $value;
+            return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $text) ? "'".$text : $text;
+        };
+        yield ['Invoice', 'Type', 'Date', 'Stay', 'Guest', 'Room', 'Payment Method', 'PRA Fiscal Number', 'PRA Status', 'Tax Base', 'Tax', 'Total', 'Stay Paid (net refunds)', 'Stay Due (cash estimate)'];
+        $last = null;
+        $netBase = $netTax = $netTotal = $scanned = $matched = 0;
+        $expected = (clone $query)->reorder()->count();
+        do {
+            $page = clone $query;
+            if ($last !== null) {
+                $stamp = $last->getRawOriginal('created_at');
+                $page->where(function ($next) use ($stamp, $last) {
+                    if ($stamp === null) {
+                        $next->whereNull('pos_transactions.created_at')->where('pos_transactions.id', '<', $last->id);
+                    } else {
+                        $next->where('pos_transactions.created_at', '<', $stamp)
+                            ->orWhere(fn ($tied) => $tied->where('pos_transactions.created_at', $stamp)->where('pos_transactions.id', '<', $last->id))
+                            ->orWhereNull('pos_transactions.created_at');
                     }
-                    $bills = $page->limit(250)->get();
-                    $stayRows = $bills->isEmpty() ? [] : $directory->describe($bills)['rows'];
-                    $itemValues = $rate === null ? [] : $this->getItemLevelValuesForTransactions($bills, $rate);
-                    foreach ($bills as $t) {
-                        $last = $t;
-                        $row = $stayRows[$t->id] ?? null;
-                        if (!$this->matchesPaymentState($row, $paymentState)) continue;
-                        $return = $typeReady && $t->transaction_type === 'return';
-                        $sign = $return && !$returnsOnly ? -1 : 1;
-                        $iv = $itemValues[$t->id] ?? null;
-                        $base = $rate !== null ? ($iv['item_subtotal'] ?? 0) : $t->subtotal - $t->discount_amount;
-                        $tax = $rate !== null ? ($iv['item_tax'] ?? 0) : $t->tax_amount;
-                        $total = $rate !== null ? $base + $tax : $t->total_amount;
-                        // Footer reconciles to the two exported monetary columns.
-                        $signedTax = $money($sign * $tax);
-                        $signedTotal = $money($sign * $total);
-                        $netTax += (int) round((float) $signedTax * 100);
-                        $netTotal += (int) round((float) $signedTotal * 100);
-                        $write([$safe($t->invoice_number), $return ? 'Credit Note' : 'Sale', $t->created_at?->format('Y-m-d H:i') ?? '',
-                            $safe($row['stay']->stay_number ?? ''), $safe($row['stay']->guest_name ?? $t->customer_name),
-                            $safe($row['stay']->room?->room_number ?? ''), $safe(\App\Support\PosPaymentLabels::label($t->payment_method)),
-                            $safe($t->pra_invoice_number ?? ''), $safe($t->pra_status ?? 'local'),
-                            $money($sign * $base), $signedTax, $signedTotal,
-                            isset($row['money']) ? $money($row['money']['paid']) : '',
-                            isset($row['money']) ? $money($row['money']['balance']) : '']);
-                    }
-                } while ($bills->count() === 250);
-                $write([]);
-                $write(['Filtered net total', $money($netTotal / 100)]);
-                $write(['Filtered net tax', $money($netTax / 100)]);
-                $write(['Stay payment columns repeat for the same stay; do not add invoice rows. Security deposits are excluded.']);
-            } finally {
-                fclose($f);
+                });
             }
-        }, 'Hotel_Bills_'.now()->format('Ymd_His').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+            $bills = $page->limit(250)->get();
+            $stayRows = $bills->isEmpty() ? [] : $directory->describe($bills)['rows'];
+            $itemValues = $rate === null ? [] : $this->getItemLevelValuesForTransactions($bills, $rate);
+            foreach ($bills as $t) {
+                $last = $t;
+                ++$scanned;
+                $row = $stayRows[$t->id] ?? null;
+                if (!$this->matchesPaymentState($row, $paymentState)) continue;
+                ++$matched;
+                $return = $typeReady && $t->transaction_type === 'return';
+                $sign = $return && !$returnsOnly ? -1 : 1;
+                $iv = $itemValues[$t->id] ?? null;
+                if ($rate !== null && $iv === null) throw new \RuntimeException('A rate-filtered Hotel bill has no matching lines.');
+                $base = $rate !== null ? ($iv['item_subtotal'] ?? 0) : $t->subtotal - $t->discount_amount;
+                $tax = $rate !== null ? ($iv['item_tax'] ?? 0) : $t->tax_amount;
+                $total = $rate !== null ? $base + $tax : $t->total_amount;
+                // Footer reconciles to the two exported monetary columns.
+                $signedBase = $money($sign * $base);
+                $netBase += (int) round((float) $signedBase * 100);
+                $signedTax = $money($sign * $tax);
+                $signedTotal = $money($sign * $total);
+                $netTax += (int) round((float) $signedTax * 100);
+                $netTotal += (int) round((float) $signedTotal * 100);
+                yield [$safe($t->invoice_number), $return ? 'Credit Note' : 'Sale', $t->created_at?->format('Y-m-d H:i') ?? '',
+                    $safe($row['stay']->stay_number ?? ''), $safe($row['stay']->guest_name ?? $t->customer_name),
+                    $safe($row['stay']->room?->room_number ?? ''), $safe(\App\Support\PosPaymentLabels::label($t->payment_method)),
+                    $safe($t->pra_invoice_number ?? ''), $safe($t->pra_status ?? 'local'),
+                    $signedBase, $signedTax, $signedTotal,
+                    isset($row['money']) ? $money($row['money']['paid']) : '',
+                    isset($row['money']) ? $money($row['money']['balance']) : ''];
+            }
+        } while ($bills->count() === 250);
+        if ($scanned !== $expected) throw new \RuntimeException('Hotel bill count changed inside the report snapshot.');
+        yield [];
+        yield ['Filtered net total', $money($netTotal / 100)];
+        yield ['Filtered net value', $money($netBase / 100)];
+        yield ['Exported detail rows', $matched];
+        yield ['Filtered net tax', $money($netTax / 100)];
+        yield ['Stay payment columns repeat for the same stay; do not add invoice rows. Security deposits are excluded.'];
+    }
+
+    protected function archiveRoutePrefix(): string
+    {
+        return 'pos.hotel.folio-archive';
+    }
+
+    private function hotelArchiveActor(): array
+    {
+        abort_unless(\Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE), 503);
+        $actor = auth('pos')->user();
+        abort_unless($actor && (int) $actor->company_id === (int) app('currentCompanyId'), 403);
+        $company = Company::findOrFail($actor->company_id);
+        $branch = $this->taxReportBranchId();
+        $key = \App\Services\PosReconciliationArchive::hotelScopeKey($company, $actor, $branch);
+        abort_if($key === null, 403);
+        return [$company, $actor, $branch, $key];
+    }
+
+    public function createReconciliationArchive(Request $request)
+    {
+        $this->prepare($request);
+        if ($r = $this->planGate('reports_enabled')) return $r;
+        [$company, $actor, $branch, $key] = $this->hotelArchiveActor();
+        $dates = $request->validate([
+            'date_from' => ['required', 'date_format:Y-m-d'],
+            'date_to' => ['required', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'bill_type' => ['nullable', 'in:sales,returns'],
+            'payment_method' => ['nullable', 'string', 'max:64'],
+        ]);
+        $filters = $request->only(['room', 'invoice', 'customer', 'pra_status', 'bill_type', 'payment_state', 'payment_method', 'tax_rate']);
+        // Explicit dates override any quick period, and locked stream matches canonical prepare().
+        $capture = Request::create('/pos/hotel/folios/csv', 'GET', $filters + [
+            'date_from' => $dates['date_from'], 'date_to' => $dates['date_to'], 'period' => 'all', 'stream' => $this->stream,
+        ]);
+        $id = \App\Services\PosReconciliationArchive::capture([
+            'company_id' => $company->id, 'actor_id' => $actor->id, 'branch_id' => $branch, 'scope_key' => $key,
+            'date_from' => $dates['date_from'], 'date_to' => $dates['date_to'], 'tab' => $this->stream,
+            'source' => 'hotel-folio', 'cashier_scope' => 'hotel-front-desk',
+            'filters' => json_encode($filters, JSON_THROW_ON_ERROR),
+            'source_complete' => true, 'gap_count' => 0,
+        ], function (callable $emit) use ($capture) {
+            \App\Services\PosFinancialHistory::consistentReportRead(function () use ($capture, $emit) {
+                foreach ($this->hotelFolioArchiveRows($capture, typed: true) as $row) $emit($row);
+            });
+        });
+        try {
+            if (config('queue.default') !== 'sync') \App\Jobs\BuildPosReconciliationArchive::dispatch($id);
+        } catch (\Throwable $error) {
+            report($error);
+        }
+        return redirect()->route($this->archiveRoutePrefix().'.status', $id);
+    }
+
+    protected function scopedReconciliationArchive(string $archive): object
+    {
+        [$company, $actor, , $key] = $this->hotelArchiveActor();
+        $row = \Illuminate\Support\Facades\DB::table(\App\Services\PosReconciliationArchive::TABLE)
+            ->where('id', $archive)->where('company_id', $company->id)->where('actor_id', $actor->id)
+            ->where('source', 'hotel-folio')->where('expires_at', '>', now())->first();
+        abort_unless($row && hash_equals($row->scope_key, $key), 404);
+        return $row;
     }
 
     /**

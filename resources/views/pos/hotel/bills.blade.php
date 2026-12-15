@@ -4,6 +4,16 @@
     <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div><h1 class="text-2xl font-bold">{{ __('hotel_billing.title') }}</h1><p class="text-sm text-gray-500 mt-1">{{ $dateLabel }}</p></div>
         <div class="flex gap-2">
+                @if(request()->filled('date_from') && request()->filled('date_to') && \Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+                    <form method="POST" action="{{ route('pos.hotel.folio-archive.create') }}">
+                        @csrf
+                        <input type="hidden" name="stream" value="{{ $stream }}">
+                        @foreach(request()->only(['date_from', 'date_to', 'room', 'invoice', 'customer', 'pra_status', 'bill_type', 'payment_state', 'payment_method', 'tax_rate']) as $name => $value)
+                            @if(is_scalar($value)) <input type="hidden" name="{{ $name }}" value="{{ $value }}"> @endif
+                        @endforeach
+                        <button class="rounded-lg border px-4 py-2 text-sm font-semibold">{{ __('pos_history.archive_create') }}</button>
+                    </form>
+                @endif
             <a class="rounded-lg bg-emerald-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.csv', array_merge(request()->query(), ['stream' => $stream])) }}">{{ __('pos.download_csv') }}</a>
 
             <a class="rounded-lg bg-indigo-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->except('page'), ['stream' => $stream, 'summary' => 1])) }}">{{ __('pos.tr_summary_title') }} · PDF</a>

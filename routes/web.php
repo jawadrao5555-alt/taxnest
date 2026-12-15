@@ -1220,6 +1220,17 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::patch('/guests/{id}', [HotelController::class, 'updateGuest'])->whereNumber('id')->name('pos.hotel.guests.update');
         Route::delete('/guests/{id}', [HotelController::class, 'deleteGuest'])->whereNumber('id')->name('pos.hotel.guests.delete');
         Route::get('/folios', [HotelController::class, 'folios'])->name('pos.hotel.folios');
+        Route::prefix('/folios/archives')->name('pos.hotel.folio-archive.')
+            ->controller(\App\Http\Controllers\HotelBillingController::class)->group(function () {
+                Route::post('/', 'createReconciliationArchive')->middleware('throttle:3,1')->name('create');
+                Route::get('/{archive}', 'reconciliationArchiveStatus')->whereUuid('archive')->name('status');
+                Route::post('/{archive}/advance', 'advanceReconciliationArchive')->whereUuid('archive')->middleware('throttle:6,1')->name('advance');
+                Route::get('/{archive}/manifest', 'reconciliationArchiveManifest')->whereUuid('archive')->name('manifest');
+                Route::get('/{archive}/download/{part?}', 'downloadReconciliationArchive')->whereUuid('archive')->whereNumber('part')->name('download');
+                Route::post('/{archive}/package', 'prepareReconciliationPackage')->whereUuid('archive')->middleware('throttle:3,1')->name('package.prepare');
+                Route::get('/{archive}/package/{format}', 'downloadReconciliationPackage')->whereUuid('archive')
+                    ->whereIn('format', ['xlsx', 'zip'])->name('package.download');
+            });
         Route::get('/folios/csv', [\App\Http\Controllers\HotelBillingController::class, 'csv'])->name('pos.hotel.folios.csv');
         Route::get('/folios/pdf', [\App\Http\Controllers\HotelBillingController::class, 'pdf'])->name('pos.hotel.folios.pdf');
         Route::post('/folios/paid-print-snapshots', [\App\Http\Controllers\HotelBillingController::class, 'createPaidPrintSnapshot'])

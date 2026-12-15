@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'saved_report_preset' => 'برانچ رپورٹ کا محفوظ انداز',
+    'save_report_preset' => 'برانچ رپورٹ کے انداز کا نیا ورژن محفوظ کریں',
     'worklist_transport' => 'راستے میں',
     'dispatch' => 'نمونہ بھیجیں',
     'receive' => 'وصولی کی تصدیق کریں',

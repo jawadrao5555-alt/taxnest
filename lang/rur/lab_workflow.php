@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'saved_report_preset' => 'Save shuda branch report preset',
+    'save_report_preset' => 'Branch preset ka version save karein',
     'worklist_transport' => 'Raaste mein',
     'dispatch' => 'Sample bhejein',
     'receive' => 'Wasooli ki tasdeeq karein',

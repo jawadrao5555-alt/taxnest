@@ -1311,6 +1311,89 @@ class HealthLabWorkflowTest extends TestCase
         ]);
     }
 
+    public function test_saved_report_preset_versions_are_immutable_branch_scoped_and_never_change_results(): void
+    {
+        $company = $this->makeWorkspace('lab', 'LAB-REPORT-PRESETS');
+        $branch = Branch::create(['company_id' => $company->id, 'name' => 'Preset branch', 'is_active' => true]);
+        $remote = Branch::create(['company_id' => $company->id, 'name' => 'Other branch', 'is_active' => true]);
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $technician = $this->staff($company, 'health_lab_tech');
+        $verifier = $this->staff($company, 'health_lab_supervisor');
+        DB::table('branch_user')->insert([
+            ['branch_id' => $branch->id, 'user_id' => $technician->id],
+            ['branch_id' => $branch->id, 'user_id' => $verifier->id],
+        ]);
+        $patient = $this->patient($company, 'PRESET-LOCAL', $branch);
+        $remotePatient = $this->patient($company, 'PRESET-REMOTE', $remote);
+        $this->actingAs($owner, 'health')->post(route('health.lab.catalogue.store'), [
+            'code' => 'preset-test', 'name' => 'Synthetic private test', 'price' => '10.00', 'is_active' => true,
+        ])->assertRedirect(route('health.lab.catalogue'));
+        $test = HealthLabTest::query()->sole();
+        foreach ([[$patient, $branch], [$remotePatient, $remote]] as [$subject, $location]) {
+            $this->post(route('health.lab.orders.store'), [
+                'patient_id' => $subject->id, 'branch_id' => $location->id,
+                'test_ids' => [$test->id], 'request_key' => (string) Str::uuid(),
+            ])->assertRedirect();
+        }
+
+        $order = HealthLabOrder::query()->where('branch_id', $branch->id)->sole();
+        $remoteOrder = HealthLabOrder::query()->where('branch_id', $remote->id)->sole();
+        $orderUrl = route('health.lab.orders.show', $order);
+        $save = route('health.lab.orders.report-preset', $order);
+        $report = route('health.lab.orders.report', $order);
+        $v1 = ['expected_version' => 0, 'layout' => 'compact', 'accent' => 'teal'];
+        $this->actingAs($technician, 'health')->postJson($save, $v1)->assertForbidden();
+        $this->actingAs($owner, 'health')->post($save, $v1)->assertRedirect($orderUrl);
+        $this->post($save, $v1)->assertRedirect($orderUrl);
+        $this->assertDatabaseCount('health_lab_report_preset_versions', 1);
+        $this->postJson($save, array_replace($v1, ['accent' => 'navy']))
+            ->assertUnprocessable()->assertJsonValidationErrors('expected_version');
+        $this->post($save, ['expected_version' => 1, 'layout' => 'large', 'accent' => 'navy'])
+            ->assertRedirect($orderUrl);
+        $presets = DB::table('health_lab_report_preset_versions')->orderBy('version')->get();
+        $this->assertCount(2, $presets);
+        $this->assertSame('compact', $presets[0]->layout);
+        $this->assertSame('teal', $presets[0]->accent);
+        $this->assertSame('large', $presets[1]->layout);
+        $this->assertSame('navy', $presets[1]->accent);
+        $firstId = (int) $presets[0]->id;
+        $this->getJson($report.'?preset_version_id='.$firstId)->assertNotFound();
+        $item = $order->items()->sole();
+        $specimenId = $item->specimens()->sole()->id;
+        $args = [$order, $item];
+        $this->actingAs($technician, 'health')->post(route('health.lab.orders.collect', $args), [
+            'specimen_id' => $specimenId,
+        ])->assertRedirect($orderUrl);
+        $this->post(route('health.lab.orders.result', $args), [
+            'specimen_id' => $specimenId, 'expected_revision' => 0, 'expected_version' => 0, 'value' => 'Unchanged clinical result',
+        ])->assertRedirect($orderUrl);
+        $result = $item->results()->sole();
+        $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', $args), [
+            'result_id' => $result->id, 'result_version' => $result->version,
+        ])->assertRedirect($orderUrl);
+        $this->get($orderUrl)->assertOk()->assertSee('Saved branch report preset');
+        $this->get($report.'?preset_version_id='.$firstId)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->getJson($report.'?preset_version_id='.$firstId.'&accent=navy')
+            ->assertUnprocessable()->assertJsonValidationErrors('preset_version_id');
+        $this->assertSame('Unchanged clinical result', $result->fresh()->value);
+        // A same-company user cannot select a version from a different branch.
+        try {
+            app(\App\Services\HealthLabReportPresets::class)->resolve($remoteOrder, $firstId);
+            $this->fail('A foreign branch version was readable.');
+        } catch (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException) {
+            $this->assertDatabaseCount('health_lab_results', 1);
+        }
+
+        $migration = require database_path('migrations/2027_01_02_130500_create_health_lab_report_preset_versions.php');
+        try {
+            $migration->down();
+            $this->fail('Rollback unexpectedly dropped saved report presets.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Retain saved laboratory report preset versions.', $exception->getMessage());
+        }
+        $this->assertDatabaseCount('health_lab_report_preset_versions', 2);
+    }
+
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company
     {
         $company = Company::create([

@@ -55,6 +55,9 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
         Route::get('/orders/{order}', [HealthLabOrderController::class, 'show'])->whereNumber('order')->name('orders.show');
         Route::get('/orders/{order}/report', [HealthLabOrderController::class, 'report'])
             ->whereNumber('order')->middleware('health.can:lab.report')->name('orders.report');
+        Route::post('/orders/{order}/report-preset', [HealthLabOrderController::class, 'saveReportPreset'])
+            ->whereNumber('order')->middleware(['health.can:lab.report', 'health.can:lab.catalogue.manage', HealthSubscriptionLock::class])
+            ->name('orders.report-preset');
 
         Route::post('/orders/{order}/billing', [HealthLabOrderController::class, 'sendFeesToBilling'])
             ->whereNumber('order')->middleware(['health.module:accounts', 'health.can:billing.charge', HealthSubscriptionLock::class])

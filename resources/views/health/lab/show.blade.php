@@ -47,6 +47,34 @@
                             @endforeach
                             <button class="rounded-lg border px-3 py-2">{{ __('lab_workflow.open_report') }}</button>
                         </form>
+                        @if($reportPresets->isNotEmpty())
+                            <form method="GET" action="{{ route('health.lab.orders.report', $order) }}" class="mt-2 flex flex-wrap items-end gap-2">
+                                <label>{{ __('lab_workflow.saved_report_preset') }}
+                                    <select name="preset_version_id" class="block rounded-lg dark:bg-gray-800">
+                                        @foreach($reportPresets as $preset)
+                                            <option value="{{ $preset->id }}">v{{ $preset->version }} · {{ __('lab_workflow.'.$preset->layout) }} · {{ __('lab_workflow.'.$preset->accent) }}</option>
+                                        @endforeach
+                                    </select>
+                                </label>
+                                <button class="rounded-lg border px-3 py-2">{{ __('lab_workflow.open_report') }}</button>
+                            </form>
+                        @endif
+                        @if($order->branch_id && in_array('lab.catalogue.manage', $caps, true))
+                            <form method="POST" action="{{ route('health.lab.orders.report-preset', $order) }}" class="mt-2 flex flex-wrap items-end gap-2">
+                                @csrf
+                                <input type="hidden" name="expected_version" value="{{ $reportPresets->first()?->version ?? 0 }}">
+                                @foreach(['layout' => ['standard','compact','large'], 'accent' => ['plain','teal','navy']] as $field => $options)
+                                    <label>{{ __('lab_workflow.'.$field) }}
+                                        <select name="{{ $field }}" class="block rounded-lg dark:bg-gray-800">
+                                            @foreach($options as $option)
+                                                <option value="{{ $option }}" @selected(($reportPresets->first()?->$field) === $option)>{{ __('lab_workflow.'.$option) }}</option>
+                                            @endforeach
+                                        </select>
+                                    </label>
+                                @endforeach
+                                <button class="rounded-lg border px-3 py-2">{{ __('lab_workflow.save_report_preset') }}</button>
+                            </form>
+                        @endif
                     </details>
                 @endif
             </div>

@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'saved_report_preset' => 'Saved branch report preset',
+    'save_report_preset' => 'Save branch preset version',
     'worklist_transport' => 'In transit',
     'dispatch' => 'Dispatch sample',
     'receive' => 'Confirm receipt',

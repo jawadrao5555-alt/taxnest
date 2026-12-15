@@ -174,6 +174,55 @@ class DiWhtReportStreamingTest extends TestCase
         }
     }
 
+    public function test_di_artifact_keeps_draft_and_production_origins_separate_and_revokes_inactive_tenant(): void
+    {
+        Schema::create('companies', function (Blueprint $t) {
+            $t->id(); $t->string('product_type'); $t->string('company_status');
+            $t->string('status'); $t->boolean('onboarding_completed'); $t->boolean('is_internal_account');
+            $t->softDeletes();
+        });
+        Schema::create('users', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->string('role'); $t->boolean('is_active');
+        });
+        DB::table('companies')->insert([
+            'id' => 1, 'product_type' => 'di', 'company_status' => 'active', 'status' => 'approved',
+            'onboarding_completed' => true, 'is_internal_account' => false,
+        ]);
+        DB::table('users')->insert(['id' => 7, 'company_id' => 1, 'role' => 'company_admin', 'is_active' => true]);
+        $this->actingAs(\App\Models\User::findOrFail(7), 'web');
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        DB::table('invoices')->insert([
+            $this->invoice(['buyer_name' => 'Production row']),
+            $this->invoice(['buyer_name' => 'Archived production', 'fiscal_submission_environment' => null, 'source' => 'archive_import']),
+            $this->invoice(['buyer_name' => 'Sandbox row', 'fiscal_submission_environment' => 'sandbox']),
+            $this->invoice(['buyer_name' => 'Draft row', 'status' => 'draft']),
+            $this->invoice(['buyer_name' => 'Other tenant', 'company_id' => 2]),
+        ]);
+        $controller = new \App\Http\Controllers\DiReportArchiveController();
+        $table = \App\Services\PosReconciliationArchive::TABLE;
+        foreach (['di-wht' => 'production', 'di-annual' => 'draft'] as $source => $status) {
+            $controller->createReconciliationArchive(Request::create('/reports/archives', 'POST', [
+                'source' => $source, 'status' => $status, 'view' => 'partywise',
+            ] + ($source === 'di-wht' ? ['from_date' => '2025-01-01', 'to_date' => '2025-01-31'] : ['year' => '2025'])));
+            $id = DB::table($table)->where('source', $source)->value('id');
+            $controller->advanceReconciliationArchive($id);
+            $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+            $this->assertSame($status, $manifest['filters']['status']);
+            $csv = file_get_contents(\App\Services\PosReconciliationArchive::file($id));
+            $this->assertStringContainsString($status === 'draft' ? 'Draft row' : 'Production row', $csv);
+            if ($status === 'production') $this->assertStringContainsString('Archived production', $csv);
+            $this->assertStringNotContainsString($status === 'draft' ? 'Production row' : 'Draft row', $csv);
+            $this->assertStringNotContainsString('Sandbox row', $csv);
+            $this->assertStringNotContainsString('Other tenant', $csv);
+        }
+        DB::table('companies')->where('id', 1)->update(['company_status' => 'suspended']);
+        $this->assertFalse(\App\Services\PosReconciliationArchive::authorized(DB::table($table)->where('id', $id)->first()));
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $controller->downloadReconciliationArchive($id);
+    }
+
     public function test_print_parts_keep_exact_di_group_scope_and_continuation(): void
     {
         foreach (array_chunk(range(1, 202), 50) as $batch) {

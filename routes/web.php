@@ -747,6 +747,17 @@ Route::middleware(['auth', 'company', 'rate_limit_company', 'company.approval'])
     Route::get('/compliance/certificate', [ComplianceCertificateController::class, 'generate'])->name('compliance.certificate');
     Route::get('/compliance/risk-report', [RiskReportController::class, 'show'])->name('compliance.risk-report');
 
+    Route::prefix('/reports/archives')->name('reports.archive.')
+        ->controller(\App\Http\Controllers\DiReportArchiveController::class)->group(function () {
+            Route::post('/', 'createReconciliationArchive')->middleware('throttle:3,1')->name('create');
+            Route::get('/{archive}', 'reconciliationArchiveStatus')->whereUuid('archive')->name('status');
+            Route::post('/{archive}/advance', 'advanceReconciliationArchive')->whereUuid('archive')->middleware('throttle:6,1')->name('advance');
+            Route::get('/{archive}/manifest', 'reconciliationArchiveManifest')->whereUuid('archive')->name('manifest');
+            Route::get('/{archive}/download/{part?}', 'downloadReconciliationArchive')->whereUuid('archive')->whereNumber('part')->name('download');
+            Route::post('/{archive}/package', 'prepareReconciliationPackage')->whereUuid('archive')->middleware('throttle:3,1')->name('package.prepare');
+            Route::get('/{archive}/package/{format}', 'downloadReconciliationPackage')->whereUuid('archive')
+                ->whereIn('format', ['xlsx', 'zip'])->name('package.download');
+        });
     Route::get('/reports/wht', [WhtReportController::class, 'index'])->name('reports.wht');
     Route::get('/reports/wht/download', [WhtReportController::class, 'downloadWht'])->name('reports.wht.download');
     Route::get('/reports/wht/pdf', [WhtReportController::class, 'pdfWht'])->name('reports.wht.pdf');

@@ -53,6 +53,22 @@ final class PosReconciliationArchive
             $actor->isPosAdmin(), $actor->isPosCashier(), PosFeatureService::planAllows($company, 'analytics_enabled')], JSON_THROW_ON_ERROR));
     }
 
+    public static function diScopeKey(Company $company, User $actor, string $source, string $status): ?string
+    {
+        // CompanyIsolation + CheckCompanyApproval, restricted to the explicit
+        // DI product for persisted customer data. Canonical DI reports are
+        // company-wide, irrespective of the active branch widget.
+        if ($company->product_type !== 'di' || $company->company_status !== 'active'
+            || in_array($company->status, ['pending', 'suspended', 'rejected'], true)
+            || (!$company->onboarding_completed && !$company->is_internal_account)
+            || !$actor->is_active || (int) $actor->company_id !== (int) $company->id
+            || !in_array($source, ['di-wht', 'di-annual'], true)
+            || !in_array($status, ['production', 'draft'], true)) {
+            return null;
+        }
+        return hash('sha256', json_encode([$source, $status, $company->id, $actor->id, $actor->role], JSON_THROW_ON_ERROR));
+    }
+
     public static function hotelScopeKey(Company $company, User $actor, ?int $branch): ?string
     {
         if (in_array($company->status, ['suspended', 'rejected', 'pending'], true)
@@ -248,10 +264,13 @@ final class PosReconciliationArchive
         $branch = $job->branch_id === null ? null : (int) $job->branch_id;
         $filters = json_decode($job->filters ?? '[]', true, flags: JSON_THROW_ON_ERROR);
         $explicitBranch = isset($filters['branch_id']) ? (int) $filters['branch_id'] : null;
-        $currentScope = !$company || !$actor ? null : (in_array($job->source, ['fbr-sales', 'fbr-tax'], true)
-            ? self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source)
-            : ($job->source === 'hotel-folio' ? self::hotelScopeKey($company, $actor, $branch)
-                : self::scopeKey($company, $actor, $branch)));
+        $currentScope = !$company || !$actor ? null : match ($job->source) {
+            'fbr-sales', 'fbr-tax' => self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source),
+            'hotel-folio' => self::hotelScopeKey($company, $actor, $branch),
+            'di-wht', 'di-annual' => self::diScopeKey($company, $actor, $job->source, $job->tab),
+            'sales', 'pra-tax', 'reconciliation' => self::scopeKey($company, $actor, $branch),
+            default => null,
+        };
 
         return $currentScope !== null && hash_equals($job->scope_key, $currentScope);
     }
@@ -274,6 +293,8 @@ final class PosReconciliationArchive
             'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status, 'source' => $report->source,
             'source_basis' => match ($report->source) {
                 'sales' => 'Only sales rows allowed by the selected tab and scope. Deleted detail is not reconstructed.',
+                'di-wht' => 'DI withholding report grouped by the selected party view; production and drafts are separate.',
+                'di-annual' => 'DI annual report by month and optional party; production and drafts are separate.',
                 'hotel-folio' => 'Hotel invoice and stay report; payment figures repeat by stay and exclude deposits.',
                 'fbr-tax' => 'Standalone FBR POS rate and status summary only; not a list of invoices.',
                 'fbr-sales' => 'Standalone FBR POS sales report scope; no archived rows reconstructed.',

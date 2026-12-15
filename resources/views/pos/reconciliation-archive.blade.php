@@ -1,6 +1,7 @@
-<x-dynamic-component :component="in_array($report->source, ['fbr-sales', 'fbr-tax'], true) ? 'fbr-pos-layout' : 'pos-layout'">
+@php($isDi = in_array($report->source, ['di-wht', 'di-annual'], true))
+<x-dynamic-component :component="$isDi ? 'app-layout' : (in_array($report->source, ['fbr-sales', 'fbr-tax'], true) ? 'fbr-pos-layout' : 'pos-layout')">
     <main class="max-w-3xl mx-auto p-6 space-y-4">
-        <h1 class="text-xl font-bold">{{ match ($report->source) { 'sales', 'fbr-sales' => __('pos.sales_summary'), 'pra-tax', 'fbr-tax' => __('pos.tax_reports'), 'hotel-folio' => __('pos.sales_reports'), default => __('pos_history.archive_title') } }}</h1>
+        <h1 class="text-xl font-bold">{{ match ($report->source) { 'sales', 'fbr-sales' => __('pos.sales_summary'), 'pra-tax', 'fbr-tax' => __('pos.tax_reports'), 'hotel-folio' => __('pos.sales_reports'), 'di-wht' => 'DI withholding report', 'di-annual' => 'DI annual tax summary', default => __('pos_history.archive_title') } }}</h1>
         <p>{{ $report->date_from }} → {{ $report->date_to }} · {{ strtoupper($report->tab) }}</p>
         <p>{{ __('pos_history.archive_expiry', ['at' => $report->expires_at]) }}</p>
         @if(!$report->source_complete)
@@ -51,6 +52,6 @@
             @endif
             <a class="underline" href="{{ route($archivePrefix.'.status', $report->id) }}">{{ __('pos_history.archive_refresh') }}</a>
         @endif
-        <a class="underline" href="{{ route(in_array($report->source, ['fbr-sales', 'fbr-tax'], true) ? ($report->source === 'fbr-tax' ? 'fbrpos.tax-reports' : 'fbrpos.reports') : ($report->source === 'hotel-folio' ? 'pos.hotel.folios' : 'pos.reports')) }}">{{ __('pos_history.title') }}</a>
+        <a class="underline" href="{{ route($isDi ? ($report->source === 'di-wht' ? 'reports.wht' : 'reports.tax-summary') : (in_array($report->source, ['fbr-sales', 'fbr-tax'], true) ? ($report->source === 'fbr-tax' ? 'fbrpos.tax-reports' : 'fbrpos.reports') : ($report->source === 'hotel-folio' ? 'pos.hotel.folios' : 'pos.reports'))) }}">{{ __('pos_history.title') }}</a>
     </main>
 </x-dynamic-component>

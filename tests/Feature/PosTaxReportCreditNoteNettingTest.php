@@ -698,12 +698,16 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         DB::table('fbr_pos_transactions')->insert(array_replace($sale, [
             'invoice_number' => 'R-1', 'transaction_type' => 'return', 'tax_rate' => 0,
         ]));
-        $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', [
+        $created = $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', [
             'source' => 'fbr-tax', 'from' => $old, 'to' => $old,
         ]));
         $taxId = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('source', 'fbr-tax')->value('id');
+        $this->assertSame(route('fbrpos.sales-archive.status', $taxId), $created->getTargetUrl());
         $controller->advanceReconciliationArchive($taxId);
-        $taxCsv = file_get_contents(\App\Services\PosReconciliationArchive::file($taxId));
+        $download = $controller->downloadReconciliationArchive($taxId);
+        $this->assertStringContainsString('FBR-Tax-Summary-', $download->headers->get('Content-Disposition'));
+        $this->assertTrue($download->headers->hasCacheControlDirective('private'));
+        $taxCsv = file_get_contents($download->getFile()->getPathname());
         $this->assertStringContainsString('"Bill Total (PKR)",5500', $taxCsv);
         $this->assertStringContainsString('Unknown,501,5010,501,5511', $taxCsv);
         $this->assertStringContainsString("0,0,-10,-1,-11", $taxCsv);

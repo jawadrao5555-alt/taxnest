@@ -83,7 +83,7 @@ final class FbrSalesArchiveController extends PosController
         abort_unless($row, 404);
         $filters = json_decode($row->filters ?? '[]', true, flags: JSON_THROW_ON_ERROR);
         $explicit = isset($filters['branch_id']) ? (int) $filters['branch_id'] : null;
-        $key = PosReconciliationArchive::fbrSalesScopeKey($company, $actor, $branch, $explicit);
+        $key = PosReconciliationArchive::fbrSalesScopeKey($company, $actor, $branch, $explicit, $row->source);
         abort_unless($key !== null && hash_equals($row->scope_key, $key), 404);
 
         return $row;

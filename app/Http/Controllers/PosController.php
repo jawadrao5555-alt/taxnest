@@ -7868,7 +7868,8 @@ class PosController extends Controller
     public function reconciliationArchiveStatus(string $archive)
     {
         $report = $this->scopedReconciliationArchive($archive);
-        return response()->view('pos.reconciliation-archive', compact('report'))->header('Cache-Control', 'private, no-store');
+        $archivePrefix = $this->archiveRoutePrefix();
+        return response()->view('pos.reconciliation-archive', compact('report', 'archivePrefix'))->header('Cache-Control', 'private, no-store');
     }
 
     public function advanceReconciliationArchive(string $archive)
@@ -7879,7 +7880,7 @@ class PosController extends Controller
             \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
         }
 
-        return redirect()->route('pos.reconciliation-archive.status', $archive);
+        return redirect()->route($this->archiveRoutePrefix().'.status', $archive);
     }
 
     public function reconciliationArchiveManifest(string $archive)
@@ -7900,7 +7901,7 @@ class PosController extends Controller
             \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
         }
 
-        return redirect()->route('pos.reconciliation-archive.status', $archive);
+        return redirect()->route($this->archiveRoutePrefix().'.status', $archive);
     }
 
     public function downloadReconciliationPackage(string $archive, string $format)
@@ -7914,7 +7915,7 @@ class PosController extends Controller
         $path = \Illuminate\Support\Facades\Storage::disk('local')->path($base.'/reconciliation.'.$format);
         clearstatcache(true, $path);
         abort_unless(is_file($path) && filesize($path) === (int) $manifest[$format]['bytes'], 409, 'Package is unavailable or incomplete.');
-        return response()->download($path, (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to.'.'.$format, [
+        return response()->download($path, (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to.'.'.$format, [
             'Content-Type' => $format === 'zip' ? 'application/zip'
                 : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Cache-Control' => 'private, no-store',
@@ -7932,7 +7933,7 @@ class PosController extends Controller
         $sha = $part === null ? $report->sha256 : $parts[$part - 1]['sha256'];
         clearstatcache(true, $path);
         abort_unless(is_file($path) && filesize($path) === (int) $size, 409, 'Archive copy is unavailable or incomplete.');
-        $name = (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to
+        $name = (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to
             .($part === null ? '' : '-part-'.$part).'.csv';
         // BinaryFileResponse supports byte ranges and If-Range. The immutable
         // artifact has an ETag over all bytes and is never publicly cacheable.
@@ -7954,7 +7955,12 @@ class PosController extends Controller
         return [$company, $user, $branch, $scopeKey, $includeProducts];
     }
 
-    private function scopedReconciliationArchive(string $archive): object
+    protected function archiveRoutePrefix(): string
+    {
+        return 'pos.reconciliation-archive';
+    }
+
+    protected function scopedReconciliationArchive(string $archive): object
     {
         [$company, $user, , $scopeKey] = $this->reconciliationArchiveActor();
         $row = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $archive)

@@ -6440,59 +6440,53 @@ class FbrPosController extends Controller
                 : ['nullable', 'date_format:Y-m-d'],
             'branch_id' => ['nullable', 'integer', 'min:1'],
         ]);
-        $companyId = app('currentCompanyId');
         [$from, $to] = $this->resolveFbrReportRange($request, bounded: false);
-        $user = Auth::guard('fbrpos')->user();
+        $filename = 'FBR-Sales-' . $from->toDateString() . '-to-' . $to->toDateString() . '.csv';
 
-        $q = FbrPosTransaction::where('company_id', $companyId)
+        return response()->streamDownload(function () use ($request, $from, $to) {
+            $out = fopen('php://output', 'w');
+            try {
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $from, $to, $out) {
+                    foreach ($this->fbrSalesExportRows($request, $from, $to) as $row) {
+                        if (fputcsv($out, $row, ',', '"', '') === false) throw new \RuntimeException('Cannot write complete FBR Sales CSV.');
+                    }
+                });
+            } finally {
+                fclose($out);
+            }
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** Shared by the direct CSV and the guarded standalone FBR artifact route. */
+    public function fbrSalesExportRows(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, bool $typed = false): \Generator
+    {
+        $user = Auth::guard('fbrpos')->user();
+        $q = FbrPosTransaction::where('company_id', app('currentCompanyId'))
             ->where('created_at', '>=', $from)
             ->where('created_at', '<', $to->copy()->addDay()->startOfDay())
             ->with('creator:id,name');
         if ($user && in_array($user->pos_role ?? '', ['pos_cashier', 'local_viewer'], true)) {
             $q->where('created_by', $user->id);
         }
-        // Branch isolation, resolved SERVER-side: a requested branch must be
-        // accessible to THIS user (admin = all, manager = pivot branches,
-        // cashier = own branch only); with no explicit request the active
-        // branch context applies (legacy NULL rows stay visible, same
-        // convention as BranchContextService::applyToQuery everywhere else).
-        $branchCtx = app(\App\Services\BranchContextService::class);
-        if ($request->filled('branch_id')) {
-            $requestedBranch = (int) $request->branch_id;
-            abort_unless(!$user || $branchCtx->canAccess($requestedBranch), 403, __('pos.access_denied'));
-            $q->where('branch_id', $requestedBranch);
-        } else {
-            $branchCtx->applyToQuery($q);
+        $this->fbrReportBranchScope($request, $user)($q);
+
+        $upper = (clone $q)->max('id');
+        $q->where('id', '<=', $upper ?? 0);
+        $expected = (clone $q)->count();
+        $actual = 0;
+        $safe = static function ($value): string {
+            $text = (string) $value;
+            return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $text) ? "'".$text : $text;
+        };
+        $money = static fn ($n) => $n === null ? null : ($typed ? round((float) $n, 2) : $n);
+        yield ['Date', 'Invoice #', 'FBR Invoice #', 'Customer', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'FBR Status', 'Staff'];
+        foreach ($q->lazyById(500) as $t) {
+            ++$actual;
+            yield [$t->created_at->format('Y-m-d H:i'), $safe($t->invoice_number), $safe($t->fbr_invoice_number),
+                $safe($t->customer_name), $safe($t->payment_method), $money($t->subtotal), $money($t->discount_amount),
+                $money($t->tax_amount), $money($t->total_amount), $safe($t->fbr_status), $safe($t->creator?->name)];
         }
-
-        // Freeze the upper ID before streaming so newly inserted bills cannot
-        // extend a running export. Keyset pagination avoids offset drift.
-        $maxId = $q->max('id');
-        $q->where('id', '<=', $maxId ?? 0);
-
-        $filename = 'FBR-Sales-' . $from->toDateString() . '-to-' . $to->toDateString() . '.csv';
-        return response()->streamDownload(function () use ($q) {
-            $out = fopen('php://output', 'w');
-            fputcsv($out, ['Date', 'Invoice #', 'FBR Invoice #', 'Customer', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'FBR Status', 'Staff']);
-            $q->chunkById(500, function ($rows) use ($out) {
-                foreach ($rows as $t) {
-                    fputcsv($out, [
-                        $t->created_at->format('Y-m-d H:i'),
-                        $t->invoice_number,
-                        $t->fbr_invoice_number,
-                        $t->customer_name,
-                        $t->payment_method,
-                        $t->subtotal,
-                        $t->discount_amount,
-                        $t->tax_amount,
-                        $t->total_amount,
-                        $t->fbr_status,
-                        $t->creator->name ?? '',
-                    ]);
-                }
-            });
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        if ($actual !== $expected) throw new \RuntimeException('FBR Sales invoice count changed inside the export snapshot.');
     }
 
     // ═══════════════════════════════════════════════════════════════════

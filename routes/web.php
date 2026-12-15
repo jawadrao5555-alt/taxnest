@@ -2878,6 +2878,18 @@ Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval', \App\Ht
     Route::post('/bio-sync/quick-map', [\App\Http\Controllers\FbrPosBiometricController::class, 'quickMapPin'])->name('fbrpos.bio-sync.quick-map');
     // Unmapped PIN panel-banner dismiss — admin-only, normal fbrpos web middleware (CSRF).
     Route::post('/bio-sync/pin-alert/dismiss', [\App\Http\Controllers\FbrPosBiometricController::class, 'dismissPinAlert'])->name('fbrpos.bio-sync.dismiss-pin-alert');
+    Route::prefix('/reports/sales-archives')->name('fbrpos.sales-archive.')
+        ->controller(\App\Http\Controllers\FbrSalesArchiveController::class)->group(function () {
+            Route::post('/', 'createReconciliationArchive')->middleware('throttle:3,1')->name('create');
+            Route::get('/{archive}', 'reconciliationArchiveStatus')->whereUuid('archive')->name('status');
+            Route::post('/{archive}/advance', 'advanceReconciliationArchive')->whereUuid('archive')
+                ->middleware('throttle:6,1')->name('advance');
+            Route::get('/{archive}/manifest', 'reconciliationArchiveManifest')->whereUuid('archive')->name('manifest');
+            Route::get('/{archive}/download/{part?}', 'downloadReconciliationArchive')->whereUuid('archive')->whereNumber('part')->name('download');
+            Route::post('/{archive}/package', 'prepareReconciliationPackage')->whereUuid('archive')->middleware('throttle:3,1')->name('package.prepare');
+            Route::get('/{archive}/package/{format}', 'downloadReconciliationPackage')->whereUuid('archive')
+                ->whereIn('format', ['xlsx', 'zip'])->name('package.download');
+        });
     Route::get('/reports/export-csv', [FbrPosController::class, 'exportReportCsv'])->name('fbrpos.reports.export-csv');
 
     // 👥 Team management (FBR twin of /pos/team) — admin-only in controller.

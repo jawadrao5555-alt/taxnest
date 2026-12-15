@@ -52,8 +52,9 @@ final class PosReconciliationPackage
             try {
                 $zip = new ZipStream(outputStream: $out, defaultCompressionMethod: CompressionMethod::STORE, sendHttpHeaders: false);
                 $zip->addFile('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT));
-                $zip->addFileFromPath('reconciliation.csv', $csv);
-                $zip->addFileFromPath('reconciliation.xlsx', $workbook);
+                $baseName = $job->source === 'sales' ? 'sales' : 'reconciliation';
+                $zip->addFileFromPath($baseName.'.csv', $csv);
+                $zip->addFileFromPath($baseName.'.xlsx', $workbook);
                 $zip->finish();
                 if (!fflush($out)) throw new \RuntimeException('Cannot flush complete ZIP export.');
             } finally {

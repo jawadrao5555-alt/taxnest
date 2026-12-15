@@ -7648,7 +7648,7 @@ class PosController extends Controller
         $user = auth('pos')->user();
         $isCashier = ($user->pos_role ?? 'pos_admin') === 'pos_cashier';
         $tab = $this->salesReportTab($request, $user);
-        $cashierFilter = $request->get('cashier', 'all');
+        $cashierFilter = (string) ($request->get('cashier') ?: 'all');
 
         // Owner rule (5 Aug 2026): a cashier ALWAYS sees only their own sales
         // in reports — 'all' and other members' ids are force-overridden.
@@ -7667,87 +7667,87 @@ class PosController extends Controller
             return $this->financialHistoryCsv($history, PosFeatureService::planAllows($company, 'analytics_enabled'));
         }
 
-        $query = PosTransaction::where('company_id', $companyId)
-            ->where('status', 'completed')
-            ->when($hasRange,
-                fn ($q) => $q->whereBetween('business_date', [$rangeFrom->toDateString(), $rangeTo->toDateString()]),
-                fn ($q) => $q->where('business_date', '>=', now()->subDays(30)->toDateString()))
-            // Task 1186: derived viewers export their own cross-stream rows too.
-            ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
-            ->when($cashierFilter && $cashierFilter !== 'all', fn($q) => $q->where('created_by', $cashierFilter))
-            ->with('creator');
-
-        // Freeze the upper transaction ID before streaming so later inserts
-        // cannot extend this export. Existing rows are not copied or retained.
-        $upperId = (clone $query)->max('id');
-        $query->where('id', '<=', $upperId ?? 0)
-            ->orderByDesc('created_at')->orderByDesc('id');
+        $query = $this->salesArchiveQuery($companyId, $tab, $cashierFilter, $user, $hasRange ? $rangeFrom->toDateString() : now()->subDays(30)->toDateString(),
+            $hasRange ? $rangeTo->toDateString() : null);
         $filterLabel = $cashierFilter === 'all' ? 'All Staff' : ((clone $query)->first()?->creator?->name ?? 'Staff #' . $cashierFilter);
         $filename = 'POS_Report_' . ($cashierFilter === 'all' ? 'AllStaff' : 'Staff') . '_' . now()->format('Ymd_His') . '.csv';
+        $periodLabel = $hasRange ? 'Period: ' . $rangeFrom->format('d M Y') . ' — ' . $rangeTo->format('d M Y') : 'Period: Last 30 days';
 
-        $headers = [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-        ];
-
-        // Period label so the export is self-describing (range vs default window).
-        $periodLabel = $hasRange
-            ? 'Period: ' . $rangeFrom->format('d M Y') . ' — ' . $rangeTo->format('d M Y')
-            : 'Period: Last 30 days';
-
-        $callback = function () use ($query, $filterLabel, $tab, $company, $periodLabel) {
-            $file = fopen('php://output', 'w');
-            // CSV numerics must stay Excel-parseable — NO thousands separators.
-            $n = fn ($v) => number_format((float) $v, 2, '.', '');
-            fputcsv($file, ['POS Sales Report — ' . $company->name]);
-            fputcsv($file, ['Mode: ' . strtoupper($tab), 'Filter: ' . $filterLabel, $periodLabel, 'Generated: ' . now()->format('d M Y H:i')]);
-            fputcsv($file, []);
-            fputcsv($file, ['Date', 'Invoice #', 'Customer', 'Payment Method', 'Subtotal', 'Tax', 'Total', 'Staff']);
-
-            $count = 0;
-            $totalSubtotal = $totalTax = $totalRevenue = 0;
-            $last = null;
-            do {
-                $page = clone $query;
-                if ($last !== null) {
-                    // Preserve the existing newest-first ordering, including
-                    // deterministic traversal of rows with equal timestamps.
-                    $timestamp = $last->getRawOriginal('created_at');
-                    $page->where(fn ($q) => $q->where('created_at', '<', $timestamp)
-                        ->orWhere(fn ($sameTime) => $sameTime->where('created_at', $timestamp)->where('id', '<', $last->id)));
+        return response()->streamDownload(function () use ($query, $filterLabel, $tab, $company, $periodLabel) {
+            \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $filterLabel, $tab, $company, $periodLabel) {
+                $out = fopen('php://output', 'w');
+                try {
+                    foreach ($this->salesExportRows($query, $filterLabel, $tab, $company, $periodLabel) as $row) {
+                        if (fputcsv($out, $row, ',', '"', '') === false) throw new \RuntimeException('Sales report could not be written in full.');
+                    }
+                } finally {
+                    fclose($out);
                 }
+            });
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
 
-                $batch = $page->limit(500)->get();
-                foreach ($batch as $t) {
-                    $last = $t;
-                    $sign = $t->transaction_type === 'return' ? -1 : 1;
-                    $subtotal = $sign * (float) $t->subtotal;
-                    $tax = $sign * (float) $t->tax_amount;
-                    $total = $sign * (float) $t->total_amount;
-                    $count++;
-                    $totalSubtotal += $subtotal;
-                    $totalTax += $tax;
-                    $totalRevenue += $total;
-                    fputcsv($file, [
-                        $t->created_at->format('d M Y H:i'),
-                        $t->invoice_number,
-                        $t->customer_name ?: 'Walk-in',
-                        \App\Support\PosPaymentLabels::label($t->payment_method),
-                        $n($subtotal),
-                        $n($tax),
-                        $n($total),
-                        $t->creator?->name ?? '-',
-                    ]);
-                }
-            } while ($batch->count() === 500);
+    private function salesArchiveQuery(int $companyId, string $tab, string $cashier, ?User $user, string $from, ?string $to)
+    {
+        $query = PosTransaction::where('company_id', $companyId)
+            ->where('status', 'completed')->where('business_date', '>=', $from)
+            ->when($to !== null, fn ($q) => $q->where('business_date', '<=', $to))
+            ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
+            ->when($cashier !== 'all', fn ($q) => $q->where('created_by', $cashier))
+            ->with('creator');
 
-            fputcsv($file, []);
-            fputcsv($file, ['', '', '', 'TOTALS', $n($totalSubtotal), $n($totalTax), $n($totalRevenue), '']);
-            fputcsv($file, ['Total Transactions: ' . $count]);
-            fclose($file);
-        };
+        $upper = (clone $query)->max('id');
+        return $query->where('id', '<=', $upper ?? 0)
+            ->orderByRaw('CASE WHEN created_at IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderByDesc('created_at')->orderByDesc('id');
+    }
 
-        return response()->stream($callback, 200, $headers);
+    private function salesExportRows($query, string $filter, string $tab, Company $company, string $period, bool $typed = false): \Generator
+    {
+        $number = fn ($n) => $typed ? round((float) $n, 2) : number_format((float) $n, 2, '.', '');
+        $text = fn ($value) => preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', (string) $value)
+            ? "'" . $value : (string) $value;
+        $expected = (clone $query)->reorder()->count();
+        yield ['POS Sales Report — ' . $company->name];
+        yield ['Mode: ' . strtoupper($tab), 'Filter: ' . $filter, $period, 'Generated: ' . now()->format('d M Y H:i')];
+        yield [];
+        yield ['Date', 'Invoice #', 'Customer', 'Payment Method', 'Subtotal', 'Tax', 'Total', 'Staff'];
+
+        $count = 0;
+        $subtotal = $tax = $total = 0;
+        $last = null;
+        do {
+            $page = clone $query;
+            if ($last !== null) {
+                $stamp = $last->getRawOriginal('created_at');
+                $page->where(function ($next) use ($stamp, $last) {
+                    if ($stamp === null) {
+                        $next->whereNull('created_at')->where('id', '<', $last->id);
+                    } else {
+                        $next->where('created_at', '<', $stamp)
+                            ->orWhere(fn ($tied) => $tied->where('created_at', $stamp)->where('id', '<', $last->id))
+                            ->orWhereNull('created_at');
+                    }
+                });
+            }
+            $batch = $page->limit(500)->get();
+            foreach ($batch as $row) {
+                $last = $row;
+                $sign = $row->transaction_type === 'return' ? -1 : 1;
+                $subtotal += $sign * $row->subtotal;
+                $tax += $sign * $row->tax_amount;
+                $total += $sign * $row->total_amount;
+                ++$count;
+                yield [$row->created_at?->format('d M Y H:i') ?? '', $text($row->invoice_number), $text($row->customer_name ?: 'Walk-in'),
+                    $text(\App\Support\PosPaymentLabels::label($row->payment_method)), $number($sign * $row->subtotal),
+                    $number($sign * $row->tax_amount), $number($sign * $row->total_amount), $text($row->creator?->name ?? '-')];
+            }
+        } while ($batch->count() === 500);
+
+        if ($count !== $expected) throw new \RuntimeException('Sales detail rows do not match the captured source count.');
+        yield [];
+        yield ['', '', '', 'TOTALS', $number($subtotal), $number($tax), $number($total), ''];
+        yield ['Total Transactions: ' . $count];
     }
 
     private function financialHistoryCsv(array $history, bool $includeProducts)
@@ -7794,17 +7794,40 @@ class PosController extends Controller
     {
         if ($r = $this->planGate('reports_enabled')) return $r;
         [$company, $user, $branch, $scopeKey, $includeProducts] = $this->reconciliationArchiveActor();
-        $filters = $request->validate(['cashier' => ['nullable', 'regex:/^(all|[1-9][0-9]*)$/']]);
+        $filters = $request->validate([
+            'cashier' => ['nullable', 'regex:/^(all|[1-9][0-9]*)$/'],
+            'source' => ['nullable', 'in:reconciliation,sales'],
+        ]);
         $cashier = $user->isPosCashier() ? (string) $user->id : ($filters['cashier'] ?? 'all');
         $tab = $this->salesReportTab($request, $user);
+        $source = $filters['source'] ?? 'reconciliation';
+        if ($source === 'sales') {
+            $request->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from']]);
+        }
         [$from, $to] = $this->resolveReportRange($request, limitAnalyticsRange: false);
-        $history = \App\Services\PosFinancialHistory::report($company->id, $from->toDateString(), $to->toDateString(), $tab, $cashier, $user,
-            fn ($q) => $this->applyReportFilters($q, $tab, $cashier, $user));
-        $id = \App\Services\PosReconciliationArchive::capture([
+        $metadata = [
             'company_id' => $company->id, 'actor_id' => $user->id, 'branch_id' => $branch, 'scope_key' => $scopeKey,
-            'date_from' => $history['from'], 'date_to' => $history['to'], 'tab' => $tab, 'cashier_scope' => $cashier,
-            'source_complete' => $history['complete'], 'gap_count' => count($history['gaps']),
-        ], $this->financialHistoryRows($history, $includeProducts, $user->isPosAdmin()));
+            'date_from' => $from->toDateString(), 'date_to' => $to->toDateString(), 'tab' => $tab,
+            'cashier_scope' => $cashier, 'source' => $source,
+        ];
+
+        if ($source === 'sales') {
+            $query = $this->salesArchiveQuery($company->id, $tab, $cashier, $user, $metadata['date_from'], $metadata['date_to']);
+            $label = $cashier === 'all' ? 'All Staff' : ((clone $query)->first()?->creator?->name ?? 'Staff #' . $cashier);
+            $period = 'Period: ' . $from->format('d M Y') . ' — ' . $to->format('d M Y');
+            $rows = function (callable $emit) use ($query, $label, $tab, $company, $period) {
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $label, $tab, $company, $period, $emit) {
+                    foreach ($this->salesExportRows($query, $label, $tab, $company, $period, typed: true) as $row) $emit($row);
+                });
+            };
+            $id = \App\Services\PosReconciliationArchive::capture($metadata + ['source_complete' => true, 'gap_count' => 0], $rows);
+        } else {
+            $history = \App\Services\PosFinancialHistory::report($company->id, $metadata['date_from'], $metadata['date_to'], $tab, $cashier, $user,
+                fn ($q) => $this->applyReportFilters($q, $tab, $cashier, $user));
+            $id = \App\Services\PosReconciliationArchive::capture($metadata + [
+                'source_complete' => $history['complete'], 'gap_count' => count($history['gaps']),
+            ], $this->financialHistoryRows($history, $includeProducts, $user->isPosAdmin()));
+        }
         try {
             if (config('queue.default') !== 'sync') {
                 \App\Jobs\BuildPosReconciliationArchive::dispatch($id);
@@ -7865,7 +7888,7 @@ class PosController extends Controller
         $path = \Illuminate\Support\Facades\Storage::disk('local')->path($base.'/reconciliation.'.$format);
         clearstatcache(true, $path);
         abort_unless(is_file($path) && filesize($path) === (int) $manifest[$format]['bytes'], 409, 'Package is unavailable or incomplete.');
-        return response()->download($path, 'POS-Reconciliation-'.$report->date_from.'-to-'.$report->date_to.'.'.$format, [
+        return response()->download($path, ($report->source === 'sales' ? 'POS-Sales-' : 'POS-Reconciliation-').$report->date_from.'-to-'.$report->date_to.'.'.$format, [
             'Content-Type' => $format === 'zip' ? 'application/zip'
                 : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Cache-Control' => 'private, no-store',
@@ -7883,7 +7906,7 @@ class PosController extends Controller
         $sha = $part === null ? $report->sha256 : $parts[$part - 1]['sha256'];
         clearstatcache(true, $path);
         abort_unless(is_file($path) && filesize($path) === (int) $size, 409, 'Archive copy is unavailable or incomplete.');
-        $name = 'POS-Reconciliation-'.$report->date_from.'-to-'.$report->date_to
+        $name = ($report->source === 'sales' ? 'POS-Sales-' : 'POS-Reconciliation-').$report->date_from.'-to-'.$report->date_to
             .($part === null ? '' : '-part-'.$part).'.csv';
         // BinaryFileResponse supports byte ranges and If-Range. The immutable
         // artifact has an ETag over all bytes and is never publicly cacheable.

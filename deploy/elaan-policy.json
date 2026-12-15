@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "f288f888c675a58c1916e93843372718759862ba",
-  "reason": "Keep the pre-V3 closure batch in review; do not publish a customer announcement automatically."
+  "base": "70a73898691c6fd09c5159453c845c92923f415f",
+  "reason": "Pre-V3 Work Mode rolling Draft; no automatic customer announcement."
 }

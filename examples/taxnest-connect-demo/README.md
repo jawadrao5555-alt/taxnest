@@ -41,3 +41,18 @@ This read-only command requires `external_invoice_recovery_supported: true` duri
 ## Remote destination hold
 
 Do not point this tool at a public deployment. The authenticated capabilities API verifies the active grant and dispatch setting; it is not a deployment-isolation or hostname attestation. A sandbox token, HTTPS certificate, or invoice response does not prove isolation either. Direct HTTPS submissions remain disabled; only the independently verified private loopback setup is supported. There is no production submission or claim of FBR acceptance in this demo.
+
+## Internal production read-only smoke client
+
+The original sandbox CLI above is unchanged. After a separately approved deployment, the TaxNest team can use the vendor-facing production API from an external machine without inviting a real vendor or enabling the sandbox workspace. This client uses only authenticated GETs to TaxNest's fixed HTTPS origin. It does not submit, retry, charge, issue a key, generate a bill, or make a provider call. An HTTP 2xx guide or receipt is not fiscal acceptance.
+
+Use Node.js 20+ and provide the **approved, service- and branch-scoped** key via the process environment `TAXNEST_CONNECT_KEY`; never paste a key into a terminal command, ticket, chat, or test file. Set the shell variable `ORIGINAL_ID` to a known authorized existing original when asked for recovery. Start with the guide, then only read or preview the authorized original:
+
+```sh
+node production-readonly.mjs fbr_pos guide
+node production-readonly.mjs fbr_pos recover "$ORIGINAL_ID"
+node production-readonly.mjs fbr_pos receipt "$ORIGINAL_ID"
+node --test production-readonly.test.mjs
+```
+
+Use `fbr_di` or `pra_eims` for guide and recovery with that service's independently approved key. The status summary suppresses IDs, fiscal numbers, and body content. For Lab, a local accepted result does not prove central reconciliation. Separately authorized live testing must match the saved original to the provider number and applicable QR, verify physical print where needed, and confirm only one paid usage charge on the original using billing evidence. No fiscal-write harness is included; don't workaround recovery by resubmitting.

@@ -157,6 +157,37 @@ class PosOnlinePaymentAwaitedTest extends TestCase
         $this->actingAs($user, 'pos')->getJson("/pos/restaurant/orders/{$orderId}/proof-bill?payment_method=invalid")->assertUnprocessable();
     }
 
+    public function test_online_mark_must_be_cleared_before_cash_and_card_proofs_and_never_settles_order(): void
+    {
+        $companyId = $this->makeShop(['pos_tax_rate_cash' => 16, 'pos_tax_rate_card' => 8]);
+        $user = $this->makeCashier($companyId);
+        $orderId = $this->makeOrder($companyId, ['subtotal' => 320, 'tax_amount' => 51, 'total_amount' => 371]);
+        DB::table('restaurant_order_items')->where('order_id', $orderId)->update(['unit_price' => 320, 'subtotal' => 320]);
+
+        $stamp = $this->mark($orderId, $user, true)->assertOk()->json('online_payment_awaited_at');
+        $url = "/pos/restaurant/orders/{$orderId}";
+        foreach (['cash', 'card'] as $staleMethod) {
+            $this->actingAs($user, 'pos')->get($url."/proof-bill?payment_method={$staleMethod}")
+                ->assertOk()->assertSee(__('pos.proof_online_method'))->assertSee(__('pos.proof_online_awaited'));
+        }
+
+        $this->postJson($url.'/online-payment', [
+            'awaited' => false, 'expected_awaited_at' => '2020-01-01T00:00:00.000000Z',
+        ])->assertConflict()->assertJson(['code' => 'online_mark_changed']);
+        $this->assertNotNull($this->awaitedAt($orderId));
+        $this->postJson($url.'/online-payment', ['awaited' => false, 'expected_awaited_at' => $stamp])
+            ->assertOk()->assertJson(['awaited' => false]);
+        $before = (array) DB::table('restaurant_orders')->find($orderId);
+
+        foreach ([['cash', 'CASH', '371'], ['card', 'CARD', '346'], ['cash', 'CASH', '371']] as [$method, $label, $total]) {
+            $this->get($url."/proof-bill?payment_method={$method}")
+                ->assertOk()->assertSee($label)->assertSee('Rs '.$total)->assertDontSee(__('pos.proof_online_awaited'));
+        }
+        $this->assertSame($before, (array) DB::table('restaurant_orders')->find($orderId));
+        $this->assertSame('held', $before['status']);
+        $this->assertSame(0, DB::table('pos_transactions')->count());
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

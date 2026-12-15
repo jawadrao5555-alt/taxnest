@@ -17,7 +17,9 @@ class RestaurantProofBill
             abort_unless(in_array($method, self::METHODS, true), 422);
             abort_unless(in_array($order->status, ['held', 'preparing', 'ready'], true), 409);
             PosPromotions::assertHeldCurrent($order, $company);
-            $quote = RestaurantOrderPaymentCalculator::calculate($order, $company, $method);
+            // The live persisted marker wins over a stale counter's Cash/Card print request.
+            $quote = RestaurantOrderPaymentCalculator::calculate($order, $company,
+                $order->awaitingOnlinePayment() ? 'qr_payment' : $method);
             foreach (['subtotal', 'discount_amount', 'tax_amount', 'total_amount', 'payment_method'] as $field) {
                 $copy->setAttribute($field, $quote[$field]);
             }

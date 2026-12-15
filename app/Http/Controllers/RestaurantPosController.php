@@ -2361,28 +2361,44 @@ class RestaurantPosController extends Controller
             return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 503);
         }
 
+        $validated = $request->validate(['expected_awaited_at' => 'sometimes|required|string|max:64']);
         $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
-        $order = $this->ordersForBillingStream($companyId, $stream)
-            ->whereIn('status', ['held', 'preparing', 'ready'])
-            ->find($orderId);
-
-        if (!$order) {
-            return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 404);
-        }
-
         $awaited = $request->boolean('awaited');
-        $order->online_payment_awaited_at = $awaited ? now() : null;
-        if (Schema::hasColumn('restaurant_orders', 'online_payment_marked_by')) {
-            $order->online_payment_marked_by = $awaited ? Auth::guard('pos')->id() : null;
-        }
-        $order->save();
 
-        return response()->json([
-            'success' => true,
-            'awaited' => $awaited,
-            'online_payment_awaited_at' => $order->online_payment_awaited_at?->toJSON(),
-            'message' => $awaited ? __('pos.online_mark_saved') : __('pos.online_mark_cleared'),
-        ]);
+        return DB::transaction(function () use ($companyId, $stream, $orderId, $awaited, $validated) {
+            $order = $this->ordersForBillingStream($companyId, $stream)
+                ->whereIn('status', ['held', 'preparing', 'ready'])
+                ->lockForUpdate()
+                ->find($orderId);
+
+            if (!$order) {
+                return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 404);
+            }
+
+            $currentStamp = $order->online_payment_awaited_at?->toJSON();
+            if (!$awaited && isset($validated['expected_awaited_at'])
+                && $validated['expected_awaited_at'] !== $currentStamp) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'online_mark_changed',
+                    'online_payment_awaited_at' => $currentStamp,
+                    'message' => __('pos.proof_online_mark_changed'),
+                ], 409);
+            }
+
+            $order->online_payment_awaited_at = $awaited ? now()->startOfSecond() : null;
+            if (Schema::hasColumn('restaurant_orders', 'online_payment_marked_by')) {
+                $order->online_payment_marked_by = $awaited ? Auth::guard('pos')->id() : null;
+            }
+            $order->save();
+
+            return response()->json([
+                'success' => true,
+                'awaited' => $awaited,
+                'online_payment_awaited_at' => $order->online_payment_awaited_at?->toJSON(),
+                'message' => $awaited ? __('pos.online_mark_saved') : __('pos.online_mark_cleared'),
+            ]);
+        });
     }
 
     /**

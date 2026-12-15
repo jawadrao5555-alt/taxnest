@@ -1911,8 +1911,10 @@ window.addEventListener('popstate', function() {
                             <span class="text-[10px] font-bold text-gray-500 dark:text-gray-400" x-text="panelTableInfo() ? 'T-' + panelTableInfo().table_number : (panelOrderMeta().order_number || '')"></span>
                         </div>
                         <div class="grid grid-cols-2 gap-1.5">
-                            <button @click="panelProofBill('cash')" :disabled="submitting || boardBusy" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Cash</button>
-                            <button @click="panelProofBill('card')" :disabled="submitting || boardBusy" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Card</button>
+                            <button x-show="!panelOrderMeta().online_payment_awaited_at" @click="panelProofBill('cash')" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Cash</button>
+                            <button x-show="!panelOrderMeta().online_payment_awaited_at" @click="panelProofBill('card')" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Card</button>
+                            <button type="button" x-show="panelOrderMeta().online_payment_awaited_at" @click="panelProofBill('qr_payment')" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-indigo-300 text-xs font-bold text-indigo-800 dark:text-indigo-200">{{ __('pos.proof_online_pending_button') }}</button>
+                            <button type="button" x-show="panelOrderMeta().online_payment_awaited_at" @click="toggleOnlinePayment({ id: panelOrderId(), online_payment_awaited_at: panelOrderMeta().online_payment_awaited_at }, true)" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-amber-500 text-xs font-bold text-amber-900 dark:text-amber-200">{{ __('pos.proof_clear_online_button') }}</button>
                             <button @click="panelAskFinal()" :disabled="submitting || boardBusy" class="py-2 px-1 rounded-lg text-[11px] font-extrabold text-white bg-green-600 hover:bg-green-700 disabled:opacity-40 transition" x-text="window.TXT.make_final_rs_prefix + Math.round(roundedTotal).toLocaleString()"></button>
                         </div>
                         {{-- Task 1379: kitchen-ticket reprint gate ($canKotReprint =
@@ -2408,8 +2410,14 @@ window.addEventListener('popstate', function() {
                             <button @click="boardViewEdit()" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 disabled:opacity-40 transition" x-text="boardBusy ? window.TXT.loading_generic : (boardMenuTable.order.source === 'waiter' ? window.TXT.add_items : window.TXT.open_edit_bill)"></button>
                             {{-- Proof Bill (Pizza Master feedback, Jul 2026): customer ko bill
                                  dikhana ho to FINAL kiye BAGHAIR parchi — koi invoice nahi banta. --}}
-                            <button @click="boardProofBill('cash')" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_cash') }}</button>
-                            <button @click="boardProofBill('card')" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_card') }}</button>
+                            <button x-show="!boardMenuTable.order.online_payment_awaited_at" @click="boardProofBill('cash')" :disabled="boardBusy || onlineMarkBusy !== null" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_cash') }}</button>
+                            <button x-show="!boardMenuTable.order.online_payment_awaited_at" @click="boardProofBill('card')" :disabled="boardBusy || onlineMarkBusy !== null" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_card') }}</button>
+                            <template x-if="boardMenuTable.order.online_payment_awaited_at">
+                                <div class="grid grid-cols-2 gap-2">
+                                    <button type="button" @click="boardProofBill('qr_payment')" :disabled="boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-indigo-300 text-xs font-bold text-indigo-800 dark:text-indigo-200">{{ __('pos.proof_online_pending_button') }}</button>
+                                    <button type="button" @click="toggleOnlinePayment(boardMenuTable.order, true)" :disabled="boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-amber-500 text-xs font-bold text-amber-900 dark:text-amber-200">{{ __('pos.proof_clear_online_button') }}</button>
+                                </div>
+                            </template>
                             {{-- ONLINE ADAIGI (owner, 26 Aug 2026): dine-in table kehta hai
                                  "online bhej deta hoon" — nishan lagao, proof bill khud
                                  ONLINE likh dega aur bill tasdeeq ke baghair final nahi
@@ -2849,6 +2857,7 @@ window.addEventListener('popstate', function() {
                                     :title="{{ Js::from(__('pos.online_mark_btn')) }}"
                                     class="py-2 px-2.5 text-xs font-black rounded-xl border transition disabled:opacity-40"
                                     :class="'text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-900/20'">&#128179;</button>
+                            <button type="button" x-show="order.online_payment_awaited_at" @click="toggleOnlinePayment(order, true)" :disabled="onlineMarkBusy !== null" class="py-2 px-2 rounded-lg border border-amber-500 text-xs font-bold text-amber-900 dark:text-amber-200">{{ __('pos.proof_clear_online_button') }}</button>
                             <button @click="payHeldOrder(order.id)" class="flex-1 py-2 text-xs font-bold text-white rounded-xl transition"
                                     :class="order.online_payment_awaited_at ? 'bg-indigo-600 hover:bg-indigo-700 font-black' : 'bg-green-600 hover:bg-green-700'"
                                     x-text="order.online_payment_awaited_at ? window.TXT.online_payment_prefix + 'Rs ' + Math.round(order.total_amount || 0).toLocaleString() : {{ Js::from(__('pos.pay')) }}"></button>
@@ -10255,7 +10264,7 @@ function restaurantPos() {
         // ke baghair FINAL nahi hota. Switch optimistic hai magar jhoot nahi
         // bolta — server ka jawab hi sach hai, fail par nishan wapas palat jata.
         async toggleOnlinePayment(order, fromBoard = false) {
-            if (!order || !order.id || this.onlineMarkBusy === order.id) return;
+            if (!order || !order.id || this.onlineMarkBusy !== null) return;
             const prev = order.online_payment_awaited_at || null;
             const want = !prev;
             // Live PDO ids string ho sakti hain — hamesha Number() se match.
@@ -10265,6 +10274,8 @@ function restaurantPos() {
                 const h = (this.heldOrders || []).find(o => same(o.id));
                 if (h) h.online_payment_awaited_at = val;
                 if (this.boardMenuTable && this.boardMenuTable.order && same(this.boardMenuTable.order.id)) this.boardMenuTable.order.online_payment_awaited_at = val;
+                if (this.recalledOrderMeta && same(this.recalledOrderId)) this.recalledOrderMeta.online_payment_awaited_at = val;
+                if (this.incomingOrderInfo && same(this.incomingOrderId)) this.incomingOrderInfo.online_payment_awaited_at = val;
                 (this.tableFloors || []).forEach(f => (f.tables || []).forEach(t => { if (t.order && same(t.order.id)) t.order.online_payment_awaited_at = val; }));
             };
             this.onlineMarkBusy = order.id;
@@ -10273,17 +10284,25 @@ function restaurantPos() {
                 const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${order.id}/online-payment`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                    body: JSON.stringify({ awaited: want })
+                    body: JSON.stringify(want ? { awaited: true } : { awaited: false, expected_awaited_at: prev })
                 });
                 let data = null;
                 try { data = await res.json(); } catch (_) {}
+                if (res.status === 409 && data?.code === 'online_mark_changed') {
+                    mirror(data.online_payment_awaited_at || null);
+                    delete this._onlineOkByOrder[order.id];
+                    this.showToast(data.message, 'error');
+                    return;
+                }
                 if (!res.ok || !data || data.success !== true) {
                     throw new Error((data && data.message) || ('HTTP ' + res.status));
                 }
                 mirror(data.awaited ? (data.online_payment_awaited_at || new Date().toISOString()) : null);
-                // Nishan hatate hi purani tasdeeq bhi khatam — agli dafa counter
-                // se dobara poocha jayega.
-                if (!data.awaited) delete this._onlineOkByOrder[order.id];
+                // A local confirmation must never survive clearing the mark.
+                if (!data.awaited) {
+                    delete this._onlineOkByOrder[order.id];
+                    if (same(this.onlineConfirm?.orderId)) this.onlineConfirm = null;
+                }
                 this.showToast(data.message || (data.awaited ? window.TXT.online_mark_saved : window.TXT.online_mark_cleared), 'success');
             } catch (e) {
                 console.error('[toggleOnlinePayment] FAIL', e);

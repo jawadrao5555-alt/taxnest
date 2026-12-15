@@ -8447,7 +8447,7 @@ class PosController extends Controller
         }
         [$data, $filename] = $this->buildTaxReportPdfData($request);
 
-        return $this->renderReportPdf('pos.tax-report-pdf', $data, $filename, 'landscape');
+        return $this->renderReportPdf('pos.tax-report-pdf', $data, $filename, $data['summaryOnly'] ? 'portrait' : 'landscape');
     }
 
     /**
@@ -8474,10 +8474,18 @@ class PosController extends Controller
             ? $request->get('bill_type') : '';
 
         $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
-        $transactions = $query->get();
+        $summaryOnly = $request->boolean('summary');
+        // Hotel has its own stay/payment table and remains on its own route.
+        $splitPrint = !$summaryOnly && get_class($this) === self::class && $request->boolean('parts');
+        $printPart = null;
 
+        if ($splitPrint) {
+            [$transactions, $printPart, $query] = $this->taxPrintPart($request, $query, $tab);
+        } else {
+            $transactions = $summaryOnly ? collect() : $query->get();
+        }
         $summary = $this->summarizeTaxReport($query, $taxRateFilter, $netting);
-        $itemValues = $taxRateFilter !== null
+        $itemValues = !$summaryOnly && $taxRateFilter !== null
             ? $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter) : [];
 
         $dateLabel = $this->getReportDateLabel($request);
@@ -8496,11 +8504,73 @@ class PosController extends Controller
         $filenamePart = $taxRateFilter !== null
             ? ($taxRateFilter === 'exempt' ? 'Exempt' : $taxRateFilter . 'pct')
             : 'All_Taxes';
-        $filename = 'NestPOS_Tax_Report_' . $filenamePart . '_' . now()->format('Ymd_His') . '.pdf';
+        $variant = $summaryOnly ? 'Summary_' : ($printPart ? 'Part_' . $printPart['part'] . '_' : '');
+        $filename = 'NestPOS_Tax_Report_' . $variant . $filenamePart . '_' . now()->format('Ymd_His') . '.pdf';
 
-        $data = compact('company', 'transactions', 'summary', 'dateLabel', 'taxRateLabel', 'taxRateFilter', 'itemValues', 'billTypeFilter') + ['billTypeReady' => $typeReady];
+        $data = compact('company', 'transactions', 'summary', 'dateLabel', 'taxRateLabel', 'taxRateFilter', 'itemValues', 'billTypeFilter', 'summaryOnly', 'printPart') + ['billTypeReady' => $typeReady];
 
         return [$data, $filename];
+    }
+
+    /**
+     * One small printable part of the selected tax range. This is a scoped
+     * continuation, not a saved invoice copy or a frozen fiscal snapshot.
+     */
+    private function taxPrintPart(Request $request, $query, string $tab): array
+    {
+        $actor = auth('pos')->user();
+        $scope = hash('sha256', json_encode([
+            app('currentCompanyId'), $actor?->id, $actor?->role, $actor?->pos_role,
+            $actor?->posBillingScope(), $actor?->posHidesLocalStream(),
+            app(\App\Services\BranchContextService::class)->getActiveBranchId(), $tab,
+            (!$request->filled('date_from') || !$request->filled('date_to')) ? today()->toDateString() : null,
+        ], JSON_THROW_ON_ERROR));
+        $continued = $request->hasAny(['cursor', 'ceiling', 'expected', 'sent', 'page_number', 'print_scope']);
+        if ($continued) {
+            abort_unless(\Illuminate\Support\Facades\URL::hasValidSignature($request), 403);
+            $state = $request->validate([
+                'cursor' => ['required', 'integer', 'min:1'],
+                'ceiling' => ['required', 'integer', 'min:1'],
+                'expected' => ['required', 'integer', 'min:1'],
+                'sent' => ['required', 'integer', 'min:1'],
+                'page_number' => ['required', 'integer', 'min:2'],
+                'print_scope' => ['required', 'string', 'size:64'],
+            ]);
+            abort_unless(hash_equals($scope, $state['print_scope']), 403);
+            $ceiling = (int) $state['ceiling'];
+            $cursor = (int) $state['cursor'];
+            $sent = (int) $state['sent'];
+            $part = (int) $state['page_number'];
+            $expected = (int) $state['expected'];
+        } else {
+            $ceiling = (int) (clone $query)->reorder()->max('pos_transactions.id');
+            $cursor = $sent = 0;
+            $part = 1;
+            $expected = null;
+        }
+        $bounded = (clone $query)->where('pos_transactions.id', '<=', $ceiling)->reorder();
+        $eligible = (clone $bounded)->count();
+        if ($expected !== null) {
+            abort_unless($eligible === $expected, 409, 'The selected report has changed. Start again from part one.');
+        }
+        $rows = (clone $bounded)->where('pos_transactions.id', '>', $cursor)
+            ->orderBy('pos_transactions.id')->limit(250)->get();
+        $last = $sent + $rows->count();
+        abort_if($last > $eligible || ($rows->count() < 250 && $last !== $eligible), 409,
+            'The selected report has changed. Start again from part one.');
+
+        $next = null;
+        if ($last < $eligible) {
+            $filters = $request->only(['tab', 'tax_rate', 'bill_type', 'payment_method', 'customer', 'period', 'date_from', 'date_to']);
+            $next = \Illuminate\Support\Facades\URL::temporarySignedRoute('pos.tax-reports.pdf', now()->addMinutes(30), $filters + [
+                'parts' => 1, 'cursor' => $rows->last()->id, 'ceiling' => $ceiling, 'expected' => $eligible, 'sent' => $last,
+                'page_number' => $part + 1, 'print_scope' => $scope,
+            ]);
+        }
+
+        return [$rows, [
+            'first' => $rows->isEmpty() ? 0 : $sent + 1, 'last' => $last, 'total' => $eligible, 'part' => $part, 'next' => $next,
+        ], $bounded];
     }
 
     public function services()

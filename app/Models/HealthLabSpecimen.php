@@ -18,6 +18,11 @@ class HealthLabSpecimen extends Model
 
     protected $casts = ['collected_at' => 'datetime', 'rejected_at' => 'datetime', 'sequence' => 'integer'];
 
+    public function inTransit(): bool
+    {
+        return $this->transport_sent_at !== null && $this->transport_received_at === null;
+    }
+
     protected static function booted(): void
     {
         static::addGlobalScope(new CompanyScope);

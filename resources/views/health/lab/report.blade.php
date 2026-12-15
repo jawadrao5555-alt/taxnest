@@ -8,6 +8,17 @@
         h2 { font-size: 12pt; margin: 0 0 2mm; }
         .test { border-top: 0.3mm solid #9ca3af; margin-top: 5mm; padding-top: 3mm; page-break-inside: avoid; }
         .meta { font-size: 8pt; }
+        @if(($design['layout'] ?? '') === 'compact')
+            .test { margin-top: 2mm; padding-top: 1mm; }
+            .test p { margin: 1mm 0; }
+        @elseif(($design['layout'] ?? '') === 'large')
+            body { font-size: 13pt; }
+            h2 { font-size: 15pt; }
+            .meta { font-size: 11pt; }
+        @endif
+        @if(in_array($design['accent'] ?? '', ['teal', 'navy'], true))
+            h1, h2 { color: {{ $design['accent'] === 'teal' ? '#115e59' : '#1e3a5f' }}; }
+        @endif
         @media print { .print-action { display: none; } }
     </style>
 </head>
@@ -25,8 +36,11 @@
         <div class="test">
             <h2>{{ $line['item']->test_name }} <bdi>{{ $line['item']->test_code }}</bdi></h2>
             <p>{!! nl2br(e($result->value)) !!} {{ $result->unit }}</p>
-            @if($result->reference)
+            @if(filled($result->reference))
                 <p>{{ __('lab_workflow.reference') }} {{ $result->reference }}</p>
+            @endif
+            @if($result->interpretation)
+                <p><strong>{{ __('lab_workflow.interpretation_'.$result->interpretation) }}</strong></p>
             @endif
             <p class="meta">{{ __('lab_workflow.verified_result', ['number' => $result->revision]) }} · {{ $result->verifier_name }} · <bdi>{{ $result->verified_at->format('Y-m-d H:i') }}</bdi></p>
             @if($result->amendment_reason)

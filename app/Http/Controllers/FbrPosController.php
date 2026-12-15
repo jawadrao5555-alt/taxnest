@@ -6976,7 +6976,7 @@ class FbrPosController extends Controller
      *
      * @return array{0:?Company,1:object,2:object,3:\Illuminate\Support\Collection,4:string,5:bool,6:array{from:string,to:string}}
      */
-    private function fbrTaxReportData(Request $request): array
+    private function fbrTaxReportData(Request $request, bool $boundedRows = false): array
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
@@ -7059,8 +7059,8 @@ class FbrPosController extends Controller
                 COALESCE(SUM({$isReturnExpr}), 0) as return_count
             ")
             ->groupBy('tax_rate')
-            ->orderBy('tax_rate')
-            ->get();
+            ->orderBy('tax_rate');
+        $taxByRate = $boundedRows ? $taxByRate->lazy(250) : $taxByRate->get();
 
         return [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $typeReady, $reportPeriod];
     }
@@ -7074,69 +7074,76 @@ class FbrPosController extends Controller
         if ($resp = $this->fbrPlanGate('reports_enabled')) {
             return $resp;
         }
-        [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
-            $this->fbrTaxReportData($request);
-        $returnsOnly = $billTypeFilter === 'returns';
-
         $filename = 'NestPOS_FBR_Tax_Report_' . now()->format('Ymd_His') . '.csv';
-        $headers = [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-        ];
 
-        $callback = function () use ($monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $returnsOnly, $reportPeriod) {
+        return response()->streamDownload(function () use ($request) {
             $file = fopen('php://output', 'w');
-            fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
-
-            $billTypeLabel = match ($billTypeFilter) {
-                'sales' => 'Sales Only',
-                'returns' => 'Credit Notes Only — refunded amounts',
-                default => 'All Bills',
-            };
-
-            fputcsv($file, ['FBR POS Tax Report — ' . $reportPeriod['from'] . ' to ' . $reportPeriod['to']]);
-            fputcsv($file, ['Generated', now()->format('d/m/Y H:i')]);
-            if ($billTypeReady) {
-                fputcsv($file, ['Bill Type', $billTypeLabel]);
+            try {
+                fwrite($file, "\xEF\xBB\xBF");
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $file) {
+                    foreach ($this->fbrTaxSummaryExportRows($request) as $row) {
+                        if (fputcsv($file, $row, ',', '"', '') === false) throw new \RuntimeException('Cannot write complete FBR tax summary.');
+                    }
+                });
+            } finally {
+                fclose($file);
             }
-            fputcsv($file, []);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
 
-            fputcsv($file, ['PERIOD SUMMARY' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
-            fputcsv($file, ['Total Sales excl. Tax (PKR)', number_format($monthlyTax->total_sales ?? 0, 2, '.', '')]);
-            fputcsv($file, ['Total Tax Collected (PKR)', number_format($monthlyTax->total_tax ?? 0, 2, '.', '')]);
-            fputcsv($file, ['FBR POS Fee Collected (PKR)', number_format($monthlyTax->total_pos_fee ?? 0, 2, '.', '')]);
-            fputcsv($file, ['Bill Total (PKR)', number_format($monthlyTax->billed_total ?? 0, 2, '.', '')]);
-            fputcsv($file, ['Total Invoices', (int) ($monthlyTax->invoice_count ?? 0)]);
-            if ($billTypeReady) {
-                fputcsv($file, ['Credit Notes (count)', (int) ($monthlyTax->return_count ?? 0)]);
-                fputcsv($file, ['Credit Notes Refunded (PKR)', number_format($monthlyTax->return_amount ?? 0, 2, '.', '')]);
-                fputcsv($file, ['Credit Notes Tax Reversed (PKR)', number_format($monthlyTax->return_tax ?? 0, 2, '.', '')]);
-            }
-            fputcsv($file, []);
+    /** Exact same signed tax summary rows as the normal CSV, with workbook number cells on demand. */
+    public function fbrTaxSummaryExportRows(Request $request, bool $typed = false): \Generator
+    {
+        [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
+            $this->fbrTaxReportData($request, boundedRows: true);
+        $returnsOnly = $billTypeFilter === 'returns';
+        $money = static fn ($amount) => $typed ? round((float) $amount, 2) : number_format($amount, 2, '.', '');
 
-            fputcsv($file, ['FBR SUBMISSION STATUS']);
-            fputcsv($file, ['Submitted', (int) ($fbrStats->submitted ?? 0)]);
-            fputcsv($file, ['Pending', (int) ($fbrStats->pending ?? 0)]);
-            fputcsv($file, ['Failed', (int) ($fbrStats->failed ?? 0)]);
-            fputcsv($file, ['Local (Offline)', (int) ($fbrStats->local_count ?? 0)]);
-            fputcsv($file, []);
-
-            fputcsv($file, ['TAX BREAKDOWN BY RATE']);
-            fputcsv($file, ['Tax Rate (%)', 'Invoices', 'Sales (PKR)', 'Tax (PKR)', 'Bill Total (PKR)']);
-            foreach ($taxByRate as $rate) {
-                fputcsv($file, [
-                    $rate->tax_rate === null ? 'Unknown' : number_format($rate->tax_rate, 2, '.', ''),
-                    (int) $rate->count,
-                    number_format($rate->sales_total, 2, '.', ''),
-                    number_format($rate->tax_total, 2, '.', ''),
-                    number_format($rate->billed_total, 2, '.', ''),
-                ]);
-            }
-
-            fclose($file);
+        $billTypeLabel = match ($billTypeFilter) {
+            'sales' => 'Sales Only',
+            'returns' => 'Credit Notes Only — refunded amounts',
+            default => 'All Bills',
         };
 
-        return response()->stream($callback, 200, $headers);
+        yield ['FBR POS Tax Report — ' . $reportPeriod['from'] . ' to ' . $reportPeriod['to']];
+        yield ['Generated', now()->format('d/m/Y H:i')];
+        if ($billTypeReady) {
+            yield ['Bill Type', $billTypeLabel];
+        }
+        yield [];
+
+        yield ['PERIOD SUMMARY' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')];
+        yield ['Total Sales excl. Tax (PKR)', $money($monthlyTax->total_sales ?? 0)];
+        yield ['Total Tax Collected (PKR)', $money($monthlyTax->total_tax ?? 0)];
+        yield ['FBR POS Fee Collected (PKR)', $money($monthlyTax->total_pos_fee ?? 0)];
+        yield ['Bill Total (PKR)', $money($monthlyTax->billed_total ?? 0)];
+        yield ['Total Invoices', (int) ($monthlyTax->invoice_count ?? 0)];
+        if ($billTypeReady) {
+            yield ['Credit Notes (count)', (int) ($monthlyTax->return_count ?? 0)];
+            yield ['Credit Notes Refunded (PKR)', $money($monthlyTax->return_amount ?? 0)];
+            yield ['Credit Notes Tax Reversed (PKR)', $money($monthlyTax->return_tax ?? 0)];
+        }
+        yield [];
+
+        yield ['FBR SUBMISSION STATUS'];
+        yield ['Submitted', (int) ($fbrStats->submitted ?? 0)];
+        yield ['Pending', (int) ($fbrStats->pending ?? 0)];
+        yield ['Failed', (int) ($fbrStats->failed ?? 0)];
+        yield ['Local (Offline)', (int) ($fbrStats->local_count ?? 0)];
+        yield [];
+
+        yield ['TAX BREAKDOWN BY RATE'];
+        yield ['Tax Rate (%)', 'Invoices', 'Sales (PKR)', 'Tax (PKR)', 'Bill Total (PKR)'];
+        foreach ($taxByRate as $rate) {
+            yield [
+                $rate->tax_rate === null ? 'Unknown' : $money($rate->tax_rate),
+                (int) $rate->count,
+                $money($rate->sales_total),
+                $money($rate->tax_total),
+                $money($rate->billed_total),
+            ];
+        }
+
     }
 
     /**

@@ -1,6 +1,6 @@
-<x-dynamic-component :component="$report->source === 'fbr-sales' ? 'fbr-pos-layout' : 'pos-layout'">
+<x-dynamic-component :component="in_array($report->source, ['fbr-sales', 'fbr-tax'], true) ? 'fbr-pos-layout' : 'pos-layout'">
     <main class="max-w-3xl mx-auto p-6 space-y-4">
-        <h1 class="text-xl font-bold">{{ match ($report->source) { 'sales', 'fbr-sales' => __('pos.sales_summary'), 'pra-tax' => __('pos.tax_reports'), default => __('pos_history.archive_title') } }}</h1>
+        <h1 class="text-xl font-bold">{{ match ($report->source) { 'sales', 'fbr-sales' => __('pos.sales_summary'), 'pra-tax', 'fbr-tax' => __('pos.tax_reports'), default => __('pos_history.archive_title') } }}</h1>
         <p>{{ $report->date_from }} → {{ $report->date_to }} · {{ strtoupper($report->tab) }}</p>
         <p>{{ __('pos_history.archive_expiry', ['at' => $report->expires_at]) }}</p>
         @if(!$report->source_complete)
@@ -51,6 +51,6 @@
             @endif
             <a class="underline" href="{{ route($archivePrefix.'.status', $report->id) }}">{{ __('pos_history.archive_refresh') }}</a>
         @endif
-        <a class="underline" href="{{ route($report->source === 'fbr-sales' ? 'fbrpos.reports' : 'pos.reports') }}">{{ __('pos_history.title') }}</a>
+        <a class="underline" href="{{ route(in_array($report->source, ['fbr-sales', 'fbr-tax'], true) ? ($report->source === 'fbr-tax' ? 'fbrpos.tax-reports' : 'fbrpos.reports') : 'pos.reports') }}">{{ __('pos_history.title') }}</a>
     </main>
 </x-dynamic-component>

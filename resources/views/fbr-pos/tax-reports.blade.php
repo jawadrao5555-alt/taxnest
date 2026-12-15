@@ -8,6 +8,20 @@
         </div>
         <div class="flex flex-wrap items-center gap-2">
         {{-- CSV/PDF export (Task 698 — PRA parity): carries the bill_type filter. --}}
+        @if(\Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+            <form method="POST" action="{{ route('fbrpos.sales-archive.create') }}">
+                @csrf
+                <input type="hidden" name="source" value="fbr-tax">
+                <input type="hidden" name="from" value="{{ $reportPeriod['from'] }}">
+                <input type="hidden" name="to" value="{{ $reportPeriod['to'] }}">
+                @foreach(['branch_id', 'bill_type'] as $key)
+                    @if(request()->filled($key))
+                        <input type="hidden" name="{{ $key }}" value="{{ request($key) }}">
+                    @endif
+                @endforeach
+                <button class="px-4 py-2 border border-teal-600 rounded-lg text-sm font-semibold">{{ __('pos_history.archive_create') }}</button>
+            </form>
+        @endif
         <a href="{{ route('fbrpos.tax-reports.csv', request()->all()) }}" class="inline-flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
             <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
             {{ __('pos.download_csv') }}

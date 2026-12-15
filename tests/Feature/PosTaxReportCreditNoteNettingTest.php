@@ -695,6 +695,20 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $this->assertStringNotContainsString('OTHER-', $csv);
         $this->assertSame('fbr-sales', $controller->reconciliationArchiveManifest($id)->getData(true)['source']);
 
+        DB::table('fbr_pos_transactions')->insert(array_replace($sale, [
+            'invoice_number' => 'R-1', 'transaction_type' => 'return', 'tax_rate' => 0,
+        ]));
+        $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', [
+            'source' => 'fbr-tax', 'from' => $old, 'to' => $old,
+        ]));
+        $taxId = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('source', 'fbr-tax')->value('id');
+        $controller->advanceReconciliationArchive($taxId);
+        $taxCsv = file_get_contents(\App\Services\PosReconciliationArchive::file($taxId));
+        $this->assertStringContainsString('"Bill Total (PKR)",5500', $taxCsv);
+        $this->assertStringContainsString('Unknown,501,5010,501,5511', $taxCsv);
+        $this->assertStringContainsString("0,0,-10,-1,-11", $taxCsv);
+        $this->assertSame('fbr-tax', $controller->reconciliationArchiveManifest($taxId)->getData(true)['source']);
+
         DB::table('companies')->where('id', $this->companyId)->update(['fbr_pos_enabled' => false]);
         $stored = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)->first();
         $this->assertFalse(\App\Services\PosReconciliationArchive::authorized($stored));

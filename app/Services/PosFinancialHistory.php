@@ -140,8 +140,13 @@ class PosFinancialHistory
 
     public static function report(int $companyId, string $from, string $to, string $tab, mixed $cashier, ?User $user, callable $scopeLive): array
     {
+        return self::consistentReportRead(fn () => self::readReport($companyId, $from, $to, $tab, $cashier, $user, $scopeLive));
+    }
+
+    /** Keep every read of a single accounting summary on the same snapshot. */
+    public static function consistentReportRead(callable $read): mixed
+    {
         $db = DB::connection();
-        $read = fn () => self::readReport($companyId, $from, $to, $tab, $cashier, $user, $scopeLive);
         if ($db->transactionLevel() !== 0) {
             return $read();
         }

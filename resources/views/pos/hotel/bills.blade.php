@@ -6,8 +6,8 @@
         <div class="flex gap-2">
             <a class="rounded-lg bg-emerald-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.csv', array_merge(request()->query(), ['stream' => $stream])) }}">{{ __('pos.download_csv') }}</a>
 
+            <a class="rounded-lg bg-indigo-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->except('page'), ['stream' => $stream, 'summary' => 1])) }}">{{ __('pos.tr_summary_title') }} · PDF</a>
             @unless(request()->filled('payment_state'))
-                <a class="rounded-lg bg-indigo-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->except('page'), ['stream' => $stream, 'summary' => 1])) }}">{{ __('pos.tr_summary_title') }} · PDF</a>
                 <a class="rounded-lg bg-red-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->except(['page', 'summary']), ['stream' => $stream, 'parts' => 1])) }}">{{ __('pos.tr_print_in_parts') }}</a>
             @endunless
             <a class="rounded-lg bg-red-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->query(), ['stream' => $stream])) }}">{{ __('pos.download_pdf') }}</a>

@@ -209,14 +209,49 @@ class HotelBillingController extends PosController
         }, 'Hotel_Bills_'.now()->format('Ymd_His').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
+    /**
+     * The stay-payment predicate needs the canonical HotelDesk quote and
+     * visibility checks; it is not equivalent to a SQL payment sum. Qualify
+     * only a small batch, then reuse the normal tax summary on those IDs.
+     */
+    private function paymentFilteredTaxSummary(Request $request, ?string $rate, array $netting): object
+    {
+        return \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $rate, $netting) {
+            $directory = app(HotelBillingDirectory::class);
+            $scope = $this->hotelReportQuery($request, $this->stream, $rate !== null, filterPayment: false)->reorder();
+            $state = (string) $request->input('payment_state');
+            $zero = $this->summarizeTaxReport((clone $scope)->whereRaw('1 = 0'), $rate, $netting);
+            // Merge only the fields in the canonical zero summary (not model attributes).
+            $totals = $zero->getAttributes();
+            foreach ($scope->lazyById(250)->chunk(250) as $bills) {
+                $page = $bills->collect();
+                $visible = $directory->describe($page)['rows'];
+                $ids = $page->filter(fn ($bill) => $this->matchesPaymentState($visible[$bill->id] ?? null, $state))->pluck('id')->all();
+                if ($ids === []) continue;
+
+                $summary = $this->summarizeTaxReport((clone $scope)->whereIn('pos_transactions.id', $ids), $rate, $netting);
+                foreach ($totals as $field => $total) {
+                    $totals[$field] = $total + (float) ($summary->{$field} ?? 0);
+                }
+            }
+            if ($rate === null) {
+                $totals['total_exempt_other'] = max(0, $totals['total_exempt'] - $totals['total_third_schedule']);
+            }
+
+            return (object) $totals;
+        });
+    }
+
     public function pdf(Request $request)
     {
         $this->prepare($request);
         if ($r = $this->planGate('reports_enabled')) return $r;
-        abort_if($request->boolean('parts') && $request->filled('payment_state'), 422,
-            'Printable parts do not yet support the stay payment-state filter. The full PDF and paged CSV still support it.');
+        abort_if($request->boolean('parts') && !$request->boolean('summary') && $request->filled('payment_state'), 422,
+            'Printable detail parts do not yet support the stay payment-state filter. Use the Summary PDF or paged CSV for the complete filtered report.');
+        $resolver = $request->filled('payment_state')
+            ? fn ($rate, $netting) => $this->paymentFilteredTaxSummary($request, $rate, $netting) : null;
         [$data, $filename] = $this->buildTaxReportPdfData($request, 'pos.hotel.folios.pdf',
-            ['stream', 'invoice', 'room', 'pra_status', 'payment_state']);
+            ['stream', 'invoice', 'room', 'pra_status', 'payment_state'], $resolver);
         $data['directory'] = $data['summaryOnly'] ? ['rows' => []] : app(HotelBillingDirectory::class)->describe($data['transactions']);
         $data['stream'] = $this->stream;
 

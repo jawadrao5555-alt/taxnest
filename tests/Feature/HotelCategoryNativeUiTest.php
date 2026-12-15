@@ -212,6 +212,20 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->assertSame(2, preg_match_all('/^LINKED-.+?,50\.00,100\.00,0\.00$/m', $csv));
         $this->assertStringContainsString('"Filtered net total",100.00', $csv);
         $this->assertStringContainsString('Stay payment columns repeat for the same stay', $csv);
+
+        $hotel = new \App\Http\Controllers\HotelBillingController();
+        $prepare = new \ReflectionMethod($hotel, 'prepare');
+        $summarize = new \ReflectionMethod($hotel, 'paymentFilteredTaxSummary');
+        $print = \Illuminate\Http\Request::create('/pos/hotel/folios/pdf', 'GET', ['summary' => '1', 'payment_state' => 'paid']);
+        $prepare->invoke($hotel, $print);
+        $netting = new \ReflectionMethod($hotel, 'taxReportNettingExprs');
+        $statutory = $summarize->invoke($hotel, $print, null, $netting->invoke($hotel, $print));
+        $this->assertSame(2, (int) $statutory->total_invoices);
+        $this->assertSame(100.0, (float) $statutory->total_sales);
+        $this->assertSame(0.0, (float) $statutory->total_tax);
+        $this->get(route('pos.hotel.folios.pdf', ['summary' => 1, 'payment_state' => 'paid']))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->get(route('pos.hotel.folios.pdf', ['parts' => 1, 'payment_state' => 'paid']))->assertUnprocessable();
     }
 
     public function test_owner_can_edit_and_remove_unused_room_without_a_default_rate(): void

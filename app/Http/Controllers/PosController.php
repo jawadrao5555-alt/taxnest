@@ -8229,7 +8229,7 @@ class PosController extends Controller
     }
 
     /** Shared signed totals for the screen, PDF data and bounded summary CSV. */
-    private function summarizeTaxReport($scope, ?string $rate, array $netting): object
+    protected function summarizeTaxReport($scope, ?string $rate, array $netting): object
     {
         [$typeReady, $returnsOnly, $signExpr, $saleRowExpr, $isReturnExpr] = $netting;
 
@@ -8568,7 +8568,8 @@ class PosController extends Controller
      * summary figures against the screen's without rendering DomPDF — the
      * owner files taxes from the printed copy, so these MUST never drift.
      */
-    protected function buildTaxReportPdfData(Request $request, string $partsRoute = 'pos.tax-reports.pdf', array $partFilters = []): array
+    protected function buildTaxReportPdfData(Request $request, string $partsRoute = 'pos.tax-reports.pdf',
+        array $partFilters = [], ?callable $summaryResolver = null): array
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
@@ -8585,17 +8586,22 @@ class PosController extends Controller
         $billTypeFilter = $typeReady && in_array($request->get('bill_type'), ['sales', 'returns'], true)
             ? $request->get('bill_type') : '';
 
-        $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
         $summaryOnly = $request->boolean('summary');
         $splitPrint = !$summaryOnly && $request->boolean('parts');
         $printPart = null;
 
-        if ($splitPrint) {
-            [$transactions, $printPart, $query] = $this->taxPrintPart($request, $query, $tab, $partsRoute, $partFilters);
+        if ($summaryOnly && $summaryResolver !== null) {
+            $transactions = collect();
+            $summary = $summaryResolver($taxRateFilter, $netting);
         } else {
-            $transactions = $summaryOnly ? collect() : $query->get();
+            $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
+            if ($splitPrint) {
+                [$transactions, $printPart, $query] = $this->taxPrintPart($request, $query, $tab, $partsRoute, $partFilters);
+            } else {
+                $transactions = $summaryOnly ? collect() : $query->get();
+            }
+            $summary = $this->summarizeTaxReport($query, $taxRateFilter, $netting);
         }
-        $summary = $this->summarizeTaxReport($query, $taxRateFilter, $netting);
         $itemValues = !$summaryOnly && $taxRateFilter !== null
             ? $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter) : [];
 

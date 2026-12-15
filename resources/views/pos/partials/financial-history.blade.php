@@ -4,7 +4,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div><h2 class="font-bold text-lg">{{ __('pos_history.title') }}</h2><p class="text-sm text-gray-500">{{ $fh['from'] }} → {{ $fh['to'] }} · {{ strtoupper($fh['tab']) }} · {{ __('pos_history.business_dates') }}</p></div>
         @if($canExportsPlan)
-        <a class="px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm" href="{{ route('pos.reports.csv', ['tab' => $tab, 'cashier' => $selectedCashier, 'from' => $fh['from'], 'to' => $fh['to'], 'reconciliation' => 1]) }}">{{ __('pos_history.csv') }}</a>
+        <a class="px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm" href="{{ route('pos.reports.csv', ['tab' => $tab, 'cashier' => $selectedCashier, 'from' => request('from') ?: $fh['from'], 'to' => request('to') ?: $fh['to'], 'reconciliation' => 1]) }}">{{ __('pos_history.csv') }}</a>
         @endif
     </div>
     <p class="text-sm text-gray-600 dark:text-gray-300">{{ __('pos_history.basis') }}</p>

@@ -358,6 +358,61 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         return (string) ob_get_clean();
     }
 
+    public function test_zero_rate_is_not_all_taxes_and_unknown_stays_unknown(): void
+    {
+        $amount = ['subtotal' => 10.25, 'total_amount' => 10.25];
+        foreach ([['ZERO', 0, false], ['UNKNOWN', null, false], ['EXEMPT', 0, true]] as [$invoice, $rate, $exempt]) {
+            $this->makeTxn($this->companyId, $invoice, $amount + ['tax_rate' => $rate], [
+                ['item_name' => $invoice, 'subtotal' => 10.25, 'tax_rate' => $rate, 'tax_amount' => 0, 'is_tax_exempt' => $exempt],
+            ]);
+        }
+        $data = $this->praTaxReport(['tax_rate' => '0']);
+        $this->assertSame('0', $data['taxRateFilter']);
+        $this->assertSame(1, (int) $data['summary']->total_invoices);
+        $this->assertSame(10.25, (float) $data['summary']->total_sales);
+        $this->assertContains(0.0, $data['availableRates']);
+        $this->assertSame(['ZERO'], $data['transactions']->getCollection()->pluck('invoice_number')->all());
+        $filtered = $this->csvExport(['tax_rate' => '0']);
+        $this->assertStringContainsString('PRA-ZERO', $filtered);
+        $this->assertStringNotContainsString('PRA-UNKNOWN', $filtered);
+        $this->assertStringNotContainsString('PRA-EXEMPT', $filtered);
+        $this->assertStringContainsString(',Unknown,', $this->csvExport());
+        $this->assertPdfSummaryMatchesScreen(['tax_rate' => '0'], ['total_invoices', 'total_sales', 'total_tax']);
+        $summaryCsv = $this->csvExport(['tax_rate' => '0', 'summary' => '1']);
+        $this->assertStringContainsString('"Selected Item Total (PKR)",10.25', $summaryCsv);
+        $this->assertStringNotContainsString('PRA-ZERO', $summaryCsv);
+    }
+
+    public function test_summary_csv_includes_full_range_but_not_other_tenants_or_filtered_rows(): void
+    {
+        $old = now()->subDays(550)->toDateString();
+        $bill = [
+            'company_id' => $this->companyId, 'invoice_number' => 'SUMMARY', 'status' => 'completed',
+            'transaction_type' => 'sale', 'invoice_mode' => 'pra', 'pra_status' => 'submitted',
+            'created_at' => $old.' 00:00:00', 'updated_at' => now(), 'payment_method' => 'cash',
+            'subtotal' => 10, 'tax_amount' => 2, 'total_amount' => 12,
+        ];
+        foreach (array_chunk(range(1, 1200), 50) as $numbers) {
+            DB::table('pos_transactions')->insert(array_map(
+                fn ($number) => array_replace($bill, ['invoice_number' => 'SUMMARY-'.$number]), $numbers
+            ));
+        }
+        DB::table('pos_transactions')->insert([
+            array_replace($bill, ['invoice_number' => 'OTHER-TENANT', 'company_id' => $this->companyId + 1]),
+            array_replace($bill, ['invoice_number' => 'OTHER-TENDER', 'payment_method' => 'qr_payment']),
+            array_replace($bill, ['invoice_number' => 'OUTSIDE-DATE', 'created_at' => now()->subDays(551)]),
+        ]);
+        $q = ['date_from' => $old, 'date_to' => $old, 'payment_method' => 'cash'];
+        $page = $this->praTaxReport($q + ['page' => '2']);
+        $this->assertSame(1200, (int) $page['summary']->total_invoices);
+        $this->assertSame(14400.0, (float) $page['summary']->total_sales);
+        $csv = $this->csvExport($q + ['summary' => '1', 'page' => '2']);
+        $this->assertStringContainsString('"Total Invoices",1200', $csv);
+        $this->assertStringContainsString('"Total Sales Amount (PKR)",14400.00', $csv);
+        $this->assertStringContainsString('"Total Tax Amount (PKR)",2400.00', $csv);
+        $this->assertStringNotContainsString('SUMMARY-1', $csv);
+    }
+
     public function test_csv_export_totals_are_netted_and_credit_notes_reported(): void
     {
         $csv = $this->csvExport();

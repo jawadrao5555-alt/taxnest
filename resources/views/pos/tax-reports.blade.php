@@ -3,7 +3,10 @@
 <div class="pos-report-document max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
     <x-pos.report-header :title="($tab ?? 'pra') === 'local' ? __('pos.local_tax_reports') : __('pos.tax_reports')" :subtitle="$dateLabel . ' — ' . $taxRateLabel">
         <x-slot:actions>
-            <a href="{{ route('pos.tax-reports.csv', request()->all()) }}" class="inline-flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
+            <a href="{{ route('pos.tax-reports.csv', array_replace(request()->except(['page']), ['summary' => 1])) }}" class="inline-flex items-center px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
+                {{ __('pos.tr_summary_title') }} · CSV
+            </a>
+            <a href="{{ route('pos.tax-reports.csv', request()->except(['summary', 'page'])) }}" class="inline-flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
                 <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                 {{ __('pos.download_csv') }}
             </a>
@@ -174,7 +177,7 @@
                         <th class="px-4 py-3">{{ __('pos.th_date') }}</th>
                         <th class="px-4 py-3">{{ __('pos.customer_word') }}</th>
                         <th class="px-4 py-3">{{ __('pos.th_payment') }}</th>
-                        @if($taxRateFilter ?? false)
+                        @if(($taxRateFilter ?? null) !== null)
                         <th class="px-4 py-3 text-right">{{ __('pos.kpi_rate_value', ['rate' => $taxRateLabel]) }}</th>
                         <th class="px-4 py-3 text-right">{{ __('pos.kpi_rate_tax', ['rate' => $taxRateLabel]) }}</th>
                         <th class="px-4 py-3 text-right">{{ __('pos.kpi_rate_total', ['rate' => $taxRateLabel]) }}</th>
@@ -197,7 +200,7 @@
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                     @forelse($transactions as $t)
                     @php
-                        $iv = ($taxRateFilter ?? false) ? ($itemValues[$t->id] ?? null) : null;
+                        $iv = (($taxRateFilter ?? null) !== null) ? ($itemValues[$t->id] ?? null) : null;
                         // Credit-note row marking (Task 695): badge + signed red
                         // amounts in netted views; the credit-notes-only view
                         // keeps positive (refunded) figures.
@@ -205,7 +208,7 @@
                         $rowSign = ($rowIsReturn && ($billTypeFilter ?? '') !== 'returns') ? -1 : 1;
                         $retCls = $rowIsReturn ? 'text-rose-600 dark:text-rose-400' : '';
                     @endphp
-                    @if(($taxRateFilter ?? false) && !$iv)
+                    @if((($taxRateFilter ?? null) !== null) && !$iv)
                         @continue
                     @endif
                     <tr class="{{ $loop->even ? 'bg-gray-50/50 dark:bg-gray-800/20' : '' }} hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors">
@@ -227,7 +230,7 @@
                                 {{ \App\Support\PosPaymentLabels::label($t->payment_method) }}
                             </span>
                         </td>
-                        @if($taxRateFilter ?? false)
+                        @if(($taxRateFilter ?? null) !== null)
                         <td class="px-4 py-3 text-right font-medium whitespace-nowrap {{ $retCls ?: 'text-emerald-600' }}">{{ number_format($rowSign * (float)($iv['item_subtotal'] ?? 0), 2) }}</td>
                         <td class="px-4 py-3 text-right font-medium whitespace-nowrap {{ $retCls ?: 'text-purple-600' }}">{{ number_format($rowSign * (float)($iv['item_tax'] ?? 0), 2) }}</td>
                         <td class="px-4 py-3 text-right font-bold whitespace-nowrap {{ $retCls ?: 'text-gray-900 dark:text-white' }}">{{ number_format($rowSign * ((float)($iv['item_subtotal'] ?? 0) + (float)($iv['item_tax'] ?? 0)), 2) }}</td>
@@ -242,7 +245,7 @@
                             <span class="text-gray-400">—</span>
                             @endif
                         </td>
-                        <td class="px-4 py-3 text-right font-semibold text-gray-900 dark:text-white whitespace-nowrap">{{ number_format($t->tax_rate, 0) }}%</td>
+                        <td class="px-4 py-3 text-right font-semibold text-gray-900 dark:text-white whitespace-nowrap">{{ $t->tax_rate === null ? '—' : rtrim(rtrim(number_format($t->tax_rate, 2, '.', ''), '0'), '.') . '%' }}</td>
                         <td class="px-4 py-3 text-right font-medium whitespace-nowrap {{ $retCls ?: 'text-purple-600 dark:text-purple-400' }}">{{ number_format($rowSign * $t->tax_amount, 2) }}</td>
                         <td class="px-4 py-3 text-right font-bold whitespace-nowrap {{ $retCls ?: 'text-gray-900 dark:text-white' }}">{{ number_format($rowSign * $t->total_amount, 2) }}</td>
                         @endif
@@ -276,7 +279,7 @@
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="{{ (($taxRateFilter ?? false) ? 10 : 14) + ($showHotelCreditActions ? 1 : 0) }}" class="px-4 py-12 text-center text-gray-400 dark:text-gray-500">
+                        <td colspan="{{ ((($taxRateFilter ?? null) !== null) ? 10 : 14) + ($showHotelCreditActions ? 1 : 0) }}" class="px-4 py-12 text-center text-gray-400 dark:text-gray-500">
                             <svg class="w-10 h-10 mx-auto mb-2 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                             <p class="text-sm">{{ __('pos.no_transactions_for_filters') }}</p>
                         </td>
@@ -285,7 +288,7 @@
                 </tbody>
                 @if($transactions->count() > 0)
                 <tfoot>
-                    @if($taxRateFilter ?? false)
+                    @if(($taxRateFilter ?? null) !== null)
                     <tr class="bg-gray-50 dark:bg-gray-800/50 border-t-2 border-gray-300 dark:border-gray-600 font-bold text-sm">
                         <td class="px-4 py-3 text-gray-900 dark:text-white" colspan="5">{{ __('pos.rate_totals_invoices', ['rate' => $taxRateLabel, 'count' => $summary->total_invoices]) }}</td>
                         <td class="px-4 py-3 text-right text-emerald-600">PKR {{ number_format($summary->total_sales, 2) }}</td>

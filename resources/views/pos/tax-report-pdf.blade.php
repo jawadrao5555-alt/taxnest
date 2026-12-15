@@ -57,7 +57,7 @@
     <div class="content">
         @include('pos.partials.tax-report-summary')
         @php
-            $rows = ($taxRateFilter ?? false)
+            $rows = (($taxRateFilter ?? null) !== null)
                 ? $transactions->filter(fn ($transaction) => isset($itemValues[$transaction->id]))
                 : $transactions;
             $tables = $rows->chunk(100);
@@ -74,7 +74,7 @@
                     <th>{{ __('pos.dc_date') }}</th>
                     <th>{{ __('pos.receipt_customer') }}</th>
                     <th>{{ __('pos.tr_col_payment') }}</th>
-                    @if($taxRateFilter ?? false)
+                    @if(($taxRateFilter ?? null) !== null)
                     <th class="right">{{ $taxRateLabel }} {{ __('pos.tr_col_subtotal') }}</th>
                     <th class="right">{{ $taxRateLabel }} {{ __('pos.tr_col_tax_amt') }}</th>
                     <th class="right">{{ $taxRateLabel }} {{ __('pos.tr_col_total') }}</th>
@@ -94,7 +94,7 @@
             <tbody>
                 @foreach($tableRows as $t)
                 @php
-                    $iv = ($taxRateFilter ?? false) ? ($itemValues[$t->id] ?? null) : null;
+                    $iv = (($taxRateFilter ?? null) !== null) ? ($itemValues[$t->id] ?? null) : null;
                     // Credit-note row marking (Task 695): badge + signed amounts
                     // in netted views; credit-notes-only stays positive (refunded).
                     $rowIsReturn = ($billTypeReady ?? false) && ($t->transaction_type ?? 'sale') === 'return';
@@ -113,7 +113,7 @@
                             {{ \App\Support\PosPaymentLabels::label($t->payment_method) }}
                         </span>
                     </td>
-                    @if($taxRateFilter ?? false)
+                    @if(($taxRateFilter ?? null) !== null)
                     <td class="right" style="{{ $retStyle ?: 'color:#059669;' }}font-weight:bold;">{{ number_format($rowSign * (float)($iv['item_subtotal'] ?? 0), 2) }}</td>
                     <td class="right" style="{{ $retStyle ?: 'color:#1e1b4b;' }}font-weight:bold;">{{ number_format($rowSign * (float)($iv['item_tax'] ?? 0), 2) }}</td>
                     <td class="right" style="{{ $retStyle }}font-weight:bold;">{{ number_format($rowSign * ((float)($iv['item_subtotal'] ?? 0) + (float)($iv['item_tax'] ?? 0)), 2) }}</td>
@@ -122,7 +122,7 @@
                     <td class="right" style="color:#dc2626;">{{ number_format($rowSign * $t->discount_amount, 2) }}</td>
                     <td class="right" style="{{ $retStyle }}">{{ number_format($rowSign * ($t->subtotal - $t->discount_amount - ($t->exempt_amount ?? 0)), 2) }}</td>
                     <td class="right" style="{{ $retStyle ?: 'color:#d97706;' }}">{{ ($t->exempt_amount ?? 0) > 0 ? number_format($rowSign * $t->exempt_amount, 2) : '—' }}</td>
-                    <td class="right" style="font-weight:bold;">{{ number_format($t->tax_rate, 0) }}%</td>
+                    <td class="right" style="font-weight:bold;">{{ $t->tax_rate === null ? '—' : rtrim(rtrim(number_format($t->tax_rate, 2, '.', ''), '0'), '.') . '%' }}</td>
                     <td class="right" style="{{ $retStyle ?: 'color:#1e1b4b;' }}font-weight:bold;">{{ number_format($rowSign * $t->tax_amount, 2) }}</td>
                     <td class="right" style="{{ $retStyle }}font-weight:bold;">{{ number_format($rowSign * $t->total_amount, 2) }}</td>
                     @endif
@@ -143,7 +143,7 @@
                 @endforeach
                 @if($loop->last)
                 <tr class="total-row">
-                    @if($taxRateFilter ?? false)
+                    @if(($taxRateFilter ?? null) !== null)
                     <td colspan="5" style="font-size:9px;">{{ $taxRateLabel }} {{ __('pos.tr_totals', ['count' => $summary->total_invoices]) }}</td>
                     <td class="right" style="color:#059669;">{{ number_format($summary->total_sales, 2) }}</td>
                     <td class="right" style="color:#1e1b4b;">{{ number_format($summary->total_tax, 2) }}</td>

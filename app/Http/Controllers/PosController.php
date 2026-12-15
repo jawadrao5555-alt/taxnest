@@ -7318,15 +7318,16 @@ class PosController extends Controller
 
         $dataRates = \App\Models\PosTransactionItem::whereIn('transaction_id', $txQuery)
             ->where('is_tax_exempt', false)
-            ->where('tax_rate', '>', 0)
+            ->where('tax_rate', '>=', 0)
             ->distinct()
             ->pluck('tax_rate');
 
-        $configuredRates = PosTaxRule::effectiveRules($company)->pluck('tax_rate');
+        $configuredRates = PosTaxRule::effectiveRules($company)->pluck('tax_rate')
+            ->filter(fn ($rate) => is_numeric($rate) && (float) $rate > 0);
 
         return $dataRates->concat($configuredRates)
             ->map(fn ($r) => round((float) $r, 2))
-            ->filter(fn ($r) => $r > 0)
+            ->filter(fn ($r) => $r >= 0)
             ->unique()
             ->sort()
             ->values()
@@ -7776,6 +7777,7 @@ class PosController extends Controller
 
     protected function buildTaxReportQuery(Request $request, $tab = 'pra', $skipTaxRateFilter = false)
     {
+        $request->validate(['tax_rate' => ['nullable', 'regex:/^(exempt|[0-9]{1,3}(\.[0-9]{1,2})?)$/']]);
         $companyId = app('currentCompanyId');
         $query = PosTransaction::where('company_id', $companyId)
             ->where('status', 'completed')
@@ -7843,8 +7845,8 @@ class PosController extends Controller
                 $query->where('created_at', '>=', $fromDate);
             }
             if ($request->filled('date_to')) {
-                $toDate = \Carbon\Carbon::parse($request->date_to)->endOfDay();
-                $query->where('created_at', '<=', $toDate);
+                $endExclusive = \Carbon\Carbon::parse($request->date_to)->addDay()->startOfDay();
+                $query->where('created_at', '<', $endExclusive);
             }
         } else {
             // Owner (26 Aug 2026): Tax Reports used to open on ALL TIME, so a
@@ -8027,12 +8029,12 @@ class PosController extends Controller
         return [$typeReady, $returnsOnly, $sign, $saleRow, $isReturn];
     }
 
-    private function buildItemLevelSummary($transactionIds, $taxRateFilter, bool $typeReady = false, bool $returnsOnly = false)
+    private function buildItemLevelSummary($scopedTransactions, $taxRateFilter, bool $typeReady = false, bool $returnsOnly = false)
     {
         $base = $this->itemBaseSqlExpr();
         $itemQuery = \App\Models\PosTransactionItem::query()
             ->join('pos_transactions', 'pos_transactions.id', '=', 'pos_transaction_items.transaction_id')
-            ->whereIn('pos_transaction_items.transaction_id', $transactionIds);
+            ->whereIn('pos_transaction_items.transaction_id', (clone $scopedTransactions)->reorder()->select('pos_transactions.id'));
 
         if ($taxRateFilter === 'exempt') {
             $this->filterExemptItemRows($itemQuery);
@@ -8111,6 +8113,80 @@ class PosController extends Controller
         ")->groupBy('pos_transaction_items.transaction_id')->get()->keyBy('transaction_id')->toArray();
     }
 
+    /** Shared signed totals for the screen, PDF data and bounded summary CSV. */
+    private function summarizeTaxReport($scope, ?string $rate, array $netting): object
+    {
+        [$typeReady, $returnsOnly, $signExpr, $saleRowExpr, $isReturnExpr] = $netting;
+
+        if ($rate !== null) {
+            $summary = $this->buildItemLevelSummary($scope, $rate, $typeReady, $returnsOnly);
+            $summary->total_discount = 0;
+            return $summary;
+        }
+
+        $summary = (clone $scope)->reorder()->selectRaw("
+                COALESCE(SUM({$saleRowExpr}), 0) as total_invoices,
+                COALESCE(SUM(({$signExpr}) * total_amount), 0) as total_sales,
+                COALESCE(SUM(({$signExpr}) * discount_amount), 0) as total_discount,
+                COALESCE(SUM(({$signExpr}) * (subtotal - discount_amount - COALESCE(exempt_amount, 0))), 0) as total_taxable,
+                COALESCE(SUM(({$signExpr}) * tax_amount), 0) as total_tax,
+                COALESCE(SUM(({$signExpr}) * COALESCE(exempt_amount, 0)), 0) as total_exempt,
+                COALESCE(SUM({$isReturnExpr}), 0) as return_count,
+                COALESCE(SUM(({$isReturnExpr}) * total_amount), 0) as return_amount,
+                COALESCE(SUM(({$isReturnExpr}) * tax_amount), 0) as return_tax
+            ")->first();
+        $thirdTotal = 0;
+        if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transaction_items', 'is_third_schedule')) {
+            $base = $this->thirdScheduleBaseSqlExpr();
+            $thirdTotal = (float) (\App\Models\PosTransactionItem::query()
+                ->join('pos_transactions', 'pos_transactions.id', '=', 'pos_transaction_items.transaction_id')
+                ->whereIn('pos_transaction_items.transaction_id', (clone $scope)->reorder()->select('pos_transactions.id'))
+                ->selectRaw("COALESCE(SUM(({$signExpr}) * ({$base})), 0) as ts_total")
+                ->first()->ts_total ?? 0);
+        }
+        $summary->total_third_schedule = $thirdTotal;
+        $summary->total_exempt_other = max(0, (float) ($summary->total_exempt ?? 0) - $thirdTotal);
+
+        return $summary;
+    }
+
+    private function streamTaxSummaryCsv($scope, ?string $rate, array $netting, string $period, string $tab)
+    {
+        [$typeReady, $returnsOnly] = $netting;
+        $summary = $this->summarizeTaxReport($scope, $rate, $netting);
+        $rateLabel = $rate === null ? 'All Taxes' : ($rate === 'exempt' ? 'Exempt Items' : $rate . '% Tax');
+        $filename = 'NestPOS_Tax_Summary_' . now()->format('Ymd_His') . '.csv';
+
+        return response()->streamDownload(function () use ($summary, $rate, $rateLabel, $typeReady, $returnsOnly, $period, $tab) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            $money = fn ($v) => number_format((float) $v, 2, '.', '');
+            fputcsv($out, ['PRA POS Tax Summary', $period, strtoupper($tab), $rateLabel]);
+            if ($returnsOnly) {
+                fputcsv($out, ['Credit Notes Only — refunded amounts']);
+            }
+            fputcsv($out, ['Total Invoices', (int) $summary->total_invoices]);
+            fputcsv($out, ['Taxable Sales (PKR)', $money($summary->total_taxable)]);
+            fputcsv($out, ['Third Schedule Sales (PKR)', $money($summary->total_third_schedule ?? 0)]);
+            fputcsv($out, ['Total Tax Exempt Amount (PKR)', $money($summary->total_exempt)]);
+            fputcsv($out, ['Total Tax Amount (PKR)', $money($summary->total_tax)]);
+            if ($rate === null) {
+                fputcsv($out, ['Total Discount Amount (PKR)', $money($summary->total_discount)]);
+                fputcsv($out, ['Exempt Sales — Other (PKR)', $money($summary->total_exempt_other)]);
+                fputcsv($out, ['Total Sales Amount (PKR)', $money($summary->total_sales)]);
+            } else {
+                fputcsv($out, ['Selected Item Value (PKR)', $money($summary->total_sales)]);
+                fputcsv($out, ['Selected Item Total (PKR)', $money($summary->total_sales + $summary->total_tax)]);
+            }
+            if ($typeReady) {
+                fputcsv($out, ['Credit Notes (count)', (int) $summary->return_count]);
+                fputcsv($out, ['Credit Notes Refunded (PKR)', $money($summary->return_amount)]);
+                fputcsv($out, ['Credit Notes Tax Reversed (PKR)', $money($summary->return_tax)]);
+            }
+            fclose($out);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
     public function taxReports(Request $request)
     {
         $native = \App\Services\HotelShell::isNativeCategory(Company::find(app('currentCompanyId')));
@@ -8125,64 +8201,22 @@ class PosController extends Controller
             && !(auth('pos')->user()?->posHidesLocalStream() ?? false)) ? 'local' : 'pra';
 
         $taxRateFilter = $request->filled('tax_rate') ? $request->tax_rate : null;
-        [$typeReady, $returnsOnly, $signExpr, $saleRowExpr, $isReturnExpr] = $this->taxReportNettingExprs($request);
+        $netting = $this->taxReportNettingExprs($request);
+        [$typeReady, $returnsOnly, $signExpr] = $netting;
         $billTypeFilter = $typeReady && in_array($request->get('bill_type'), ['sales', 'returns'], true)
             ? $request->get('bill_type') : '';
 
         $baseQuery = $this->buildTaxReportQuery($request, $tab, true);
-        $transactions = $baseQuery->paginate(50)->appends($request->all());
+        $transactions = (clone $baseQuery)->paginate(50)->appends($request->all());
 
-        $itemValues = [];
-        if ($taxRateFilter) {
-            $allIdsQuery = $this->buildTaxReportQuery($request, $tab, true);
-            $allIds = $allIdsQuery->pluck('id')->toArray();
-
-            $summary = $this->buildItemLevelSummary($allIds, $taxRateFilter, $typeReady, $returnsOnly);
-            $summary->total_discount = 0;
-            $summary->total_third_schedule = $summary->total_third_schedule ?? 0;
-
-            $itemValues = $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter);
-        } else {
-            $summaryQuery = $this->buildTaxReportQuery($request, $tab, true);
-            // Credit-note netting (Task 695): money sums are SIGNED (returns
-            // subtract), invoice count = sale bills only; the credit-note
-            // count/amount ride alongside so nothing is hidden. In
-            // credit-notes-only mode figures stay POSITIVE (refunded).
-            $summary = $summaryQuery->reorder()->selectRaw("
-                COALESCE(SUM({$saleRowExpr}), 0) as total_invoices,
-                COALESCE(SUM(({$signExpr}) * total_amount), 0) as total_sales,
-                COALESCE(SUM(({$signExpr}) * discount_amount), 0) as total_discount,
-                COALESCE(SUM(({$signExpr}) * (subtotal - discount_amount - COALESCE(exempt_amount, 0))), 0) as total_taxable,
-                COALESCE(SUM(({$signExpr}) * tax_amount), 0) as total_tax,
-                COALESCE(SUM(({$signExpr}) * COALESCE(exempt_amount, 0)), 0) as total_exempt,
-                COALESCE(SUM({$isReturnExpr}), 0) as return_count,
-                COALESCE(SUM(({$isReturnExpr}) * total_amount), 0) as return_amount,
-                COALESCE(SUM(({$isReturnExpr}) * tax_amount), 0) as return_tax
-            ")->first();
-
-            // Third Schedule breakdown (Aug 2026): item-level query so we can
-            // split exempt into Third Schedule vs regular exempt for monthly return.
-            $thirdScheduleTotal = 0;
-            if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transaction_items', 'is_third_schedule')) {
-                $allIds = $this->buildTaxReportQuery($request, $tab, true)->pluck('id')->toArray();
-                if (!empty($allIds)) {
-                    $base = $this->thirdScheduleBaseSqlExpr();
-                    $thirdScheduleTotal = (float) (\App\Models\PosTransactionItem::query()
-                        ->join('pos_transactions', 'pos_transactions.id', '=', 'pos_transaction_items.transaction_id')
-                        ->whereIn('pos_transaction_items.transaction_id', $allIds)
-                                                ->selectRaw("COALESCE(SUM(({$signExpr}) * ({$base})), 0) as ts_total")
-                        ->value('ts_total') ?? 0);
-                }
-            }
-            $summary->total_third_schedule = $thirdScheduleTotal;
-            // Exempt (other) = exempt_amount minus Third Schedule portion
-            $summary->total_exempt_other = max(0, (float) ($summary->total_exempt ?? 0) - $thirdScheduleTotal);
-        }
+        $summary = $this->summarizeTaxReport($baseQuery, $taxRateFilter, $netting);
+        $itemValues = $taxRateFilter !== null
+            ? $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter) : [];
 
         $dateLabel = $this->getReportDateLabel($request);
 
         $taxRateLabel = 'All Taxes';
-        if ($taxRateFilter) {
+        if ($taxRateFilter !== null) {
             $taxRateLabel = $taxRateFilter === 'exempt' ? 'Exempt Items Only' : $taxRateFilter . '% Tax Only';
         }
 
@@ -8226,21 +8260,25 @@ class PosController extends Controller
         // Credit-note netting (Task 695): CSV honors the bill-type filter and
         // uses the same SIGNED math as the screen — returns subtract, unless
         // the credit-notes-only view is active (positive refunded figures).
-        [$typeReady, $returnsOnly, $signExpr, $saleRowExpr, $isReturnExpr] = $this->taxReportNettingExprs($request);
+        $netting = $this->taxReportNettingExprs($request);
+        [$typeReady, $returnsOnly, $signExpr] = $netting;
         $rowIsReturn = fn ($t) => $typeReady && ($t->transaction_type ?? 'sale') === 'return';
         $rowSign = fn ($t) => ($rowIsReturn($t) && !$returnsOnly) ? -1 : 1;
 
-        $query = $this->buildTaxReportQuery($request, $tab, (bool)$taxRateFilter);
-        $transactions = $query->get();
-
+        $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
         $dateLabel = $this->getReportDateLabel($request);
+        if ($request->boolean('summary')) {
+            return $this->streamTaxSummaryCsv($query, $taxRateFilter, $netting, $dateLabel, $tab);
+        }
+
+        $transactions = $query->get();
         $taxRateLabel = 'All Taxes';
-        if ($taxRateFilter) {
+        if ($taxRateFilter !== null) {
             $taxRateLabel = $taxRateFilter === 'exempt' ? 'Exempt Items' : $taxRateFilter . '% Tax';
         }
 
         $itemValues = [];
-        if ($taxRateFilter) {
+        if ($taxRateFilter !== null) {
             $itemValues = $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter);
         }
 
@@ -8255,7 +8293,7 @@ class PosController extends Controller
             $file = fopen('php://output', 'w');
             fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
 
-            if ($taxRateFilter) {
+            if ($taxRateFilter !== null) {
                 fputcsv($file, [
                     'POS Invoice Number',
                     'PRA Fiscal Invoice Number',
@@ -8350,7 +8388,7 @@ class PosController extends Controller
                         number_format($sign * $t->discount_amount, 2, '.', ''),
                         number_format($sign * ($t->subtotal - $t->discount_amount - ($t->exempt_amount ?? 0)), 2, '.', ''),
                         number_format($sign * ($t->exempt_amount ?? 0), 2, '.', ''),
-                        number_format($t->tax_rate, 2, '.', ''),
+                        $t->tax_rate === null ? 'Unknown' : number_format($t->tax_rate, 2, '.', ''),
                         number_format($sign * $t->tax_amount, 2, '.', ''),
                         number_format($sign * $t->total_amount, 2, '.', ''),
                         $t->terminal?->terminal_name ?? 'N/A',
@@ -8427,56 +8465,24 @@ class PosController extends Controller
         $taxRateFilter = $request->filled('tax_rate') ? $request->tax_rate : null;
         // Credit-note netting (Task 695): PDF honors the bill-type filter and
         // mirrors the screen's SIGNED math exactly.
-        [$typeReady, $returnsOnly, $signExpr, $saleRowExpr, $isReturnExpr] = $this->taxReportNettingExprs($request);
+        $netting = $this->taxReportNettingExprs($request);
+        [$typeReady, $returnsOnly, $signExpr] = $netting;
         $billTypeFilter = $typeReady && in_array($request->get('bill_type'), ['sales', 'returns'], true)
             ? $request->get('bill_type') : '';
 
-        $query = $this->buildTaxReportQuery($request, $tab, (bool)$taxRateFilter);
+        $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
         $transactions = $query->get();
 
-        $itemValues = [];
-        if ($taxRateFilter) {
-            $allIds = $transactions->pluck('id')->toArray();
-            $summary = $this->buildItemLevelSummary($allIds, $taxRateFilter, $typeReady, $returnsOnly);
-            $summary->total_discount = 0;
-            $itemValues = $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter);
-        } else {
-            $summaryQuery = $this->buildTaxReportQuery($request, $tab, false);
-            $summary = $summaryQuery->reorder()->selectRaw("
-                COALESCE(SUM({$saleRowExpr}), 0) as total_invoices,
-                COALESCE(SUM(({$signExpr}) * total_amount), 0) as total_sales,
-                COALESCE(SUM(({$signExpr}) * discount_amount), 0) as total_discount,
-                COALESCE(SUM(({$signExpr}) * (subtotal - discount_amount - COALESCE(exempt_amount, 0))), 0) as total_taxable,
-                COALESCE(SUM(({$signExpr}) * tax_amount), 0) as total_tax,
-                COALESCE(SUM(({$signExpr}) * COALESCE(exempt_amount, 0)), 0) as total_exempt,
-                COALESCE(SUM({$isReturnExpr}), 0) as return_count,
-                COALESCE(SUM(({$isReturnExpr}) * total_amount), 0) as return_amount,
-                COALESCE(SUM(({$isReturnExpr}) * tax_amount), 0) as return_tax
-            ")->first();
-
-            // Third Schedule breakdown for PDF — SIGNED (returns subtract)
-            $pdfThirdTotal = 0;
-            if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transaction_items', 'is_third_schedule')) {
-                $pdfAllIds = $transactions->pluck('id')->toArray();
-                if (!empty($pdfAllIds)) {
-                    $base3 = $this->thirdScheduleBaseSqlExpr();
-                    $pdfThirdTotal = (float) (\App\Models\PosTransactionItem::query()
-                        ->join('pos_transactions', 'pos_transactions.id', '=', 'pos_transaction_items.transaction_id')
-                        ->whereIn('pos_transaction_items.transaction_id', $pdfAllIds)
-                                                ->selectRaw("COALESCE(SUM(({$signExpr}) * ({$base3})), 0) as ts_total")
-                        ->value('ts_total') ?? 0);
-                }
-            }
-            $summary->total_third_schedule = $pdfThirdTotal;
-            $summary->total_exempt_other = max(0, (float) ($summary->total_exempt ?? 0) - $pdfThirdTotal);
-        }
+        $summary = $this->summarizeTaxReport($query, $taxRateFilter, $netting);
+        $itemValues = $taxRateFilter !== null
+            ? $this->getItemLevelValuesForTransactions($transactions, $taxRateFilter) : [];
 
         $dateLabel = $this->getReportDateLabel($request);
         // taxRateLabel is built via __() so it translates at request-locale time
         // (the locale is already set by SetPosLocale middleware before this runs).
         // The download filename always uses safe ASCII derived from the raw filter
         // value so it never embeds Urdu script into a filename.
-        if ($taxRateFilter) {
+        if ($taxRateFilter !== null) {
             $taxRateLabel = $taxRateFilter === 'exempt'
                 ? __('pos.tr_exempt_only')
                 : __('pos.tr_tax_rate_pct', ['rate' => $taxRateFilter]);
@@ -8484,7 +8490,7 @@ class PosController extends Controller
             $taxRateLabel = __('pos.tr_all_taxes');
         }
 
-        $filenamePart = $taxRateFilter
+        $filenamePart = $taxRateFilter !== null
             ? ($taxRateFilter === 'exempt' ? 'Exempt' : $taxRateFilter . 'pct')
             : 'All_Taxes';
         $filename = 'NestPOS_Tax_Report_' . $filenamePart . '_' . now()->format('Ymd_His') . '.pdf';

@@ -12,9 +12,16 @@ class HotelBillDirectory
     public static function stayLinks($transactions): array
     {
         $actor = auth('pos')->user();
-        if (!HotelAccessService::canFrontDesk($actor) || !Schema::hasTable('hotel_folio_entries')) return [];
-        $companyId = (int) app('currentCompanyId');
-        $branchId = app(BranchContextService::class)->getActiveBranchId();
+        if (!HotelAccessService::canFrontDesk($actor)) return [];
+
+        return self::stayLinksForReport($transactions, $actor, (int) app('currentCompanyId'),
+            app(BranchContextService::class)->getActiveBranchId());
+    }
+
+    public static function stayLinksForReport($transactions, \App\Models\User $actor, int $companyId, ?int $branchId): array
+    {
+        if ((int) $actor->company_id !== $companyId || !HotelAccessService::canFrontDesk($actor)
+            || !Schema::hasTable('hotel_folio_entries')) return [];
         $visible = $transactions->filter(fn ($bill) => (int) $bill->company_id === $companyId
             && $bill->allowedForBillingScopeOf($actor) && $bill->allowedForCashierIsolationOf($actor));
         $rows = HotelFolioEntry::where('company_id', $companyId)->whereIn('pos_transaction_id', $visible->pluck('id'))

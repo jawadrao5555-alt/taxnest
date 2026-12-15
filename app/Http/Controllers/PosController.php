@@ -7890,10 +7890,15 @@ class PosController extends Controller
         return $row;
     }
 
+    protected function taxReportCompanyId(): int
+    {
+        return (int) app('currentCompanyId');
+    }
+
     protected function buildTaxReportQuery(Request $request, $tab = 'pra', $skipTaxRateFilter = false)
     {
         $request->validate(['tax_rate' => ['nullable', 'regex:/^(exempt|[0-9]{1,3}(\.[0-9]{1,2})?)$/']]);
-        $companyId = app('currentCompanyId');
+        $companyId = $this->taxReportCompanyId();
         $query = PosTransaction::where('company_id', $companyId)
             ->where('status', 'completed')
             ->with('terminal');

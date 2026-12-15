@@ -15,24 +15,44 @@ use Illuminate\Http\Request;
 class HotelBillingController extends PosController
 {
     private string $stream = 'all';
+    private ?\App\Models\User $capturedActor = null;
+    private ?int $capturedBranch = null;
+
+    protected function taxReportCompanyId(): int
+    {
+        return $this->capturedActor === null ? parent::taxReportCompanyId() : (int) $this->capturedActor->company_id;
+    }
+
+    private function taxReportBranchId(): ?int
+    {
+        return $this->capturedActor === null ? app(BranchContextService::class)->getActiveBranchId() : $this->capturedBranch;
+    }
+
 
     private function prepare(Request $request): void
     {
         HotelAccessService::abortUnlessFrontDesk(auth('pos')->user());
         $actor = auth('pos')->user();
         $defaultStream = $request->routeIs('pos.tax-reports') ? 'pra' : 'all';
+        $this->prepareReportInputs($request, $actor, $defaultStream);
+    }
+
+    private function prepareReportInputs(Request $request, \App\Models\User $actor, string $defaultStream): array
+    {
         $requested = $request->input('stream', $request->input('tab', $defaultStream));
         $this->stream = in_array($requested, ['all', 'pra', 'local'], true) ? $requested : $defaultStream;
         // Local stream stays owner/admin-only and honors the saved hide-local switch.
         if ((!$actor->isPosAdmin() || $actor->posHidesLocalStream()) && $this->stream !== 'pra') {
             $this->stream = 'pra';
         }
-        $request->validate([
+        return $request->validate([
             'date_from' => 'nullable|date', 'date_to' => 'nullable|date',
             'customer' => 'nullable|string|max:255', 'room' => 'nullable|string|max:80',
             'invoice' => 'nullable|string|max:120',
             'pra_status' => 'nullable|in:submitted,pending,failed,offline,local',
             'payment_state' => 'nullable|in:paid,due',
+            'period' => ['nullable', 'in:today,yesterday,weekly,monthly,last_month,all'],
+            'stream' => ['nullable', 'in:all,pra,local'],
             'tax_rate' => ['nullable', 'regex:/^(exempt|[0-9]{1,3}(\.[0-9]{1,2})?)$/'],
         ]);
     }
@@ -49,10 +69,14 @@ class HotelBillingController extends PosController
 
     protected function applyReportFilters($query, $tab, $cashierFilter = null, $forUser = null)
     {
-        app(BranchContextService::class)->applyToQuery($query, 'branch_id');
+        if ($this->capturedActor === null) {
+            app(BranchContextService::class)->applyToQuery($query, 'branch_id');
+        } elseif ($this->capturedBranch !== null) {
+            $query->where(fn ($scope) => $scope->where('branch_id', $this->capturedBranch)->orWhereNull('branch_id'));
+        }
         $query->withoutGlobalScope('hide_archived');
         if ($this->stream !== 'all') PosTransaction::applyStreamTab($query, $this->stream);
-        $actor = auth('pos')->user();
+        $actor = $this->capturedActor ?? auth('pos')->user();
         $query->where(function ($scope) use ($actor) {
             PosTransaction::applyBillingScopeFilter($scope, $actor->posBillingScope());
             if ($actor->posBillingScopeIsDerived() && $actor->posBillingScope() !== 'both') {
@@ -71,8 +95,8 @@ class HotelBillingController extends PosController
     private function hotelReportQuery(Request $request, string $tab, bool $skipTaxRateFilter, bool $filterPayment = true)
     {
         $query = parent::buildTaxReportQuery($request, $tab, $skipTaxRateFilter);
-        $companyId = (int) app('currentCompanyId');
-        $branchId = app(BranchContextService::class)->getActiveBranchId();
+        $companyId = $this->taxReportCompanyId();
+        $branchId = $this->taxReportBranchId();
         // EXISTS avoids multiplying an invoice by its folio lines.
         $hotelInvoice = function ($q) use ($companyId, $branchId, $request) {
             $q->selectRaw('1')->from('hotel_folio_entries as hfe')
@@ -225,7 +249,8 @@ class HotelBillingController extends PosController
             $totals = $zero->getAttributes();
             foreach ($scope->lazyById(250)->chunk(250) as $bills) {
                 $page = $bills->collect();
-                $visible = $directory->describe($page)['rows'];
+                $visible = $this->capturedActor === null ? $directory->describe($page)['rows']
+                    : $directory->describeForReport($page, $this->capturedActor, $this->taxReportCompanyId(), $this->capturedBranch)['rows'];
                 $matched = $page->filter(fn ($bill) => $this->matchesPaymentState($visible[$bill->id] ?? null, $state));
                 if ($matched->isEmpty()) continue;
                 if ($capturePage !== null) {
@@ -278,35 +303,102 @@ class HotelBillingController extends PosController
         if ($r = $this->planGate('reports_enabled')) return $r;
         $request->validate(['payment_state' => ['required', 'in:paid,due']]);
         [$company, $user, $key] = $this->paidPrintActor();
-        $rate = $request->filled('tax_rate') ? (string) $request->input('tax_rate') : null;
-        $netting = $this->taxReportNettingExprs($request);
-        $state = $request->input('payment_state');
-        $id = \App\Services\HotelPaidPrintSnapshot::capture([
+        $filters = $request->only(['date_from', 'date_to', 'period', 'room', 'invoice', 'customer', 'pra_status',
+            'bill_type', 'payment_state', 'payment_method', 'tax_rate']);
+        $filters['stream'] = $this->stream;
+
+        // Freeze relative calendar presets as the user chose them, even if
+        // the queue starts tomorrow. Actual membership is captured later,
+        // together with the canonical amounts, in the worker's snapshot.
+        if (!$request->filled('date_from') && !$request->filled('date_to')) {
+            $period = $request->has('period') ? trim((string) $request->input('period')) : 'today';
+            $today = today();
+            $dates = match ($period) {
+                'today' => [$today->toDateString(), null],
+                'yesterday' => [$today->copy()->subDay()->toDateString(), $today->copy()->subDay()->toDateString()],
+                'weekly' => [$today->copy()->startOfWeek()->toDateString(), null],
+                'monthly' => [$today->copy()->startOfMonth()->toDateString(), null],
+                'last_month' => [$today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+                    $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString()],
+                default => [null, null],
+            };
+            [$filters['date_from'], $filters['date_to']] = $dates;
+            $filters['period'] = 'all';
+        }
+
+        $id = \App\Services\HotelPaidPrintSnapshot::enqueue([
             'company_id' => $company->id, 'actor_id' => $user->id, 'scope_key' => $key,
-        ], function ($savePage) use ($request, $rate, $netting, $state) {
+            'branch_id' => app(BranchContextService::class)->getActiveBranchId(),
+        ], $filters);
+        $this->dispatchHotelPaidPrint($id);
+
+        return redirect()->route('pos.hotel.paid-print.status', $id);
+    }
+
+    /**
+     * Worker entry only. Actor and tenant come from the reauthorized job, not
+     * a browser login or a global impersonation/synthetic session.
+     */
+    public function captureAuthorizedPaidPrint(array $filters, \App\Models\User $actor, ?int $branch, callable $savePage): array
+    {
+        $request = Request::create('/pos/hotel/folios/pdf', 'GET', $filters);
+        $this->capturedActor = $actor;
+        $this->capturedBranch = $branch;
+        try {
+            HotelAccessService::abortUnlessFrontDesk($actor);
+            $this->prepareReportInputs($request, $actor, 'all');
+            $request->validate(['payment_state' => ['required', 'in:paid,due']]);
+            $rate = $request->filled('tax_rate') ? (string) $request->input('tax_rate') : null;
+            $netting = $this->taxReportNettingExprs($request);
             $count = 0;
             $summary = $this->paymentFilteredTaxSummary($request, $rate, $netting, function ($rows) use ($savePage, &$count) {
                 $savePage($rows);
                 $count += count($rows);
             });
             return [
-                'summary' => (array) $summary, 'matched_rows' => $count, 'stream' => $this->stream, 'payment_state' => $state,
-                'date_label' => $this->getReportDateLabel($request), 'tax_rate' => $rate,
-                'bill_type' => $netting[0] ? $request->input('bill_type') : null,
+                'summary' => (array) $summary, 'matched_rows' => $count, 'stream' => $this->stream,
+                'payment_state' => $request->input('payment_state'), 'date_label' => $this->getReportDateLabel($request),
+                'tax_rate' => $rate, 'bill_type' => $netting[0] ? $request->input('bill_type') : null,
                 'captured_at' => now()->toIso8601String(),
             ];
-        });
+        } finally {
+            $this->capturedActor = null;
+            $this->capturedBranch = null;
+        }
+    }
 
-        return redirect()->route('pos.hotel.paid-print.download', [$id, 1]);
+    private function dispatchHotelPaidPrint(string $snapshot): void
+    {
+        try {
+            if (config('queue.default') !== 'sync') {
+                \App\Jobs\BuildHotelPaidPrintSnapshot::dispatch($snapshot);
+            }
+        } catch (\Throwable $error) {
+            report($error);
+        }
+    }
+
+    public function paidPrintStatus(string $snapshot)
+    {
+        [, , $row] = $this->scopedPaidPrintSnapshot($snapshot);
+        $retry = \App\Services\HotelPaidPrintSnapshot::requestRetry($snapshot) && config('queue.default') !== 'sync';
+
+        return response()->view('pos.hotel.paid-print-status', compact('row', 'retry'))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function retryPaidPrintSnapshot(string $snapshot)
+    {
+        $this->scopedPaidPrintSnapshot($snapshot);
+        if (\App\Services\HotelPaidPrintSnapshot::requestRetry($snapshot)) {
+            $this->dispatchHotelPaidPrint($snapshot);
+        }
+        return redirect()->route('pos.hotel.paid-print.status', $snapshot);
     }
 
     public function paidPrintSnapshot(string $snapshot, int $part)
     {
-        [$company, $user, $key] = $this->paidPrintActor();
-        $row = \Illuminate\Support\Facades\DB::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('id', $snapshot)
-            ->where('company_id', $company->id)->where('actor_id', $user->id)
-            ->where('status', 'ready')->where('expires_at', '>', now())->first();
-        abort_unless($row && hash_equals($row->scope_key, $key), 404);
+        [$company, , $row] = $this->scopedPaidPrintSnapshot($snapshot);
+        abort_unless($row->status === 'ready', 409);
         $manifest = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->manifest), true, flags: JSON_THROW_ON_ERROR);
         $rows = \App\Services\HotelPaidPrintSnapshot::part($row, $part);
         $next = $part < (int) $row->parts ? route('pos.hotel.paid-print.download', [$snapshot, $part + 1]) : null;
@@ -321,6 +413,16 @@ class HotelBillingController extends PosController
             'company', 'manifest', 'rows', 'part', 'parts', 'next', 'summary', 'taxRateLabel', 'taxRateFilter', 'billTypeFilter'
         ), 'Hotel-Bills-'.$manifest['payment_state'].'-Part-'.$part.'.pdf', 'landscape')
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function scopedPaidPrintSnapshot(string $snapshot): array
+    {
+        [$company, $user, $key] = $this->paidPrintActor();
+        $row = \Illuminate\Support\Facades\DB::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('id', $snapshot)
+            ->where('company_id', $company->id)->where('actor_id', $user->id)->where('expires_at', '>', now())->first();
+        abort_unless($row && hash_equals($row->scope_key, $key), 404);
+
+        return [$company, $user, $row];
     }
 
     private function paidPrintActor(): array

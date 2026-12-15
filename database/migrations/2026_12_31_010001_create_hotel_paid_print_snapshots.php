@@ -13,10 +13,14 @@ return new class extends Migration {
             $table->unsignedBigInteger('company_id');
             $table->unsignedBigInteger('actor_id');
             $table->string('scope_key', 64);
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->text('filters');
+            $table->uuid('lease_id')->nullable();
+            $table->timestamp('leased_at')->nullable();
             $table->string('status', 16);
             $table->unsignedInteger('parts')->default(0);
             $table->unsignedBigInteger('rows')->default(0);
-            $table->text('manifest')->nullable();
+            $table->longText('manifest')->nullable();
             $table->timestamp('expires_at')->index();
             $table->index(['company_id', 'actor_id', 'status'], 'hotel_paid_print_actor');
             $table->timestamps();

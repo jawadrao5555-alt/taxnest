@@ -395,6 +395,12 @@ class WhtReportController extends Controller
 
     public function downloadWht(Request $request)
     {
+        [$groups, $headers, $filename, $map, $order] = $this->downloadWhtSpec($request);
+        return $this->streamReportGroups($groups, $headers, $filename, $map, $order);
+    }
+
+    private function downloadWhtSpec(Request $request, bool $typed = false): array
+    {
         $validated = $request->validate([
             'from_date' => ['nullable', 'date_format:Y-m-d'],
             'to_date' => ['nullable', 'date_format:Y-m-d'],
@@ -432,9 +438,9 @@ class WhtReportController extends Controller
         }
         $headers = [...$headers, 'Invoice Count', 'Total Value (Excl ST)', 'Sales Tax', 'WHT Rate %', 'WHT Amount', 'Net Receivable'];
 
-        return $this->streamReportGroups(
+        return [
             $buildGroups, $headers, "wht-report-{$status}-{$fromDate}-to-{$toDate}-{$viewType}.csv",
-            function ($row) use ($partywise) {
+            function ($row) use ($partywise, $typed) {
                 $fields = [
                     self::csvText($row->buyer_name),
                     self::csvText($row->buyer_ntn),
@@ -445,15 +451,21 @@ class WhtReportController extends Controller
                 }
 
                 return [...$fields, $row->invoice_count,
-                    self::csvMoney($row->total_value), self::csvMoney($row->total_sales_tax),
-                    self::csvMoney($row->avg_wht_rate), self::csvMoney($row->total_wht),
-                    self::csvMoney($row->total_net_receivable)];
+                    self::csvMoney($row->total_value, $typed), self::csvMoney($row->total_sales_tax, $typed),
+                    self::csvMoney($row->avg_wht_rate, $typed), self::csvMoney($row->total_wht, $typed),
+                    self::csvMoney($row->total_net_receivable, $typed)];
             },
             $partywise ? ['buyer_name' => 'asc', 'invoice_date' => 'desc'] : ['buyer_name' => 'asc']
-        );
+        ];
     }
 
     public function downloadTaxSummary(Request $request)
+    {
+        [$groups, $headers, $filename, $map, $order] = $this->downloadTaxSummarySpec($request);
+        return $this->streamReportGroups($groups, $headers, $filename, $map, $order);
+    }
+
+    private function downloadTaxSummarySpec(Request $request, bool $typed = false): array
     {
         $validated = $request->validate([
             'year' => ['nullable', 'integer', 'between:1000,9999'],
@@ -495,12 +507,12 @@ class WhtReportController extends Controller
             array_unshift($headers, 'Party Name');
         }
 
-        return $this->streamReportGroups(
+        return [
             $buildGroups, $headers, "tax-summary-{$status}-{$year}-{$viewType}.csv",
-            function ($row) use ($partywise) {
+            function ($row) use ($partywise, $typed) {
                 $fields = [$row->month_label, $row->invoice_count,
-                    self::csvMoney($row->total_billed), self::csvMoney($row->total_sales_tax),
-                    self::csvMoney($row->total_wht), self::csvMoney($row->total_net)];
+                    self::csvMoney($row->total_billed, $typed), self::csvMoney($row->total_sales_tax, $typed),
+                    self::csvMoney($row->total_wht, $typed), self::csvMoney($row->total_net, $typed)];
                 if ($partywise) {
                     array_unshift($fields, self::csvText($row->buyer_name));
                 }
@@ -508,7 +520,7 @@ class WhtReportController extends Controller
                 return $fields;
             },
             $partywise ? ['buyer_name' => 'asc', 'month_label' => 'asc'] : ['month_label' => 'asc']
-        );
+        ];
     }
 
     private function streamReportGroups(callable $buildGroups, array $headers, string $filename, callable $map, array $order)
@@ -517,7 +529,9 @@ class WhtReportController extends Controller
             $out = fopen('php://output', 'w');
             try {
                 \App\Services\PosFinancialHistory::consistentReportRead(function () use ($buildGroups, $headers, $map, $order, $out) {
-                    $this->writeReportGroups($buildGroups(), $headers, $map, $order, $out);
+                    foreach ($this->reportGroupRows($buildGroups(), $headers, $map, $order) as $row) {
+                        if (fputcsv($out, $row, ',', '"', '') === false) throw new \RuntimeException('Cannot write complete DI report.');
+                    }
                 });
             } finally {
                 fclose($out);
@@ -525,7 +539,17 @@ class WhtReportController extends Controller
         }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    private function writeReportGroups($groups, array $headers, callable $map, array $order, $out): void
+    public function sealedReportRows(Request $request, string $source): \Generator
+    {
+        [$groups, $headers, , $map, $order] = match ($source) {
+            'di-wht' => $this->downloadWhtSpec($request, typed: true),
+            'di-annual' => $this->downloadTaxSummarySpec($request, typed: true),
+            default => throw new \InvalidArgumentException('Invalid DI report source.'),
+        };
+        yield from $this->reportGroupRows($groups(), $headers, $map, $order);
+    }
+
+    private function reportGroupRows($groups, array $headers, callable $map, array $order): \Generator
     {
         // Keep the historical sort keys. MIN(id) adds a unique, deterministic
         // tiebreaker because each invoice belongs to exactly one group.
@@ -538,7 +562,7 @@ class WhtReportController extends Controller
         // Preserve each supported database's existing default null ordering.
         $nullsFirstOnAsc = $connection->getDriverName() !== 'pgsql';
 
-        if (fputcsv($out, $headers, ',', '"', '') === false) throw new \RuntimeException('Cannot write DI report header.');
+        yield $headers;
         $last = null;
         $count = 0;
         $expected = (clone $query)->reorder()->count();
@@ -573,7 +597,7 @@ class WhtReportController extends Controller
             }
             $rows = $page->limit(500)->get();
             foreach ($rows as $row) {
-                if (fputcsv($out, $map($row), ',', '"', '') === false) throw new \RuntimeException('Cannot write complete DI report.');
+                yield $map($row);
                 ++$count;
                 $last = $row;
             }
@@ -589,8 +613,8 @@ class WhtReportController extends Controller
             ? "'" . $text : $text;
     }
 
-    private static function csvMoney(mixed $value): string
+    private static function csvMoney(mixed $value, bool $typed = false): string|float
     {
-        return number_format((float) $value, 2, '.', '');
+        return $typed ? round((float) $value, 2) : number_format((float) $value, 2, '.', '');
     }
 }

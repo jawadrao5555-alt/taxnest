@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Company;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -29,6 +31,26 @@ final class PosReconciliationArchive
     public static function file(string $id, ?int $part = null): string
     {
         return self::disk()->path(self::directory($id).'/'.($part === null ? 'report.csv' : 'part-'.$part.'.csv'));
+    }
+
+    /**
+     * The worker has no authenticated browser session. Revalidate the exact
+     * actor/branch from the capture instead of impersonating or trusting an
+     * old job ticket. The download additionally compares the active branch.
+     */
+    public static function scopeKey(Company $company, User $actor, ?int $branch): ?string
+    {
+        // Long-lived queue workers must not reuse subscription/add-on decisions.
+        PosFeatureService::flushGateCaches();
+        if ($company->product_type !== 'pos' || !$actor->is_active || (int) $actor->company_id !== (int) $company->id
+            || $actor->posCustomAllows('reports') === false || !PosFeatureService::planAllows($company, 'reports_enabled')
+            || !app(BranchContextService::class)->canReadReportBranch($actor, $branch)) {
+            return null;
+        }
+
+        return hash('sha256', json_encode([$company->id, $actor->id, $branch, $actor->role, $actor->pos_role,
+            $actor->posBillingScope(), $actor->posBillingScopeIsDerived(), $actor->posHidesLocalStream(),
+            $actor->isPosAdmin(), $actor->isPosCashier(), PosFeatureService::planAllows($company, 'analytics_enabled')], JSON_THROW_ON_ERROR));
     }
 
     /** @param iterable<array> $rows */
@@ -94,6 +116,15 @@ final class PosReconciliationArchive
             return DB::transaction(function () use ($id) {
                 $job = DB::table(self::TABLE)->where('id', $id)->where('expires_at', '>', now())->lockForUpdate()->first();
                 if (!$job || $job->status !== 'building') return false;
+
+                $company = Company::find($job->company_id);
+                $actor = User::where('company_id', $job->company_id)->find($job->actor_id);
+                $branch = $job->branch_id === null ? null : (int) $job->branch_id;
+                $currentScope = $company && $actor ? self::scopeKey($company, $actor, $branch) : null;
+                if ($currentScope === null || !hash_equals($job->scope_key, $currentScope)) {
+                    DB::table(self::TABLE)->where('id', $id)->update(['status' => 'revoked', 'updated_at' => now()]);
+                    return false;
+                }
 
                 $path = self::file($id);
                 clearstatcache(true, $path);

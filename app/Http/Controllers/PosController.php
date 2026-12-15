@@ -7871,14 +7871,11 @@ class PosController extends Controller
         abort_unless(Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE), 503);
         $user = auth('pos')->user();
         $company = Company::findOrFail(app('currentCompanyId'));
-        abort_unless($user && $user->is_active && (int) $user->company_id === (int) $company->id
-            && $user->posCustomAllows('reports') !== false && PosFeatureService::planAllows($company, 'reports_enabled'), 403);
+        abort_unless($user && $user->is_active && (int) $user->company_id === (int) $company->id, 403);
         $branch = app(\App\Services\BranchContextService::class)->getActiveBranchId();
-        abort_if($branch !== null && $branch < 1, 403);
+        $scopeKey = \App\Services\PosReconciliationArchive::scopeKey($company, $user, $branch);
+        abort_unless($scopeKey !== null, 403);
         $includeProducts = PosFeatureService::planAllows($company, 'analytics_enabled');
-        $scopeKey = hash('sha256', json_encode([$company->id, $user->id, $branch, $user->role, $user->pos_role,
-            $user->posBillingScope(), $user->posBillingScopeIsDerived(), $user->posHidesLocalStream(),
-            $user->isPosAdmin(), $user->isPosCashier(), $includeProducts], JSON_THROW_ON_ERROR));
 
         return [$company, $user, $branch, $scopeKey, $includeProducts];
     }

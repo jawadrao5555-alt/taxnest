@@ -253,6 +253,21 @@ class BranchContextService
         return $this->accessibleBranches()->contains('id', $branchId);
     }
 
+    /** Authorization for a captured report scope without changing a session. */
+    public function canReadReportBranch($user, ?int $branchId): bool
+    {
+        if (!$user || !$user->company_id) return false;
+        if ($branchId !== null) {
+            return $branchId > 0 && $this->branchesReady()
+                && $this->resolveAccessibleBranches($user, $this->effectiveRole($user))->contains('id', $branchId);
+        }
+
+        // NULL is whole-company only for an owner or a branchless legacy
+        // company. Do not let an unassigned manager become company-wide.
+        return $this->isOwner($user) || !$this->branchesReady()
+            || !Branch::where('company_id', $user->company_id)->exists();
+    }
+
     public function canSwitch(): bool
     {
         return $this->accessibleBranches()->count() > 1;

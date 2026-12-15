@@ -1119,3 +1119,5 @@ body.admin-themed main .tn-admin-report :is(.tn-admin-report-field, .tn-admin-re
     outline: 2px solid var(--tn-report-focus);
     outline-offset: 2px;
 }
+
+.tn-admin-workspace-header .tn-admin-report-heading { color: var(--tn-admin-text); overflow-wrap: anywhere; }

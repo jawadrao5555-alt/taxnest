@@ -1076,6 +1076,16 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::get('/reports/dashboard-overview', [PosController::class, 'dashboardSalesOverview'])->name('pos.reports.dashboard-overview');
     Route::get('/tax-reports', [PosController::class, 'taxReports'])->name('pos.tax-reports');
     Route::get('/reports/csv', [PosController::class, 'exportReportCsv'])->name('pos.reports.csv');
+    Route::post('/reports/reconciliation-archives', [PosController::class, 'createReconciliationArchive'])
+        ->middleware('throttle:3,1')->name('pos.reconciliation-archive.create');
+    Route::get('/reports/reconciliation-archives/{archive}', [PosController::class, 'reconciliationArchiveStatus'])
+        ->whereUuid('archive')->name('pos.reconciliation-archive.status');
+    Route::post('/reports/reconciliation-archives/{archive}/advance', [PosController::class, 'advanceReconciliationArchive'])
+        ->whereUuid('archive')->middleware('throttle:6,1')->name('pos.reconciliation-archive.advance');
+    Route::get('/reports/reconciliation-archives/{archive}/manifest', [PosController::class, 'reconciliationArchiveManifest'])
+        ->whereUuid('archive')->name('pos.reconciliation-archive.manifest');
+    Route::get('/reports/reconciliation-archives/{archive}/download/{part?}', [PosController::class, 'downloadReconciliationArchive'])
+        ->whereUuid('archive')->whereNumber('part')->name('pos.reconciliation-archive.download');
     // Staff Hazri (owner batch, 26 Jul 2026) — ADMIN/MANAGER-ONLY (403 in controller).
     Route::get('/reports/hazri', [PosController::class, 'hazriReport'])->name('pos.reports.hazri');
     // Payroll PDF export (Task #280) — same gates (planGate hazri_enabled + isPosAdmin).

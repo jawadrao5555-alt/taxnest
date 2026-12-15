@@ -1,0 +1,163 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AdminUser;
+use App\Services\PosImsRegistrationEvidence as Evidence;
+use App\Services\ReviewPosImsRegistrationEvidence;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\TestCase;
+
+class ReviewPosImsRegistrationEvidenceTest extends TestCase
+{
+    private const COMPANY = 10;
+    private const BRANCH = 21;
+    private const POS = '203986';
+    private const TAXPAYER = 'STRN:123456789';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Schema::dropAllTables();
+        Schema::create('admin_users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('role');
+        });
+        DB::table('admin_users')->insert([['id' => 1, 'role' => 'super_admin'], ['id' => 2, 'role' => 'admin']]);
+        Schema::create('admin_audit_logs', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('admin_id');
+            $table->string('action');
+            $table->string('target_type');
+            $table->unsignedBigInteger('target_id');
+            $table->text('metadata');
+            $table->timestamps();
+        });
+        Schema::create('companies', function (Blueprint $table): void {
+            $table->id();
+            foreach (['status', 'company_status', 'product_type', 'fbr_sales_tax_registration_number'] as $name) {
+                $table->string($name);
+            }
+        });
+        DB::table('companies')->insert(['id' => self::COMPANY, 'status' => 'approved',
+            'company_status' => 'active', 'product_type' => 'pos', 'fbr_sales_tax_registration_number' => '123456789']);
+        Schema::create('branches', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->boolean('is_active')->default(true);
+        });
+        DB::table('branches')->insert([['id' => self::BRANCH, 'company_id' => self::COMPANY], ['id' => 22, 'company_id' => 11]]);
+        Schema::create('pos_ims_profiles', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('company_id')->unique();
+            $table->boolean('enabled')->default(true);
+            $table->string('environment');
+            $table->string('production_pos_id');
+            $table->dateTime('production_confirmed_at');
+        });
+        DB::table('pos_ims_profiles')->insert(['company_id' => self::COMPANY, 'environment' => 'production',
+            'production_pos_id' => self::POS, 'production_confirmed_at' => '2026-12-02 00:00:00']);
+        (require database_path('migrations/2027_01_02_140000_create_pos_ims_registration_evidence.php'))->up();
+        (require database_path('migrations/2027_01_02_140100_create_pos_ims_registration_fact_revocations.php'))->up();
+        $this->travelTo(Carbon::parse('2026-12-03T00:00:00Z'));
+    }
+
+    private function packet(array $overrides = []): array
+    {
+        return array_replace([
+            'expected_scope_hash' => Evidence::productionScopeHash(self::COMPANY, self::BRANCH, self::TAXPAYER, self::POS),
+            'evidence_reference' => 'vault:synthetic-reviewed-document',
+            'evidence_sha256' => hash('sha256', 'synthetic-document'),
+            'review_note' => 'Synthetic independent evidence review.',
+            'independent_evidence_reviewed' => true,
+        ], $overrides);
+    }
+
+    private function fact(string $type, string $finding, array $overrides = []): array
+    {
+        return $this->packet($overrides + [
+            'invoice_scope' => 'retail_bill', 'fact' => $type, 'finding' => $finding,
+            'authority_reference' => 'policy:synthetic',
+            'effective_from_utc' => '2026-12-04T00:00:00Z',
+            'effective_until_utc' => '2026-12-05T00:00:00Z',
+        ]);
+    }
+
+    private function rejects(int $status, callable $operation): void
+    {
+        try {
+            $operation();
+            $this->fail('An unauthorized or conflicting operation succeeded.');
+        } catch (HttpException $exception) {
+            $this->assertSame($status, $exception->getStatusCode());
+        }
+    }
+
+    public function test_only_direct_superadmin_may_append_review_evidence(): void
+    {
+        $work = new ReviewPosImsRegistrationEvidence;
+        $this->actingAs(AdminUser::findOrFail(2), 'admin');
+        $this->rejects(403, fn () => $work->recordBinding(self::COMPANY, self::BRANCH, $this->packet()));
+        $this->actingAs(AdminUser::findOrFail(1), 'admin')->withSession(['impersonation' => ['readonly' => true]]);
+        $this->rejects(403, fn () => $work->recordBinding(self::COMPANY, self::BRANCH, $this->packet()));
+        $this->assertSame(0, DB::table('pos_ims_registration_bindings')->count());
+        $this->assertSame(0, DB::table('admin_audit_logs')->count());
+    }
+
+    public function test_audits_distinct_prospective_facts_and_refuses_overlap_or_foreign_outlet(): void
+    {
+        $work = new ReviewPosImsRegistrationEvidence;
+        $this->actingAs(AdminUser::findOrFail(1), 'admin');
+        $this->rejects(409, fn () => $work->recordBinding(self::COMPANY, 22, $this->packet()));
+        $id = $work->recordBinding(self::COMPANY, self::BRANCH, $this->packet());
+        $this->rejects(409, fn () => $work->recordBinding(self::COMPANY, self::BRANCH, $this->packet()));
+        $this->rejects(422, fn () => $work->recordFact(self::COMPANY, self::BRANCH, $id,
+            $this->fact(Evidence::TIER1_POS_FEE, 'applicable', ['effective_from_utc' => '2026-12-02T00:00:00Z'])));
+        $work->recordFact(self::COMPANY, self::BRANCH, $id, $this->fact(Evidence::INCOME_TAX_REPORTING, 'applicable'));
+        $work->recordFact(self::COMPANY, self::BRANCH, $id, $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable'));
+        $this->rejects(409, fn () => $work->recordFact(self::COMPANY, self::BRANCH, $id, $this->fact(Evidence::TIER1_POS_FEE, 'applicable')));
+        $this->assertSame(3, DB::table('admin_audit_logs')->count());
+        $this->assertSame(['income_tax_reporting' => true, 'tier1_pos_fee' => false], (new Evidence)->factsForReviewedRoute(
+            self::COMPANY, self::BRANCH, self::TAXPAYER, self::POS, 'retail_bill', new \DateTimeImmutable('2026-12-04T00:00:00Z')
+        ));
+        DB::table('pos_ims_profiles')->where('company_id', self::COMPANY)->update(['production_pos_id' => '203987']);
+        $this->rejects(409, fn () => $work->recordFact(self::COMPANY, self::BRANCH, $id, $this->fact(Evidence::TIER1_POS_FEE, 'applicable')));
+        $this->assertSame(2, DB::table('pos_ims_registration_facts')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_withdrawal_and_replacement_are_audited_without_rewriting_past_facts(): void
+    {
+        $work = new ReviewPosImsRegistrationEvidence;
+        $this->actingAs(AdminUser::findOrFail(1), 'admin');
+        $binding = $work->recordBinding(self::COMPANY, self::BRANCH, $this->packet());
+        $original = $work->recordFact(self::COMPANY, self::BRANCH, $binding, $this->fact(Evidence::TIER1_POS_FEE, 'applicable'));
+        $this->travelTo(Carbon::parse('2026-12-04T11:00:00Z'));
+        $this->rejects(422, fn () => $work->revokeFact(self::COMPANY, self::BRANCH, $binding, $original,
+            $this->packet(['effective_at_utc' => '2026-12-04T10:59:59Z'])));
+        $packet = $this->packet(['effective_at_utc' => '2026-12-04T12:00:00Z']);
+        $this->rejects(409, fn () => $work->revokeFact(self::COMPANY, 22, $binding, $original, $packet));
+        $work->revokeFact(self::COMPANY, self::BRANCH, $binding, $original, $packet);
+        $this->rejects(409, fn () => $work->revokeFact(self::COMPANY, self::BRANCH, $binding, $original, $packet));
+        $read = fn ($at) => (new Evidence)->factsForReviewedRoute(
+            self::COMPANY, self::BRANCH, self::TAXPAYER, self::POS, 'retail_bill', new \DateTimeImmutable($at)
+        )[Evidence::TIER1_POS_FEE];
+        $this->assertTrue($read('2026-12-04T11:59:59Z'));
+        $this->assertNull($read('2026-12-04T12:00:00Z'));
+        $this->rejects(409, fn () => $work->recordFact(self::COMPANY, self::BRANCH, $binding,
+            $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', ['effective_from_utc' => '2026-12-04T11:59:59Z'])));
+        $work->recordFact(self::COMPANY, self::BRANCH, $binding,
+            $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', ['effective_from_utc' => '2026-12-04T12:00:00Z']));
+        $this->assertTrue($read('2026-12-04T11:59:59Z'));
+        $this->assertFalse($read('2026-12-04T12:00:00Z'));
+        $this->assertSame(2, DB::table('pos_ims_registration_facts')->count());
+        $this->assertSame(1, DB::table('pos_ims_registration_fact_revocations')->count());
+        $this->assertSame(4, DB::table('admin_audit_logs')->count());
+        Http::assertNothingSent();
+    }
+}

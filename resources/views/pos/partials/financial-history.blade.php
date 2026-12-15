@@ -4,7 +4,17 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div><h2 class="font-bold text-lg">{{ __('pos_history.title') }}</h2><p class="text-sm text-gray-500">{{ $fh['from'] }} → {{ $fh['to'] }} · {{ strtoupper($fh['tab']) }} · {{ __('pos_history.business_dates') }}</p></div>
         @if($canExportsPlan)
-        <a class="px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm" href="{{ route('pos.reports.csv', ['tab' => $tab, 'cashier' => $selectedCashier, 'from' => $fh['from'], 'to' => $fh['to'], 'reconciliation' => 1]) }}">{{ __('pos_history.csv') }}</a>
+        @if(\Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+        <form method="POST" action="{{ route('pos.reconciliation-archive.create') }}">
+            @csrf
+            <input type="hidden" name="tab" value="{{ $tab }}">
+            <input type="hidden" name="cashier" value="{{ $selectedCashier }}">
+            <input type="hidden" name="from" value="{{ request('from') ?: $fh['from'] }}">
+            <input type="hidden" name="to" value="{{ request('to') ?: $fh['to'] }}">
+            <button type="submit" class="px-3 py-2 rounded-lg bg-indigo-700 text-white text-sm">{{ __('pos_history.prepare_archive') }}</button>
+        </form>
+        @endif
+        <a class="px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm" href="{{ route('pos.reports.csv', ['tab' => $tab, 'cashier' => $selectedCashier, 'from' => request('from') ?: $fh['from'], 'to' => request('to') ?: $fh['to'], 'reconciliation' => 1]) }}">{{ __('pos_history.csv') }}</a>
         @endif
     </div>
     <p class="text-sm text-gray-600 dark:text-gray-300">{{ __('pos_history.basis') }}</p>

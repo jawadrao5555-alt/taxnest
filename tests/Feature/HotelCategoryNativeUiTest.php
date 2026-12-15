@@ -96,6 +96,16 @@ class HotelCategoryNativeUiTest extends TestCase
         return $user->fresh();
     }
 
+    public function test_hotel_csv_rejects_non_numeric_non_exempt_tax_rate_filters(): void
+    {
+        $company = $this->company();
+        $owner = $this->owner($company);
+        $this->actingAs($owner, 'pos')->getJson(route('pos.hotel.folios.csv', ['tax_rate' => 'bogus']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['tax_rate']);
+        $this->getJson(route('pos.hotel.folios.csv', ['tax_rate' => '0.000']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['tax_rate']);
+    }
+
     public function test_hotel_csv_pages_archived_zero_rate_mixed_bills_and_keeps_refunds_signed(): void
     {
         $company = $this->company();
@@ -140,6 +150,26 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->assertStringContainsString("\nPAGE-1,Sale,", $csv);
         $this->assertStringNotContainsString('OUTSIDE-', $csv);
         $this->assertStringNotContainsString('INSERTED-LATER', $csv);
+
+        $hotel = new \App\Http\Controllers\HotelBillingController();
+        $prepare = new \ReflectionMethod($hotel, 'prepare');
+        $build = new \ReflectionMethod($hotel, 'buildTaxReportPdfData');
+        $print = \Illuminate\Http\Request::create('/pos/hotel/folios/pdf', 'GET', [
+            'tax_rate' => '0', 'date_from' => $stamp->toDateString(), 'date_to' => now()->toDateString(),
+            'parts' => '1', 'stream' => 'pra',
+        ]);
+        $prepare->invoke($hotel, $print);
+        $filters = ['stream', 'invoice', 'room', 'pra_status', 'payment_state'];
+        [$first] = $build->invoke($hotel, $print, 'pos.hotel.folios.pdf', $filters);
+        $this->assertCount(250, $first['transactions']);
+        $this->assertSame('PAGE-1', $first['transactions']->first()->invoice_number);
+        $this->assertSame(253, $first['printPart']['total']);
+        $this->assertStringContainsString('/pos/hotel/folios/pdf', $first['printPart']['next']);
+        $next = \Illuminate\Http\Request::create($first['printPart']['next'], 'GET');
+        $prepare->invoke($hotel, $next);
+        [$last] = $build->invoke($hotel, $next, 'pos.hotel.folios.pdf', $filters);
+        $this->assertSame(['PAGE-251', 'CREDIT', 'INSERTED-LATER'], $last['transactions']->pluck('invoice_number')->all());
+        $this->assertNull($last['printPart']['next']);
     }
 
     public function test_hotel_csv_payment_filter_excludes_standalone_bills_and_keeps_stay_amounts_non_additive(): void

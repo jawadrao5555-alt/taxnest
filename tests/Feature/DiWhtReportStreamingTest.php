@@ -120,6 +120,47 @@ class DiWhtReportStreamingTest extends TestCase
         $this->assertSame(["'  =Party", "'\t@NTN", "'＋CNIC", '3', '300.00', '51.00', '2.00', '6.00', '345.00'], $whole[1]);
     }
 
+    public function test_print_parts_keep_exact_di_group_scope_and_continuation(): void
+    {
+        foreach (array_chunk(range(1, 202), 50) as $batch) {
+            DB::table('invoices')->insert(array_map(fn ($n) => $this->invoice(['buyer_name' => 'Print-'.$n]), $batch));
+        }
+        DB::table('invoices')->insert([
+            $this->invoice(['buyer_name' => 'Sandbox', 'fiscal_submission_environment' => 'sandbox']),
+            $this->invoice(['buyer_name' => 'Other company', 'company_id' => 2]),
+            $this->invoice(['buyer_name' => 'Draft', 'status' => 'draft']),
+        ]);
+        $actor = new \App\Models\User();
+        $actor->forceFill(['id' => 7, 'company_id' => 1, 'role' => 'user', 'is_active' => true]);
+        $request = Request::create('/reports/wht/pdf', 'GET', ['parts' => 1]);
+        $request->setUserResolver(fn () => $actor);
+        $controller = new WhtReportController();
+        $source = new \ReflectionMethod($controller, 'getWhtQuery');
+        $groupQuery = new \ReflectionMethod($controller, 'whtResultQuery');
+        $part = new \ReflectionMethod($controller, 'diPrintPart');
+        $scope = $source->invoke($controller, 1, '2025-01-01', '2026-07-01', null, 'production');
+        $filters = ['from_date' => '2025-01-01', 'to_date' => '2026-07-01', 'status' => 'production', 'period' => 'daily', 'view' => 'partywise'];
+        $group = fn ($q) => $groupQuery->invoke($controller, $q, 'daily');
+        [$page, $info, $aggregate] = $part->invoke($controller, $request, $scope, $group, 'reports.wht.pdf', $filters);
+        $this->assertCount(200, $page);
+        $this->assertSame(202, $info['total']);
+        $this->assertSame(404.0, (float) $aggregate->sum('wht_amount'));
+
+        DB::table('invoices')->insert($this->invoice(['buyer_name' => 'Late invoice']));
+        $followup = Request::create($info['next'], 'GET');
+        $followup->setUserResolver(fn () => $actor);
+        [$records, $last, $old] = $part->invoke($controller, $followup, $scope, $group, 'reports.wht.pdf', $filters);
+        $this->assertSame(['Print-201', 'Print-202'], $records->pluck('buyer_name')->all());
+        $this->assertSame(404.0, (float) $old->sum('wht_amount'));
+        $this->assertNull($last['next']);
+
+        $another = $actor->replicate();
+        $another->id = 8;
+        $followup->setUserResolver(fn () => $another);
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $part->invoke($controller, $followup, $scope, $group, 'reports.wht.pdf', $filters);
+    }
+
     public function test_annual_whole_and_partywise_streams_preserve_calendar_order_and_draft_isolation(): void
     {
         DB::table('invoices')->insert([

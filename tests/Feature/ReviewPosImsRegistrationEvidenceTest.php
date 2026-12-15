@@ -63,6 +63,7 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         DB::table('pos_ims_profiles')->insert(['company_id' => self::COMPANY, 'environment' => 'production',
             'production_pos_id' => self::POS, 'production_confirmed_at' => '2026-12-02 00:00:00']);
         (require database_path('migrations/2027_01_02_140000_create_pos_ims_registration_evidence.php'))->up();
+        (require database_path('migrations/2027_01_02_140100_create_pos_ims_registration_fact_revocations.php'))->up();
         $this->travelTo(Carbon::parse('2026-12-03T00:00:00Z'));
     }
 
@@ -127,6 +128,36 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         DB::table('pos_ims_profiles')->where('company_id', self::COMPANY)->update(['production_pos_id' => '203987']);
         $this->rejects(409, fn () => $work->recordFact(self::COMPANY, self::BRANCH, $id, $this->fact(Evidence::TIER1_POS_FEE, 'applicable')));
         $this->assertSame(2, DB::table('pos_ims_registration_facts')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_withdrawal_and_replacement_are_audited_without_rewriting_past_facts(): void
+    {
+        $work = new ReviewPosImsRegistrationEvidence;
+        $this->actingAs(AdminUser::findOrFail(1), 'admin');
+        $binding = $work->recordBinding(self::COMPANY, self::BRANCH, $this->packet());
+        $original = $work->recordFact(self::COMPANY, self::BRANCH, $binding, $this->fact(Evidence::TIER1_POS_FEE, 'applicable'));
+        $this->travelTo(Carbon::parse('2026-12-04T11:00:00Z'));
+        $this->rejects(422, fn () => $work->revokeFact(self::COMPANY, self::BRANCH, $binding, $original,
+            $this->packet(['effective_at_utc' => '2026-12-04T10:59:59Z'])));
+        $packet = $this->packet(['effective_at_utc' => '2026-12-04T12:00:00Z']);
+        $this->rejects(409, fn () => $work->revokeFact(self::COMPANY, 22, $binding, $original, $packet));
+        $work->revokeFact(self::COMPANY, self::BRANCH, $binding, $original, $packet);
+        $this->rejects(409, fn () => $work->revokeFact(self::COMPANY, self::BRANCH, $binding, $original, $packet));
+        $read = fn ($at) => (new Evidence)->factsForReviewedRoute(
+            self::COMPANY, self::BRANCH, self::TAXPAYER, self::POS, 'retail_bill', new \DateTimeImmutable($at)
+        )[Evidence::TIER1_POS_FEE];
+        $this->assertTrue($read('2026-12-04T11:59:59Z'));
+        $this->assertNull($read('2026-12-04T12:00:00Z'));
+        $this->rejects(409, fn () => $work->recordFact(self::COMPANY, self::BRANCH, $binding,
+            $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', ['effective_from_utc' => '2026-12-04T11:59:59Z'])));
+        $work->recordFact(self::COMPANY, self::BRANCH, $binding,
+            $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', ['effective_from_utc' => '2026-12-04T12:00:00Z']));
+        $this->assertTrue($read('2026-12-04T11:59:59Z'));
+        $this->assertFalse($read('2026-12-04T12:00:00Z'));
+        $this->assertSame(2, DB::table('pos_ims_registration_facts')->count());
+        $this->assertSame(1, DB::table('pos_ims_registration_fact_revocations')->count());
+        $this->assertSame(4, DB::table('admin_audit_logs')->count());
         Http::assertNothingSent();
     }
 }

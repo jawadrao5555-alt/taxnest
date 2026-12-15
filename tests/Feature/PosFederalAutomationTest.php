@@ -449,7 +449,18 @@ class PosFederalAutomationTest extends TestCase
                 'transaction'=>$sale, 'fiscalQrSize'=>80, 'federalFiscal'=>app(PosFiscalReceipt::class)->federal($sale),
             ])->render();
         };
-        $this->assertStringContainsString('IMS accepted · central check pending', $receipt());
+        $this->assertStringContainsString('Fiscalized · IMS accepted', $receipt());
+        $this->assertStringNotContainsString('central check pending', $receipt());
+        // Supply the stored bill and attempt facts that the production audit view renders.
+        $record->update([
+            'snapshot' => [
+                'invoice_number' => 'A', 'payment_method' => 'cash', 'pra_tax' => 16,
+                'total' => 117, 'pra_status' => 'submitted', 'pra_number' => 'TEST-PRA-ONLY',
+            ],
+            'attempts' => [['at' => '2026-01-05T14:00:05+05:00', 'state' => 'local_accepted']],
+        ]);
+        $this->get(route('pos.tax-integrations.ims.show',$record->id))->assertOk()
+            ->assertSee('Central FBR synchronization has not been independently verified.');
         $this->assertStringContainsString('012345TEST101', $receipt());
         $this->assertSame('local_accepted', $record->fresh()->state);
         $this->post($base.'/apply', $csrf + ['ticket'=>$ticket])->assertUnprocessable();
@@ -457,6 +468,7 @@ class PosFederalAutomationTest extends TestCase
         $this->assertSame('local_accepted', $record->fresh()->state);
         $this->post($base.'/apply', $csrf + ['ticket'=>$ticket,'confirm_live'=>1])->assertRedirect($base);
         $this->assertSame('accepted', $record->fresh()->state);
+        $this->assertStringNotContainsString('Fiscalized · IMS accepted', $receipt());
         $this->assertStringNotContainsString('central check pending', $receipt());
         $this->assertStringContainsString('012345TEST101', $receipt());
         $this->assertStringNotContainsString('discard-buyer', json_encode($record->fresh()->attempts));

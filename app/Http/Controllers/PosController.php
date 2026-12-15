@@ -8568,7 +8568,7 @@ class PosController extends Controller
      * summary figures against the screen's without rendering DomPDF — the
      * owner files taxes from the printed copy, so these MUST never drift.
      */
-    protected function buildTaxReportPdfData(Request $request): array
+    protected function buildTaxReportPdfData(Request $request, string $partsRoute = 'pos.tax-reports.pdf', array $partFilters = []): array
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
@@ -8587,12 +8587,11 @@ class PosController extends Controller
 
         $query = $this->buildTaxReportQuery($request, $tab, $taxRateFilter !== null);
         $summaryOnly = $request->boolean('summary');
-        // Hotel has its own stay/payment table and remains on its own route.
-        $splitPrint = !$summaryOnly && get_class($this) === self::class && $request->boolean('parts');
+        $splitPrint = !$summaryOnly && $request->boolean('parts');
         $printPart = null;
 
         if ($splitPrint) {
-            [$transactions, $printPart, $query] = $this->taxPrintPart($request, $query, $tab);
+            [$transactions, $printPart, $query] = $this->taxPrintPart($request, $query, $tab, $partsRoute, $partFilters);
         } else {
             $transactions = $summaryOnly ? collect() : $query->get();
         }
@@ -8628,13 +8627,13 @@ class PosController extends Controller
      * One small printable part of the selected tax range. This is a scoped
      * continuation, not a saved invoice copy or a frozen fiscal snapshot.
      */
-    private function taxPrintPart(Request $request, $query, string $tab): array
+    private function taxPrintPart(Request $request, $query, string $tab, string $route, array $extraFilters): array
     {
         $actor = auth('pos')->user();
         $scope = hash('sha256', json_encode([
             app('currentCompanyId'), $actor?->id, $actor?->role, $actor?->pos_role,
             $actor?->posBillingScope(), $actor?->posHidesLocalStream(),
-            app(\App\Services\BranchContextService::class)->getActiveBranchId(), $tab,
+            app(\App\Services\BranchContextService::class)->getActiveBranchId(), $route, $tab,
             (!$request->filled('date_from') || !$request->filled('date_to')) ? today()->toDateString() : null,
         ], JSON_THROW_ON_ERROR));
         $continued = $request->hasAny(['cursor', 'ceiling', 'expected', 'sent', 'page_number', 'print_scope']);
@@ -8673,8 +8672,8 @@ class PosController extends Controller
 
         $next = null;
         if ($last < $eligible) {
-            $filters = $request->only(['tab', 'tax_rate', 'bill_type', 'payment_method', 'customer', 'period', 'date_from', 'date_to']);
-            $next = \Illuminate\Support\Facades\URL::temporarySignedRoute('pos.tax-reports.pdf', now()->addMinutes(30), $filters + [
+            $filters = $request->only([...['tab', 'tax_rate', 'bill_type', 'payment_method', 'customer', 'period', 'date_from', 'date_to'], ...$extraFilters]);
+            $next = \Illuminate\Support\Facades\URL::temporarySignedRoute($route, now()->addMinutes(30), $filters + [
                 'parts' => 1, 'cursor' => $rows->last()->id, 'ceiling' => $ceiling, 'expected' => $eligible, 'sent' => $last,
                 'page_number' => $part + 1, 'print_scope' => $scope,
             ]);

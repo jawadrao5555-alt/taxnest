@@ -213,9 +213,13 @@ class HotelBillingController extends PosController
     {
         $this->prepare($request);
         if ($r = $this->planGate('reports_enabled')) return $r;
-        [$data, $filename] = $this->buildTaxReportPdfData($request);
-        $data['directory'] = app(HotelBillingDirectory::class)->describe($data['transactions']);
+        abort_if($request->boolean('parts') && $request->filled('payment_state'), 422,
+            'Printable parts do not yet support the stay payment-state filter. The full PDF and paged CSV still support it.');
+        [$data, $filename] = $this->buildTaxReportPdfData($request, 'pos.hotel.folios.pdf',
+            ['stream', 'invoice', 'room', 'pra_status', 'payment_state']);
+        $data['directory'] = $data['summaryOnly'] ? ['rows' => []] : app(HotelBillingDirectory::class)->describe($data['transactions']);
         $data['stream'] = $this->stream;
-        return $this->renderReportPdf('pos.hotel.bills-pdf', $data, $filename, 'landscape');
+
+        return $this->renderReportPdf('pos.hotel.bills-pdf', $data, $filename, $data['summaryOnly'] ? 'portrait' : 'landscape');
     }
 }

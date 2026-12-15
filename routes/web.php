@@ -1220,6 +1220,10 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::get('/folios/pdf', [\App\Http\Controllers\HotelBillingController::class, 'pdf'])->name('pos.hotel.folios.pdf');
         Route::post('/folios/paid-print-snapshots', [\App\Http\Controllers\HotelBillingController::class, 'createPaidPrintSnapshot'])
             ->middleware('throttle:3,1')->name('pos.hotel.paid-print.create');
+        Route::get('/folios/paid-print-snapshots/{snapshot}', [\App\Http\Controllers\HotelBillingController::class, 'paidPrintStatus'])
+            ->whereUuid('snapshot')->name('pos.hotel.paid-print.status');
+        Route::post('/folios/paid-print-snapshots/{snapshot}/retry', [\App\Http\Controllers\HotelBillingController::class, 'retryPaidPrintSnapshot'])
+            ->whereUuid('snapshot')->middleware('throttle:6,1')->name('pos.hotel.paid-print.retry');
         Route::get('/folios/paid-print-snapshots/{snapshot}/{part}', [\App\Http\Controllers\HotelBillingController::class, 'paidPrintSnapshot'])
             ->whereUuid('snapshot')->whereNumber('part')->name('pos.hotel.paid-print.download');
         Route::get('/reports', [HotelController::class, 'reports'])->name('pos.hotel.reports');

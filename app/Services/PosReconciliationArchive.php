@@ -56,7 +56,7 @@ final class PosReconciliationArchive
     public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch): ?string
     {
         PosFeatureService::flushGateCaches();
-        if ($company->product_type !== 'fbrpos' || !$company->fbr_pos_enabled ||
+        if ($company->product_type !== 'fbrpos' || !$company->fbr_pos_enabled || $company->isLocalCollectionPilot() ||
             in_array($company->status, ['suspended', 'rejected', 'pending'], true) ||
             !$actor->is_active || (int) $actor->company_id !== (int) $company->id ||
             !PosFeatureService::moduleRelevant($company, 'reports_enabled') ||

@@ -568,6 +568,39 @@ class PosFinancialHistoryTest extends TestCase
         $controller->downloadReconciliationArchive($id);
     }
 
+    public function test_sales_archive_uses_the_same_exact_selected_rows_as_ordinary_scoped_sales_csv(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        $company = $this->makeCompany(['is_internal_account' => true]);
+        $foreign = $this->makeCompany();
+        $owner = $this->makePosUser($company);
+        $owner->pos_billing_scope = 'both';
+        $owner->save();
+        Auth::guard('pos')->setUser($owner);
+        app()->instance('currentCompanyId', $company);
+        $day = now()->subDays(550)->toDateString();
+        $base = ['business_date' => $day, 'created_by' => $owner->id, 'subtotal' => 100, 'tax_amount' => 20, 'total_amount' => 120];
+        for ($i = 1; $i <= 501; $i++) $this->makeTxn($company, 'PRA-SALE-'.$i, $base);
+        $this->makeTxn($company, 'PRA-CREDIT', $base + ['transaction_type' => 'return']);
+        $this->makeTxn($foreign, 'OTHER-COMPANY-SALE', $base);
+        $this->makeTxn($company, 'OTHER-CASHIER-SALE', array_replace($base, ['created_by' => 123]));
+        $filters = ['source' => 'sales', 'tab' => 'pra', 'cashier' => (string) $owner->id, 'from' => $day, 'to' => $day];
+        $controller = new PosController();
+        $controller->createReconciliationArchive(Request::create('/pos/reports/reconciliation-archives', 'POST', $filters));
+        $id = DB::table(\App\Services\PosReconciliationArchive::TABLE)->value('id');
+        $controller->advanceReconciliationArchive($id);
+        $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+        $this->assertSame('sales', $manifest['source']);
+        $file = file_get_contents(\App\Services\PosReconciliationArchive::file($id));
+        $this->assertSame(501, preg_match_all('/PRA-SALE-\d+,/m', $file));
+        $this->assertStringContainsString('PRA-CREDIT', $file);
+        $this->assertStringContainsString('TOTALS,50000,10000,60000', $file);
+        $this->assertStringNotContainsString('OTHER-', $file);
+        $this->assertStringContainsString('Total Transactions: 502', $file);
+    }
+
     public function test_report_range_rejects_invalid_calendar_date(): void
     {
         $this->expectException(\Illuminate\Validation\ValidationException::class);

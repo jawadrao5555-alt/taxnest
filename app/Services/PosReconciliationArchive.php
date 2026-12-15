@@ -53,8 +53,8 @@ final class PosReconciliationArchive
             $actor->isPosAdmin(), $actor->isPosCashier(), PosFeatureService::planAllows($company, 'analytics_enabled')], JSON_THROW_ON_ERROR));
     }
 
-    /** @param iterable<array> $rows */
-    public static function capture(array $scope, iterable $rows): string
+    /** @param iterable<array>|callable $rows */
+    public static function capture(array $scope, iterable|callable $rows): string
     {
         $id = (string) Str::uuid();
         DB::transaction(function () use ($id, $scope) {
@@ -83,13 +83,18 @@ final class PosReconciliationArchive
             }
             $count = 0;
             try {
-                foreach ($rows as $row) {
+                $emit = function (array $row) use ($out, $typedOut, &$count) {
                     if (fputcsv($out, $row, ',', '"', '') === false) {
-                        throw new \RuntimeException('Cannot write complete reconciliation archive.');
+                        throw new \RuntimeException('Cannot write complete report archive.');
                     }
                     $json = json_encode($row, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)."\n";
                     if (fwrite($typedOut, $json) !== strlen($json)) throw new \RuntimeException('Incomplete workbook source.');
                     ++$count;
+                };
+                if (is_callable($rows)) {
+                    $rows($emit);
+                } else {
+                    foreach ($rows as $row) $emit($row);
                 }
                 if (!fflush($typedOut)) throw new \RuntimeException('Cannot seal workbook source.');
                 $size = ftell($out);
@@ -230,7 +235,10 @@ final class PosReconciliationArchive
     public static function manifest(object $report): array
     {
         return [
-            'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status,
+            'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status, 'source' => $report->source,
+            'source_basis' => $report->source === 'sales'
+                ? 'Only sales rows allowed by the selected tab and scope. Deleted detail is not reconstructed.'
+                : 'Surviving/archived rows and retained deletion aggregates, with known historical gaps disclosed.',
             'scope' => ['company_id' => $report->company_id, 'actor_id' => $report->actor_id,
                 'branch_id' => $report->branch_id, 'tab' => $report->tab, 'cashier' => $report->cashier_scope,
                 'from' => $report->date_from, 'to' => $report->date_to],

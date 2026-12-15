@@ -1,6 +1,6 @@
 <x-pos-layout>
     <main class="max-w-3xl mx-auto p-6 space-y-4">
-        <h1 class="text-xl font-bold">{{ __('pos_history.archive_title') }}</h1>
+        <h1 class="text-xl font-bold">{{ $report->source === 'sales' ? __('pos.sales_summary') : __('pos_history.archive_title') }}</h1>
         <p>{{ $report->date_from }} → {{ $report->date_to }} · {{ strtoupper($report->tab) }}</p>
         <p>{{ __('pos_history.archive_expiry', ['at' => $report->expires_at]) }}</p>
         @if(!$report->source_complete)

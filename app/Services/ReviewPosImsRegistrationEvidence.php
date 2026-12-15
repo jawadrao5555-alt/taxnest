@@ -71,6 +71,8 @@ final class ReviewPosImsRegistrationEvidence
                 ->where('fact', $input['fact'])->where('invoice_scope', $input['invoice_scope'])
                 ->where('effective_from_utc', '<', $until)
                 ->where(fn ($query) => $query->whereNull('effective_until_utc')->orWhere('effective_until_utc', '>', $from))
+                ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('pos_ims_registration_fact_revocations')
+                    ->whereColumn('fact_id', 'pos_ims_registration_facts.id')->where('effective_at_utc', '<=', $from))
                 ->exists();
             abort_if($overlap, 409, 'A verified fact already covers part of this window.');
 
@@ -90,6 +92,50 @@ final class ReviewPosImsRegistrationEvidence
                 'binding_id' => $bindingId, 'branch_id' => $branchId, 'fact_id' => $id,
                 'invoice_scope' => $input['invoice_scope'], 'fact' => $input['fact'], 'finding' => $input['finding'],
                 'authority_reference' => $input['authority_reference'], 'from_utc' => $from, 'until_utc' => $until,
+            ], $input);
+
+            return $id;
+        });
+    }
+
+    /**
+     * Append prospective withdrawal; the original finding remains visible
+     * before its withdrawal. A replacement review begins at or after cutoff.
+     */
+    public function revokeFact(int $companyId, int $branchId, int $bindingId, int $factId, array $evidence): int
+    {
+        $actorId = $this->requireDirectSuperAdmin();
+        $input = $this->validatedEvidence($evidence, [
+            'effective_at_utc' => ['required', 'date_format:Y-m-d\TH:i:s\Z'],
+        ]);
+
+        return DB::transaction(function () use ($companyId, $branchId, $bindingId, $factId, $input, $actorId): int {
+            $this->lockReviewer($actorId);
+            // Lock the same parent rows as the reviewer, but allow safe
+            // withdrawal of a retained registration after a route changes.
+            abort_unless(DB::table('companies')->where('id', $companyId)->lockForUpdate()->first(), 404);
+            $binding = DB::table('pos_ims_registration_bindings')->where('company_id', $companyId)
+                ->where('branch_id', $branchId)->where('id', $bindingId)->lockForUpdate()->first();
+            abort_unless($binding && hash_equals($binding->scope_hash, $input['expected_scope_hash']),
+                409, 'Review must match the retained registration binding.');
+            $fact = DB::table('pos_ims_registration_facts')->where('binding_id', $bindingId)->where('id', $factId)->first();
+            abort_unless($fact, 404);
+            $reviewedAt = $this->utcNow();
+            $at = $this->normalizedUtc($input['effective_at_utc']);
+            abort_unless($at >= $reviewedAt && ($fact->effective_until_utc === null || $at < $fact->effective_until_utc),
+                422, 'Withdrawal must be prospective and before the existing review expires.');
+            abort_if(DB::table('pos_ims_registration_fact_revocations')->where('fact_id', $factId)->exists(),
+                409, 'A withdrawal already exists for this finding.');
+            $id = DB::table('pos_ims_registration_fact_revocations')->insertGetId([
+                'fact_id' => $factId,
+                'reviewed_by' => $actorId,
+                'evidence_reference' => $input['evidence_reference'],
+                'reviewed_at_utc' => $reviewedAt,
+                'effective_at_utc' => $at,
+            ]);
+            $this->audit($actorId, $companyId, 'IMS registration fact withdrawn', [
+                'binding_id' => $bindingId, 'branch_id' => $branchId, 'fact_id' => $factId,
+                'revocation_id' => $id, 'effective_at_utc' => $at,
             ], $input);
 
             return $id;

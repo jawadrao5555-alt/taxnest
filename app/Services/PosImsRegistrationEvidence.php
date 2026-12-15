@@ -65,6 +65,9 @@ final class PosImsRegistrationEvidence
                 ->where('invoice_scope', $invoiceScope)->where('fact', $fact)
                 ->where('reviewed_at_utc', '<=', $at)->where('effective_from_utc', '<=', $at)
                 ->where(fn ($query) => $query->whereNull('effective_until_utc')->orWhere('effective_until_utc', '>', $at))
+                ->when(Schema::hasTable('pos_ims_registration_fact_revocations'), fn ($query) =>
+                    $query->whereNotExists(fn ($withdrawn) => $withdrawn->selectRaw('1')->from('pos_ims_registration_fact_revocations')
+                        ->whereColumn('fact_id', 'pos_ims_registration_facts.id')->where('effective_at_utc', '<=', $at)))
                 ->limit(2)->get();
             $row = $matches->first();
             // No precedence on overlap. Avoid case-insensitive cross-scope

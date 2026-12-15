@@ -960,7 +960,8 @@ class AgentController extends Controller
                 if ($linkedIms) {
                     $dispatch = DB::transaction(function () use ($company, $txn, $deviceUid, $fbrService, $request, $boundCollection) {
                         $current = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
-                        if ($boundCollection || $txn->invoice_mode === ImsSaleProfile::MODE) {
+                        if ($boundCollection || $txn->invoice_mode === ImsSaleProfile::MODE
+                            || $txn->fbr_requested_environment_snapshot === 'production') {
                             $txn = FbrPosTransaction::where('company_id', $current->id)->lockForUpdate()->findOrFail($txn->id);
                             $txn->setRelation('items', $txn->items()->orderBy('id')->lockForUpdate()->get());
                         }

@@ -244,6 +244,14 @@
 
             @if($hIsOwner)
                 <div class="px-3 pb-4">
+                    @if(\App\Services\TaxNestConnect\ProductionGrant::enabled()
+                        && !\App\Services\TaxNestConnect\ConnectOwner::delegatedSession()
+                        && ($connectOwner = auth('health')->user())
+                        && ($connectCompany = $connectOwner->company)
+                        && \App\Services\TaxNestConnect\ProductionGrant::supports($connectCompany, 'fbr_pos')
+                        && \App\Services\HealthAccessService::isOwner($connectOwner))
+                        <a href="{{ route('connect.developer.production.health.branches') }}" class="block px-4 py-3 text-sm font-semibold">Connect production access</a>
+                    @endif
                     <a href="{{ route('health.settings.modules') }}"
                        class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/20 hover:bg-teal-100 dark:hover:bg-teal-900/40 transition">
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h7"/></svg>

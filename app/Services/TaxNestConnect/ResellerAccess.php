@@ -5,6 +5,7 @@ namespace App\Services\TaxNestConnect;
 use App\Models\AdminUser;
 use App\Models\Company;
 use App\Models\Franchise;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -22,20 +23,41 @@ final class ResellerAccess
 
     public static function installed(): bool
     {
-        return app()->environment(['local', 'testing', 'staging'])
-            && Schema::hasTable(self::P) && Schema::hasTable(self::A) && Schema::hasTable(self::E)
+        return (SandboxRuntime::permitsNewWork() || app()->isProduction())
+            && Schema::hasColumn(self::P, 'access_environment') && Schema::hasTable(self::A) && Schema::hasTable(self::E)
             && Schema::hasColumn('connect_partner_branch_grants', 'reseller_assignment_key');
     }
 
     public static function enabled(): bool
     {
-        return config('taxnest-connect.enabled') === true && config('taxnest-connect-partner.enabled') === true
-            && config('taxnest-connect-partner.reseller_sandbox') === true && self::installed();
+        $allowed = app()->isProduction()
+            ? config('taxnest-connect-partner.reseller_production') === true
+            : config('taxnest-connect-partner.enabled') === true && config('taxnest-connect-partner.reseller_sandbox') === true;
+
+        return $allowed && config('taxnest-connect.enabled') === true && self::installed();
+    }
+
+    public static function accessEnvironment(): string
+    {
+        return app()->isProduction() ? 'production' : 'sandbox';
+    }
+
+    public static function hasProfiles(): bool
+    {
+        return self::installed() && DB::table(self::P)->where('access_environment', self::accessEnvironment())->exists();
+    }
+
+    public static function recordedAssignments(int $company): Builder
+    {
+        return DB::table(self::A.' as a')->join(self::P.' as p', fn ($join) => $join->on('p.franchise_id', '=', 'a.franchise_id')
+            ->on('p.generation', '=', 'a.profile_generation'))
+            ->where('a.company_id', $company)->where('p.access_environment', self::accessEnvironment());
     }
 
     private function gates(bool $revocation = false): void
     {
-        abort_unless($revocation ? self::installed() : self::enabled(), 404);
+        $canManage = $revocation && self::installed() && (! app()->isProduction() || self::hasProfiles());
+        abort_unless($canManage || self::enabled(), 404);
         abort_if(session()->has('impersonation') || session('impersonation.readonly'), 403);
     }
 
@@ -58,7 +80,7 @@ final class ResellerAccess
 
     public function profile(int $id): ?object
     {
-        return DB::table(self::P)->where('franchise_id', $id)->first();
+        return DB::table(self::P)->where('franchise_id', $id)->where('access_environment', self::accessEnvironment())->first();
     }
 
     public function history(int $id): Collection
@@ -76,7 +98,9 @@ final class ResellerAccess
         DB::transaction(function () use ($id, $action, $generation, $actor, $isFranchise): void {
             $franchise = Franchise::query()->lockForUpdate()->findOrFail($id);
             abort_if($action !== 'revoke' && ! $franchise->isActive(), 409);
-            $p = DB::table(self::P)->where('franchise_id', $id)->lockForUpdate()->first();
+            $stored = DB::table(self::P)->where('franchise_id', $id)->lockForUpdate()->first();
+            $environment = self::accessEnvironment();
+            $p = $stored?->access_environment === $environment ? $stored : null;
             abort_if((int) ($p->generation ?? 0) !== $generation, 409, 'Refresh this invitation.');
             $old = $p->state ?? null;
             $states = ['invite' => 'invited', 'accept' => 'accepted', 'approve' => 'approved', 'revoke' => 'revoked'];
@@ -88,10 +112,10 @@ final class ResellerAccess
                 'accept' => $old === 'invited', 'approve' => $old === 'accepted',
                 'revoke' => in_array($old, ['invited', 'accepted', 'approved'], true),
             }, 409);
-            $next = $generation + ($action === 'invite' ? 1 : 0);
+            $next = $action === 'invite' ? (int) ($stored->generation ?? 0) + 1 : $generation;
             DB::table(self::P)->updateOrInsert(['franchise_id' => $id], ['generation' => $next, 'state' => $states[$action],
-                'updated_at' => now()] + ($p ? [] : ['created_at' => now()]));
-            if ($action === 'revoke') {
+                'access_environment' => $environment, 'updated_at' => now()] + ($stored ? [] : ['created_at' => now()]));
+            if ($action === 'revoke' || ($stored && ! $p)) {
                 DB::table(self::A)->where('franchise_id', $id)->whereNull('revoked_at')->update(['revoked_at' => now()]);
                 DB::table('connect_partner_branch_grants')->where('franchise_id', $id)->whereNotNull('reseller_assignment_key')
                     ->whereNull('revoked_at')->update(['revoked_at' => now()]);
@@ -106,7 +130,8 @@ final class ResellerAccess
         DB::transaction(function () use ($actor, $fid, $cid, $generation, $revokeKey): void {
             $company = Company::withTrashed()->lockForUpdate()->findOrFail($cid);
             $franchise = Franchise::query()->lockForUpdate()->findOrFail($fid);
-            $profile = DB::table(self::P)->where('franchise_id', $fid)->lockForUpdate()->first();
+            $profile = DB::table(self::P)->where('franchise_id', $fid)
+                ->where('access_environment', self::accessEnvironment())->lockForUpdate()->first();
             abort_unless($profile && (int) $profile->generation === $generation, 409);
             $q = DB::table(self::A)->where('company_id', $cid);
             $a = (clone $q)->lockForUpdate()->first();
@@ -142,6 +167,7 @@ final class ResellerAccess
             ->on('p.generation', '=', 'a.profile_generation'))->join('franchises as f', 'f.id', '=', 'p.franchise_id')
             ->join('companies as c', fn ($j) => $j->on('c.id', '=', 'a.company_id')->on('c.franchise_id', '=', 'a.franchise_id'))
             ->where('a.franchise_id', $fid)->whereNull('a.revoked_at')->where('a.capability', self::CAPABILITY)->where('p.state', 'approved')
+            ->where('p.access_environment', self::accessEnvironment())
             ->where('f.status', 'active')->where('c.status', 'approved')->where('c.company_status', 'active')->where('c.product_type', 'fbrpos')
             ->where('c.fbr_pos_enabled', true)->whereNull('c.deleted_at');
     }
@@ -175,6 +201,7 @@ final class ResellerAccess
         $actor = $this->franchise();
 
         return DB::table(self::E)->where('franchise_id', $actor->id)->whereNull('company_id')
+            ->when(app()->isProduction(), fn (Builder $query) => $query->where('profile_generation', $this->profile($actor->id)?->generation))
             ->latest('id')->limit(20)->get(['event', 'created_at']);
     }
 

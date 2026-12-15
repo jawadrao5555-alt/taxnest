@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -124,6 +126,92 @@ final class ConnectReceiptBrandTest extends TestCase
         self::assertStringNotContainsString('Tampered', $fallback);
         self::assertStringContainsString($number, $fallback);
         Http::assertNothingSent();
+    }
+
+    public function test_production_artwork_review_requires_verified_payment_and_isolates_sandbox_artwork(): void
+    {
+        Http::preventStrayRequests();
+        Storage::fake('local');
+        [$company, $branch, $owner] = $this->tenant(7);
+        [, $foreignBranch, $foreignOwner] = $this->tenant(8);
+        $owner->forceFill(['role' => 'company_admin'])->save();
+        $token = Str::random(40);
+        $this->withHeader('X-CSRF-TOKEN', $token)->withSession(['_token' => $token]);
+        $admin = AdminUser::create(['role' => 'super_admin', 'name' => 'Reviewer', 'password' => 'fixture', 'email' => 'art-reviewer@example.test']);
+        $path = '/health/connect/receipt-branding';
+        $review = "/admin/companies/{$company->id}/branches/{$branch}/connect/receipt-branding";
+        $ownerSession = fn () => $this->actingAs($owner, 'health')->withSession([BranchContextService::SESSION_KEY => $branch]);
+        $scope = fn ($mode) => DB::table(ReceiptBrand::TABLE)->where('environment', $mode)->where('company_id', $company->id);
+        $form = fn ($name) => ['selected_branch' => (string) $branch, 'display_name' => $name, 'accent' => '#123456', 'logo' => $this->upload()];
+
+        // A manual sandbox right and its historical artwork cannot authorize production artwork.
+        $this->enable($company);
+        $ownerSession()->post($path, $form('Sandbox artwork'))->assertRedirect();
+        $sandbox = $scope('sandbox')->sole();
+        $this->actingAs($admin, 'admin')->post($review.'/'.$sandbox->id.'/approve')->assertRedirect();
+        $original = app(InvoiceInbox::class)->receive(new InvoiceIdentity($company->id, $branch, 'sandbox', 'pra_eims', 'ART-ORIGINAL'), ['qa' => true], true);
+        self::assertSame('Sandbox artwork', ReceiptBrand::frozen($original)['name']);
+
+        $this->app->detectEnvironment(fn () => 'production');
+        $ownerSession()->getJson($path)->assertNotFound();
+        config(['taxnest-connect-branding.production_workspace' => true]);
+        $this->getJson($path)->assertForbidden();
+        $this->app->detectEnvironment(fn () => 'testing');
+        DB::table('scoped_product_entitlements')->where('scope_id', $company->id)->delete();
+
+        config(['taxnest-connect-billing.enabled' => true, 'taxnest-connect-billing.activation_enabled' => true,
+            'taxnest-connect-billing.purchase_enabled' => true]);
+        $quotes = '/admin/connect/billing/companies/'.$company->id.'/quotes';
+        $reference = $this->actingAs($admin, 'admin')->postJson($quotes, [
+            'request_id' => (string) Str::uuid(), 'service' => 'white_label', 'term_months' => 1,
+            'subtotal_minor' => 12345, 'discount_minor' => 0, 'invoice_allowance' => 0, 'overage_unit_minor' => 0,
+            'expires_on' => today()->addDays(4)->toDateString(),
+        ])->assertCreated()->json('reference');
+        $ownerSession()->post('/health/connect/billing/quotes/'.$reference.'/proof', [
+            'amount_minor' => 12345, 'bank_reference' => 'QA-WHITE-LABEL', 'payment_date' => today()->toDateString(),
+            'proof' => UploadedFile::fake()->createWithContent('proof.pdf', "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"),
+        ], ['Accept' => 'application/json'])->assertCreated();
+        $this->actingAs($admin, 'admin')->postJson($quotes.'/'.$reference.'/review', [
+            'decision' => 'approve', 'verified_bank_reference' => 'QA-WHITE-LABEL', 'verified_amount_minor' => 12345,
+        ])->assertOk();
+
+        $this->app->detectEnvironment(fn () => 'production');
+        $this->actingAs($foreignOwner, 'health')->withSession([BranchContextService::SESSION_KEY => $foreignBranch])
+            ->getJson($path)->assertForbidden();
+        $productionOwnerView = $ownerSession()->get($path)->assertOk()->assertSee('Production receipt artwork')->assertDontSee('Sandbox artwork');
+        $this->withoutVite()->get('/health/settings')->assertOk()->assertSee($path, false);
+        $this->post($path, $form('Production artwork'))->assertRedirect($path)->assertSessionHasNoErrors();
+        $production = $scope('production')->sole();
+        self::assertSame('staged', $production->state);
+        $productionReviewView = $this->actingAs($admin, 'admin')->get($review)->assertOk()
+            ->assertSee('Production artwork')->assertDontSee('Sandbox artwork');
+        $directory = getenv('CONNECT_BRAND_BROWSER_FIXTURES');
+        if ($directory !== false) {
+            self::assertMatchesRegularExpression('~\A/tmp/tn-connect-brand-[a-zA-Z0-9]{6}\z~', $directory);
+            self::assertSame($directory, realpath($directory));
+            file_put_contents($directory.'/production-owner.html', $productionOwnerView->getContent());
+            file_put_contents($directory.'/production-review.html', $productionReviewView->getContent());
+        }
+        $this->postJson($review.'/'.$sandbox->id.'/retire')->assertConflict();
+        $this->post($review.'/'.$production->id.'/approve')->assertRedirect();
+        self::assertSame('approved', $scope('production')->sole()->state);
+        self::assertSame('approved', $scope('sandbox')->sole()->state);
+        $productionOriginal = app(InvoiceInbox::class)->receive(
+            new InvoiceIdentity($company->id, $branch, 'production', 'fbr_di', 'ART-PRODUCTION'), ['qa' => true], true);
+        self::assertNull($productionOriginal->receipt_brand_snapshot);
+
+        DB::table('subscription_payments')->update(['amount' => 1]);
+        $ownerSession()->getJson($path)->assertForbidden();
+        $this->post($path, $form('Unverified replacement'), ['Accept' => 'application/json'])->assertForbidden();
+        $this->app->detectEnvironment(fn () => 'testing');
+        DB::table('scoped_product_entitlements')->update(['revoked_at_epoch' => now()->timestamp]);
+        config(['taxnest-connect-branding.production_workspace' => false]);
+        self::assertSame('Sandbox artwork', ReceiptBrand::frozen($original)['name']);
+        $migration = require database_path('migrations/2027_01_01_000158_scope_connect_receipt_artwork_by_environment.php');
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Retain production receipt artwork');
+        Http::assertNothingSent();
+        $migration->down();
     }
 
     public function test_rollback_preserves_reviewed_art_and_snapshots_even_if_the_version_is_unavailable(): void

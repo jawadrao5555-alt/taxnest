@@ -4,6 +4,8 @@
 
     @if(\App\Services\TaxNestConnect\PartnerBranchConsent::enabled())
         <p class="mb-6"><a class="font-semibold underline" href="{{ route('franchise.connect.customers') }}">TaxNest Connect partner workspace</a></p>
+    @elseif(app()->isProduction() && \App\Services\TaxNestConnect\ResellerAccess::enabled() && !session()->has('impersonation') && app(\App\Services\TaxNestConnect\ResellerAccess::class)->profile((int) auth('franchise')->id()))
+        <p class="mb-6"><a class="font-semibold underline" href="{{ route('connect.reseller.portal') }}">TaxNest Connect reseller workspace</a></p>
     @endif
 
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">

@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\SaasAdmin;
 
 use App\Http\Controllers\Controller;
+use App\Services\TaxNestConnect\ProductionPurchaseAdmission;
+use App\Services\TaxNestConnect\ProductionGrant;
+use App\Services\TaxNestConnect\ProductionOnboarding;
 use App\Models\AdminUser;
 use App\Models\Company;
 use App\Services\LabIms\VendorFbrMirrorPlan;
@@ -27,13 +30,31 @@ final class ConnectOverviewController extends Controller
     {
         AdminUser::requireSuperAdministrator();
         abort_if($request->session()->has('impersonation'), 403);
-        abort_unless(config('taxnest-connect.enabled') === true, 404);
+        $production = app()->environment('production') && ProductionGrant::enabled();
+        abort_unless($production || config('taxnest-connect.enabled') === true, 404);
 
         $input = $request->validate([
             'company' => ['nullable', 'required_with:branch', 'integer', 'min:1'],
             'branch' => ['nullable', 'integer', 'min:1'],
         ]);
         $ready = Schema::hasTable('connect_api_grants') && Schema::hasTable('connect_invoice_inbox');
+        if ($production) {
+            $company = isset($input['company']) ? Company::findOrFail($input['company']) : null;
+            $summary = null;
+            if (isset($input['branch'])) {
+                abort_unless($company && ProductionGrant::serviceFor($company)
+                    && ProductionGrant::branch($company->id, $input['branch'])->exists(), 404);
+                abort_unless($ready && Schema::hasTable('connect_production_key_requests'), 503);
+                $summary = DB::transaction(fn () => app(ProductionOnboarding::class)->summary(
+                    Company::whereKey($company->id)->lockForUpdate()->firstOrFail(), (int) $input['branch']
+                ), 3);
+            }
+
+            return response()->view('admin.connect-production', [
+                'input' => $input, 'summary' => $summary, 'company' => $company,
+                'workspaces' => $ready ? $this->workspaces($input) : [],
+            ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
+        }
         $grantCounts = collect();
         $inboxCounts = collect();
 
@@ -72,6 +93,13 @@ final class ConnectOverviewController extends Controller
     private function workspaces(array $input): array
     {
         if (! SandboxRuntime::permitsNewWork()) {
+            $company = ! empty($input['company']) ? Company::find($input['company']) : null;
+            if ($company && ProductionPurchaseAdmission::permits($company, ProductionPurchaseAdmission::module($company) ?? '')
+                && (empty($input['branch']) || DB::table('branches')->where('company_id', $company->id)
+                    ->where('id', $input['branch'])->where('is_active', true)->exists())) {
+                return ['Negotiated quotes and purchase review' => route('admin.connect.billing.quotes.manage', $company->id)];
+            }
+
             return [];
         }
         $links = [];

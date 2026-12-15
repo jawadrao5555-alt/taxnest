@@ -10,7 +10,7 @@ use JsonException;
 final class NativePraSandboxOutcome
 {
     /** PRA's POS Component and eIMS manual illustrates both JSON strings and long integer identifiers. */
-    public static function fromBody(string $body, array $payload): ?array
+    public static function fromBody(string $body, array $payload, string $environment = 'sandbox'): ?array
     {
         if (strlen($body) > 65536) {
             return null;
@@ -21,14 +21,14 @@ final class NativePraSandboxOutcome
             $response['InvoiceNumber'] = (string) $response['InvoiceNumber'];
         }
 
-        return self::interpret($response, $payload);
+        return self::interpret($response, $payload, $environment);
     }
 
     /** Only the direct, synchronous HTTPS PostData response can establish this result. */
-    public static function interpret(mixed $response, array $payload): ?array
+    public static function interpret(mixed $response, array $payload, string $environment = 'sandbox'): ?array
     {
         if (! is_array($response) || ! array_key_exists('Code', $response)
-            || (array_key_exists('Environment', $response) && $response['Environment'] !== 'sandbox')
+            || (array_key_exists('Environment', $response) && $response['Environment'] !== $environment)
             || (array_key_exists('USIN', $response) && $response['USIN'] !== $payload['USIN'])
             || (array_key_exists('POSID', $response) && ((! is_string($response['POSID']) && ! is_int($response['POSID']))
                 || (string) $response['POSID'] !== (string) $payload['POSID']))) {

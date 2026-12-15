@@ -59,7 +59,20 @@ class FbrService
         return $this->postDiWithLineAcknowledgements(self::SANDBOX_POST_URL, json_decode($wire, true, flags: JSON_THROW_ON_ERROR), $sandboxToken, false, $wire);
     }
 
-    private function postDiWithLineAcknowledgements(string $url, array $payload, string $token, bool $automatic, ?string $wire = null): array
+    /** One paid Connect reservation, one pinned production POST. No automatic transport retries. */
+    public function submitConnectDiProduction(string $wire, string $token, int $companyId): array
+    {
+        $payload = json_decode($wire, true, flags: JSON_THROW_ON_ERROR);
+        if (! app()->environment('production') || config('taxnest-connect.di_production_dispatch') !== true
+            || ! \App\Services\TaxNestConnect\ProductionPurchaseAdmission::usageEnabled($companyId)
+            || isset($payload['scenarioId']) || $token === '' || \Illuminate\Support\Facades\DB::transactionLevel() !== 0) {
+            return ['state' => 'blocked'];
+        }
+
+        return $this->postDiWithLineAcknowledgements(self::PRODUCTION_POST_URL, $payload, $token, false, $wire, true);
+    }
+
+    private function postDiWithLineAcknowledgements(string $url, array $payload, string $token, bool $automatic, ?string $wire = null, bool $retainProof = false): array
     {
         $unknown = ['state' => 'verification_required', 'reference' => null, 'error_codes' => []];
         try {
@@ -104,7 +117,14 @@ class FbrService
                 return $unknown;
             }
             if ($parsed['valid'] && $allValid && is_string($reference) && trim($reference) !== '' && strlen($reference) <= 100) {
-                return ['state' => 'accepted', 'reference' => $reference, 'error_codes' => []];
+                $accepted = ['state' => 'accepted', 'reference' => $reference, 'error_codes' => []];
+                if ($retainProof) {
+                    if ($this->safeFbrDiagnostics($validation) !== [] || !empty($data['error'])
+                        || !empty($data['errorCode']) || !empty($data['errors'])) return $unknown;
+                    $accepted['request_log'] = $this->redactedPayloadRecord($payload);
+                    $accepted['response_log'] = $this->redactedResponseRecord($response->body());
+                }
+                return $accepted;
             }
             if ($this->isExplicitFbrRejection($data)) {
                 $codes = array_merge([$validation['errorCode'] ?? ''], array_column($statuses, 'errorCode'));

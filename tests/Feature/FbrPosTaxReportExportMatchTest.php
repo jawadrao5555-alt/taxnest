@@ -87,6 +87,8 @@ class FbrPosTaxReportExportMatchTest extends TestCase
             $t->string('invoice_mode')->nullable();
             $t->string('fbr_status')->nullable();
             $t->decimal('subtotal', 12, 2)->default(0);
+            $t->decimal('discount_amount', 12, 2)->default(0);
+            $t->decimal('loyalty_redemption_amount', 12, 2)->default(0);
             $t->decimal('tax_rate', 8, 2)->nullable();
             $t->decimal('tax_amount', 12, 2)->default(0);
             $t->decimal('fbr_service_charge', 12, 2)->default(0);
@@ -187,11 +189,13 @@ class FbrPosTaxReportExportMatchTest extends TestCase
             $this->assertStringContainsString($line . "\n", $csv, "CSV line drifted from screen data ({$ctx}): {$line}");
         }
 
-        // Rate-wise breakdown rows, one per tax_rate, same signed figures.
+        // Rate rows use the saved evidence label and Value + Tax, not the payable amount.
+        $csvRows = array_map(fn (string $line) => str_getcsv($line, ',', '"', ''), explode("\n", trim($csv)));
         foreach ($data['taxByRate'] as $rate) {
-            $rateLine = ($rate->tax_rate === null ? 'Unknown' : $money($rate->tax_rate)) . ',' . (int) $rate->count . ','
-                . $money($rate->sales_total) . ',' . $money($rate->tax_total) . ',' . $money($rate->billed_total);
-            $this->assertStringContainsString($rateLine . "\n", $csv, "CSV rate row drifted from screen data ({$ctx}): {$rateLine}");
+            $this->assertContains([
+                $rate->rate_label, (string) $rate->count, $money($rate->sales_total),
+                $money($rate->tax_total), $money($rate->gross_total),
+            ], $csvRows, "CSV rate row drifted from screen data ({$ctx})");
         }
     }
 
@@ -299,6 +303,24 @@ class FbrPosTaxReportExportMatchTest extends TestCase
         $this->assertCsvMatchesScreen($query);
     }
 
+    public function test_bill_adjustments_reconcile_to_the_saved_payable_total(): void
+    {
+        DB::table('fbr_pos_transactions')->insert([
+            'company_id' => $this->companyId, 'invoice_number' => 'ADJUSTED',
+            'subtotal' => 100, 'tax_rate' => 18, 'tax_amount' => 18,
+            'discount_amount' => 12, 'loyalty_redemption_amount' => 4, 'fbr_service_charge' => 1,
+            'total_amount' => 103, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $monthly = $this->screenData()['monthlyTax'];
+        $this->assertSame(2232.0, (float) $monthly->rate_gross_total);
+        $this->assertSame(12.0, (float) $monthly->cart_discount);
+        $this->assertSame(4.0, (float) $monthly->loyalty_discount);
+        $this->assertSame(0.0, (float) $monthly->unallocated_adjustment);
+        $this->assertSame(2219.0, (float) $monthly->billed_total);
+        $this->assertCsvMatchesScreen([]);
+    }
+
     public function test_zero_and_unknown_header_rates_remain_distinct(): void
     {
         foreach ([['ZERO', 0, 10.25], ['UNKNOWN', null, 12.75]] as [$code, $rate, $amount]) {
@@ -311,7 +333,7 @@ class FbrPosTaxReportExportMatchTest extends TestCase
 
         $this->assertCsvMatchesScreen([]);
         $csv = $this->csvExport();
-        $this->assertStringContainsString("0.00,1,10.25,0.00,10.25\n", $csv);
-        $this->assertStringContainsString("Unknown,1,12.75,0.00,12.75\n", $csv);
+        $this->assertStringContainsString("\"0.00% (header only)\",1,10.25,0.00,10.25\n", $csv);
+        $this->assertStringContainsString("\"Unknown (header only)\",1,12.75,0.00,12.75\n", $csv);
     }
 }

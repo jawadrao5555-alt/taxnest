@@ -11,6 +11,7 @@
     <p><strong>Part {{ $printPart['part'] }} · groups {{ $printPart['first'] }}–{{ $printPart['last'] }} of {{ $printPart['total'] }}</strong><br>
     Summary totals cover the complete selected range. Party subtotals in this part cover only the groups shown.
     Groups follow first invoice ID. Later invoices are excluded; changes to existing invoices are not frozen.
+    <br>Each PDF part reads live records when opened. If records were edited between parts, restart or use a single complete CSV export.
     @if($printPart['next'])<br><a href="{{ $printPart['next'] }}">Open next PDF part (sign-in required)</a>@endif</p>
     @endif
     <table class="summary-table">

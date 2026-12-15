@@ -21,6 +21,7 @@ return new class extends Migration {
             $table->date('date_to');
             $table->string('tab', 16);
             $table->string('source', 16)->default('reconciliation');
+            $table->json('filters')->nullable();
             $table->string('status', 16);
             $table->boolean('source_complete');
             $table->unsignedInteger('gap_count')->default(0);

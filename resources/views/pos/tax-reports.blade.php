@@ -3,6 +3,20 @@
 <div class="pos-report-document max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
     <x-pos.report-header :title="($tab ?? 'pra') === 'local' ? __('pos.local_tax_reports') : __('pos.tax_reports')" :subtitle="$dateLabel . ' — ' . $taxRateLabel">
         <x-slot:actions>
+            @if(request()->filled('date_from') && request()->filled('date_to')
+                && \Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+                <form method="POST" action="{{ route('pos.reconciliation-archive.create') }}">
+                    @csrf
+                    <input type="hidden" name="source" value="pra-tax">
+                    <input type="hidden" name="tab" value="{{ $tab }}">
+                    <input type="hidden" name="from" value="{{ request('date_from') }}">
+                    <input type="hidden" name="to" value="{{ request('date_to') }}">
+                    @foreach(request()->only(['tax_rate', 'bill_type', 'payment_method', 'customer']) as $key => $value)
+                        @if(is_scalar($value))<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endif
+                    @endforeach
+                    <button class="rounded bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.prepare_archive') }}</button>
+                </form>
+            @endif
             <a href="{{ route('pos.tax-reports.csv', array_replace(request()->except(['page']), ['summary' => 1])) }}" class="inline-flex items-center px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
                 {{ __('pos.tr_summary_title') }} · CSV
             </a>

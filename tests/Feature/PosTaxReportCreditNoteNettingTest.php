@@ -435,6 +435,23 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $this->assertStringContainsString('"0% Tax Value (PKR)",5020.00', $csv);
         $this->assertStringContainsString('"Exported detail rows",504', $csv);
         $this->assertStringNotContainsString('OUTSIDE-', $csv);
+
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        $controller = new PosController();
+        $controller->createReconciliationArchive(Request::create('/pos/reports/reconciliation-archives', 'POST', [
+            'source' => 'pra-tax', 'tax_rate' => '0', 'from' => $old, 'to' => $old, 'customer' => '=SUM',
+        ]));
+        $id = DB::table(\App\Services\PosReconciliationArchive::TABLE)->value('id');
+        $controller->advanceReconciliationArchive($id);
+        $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+        $this->assertSame('pra-tax', $manifest['source']);
+        $this->assertSame('0', $manifest['filters']['tax_rate']);
+        $file = file_get_contents(\App\Services\PosReconciliationArchive::file($id));
+        $this->assertStringContainsString('"0% Tax Value (PKR)",5020', $file);
+        $this->assertStringContainsString('"Exported detail rows",504', $file);
+        $this->assertStringNotContainsString('OUTSIDE-', $file);
     }
 
     public function test_csv_export_totals_are_netted_and_credit_notes_reported(): void

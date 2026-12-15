@@ -236,9 +236,12 @@ final class PosReconciliationArchive
     {
         return [
             'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status, 'source' => $report->source,
-            'source_basis' => $report->source === 'sales'
-                ? 'Only sales rows allowed by the selected tab and scope. Deleted detail is not reconstructed.'
-                : 'Surviving/archived rows and retained deletion aggregates, with known historical gaps disclosed.',
+            'source_basis' => match ($report->source) {
+                'sales' => 'Only sales rows allowed by the selected tab and scope. Deleted detail is not reconstructed.',
+                'pra-tax' => 'Only tax detail rows within the selected stream, branch and exact saved rate filters.',
+                default => 'Surviving/archived rows and retained deletion aggregates, with known historical gaps disclosed.',
+            },
+            'filters' => json_decode($report->filters ?? '[]', true, flags: JSON_THROW_ON_ERROR),
             'scope' => ['company_id' => $report->company_id, 'actor_id' => $report->actor_id,
                 'branch_id' => $report->branch_id, 'tab' => $report->tab, 'cashier' => $report->cashier_scope,
                 'from' => $report->date_from, 'to' => $report->date_to],

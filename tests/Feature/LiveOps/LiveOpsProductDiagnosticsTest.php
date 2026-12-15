@@ -223,6 +223,134 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
             ->assertOk()->assertSee('Unsupported at branch scope');
     }
 
+    public function test_counter_observations_are_separate_from_heartbeat_and_tenant_totals(): void
+    {
+        $migration = require database_path('migrations/2026_12_13_180000_add_counter_observations_to_pos_agent_devices.php');
+        $migration->up();
+        $migration->up();
+        $a = $this->makeCompany('Counter readings', ['pra_environment' => 'production']);
+        $b = $this->makeCompany('Other shop');
+        $headers = fn ($id) => ['Authorization' => 'Bearer '.\App\Models\Company::findOrFail($id)->agent_api_key];
+        $beat = function ($company, $uid, $count) use ($headers) {
+            $this->postJson('/api/agent/heartbeat', [
+                'device_uid' => $uid, 'version' => '1.13.55',
+                'agent_diagnostics' => ['queue' => [
+                    'pending_callbacks' => $count, 'sampled_at' => now()->toIso8601String(), 'last_sync_at' => now()->subSeconds(9)->toIso8601String(),
+                ]],
+                'update_target' => '1.13.56', 'update_stage' => 'download',
+                'update_error' => 'PRIVATE_DIAGNOSTIC', 'update_attempted_at' => now()->subSeconds(5)->toIso8601String(),
+            ], $headers($company))->assertOk();
+        };
+        $beat($a, 'front', '7');
+        $beat($a, 'back', 0);
+        $beat($b, 'front', 9123);
+        $find = fn ($id, $uid) => \App\Models\PosAgentDevice::where('company_id', $id)->where('device_uid', $uid)->firstOrFail();
+        $front = $find($a, 'front');
+        $this->assertStringNotContainsString('PRIVATE_DIAGNOSTIC', $front->getRawOriginal('counter_observations'));
+        $this->assertNull($front->pra_ack_at);
+        $this->assertNull($front->ims_local_ack_at);
+        $this->assertNull($front->ims_central_ack_at);
+
+        $this->actingAsAdmin()->get($this->path($a, 'pos'))->assertOk()
+            ->assertSee('7 pending')->assertSee('0 pending')->assertDontSee('9123 pending')
+            ->assertSee('Last completed poll')->assertSee('Completed · '.now()->subSeconds(9)->toIso8601String())
+            ->assertSee('Failed at download')->assertDontSee('PRIVATE_DIAGNOSTIC');
+        $this->get($this->path($a, 'pos', ['counter_id' => $front->id]))->assertOk()
+            ->assertSee('7 pending')->assertDontSee('0 pending · '.now()->toIso8601String());
+
+        $callback = [
+            'device_uid' => 'front', 'success' => true,
+            'transaction_id' => $this->makeTxn($a, ['pra_status' => 'pending', 'pra_invoice_number' => null]),
+            'pra_invoice_number' => '123456ABCD1234', 'response' => ['Code' => 100, 'InvoiceNumber' => '123456ABCD1234'],
+        ];
+        $ambiguous = $callback;
+        $ambiguous['transaction_id'] = $this->makeTxn($a, ['pra_status' => 'pending', 'pra_invoice_number' => null]);
+        unset($ambiguous['response']['Code']);
+        $this->postJson('/api/agent/submit-result', $ambiguous, $headers($a))->assertOk();
+        $this->assertNull($front->fresh()->pra_ack_at, 'The existing default response code is not acknowledgement proof.');
+        $this->postJson('/api/agent/submit-result', $callback, $headers($a))->assertOk();
+        $ack = $front->fresh()->pra_ack_at;
+        $this->assertNotNull($ack);
+        $this->travel(20)->seconds();
+        $this->postJson('/api/agent/submit-result', $callback, $headers($a))->assertOk()->assertJsonPath('already_submitted', true);
+        $this->assertSame($ack, $front->fresh()->pra_ack_at);
+        $this->assertNull($find($a, 'back')->pra_ack_at);
+        $this->assertNull($find($b, 'front')->pra_ack_at);
+
+        $this->postJson('/api/agent/heartbeat', [
+            'device_uid' => 'front', 'agent_diagnostics' => ['queue' => [
+                'pending_callbacks' => -1, 'last_sync_at' => now()->addDay()->toIso8601String(),
+            ]],
+        ], $headers($a))->assertOk();
+        $rows = \App\Services\LiveOps\CounterObservations::display($front->fresh());
+        $this->assertSame('Unknown · '.$front->counter_observations['queue_at'], $rows['Callback queue']);
+        $this->assertSame('Unknown · '.$front->counter_observations['poll_at'], $rows['Last completed poll']);
+        $this->assertSame('Unknown · '.$front->counter_observations['update_at'], $rows['Last update attempt']);
+        $this->assertSame('Unknown', $rows['IMS central confirmation']);
+        $this->assertStringStartsWith('Recorded', $rows['PRA acknowledgement']);
+        $this->assertSame(9123, $find($b, 'front')->counter_observations['pending']);
+
+        $this->travel(3)->minutes();
+        $back = $find($a, 'back');
+        $stale = \App\Services\LiveOps\CounterObservations::display($back);
+        $this->assertSame('Stale · '.$back->counter_observations['queue_at'], $stale['Callback queue']);
+        $this->assertStringStartsWith('Stale', $stale['Last completed poll']);
+        $this->assertStringStartsWith('Stale', $stale['Last update attempt']);
+        $migration->down();
+        $this->get($this->path($a, 'pos'))->assertOk()->assertSee('Unknown');
+    }
+
+    public function test_an_old_agent_default_zero_is_not_proof_of_an_empty_queue(): void
+    {
+        $prior = now()->subMinutes(7)->toIso8601String();
+        $device = new \App\Models\PosAgentDevice();
+        foreach ([['pending_callbacks' => 0], ['pending_callbacks' => 0, 'sampled_at' => $prior],
+            ['pending_callbacks' => 3, 'sampled_at' => 'bad'], []] as $queue) {
+            $request = \Illuminate\Http\Request::create('/', 'POST', [
+                'agent_diagnostics' => ['queue' => $queue + ['last_sync_at' => now()->toIso8601String()]],
+            ]);
+            $device->counter_observations = \App\Services\LiveOps\CounterObservations::heartbeat($request, ['queue_at' => $prior]);
+            $rows = \App\Services\LiveOps\CounterObservations::display($device);
+            $this->assertSame((($queue['sampled_at'] ?? null) === $prior ? 'Stale' : 'Unknown').' · '.$prior, $rows['Callback queue']);
+            $this->assertStringStartsWith('Completed', $rows['Last completed poll']);
+        }
+    }
+
+    public function test_current_zero_requires_a_valid_callback_queue_sample(): void
+    {
+        $at = now()->toIso8601String();
+        [$count, $sample] = \App\Services\LiveOps\CounterObservations::queueSample([
+            'pending_callbacks' => 0, 'sampled_at' => $at,
+        ]);
+        $this->assertSame(0, $count);
+        $this->assertSame($at, $sample->toIso8601String());
+        foreach ([['pending_callbacks' => 0], ['pending_callbacks' => null, 'sampled_at' => null],
+            ['pending_callbacks' => 0, 'sampled_at' => now()->addMinute()->toIso8601String()]] as $unknown) {
+            $this->assertSame([null, null], \App\Services\LiveOps\CounterObservations::queueSample($unknown));
+        }
+        // Compatibility with the older producer's observable positive count.
+        $this->assertSame([3, null], \App\Services\LiveOps\CounterObservations::queueSample(['pending_callbacks' => 3]));
+    }
+
+    public function test_unavailable_or_invalid_monitoring_is_unknown_and_local_ack_is_not_central(): void
+    {
+        (require database_path('migrations/2026_12_13_180000_add_counter_observations_to_pos_agent_devices.php'))->up();
+        $id = $this->makeCompany('Legacy counter');
+        $device = \App\Models\PosAgentDevice::create(['company_id' => $id, 'device_uid' => 'front']);
+        foreach ([null, 'bad', -1, false, '1.1', [], 3.5] as $invalid) {
+            $this->assertNull(\App\Services\LiveOps\CounterObservations::pending($invalid));
+        }
+        $this->assertSame(100000, \App\Services\LiveOps\CounterObservations::pending('100001'));
+        \App\Services\LiveOps\CounterObservations::acknowledge($id, 'front', 'ims_local_ack_at');
+        $rows = \App\Services\LiveOps\CounterObservations::display($device->fresh());
+        $this->assertSame('Unknown', $rows['Callback queue']);
+        $this->assertSame('Unknown', $rows['Last completed poll']);
+        $this->assertSame('Unknown', $rows['Last update attempt']);
+        $this->assertStringStartsWith('Recorded', $rows['IMS local acknowledgement']);
+        $this->assertSame('Unknown', $rows['IMS central confirmation']);
+        $this->assertSame('Unknown', $rows['PRA acknowledgement']);
+    }
+
     private function path(int $company, string $product, array $filters = []): string
     {
         return route('saas.admin.live-ops.product-company', ['id' => $company, 'product' => $product] + $filters);

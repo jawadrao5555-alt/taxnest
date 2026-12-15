@@ -162,6 +162,19 @@ function loadQueue() {
     return JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8') || '[]');
   } catch (e) { return []; }
 }
+// Sample only the existing /submit-result retry spool, not the separate
+// pairing-scoped PRA-to-FBR IMS result journal. Do not alter replay behavior.
+function sampleCallbackQueue() {
+  let rows;
+  try {
+    rows = JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8'));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return { pending_callbacks: null, sampled_at: null };
+    rows = [];
+  }
+  if (!Array.isArray(rows)) return { pending_callbacks: null, sampled_at: null };
+  return { pending_callbacks: Math.min(100000, rows.length), sampled_at: new Date().toISOString() };
+}
 function saveQueue(queue) {
   try {
     ensureQueueDir();
@@ -291,6 +304,13 @@ async function heartbeat() {
     let extra = {};
     if (heartbeatExtraProvider) {
       try { extra = heartbeatExtraProvider() || {}; } catch (e) { extra = {}; }
+    }
+    if (extra.agent_diagnostics && typeof extra.agent_diagnostics === 'object') {
+      const operational = extra.agent_diagnostics;
+      extra = {
+        ...extra,
+        agent_diagnostics: { ...operational, queue: { ...operational.queue, ...sampleCallbackQueue() } },
+      };
     }
     let diagnostics = null, diagnosticBatch = null;
     try {

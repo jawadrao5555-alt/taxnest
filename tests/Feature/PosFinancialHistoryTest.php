@@ -417,7 +417,7 @@ class PosFinancialHistoryTest extends TestCase
     {
         \Illuminate\Support\Facades\Storage::fake('local');
         (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
-        $company = $this->makeCompany();
+        $company = $this->makeCompany(['is_internal_account' => true]);
         $owner = $this->makePosUser($company);
         $service = \App\Services\PosReconciliationArchive::class;
         $rows = function () {
@@ -425,7 +425,7 @@ class PosFinancialHistoryTest extends TestCase
             for ($i = 1; $i <= 1003; $i++) yield ["Data {$i},\nsecond line", $i];
         };
         $id = $service::capture([
-            'company_id' => $company, 'actor_id' => $owner->id, 'scope_key' => str_repeat('a', 64),
+            'company_id' => $company, 'actor_id' => $owner->id, 'scope_key' => $service::scopeKey(\App\Models\Company::findOrFail($company), $owner, null),
             'branch_id' => null, 'cashier_scope' => 'all', 'date_from' => '2024-01-01', 'date_to' => '2026-07-01',
             'tab' => 'combined', 'source_complete' => false, 'gap_count' => 2,
         ], $rows());
@@ -451,6 +451,46 @@ class PosFinancialHistoryTest extends TestCase
         $service::prune();
         $this->assertDatabaseMissing($service::TABLE, ['id' => $id]);
         $this->assertFileDoesNotExist($service::file($id));
+    }
+
+    public function test_archive_worker_rechecks_branch_and_actor_before_more_private_parts(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        Schema::create('branches', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->string('name');
+            $table->boolean('is_head_office')->default(false);
+            $table->boolean('is_active')->default(true);
+        });
+        $companyId = $this->makeCompany(['is_internal_account' => true]);
+        $company = \App\Models\Company::findOrFail($companyId);
+        $owner = $this->makePosUser($companyId);
+        $branch = DB::table('branches')->insertGetId(['company_id' => $companyId, 'name' => 'Reports branch']);
+        $service = \App\Services\PosReconciliationArchive::class;
+        $rows = array_fill(0, 1001, ['Known totals', '50.00']);
+        $id = $service::capture([
+            'company_id' => $companyId, 'actor_id' => $owner->id, 'scope_key' => $service::scopeKey($company, $owner, $branch),
+            'branch_id' => $branch, 'cashier_scope' => 'all', 'date_from' => '2024-01-01', 'date_to' => '2026-07-01',
+            'tab' => 'combined', 'source_complete' => true,
+        ], $rows);
+        $this->assertTrue($service::advance($id));
+        DB::table('branches')->where('id', $branch)->update(['is_active' => false]);
+        $this->assertFalse($service::advance($id));
+        $this->assertDatabaseHas($service::TABLE, ['id' => $id, 'status' => 'revoked', 'completed_rows' => 1000]);
+        $this->assertFileDoesNotExist($service::file($id, 2));
+
+        DB::table('branches')->where('id', $branch)->update(['is_active' => true]);
+        $second = $service::capture([
+            'company_id' => $companyId, 'actor_id' => $owner->id, 'scope_key' => $service::scopeKey($company, $owner, $branch),
+            'branch_id' => $branch, 'cashier_scope' => 'all', 'date_from' => '2024-01-01', 'date_to' => '2026-07-01',
+            'tab' => 'combined', 'source_complete' => true,
+        ], $rows);
+        DB::table('users')->where('id', $owner->id)->update(['is_active' => false]);
+        $this->assertFalse($service::advance($second));
+        $this->assertDatabaseHas($service::TABLE, ['id' => $second, 'status' => 'revoked', 'completed_rows' => 0]);
+        $this->assertFileDoesNotExist($service::file($second, 1));
     }
 
     public function test_archive_manifest_and_byte_resume_require_original_actor_and_scope(): void

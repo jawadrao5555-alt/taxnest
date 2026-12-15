@@ -762,7 +762,11 @@ async function hotelWorkflow(page, t, v, diagnostics) {
   const csvPath = await csvDownload.path();
   const csvText = readFileSync(csvPath,'utf8');
   if (!csvText.includes(firstBill.invoice_number)) throw new Error('Filtered Hotel CSV omitted the invoice');
-  const [pdfDownload] = await Promise.all([billsPage.waitForEvent('download'),billsPage.locator('a[href*="/folios/pdf"]').click()]);
+  const fullPdfLink = billsPage.getByRole('link', {name: 'Download PDF', exact: true});
+  const fullPdfUrl = new URL(await fullPdfLink.getAttribute('href'), billsPage.url());
+  if (fullPdfUrl.pathname !== '/pos/hotel/folios/pdf' || fullPdfUrl.searchParams.get('invoice') !== firstBill.invoice_number ||
+    fullPdfUrl.searchParams.has('summary') || fullPdfUrl.searchParams.has('parts')) throw new Error('Hotel full PDF link lost the filter or selected the wrong export mode');
+  const [pdfDownload] = await Promise.all([billsPage.waitForEvent('download'),fullPdfLink.click()]);
   if (!readFileSync(await pdfDownload.path()).subarray(0,4).equals(Buffer.from('%PDF'))) throw new Error('Filtered Hotel PDF failed');
   await saveEvidenceScreenshot(billsPage, `hotel-filtered-exports-${v.width}.png`);
 

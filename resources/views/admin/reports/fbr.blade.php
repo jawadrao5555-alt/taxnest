@@ -1,5 +1,5 @@
 <x-admin-layout>
-    <x-slot name="header"><h2 class="font-bold text-xl text-gray-800 dark:text-gray-100">🛡️ {{ $title }}</h2></x-slot>
+    <x-slot name="header" data-mobile-toolbar><h2 class="font-bold text-xl tn-admin-report-heading">🛡️ {{ $title }}</h2></x-slot>
     <div class="tn-admin-report py-8 max-w-7xl mx-auto px-4">
         @include('admin.reports._filters', ['action' => '/admin/reports/fbr'])
 

@@ -33,7 +33,7 @@ class HotelBillingController extends PosController
             'invoice' => 'nullable|string|max:120',
             'pra_status' => 'nullable|in:submitted,pending,failed,offline,local',
             'payment_state' => 'nullable|in:paid,due',
-            'tax_rate' => 'nullable|regex:/^(exempt|[0-9]{1,3}(\.[0-9]{1,2})?)$/',
+            'tax_rate' => ['nullable', 'regex:/^(exempt|[0-9]{1,3}(\.[0-9]{1,2})?)$/'],
         ]);
     }
 

@@ -96,6 +96,16 @@ class HotelCategoryNativeUiTest extends TestCase
         return $user->fresh();
     }
 
+    public function test_hotel_csv_rejects_non_numeric_non_exempt_tax_rate_filters(): void
+    {
+        $company = $this->company();
+        $owner = $this->owner($company);
+        $this->actingAs($owner, 'pos')->getJson(route('pos.hotel.folios.csv', ['tax_rate' => 'bogus']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['tax_rate']);
+        $this->getJson(route('pos.hotel.folios.csv', ['tax_rate' => '0.000']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['tax_rate']);
+    }
+
     public function test_hotel_csv_pages_archived_zero_rate_mixed_bills_and_keeps_refunds_signed(): void
     {
         $company = $this->company();

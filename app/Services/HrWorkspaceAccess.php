@@ -28,6 +28,10 @@ final class HrWorkspaceAccess
             throw new AuthorizationException('HR workspace access denied.');
         }
 
+        if ($lock) {
+            app(HrPaidAccess::class)->requireForProtectedWrite($organization, $capability);
+        }
+
         return $membership->setRelation('organization', $organization);
     }
 }

@@ -390,7 +390,7 @@ class WhtReportController extends Controller
                 'expected' => $eligible, 'sent' => $last, 'page_number' => $part + 1, 'print_scope' => $key,
             ]) : null;
 
-        return [$rows, ['first' => $rows->isEmpty() ? 0 : $sent + 1, 'last' => $last, 'total' => $eligible, 'part' => $part, 'next' => $next], $bounded];
+        return [$rows, ['first' => $rows->isEmpty() ? 0 : $sent + 1, 'last' => $last, 'total' => $eligible, 'part' => $part, 'next' => $next, 'source' => 'live_rechecked'], $bounded];
     }
 
     public function downloadWht(Request $request)
@@ -412,23 +412,28 @@ class WhtReportController extends Controller
 
         $query = $this->getWhtQuery($companyId, $fromDate, $toDate, $validated['party'] ?? null, $status);
         $upper = (clone $query)->max('invoices.id');
-        $groups = $query->where('invoices.id', '<=', $upper ?? 0)
-            ->select(['buyer_name', 'buyer_ntn', 'buyer_cnic'])
-            ->selectRaw('MIN(invoices.id) as group_cursor, COUNT(*) as invoice_count,
-                SUM(total_value_excluding_st) as total_value, SUM(total_sales_tax) as total_sales_tax,
-                AVG(wht_rate) as avg_wht_rate, SUM(wht_amount) as total_wht,
-                SUM(net_receivable) as total_net_receivable')
-            ->groupBy('buyer_name', 'buyer_ntn', 'buyer_cnic');
+        $buildGroups = function () use ($query, $upper, $partywise) {
+            // Keep request-time admission cutoff, but recompute eligible groups inside the export snapshot.
+            $bound = min((int) $upper, (int) (clone $query)->max('invoices.id'));
+            $groups = (clone $query)->where('invoices.id', '<=', $bound)
+                ->select(['buyer_name', 'buyer_ntn', 'buyer_cnic'])
+                ->selectRaw('MIN(invoices.id) as group_cursor, COUNT(*) as invoice_count,
+                    SUM(total_value_excluding_st) as total_value, SUM(total_sales_tax) as total_sales_tax,
+                    AVG(wht_rate) as avg_wht_rate, SUM(wht_amount) as total_wht,
+                    SUM(net_receivable) as total_net_receivable')
+                ->groupBy('buyer_name', 'buyer_ntn', 'buyer_cnic');
+            if ($partywise) $groups->addSelect('invoice_date')->groupBy('invoice_date');
+            return $groups->toBase();
+        };
 
         $headers = ['Party Name', 'NTN', 'CNIC'];
         if ($partywise) {
-            $groups->addSelect('invoice_date')->groupBy('invoice_date');
             $headers[] = 'Date';
         }
         $headers = [...$headers, 'Invoice Count', 'Total Value (Excl ST)', 'Sales Tax', 'WHT Rate %', 'WHT Amount', 'Net Receivable'];
 
         return $this->streamReportGroups(
-            $groups->toBase(), $headers, "wht-report-{$status}-{$fromDate}-to-{$toDate}-{$viewType}.csv",
+            $buildGroups, $headers, "wht-report-{$status}-{$fromDate}-to-{$toDate}-{$viewType}.csv",
             function ($row) use ($partywise) {
                 $fields = [
                     self::csvText($row->buyer_name),
@@ -472,21 +477,26 @@ class WhtReportController extends Controller
                 ->orWhere('buyer_ntn', $like, "%{$partyFilter}%"));
         }
         $upper = (clone $query)->max('invoices.id');
-        $groups = $query->where('invoices.id', '<=', $upper ?? 0)
-            ->selectRaw("{$monthLabelExpr} as month_label, MIN(invoices.id) as group_cursor,
-                COUNT(*) as invoice_count, SUM(total_amount) as total_billed,
-                SUM(total_sales_tax) as total_sales_tax, SUM(wht_amount) as total_wht,
-                SUM(net_receivable) as total_net")
-            ->groupBy(DB::raw($monthLabelExpr));
+        $buildGroups = function () use ($query, $upper, $partywise, $monthLabelExpr) {
+            // Keep request-time admission cutoff, but recompute eligible groups inside the export snapshot.
+            $bound = min((int) $upper, (int) (clone $query)->max('invoices.id'));
+            $groups = (clone $query)->where('invoices.id', '<=', $bound)
+                ->selectRaw("{$monthLabelExpr} as month_label, MIN(invoices.id) as group_cursor,
+                    COUNT(*) as invoice_count, SUM(total_amount) as total_billed,
+                    SUM(total_sales_tax) as total_sales_tax, SUM(wht_amount) as total_wht,
+                    SUM(net_receivable) as total_net")
+                ->groupBy(DB::raw($monthLabelExpr));
+            if ($partywise) $groups->addSelect('buyer_name')->groupBy('buyer_name');
+            return $groups->toBase();
+        };
 
         $headers = ['Month', 'Invoice Count', 'Total Billed', 'Sales Tax Collected', 'WHT Collected', 'Net Amount'];
         if ($partywise) {
-            $groups->addSelect('buyer_name')->groupBy('buyer_name');
             array_unshift($headers, 'Party Name');
         }
 
         return $this->streamReportGroups(
-            $groups->toBase(), $headers, "tax-summary-{$status}-{$year}-{$viewType}.csv",
+            $buildGroups, $headers, "tax-summary-{$status}-{$year}-{$viewType}.csv",
             function ($row) use ($partywise) {
                 $fields = [$row->month_label, $row->invoice_count,
                     self::csvMoney($row->total_billed), self::csvMoney($row->total_sales_tax),
@@ -501,7 +511,21 @@ class WhtReportController extends Controller
         );
     }
 
-    private function streamReportGroups($groups, array $headers, string $filename, callable $map, array $order)
+    private function streamReportGroups(callable $buildGroups, array $headers, string $filename, callable $map, array $order)
+    {
+        return response()->streamDownload(function () use ($buildGroups, $headers, $map, $order) {
+            $out = fopen('php://output', 'w');
+            try {
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($buildGroups, $headers, $map, $order, $out) {
+                    $this->writeReportGroups($buildGroups(), $headers, $map, $order, $out);
+                });
+            } finally {
+                fclose($out);
+            }
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function writeReportGroups($groups, array $headers, callable $map, array $order, $out): void
     {
         // Keep the historical sort keys. MIN(id) adds a unique, deterministic
         // tiebreaker because each invoice belongs to exactly one group.
@@ -514,50 +538,47 @@ class WhtReportController extends Controller
         // Preserve each supported database's existing default null ordering.
         $nullsFirstOnAsc = $connection->getDriverName() !== 'pgsql';
 
-        return response()->streamDownload(function () use ($query, $headers, $map, $order, $nullsFirstOnAsc) {
-            $out = fopen('php://output', 'w');
-            try {
-                fputcsv($out, $headers, ',', '"', '');
-                $last = null;
-                do {
-                    $page = clone $query;
-                    if ($last !== null) {
-                        $page->where(function ($seek) use ($last, $order, $nullsFirstOnAsc) {
-                            $previous = [];
-                            foreach ($order as $column => $direction) {
-                                $value = $last->{$column};
-                                $nullsFirst = ($direction === 'asc') === $nullsFirstOnAsc;
-                                if ($value !== null || $nullsFirst) {
-                                    $seek->orWhere(function ($part) use ($previous, $column, $direction, $value, $nullsFirst) {
-                                        foreach ($previous as $key => $equal) {
-                                            $equal === null ? $part->whereNull($key) : $part->where($key, $equal);
-                                        }
-                                        if ($value === null) {
-                                            $part->whereNotNull($column);
-                                        } else {
-                                            $part->where(function ($ordered) use ($column, $direction, $value, $nullsFirst) {
-                                                $ordered->where($column, $direction === 'asc' ? '>' : '<', $value);
-                                                if (!$nullsFirst) {
-                                                    $ordered->orWhereNull($column);
-                                                }
-                                            });
+        if (fputcsv($out, $headers, ',', '"', '') === false) throw new \RuntimeException('Cannot write DI report header.');
+        $last = null;
+        $count = 0;
+        $expected = (clone $query)->reorder()->count();
+        do {
+            $page = clone $query;
+            if ($last !== null) {
+                $page->where(function ($seek) use ($last, $order, $nullsFirstOnAsc) {
+                    $previous = [];
+                    foreach ($order as $column => $direction) {
+                        $value = $last->{$column};
+                        $nullsFirst = ($direction === 'asc') === $nullsFirstOnAsc;
+                        if ($value !== null || $nullsFirst) {
+                            $seek->orWhere(function ($part) use ($previous, $column, $direction, $value, $nullsFirst) {
+                                foreach ($previous as $key => $equal) {
+                                    $equal === null ? $part->whereNull($key) : $part->where($key, $equal);
+                                }
+                                if ($value === null) {
+                                    $part->whereNotNull($column);
+                                } else {
+                                    $part->where(function ($ordered) use ($column, $direction, $value, $nullsFirst) {
+                                        $ordered->where($column, $direction === 'asc' ? '>' : '<', $value);
+                                        if (!$nullsFirst) {
+                                            $ordered->orWhereNull($column);
                                         }
                                     });
                                 }
-                                $previous[$column] = $value;
-                            }
-                        });
+                            });
+                        }
+                        $previous[$column] = $value;
                     }
-                    $rows = $page->limit(500)->get();
-                    foreach ($rows as $row) {
-                        fputcsv($out, $map($row), ',', '"', '');
-                        $last = $row;
-                    }
-                } while ($rows->count() === 500);
-            } finally {
-                fclose($out);
+                });
             }
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+            $rows = $page->limit(500)->get();
+            foreach ($rows as $row) {
+                if (fputcsv($out, $map($row), ',', '"', '') === false) throw new \RuntimeException('Cannot write complete DI report.');
+                ++$count;
+                $last = $row;
+            }
+        } while ($rows->count() === 500);
+        if ($count !== $expected) throw new \RuntimeException('DI group count did not match the export snapshot.');
     }
 
     private static function csvText(mixed $value): string

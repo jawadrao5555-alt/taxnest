@@ -7915,7 +7915,7 @@ class PosController extends Controller
         $path = \Illuminate\Support\Facades\Storage::disk('local')->path($base.'/reconciliation.'.$format);
         clearstatcache(true, $path);
         abort_unless(is_file($path) && filesize($path) === (int) $manifest[$format]['bytes'], 409, 'Package is unavailable or incomplete.');
-        return response()->download($path, (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to.'.'.$format, [
+        return response()->download($path, (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', 'hotel-folio' => 'Hotel-Invoices-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to.'.'.$format, [
             'Content-Type' => $format === 'zip' ? 'application/zip'
                 : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Cache-Control' => 'private, no-store',
@@ -7933,7 +7933,7 @@ class PosController extends Controller
         $sha = $part === null ? $report->sha256 : $parts[$part - 1]['sha256'];
         clearstatcache(true, $path);
         abort_unless(is_file($path) && filesize($path) === (int) $size, 409, 'Archive copy is unavailable or incomplete.');
-        $name = (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to
+        $name = (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', 'hotel-folio' => 'Hotel-Invoices-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to
             .($part === null ? '' : '-part-'.$part).'.csv';
         // BinaryFileResponse supports byte ranges and If-Range. The immutable
         // artifact has an ETag over all bytes and is never publicly cacheable.

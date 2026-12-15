@@ -151,6 +151,23 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->assertStringNotContainsString('OUTSIDE-', $csv);
         $this->assertStringNotContainsString('INSERTED-LATER', $csv);
 
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        $archiveUrl = $this->post(route('pos.hotel.folio-archive.create'), [
+            'tax_rate' => '0', 'date_from' => $stamp->toDateString(), 'date_to' => now()->toDateString(), 'stream' => 'pra',
+        ])->assertRedirect()->headers->get('Location');
+        $archiveId = basename($archiveUrl);
+        $this->post(route('pos.hotel.folio-archive.advance', $archiveId))->assertRedirect();
+        $this->get(route('pos.hotel.folio-archive.manifest', $archiveId))->assertOk()
+            ->assertJsonPath('source', 'hotel-folio')->assertJsonPath('filters.tax_rate', '0');
+        $artifact = file_get_contents(\App\Services\PosReconciliationArchive::file($archiveId));
+        $this->assertStringContainsString('"Exported detail rows",253', $artifact);
+        $this->assertStringContainsString('"Filtered net total",2572.75', $artifact);
+        $this->assertStringNotContainsString('OUTSIDE-', $artifact);
+        $this->withSession(['active_branch_id' => $otherBranch->id])
+            ->get(route('pos.hotel.folio-archive.download', $archiveId))->assertNotFound();
+        $this->withSession(['active_branch_id' => $ownBranch->id]);
+
         $hotel = new \App\Http\Controllers\HotelBillingController();
         $prepare = new \ReflectionMethod($hotel, 'prepare');
         $build = new \ReflectionMethod($hotel, 'buildTaxReportPdfData');

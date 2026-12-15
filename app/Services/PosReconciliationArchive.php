@@ -53,10 +53,10 @@ final class PosReconciliationArchive
             $actor->isPosAdmin(), $actor->isPosCashier(), PosFeatureService::planAllows($company, 'analytics_enabled')], JSON_THROW_ON_ERROR));
     }
 
-    public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch): ?string
+    public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch, string $source = 'fbr-sales'): ?string
     {
         PosFeatureService::flushGateCaches();
-        if ($company->product_type !== 'fbrpos' || !$company->fbr_pos_enabled || $company->isLocalCollectionPilot() ||
+        if (!in_array($source, ['fbr-sales', 'fbr-tax'], true) || $company->product_type !== 'fbrpos' || !$company->fbr_pos_enabled || $company->isLocalCollectionPilot() ||
             in_array($company->status, ['suspended', 'rejected', 'pending'], true) ||
             !$actor->is_active || (int) $actor->company_id !== (int) $company->id ||
             !PosFeatureService::moduleRelevant($company, 'reports_enabled') ||
@@ -70,7 +70,7 @@ final class PosReconciliationArchive
             return null;
         }
 
-        return hash('sha256', json_encode(['fbr-sales', $company->id, $actor->id, $branch, $explicitBranch,
+        return hash('sha256', json_encode([$source, $company->id, $actor->id, $branch, $explicitBranch,
             $actor->role, $actor->pos_role], JSON_THROW_ON_ERROR));
     }
 
@@ -238,8 +238,8 @@ final class PosReconciliationArchive
         $branch = $job->branch_id === null ? null : (int) $job->branch_id;
         $filters = json_decode($job->filters ?? '[]', true, flags: JSON_THROW_ON_ERROR);
         $explicitBranch = isset($filters['branch_id']) ? (int) $filters['branch_id'] : null;
-        $currentScope = !$company || !$actor ? null : ($job->source === 'fbr-sales'
-            ? self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch)
+        $currentScope = !$company || !$actor ? null : (in_array($job->source, ['fbr-sales', 'fbr-tax'], true)
+            ? self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source)
             : self::scopeKey($company, $actor, $branch));
 
         return $currentScope !== null && hash_equals($job->scope_key, $currentScope);
@@ -263,6 +263,7 @@ final class PosReconciliationArchive
             'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status, 'source' => $report->source,
             'source_basis' => match ($report->source) {
                 'sales' => 'Only sales rows allowed by the selected tab and scope. Deleted detail is not reconstructed.',
+                'fbr-tax' => 'Standalone FBR POS rate and status summary only; not a list of invoices.',
                 'fbr-sales' => 'Standalone FBR POS sales report scope; no archived rows reconstructed.',
                 'pra-tax' => 'Only tax detail rows within the selected stream, branch and exact saved rate filters.',
                 default => 'Surviving/archived rows and retained deletion aggregates, with known historical gaps disclosed.',

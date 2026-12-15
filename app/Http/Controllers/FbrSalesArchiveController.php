@@ -37,22 +37,32 @@ final class FbrSalesArchiveController extends PosController
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
             'branch_id' => ['nullable', 'integer', 'min:1'],
+            'source' => ['nullable', 'in:fbr-sales,fbr-tax'],
+            'bill_type' => ['nullable', 'in:sales,returns'],
         ]);
+        $source = $data['source'] ?? 'fbr-sales';
+        abort_if($source === 'fbr-sales' && isset($data['bill_type']), 422);
         $explicit = isset($data['branch_id']) ? (int) $data['branch_id'] : null;
-        $key = PosReconciliationArchive::fbrSalesScopeKey($company, $actor, $branch, $explicit);
+        $key = PosReconciliationArchive::fbrSalesScopeKey($company, $actor, $branch, $explicit, $source);
         abort_if($key === null, 403);
         $from = Carbon::parse($data['from'])->startOfDay();
         $to = Carbon::parse($data['to'])->endOfDay();
         $current = new FbrPosController();
+        $taxRequest = Request::create('/fbr-pos/tax-reports', 'GET', array_filter([
+            'date_from' => $data['from'], 'date_to' => $data['to'], 'branch_id' => $explicit,
+            'bill_type' => $data['bill_type'] ?? null,
+        ], static fn ($value) => $value !== null));
         $id = PosReconciliationArchive::capture([
             'company_id' => $company->id, 'actor_id' => $actor->id, 'branch_id' => $branch, 'scope_key' => $key,
-            'date_from' => $data['from'], 'date_to' => $data['to'], 'tab' => 'sales', 'source' => 'fbr-sales',
+            'date_from' => $data['from'], 'date_to' => $data['to'], 'tab' => $source === 'fbr-tax' ? 'summary' : 'sales', 'source' => $source,
             'cashier_scope' => in_array($actor->pos_role, ['pos_cashier', 'local_viewer'], true) ? (string) $actor->id : 'report-policy',
-            'filters' => json_encode(['branch_id' => $explicit], JSON_THROW_ON_ERROR),
+            'filters' => json_encode(['branch_id' => $explicit, 'bill_type' => $data['bill_type'] ?? null], JSON_THROW_ON_ERROR),
             'source_complete' => true, 'gap_count' => 0,
-        ], static function (callable $emit) use ($request, $from, $to, $current) {
-            PosFinancialHistory::consistentReportRead(static function () use ($request, $from, $to, $current, $emit) {
-                foreach ($current->fbrSalesExportRows($request, $from, $to, typed: true) as $row) $emit($row);
+        ], static function (callable $emit) use ($request, $from, $to, $current, $source, $taxRequest) {
+            PosFinancialHistory::consistentReportRead(static function () use ($request, $from, $to, $current, $source, $taxRequest, $emit) {
+                $rows = $source === 'fbr-tax' ? $current->fbrTaxSummaryExportRows($taxRequest, typed: true)
+                    : $current->fbrSalesExportRows($request, $from, $to, typed: true);
+                foreach ($rows as $row) $emit($row);
             });
         });
         try {
@@ -69,7 +79,7 @@ final class FbrSalesArchiveController extends PosController
         [$company, $actor, $branch] = $this->fbrArchiveActor();
         $row = DB::table(PosReconciliationArchive::TABLE)->where('id', $archive)
             ->where('company_id', $company->id)->where('actor_id', $actor->id)
-            ->where('source', 'fbr-sales')->where('expires_at', '>', now())->first();
+            ->whereIn('source', ['fbr-sales', 'fbr-tax'])->where('expires_at', '>', now())->first();
         abort_unless($row, 404);
         $filters = json_decode($row->filters ?? '[]', true, flags: JSON_THROW_ON_ERROR);
         $explicit = isset($filters['branch_id']) ? (int) $filters['branch_id'] : null;

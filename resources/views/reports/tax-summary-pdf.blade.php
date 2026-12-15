@@ -6,6 +6,13 @@
         <div class="period">Financial Year {{ $year }} | View: {{ ucfirst($viewType ?? 'Whole') }}{{ isset($partyName) && $partyName ? ' | Party: ' . $partyName : '' }}</div>
     </div>
 
+
+    @if($printPart ?? null)
+    <p><strong>Part {{ $printPart['part'] }} · groups {{ $printPart['first'] }}–{{ $printPart['last'] }} of {{ $printPart['total'] }}</strong><br>
+    Summary totals cover the complete selected range. Party subtotals in this part cover only the groups shown.
+    Groups follow first invoice ID. Later invoices are excluded; changes to existing invoices are not frozen.
+    @if($printPart['next'])<br><a href="{{ $printPart['next'] }}">Open next PDF part (sign-in required)</a>@endif</p>
+    @endif
     <table class="summary-table">
         <tr>
             <td style="width:20%; padding:4px;">
@@ -72,7 +79,7 @@
             </tbody>
             <tfoot>
                 <tr>
-                    <td>Subtotal</td>
+                    <td>{{ ($printPart ?? null) ? 'Subtotal in this part' : 'Subtotal' }}</td>
                     <td class="center">{{ $rows->sum('invoice_count') }}</td>
                     <td class="right">PKR {{ number_format($rows->sum('total_billed'), 2) }}</td>
                     <td class="right">PKR {{ number_format($rows->sum('total_sales_tax'), 2) }}</td>
@@ -83,6 +90,7 @@
         </table>
         @endforeach
 
+        @unless($printPart ?? null)
         <div class="section-title">Grand Total - All Parties</div>
         <table class="data-table">
             <thead>
@@ -118,6 +126,7 @@
                 </tr>
             </tfoot>
         </table>
+        @endunless
     @else
         <table class="data-table">
             <thead>

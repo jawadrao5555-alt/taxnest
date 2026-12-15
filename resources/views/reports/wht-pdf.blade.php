@@ -6,6 +6,13 @@
         <div class="period">Period: {{ $fromDate }} to {{ $toDate }} | View: {{ ucfirst($viewType ?? 'Whole') }}{{ isset($partyName) && $partyName ? ' | Party: ' . $partyName : '' }}</div>
     </div>
 
+
+    @if($printPart ?? null)
+    <p><strong>Part {{ $printPart['part'] }} · groups {{ $printPart['first'] }}–{{ $printPart['last'] }} of {{ $printPart['total'] }}</strong><br>
+    Summary totals cover the complete selected range. Party subtotals in this part cover only the groups shown.
+    Groups follow first invoice ID. Later invoices are excluded; changes to existing invoices are not frozen.
+    @if($printPart['next'])<br><a href="{{ $printPart['next'] }}">Open next PDF part (sign-in required)</a>@endif</p>
+    @endif
     <table class="summary-table">
         <tr>
             <td style="width:20%; padding:4px;">
@@ -44,7 +51,7 @@
     @if(isset($viewType) && $viewType === 'partywise')
         @foreach($partyGroups as $party => $rows)
         <div class="party-header">
-            <h3>{{ $party }}</h3>
+            <h3>{{ $rows->first()->buyer_name ?? 'Unknown party' }}</h3>
             <div class="detail">NTN: {{ $rows->first()->buyer_ntn ?? '-' }} | CNIC: {{ $rows->first()->buyer_cnic ?? '-' }} | Invoices: {{ $rows->sum('invoice_count') }}</div>
         </div>
         <table class="data-table">
@@ -74,7 +81,7 @@
             </tbody>
             <tfoot>
                 <tr>
-                    <td>Subtotal</td>
+                    <td>{{ ($printPart ?? null) ? 'Subtotal in this part' : 'Subtotal' }}</td>
                     <td class="center">{{ $rows->sum('invoice_count') }}</td>
                     <td class="right">PKR {{ number_format($rows->sum('total_value'), 2) }}</td>
                     <td class="right">PKR {{ number_format($rows->sum('total_sales_tax'), 2) }}</td>

@@ -151,6 +151,47 @@ final class HrWorkspaceRuntimeTest extends TestCase
         $this->get($url)->assertOk()->assertSee('Synthetic Operator');
     }
 
+    public function test_opted_in_hr_administration_needs_one_active_reviewed_term_but_reads_and_beta_are_unchanged(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 12:00:00', 'UTC'));
+        $workspace = $this->workspace('Fictional paid access candidate');
+        $foreign = $this->workspace('Fictional beta workspace');
+        $owner = $this->member($workspace, 'owner');
+        $otherOwner = $this->member($foreign, 'owner');
+        DB::table('hr_organizations')->where('id', $workspace->id)->update(['paid_access_required' => true]);
+        $url = '/hr/workspaces/'.$workspace->id;
+        $data = ['employee_number' => 'PAY-01', 'full_name' => 'Fictional protected membership'];
+        $term = [
+            'organization_id' => $workspace->id, 'product' => 'hr', 'enabled' => true,
+            'starts_at_utc' => '2027-01-04 12:00:00', 'ends_at_utc' => '2027-01-05 12:00:00',
+            'reviewed_by' => 10, 'reviewed_at_utc' => '2027-01-04 11:00:00',
+        ];
+        DB::table('hr_paid_access_terms')->insert([
+            array_replace($term, ['organization_id' => $foreign->id, 'review_reference_hash' => str_repeat('a', 64)]),
+            array_replace($term, ['product' => 'pos', 'review_reference_hash' => str_repeat('b', 64)]),
+            array_replace($term, ['enabled' => false, 'review_reference_hash' => str_repeat('c', 64)]),
+            array_replace($term, ['reviewed_by' => 0, 'review_reference_hash' => str_repeat('d', 64)]),
+        ]);
+        $this->actingAs($owner, 'hr')->postJson($url.'/employees', $data)->assertForbidden();
+        $this->get($url.'/payroll')->assertOk();
+        $this->assertDatabaseCount('hr_employees', 0);
+
+        $id = DB::table('hr_paid_access_terms')->insertGetId($term + ['review_reference_hash' => str_repeat('e', 64)]);
+        DB::table('hr_paid_access_terms')->insert($term + ['review_reference_hash' => str_repeat('f', 64)]);
+        $this->postJson($url.'/employees', $data)->assertForbidden();
+        DB::table('hr_paid_access_terms')->where('review_reference_hash', str_repeat('f', 64))->update(['enabled' => false]);
+        $this->post($url.'/employees', $data)->assertRedirect($url);
+        $this->postJson($url.'/employees', $data)->assertUnprocessable()->assertJsonValidationErrors('employee_number');
+
+        $this->travelTo(CarbonImmutable::parse('2027-01-05 12:00:00', 'UTC'));
+        $this->postJson($url.'/employees', ['employee_number' => 'PAY-02', 'full_name' => 'Blocked after term'])->assertForbidden();
+        $this->get($url.'/payroll')->assertOk();
+        $this->assertDatabaseHas('hr_paid_access_terms', ['id' => $id, 'enabled' => true]);
+        $beta = '/hr/workspaces/'.$foreign->id;
+        $this->actingAs($otherOwner, 'hr')->post($beta.'/employees', $data)->assertRedirect($beta);
+        $this->assertDatabaseCount('hr_employees', 2);
+    }
+
     public function test_employee_attendance_is_scoped_uses_policy_snapshots_and_retries_are_safe(): void
     {
         $this->travelTo(CarbonImmutable::parse('2027-01-04 14:00:00', 'UTC'));

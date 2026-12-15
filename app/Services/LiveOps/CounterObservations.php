@@ -136,7 +136,7 @@ final class CounterObservations
         $rows = [
             'Last completed poll' => self::reading(self::timestamp($data['poll_at'] ?? null),
                 ($data['poll_reported'] ?? false) === true ? 'Completed' : null),
-            'Callback queue' => self::reading(self::timestamp($data['queue_at'] ?? null),
+            'POS result retry queue' => self::reading(self::timestamp($data['queue_at'] ?? null),
                 $count === null ? null : ($count === 100000 ? '100000+' : (string) $count).' pending'),
             'Last update attempt' => self::reading(self::timestamp($data['update_at'] ?? null), $status),
         ];

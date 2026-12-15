@@ -283,7 +283,7 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
             ]],
         ], $headers($a))->assertOk();
         $rows = \App\Services\LiveOps\CounterObservations::display($front->fresh());
-        $this->assertSame('Unknown · '.$front->counter_observations['queue_at'], $rows['Callback queue']);
+        $this->assertSame('Unknown · '.$front->counter_observations['queue_at'], $rows['POS result retry queue']);
         $this->assertSame('Unknown · '.$front->counter_observations['poll_at'], $rows['Last completed poll']);
         $this->assertSame('Unknown · '.$front->counter_observations['update_at'], $rows['Last update attempt']);
         $this->assertSame('Unknown', $rows['IMS central confirmation']);
@@ -293,7 +293,7 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
         $this->travel(3)->minutes();
         $back = $find($a, 'back');
         $stale = \App\Services\LiveOps\CounterObservations::display($back);
-        $this->assertSame('Stale · '.$back->counter_observations['queue_at'], $stale['Callback queue']);
+        $this->assertSame('Stale · '.$back->counter_observations['queue_at'], $stale['POS result retry queue']);
         $this->assertStringStartsWith('Stale', $stale['Last completed poll']);
         $this->assertStringStartsWith('Stale', $stale['Last update attempt']);
         $migration->down();
@@ -311,7 +311,7 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
             ]);
             $device->counter_observations = \App\Services\LiveOps\CounterObservations::heartbeat($request, ['queue_at' => $prior]);
             $rows = \App\Services\LiveOps\CounterObservations::display($device);
-            $this->assertSame((($queue['sampled_at'] ?? null) === $prior ? 'Stale' : 'Unknown').' · '.$prior, $rows['Callback queue']);
+            $this->assertSame((($queue['sampled_at'] ?? null) === $prior ? 'Stale' : 'Unknown').' · '.$prior, $rows['POS result retry queue']);
             $this->assertStringStartsWith('Completed', $rows['Last completed poll']);
         }
     }
@@ -343,7 +343,7 @@ class LiveOpsProductDiagnosticsTest extends LiveOpsTestCase
         $this->assertSame(100000, \App\Services\LiveOps\CounterObservations::pending('100001'));
         \App\Services\LiveOps\CounterObservations::acknowledge($id, 'front', 'ims_local_ack_at');
         $rows = \App\Services\LiveOps\CounterObservations::display($device->fresh());
-        $this->assertSame('Unknown', $rows['Callback queue']);
+        $this->assertSame('Unknown', $rows['POS result retry queue']);
         $this->assertSame('Unknown', $rows['Last completed poll']);
         $this->assertSame('Unknown', $rows['Last update attempt']);
         $this->assertStringStartsWith('Recorded', $rows['IMS local acknowledgement']);

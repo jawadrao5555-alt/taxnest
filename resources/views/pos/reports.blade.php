@@ -72,16 +72,20 @@
             @if($rangeAnalytics !== null)
                 <div>
                     <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('pos.lbl_from') }}</label>
-                    <input type="date" name="from" value="{{ $rangeAnalytics->from }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-purple-500 focus:border-purple-500">
+                    <input type="date" name="from" value="{{ request('from', $rangeAnalytics->from) }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-purple-500 focus:border-purple-500">
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('pos.lbl_to') }}</label>
-                    <input type="date" name="to" value="{{ $rangeAnalytics->to }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-purple-500 focus:border-purple-500">
+                    <input type="date" name="to" value="{{ request('to', $rangeAnalytics->to) }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-purple-500 focus:border-purple-500">
                 </div>
                 <button type="submit" class="px-4 py-2 bg-purple-600 text-white text-sm font-semibold rounded-lg hover:bg-purple-700 transition">{{ __('pos.apply_filters') }}</button>
             @endif
         </form>
     </x-pos.report-panel>
+
+    @if($rangeAnalytics !== null && $canExportsPlan)
+        <p class="mb-4 text-sm text-gray-700 dark:text-gray-300">{{ __('For long periods, screen analytics are limited to about one year. Sales CSV includes all available bills in the selected dates.') }}</p>
+    @endif
 
     @include('pos.partials.financial-history')
     @php

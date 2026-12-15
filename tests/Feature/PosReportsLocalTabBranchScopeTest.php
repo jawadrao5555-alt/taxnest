@@ -260,6 +260,60 @@ class PosReportsLocalTabBranchScopeTest extends TestCase
         $this->assertSame(700.0, $tab['today']);
     }
 
+    public function test_sales_csv_covers_full_selected_range_and_scoped_rows_across_chunks(): void
+    {
+        DB::table('companies')->where('id', $this->companyId)->update(['is_internal_account' => true]);
+        $cashier = $this->makeUser('pos_cashier', $this->mainBranchId, 'user');
+        $cashier->forceFill(['pos_billing_scope' => 'pra'])->save();
+        $other = $this->makeUser('pos_cashier', $this->mainBranchId, 'user');
+        DB::table('branch_user')->insert(['branch_id' => $this->mainBranchId, 'user_id' => $cashier->id]);
+        $this->actAs($cashier, $this->cityBranchId);
+        $bill = [
+            'company_id' => $this->companyId, 'branch_id' => $this->mainBranchId,
+            'created_by' => $cashier->id, 'invoice_number' => 'SAMPLE',
+            'transaction_type' => 'sale', 'status' => 'completed',
+            'invoice_mode' => 'pra', 'pra_status' => 'submitted',
+            'business_date' => '2026-06-30', 'created_at' => '2026-06-30 12:00:00',
+            'payment_method' => 'cash', 'subtotal' => 10, 'tax_amount' => 2, 'total_amount' => 12,
+        ];
+        foreach (array_chunk(range(1, 501), 50) as $batch) {
+            DB::table('pos_transactions')->insert(array_map(fn ($i) => array_replace($bill, ['invoice_number' => 'SALE-' . $i]), $batch));
+        }
+        $return = array_replace($bill, [
+            'invoice_number' => 'OLDER-RETURN', 'transaction_type' => 'return',
+            'business_date' => '2025-01-01', 'created_at' => '2025-01-01 12:00:00',
+        ]);
+        DB::table('pos_transactions')->insert([
+            $return,
+            array_replace($bill, ['invoice_number' => 'OTHER-BRANCH', 'branch_id' => $this->cityBranchId]),
+            array_replace($bill, ['invoice_number' => 'OTHER-STAFF', 'created_by' => $other->id]),
+            array_replace($bill, ['invoice_number' => 'OTHER-TENANT', 'company_id' => $this->companyId + 100]),
+            array_replace($bill, ['invoice_number' => 'OUTSIDE-DATE', 'business_date' => '2024-12-31']),
+        ]);
+
+        $response = (new PosController())->exportReportCsv(Request::create('/pos/reports/csv', 'GET', [
+            'tab' => 'pra', 'cashier' => $other->id, 'from' => '2025-01-01', 'to' => '2026-06-30',
+        ]));
+        $this->assertInstanceOf(\Symfony\Component\HttpFoundation\StreamedResponse::class, $response);
+        DB::table('pos_transactions')->insert(array_replace($bill, ['invoice_number' => 'INSERTED-LATE']));
+        ob_start();
+        try {
+            $response->sendContent();
+            $csv = (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+
+        $lines = explode("\n", trim($csv));
+        $rows = array_map(fn ($line) => str_getcsv($line, ',', '"', ''), array_slice($lines, 4, 502));
+        $expected = array_map(fn ($i) => 'SALE-' . $i, range(501, 1));
+        $expected[] = 'OLDER-RETURN';
+        $this->assertSame($expected, array_column($rows, 1));
+        $this->assertSame(['-10.00', '-2.00', '-12.00'], array_slice($rows[501], 4, 3));
+        $this->assertStringContainsString('TOTALS,5000.00,1000.00,6000.00', $csv);
+        $this->assertSame('"Total Transactions: 502"', trim(end($lines)));
+    }
+
     public function test_item_sales_keep_branch_and_forced_cashier_scope(): void
     {
         $cashier = $this->makeUser('pos_cashier', $this->mainBranchId, 'user');

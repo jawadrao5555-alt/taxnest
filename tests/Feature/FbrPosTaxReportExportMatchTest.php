@@ -173,6 +173,7 @@ class FbrPosTaxReportExportMatchTest extends TestCase
             '"Total Sales excl. Tax (PKR)",' . $money($monthly->total_sales),
             '"Total Tax Collected (PKR)",' . $money($monthly->total_tax),
             '"FBR POS Fee Collected (PKR)",' . $money($monthly->total_pos_fee),
+            '"Bill Total (PKR)",' . $money($monthly->billed_total),
             '"Total Invoices",' . (int) $monthly->invoice_count,
             '"Credit Notes (count)",' . (int) $monthly->return_count,
             '"Credit Notes Refunded (PKR)",' . $money($monthly->return_amount),
@@ -188,8 +189,8 @@ class FbrPosTaxReportExportMatchTest extends TestCase
 
         // Rate-wise breakdown rows, one per tax_rate, same signed figures.
         foreach ($data['taxByRate'] as $rate) {
-            $rateLine = $money($rate->tax_rate) . ',' . (int) $rate->count . ','
-                . $money($rate->sales_total) . ',' . $money($rate->tax_total);
+            $rateLine = ($rate->tax_rate === null ? 'Unknown' : $money($rate->tax_rate)) . ',' . (int) $rate->count . ','
+                . $money($rate->sales_total) . ',' . $money($rate->tax_total) . ',' . $money($rate->billed_total);
             $this->assertStringContainsString($rateLine . "\n", $csv, "CSV rate row drifted from screen data ({$ctx}): {$rateLine}");
         }
     }
@@ -279,5 +280,38 @@ class FbrPosTaxReportExportMatchTest extends TestCase
         $this->assertSame('', $data['billTypeFilter']);
         $this->assertSame(1800.0, (float) $data['monthlyTax']->total_sales);
         $this->assertCsvMatchesScreen(['bill_type' => 'bogus']);
+    }
+    public function test_custom_range_over_one_year_covers_old_rows_and_matches_csv(): void
+    {
+        $old = now()->subDays(500)->toDateString();
+        DB::table('fbr_pos_transactions')->insert([
+            'company_id' => $this->companyId, 'invoice_number' => 'OLD-RANGE',
+            'subtotal' => 100, 'tax_rate' => 16, 'tax_amount' => 16, 'total_amount' => 116,
+            'created_at' => $old.' 00:00:00', 'updated_at' => now(),
+        ]);
+        $query = ['date_from' => $old, 'date_to' => now()->toDateString()];
+        $data = $this->screenData($query);
+        $this->assertSame(['from' => $old, 'to' => now()->toDateString()], $data['reportPeriod']);
+        $this->assertSame(1900.0, (float) $data['monthlyTax']->total_sales);
+        $this->assertSame(330.0, (float) $data['monthlyTax']->total_tax);
+        $this->assertSame(2232.0, (float) $data['monthlyTax']->billed_total);
+        $this->assertSame(1800.0, (float) $this->screenData()['monthlyTax']->total_sales);
+        $this->assertCsvMatchesScreen($query);
+    }
+
+    public function test_zero_and_unknown_header_rates_remain_distinct(): void
+    {
+        foreach ([['ZERO', 0, 10.25], ['UNKNOWN', null, 12.75]] as [$code, $rate, $amount]) {
+            DB::table('fbr_pos_transactions')->insert([
+                'company_id' => $this->companyId, 'invoice_number' => $code,
+                'subtotal' => $amount, 'tax_rate' => $rate, 'tax_amount' => 0,
+                'total_amount' => $amount, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $this->assertCsvMatchesScreen([]);
+        $csv = $this->csvExport();
+        $this->assertStringContainsString("0.00,1,10.25,0.00,10.25\n", $csv);
+        $this->assertStringContainsString("Unknown,1,12.75,0.00,12.75\n", $csv);
     }
 }

@@ -1078,3 +1078,44 @@ body.admin-themed main [data-admin-readable] :is(a, button, input, select, texta
     outline-offset: 2px;
     box-shadow: 0 0 0 6px #f8fafc !important;
 }
+
+/* Administrative data reports: keep the ink and affordances together on
+   their own surfaces, independently of the selected accent palette. */
+.tn-admin-report {
+    --tn-report-ink: #0f172a;
+    --tn-report-muted: #475569;
+    --tn-report-field: #fff;
+    --tn-report-border: #64748b;
+    --tn-report-focus: #1d4ed8;
+    color: var(--tn-report-ink);
+}
+.dark .tn-admin-report {
+    --tn-report-ink: #f8fafc;
+    --tn-report-muted: #cbd5e1;
+    --tn-report-field: #0f172a;
+    --tn-report-border: #94a3b8;
+    --tn-report-focus: #bfdbfe;
+}
+body.admin-themed main .tn-admin-report .tn-admin-report-field {
+    color: var(--tn-report-ink);
+    background-color: var(--tn-report-field);
+    border: 1px solid var(--tn-report-border);
+    color-scheme: light;
+}
+.dark body.admin-themed main .tn-admin-report .tn-admin-report-field { color-scheme: dark; }
+body.admin-themed main .tn-admin-report .tn-admin-report-field::placeholder {
+    color: var(--tn-report-muted);
+    opacity: 1;
+}
+body.admin-themed main .tn-admin-report .tn-admin-report-muted { color: var(--tn-report-muted); }
+body.admin-themed main .tn-admin-report .tn-admin-report-action { color: #fff; }
+body.admin-themed main .tn-admin-report .tn-admin-report-apply { background-color: #047857; }
+body.admin-themed main .tn-admin-report .tn-admin-report-apply:hover { background-color: #065f46; }
+body.admin-themed main .tn-admin-report .tn-admin-report-pdf { background-color: #be123c; }
+body.admin-themed main .tn-admin-report .tn-admin-report-pdf:hover { background-color: #9f1239; }
+body.admin-themed main .tn-admin-report .tn-admin-report-json { background-color: #1d4ed8; }
+body.admin-themed main .tn-admin-report .tn-admin-report-json:hover { background-color: #1e40af; }
+body.admin-themed main .tn-admin-report :is(.tn-admin-report-field, .tn-admin-report-action):focus-visible {
+    outline: 2px solid var(--tn-report-focus);
+    outline-offset: 2px;
+}

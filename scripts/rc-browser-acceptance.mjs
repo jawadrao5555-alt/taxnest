@@ -1,4 +1,5 @@
 import { verifyAdminShellLayouts, verifyAdminShellWorkflowPages } from './lib/admin-shell-layouts.mjs';
+import { verifyStandaloneAdminReporting } from './lib/standalone-admin-reporting-browser.mjs';
 import { verifyAdminControlContrast } from './lib/admin-controls-contrast.mjs';
 import {pilotFiscalControlWorkflow} from './lib/pilot-fiscal-control-browser.mjs';
 import { prospectivePolicyWorkflow } from './lib/prospective-policy-browser.mjs';
@@ -1690,6 +1691,7 @@ async function workflow(page,t,v,diagnostics) {
   if (t.companyDirectoryContrast) {
     await companyDirectoryContrast(page, t, v);
     await verifyAdminControlContrast(page, baseUrl, t.contrastProofCompanyId);
+    await verifyStandaloneAdminReporting(page, baseUrl);
     return pass(t.name+'/'+v.width+': Plans, Settings and pending payment actions contrast verified in six palettes, light/dark, keyboard and hover');
   }
   if(t.fbrReconciliation) {

@@ -73,7 +73,9 @@ final class HrPerfectAttendanceReview
                 if (CarbonImmutable::parse($shift->ends_at_utc, 'UTC')->isAfter($now)) {
                     continue;
                 }
-                if ($shift->fieldDutyRequests->contains('status', 'approved')) {
+                if ($shift->fieldDutyRequests->contains(fn ($duty) => $duty->status === 'approved'
+                    && $duty->decided_at_utc !== null && (int) $duty->decided_by > 0
+                    && (int) $duty->decided_by !== (int) $duty->requested_by)) {
                     $review['verified_days']++;
 
                     continue;
@@ -126,7 +128,9 @@ final class HrPerfectAttendanceReview
     private function effectiveTime(HrShiftAssignment $shift, string $action): ?string
     {
         return $shift->corrections
-            ->first(fn ($correction) => $correction->status === 'approved' && $correction->action === $action)
+            ->first(fn ($correction) => $correction->status === 'approved' && $correction->action === $action
+                && $correction->decided_at_utc !== null && (int) $correction->decided_by > 0
+                && (int) $correction->decided_by !== (int) $correction->requested_by)
             ?->corrected_at_utc
             ?? $shift->punches->firstWhere('action', $action)?->occurred_at_utc;
     }

@@ -102,6 +102,8 @@ final class HrPayrollTest extends TestCase
         $workspace = $this->workspace('Fictional annual bonus workspace');
         $other = $this->workspace('Foreign annual bonus workspace');
         $owner = $this->member($workspace, 'owner');
+        $reviewer = $this->member($workspace, 'hr_admin');
+        $manager = $this->member($workspace, 'manager');
         $employee = $workspace->employees()->create(['employee_number' => 'B1', 'full_name' => 'Bonus candidate']);
         $foreignEmployee = $other->employees()->create(['employee_number' => 'F1', 'full_name' => 'Foreign employee']);
         $base = '/hr/workspaces/'.$workspace->id.'/payroll';
@@ -118,14 +120,14 @@ final class HrPayrollTest extends TestCase
         $first->corrections()->create([
             'organization_id' => $workspace->id, 'requested_by' => $owner->id, 'request_key' => (string) Str::uuid(),
             'action' => 'check_in', 'corrected_at_utc' => '2025-01-02 04:05:00', 'reason' => 'Synthetic correction',
-            'status' => 'approved', 'decided_by' => $owner->id, 'decided_at_utc' => '2025-01-02 12:05:00',
+            'status' => 'approved', 'decided_by' => $reviewer->id, 'decided_at_utc' => '2025-01-02 12:05:00',
         ]);
         $second = $this->shift($workspace, $employee, '2025-01-03');
         $second->fieldDutyRequests()->create([
             'organization_id' => $workspace->id, 'requested_by' => $owner->id, 'request_key' => (string) Str::uuid(),
             'starts_at_utc' => $second->starts_at_utc, 'ends_at_utc' => $second->ends_at_utc,
             'timezone' => $workspace->timezone, 'assignment_note' => 'Synthetic field duty',
-            'status' => 'approved', 'decided_by' => $owner->id, 'decided_at_utc' => '2025-01-03 12:05:00',
+            'status' => 'approved', 'decided_by' => $reviewer->id, 'decided_at_utc' => '2025-01-03 12:05:00',
         ]);
         $this->shift($other, $foreignEmployee, '2025-01-02');
 
@@ -140,11 +142,12 @@ final class HrPayrollTest extends TestCase
         HrLeaveRequest::create([
             'organization_id' => $workspace->id, 'employee_id' => $employee->id, 'requested_by' => $owner->id,
             'request_key' => (string) Str::uuid(), 'starts_on' => '2025-01-02', 'ends_on' => '2025-01-02',
-            'category' => 'annual', 'status' => 'approved', 'decided_by' => $owner->id,
+            'category' => 'annual', 'status' => 'approved', 'decided_by' => $reviewer->id,
             'decided_at_utc' => '2025-01-01 12:00:00',
         ]);
         $this->get($path)->assertOk()->assertSee('Does not pass recorded checks')->assertSee('Approved leave: 1');
         $this->assertDatabaseCount('hr_payroll_lines', 0);
+        $this->actingAs($manager, 'hr')->get($path)->assertForbidden();
     }
 
     private function workspace(string $name): HrOrganization

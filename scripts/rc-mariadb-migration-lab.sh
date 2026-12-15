@@ -203,6 +203,39 @@ upgrade(){
     [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 4 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-additive-reapplication-incomplete
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     printf '%s\n' 'PASS: empty Connect portal, finance and white-label tables roll back and reapply with their columns and trigger while preserving legacy fixtures'
+    # Synthetic accepted usage and central evidence must survive refused native rollbacks.
+    # These IDs exist only in the isolated upgrade database.
+    local usage_name=2027_01_01_000162_allow_connect_pos_usage_without_di_invoice
+    local review_name=2027_01_01_000163_create_connect_ims_central_reviews
+    local usage_path="database/migrations/$usage_name.php" review_path="database/migrations/$review_name.php"
+    local usage_batch review_batch usage_nullable review_fixture di_fixture pos_fixtures
+    usage_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='$usage_name'")"
+    review_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='$review_name'")"
+    [[ "$usage_batch" =~ ^[1-9][0-9]*$ && "$review_batch" =~ ^[1-9][0-9]*$ ]] || fail connect-pos-review-migration-batches
+    usage_nullable="SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_accepted_usage' AND COLUMN_NAME='native_invoice_id'"
+    di_fixture="SELECT COUNT(*) FROM connect_accepted_usage WHERE inbox_id=73422321 AND native_invoice_id=73422311 AND fiscal_hash=REPEAT('a',64) AND entitlement_id=73422320 AND ordinal=1 AND charge_minor=0 AND accepted_epoch=1700000000"
+    pos_fixtures="SELECT COUNT(*) FROM connect_accepted_usage WHERE native_invoice_id IS NULL AND entitlement_id=73422320 AND accepted_epoch=1700000001 AND ((inbox_id=73422322 AND fiscal_hash=REPEAT('b',64) AND ordinal=2 AND charge_minor=250) OR (inbox_id=73422323 AND fiscal_hash=REPEAT('c',64) AND ordinal=3 AND charge_minor=250))"
+    review_fixture="SELECT COUNT(*) FROM connect_ims_central_reviews WHERE inbox_id=73422322 AND fiscal_hash=REPEAT('b',64) AND evidence_hash=REPEAT('d',64) AND signature='fictional-upgrade-review' AND created_at='2026-01-01 00:00:00'"
+    mysql "$UPGRADE_DB" -e "INSERT INTO connect_accepted_usage (inbox_id,native_invoice_id,fiscal_hash,entitlement_id,ordinal,charge_minor,accepted_epoch) VALUES (73422321,73422311,REPEAT('a',64),73422320,1,0,1700000000),(73422322,NULL,REPEAT('b',64),73422320,2,250,1700000001),(73422323,NULL,REPEAT('c',64),73422320,3,250,1700000001); INSERT INTO connect_ims_central_reviews (inbox_id,evidence_hash,fiscal_hash,signature,created_at) VALUES (73422322,REPEAT('d',64),REPEAT('b',64),'fictional-upgrade-review','2026-01-01 00:00:00')"
+    if clean_php php artisan migrate:rollback --force --no-interaction --batch="$review_batch" --path="$review_path" >"$EVIDENCE_DIR/connect-ims-central-review-refusal.log" 2>&1; then
+        fail connect-ims-central-review-unexpected-rollback
+    fi
+    grep -Fq 'preserve original IMS verification evidence' "$EVIDENCE_DIR/connect-ims-central-review-refusal.log" || fail connect-ims-central-review-wrong-refusal
+    if clean_php php artisan migrate:rollback --force --no-interaction --batch="$usage_batch" --path="$usage_path" >"$EVIDENCE_DIR/connect-pos-usage-refusal.log" 2>&1; then
+        fail connect-pos-usage-unexpected-rollback
+    fi
+    grep -Fq 'preserve the original usage records' "$EVIDENCE_DIR/connect-pos-usage-refusal.log" || fail connect-pos-usage-wrong-refusal
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$usage_nullable")" == YES && "$(mysql -N "$UPGRADE_DB" -e "$di_fixture")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$pos_fixtures")" == 2 && "$(mysql -N "$UPGRADE_DB" -e "$review_fixture")" == 1 ]] || fail connect-pos-review-history-loss
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM migrations WHERE migration IN ('$usage_name','$review_name')")" == 2 ]] || fail connect-pos-review-migration-history-loss
+    # Remove only disposable test evidence. The compatible DI original remains populated.
+    mysql "$UPGRADE_DB" -e "DELETE FROM connect_ims_central_reviews WHERE inbox_id=73422322 AND evidence_hash=REPEAT('d',64); DELETE FROM connect_accepted_usage WHERE inbox_id IN (73422322,73422323) AND entitlement_id=73422320 AND native_invoice_id IS NULL"
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$review_batch" --path="$review_path"
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$usage_batch" --path="$usage_path"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$usage_nullable")" == NO && "$(mysql -N "$UPGRADE_DB" -e "$di_fixture")" == 1 ]] || fail connect-pos-usage-clean-rollback-data-loss
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_ims_central_reviews'")" == 0 ]] || fail connect-ims-central-review-clean-rollback-incomplete
+    clean_php php artisan migrate --force --no-interaction --path="$usage_path" --path="$review_path"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$usage_nullable")" == YES && "$(mysql -N "$UPGRADE_DB" -e "$di_fixture")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$review_fixture")" == 0 ]] || fail connect-pos-review-reapplication-data-loss
+    printf '%s\n' 'PASS: native Connect POS usage and IMS review reject destructive rollback and safely reapply with DI history'
     clean_php php artisan migrate --force --no-interaction | grep -q 'Nothing to migrate' || fail non-idempotent-upgrade-migration
 }
 reviewed_callback(){

@@ -6443,11 +6443,17 @@ class FbrPosController extends Controller
         [$from, $to] = $this->resolveFbrReportRange($request, bounded: false);
         $filename = 'FBR-Sales-' . $from->toDateString() . '-to-' . $to->toDateString() . '.csv';
 
-        return response()->streamDownload(function () use ($request, $from, $to) {
+        // Capture the authorized scope and admission watermark before
+        // returning the lazy body; later inserts cannot enter this export.
+        $scope = $this->fbrSalesExportScope($request, $from, $to);
+        $upper = (clone $scope)->max('id') ?? 0;
+        $scope->where('id', '<=', $upper);
+
+        return response()->streamDownload(function () use ($scope) {
             $out = fopen('php://output', 'w');
             try {
-                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $from, $to, $out) {
-                    foreach ($this->fbrSalesExportRows($request, $from, $to) as $row) {
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($scope, $out) {
+                    foreach ($this->streamFbrSalesRows($scope, false) as $row) {
                         if (fputcsv($out, $row, ',', '"', '') === false) throw new \RuntimeException('Cannot write complete FBR Sales CSV.');
                     }
                 });
@@ -6460,6 +6466,13 @@ class FbrPosController extends Controller
     /** Shared by the direct CSV and the guarded standalone FBR artifact route. */
     public function fbrSalesExportRows(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, bool $typed = false): \Generator
     {
+        $scope = $this->fbrSalesExportScope($request, $from, $to);
+        $upper = (clone $scope)->max('id') ?? 0;
+        yield from $this->streamFbrSalesRows($scope->where('id', '<=', $upper), $typed);
+    }
+
+    private function fbrSalesExportScope(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to): \Illuminate\Database\Eloquent\Builder
+    {
         $user = Auth::guard('fbrpos')->user();
         $q = FbrPosTransaction::where('company_id', app('currentCompanyId'))
             ->where('created_at', '>=', $from)
@@ -6469,9 +6482,11 @@ class FbrPosController extends Controller
             $q->where('created_by', $user->id);
         }
         $this->fbrReportBranchScope($request, $user)($q);
+        return $q;
+    }
 
-        $upper = (clone $q)->max('id');
-        $q->where('id', '<=', $upper ?? 0);
+    private function streamFbrSalesRows(\Illuminate\Database\Eloquent\Builder $q, bool $typed): \Generator
+    {
         $expected = (clone $q)->count();
         $actual = 0;
         $safe = static function ($value): string {

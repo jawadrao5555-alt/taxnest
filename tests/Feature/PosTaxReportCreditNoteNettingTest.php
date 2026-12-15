@@ -717,6 +717,8 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $download = $controller->downloadReconciliationArchive($taxId);
         $this->assertStringContainsString('FBR-Tax-Summary-', $download->headers->get('Content-Disposition'));
         $this->assertTrue($download->headers->hasCacheControlDirective('private'));
+        $this->assertTrue($download->headers->hasCacheControlDirective('no-store'));
+        $this->assertFalse($download->headers->hasCacheControlDirective('public'));
         $taxCsv = file_get_contents($download->getFile()->getPathname());
         $this->assertStringContainsString('"Bill Total (PKR)",5500', $taxCsv);
         $this->assertStringContainsString('"Unknown (header only)",501,5010,501,5511', $taxCsv);

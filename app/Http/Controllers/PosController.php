@@ -7919,7 +7919,7 @@ class PosController extends Controller
             'Content-Type' => $format === 'zip' ? 'application/zip'
                 : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Cache-Control' => 'private, no-store',
-        ])->setEtag($manifest[$format]['sha256']);
+        ])->setPrivate()->setEtag($manifest[$format]['sha256']);
     }
 
     public function downloadReconciliationArchive(string $archive, ?int $part = null)
@@ -7938,7 +7938,7 @@ class PosController extends Controller
         // BinaryFileResponse supports byte ranges and If-Range. The immutable
         // artifact has an ETag over all bytes and is never publicly cacheable.
         return response()->download($path, $name, ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store'])
-            ->setEtag($sha);
+            ->setPrivate()->setEtag($sha);
     }
 
     private function reconciliationArchiveActor(): array

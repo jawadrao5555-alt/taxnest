@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "bd29c3cc901b068312ac7b36c5c9f66893b20545",
-  "reason": "Present already accepted IMS fiscal receipts clearly; keep central audit evidence separate. No automatic announcement."
+  "base": "f288f888c675a58c1916e93843372718759862ba",
+  "reason": "Correct the prospective FBR POS fee trigger for PRA checkout; no automatic announcement."
 }

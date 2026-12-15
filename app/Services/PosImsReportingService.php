@@ -230,13 +230,24 @@ class PosImsReportingService
                 $attempts[] = ['at' => now()->toIso8601String(), 'state' => 'accepted', 'error_codes' => [],
                     'previous_state' => 'local_accepted'] + $evidence;
                 $r->fill(['state' => 'accepted', 'attempts' => $attempts])->save();
+                if ($claim !== null && $r->environment === 'production') {
+                    \App\Services\LiveOps\CounterObservations::acknowledge($companyId, $r->device_uid, 'ims_central_ack_at');
+                }
                 return $r;
             }
             // Replayed callbacks are idempotent and never overwrite terminal evidence.
             if ($r->state !== 'submitting') return $r;
             $a=$r->attempts;$a[array_key_last($a)]['state']=$result['state'];$a[array_key_last($a)]['error_codes']=$result['error_codes'];
             $a[array_key_last($a)] = array_replace($a[array_key_last($a)], $evidence);
-            $r->fill(['state'=>$result['state'],'fiscal_number'=>$result['reference'],'attempts'=>$a])->save();return $r;
+            $r->fill(['state'=>$result['state'],'fiscal_number'=>$result['reference'],'attempts'=>$a])->save();
+            if ($claim !== null && $r->environment === 'production' && $r->fiscal_number
+                && in_array($r->state, ['local_accepted', 'accepted'], true)) {
+                \App\Services\LiveOps\CounterObservations::acknowledge($companyId, $r->device_uid, 'ims_local_ack_at');
+                if (isset($result['central_confirmation'])) {
+                    \App\Services\LiveOps\CounterObservations::acknowledge($companyId, $r->device_uid, 'ims_central_ack_at');
+                }
+            }
+            return $r;
         });
     }
     /** A held invoice may be left untouched only if its original identity is known. */

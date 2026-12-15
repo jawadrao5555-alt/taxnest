@@ -16,6 +16,7 @@ use App\Services\TaxNestConnect\ImsSaleProfile;
 use App\Services\TaxNestConnect\NativeCollectionBinding;
 use App\Services\FbrPosSubmissionEvidenceService;
 use App\Support\PrinterIdentity;
+use App\Services\LiveOps\CounterObservations;
 
 class AgentController extends Controller
 {
@@ -156,18 +157,18 @@ class AgentController extends Controller
 
     /**
      * Upsert this agent install's device row (multi-counter registry).
-     * Fire-and-forget telemetry: throttled to one write per 60s per device
-     * (heartbeat is every 30s and claim polls are near-continuous), and any
+     * Fire-and-forget telemetry: plain claim polls are throttled to one write per 60s.
+     * Keep each 30s heartbeat distinct so missing readings take effect. Any
      * failure is swallowed — a registry hiccup must never break printing.
      */
-    private function syncAgentDevice($company, Request $request, array $extra = []): void
+    private function syncAgentDevice($company, Request $request, array $extra = [], bool $heartbeat = false): void
     {
         $uid = $this->requestDeviceUid($request);
         if (!$uid || !self::deviceRoutingReady()) {
             return;
         }
         $throttleKey = 'agent_device_beat_' . $company->id . '_' . md5($uid);
-        if (empty($extra) && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
+        if (!$heartbeat && empty($extra) && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
             return; // plain last-seen beat already written recently
         }
         try {
@@ -194,6 +195,10 @@ class AgentController extends Controller
                 $attrs['name'] = mb_substr($pcName, 0, 60);
             }
             $previous = \App\Models\PosAgentDevice::where('company_id', $company->id)->where('device_uid', $uid)->first();
+            if ($heartbeat && (! $previous || $previous->device_uid === $uid)
+                && Schema::hasColumn('pos_agent_devices', 'counter_observations')) {
+                $attrs['counter_observations'] = CounterObservations::heartbeat($request, $previous?->counter_observations ?? []);
+            }
             if ($previous?->last_seen_at && $previous->last_seen_at->lt(now()->subSeconds(120))) {
                 \App\Services\PrintJobEvidence::record($company->id, 'device_seen_after_gap', null, null,
                     ['device_uid' => $uid, 'gap_seconds' => (int) $previous->last_seen_at->diffInSeconds(now()), 'agent_version' => $attrs['agent_version'] ?? $previous->agent_version]);
@@ -437,7 +442,7 @@ class AgentController extends Controller
 
         // Task 1166: multi-counter registry — agents v1.9.0+ identify their
         // counter PC with a persistent device_uid + hostname on every beat.
-        $this->syncAgentDevice($company, $request);
+        $this->syncAgentDevice($company, $request, heartbeat: true);
 
         // ===== FBR POS Fiscal Device company =====
         if ($company->agentServesFbr()) {
@@ -550,6 +555,7 @@ class AgentController extends Controller
             $printer = is_array($raw['printer'] ?? null) ? $raw['printer'] : [];
             $fiscal = is_array($raw['fiscal_connectivity'] ?? null) ? $raw['fiscal_connectivity'] : [];
             $queue = is_array($raw['queue'] ?? null) ? $raw['queue'] : [];
+            [$pendingCallbacks, $queueSampledAt] = CounterObservations::queueSample($queue);
             $state = in_array($fiscal['state'] ?? null, $allowedStates, true) ? $fiscal['state'] : 'unknown';
             $diagnostics = [
                 'process_online' => true,
@@ -564,7 +570,8 @@ class AgentController extends Controller
                     'checked_at' => $this->safeAgentDiagnosticTime($fiscal['checked_at'] ?? null),
                 ],
                 'queue' => [
-                    'pending_callbacks' => min(100000, max(0, (int) ($queue['pending_callbacks'] ?? 0))),
+                    'pending_callbacks' => $pendingCallbacks,
+                    'sampled_at' => $queueSampledAt?->toIso8601String(),
                     'last_sync_at' => $this->safeAgentDiagnosticTime($queue['last_sync_at'] ?? null),
                 ],
             ];
@@ -1136,6 +1143,14 @@ class AgentController extends Controller
             }
             DB::table('pos_transactions')->where('id', $txnId)->update($successUpdate);
 
+            // A transport response or replay alone never establishes fiscal acceptance.
+            if ($company->pra_environment === 'production' && is_array($response)
+                && \App\Services\FbrPosFiscalResult::explicitAcknowledgement(
+                    $response, $request->boolean('success'), $praInvoiceNumber
+                ) !== null) {
+                CounterObservations::acknowledge($company->id, $this->requestDeviceUid($request), 'pra_ack_at');
+            }
+
             Log::info('Agent: PRA submission success', [
                 'company_id' => $company->id,
                 'transaction_id' => $txnId,
@@ -1475,6 +1490,11 @@ class AgentController extends Controller
 
             if ($company->isLocalCollectionPilot()) {
                 \App\Services\CollectionFbrSubmission::reconcile($txn);
+            }
+
+            if ($reportedClaim && $deviceUid && isset($bound) && $bound->device_uid === $deviceUid
+                && $bound->requested_environment === 'production') {
+                CounterObservations::acknowledge($company->id, $deviceUid, 'ims_local_ack_at');
             }
 
             Log::info('Agent: FBR submission success', [

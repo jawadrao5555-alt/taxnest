@@ -6,6 +6,7 @@ use App\Models\Invoice;
 use App\Models\Company;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
 use Barryvdh\DomPDF\Facade\Pdf;
 
@@ -44,12 +45,25 @@ class WhtReportController extends Controller
         return $map[$status] ?? 'locked';
     }
 
-    private function getWhtQuery($companyId, $fromDate, $toDate, $partyFilter = null, $status = 'production')
+    private function reportInvoiceScope($companyId, $status)
     {
         $dbStatus = $this->resolveDbStatus($status);
+        $query = Invoice::where('company_id', $companyId)->where('status', $dbStatus);
+        // Locked status alone does not distinguish a production acknowledgement
+        // from a sandbox one. Keep the historical treatment of unmarked locked
+        // invoices, but never include a documented sandbox invoice in production.
+        if ($dbStatus === 'locked' && Schema::hasColumn('invoices', 'fiscal_submission_environment')) {
+            $query->where(fn ($q) => $q->whereNull('fiscal_submission_environment')
+                ->orWhere('fiscal_submission_environment', 'production'));
+        }
+
+        return $query;
+    }
+
+    private function getWhtQuery($companyId, $fromDate, $toDate, $partyFilter = null, $status = 'production')
+    {
         $like = $this->dbLike();
-        $query = Invoice::where('company_id', $companyId)
-            ->where('status', $dbStatus)
+        $query = $this->reportInvoiceScope($companyId, $status)
             ->where('wht_rate', '>', 0)
             ->whereBetween('invoice_date', [$fromDate, $toDate]);
 
@@ -160,14 +174,12 @@ class WhtReportController extends Controller
         $year = $request->get('year', Carbon::now()->year);
         $partyFilter = $request->get('party');
         $status = $request->get('status', 'production');
-        $dbStatus = $this->resolveDbStatus($status);
         $like = $this->dbLike();
         $yearExpr = $this->dbExtractYear('invoice_date');
         $monthLabelExpr = $this->dbDateFormat('invoice_date', 'YYYY-MM');
         $monthNumExpr = $this->dbExtractMonth('invoice_date');
 
-        $query = Invoice::where('company_id', $companyId)
-            ->where('status', $dbStatus)
+        $query = $this->reportInvoiceScope($companyId, $status)
             ->whereRaw("{$yearExpr} = ?", [$year]);
 
         if ($partyFilter) {
@@ -198,8 +210,7 @@ class WhtReportController extends Controller
             'total_net' => $monthly->sum('total_net'),
         ];
 
-        $availableYears = Invoice::where('company_id', $companyId)
-            ->where('status', $dbStatus)
+        $availableYears = $this->reportInvoiceScope($companyId, $status)
             ->selectRaw("DISTINCT {$yearExpr} as yr")
             ->orderByDesc('yr')
             ->pluck('yr')
@@ -223,7 +234,6 @@ class WhtReportController extends Controller
         $partyFilter = $request->get('party');
         $viewType = $request->get('view', 'whole');
         $status = $request->get('status', 'production');
-        $dbStatus = $this->resolveDbStatus($status);
         $like = $this->dbLike();
         $yearExpr = $this->dbExtractYear('invoice_date');
         $monthLabelExpr = $this->dbDateFormat('invoice_date', 'YYYY-MM');
@@ -233,8 +243,7 @@ class WhtReportController extends Controller
         $title = 'Tax Collection Summary (' . $statusLabel . ')';
 
         if ($viewType === 'partywise') {
-            $monthly = Invoice::where('company_id', $companyId)
-                ->where('status', $dbStatus)
+            $monthly = $this->reportInvoiceScope($companyId, $status)
                 ->whereRaw("{$yearExpr} = ?", [$year])
                 ->when($partyFilter, function ($q) use ($partyFilter, $like) {
                     $q->where(function ($qq) use ($partyFilter, $like) {
@@ -272,8 +281,7 @@ class WhtReportController extends Controller
             return $pdf->download('Tax_Summary_' . $year . '_partywise.pdf');
         }
 
-        $query = Invoice::where('company_id', $companyId)
-            ->where('status', $dbStatus)
+        $query = $this->reportInvoiceScope($companyId, $status)
             ->whereRaw("{$yearExpr} = ?", [$year]);
 
         if ($partyFilter) {
@@ -313,152 +321,181 @@ class WhtReportController extends Controller
 
     public function downloadWht(Request $request)
     {
-        $companyId = app('currentCompanyId');
-        $fromDate = $request->get('from_date', Carbon::now()->startOfMonth()->toDateString());
-        $toDate = $request->get('to_date', Carbon::now()->toDateString());
-        $partyFilter = $request->get('party');
-        $viewType = $request->get('view', 'whole');
-        $status = $request->get('status', 'production');
-
-        $query = $this->getWhtQuery($companyId, $fromDate, $toDate, $partyFilter, $status);
-
-        if ($viewType === 'partywise') {
-            $results = $query->select([
-                    'buyer_name', 'buyer_ntn', 'buyer_cnic', 'invoice_date',
-                    DB::raw('COUNT(*) as invoice_count'),
-                    DB::raw('SUM(total_value_excluding_st) as total_value'),
-                    DB::raw('SUM(total_sales_tax) as total_sales_tax'),
-                    DB::raw('AVG(wht_rate) as avg_wht_rate'),
-                    DB::raw('SUM(wht_amount) as total_wht'),
-                    DB::raw('SUM(net_receivable) as total_net_receivable'),
-                ])
-                ->groupBy('buyer_name', 'buyer_ntn', 'buyer_cnic', 'invoice_date')
-                ->orderBy('buyer_name')
-                ->orderBy('invoice_date', 'desc')
-                ->get();
-
-            $csv = "Party Name,NTN,CNIC,Date,Invoice Count,Total Value (Excl ST),Sales Tax,WHT Rate %,WHT Amount,Net Receivable\n";
-            foreach ($results as $row) {
-                $csv .= '"' . str_replace('"', '""', $row->buyer_name) . '",'
-                    . '"' . ($row->buyer_ntn ?? '') . '",'
-                    . '"' . ($row->buyer_cnic ?? '') . '",'
-                    . '"' . $row->invoice_date . '",'
-                    . $row->invoice_count . ','
-                    . number_format($row->total_value, 2, '.', '') . ','
-                    . number_format($row->total_sales_tax, 2, '.', '') . ','
-                    . number_format($row->avg_wht_rate, 2, '.', '') . ','
-                    . number_format($row->total_wht, 2, '.', '') . ','
-                    . number_format($row->total_net_receivable, 2, '.', '') . "\n";
-            }
-        } else {
-            $results = $query->select([
-                    'buyer_name', 'buyer_ntn', 'buyer_cnic',
-                    DB::raw('COUNT(*) as invoice_count'),
-                    DB::raw('SUM(total_value_excluding_st) as total_value'),
-                    DB::raw('SUM(total_sales_tax) as total_sales_tax'),
-                    DB::raw('AVG(wht_rate) as avg_wht_rate'),
-                    DB::raw('SUM(wht_amount) as total_wht'),
-                    DB::raw('SUM(net_receivable) as total_net_receivable'),
-                ])
-                ->groupBy('buyer_name', 'buyer_ntn', 'buyer_cnic')
-                ->orderBy('buyer_name')
-                ->get();
-
-            $csv = "Party Name,NTN,CNIC,Invoice Count,Total Value (Excl ST),Sales Tax,WHT Rate %,WHT Amount,Net Receivable\n";
-            foreach ($results as $row) {
-                $csv .= '"' . str_replace('"', '""', $row->buyer_name) . '",'
-                    . '"' . ($row->buyer_ntn ?? '') . '",'
-                    . '"' . ($row->buyer_cnic ?? '') . '",'
-                    . $row->invoice_count . ','
-                    . number_format($row->total_value, 2, '.', '') . ','
-                    . number_format($row->total_sales_tax, 2, '.', '') . ','
-                    . number_format($row->avg_wht_rate, 2, '.', '') . ','
-                    . number_format($row->total_wht, 2, '.', '') . ','
-                    . number_format($row->total_net_receivable, 2, '.', '') . "\n";
-            }
-        }
-
-        return response($csv, 200, [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="wht-report-' . $status . '-' . $fromDate . '-to-' . $toDate . '-' . $viewType . '.csv"',
+        $validated = $request->validate([
+            'from_date' => ['nullable', 'date_format:Y-m-d'],
+            'to_date' => ['nullable', 'date_format:Y-m-d'],
+            'party' => ['nullable', 'string', 'max:255'],
+            'view' => ['nullable', 'in:whole,partywise'],
+            'status' => ['nullable', 'in:production,draft'],
         ]);
+        $companyId = app('currentCompanyId');
+        $fromDate = $validated['from_date'] ?? Carbon::now()->startOfMonth()->toDateString();
+        $toDate = $validated['to_date'] ?? Carbon::now()->toDateString();
+        abort_if($fromDate > $toDate, 422, 'End date must not precede start date.');
+        $viewType = $validated['view'] ?? 'whole';
+        $status = $validated['status'] ?? 'production';
+        $partywise = $viewType === 'partywise';
+
+        $query = $this->getWhtQuery($companyId, $fromDate, $toDate, $validated['party'] ?? null, $status);
+        $upper = (clone $query)->max('invoices.id');
+        $groups = $query->where('invoices.id', '<=', $upper ?? 0)
+            ->select(['buyer_name', 'buyer_ntn', 'buyer_cnic'])
+            ->selectRaw('MIN(invoices.id) as group_cursor, COUNT(*) as invoice_count,
+                SUM(total_value_excluding_st) as total_value, SUM(total_sales_tax) as total_sales_tax,
+                AVG(wht_rate) as avg_wht_rate, SUM(wht_amount) as total_wht,
+                SUM(net_receivable) as total_net_receivable')
+            ->groupBy('buyer_name', 'buyer_ntn', 'buyer_cnic');
+
+        $headers = ['Party Name', 'NTN', 'CNIC'];
+        if ($partywise) {
+            $groups->addSelect('invoice_date')->groupBy('invoice_date');
+            $headers[] = 'Date';
+        }
+        $headers = [...$headers, 'Invoice Count', 'Total Value (Excl ST)', 'Sales Tax', 'WHT Rate %', 'WHT Amount', 'Net Receivable'];
+
+        return $this->streamReportGroups(
+            $groups->toBase(), $headers, "wht-report-{$status}-{$fromDate}-to-{$toDate}-{$viewType}.csv",
+            function ($row) use ($partywise) {
+                $fields = [
+                    self::csvText($row->buyer_name),
+                    self::csvText($row->buyer_ntn),
+                    self::csvText($row->buyer_cnic),
+                ];
+                if ($partywise) {
+                    $fields[] = $row->invoice_date;
+                }
+
+                return [...$fields, $row->invoice_count,
+                    self::csvMoney($row->total_value), self::csvMoney($row->total_sales_tax),
+                    self::csvMoney($row->avg_wht_rate), self::csvMoney($row->total_wht),
+                    self::csvMoney($row->total_net_receivable)];
+            },
+            $partywise ? ['buyer_name' => 'asc', 'invoice_date' => 'desc'] : ['buyer_name' => 'asc']
+        );
     }
 
     public function downloadTaxSummary(Request $request)
     {
+        $validated = $request->validate([
+            'year' => ['nullable', 'integer', 'between:1000,9999'],
+            'party' => ['nullable', 'string', 'max:255'],
+            'view' => ['nullable', 'in:whole,partywise'],
+            'status' => ['nullable', 'in:production,draft'],
+        ]);
         $companyId = app('currentCompanyId');
-        $year = $request->get('year', Carbon::now()->year);
-        $partyFilter = $request->get('party');
-        $viewType = $request->get('view', 'whole');
-        $status = $request->get('status', 'production');
-        $dbStatus = $this->resolveDbStatus($status);
-        $like = $this->dbLike();
+        $year = (int) ($validated['year'] ?? Carbon::now()->year);
+        $partyFilter = $validated['party'] ?? null;
+        $viewType = $validated['view'] ?? 'whole';
+        $status = $validated['status'] ?? 'production';
+        $partywise = $viewType === 'partywise';
         $yearExpr = $this->dbExtractYear('invoice_date');
         $monthLabelExpr = $this->dbDateFormat('invoice_date', 'YYYY-MM');
 
-        $query = Invoice::where('company_id', $companyId)
-            ->where('status', $dbStatus)
-            ->whereRaw("{$yearExpr} = ?", [$year]);
-
+        $query = $this->reportInvoiceScope($companyId, $status)->whereRaw("{$yearExpr} = ?", [$year]);
         if ($partyFilter) {
-            $query->where(function ($q) use ($partyFilter, $like) {
-                $q->where('buyer_name', $like, "%{$partyFilter}%")
-                  ->orWhere('buyer_ntn', $like, "%{$partyFilter}%");
-            });
+            $like = $this->dbLike();
+            $query->where(fn ($q) => $q->where('buyer_name', $like, "%{$partyFilter}%")
+                ->orWhere('buyer_ntn', $like, "%{$partyFilter}%"));
+        }
+        $upper = (clone $query)->max('invoices.id');
+        $groups = $query->where('invoices.id', '<=', $upper ?? 0)
+            ->selectRaw("{$monthLabelExpr} as month_label, MIN(invoices.id) as group_cursor,
+                COUNT(*) as invoice_count, SUM(total_amount) as total_billed,
+                SUM(total_sales_tax) as total_sales_tax, SUM(wht_amount) as total_wht,
+                SUM(net_receivable) as total_net")
+            ->groupBy(DB::raw($monthLabelExpr));
+
+        $headers = ['Month', 'Invoice Count', 'Total Billed', 'Sales Tax Collected', 'WHT Collected', 'Net Amount'];
+        if ($partywise) {
+            $groups->addSelect('buyer_name')->groupBy('buyer_name');
+            array_unshift($headers, 'Party Name');
         }
 
-        if ($viewType === 'partywise') {
-            $monthly = $query->select([
-                    'buyer_name',
-                    DB::raw("{$monthLabelExpr} as month_label"),
-                    DB::raw('COUNT(*) as invoice_count'),
-                    DB::raw('SUM(total_amount) as total_billed'),
-                    DB::raw('SUM(total_sales_tax) as total_sales_tax'),
-                    DB::raw('SUM(wht_amount) as total_wht'),
-                    DB::raw('SUM(net_receivable) as total_net'),
-                ])
-                ->groupBy('buyer_name', DB::raw($monthLabelExpr))
-                ->orderBy('buyer_name')
-                ->orderBy('month_label')
-                ->get();
+        return $this->streamReportGroups(
+            $groups->toBase(), $headers, "tax-summary-{$status}-{$year}-{$viewType}.csv",
+            function ($row) use ($partywise) {
+                $fields = [$row->month_label, $row->invoice_count,
+                    self::csvMoney($row->total_billed), self::csvMoney($row->total_sales_tax),
+                    self::csvMoney($row->total_wht), self::csvMoney($row->total_net)];
+                if ($partywise) {
+                    array_unshift($fields, self::csvText($row->buyer_name));
+                }
 
-            $csv = "Party Name,Month,Invoice Count,Total Billed,Sales Tax Collected,WHT Collected,Net Amount\n";
-            foreach ($monthly as $row) {
-                $csv .= '"' . str_replace('"', '""', $row->buyer_name) . '",'
-                    . $row->month_label . ','
-                    . $row->invoice_count . ','
-                    . number_format($row->total_billed, 2, '.', '') . ','
-                    . number_format($row->total_sales_tax, 2, '.', '') . ','
-                    . number_format($row->total_wht, 2, '.', '') . ','
-                    . number_format($row->total_net, 2, '.', '') . "\n";
-            }
-        } else {
-            $monthly = $query->select([
-                    DB::raw("{$monthLabelExpr} as month_label"),
-                    DB::raw('COUNT(*) as invoice_count'),
-                    DB::raw('SUM(total_amount) as total_billed'),
-                    DB::raw('SUM(total_sales_tax) as total_sales_tax'),
-                    DB::raw('SUM(wht_amount) as total_wht'),
-                    DB::raw('SUM(net_receivable) as total_net'),
-                ])
-                ->groupBy(DB::raw($monthLabelExpr))
-                ->orderBy('month_label')
-                ->get();
+                return $fields;
+            },
+            $partywise ? ['buyer_name' => 'asc', 'month_label' => 'asc'] : ['month_label' => 'asc']
+        );
+    }
 
-            $csv = "Month,Invoice Count,Total Billed,Sales Tax Collected,WHT Collected,Net Amount\n";
-            foreach ($monthly as $row) {
-                $csv .= $row->month_label . ','
-                    . $row->invoice_count . ','
-                    . number_format($row->total_billed, 2, '.', '') . ','
-                    . number_format($row->total_sales_tax, 2, '.', '') . ','
-                    . number_format($row->total_wht, 2, '.', '') . ','
-                    . number_format($row->total_net, 2, '.', '') . "\n";
-            }
+    private function streamReportGroups($groups, array $headers, string $filename, callable $map, array $order)
+    {
+        // Keep the historical sort keys. MIN(id) adds a unique, deterministic
+        // tiebreaker because each invoice belongs to exactly one group.
+        $order['group_cursor'] = 'asc';
+        $connection = $groups->getConnection();
+        $query = $connection->query()->fromSub($groups, 'report_groups');
+        foreach ($order as $column => $direction) {
+            $query->orderBy($column, $direction);
         }
+        // Preserve each supported database's existing default null ordering.
+        $nullsFirstOnAsc = $connection->getDriverName() !== 'pgsql';
 
-        return response($csv, 200, [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="tax-summary-' . $status . '-' . $year . '-' . $viewType . '.csv"',
-        ]);
+        return response()->streamDownload(function () use ($query, $headers, $map, $order, $nullsFirstOnAsc) {
+            $out = fopen('php://output', 'w');
+            try {
+                fputcsv($out, $headers, ',', '"', '');
+                $last = null;
+                do {
+                    $page = clone $query;
+                    if ($last !== null) {
+                        $page->where(function ($seek) use ($last, $order, $nullsFirstOnAsc) {
+                            $previous = [];
+                            foreach ($order as $column => $direction) {
+                                $value = $last->{$column};
+                                $nullsFirst = ($direction === 'asc') === $nullsFirstOnAsc;
+                                if ($value !== null || $nullsFirst) {
+                                    $seek->orWhere(function ($part) use ($previous, $column, $direction, $value, $nullsFirst) {
+                                        foreach ($previous as $key => $equal) {
+                                            $equal === null ? $part->whereNull($key) : $part->where($key, $equal);
+                                        }
+                                        if ($value === null) {
+                                            $part->whereNotNull($column);
+                                        } else {
+                                            $part->where(function ($ordered) use ($column, $direction, $value, $nullsFirst) {
+                                                $ordered->where($column, $direction === 'asc' ? '>' : '<', $value);
+                                                if (!$nullsFirst) {
+                                                    $ordered->orWhereNull($column);
+                                                }
+                                            });
+                                        }
+                                    });
+                                }
+                                $previous[$column] = $value;
+                            }
+                        });
+                    }
+                    $rows = $page->limit(500)->get();
+                    foreach ($rows as $row) {
+                        fputcsv($out, $map($row), ',', '"', '');
+                        $last = $row;
+                    }
+                } while ($rows->count() === 500);
+            } finally {
+                fclose($out);
+            }
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private static function csvText(mixed $value): string
+    {
+        $text = (string) $value;
+
+        return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $text)
+            ? "'" . $text : $text;
+    }
+
+    private static function csvMoney(mixed $value): string
+    {
+        return number_format((float) $value, 2, '.', '');
     }
 }

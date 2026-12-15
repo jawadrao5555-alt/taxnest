@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'build/legacy-agent/**'
+      - 'pra-agent/src/agent.js'
+      - 'pra-agent/test/agent-diagnostic-heartbeat.test.js'
       - '.github/workflows/build-legacy-pra-agent.yml'
   workflow_dispatch:
 
@@ -47,7 +49,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'npm ci failed' }
           npm audit --omit=dev --audit-level=high
           if ($LASTEXITCODE) { throw "Legacy runtime dependency audit failed" }
-          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/legacy-sale-route.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-badge-recovery.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js
+          node --test test/legacy-session-fetch.test.js test/company-pairing.test.js test/printer-job.test.js test/printer-queue.test.js test/legacy-sale-route.test.js test/pairing-service-worker.test.js test/offline-snapshot.test.js test/local-core-internet-cut-harness.test.js test/local-core-domain.test.js test/local-core-snapshot-sync.test.js test/ims-preparation.test.js test/ims-badge-recovery.test.js test/ims-soap.test.js test/ims-result-normalization.test.js test/pra-ims-bridge.test.js test/agent-diagnostic-heartbeat.test.js
           if ($LASTEXITCODE) { throw 'Legacy agent tests failed' }
 
       - name: Package legacy installer

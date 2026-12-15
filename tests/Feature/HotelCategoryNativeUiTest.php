@@ -165,7 +165,7 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->assertStringContainsString('"Filtered net total",2572.75', $artifact);
         $this->assertStringNotContainsString('OUTSIDE-', $artifact);
         $this->withSession(['active_branch_id' => $otherBranch->id])
-            ->get(route('pos.hotel.folio-archive.download', $archiveId))->assertNotFound();
+            ->getJson(route('pos.hotel.folio-archive.download', $archiveId))->assertNotFound();
         $this->withSession(['active_branch_id' => $ownBranch->id]);
 
         $hotel = new \App\Http\Controllers\HotelBillingController();
@@ -267,7 +267,7 @@ class HotelCategoryNativeUiTest extends TestCase
         $download = route('pos.hotel.paid-print.download', [$snapshot->id, 1]);
         $this->actingAs($owner, 'pos')->get($download)->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $other = $this->owner($company);
-        $this->actingAs($other, 'pos')->get($download)->assertNotFound();
+        $this->actingAs($other, 'pos')->getJson($download)->assertNotFound();
         $this->actingAs($owner, 'pos')->post(route('pos.hotel.paid-print.create'), ['payment_state' => 'due'])->assertRedirect();
         $revoked = $db::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('actor_id', $owner->id)->where('status', 'queued')->first();
         $db::table('users')->where('id', $owner->id)->update(['is_active' => false]);

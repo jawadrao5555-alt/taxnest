@@ -21,7 +21,8 @@ return new class extends Migration {
             $table->unsignedInteger('parts')->default(0);
             $table->unsignedBigInteger('rows')->default(0);
             $table->longText('manifest')->nullable();
-            $table->timestamp('expires_at')->index();
+            // The writer sets expiry explicitly; avoid implicit TIMESTAMP defaults on MariaDB.
+            $table->dateTime('expires_at')->index();
             $table->index(['company_id', 'actor_id', 'status'], 'hotel_paid_print_actor');
             $table->timestamps();
         });

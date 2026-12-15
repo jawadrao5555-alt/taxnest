@@ -36,7 +36,8 @@ return new class extends Migration {
             $table->uuid('package_lease')->nullable();
             $table->timestamp('package_leased_at')->nullable();
             $table->json('package_files')->nullable();
-            $table->timestamp('expires_at')->index();
+            // The writer sets expiry explicitly; avoid implicit TIMESTAMP defaults on MariaDB.
+            $table->dateTime('expires_at')->index();
             $table->index(['company_id', 'actor_id', 'status'], 'pos_recon_actor_status');
             $table->timestamps();
         });

@@ -8014,7 +8014,7 @@ class PosController extends Controller
         return $period === '' ? 'all' : $period;
     }
 
-    private function getReportDateLabel(Request $request): string
+    protected function getReportDateLabel(Request $request): string
     {
         $hasDateRange = $request->filled('date_from') || $request->filled('date_to');
 

@@ -4614,6 +4614,7 @@ Once reported, the bill will be locked — no more edit or delete. Continue?',
     'tr_print_in_parts' => 'Print in parts',
     'tr_print_part' => 'Part :part · rows :first–:last of :total · totals above cover the full range.',
     'tr_print_next' => 'Open next PDF part (sign-in required)',
+    'hotel_print_snapshot' => 'Part :part of :parts · :count matching invoices · captured at :time. Summary covers the complete captured range.',
     'tr_print_live_scope' => 'Invoice ID order. Later bills are excluded; edits to existing bills are not frozen.',
 
     'tr_totals'          => 'TOTALS (:count invoices)',

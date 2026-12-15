@@ -21,7 +21,7 @@ class HotelBillingController extends PosController
         HotelAccessService::abortUnlessFrontDesk(auth('pos')->user());
         $actor = auth('pos')->user();
         $defaultStream = $request->routeIs('pos.tax-reports') ? 'pra' : 'all';
-        $requested = $request->query('stream', $request->query('tab', $defaultStream));
+        $requested = $request->input('stream', $request->input('tab', $defaultStream));
         $this->stream = in_array($requested, ['all', 'pra', 'local'], true) ? $requested : $defaultStream;
         // Local stream stays owner/admin-only and honors the saved hide-local switch.
         if ((!$actor->isPosAdmin() || $actor->posHidesLocalStream()) && $this->stream !== 'pra') {
@@ -214,9 +214,9 @@ class HotelBillingController extends PosController
      * visibility checks; it is not equivalent to a SQL payment sum. Qualify
      * only a small batch, then reuse the normal tax summary on those IDs.
      */
-    private function paymentFilteredTaxSummary(Request $request, ?string $rate, array $netting): object
+    private function paymentFilteredTaxSummary(Request $request, ?string $rate, array $netting, ?callable $capturePage = null): object
     {
-        return \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $rate, $netting) {
+        return \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $rate, $netting, $capturePage) {
             $directory = app(HotelBillingDirectory::class);
             $scope = $this->hotelReportQuery($request, $this->stream, $rate !== null, filterPayment: false)->reorder();
             $state = (string) $request->input('payment_state');
@@ -226,10 +226,13 @@ class HotelBillingController extends PosController
             foreach ($scope->lazyById(250)->chunk(250) as $bills) {
                 $page = $bills->collect();
                 $visible = $directory->describe($page)['rows'];
-                $ids = $page->filter(fn ($bill) => $this->matchesPaymentState($visible[$bill->id] ?? null, $state))->pluck('id')->all();
-                if ($ids === []) continue;
+                $matched = $page->filter(fn ($bill) => $this->matchesPaymentState($visible[$bill->id] ?? null, $state));
+                if ($matched->isEmpty()) continue;
+                if ($capturePage !== null) {
+                    $capturePage($this->hotelPrintRows($matched, $visible, $rate, $netting));
+                }
 
-                $summary = $this->summarizeTaxReport((clone $scope)->whereIn('pos_transactions.id', $ids), $rate, $netting);
+                $summary = $this->summarizeTaxReport((clone $scope)->whereIn('pos_transactions.id', $matched->pluck('id')), $rate, $netting);
                 foreach ($totals as $field => $total) {
                     $totals[$field] = $total + (float) ($summary->{$field} ?? 0);
                 }
@@ -240,6 +243,97 @@ class HotelBillingController extends PosController
 
             return (object) $totals;
         });
+    }
+
+    private function hotelPrintRows($bills, array $visible, ?string $rate, array $netting): array
+    {
+        [$typeReady, $returnsOnly] = $netting;
+        $itemValues = $rate === null ? [] : $this->getItemLevelValuesForTransactions($bills, $rate);
+        $records = [];
+        foreach ($bills as $bill) {
+            $row = $visible[$bill->id];
+            $stay = $row['stay'];
+            $credit = $typeReady && $bill->transaction_type === 'return';
+            $sign = $credit && !$returnsOnly ? -1 : 1;
+            $iv = $itemValues[$bill->id] ?? null;
+            $base = $rate === null ? $bill->subtotal - $bill->discount_amount : ($iv['item_subtotal'] ?? 0);
+            $tax = $rate === null ? $bill->tax_amount : ($iv['item_tax'] ?? 0);
+            $total = $rate === null ? $bill->total_amount : $base + $tax;
+            $records[] = [
+                'invoice' => $bill->invoice_number, 'fiscal' => $bill->pra_invoice_number,
+                'date' => $bill->created_at?->format('d M Y H:i'), 'credit' => $credit,
+                'stay' => $stay->stay_number, 'guest' => $stay->guest_name ?? $bill->customer_name,
+                'room' => $stay->room?->room_number, 'payment' => \App\Support\PosPaymentLabels::label($bill->payment_method),
+                'pra_status' => $bill->pra_status, 'base' => $sign * $base, 'tax' => $sign * $tax, 'total' => $sign * $total,
+                'stay_paid' => $row['money']['paid'], 'stay_due' => $row['money']['balance'],
+            ];
+        }
+
+        return $records;
+    }
+
+    public function createPaidPrintSnapshot(Request $request)
+    {
+        $this->prepare($request);
+        if ($r = $this->planGate('reports_enabled')) return $r;
+        $request->validate(['payment_state' => ['required', 'in:paid,due']]);
+        [$company, $user, $key] = $this->paidPrintActor();
+        $rate = $request->filled('tax_rate') ? (string) $request->input('tax_rate') : null;
+        $netting = $this->taxReportNettingExprs($request);
+        $state = $request->input('payment_state');
+        $id = \App\Services\HotelPaidPrintSnapshot::capture([
+            'company_id' => $company->id, 'actor_id' => $user->id, 'scope_key' => $key,
+        ], function ($savePage) use ($request, $rate, $netting, $state) {
+            $count = 0;
+            $summary = $this->paymentFilteredTaxSummary($request, $rate, $netting, function ($rows) use ($savePage, &$count) {
+                $savePage($rows);
+                $count += count($rows);
+            });
+            return [
+                'summary' => (array) $summary, 'matched_rows' => $count, 'stream' => $this->stream, 'payment_state' => $state,
+                'date_label' => $this->getReportDateLabel($request), 'tax_rate' => $rate,
+                'bill_type' => $netting[0] ? $request->input('bill_type') : null,
+                'captured_at' => now()->toIso8601String(),
+            ];
+        });
+
+        return redirect()->route('pos.hotel.paid-print.download', [$id, 1]);
+    }
+
+    public function paidPrintSnapshot(string $snapshot, int $part)
+    {
+        [$company, $user, $key] = $this->paidPrintActor();
+        $row = \Illuminate\Support\Facades\DB::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('id', $snapshot)
+            ->where('company_id', $company->id)->where('actor_id', $user->id)
+            ->where('status', 'ready')->where('expires_at', '>', now())->first();
+        abort_unless($row && hash_equals($row->scope_key, $key), 404);
+        $manifest = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->manifest), true, flags: JSON_THROW_ON_ERROR);
+        $rows = \App\Services\HotelPaidPrintSnapshot::part($row, $part);
+        $next = $part < (int) $row->parts ? route('pos.hotel.paid-print.download', [$snapshot, $part + 1]) : null;
+        $parts = max(1, (int) $row->parts);
+        $summary = (object) $manifest['summary'];
+        $taxRateFilter = $manifest['tax_rate'];
+        $taxRateLabel = $taxRateFilter === null ? __('pos.tr_all_taxes')
+            : ($taxRateFilter === 'exempt' ? __('pos.tr_exempt_only') : __('pos.tr_tax_rate_pct', ['rate' => $taxRateFilter]));
+        $billTypeFilter = $manifest['bill_type'];
+
+        return $this->renderReportPdf('pos.hotel.paid-print-pdf', compact(
+            'company', 'manifest', 'rows', 'part', 'parts', 'next', 'summary', 'taxRateLabel', 'taxRateFilter', 'billTypeFilter'
+        ), 'Hotel-Bills-'.$manifest['payment_state'].'-Part-'.$part.'.pdf', 'landscape')
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function paidPrintActor(): array
+    {
+        abort_unless(\Illuminate\Support\Facades\Schema::hasTable(\App\Services\HotelPaidPrintSnapshot::TABLE), 503);
+        $user = auth('pos')->user();
+        HotelAccessService::abortUnlessFrontDesk($user);
+        $company = Company::findOrFail(app('currentCompanyId'));
+        $branch = app(BranchContextService::class)->getActiveBranchId();
+        $scope = \App\Services\PosReconciliationArchive::scopeKey($company, $user, $branch);
+        abort_unless($scope !== null, 403);
+
+        return [$company, $user, $scope];
     }
 
     public function pdf(Request $request)

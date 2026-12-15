@@ -9,6 +9,17 @@
             <a class="rounded-lg bg-indigo-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->except('page'), ['stream' => $stream, 'summary' => 1])) }}">{{ __('pos.tr_summary_title') }} · PDF</a>
             @unless(request()->filled('payment_state'))
                 <a class="rounded-lg bg-red-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->except(['page', 'summary']), ['stream' => $stream, 'parts' => 1])) }}">{{ __('pos.tr_print_in_parts') }}</a>
+            @else
+                @if(\Illuminate\Support\Facades\Schema::hasTable(\App\Services\HotelPaidPrintSnapshot::TABLE))
+                    <form method="POST" action="{{ route('pos.hotel.paid-print.create') }}">
+                        @csrf
+                        @foreach(request()->only(['date_from', 'date_to', 'period', 'room', 'invoice', 'customer', 'pra_status', 'bill_type', 'payment_state', 'payment_method', 'tax_rate']) as $name => $value)
+                            @if(is_scalar($value))<input type="hidden" name="{{ $name }}" value="{{ $value }}">@endif
+                        @endforeach
+                        <input type="hidden" name="stream" value="{{ $stream }}">
+                        <button class="rounded-lg bg-red-600 text-white px-4 py-2 text-sm font-semibold">{{ __('pos.tr_print_in_parts') }}</button>
+                    </form>
+                @endif
             @endunless
             <a class="rounded-lg bg-red-600 text-white px-4 py-2 text-sm font-semibold" href="{{ route('pos.hotel.folios.pdf', array_merge(request()->query(), ['stream' => $stream])) }}">{{ __('pos.download_pdf') }}</a>
         </div>

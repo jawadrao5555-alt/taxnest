@@ -52,7 +52,7 @@ final class PosReconciliationPackage
             try {
                 $zip = new ZipStream(outputStream: $out, defaultCompressionMethod: CompressionMethod::STORE, sendHttpHeaders: false);
                 $zip->addFile('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT));
-                $baseName = $job->source === 'sales' ? 'sales' : 'reconciliation';
+                $baseName = match ($job->source) { 'sales', 'fbr-sales' => 'sales', 'pra-tax' => 'tax-report', default => 'reconciliation' };
                 $zip->addFileFromPath($baseName.'.csv', $csv);
                 $zip->addFileFromPath($baseName.'.xlsx', $workbook);
                 $zip->finish();

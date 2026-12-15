@@ -1,6 +1,6 @@
-<x-pos-layout>
+<x-dynamic-component :component="$report->source === 'fbr-sales' ? 'fbr-pos-layout' : 'pos-layout'">
     <main class="max-w-3xl mx-auto p-6 space-y-4">
-        <h1 class="text-xl font-bold">{{ $report->source === 'sales' ? __('pos.sales_summary') : __('pos_history.archive_title') }}</h1>
+        <h1 class="text-xl font-bold">{{ match ($report->source) { 'sales', 'fbr-sales' => __('pos.sales_summary'), 'pra-tax' => __('pos.tax_reports'), default => __('pos_history.archive_title') } }}</h1>
         <p>{{ $report->date_from }} → {{ $report->date_to }} · {{ strtoupper($report->tab) }}</p>
         <p>{{ __('pos_history.archive_expiry', ['at' => $report->expires_at]) }}</p>
         @if(!$report->source_complete)
@@ -9,14 +9,14 @@
         @if($report->status === 'ready')
             <p>{{ __('pos_history.archive_ready') }}</p>
             <div class="flex flex-wrap gap-3">
-                <a class="rounded-lg bg-emerald-700 text-white px-4 py-2" href="{{ route('pos.reconciliation-archive.download', $report->id) }}">{{ __('pos_history.csv') }}</a>
-                <a class="rounded-lg bg-indigo-700 text-white px-4 py-2" href="{{ route('pos.reconciliation-archive.manifest', $report->id) }}">{{ __('pos_history.archive_manifest') }}</a>
+                <a class="rounded-lg bg-emerald-700 text-white px-4 py-2" href="{{ route($archivePrefix.'.download', $report->id) }}">{{ __('pos_history.csv') }}</a>
+                <a class="rounded-lg bg-indigo-700 text-white px-4 py-2" href="{{ route($archivePrefix.'.manifest', $report->id) }}">{{ __('pos_history.archive_manifest') }}</a>
             </div>
 
             @if($report->package_status === 'ready')
                 <div class="flex gap-3">
-                    <a class="underline" href="{{ route('pos.reconciliation-archive.package.download', [$report->id, 'xlsx']) }}">Excel · XLSX</a>
-                    <a class="underline" href="{{ route('pos.reconciliation-archive.package.download', [$report->id, 'zip']) }}">ZIP</a>
+                    <a class="underline" href="{{ route($archivePrefix.'.package.download', [$report->id, 'xlsx']) }}">Excel · XLSX</a>
+                    <a class="underline" href="{{ route($archivePrefix.'.package.download', [$report->id, 'zip']) }}">ZIP</a>
                 </div>
             @else
                 <p>{{ __('pos_history.archive_package_pending') }}</p>
@@ -24,7 +24,7 @@
                     <p role="alert">{{ __('pos_history.archive_package_failed') }}</p>
                 @endif
                 @if(config('queue.default') !== 'sync' && $report->package_status !== 'revoked')
-                    <form method="POST" action="{{ route('pos.reconciliation-archive.package.prepare', $report->id) }}">
+                    <form method="POST" action="{{ route($archivePrefix.'.package.prepare', $report->id) }}">
                         @csrf
                         <button class="rounded-lg bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.archive_package_prepare') }}</button>
                     </form>
@@ -35,7 +35,7 @@
                 <p>{{ __('pos_history.archive_part_help') }}</p>
                 <ul>
                     @foreach(json_decode($report->parts ?? '[]', true, flags: JSON_THROW_ON_ERROR) as $part)
-                    <li><a class="underline" href="{{ route('pos.reconciliation-archive.download', [$report->id, $part['part']]) }}">{{ __('pos_history.archive_part', ['number' => $part['part'], 'count' => $part['records']]) }}</a></li>
+                    <li><a class="underline" href="{{ route($archivePrefix.'.download', [$report->id, $part['part']]) }}">{{ __('pos_history.archive_part', ['number' => $part['part'], 'count' => $part['records']]) }}</a></li>
                     @endforeach
                 </ul>
             </details>
@@ -44,13 +44,13 @@
         @else
             <p role="status">{{ __('pos_history.archive_progress', ['done' => $report->completed_rows, 'total' => $report->expected_rows]) }}</p>
             @if($report->status === 'building')
-            <form method="POST" action="{{ route('pos.reconciliation-archive.advance', $report->id) }}">
+            <form method="POST" action="{{ route($archivePrefix.'.advance', $report->id) }}">
                 @csrf
                 <button type="submit" class="rounded-lg bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.archive_continue') }}</button>
             </form>
             @endif
-            <a class="underline" href="{{ route('pos.reconciliation-archive.status', $report->id) }}">{{ __('pos_history.archive_refresh') }}</a>
+            <a class="underline" href="{{ route($archivePrefix.'.status', $report->id) }}">{{ __('pos_history.archive_refresh') }}</a>
         @endif
-        <a class="underline" href="{{ route('pos.reports') }}">{{ __('pos_history.title') }}</a>
+        <a class="underline" href="{{ route($report->source === 'fbr-sales' ? 'fbrpos.reports' : 'pos.reports') }}">{{ __('pos_history.title') }}</a>
     </main>
-</x-pos-layout>
+</x-dynamic-component>

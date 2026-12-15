@@ -478,6 +478,53 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         'total_discount', 'return_count', 'return_amount', 'return_tax',
     ];
 
+    public function test_print_parts_and_summary_cover_a_large_range_without_loading_or_printing_every_invoice(): void
+    {
+        app()->setLocale('en');
+        $older = now()->subDays(600)->toDateString();
+        $bill = ['company_id' => $this->companyId, 'invoice_number' => 'PRINT', 'transaction_type' => 'sale',
+            'status' => 'completed', 'invoice_mode' => 'pra', 'pra_status' => 'submitted',
+            'created_at' => $older.' 00:00:00', 'updated_at' => now(), 'payment_method' => 'cash',
+            'subtotal' => 10, 'tax_amount' => 2, 'total_amount' => 12,
+        ];
+        foreach (array_chunk(range(1, 252), 50) as $numbers) {
+            DB::table('pos_transactions')->insert(array_map(
+                fn ($number) => array_replace($bill, ['invoice_number' => 'PRINT-'.$number]), $numbers
+            ));
+        }
+        DB::table('pos_transactions')->insert(array_replace($bill, ['invoice_number' => 'OTHER-TENANT', 'company_id' => $this->companyId + 1]));
+        $filters = ['date_from' => $older, 'date_to' => $older];
+        $summaryOnly = $this->pdfViewData($filters + ['summary' => '1']);
+        $this->assertTrue($summaryOnly['summaryOnly']);
+        $this->assertCount(0, $summaryOnly['transactions']);
+        $this->assertSame(3024.0, (float) $summaryOnly['summary']->total_sales);
+        $summaryHtml = view('pos.tax-report-pdf', $summaryOnly)->render();
+        $this->assertStringContainsString('3,024.00', $summaryHtml);
+        $this->assertStringNotContainsString('PRINT-1', $summaryHtml);
+
+        $first = $this->pdfViewData($filters + ['parts' => '1']);
+        $this->assertSame(['first' => 1, 'last' => 250, 'total' => 252, 'part' => 1], array_diff_key(
+            $first['printPart'], ['next' => true]
+        ));
+        $this->assertCount(250, $first['transactions']);
+        $this->assertSame('PRINT-1', $first['transactions']->first()->invoice_number);
+        $this->assertSame('PRINT-250', $first['transactions']->last()->invoice_number);
+        $this->assertStringContainsString('Open next PDF part', view('pos.tax-report-pdf', $first)->render());
+        DB::table('pos_transactions')->insert(array_replace($bill, ['invoice_number' => 'INSERTED-LATER']));
+
+        $nextUrl = $first['printPart']['next'];
+        $method = new \ReflectionMethod(PosController::class, 'buildTaxReportPdfData');
+        [$last] = $method->invoke(new PosController(), Request::create($nextUrl, 'GET'));
+        $this->assertSame(['PRINT-251', 'PRINT-252'], $last['transactions']->pluck('invoice_number')->all());
+        $this->assertSame(['first' => 251, 'last' => 252, 'total' => 252, 'part' => 2, 'next' => null], $last['printPart']);
+        $this->assertSame(3024.0, (float) $last['summary']->total_sales);
+
+        DB::table('pos_transactions')->where('invoice_number', 'PRINT-252')->delete();
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectExceptionMessage('The selected report has changed.');
+        $method->invoke(new PosController(), Request::create($nextUrl, 'GET'));
+    }
+
     public function test_pdf_all_bills_summary_matches_screen_and_is_netted(): void
     {
         $this->assertPdfSummaryMatchesScreen([], self::PDF_SUMMARY_FIELDS);

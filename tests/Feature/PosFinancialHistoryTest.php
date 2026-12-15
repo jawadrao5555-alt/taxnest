@@ -413,6 +413,89 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertStringNotContainsString('CONFIDENTIAL-DELETED', $csv);
     }
 
+    public function test_reconciliation_archive_resumes_record_parts_and_preserves_exact_csv_bytes(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        $company = $this->makeCompany();
+        $owner = $this->makePosUser($company);
+        $service = \App\Services\PosReconciliationArchive::class;
+        $rows = function () {
+            yield ['Synthetic header', 'Value'];
+            for ($i = 1; $i <= 1003; $i++) yield ["Data {$i},\nsecond line", $i];
+        };
+        $id = $service::capture([
+            'company_id' => $company, 'actor_id' => $owner->id, 'scope_key' => str_repeat('a', 64),
+            'branch_id' => null, 'cashier_scope' => 'all', 'date_from' => '2024-01-01', 'date_to' => '2026-07-01',
+            'tab' => 'combined', 'source_complete' => false, 'gap_count' => 2,
+        ], $rows());
+        $this->assertTrue($service::advance($id));
+        $first = DB::table($service::TABLE)->where('id', $id)->first();
+        $this->assertSame('building', $first->status);
+        $this->assertSame(1000, (int) $first->completed_rows);
+        $this->assertSame(1004, (int) $first->expected_rows);
+        file_put_contents($service::file($id, 2).'.tmp', 'interrupted');
+        $this->assertFalse($service::advance($id));
+        $ready = DB::table($service::TABLE)->where('id', $id)->first();
+        $this->assertSame('ready', $ready->status);
+        $this->assertFalse((bool) $ready->source_complete, 'Artifact readiness cannot upgrade old fiscal evidence.');
+        $manifest = json_decode($ready->parts, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame([1000, 4], array_column($manifest, 'records'));
+        foreach ($manifest as $part) {
+            $this->assertSame($part['sha256'], hash_file('sha256', $service::file($id, $part['part'])));
+        }
+        $this->assertSame(file_get_contents($service::file($id)), file_get_contents($service::file($id, 1)).file_get_contents($service::file($id, 2)));
+        $this->assertFalse($service::advance($id), 'Ready archives cannot be processed again.');
+
+        DB::table($service::TABLE)->where('id', $id)->update(['expires_at' => now()->subMinute()]);
+        $service::prune();
+        $this->assertDatabaseMissing($service::TABLE, ['id' => $id]);
+        $this->assertFileDoesNotExist($service::file($id));
+    }
+
+    public function test_archive_manifest_and_byte_resume_require_original_actor_and_scope(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        $company = $this->makeCompany(['is_internal_account' => true]);
+        $owner = $this->makePosUser($company);
+        $owner->pos_billing_scope = 'both';
+        $owner->save();
+        Auth::guard('pos')->setUser($owner);
+        app()->instance('currentCompanyId', $company);
+        $day = now()->subDays(550)->toDateString();
+        $this->makeTxn($company, 'SECRET-INVOICE-ID', ['business_date' => $day, 'total_amount' => 125, 'created_by' => $owner->id]);
+
+        $controller = new PosController();
+        $controller->createReconciliationArchive(Request::create('/pos/reports/reconciliation-archives', 'POST', [
+            'tab' => 'combined', 'from' => $day, 'to' => now()->toDateString(), 'cashier' => 'all',
+        ]));
+        $id = DB::table(\App\Services\PosReconciliationArchive::TABLE)->value('id');
+        $controller->advanceReconciliationArchive($id);
+        $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+        $this->assertSame($day, $manifest['scope']['from']);
+        $this->assertSame($company, (int) $manifest['scope']['company_id']);
+        $this->assertSame($owner->id, (int) $manifest['scope']['actor_id']);
+        $this->assertSame(1, count($manifest['parts']));
+        $path = \App\Services\PosReconciliationArchive::file($id);
+        $this->assertStringNotContainsString('SECRET-INVOICE-ID', file_get_contents($path));
+        $download = $controller->downloadReconciliationArchive($id);
+        $download->prepare(Request::create('/file', 'GET', server: ['HTTP_RANGE' => 'bytes=1-15']));
+        $this->assertSame(206, $download->getStatusCode());
+        $this->assertSame('bytes 1-15/'.$manifest['bytes'], $download->headers->get('Content-Range'));
+        $this->assertSame('"'.$manifest['sha256'].'"', $download->getEtag());
+
+        // Same company and same role still do not confer someone else's file.
+        $otherId = DB::table('users')->insertGetId([
+            'name' => 'Second owner', 'email' => 'second@test.local', 'company_id' => $company,
+            'role' => 'user', 'pos_role' => 'pos_admin', 'pos_billing_scope' => 'both', 'is_active' => true,
+        ]);
+        Auth::guard('pos')->setUser(User::findOrFail($otherId));
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class);
+        $controller->downloadReconciliationArchive($id);
+    }
+
     public function test_report_range_rejects_invalid_calendar_date(): void
     {
         $this->expectException(\Illuminate\Validation\ValidationException::class);

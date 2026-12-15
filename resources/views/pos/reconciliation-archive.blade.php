@@ -1,0 +1,38 @@
+<x-pos-layout>
+    <main class="max-w-3xl mx-auto p-6 space-y-4">
+        <h1 class="text-xl font-bold">{{ __('pos_history.archive_title') }}</h1>
+        <p>{{ $report->date_from }} → {{ $report->date_to }} · {{ strtoupper($report->tab) }}</p>
+        <p>{{ __('pos_history.archive_expiry', ['at' => $report->expires_at]) }}</p>
+        @if(!$report->source_complete)
+            <p role="status" class="rounded-lg bg-amber-50 text-amber-900 p-3">{{ __('pos_history.archive_partial', ['count' => $report->gap_count]) }}</p>
+        @endif
+        @if($report->status === 'ready')
+            <p>{{ __('pos_history.archive_ready') }}</p>
+            <div class="flex flex-wrap gap-3">
+                <a class="rounded-lg bg-emerald-700 text-white px-4 py-2" href="{{ route('pos.reconciliation-archive.download', $report->id) }}">{{ __('pos_history.csv') }}</a>
+                <a class="rounded-lg bg-indigo-700 text-white px-4 py-2" href="{{ route('pos.reconciliation-archive.manifest', $report->id) }}">{{ __('pos_history.archive_manifest') }}</a>
+            </div>
+            <details>
+                <summary>{{ __('pos_history.archive_parts') }}</summary>
+                <p>{{ __('pos_history.archive_part_help') }}</p>
+                <ul>
+                    @foreach(json_decode($report->parts ?? '[]', true, flags: JSON_THROW_ON_ERROR) as $part)
+                    <li><a class="underline" href="{{ route('pos.reconciliation-archive.download', [$report->id, $part['part']]) }}">{{ __('pos_history.archive_part', ['number' => $part['part'], 'count' => $part['records']]) }}</a></li>
+                    @endforeach
+                </ul>
+            </details>
+        @elseif($report->status === 'failed')
+            <p role="alert">{{ __('pos_history.archive_failed') }}</p>
+        @else
+            <p role="status">{{ __('pos_history.archive_progress', ['done' => $report->completed_rows, 'total' => $report->expected_rows]) }}</p>
+            @if($report->status === 'building')
+            <form method="POST" action="{{ route('pos.reconciliation-archive.advance', $report->id) }}">
+                @csrf
+                <button type="submit" class="rounded-lg bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.archive_continue') }}</button>
+            </form>
+            @endif
+            <a class="underline" href="{{ route('pos.reconciliation-archive.status', $report->id) }}">{{ __('pos_history.archive_refresh') }}</a>
+        @endif
+        <a class="underline" href="{{ route('pos.reports') }}">{{ __('pos_history.title') }}</a>
+    </main>
+</x-pos-layout>

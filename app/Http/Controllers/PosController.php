@@ -7752,30 +7752,145 @@ class PosController extends Controller
 
     private function financialHistoryCsv(array $history, bool $includeProducts)
     {
-        $includeGapReferences = auth('pos')->user()?->isPosAdmin() === true;
-        return response()->streamDownload(function () use ($history, $includeProducts, $includeGapReferences) {
+        $rows = $this->financialHistoryRows($history, $includeProducts, auth('pos')->user()?->isPosAdmin() === true);
+        return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
-            $write = function (array $row) use ($out) {
-                fputcsv($out, array_map(fn ($v) => is_string($v) && preg_match('/^[=+@\t\r-]/u', $v) ? "'" . $v : $v, $row));
-            };
-            $write(['Business-day reconciliation', $history['from'], $history['to'], $history['tab'], $history['complete'] ? 'Known totals reconciled' : 'PARTIAL: older deleted breakdown unavailable']);
-            $write(['Basis', 'Surviving/archived rows + retained deletion aggregates; provisional amounts separate. Refund/credit note is not proof of cash payout.']);
-            $write(['Metric', 'Value']);
-            foreach ($history['summary'] as $key => $value) $write([$key, $value]);
-            $write(['Provisional amount (excluded from final net)', $history['provisional']['net']]);
-            foreach (['daily' => 'Business date', 'payments' => 'Payment method', 'cashiers' => 'Cashier ID'] as $field => $label) {
-                $write([]); $write([$label, 'Sales', 'Returns', 'Gross', 'Returned', 'Net', 'Tax', 'Discount', 'Base']);
-                foreach ($history[$field] as $key => $totals) $write(array_merge([$key], array_values($totals)));
+            try {
+                foreach ($rows as $row) {
+                    fputcsv($out, $row, ',', '"', '');
+                }
+            } finally {
+                fclose($out);
             }
-            if ($includeProducts) {
-                $write([]); $write(['Product ID', 'Product', 'Category', 'Size', 'Channel', 'Label basis', 'Net quantity', 'Base', 'Tax', 'Net']);
-                foreach ($history['products'] as $row) $write(array_values($row));
-            }
-            foreach ($history['gaps'] as $gap) {
-                $write(['DETAIL UNAVAILABLE', $gap['date'], $includeGapReferences ? $gap['number'] : '', $gap['reason']]);
-            }
-            fclose($out);
         }, 'POS-Reconciliation-' . $history['from'] . '-to-' . $history['to'] . '.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    private function financialHistoryRows(array $history, bool $includeProducts, bool $includeGapReferences): \Generator
+    {
+        $safe = fn (array $row) => array_map(fn ($v) => is_string($v)
+            && preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $v) ? "'" . $v : $v, $row);
+        yield ['Business-day reconciliation', $history['from'], $history['to'], $history['tab'], $history['complete'] ? 'Known totals reconciled' : 'PARTIAL: older deleted breakdown unavailable'];
+        yield ['Basis', 'Surviving/archived rows + retained deletion aggregates; provisional amounts separate. Refund/credit note is not proof of cash payout.'];
+        yield ['Metric', 'Value'];
+        foreach ($history['summary'] as $key => $value) yield $safe([$key, $value]);
+        yield ['Provisional amount (excluded from final net)', $history['provisional']['net']];
+        foreach (['daily' => 'Business date', 'payments' => 'Payment method', 'cashiers' => 'Cashier ID'] as $field => $label) {
+            yield [];
+            yield [$label, 'Sales', 'Returns', 'Gross', 'Returned', 'Net', 'Tax', 'Discount', 'Base'];
+            foreach ($history[$field] as $key => $totals) yield $safe(array_merge([$key], array_values($totals)));
+        }
+        if ($includeProducts) {
+            yield [];
+            yield ['Product ID', 'Product', 'Category', 'Size', 'Channel', 'Label basis', 'Net quantity', 'Base', 'Tax', 'Net'];
+            foreach ($history['products'] as $row) yield $safe(array_values($row));
+        }
+        foreach ($history['gaps'] as $gap) {
+            yield $safe(['DETAIL UNAVAILABLE', $gap['date'], $includeGapReferences ? $gap['number'] : '', $gap['reason']]);
+        }
+    }
+
+    /** Capture only the existing read-only accounting aggregates, never bill or customer records. */
+    public function createReconciliationArchive(Request $request)
+    {
+        if ($r = $this->planGate('reports_enabled')) return $r;
+        [$company, $user, $branch, $scopeKey, $includeProducts] = $this->reconciliationArchiveActor();
+        $filters = $request->validate(['cashier' => ['nullable', 'regex:/^(all|[1-9][0-9]*)$/']]);
+        $cashier = $user->isPosCashier() ? (string) $user->id : ($filters['cashier'] ?? 'all');
+        $tab = $this->salesReportTab($request, $user);
+        [$from, $to] = $this->resolveReportRange($request, limitAnalyticsRange: false);
+        $history = \App\Services\PosFinancialHistory::report($company->id, $from->toDateString(), $to->toDateString(), $tab, $cashier, $user,
+            fn ($q) => $this->applyReportFilters($q, $tab, $cashier, $user));
+        $id = \App\Services\PosReconciliationArchive::capture([
+            'company_id' => $company->id, 'actor_id' => $user->id, 'branch_id' => $branch, 'scope_key' => $scopeKey,
+            'date_from' => $history['from'], 'date_to' => $history['to'], 'tab' => $tab, 'cashier_scope' => $cashier,
+            'source_complete' => $history['complete'], 'gap_count' => count($history['gaps']),
+        ], $this->financialHistoryRows($history, $includeProducts, $user->isPosAdmin()));
+        try {
+            if (config('queue.default') !== 'sync') {
+                \App\Jobs\BuildPosReconciliationArchive::dispatch($id);
+            }
+        } catch (\Throwable $error) {
+            report($error); // The explicit continuation action also works without a queue worker.
+        }
+
+        return redirect()->route('pos.reconciliation-archive.status', $id);
+    }
+
+    public function reconciliationArchiveStatus(string $archive)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        return response()->view('pos.reconciliation-archive', compact('report'))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function advanceReconciliationArchive(string $archive)
+    {
+        $this->scopedReconciliationArchive($archive);
+        \App\Services\PosReconciliationArchive::advance($archive);
+
+        return redirect()->route('pos.reconciliation-archive.status', $archive);
+    }
+
+    public function reconciliationArchiveManifest(string $archive)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready', 409);
+        $parts = json_decode($report->parts ?? '[]', true, flags: JSON_THROW_ON_ERROR);
+        return response()->json([
+            'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status,
+            'scope' => ['company_id' => $report->company_id, 'actor_id' => $report->actor_id,
+                'branch_id' => $report->branch_id, 'tab' => $report->tab, 'cashier' => $report->cashier_scope,
+                'from' => $report->date_from, 'to' => $report->date_to],
+            'captured_at' => $report->created_at, 'expires_at' => $report->expires_at,
+            'source_complete' => (bool) $report->source_complete, 'disclosed_history_gaps' => (int) $report->gap_count,
+            'records' => (int) $report->completed_rows, 'bytes' => (int) $report->size, 'sha256' => $report->sha256,
+            'parts' => $parts, 'part_usage' => 'Byte-exact CSV segments in manifest order; only part one contains the document header.',
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function downloadReconciliationArchive(string $archive, ?int $part = null)
+    {
+        $report = $this->scopedReconciliationArchive($archive);
+        abort_unless($report->status === 'ready', 409);
+        $parts = json_decode($report->parts ?? '[]', true, flags: JSON_THROW_ON_ERROR);
+        abort_if($part !== null && ($part < 1 || !isset($parts[$part - 1])), 404);
+        $path = \App\Services\PosReconciliationArchive::file($archive, $part);
+        $size = $part === null ? $report->size : $parts[$part - 1]['bytes'];
+        $sha = $part === null ? $report->sha256 : $parts[$part - 1]['sha256'];
+        clearstatcache(true, $path);
+        abort_unless(is_file($path) && filesize($path) === (int) $size, 409, 'Archive copy is unavailable or incomplete.');
+        $name = 'POS-Reconciliation-'.$report->date_from.'-to-'.$report->date_to
+            .($part === null ? '' : '-part-'.$part).'.csv';
+        // BinaryFileResponse supports byte ranges and If-Range. The immutable
+        // artifact has an ETag over all bytes and is never publicly cacheable.
+        return response()->download($path, $name, ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store'])
+            ->setEtag($sha);
+    }
+
+    private function reconciliationArchiveActor(): array
+    {
+        abort_unless(Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE), 503);
+        $user = auth('pos')->user();
+        $company = Company::findOrFail(app('currentCompanyId'));
+        abort_unless($user && $user->is_active && (int) $user->company_id === (int) $company->id
+            && $user->posCustomAllows('reports') !== false && PosFeatureService::planAllows($company, 'reports_enabled'), 403);
+        $branch = app(\App\Services\BranchContextService::class)->getActiveBranchId();
+        abort_if($branch !== null && $branch < 1, 403);
+        $includeProducts = PosFeatureService::planAllows($company, 'analytics_enabled');
+        $scopeKey = hash('sha256', json_encode([$company->id, $user->id, $branch, $user->role, $user->pos_role,
+            $user->posBillingScope(), $user->posBillingScopeIsDerived(), $user->posHidesLocalStream(),
+            $user->isPosAdmin(), $user->isPosCashier(), $includeProducts], JSON_THROW_ON_ERROR));
+
+        return [$company, $user, $branch, $scopeKey, $includeProducts];
+    }
+
+    private function scopedReconciliationArchive(string $archive): object
+    {
+        [$company, $user, , $scopeKey] = $this->reconciliationArchiveActor();
+        $row = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $archive)
+            ->where('company_id', $company->id)->where('actor_id', $user->id)->where('expires_at', '>', now())->first();
+        abort_unless($row && hash_equals($row->scope_key, $scopeKey), 404);
+
+        return $row;
     }
 
     protected function buildTaxReportQuery(Request $request, $tab = 'pra', $skipTaxRateFilter = false)

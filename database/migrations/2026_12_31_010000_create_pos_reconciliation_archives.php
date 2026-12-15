@@ -29,6 +29,11 @@ return new class extends Migration {
             $table->unsignedBigInteger('completed_rows')->default(0);
             $table->string('sha256', 64)->nullable();
             $table->json('parts')->nullable();
+            $table->string('typed_sha256', 64)->nullable();
+            $table->string('package_status', 16)->default('waiting');
+            $table->uuid('package_lease')->nullable();
+            $table->timestamp('package_leased_at')->nullable();
+            $table->json('package_files')->nullable();
             $table->timestamp('expires_at')->index();
             $table->index(['company_id', 'actor_id', 'status'], 'pos_recon_actor_status');
             $table->timestamps();

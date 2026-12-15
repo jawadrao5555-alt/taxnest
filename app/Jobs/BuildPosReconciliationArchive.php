@@ -19,8 +19,13 @@ class BuildPosReconciliationArchive implements ShouldQueue
 
     public function handle(): void
     {
-        if (PosReconciliationArchive::advance($this->archiveId) && config('queue.default') !== 'sync') {
-            self::dispatch($this->archiveId);
+        $more = PosReconciliationArchive::advance($this->archiveId);
+        if (config('queue.default') !== 'sync') {
+            if ($more) {
+                self::dispatch($this->archiveId);
+            } else {
+                BuildPosReconciliationPackage::dispatch($this->archiveId);
+            }
         }
     }
 }

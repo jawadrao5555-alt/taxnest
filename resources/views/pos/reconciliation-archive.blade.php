@@ -12,6 +12,24 @@
                 <a class="rounded-lg bg-emerald-700 text-white px-4 py-2" href="{{ route('pos.reconciliation-archive.download', $report->id) }}">{{ __('pos_history.csv') }}</a>
                 <a class="rounded-lg bg-indigo-700 text-white px-4 py-2" href="{{ route('pos.reconciliation-archive.manifest', $report->id) }}">{{ __('pos_history.archive_manifest') }}</a>
             </div>
+
+            @if($report->package_status === 'ready')
+                <div class="flex gap-3">
+                    <a class="underline" href="{{ route('pos.reconciliation-archive.package.download', [$report->id, 'xlsx']) }}">Excel · XLSX</a>
+                    <a class="underline" href="{{ route('pos.reconciliation-archive.package.download', [$report->id, 'zip']) }}">ZIP</a>
+                </div>
+            @else
+                <p>{{ __('pos_history.archive_package_pending') }}</p>
+                @if($report->package_status === 'failed')
+                    <p role="alert">{{ __('pos_history.archive_package_failed') }}</p>
+                @endif
+                @if(config('queue.default') !== 'sync' && $report->package_status !== 'revoked')
+                    <form method="POST" action="{{ route('pos.reconciliation-archive.package.prepare', $report->id) }}">
+                        @csrf
+                        <button class="rounded-lg bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.archive_package_prepare') }}</button>
+                    </form>
+                @endif
+            @endif
             <details>
                 <summary>{{ __('pos_history.archive_parts') }}</summary>
                 <p>{{ __('pos_history.archive_part_help') }}</p>

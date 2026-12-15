@@ -1086,6 +1086,10 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         ->whereUuid('archive')->name('pos.reconciliation-archive.manifest');
     Route::get('/reports/reconciliation-archives/{archive}/download/{part?}', [PosController::class, 'downloadReconciliationArchive'])
         ->whereUuid('archive')->whereNumber('part')->name('pos.reconciliation-archive.download');
+    Route::post('/reports/reconciliation-archives/{archive}/package', [PosController::class, 'prepareReconciliationPackage'])
+        ->whereUuid('archive')->middleware('throttle:3,1')->name('pos.reconciliation-archive.package.prepare');
+    Route::get('/reports/reconciliation-archives/{archive}/package/{format}', [PosController::class, 'downloadReconciliationPackage'])
+        ->whereUuid('archive')->whereIn('format', ['xlsx', 'zip'])->name('pos.reconciliation-archive.package.download');
     // Staff Hazri (owner batch, 26 Jul 2026) — ADMIN/MANAGER-ONLY (403 in controller).
     Route::get('/reports/hazri', [PosController::class, 'hazriReport'])->name('pos.reports.hazri');
     // Payroll PDF export (Task #280) — same gates (planGate hazri_enabled + isPosAdmin).

@@ -69,20 +69,29 @@ final class PosReconciliationArchive
         });
 
         $path = self::file($id);
+        $typed = self::typedFile($id);
         try {
             if (!self::disk()->makeDirectory(self::directory($id))) {
                 throw new \RuntimeException('Cannot prepare private reconciliation storage.');
             }
             $out = fopen($path.'.tmp', 'x+b');
             if (!$out) throw new \RuntimeException('Cannot write reconciliation archive.');
+            $typedOut = fopen($typed.'.tmp', 'xb');
+            if (!$typedOut) {
+                fclose($out);
+                throw new \RuntimeException('Cannot write reconciliation workbook source.');
+            }
             $count = 0;
             try {
                 foreach ($rows as $row) {
                     if (fputcsv($out, $row, ',', '"', '') === false) {
                         throw new \RuntimeException('Cannot write complete reconciliation archive.');
                     }
+                    $json = json_encode($row, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)."\n";
+                    if (fwrite($typedOut, $json) !== strlen($json)) throw new \RuntimeException('Incomplete workbook source.');
                     ++$count;
                 }
+                if (!fflush($typedOut)) throw new \RuntimeException('Cannot seal workbook source.');
                 $size = ftell($out);
                 if ($size === false || !fflush($out) || ($size > 0
                     && (fseek($out, -1, SEEK_END) !== 0 || fread($out, 1) !== "\n"))) {
@@ -90,14 +99,16 @@ final class PosReconciliationArchive
                 }
             } finally {
                 fclose($out);
+                fclose($typedOut);
             }
             $hash = hash_file('sha256', $path.'.tmp');
-            if ($hash === false || !rename($path.'.tmp', $path)) {
+            $typedHash = hash_file('sha256', $typed.'.tmp');
+            if ($hash === false || $typedHash === false || !rename($path.'.tmp', $path) || !rename($typed.'.tmp', $typed)) {
                 throw new \RuntimeException('Cannot seal reconciliation archive.');
             }
             $sealed = DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')->where('expires_at', '>', now())->update([
                 'status' => 'building', 'size' => $size, 'sha256' => $hash,
-                'expected_rows' => $count, 'updated_at' => now(),
+                'expected_rows' => $count, 'typed_sha256' => $typedHash, 'updated_at' => now(),
             ]);
             if ($sealed !== 1) throw new \RuntimeException('Reconciliation archive capture expired.');
         } catch (\Throwable $error) {
@@ -117,11 +128,7 @@ final class PosReconciliationArchive
                 $job = DB::table(self::TABLE)->where('id', $id)->where('expires_at', '>', now())->lockForUpdate()->first();
                 if (!$job || $job->status !== 'building') return false;
 
-                $company = Company::find($job->company_id);
-                $actor = User::where('company_id', $job->company_id)->find($job->actor_id);
-                $branch = $job->branch_id === null ? null : (int) $job->branch_id;
-                $currentScope = $company && $actor ? self::scopeKey($company, $actor, $branch) : null;
-                if ($currentScope === null || !hash_equals($job->scope_key, $currentScope)) {
+                if (!self::authorized($job)) {
                     DB::table(self::TABLE)->where('id', $id)->update(['status' => 'revoked', 'updated_at' => now()]);
                     return false;
                 }
@@ -196,6 +203,43 @@ final class PosReconciliationArchive
             ]);
             throw $error;
         }
+    }
+
+    public static function authorized(object $job): bool
+    {
+        $company = Company::find($job->company_id);
+        $actor = User::where('company_id', $job->company_id)->find($job->actor_id);
+        $branch = $job->branch_id === null ? null : (int) $job->branch_id;
+        $currentScope = $company && $actor ? self::scopeKey($company, $actor, $branch) : null;
+
+        return $currentScope !== null && hash_equals($job->scope_key, $currentScope);
+    }
+
+    public static function typedFile(string $id): string
+    {
+        return self::disk()->path(self::directory($id).'/typed.ndjson');
+    }
+
+    public static function packageDirectory(string $id, string $lease): string
+    {
+        if (!Str::isUuid($lease)) throw new \InvalidArgumentException('Invalid reconciliation package lease.');
+
+        return self::directory($id).'/package-'.$lease;
+    }
+
+    public static function manifest(object $report): array
+    {
+        return [
+            'format_version' => 1, 'archive_id' => $report->id, 'status' => $report->status,
+            'scope' => ['company_id' => $report->company_id, 'actor_id' => $report->actor_id,
+                'branch_id' => $report->branch_id, 'tab' => $report->tab, 'cashier' => $report->cashier_scope,
+                'from' => $report->date_from, 'to' => $report->date_to],
+            'captured_at' => $report->created_at, 'expires_at' => $report->expires_at,
+            'source_complete' => (bool) $report->source_complete, 'disclosed_history_gaps' => (int) $report->gap_count,
+            'records' => (int) $report->completed_rows, 'bytes' => (int) $report->size, 'sha256' => $report->sha256,
+            'parts' => json_decode($report->parts ?? '[]', true, flags: JSON_THROW_ON_ERROR),
+            'part_usage' => 'Byte-exact CSV segments in manifest order; only part one contains the document header.',
+        ];
     }
 
     public static function prune(): void

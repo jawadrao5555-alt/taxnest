@@ -48,6 +48,8 @@ final class ConnectProductionImsTest extends TestCase
         $this->getJson(self::URL.'/recovery', $read)->assertOk()->assertJsonPath('status', 'ims_local_accepted')
             ->assertJsonPath('reference', $ref)->assertJsonPath('fiscal_number', $number)
             ->assertJsonPath('qr_payload', $number)->assertJsonPath('reported', false);
+        $this->getJson(self::URL.'/recovery', $read + ['X-Connect-Diagnostics' => '1'])
+            ->assertOk()->assertJsonPath('diagnostic.reason', 'ims_local_only')->assertJsonPath('reported', false);
         $this->get(self::URL.'/receipt', $read)->assertOk()->assertSee(QrImage::dataUri($number), false)->assertSee($number)->assertDontSee('Sandbox');
         $this->postJson(self::URL, $invoice, $headers)->assertOk()->assertJsonPath('fiscal_number', $number);
         $this->assertDatabaseCount('connect_accepted_usage', 0);

@@ -4,6 +4,18 @@ const root = 'https://taxnest.pk/api/connect/v1/production/';
 const services = new Set(['fbr_pos', 'fbr_di', 'pra_eims']);
 const actions = new Set(['guide', 'recover', 'receipt']);
 const safeTag = /^[a-zA-Z0-9_-]{1,45}$/;
+const nextActions = Object.freeze({
+    central_confirmed: 'Use the saved original. Do not resubmit.',
+    ims_local_only: 'Check the original for separate central confirmation. Do not resubmit.',
+    provider_accepted: 'Use the saved original. Do not resubmit.',
+    provider_rejected: 'Ask the company owner to review the original rejection.',
+    ims_rejected: 'Ask the company owner to review the original IMS rejection.',
+    dispatch_paused: 'Ask the company owner to check if production dispatch is enabled.',
+    not_dispatched: 'Ask the company owner to check the approved branch setup.',
+    response_pending: 'Check the same original later. Do not resubmit.',
+    outcome_unverified: 'Check the same original later or ask the owner to reconcile it. Do not resubmit.',
+    unknown: 'Ask the company owner to reconcile the same original. Do not resubmit.',
+});
 
 export async function checkProduction({service, action, externalId, key}, request = fetch) {
     if (!services.has(service) || !actions.has(action) ||
@@ -18,6 +30,7 @@ export async function checkProduction({service, action, externalId, key}, reques
     if (action === 'guide' && externalId !== undefined) throw new Error('The guide does not take an external invoice ID.');
     const suffix = {guide: 'guide', recover: 'invoices/recovery', receipt: 'invoices/receipt'}[action];
     const headers = { Authorization: 'Bearer ' + key, Accept: action === 'recover' ? 'application/json' : '*/*' };
+    if (action === 'recover') headers['X-Connect-Diagnostics'] = '1';
     if (action !== 'guide') headers['X-Connect-External-Invoice-Id'] = externalId;
 
     let response;
@@ -50,6 +63,10 @@ export async function checkProduction({service, action, externalId, key}, reques
         body.environment !== 'production' || body.service !== service ||
         typeof body.status !== 'string' || !safeTag.test(body.status)) return {...summary, ok: false};
     summary.status = body.status;
+    const reason = body.diagnostic?.reason;
+    if (typeof reason === 'string' && Object.hasOwn(nextActions, reason)) {
+        summary.diagnostic = {reason, nextAction: nextActions[reason]};
+    }
     if (typeof body.reported === 'boolean') summary.reported = body.reported;
     summary.fiscalNumberPresent = typeof body.fiscal_number === 'string' && body.fiscal_number.length > 0;
     return summary;

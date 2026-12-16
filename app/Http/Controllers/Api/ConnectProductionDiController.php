@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Invoice;
 use App\Services\DiFiscalSubmissionState;
+use App\Services\TaxNestConnect\DeveloperInvoiceDiagnostic;
 use App\Services\TaxNestConnect\FrozenInvoiceSource;
 use App\Services\TaxNestConnect\InvoiceIdentity;
 use App\Services\TaxNestConnect\NativeDiSandboxBinding;
@@ -42,12 +43,12 @@ final class ConnectProductionDiController extends Controller
         $ids = $request->headers->all('x-connect-external-invoice-id');
         abort_unless(count($ids) === 1 && preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/', $ids[0]), 422);
 
-        return $this->original($request, $ids[0]);
+        return $this->original($request, $ids[0], $request->headers->all('x-connect-diagnostics') === ['1']);
     }
 
-    private function original(Request $request, string $externalId): JsonResponse
+    private function original(Request $request, string $externalId, bool $diagnostics = false): JsonResponse
     {
-        return ProductionGrant::run($request->bearerToken(), ProductionGrant::SERVICE, function ($grant) use ($externalId) {
+        return ProductionGrant::run($request->bearerToken(), ProductionGrant::SERVICE, function ($grant) use ($externalId, $diagnostics) {
             $identity = new InvoiceIdentity((int) $grant->company_id, (int) $grant->branch_id, 'production', ProductionGrant::SERVICE, $externalId);
             $inbox = DB::table('connect_invoice_inbox')
                 ->where(ProductionGrant::scope($identity->companyId, $identity->branchId))
@@ -63,7 +64,7 @@ final class ConnectProductionDiController extends Controller
                 'qr_payload' => null,
             ];
             if (! $inbox->dispatch_intended) {
-                return $this->json($result);
+                return $this->json(DeveloperInvoiceDiagnostic::include($result, $diagnostics));
             }
 
             $link = DB::table('connect_di_links')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
@@ -91,7 +92,7 @@ final class ConnectProductionDiController extends Controller
                 $result['qr_payload'] = $native->fbr_invoice_number;
             }
 
-            return $this->json($result);
+            return $this->json(DeveloperInvoiceDiagnostic::include($result, $diagnostics));
         });
     }
 

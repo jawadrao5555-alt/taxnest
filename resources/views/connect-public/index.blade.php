@@ -57,6 +57,19 @@
                 <p>Production key management is not open. You can still submit a request for review below.</p>
             @endif
         </section>
+        <section id="diagnostics" aria-labelledby="diagnostics-title">
+            <h2 id="diagnostics-title">When an invoice does not go through</h2>
+            <p>With approved branch access, use the read-only recovery request from your scoped guide. Send the original ID in <code>X-Connect-External-Invoice-Id</code> and add <code>X-Connect-Diagnostics: 1</code>. Keep the bearer key in the Authorization header on your server, never in a URL or this page.</p>
+            <dl>
+                <dt><strong>Dispatch paused or not recorded</strong></dt><dd>Ask the company owner to check branch setup and whether dispatch is enabled.</dd>
+                <dt><strong>Pending or unknown</strong></dt><dd>Check the same original later. Do not submit a replacement.</dd>
+                <dt><strong>Rejected</strong></dt><dd>Have the owner review the original rejection and setup before making a correction.</dd>
+                <dt><strong>IMS accepted locally</strong></dt><dd>Check for separate central evidence. A local number alone is not central confirmation.</dd>
+                <dt><strong>HTTP 401 or 403</strong></dt><dd>Check that your key and approved branch/service are current.</dd>
+                <dt><strong>HTTP 404</strong></dt><dd>The route or lookup is unavailable in your scope; check the service and original ID with the owner.</dd>
+                <dt><strong>HTTP 409, 422 or 429</strong></dt><dd>For a conflict reconcile the original before sending again; for a validation error check the scoped guide; for a rate limit wait before another read.</dd>
+            </dl>
+        </section>
         <section class="card" id="request" aria-labelledby="request-title">
             <h2 id="request-title">Request developer access</h2>
             <p id="request-info">We use your email to review this request. Do not send a password, API key, CNIC or invoice data. No live access is granted by this form. <a href="{{ route('privacy') }}">Privacy policy</a></p>

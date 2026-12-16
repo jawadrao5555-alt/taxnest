@@ -50,7 +50,8 @@ final class ConnectProductionImsController
 
             return $receipt
                 ? response(ImsReceipt::render($row, FrozenInvoiceSource::read($row)), 200, self::HEADERS)
-                : response()->json(ImsReceipt::forRecord($row), 200, self::HEADERS);
+                : response()->json(DeveloperInvoiceDiagnostic::include(ImsReceipt::forRecord($row),
+                    $request->headers->all('x-connect-diagnostics') === ['1']), 200, self::HEADERS);
         });
     }
 }

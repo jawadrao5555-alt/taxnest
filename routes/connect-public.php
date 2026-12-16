@@ -4,6 +4,13 @@ use App\Http\Controllers\ConnectPublicPortalController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/connect', [ConnectPublicPortalController::class, 'index'])->name('connect.public.index');
+// This file contains only the fixed read-only client, never project or company data.
+Route::get('/connect/tools/production-readonly.mjs', static fn () => response()->download(
+    base_path('examples/taxnest-connect-demo/production-readonly.mjs'),
+    'production-readonly.mjs',
+    ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff'],
+))->middleware('throttle:30,1,connect-read-only-tool')->name('connect.public.readonly-client');
+
 Route::post('/connect/access-requests', [ConnectPublicPortalController::class, 'submit'])
     ->middleware('throttle:5,60,connect-developer-interest')->name('connect.public.request');
 

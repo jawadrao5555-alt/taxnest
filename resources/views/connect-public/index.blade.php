@@ -60,6 +60,8 @@
         <section id="diagnostics" aria-labelledby="diagnostics-title">
             <h2 id="diagnostics-title">When an invoice does not go through</h2>
             <p>With approved branch access, use the read-only recovery request from your scoped guide. Send the original ID in <code>X-Connect-External-Invoice-Id</code> and add <code>X-Connect-Diagnostics: 1</code>. Keep the bearer key in the Authorization header on your server, never in a URL or this page.</p>
+            <p><a href="{{ route('connect.public.readonly-client') }}">Download the read-only Node.js client</a>. Run it on your server with your approved key in the <code>TAXNEST_CONNECT_KEY</code> environment variable and the existing invoice ID as the last argument. It makes one GET, does not retry and does not print the key or invoice number.</p>
+            <p>API route: <code>GET /api/connect/v1/production/{service}/invoices/recovery</code>. The scoped guide lists the contract for <code>fbr_pos</code>, <code>fbr_di</code> or <code>pra_eims</code>.</p>
             <p>The source field separates a confirmed TaxNest-side pause, an evidenced provider or local IMS result, and a pending or unknown outcome. A provider rejection does not by itself mean the developer caused it.</p>
             <p>For a production submission with authorized branch credentials, the same header can add safe field hints to payload validation errors. Hints identify contract fields only, not submitted values. A lookup or authentication error might not include field hints.</p>
             <dl>

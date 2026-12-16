@@ -20,6 +20,8 @@ final class ConnectPublicPortalTest extends TestCase
         $this->get('/connect')->assertOk()->assertSee('Developer Portal')->assertSee('DEMO-001')
             ->assertSee('Production key management is not open')
             ->assertDontSee('Lab IMS owner workspace');
+        $this->get(route('connect.public.readonly-client'))->assertOk()->assertDownload('production-readonly.mjs')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->get('/connect/developer')->assertNotFound();
         $this->get('/connect/developer/external')->assertNotFound();
         $this->assertGuest('admin');

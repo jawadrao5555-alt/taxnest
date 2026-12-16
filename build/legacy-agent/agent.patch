@@ -239,13 +239,12 @@ index f1cc7bf..9fbb48c 100644
  
  ipcMain.handle('open-download', async () => {
 diff --git a/pra-agent/package-lock.json b/pra-agent/package-lock.json
-index 2be13cd..dd9fdae 100644
 --- a/pra-agent/package-lock.json
 +++ b/pra-agent/package-lock.json
-@@ -1,22 +1,23 @@
+@@ -1,37 +1,28 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.55",
+-  "version": "1.13.57",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.1",
    "lockfileVersion": 3,
@@ -253,7 +252,7 @@ index 2be13cd..dd9fdae 100644
    "packages": {
      "": {
 -      "name": "taxnest-pra-agent",
--      "version": "1.13.55",
+-      "version": "1.13.57",
 +      "name": "taxnest-pra-agent-win7-pilot",
 +      "version": "7.1.1",
        "license": "Proprietary",
@@ -271,23 +270,21 @@ index 2be13cd..dd9fdae 100644
          "electron-builder": "^26.15.3",
          "glob": "file:vendor/glob-compat",
          "minimatch": "file:vendor/minimatch-compat",
-@@ -26,16 +27,6 @@
-         "node": ">=22.12.0"
-       }
-     },
+         "tar": "file:vendor/tar-compat"
+       },
+-      "engines": {
+-        "node": ">=22.12.0"
+-      }
+-    },
 -    "node_modules/@electron-internal/extract-zip": {
 -      "version": "1.0.5",
 -      "resolved": "https://registry.npmjs.org/@electron-internal/extract-zip/-/extract-zip-1.0.5.tgz",
 -      "integrity": "sha512-+bqFCP98pLI0Tt0XQo1TmlXtwjWchISndDOxCkEcIuUgXWpBnLyRI+2DU+mesvnMMX6L1XDqYNA0lXNDHd/yiA==",
 -      "dev": true,
 -      "license": "BSD-2-Clause",
--      "engines": {
--        "node": ">=22.12.0"
--      }
--    },
-     "node_modules/@electron/asar": {
-       "version": "3.4.1",
-       "resolved": "https://registry.npmjs.org/@electron/asar/-/asar-3.4.1.tgz",
+       "engines": {
+         "node": ">=22.12.0"
+       }
 @@ -229,21 +220,6 @@
          "node": ">=12.0.0"
        }
@@ -310,10 +307,12 @@ index 2be13cd..dd9fdae 100644
      "node_modules/@electron/osx-sign/node_modules/isbinaryfile": {
        "version": "4.0.10",
        "resolved": "https://registry.npmjs.org/isbinaryfile/-/isbinaryfile-4.0.10.tgz",
-@@ -257,29 +233,6 @@
+@@ -255,29 +231,6 @@
+       },
+       "funding": {
          "url": "https://github.com/sponsors/gjtorikian/"
-       }
-     },
+-      }
+-    },
 -    "node_modules/@electron/osx-sign/node_modules/jsonfile": {
 -      "version": "6.2.1",
 -      "resolved": "https://registry.npmjs.org/jsonfile/-/jsonfile-6.2.1.tgz",
@@ -335,15 +334,15 @@ index 2be13cd..dd9fdae 100644
 -      "license": "MIT",
 -      "engines": {
 -        "node": ">= 10.0.0"
--      }
--    },
-     "node_modules/@electron/rebuild": {
-       "version": "4.2.0",
-       "resolved": "https://registry.npmjs.org/@electron/rebuild/-/rebuild-4.2.0.tgz",
-@@ -611,6 +564,17 @@
-         "undici-types": "~7.18.0"
        }
      },
+     "node_modules/@electron/rebuild": {
+@@ -609,6 +562,17 @@
+       "license": "MIT",
+       "dependencies": {
+         "undici-types": "~7.18.0"
++      }
++    },
 +    "node_modules/@types/yauzl": {
 +      "version": "2.10.3",
 +      "resolved": "https://registry.npmjs.org/@types/yauzl/-/yauzl-2.10.3.tgz",
@@ -353,12 +352,10 @@ index 2be13cd..dd9fdae 100644
 +      "optional": true,
 +      "dependencies": {
 +        "@types/node": "*"
-+      }
-+    },
+       }
+     },
      "node_modules/@xmldom/xmldom": {
-       "version": "0.8.15",
-       "resolved": "https://registry.npmjs.org/@xmldom/xmldom/-/xmldom-0.8.15.tgz",
-@@ -773,44 +737,6 @@
+@@ -773,49 +737,10 @@
          "node": ">=8"
        }
      },
@@ -400,10 +397,7 @@ index 2be13cd..dd9fdae 100644
 -        "node": ">= 10.0.0"
 -      }
 -    },
-     "node_modules/app-builder-lib/node_modules/semver": {
-       "version": "7.7.4",
-       "resolved": "https://registry.npmjs.org/semver/-/semver-7.7.4.tgz",
-@@ -828,7 +754,6 @@
+     "node_modules/argparse": {
        "version": "2.0.1",
        "resolved": "https://registry.npmjs.org/argparse/-/argparse-2.0.1.tgz",
        "integrity": "sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==",
@@ -411,7 +405,7 @@ index 2be13cd..dd9fdae 100644
        "license": "Python-2.0"
      },
      "node_modules/asn1js": {
-@@ -958,6 +883,16 @@
+@@ -945,6 +870,16 @@
          "node": "20 || >=22"
        }
      },
@@ -428,7 +422,7 @@ index 2be13cd..dd9fdae 100644
      "node_modules/buffer-from": {
        "version": "1.1.2",
        "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.2.tgz",
-@@ -995,7 +930,6 @@
+@@ -982,7 +917,6 @@
        "version": "9.7.0",
        "resolved": "https://registry.npmjs.org/builder-util-runtime/-/builder-util-runtime-9.7.0.tgz",
        "integrity": "sha512-g/kR520giAFYkSXTzcmF3kqQq7wi8F6N6SzeDgZrqTBN+VHdmgWOyTdD1yD7AATDId/yXLvuP34CxW46/BwCdw==",
@@ -436,7 +430,7 @@ index 2be13cd..dd9fdae 100644
        "license": "MIT",
        "dependencies": {
          "debug": "^4.3.4",
-@@ -1015,21 +949,6 @@
+@@ -1002,21 +936,6 @@
          "node": ">= 14"
        }
      },
@@ -458,10 +452,12 @@ index 2be13cd..dd9fdae 100644
      "node_modules/builder-util/node_modules/https-proxy-agent": {
        "version": "7.0.6",
        "resolved": "https://registry.npmjs.org/https-proxy-agent/-/https-proxy-agent-7.0.6.tgz",
-@@ -1044,29 +963,6 @@
+@@ -1029,29 +948,6 @@
+       },
+       "engines": {
          "node": ">= 14"
-       }
-     },
+-      }
+-    },
 -    "node_modules/builder-util/node_modules/jsonfile": {
 -      "version": "6.2.1",
 -      "resolved": "https://registry.npmjs.org/jsonfile/-/jsonfile-6.2.1.tgz",
@@ -483,12 +479,10 @@ index 2be13cd..dd9fdae 100644
 -      "license": "MIT",
 -      "engines": {
 -        "node": ">= 10.0.0"
--      }
--    },
+       }
+     },
      "node_modules/bytestreamjs": {
-       "version": "2.0.1",
-       "resolved": "https://registry.npmjs.org/bytestreamjs/-/bytestreamjs-2.0.1.tgz",
-@@ -1378,44 +1274,6 @@
+@@ -1365,44 +1261,6 @@
          "js-yaml": "^4.1.0"
        }
      },
@@ -533,23 +527,26 @@ index 2be13cd..dd9fdae 100644
      "node_modules/dot-prop": {
        "version": "6.0.1",
        "resolved": "https://registry.npmjs.org/dot-prop/-/dot-prop-6.0.1.tgz",
-@@ -1501,22 +1359,22 @@
+@@ -1488,22 +1346,22 @@
        }
      },
      "node_modules/electron": {
 -      "version": "42.11.16",
 -      "resolved": "https://registry.npmjs.org/electron/-/electron-42.11.16.tgz",
 -      "integrity": "sha512-CHCEsZbWm9zspEnYsro+g8FFllh0e82A1Jtofi/XqPs/XqlrpDPdLP0OhzfhG/IkxNXQ8iHEoYms+wVepZNzZA==",
-+      "version": "22.3.27",
-+      "resolved": "https://registry.npmjs.org/electron/-/electron-22.3.27.tgz",
-+      "integrity": "sha512-7Rht21vHqj4ZFRnKuZdFqZFsvMBCmDqmjetiMqPtF+TmTBiGne1mnstVXOA/SRGhN2Qy5gY5bznJKpiqogjM8A==",
-       "dev": true,
-+      "hasInstallScript": true,
-       "license": "MIT",
-       "dependencies": {
+-      "dev": true,
+-      "license": "MIT",
+-      "dependencies": {
 -        "@electron-internal/extract-zip": "^1.0.1",
 -        "@electron/get": "^5.0.0",
 -        "@types/node": "^24.9.0"
++      "version": "22.3.27",
++      "resolved": "https://registry.npmjs.org/electron/-/electron-22.3.27.tgz",
++      "integrity": "sha512-7Rht21vHqj4ZFRnKuZdFqZFsvMBCmDqmjetiMqPtF+TmTBiGne1mnstVXOA/SRGhN2Qy5gY5bznJKpiqogjM8A==",
++      "dev": true,
++      "hasInstallScript": true,
++      "license": "MIT",
++      "dependencies": {
 +        "@electron/get": "^2.0.0",
 +        "@types/node": "^16.11.26",
 +        "extract-zip": "^2.0.1"
@@ -557,15 +554,17 @@ index 2be13cd..dd9fdae 100644
        "bin": {
 -        "electron": "cli.js",
 -        "install-electron": "install.js"
-+        "electron": "cli.js"
-       },
-       "engines": {
+-      },
+-      "engines": {
 -        "node": ">= 22.12.0"
++        "electron": "cli.js"
++      },
++      "engines": {
 +        "node": ">= 12.20.55"
        }
      },
      "node_modules/electron-builder": {
-@@ -1558,44 +1416,6 @@
+@@ -1545,44 +1403,6 @@
          "electron-winstaller": "5.4.0"
        }
      },
@@ -610,7 +609,7 @@ index 2be13cd..dd9fdae 100644
      "node_modules/electron-publish": {
        "version": "26.15.3",
        "resolved": "https://registry.npmjs.org/electron-publish/-/electron-publish-26.15.3.tgz",
-@@ -1614,44 +1434,6 @@
+@@ -1601,44 +1421,6 @@
          "mime": "^2.5.2"
        }
      },
@@ -655,10 +654,12 @@ index 2be13cd..dd9fdae 100644
      "node_modules/electron-store": {
        "version": "8.2.0",
        "resolved": "https://registry.npmjs.org/electron-store/-/electron-store-8.2.0.tgz",
-@@ -1665,6 +1447,34 @@
+@@ -1650,6 +1432,22 @@
+       },
+       "funding": {
          "url": "https://github.com/sponsors/sindresorhus"
-       }
-     },
++      }
++    },
 +    "node_modules/electron-updater": {
 +      "version": "6.8.11",
 +      "resolved": "https://registry.npmjs.org/electron-updater/-/electron-updater-6.8.11.tgz",
@@ -673,24 +674,10 @@ index 2be13cd..dd9fdae 100644
 +        "lodash.isequal": "^4.5.0",
 +        "semver": "~7.7.3",
 +        "tiny-typed-emitter": "^2.1.0"
-+      }
-+    },
-+    "node_modules/electron-updater/node_modules/semver": {
-+      "version": "7.7.4",
-+      "resolved": "https://registry.npmjs.org/semver/-/semver-7.7.4.tgz",
-+      "integrity": "sha512-vFKC2IEtQnVhpT78h1Yp8wzwrf8CM+MzKMHGJZfBtzhZNycRFnXsHk6E5TxIkkMsgNS7mdX3AGB7x2QM2di4lA==",
-+      "license": "ISC",
-+      "bin": {
-+        "semver": "bin/semver.js"
-+      },
-+      "engines": {
-+        "node": ">=10"
-+      }
-+    },
+       }
+     },
      "node_modules/electron-winstaller": {
-       "version": "5.4.0",
-       "resolved": "https://registry.npmjs.org/electron-winstaller/-/electron-winstaller-5.4.0.tgz",
-@@ -1703,12 +1513,29 @@
+@@ -1690,12 +1488,29 @@
          "node": ">=6 <7 || >=8"
        }
      },
@@ -720,10 +707,11 @@ index 2be13cd..dd9fdae 100644
      "node_modules/env-paths": {
        "version": "2.2.1",
        "resolved": "https://registry.npmjs.org/env-paths/-/env-paths-2.2.1.tgz",
-@@ -1787,6 +1614,27 @@
+@@ -1773,6 +1588,27 @@
+       "integrity": "sha512-ZgEeZXj30q+I0EN+CbSSpIyPaJ5HVQD18Z1m+u1FXbAeT94mr1zw50q4q6jiiC447Nl/YTcIYSAftiGqetwXCA==",
        "dev": true,
        "license": "Apache-2.0"
-     },
++    },
 +    "node_modules/extract-zip": {
 +      "version": "2.0.1",
 +      "resolved": "https://registry.npmjs.org/extract-zip/-/extract-zip-2.0.1.tgz",
@@ -744,11 +732,10 @@ index 2be13cd..dd9fdae 100644
 +      "optionalDependencies": {
 +        "@types/yauzl": "^2.9.1"
 +      }
-+    },
+     },
      "node_modules/fast-deep-equal": {
        "version": "3.1.3",
-       "resolved": "https://registry.npmjs.org/fast-deep-equal/-/fast-deep-equal-3.1.3.tgz",
-@@ -1809,6 +1657,16 @@
+@@ -1796,6 +1632,16 @@
        ],
        "license": "BSD-3-Clause"
      },
@@ -765,7 +752,7 @@ index 2be13cd..dd9fdae 100644
      "node_modules/fdir": {
        "version": "6.5.0",
        "resolved": "https://registry.npmjs.org/fdir/-/fdir-6.5.0.tgz",
-@@ -1885,6 +1743,41 @@
+@@ -1872,6 +1718,41 @@
          "node": ">= 6"
        }
      },
@@ -807,7 +794,7 @@ index 2be13cd..dd9fdae 100644
      "node_modules/function-bind": {
        "version": "1.1.2",
        "resolved": "https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz",
-@@ -1940,6 +1833,22 @@
+@@ -1927,6 +1808,22 @@
          "node": ">= 0.4"
        }
      },
@@ -830,7 +817,7 @@ index 2be13cd..dd9fdae 100644
      "node_modules/glob": {
        "name": "@taxnest/glob-compat",
        "version": "15.0.0-taxnest.1",
-@@ -1984,7 +1893,6 @@
+@@ -1971,7 +1868,6 @@
        "version": "4.2.11",
        "resolved": "https://registry.npmjs.org/graceful-fs/-/graceful-fs-4.2.11.tgz",
        "integrity": "sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==",
@@ -838,7 +825,7 @@ index 2be13cd..dd9fdae 100644
        "license": "ISC"
      },
      "node_modules/has-flag": {
-@@ -2173,7 +2081,6 @@
+@@ -2160,7 +2056,6 @@
        "version": "4.3.2",
        "resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-4.3.2.tgz",
        "integrity": "sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==",
@@ -846,7 +833,7 @@ index 2be13cd..dd9fdae 100644
        "funding": [
          {
            "type": "github",
-@@ -2232,7 +2139,6 @@
+@@ -2219,7 +2114,6 @@
        "version": "1.0.5",
        "resolved": "https://registry.npmjs.org/lazy-val/-/lazy-val-1.0.5.tgz",
        "integrity": "sha512-0/BnGCCfyUMkBpeDgWihanIAF9JmZhHBgUhEqzvf+adhNGLoP6TaiI5oF8oyb3I45P+PcnrqihSf01M0l0G5+Q==",
@@ -854,10 +841,12 @@ index 2be13cd..dd9fdae 100644
        "license": "MIT"
      },
      "node_modules/locate-path": {
-@@ -2255,6 +2161,19 @@
+@@ -2240,6 +2134,19 @@
+       "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.18.1.tgz",
+       "integrity": "sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==",
        "dev": true,
-       "license": "MIT"
-     },
++      "license": "MIT"
++    },
 +    "node_modules/lodash.escaperegexp": {
 +      "version": "4.1.2",
 +      "resolved": "https://registry.npmjs.org/lodash.escaperegexp/-/lodash.escaperegexp-4.1.2.tgz",
@@ -869,12 +858,10 @@ index 2be13cd..dd9fdae 100644
 +      "resolved": "https://registry.npmjs.org/lodash.isequal/-/lodash.isequal-4.5.0.tgz",
 +      "integrity": "sha512-pDo3lu8Jhfjqls6GkMgpahsF9kCyayhgykjyLMNFTKWrpVdAQtYyB4muAMWozBB4ig/dtWAmsMxLEI8wuz+DYQ==",
 +      "deprecated": "This package is deprecated. Use require('node:util').isDeepStrictEqual instead.",
-+      "license": "MIT"
-+    },
+       "license": "MIT"
+     },
      "node_modules/lru-cache": {
-       "version": "6.0.0",
-       "resolved": "https://registry.npmjs.org/lru-cache/-/lru-cache-6.0.0.tgz",
-@@ -2475,6 +2394,16 @@
+@@ -2462,6 +2369,16 @@
          "node": "^20.17.0 || >=22.9.0"
        }
      },
@@ -891,24 +878,26 @@ index 2be13cd..dd9fdae 100644
      "node_modules/onetime": {
        "version": "5.1.2",
        "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.2.tgz",
-@@ -2582,6 +2511,13 @@
+@@ -2568,6 +2485,13 @@
+         "type": "github",
          "url": "https://github.com/sponsors/jet2jet"
        }
-     },
++    },
 +    "node_modules/pend": {
 +      "version": "1.2.0",
 +      "resolved": "https://registry.npmjs.org/pend/-/pend-1.2.0.tgz",
 +      "integrity": "sha512-F3asv42UuXchdzt+xXqfW1OGlVBe+mxa2mqI0pg5yAHZPvFmY3Y6drSf/GQ1A86WgWEN9Kzh/WrgKa6iGcHXLg==",
 +      "dev": true,
 +      "license": "MIT"
-+    },
+     },
      "node_modules/picocolors": {
        "version": "1.1.1",
-       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
-@@ -2762,6 +2698,17 @@
+@@ -2747,6 +2671,17 @@
+       "license": "MIT",
+       "engines": {
          "node": ">=10"
-       }
-     },
++      }
++    },
 +    "node_modules/pump": {
 +      "version": "3.0.4",
 +      "resolved": "https://registry.npmjs.org/pump/-/pump-3.0.4.tgz",
@@ -918,12 +907,10 @@ index 2be13cd..dd9fdae 100644
 +      "dependencies": {
 +        "end-of-stream": "^1.1.0",
 +        "once": "^1.3.1"
-+      }
-+    },
+       }
+     },
      "node_modules/pvtsutils": {
-       "version": "1.3.6",
-       "resolved": "https://registry.npmjs.org/pvtsutils/-/pvtsutils-1.3.6.tgz",
-@@ -3028,7 +2975,6 @@
+@@ -3015,7 +2950,6 @@
        "version": "1.6.0",
        "resolved": "https://registry.npmjs.org/sax/-/sax-1.6.0.tgz",
        "integrity": "sha512-6R3J5M4AcbtLUdZmRv2SygeVaM7IhrLXu9BmnOGmmACak8fiUtOsYNWUS4uK7upbmHIBbLBeFeI//477BKLBzA==",
@@ -931,7 +918,7 @@ index 2be13cd..dd9fdae 100644
        "license": "BlueOak-1.0.0",
        "engines": {
          "node": ">=11.0.0"
-@@ -3235,44 +3181,6 @@
+@@ -3222,44 +3156,6 @@
          "fs-extra": "^10.0.0"
        }
      },
@@ -976,34 +963,34 @@ index 2be13cd..dd9fdae 100644
      "node_modules/tiny-async-pool": {
        "version": "1.3.0",
        "resolved": "https://registry.npmjs.org/tiny-async-pool/-/tiny-async-pool-1.3.0.tgz",
-@@ -3293,6 +3201,12 @@
+@@ -3279,6 +3175,12 @@
+       "bin": {
          "semver": "bin/semver"
        }
-     },
++    },
 +    "node_modules/tiny-typed-emitter": {
 +      "version": "2.1.0",
 +      "resolved": "https://registry.npmjs.org/tiny-typed-emitter/-/tiny-typed-emitter-2.1.0.tgz",
 +      "integrity": "sha512-qVtvMxeXbVej0cQWKqVSSAHmKZEHAvxdF8HEUBFWts8h+xEo5m/lEiPakuyZ3BnCBjOD8i24kzNOiOLLgsSxhA==",
 +      "license": "MIT"
-+    },
+     },
      "node_modules/tinyglobby": {
        "version": "0.2.17",
-       "resolved": "https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz",
-@@ -3507,6 +3421,13 @@
+@@ -3493,6 +3395,13 @@
+       "funding": {
          "url": "https://github.com/chalk/wrap-ansi?sponsor=1"
        }
-     },
++    },
 +    "node_modules/wrappy": {
 +      "version": "1.0.2",
 +      "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
 +      "integrity": "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==",
 +      "dev": true,
 +      "license": "ISC"
-+    },
+     },
      "node_modules/ws": {
        "version": "8.23.1",
-       "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz",
-@@ -3584,6 +3505,17 @@
+@@ -3571,6 +3480,17 @@
          "node": ">=12"
        }
      },
@@ -1022,13 +1009,12 @@ index 2be13cd..dd9fdae 100644
        "version": "0.1.0",
        "resolved": "https://registry.npmjs.org/yocto-queue/-/yocto-queue-0.1.0.tgz",
 diff --git a/pra-agent/package.json b/pra-agent/package.json
-index a5a1376..83ad550 100644
 --- a/pra-agent/package.json
 +++ b/pra-agent/package.json
 @@ -1,6 +1,6 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.55",
+-  "version": "1.13.57",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.1",
    "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",
@@ -1055,13 +1041,13 @@ index a5a1376..83ad550 100644
    },
    "devDependencies": {
 -    "electron": "42.11.16",
--    "electron-builder": "^26.15.3",
-     "@electron/get": "5.1.0",
--    "minimatch": "file:vendor/minimatch-compat",
++    "@electron/get": "5.1.0",
 +    "electron": "22.3.27",
-+    "electron-builder": "^26.15.3",
-     "glob": "file:vendor/glob-compat",
-+    "minimatch": "file:vendor/minimatch-compat",
+     "electron-builder": "^26.15.3",
+-    "@electron/get": "5.1.0",
++    "glob": "file:vendor/glob-compat",
+     "minimatch": "file:vendor/minimatch-compat",
+-    "glob": "file:vendor/glob-compat",
      "tar": "file:vendor/tar-compat"
    },
    "build": {
@@ -1132,10 +1118,14 @@ index a5a1376..83ad550 100644
    },
    "overrides": {
      "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
-@@ -100,5 +94,6 @@
-     "glob": "$glob",
-     "cross-spawn": "7.1.1",
-     "tar": "$tar"
+@@ -105,6 +99,10 @@
+     },
+     "tiny-async-pool": {
+       "semver": "5.7.3"
++    },
++    "electron-updater": {
++      "semver": "7.8.6"
+     }
 -  }
 +  },
 +  "productName": "TaxNest PRA Agent Legacy Pilot"

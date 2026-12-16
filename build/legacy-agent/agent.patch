@@ -244,7 +244,7 @@ diff --git a/pra-agent/package-lock.json b/pra-agent/package-lock.json
 @@ -1,37 +1,28 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.55",
+-  "version": "1.13.57",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.1",
    "lockfileVersion": 3,
@@ -252,7 +252,7 @@ diff --git a/pra-agent/package-lock.json b/pra-agent/package-lock.json
    "packages": {
      "": {
 -      "name": "taxnest-pra-agent",
--      "version": "1.13.55",
+-      "version": "1.13.57",
 +      "name": "taxnest-pra-agent-win7-pilot",
 +      "version": "7.1.1",
        "license": "Proprietary",
@@ -1014,7 +1014,7 @@ diff --git a/pra-agent/package.json b/pra-agent/package.json
 @@ -1,6 +1,6 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.55",
+-  "version": "1.13.57",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.1",
    "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",

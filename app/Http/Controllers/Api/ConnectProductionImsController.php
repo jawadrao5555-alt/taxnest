@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\TaxNestConnect\DeveloperInvoiceDiagnostic;
 use App\Services\TaxNestConnect\FrozenInvoiceSource;
 use App\Services\TaxNestConnect\ImsReceipt;
 use App\Services\TaxNestConnect\ProductionGrant;

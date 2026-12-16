@@ -19,9 +19,9 @@ final class ImsCentralReview
             $number, $proofHash]);
     }
 
-    private static function valid(object $row, string $number, string $hash, string $encoded): bool
+    private static function valid(object $row, string $number, string $hash, string $encoded, mixed $publicKey): bool
     {
-        $key = base64_decode((string) config('taxnest-connect.ims_review_public_key'), true);
+        $key = is_string($publicKey) ? base64_decode($publicKey, true) : false;
         $signature = base64_decode($encoded, true);
 
         return function_exists('sodium_crypto_sign_verify_detached')
@@ -29,6 +29,31 @@ final class ImsCentralReview
             && is_string($signature) && strlen($signature) === SODIUM_CRYPTO_SIGN_BYTES
             && preg_match('/\A[a-f0-9]{64}\z/', $hash)
             && sodium_crypto_sign_verify_detached($signature, self::message($row, $number, $hash), $key);
+    }
+
+    /** Only the configured active key can authorize a new review. */
+    private static function validActive(object $row, string $number, string $hash, string $signature): bool
+    {
+        return self::valid($row, $number, $hash, $signature, config('taxnest-connect.ims_review_public_key'));
+    }
+
+    /** Retired trust anchors are verification-only, for already committed evidence. */
+    private static function validSaved(object $row, string $number, object $review): bool
+    {
+        if (self::validActive($row, $number, $review->evidence_hash, $review->signature)) {
+            return true;
+        }
+        $keys = config('taxnest-connect.ims_review_retired_public_keys', []);
+        if (!is_array($keys) || !array_is_list($keys)) {
+            return false;
+        }
+        foreach ($keys as $key) {
+            if (self::valid($row, $number, $review->evidence_hash, $review->signature, $key)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static function verifiedNumber(object $row): ?string
@@ -43,7 +68,7 @@ final class ImsCentralReview
 
         return $number && $ack['status'] === 'ims_local_accepted'
             && hash_equals($review->fiscal_hash, hash('sha256', strtoupper($number)))
-            && self::valid($row, $number, $review->evidence_hash, $review->signature) ? $number : null;
+            && self::validSaved($row, $number, $review) ? $number : null;
     }
 
     public static function reconcile(string $reference, string $proofHash, string $signature): bool
@@ -60,12 +85,22 @@ final class ImsCentralReview
             $row = $query->where('company_id', $company)->lockForUpdate()->firstOrFail();
             $ack = app(LabImsBridge::class)->status($row);
             $number = $ack['fiscal_number'] ?? null;
-            if (!$number || $ack['status'] !== 'ims_local_accepted' || !self::valid($row, $number, $proofHash, $signature)) {
+            if (!$number || $ack['status'] !== 'ims_local_accepted') {
                 return false;
             }
             $verified = DB::table('connect_ims_central_reviews')->where('inbox_id', $row->id)->lockForUpdate()->first();
             if ($verified) {
-                return hash_equals($verified->evidence_hash, $proofHash) && self::verifiedNumber($row) === $number;
+                // A retry is read-only: never replace the established signature,
+                // acceptance timestamp or billing entry. An exact replay of an
+                // already verified historical signature is safe; a different
+                // signature must use the current active key.
+                return hash_equals($verified->evidence_hash, $proofHash)
+                    && self::verifiedNumber($row) === $number
+                    && (hash_equals($verified->signature, $signature)
+                        || self::validActive($row, $number, $proofHash, $signature));
+            }
+            if (!self::validActive($row, $number, $proofHash, $signature)) {
+                return false;
             }
             DB::table('connect_ims_central_reviews')->insert([
                 'inbox_id' => $row->id, 'evidence_hash' => $proofHash, 'fiscal_hash' => hash('sha256', strtoupper($number)),

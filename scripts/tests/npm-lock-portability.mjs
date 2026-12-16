@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Reviewed: Agent 1.13.56 changes only the two root lockfile version fields.
+// Reviewed: Agent 1.13.58 advances only the two root lockfile release versions.
+// Reviewed: Agent 1.13.57 uses a new release identity for the scoped semver updates.
+// The mockup lock updates semver; the Agent graph drops one redundant nested entry.
+// Reviewed: Agent 1.13.55 changes only the two root lockfile version fields.
 // Reviewed 5 Dec 2026: Agent 1.13.50 pins patched cross-spawn, minimatch and glob.
 // Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
 // Agent 1.13.48 retains the Windows compatibility facade and updates upstream tar to 8.0.5.
@@ -90,13 +93,13 @@ const LOCKS = [
     lock: 'artifacts/mockup-sandbox/package-lock.json',
     packages: 318,
     resolved: 311,
-    graph: '87b1b51d9abe6ba98ea93ffa586226b83330d2fbc2ba22283de7c9bd991fc2b0',
+    graph: '1bf55bd0863c2e8df4c3457cbf99cf3a967a48db8438f5fa7e69484cb7643154',
   },
   {
     lock: 'pra-agent/package-lock.json',
-    packages: 287,
-    resolved: 286,
-    graph: 'f0db4516b947f835e3ab6547977b6e1e4a855d2e0b1a0d1d3ae8d16e91f4853e',
+    packages: 286,
+    resolved: 285,
+    graph: '99d036175cb2ae700a529dcd5df0fe0dd49c9979b3c50a06b9446df357839b84',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

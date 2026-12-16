@@ -46,6 +46,18 @@ class HotelGuestHouseV1Test extends TestCase
         }
     }
 
+    public function test_paid_print_rejects_sync_queue_without_creating_an_unprocessable_snapshot(): void
+    {
+        config(['queue.default' => 'sync', 'app.debug' => true]);
+        $company = $this->company('hotel');
+        $owner = $this->owner($company);
+
+        $this->actingAs($owner, 'pos')->postJson(route('pos.hotel.paid-print.create'), ['payment_state' => 'paid'])
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'Hotel detail PDF preparation requires a background queue. Use the Summary PDF or complete CSV export for now.');
+        $this->assertDatabaseCount('hotel_paid_print_snapshots', 0);
+    }
+
     private function previewStay(bool $reporting = false): array
     {
         $company = $this->company('hotel', ['pra_reporting_enabled' => false, 'pra_connection_mode' => 'fiscal_device']);

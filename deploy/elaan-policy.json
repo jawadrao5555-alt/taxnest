@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "eb75d378cbec884e69eb6da07093e5978dc5e52d",
-  "reason": "Dependency security maintenance only; defer customer announcement."
+  "base": "3e863309fb64f044f11b8ef2deafedaac51c42bc",
+  "reason": "Dependency-only Symfony security maintenance. Keep customer publication deferred."
 }

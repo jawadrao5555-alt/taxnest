@@ -386,6 +386,8 @@ class HotelBillingController extends PosController
         if ($r = $this->planGate('reports_enabled')) return $r;
         $request->validate(['payment_state' => ['required', 'in:paid,due']]);
         [$company, $user, $key] = $this->paidPrintActor();
+        abort_if(config('queue.default') === 'sync', 503,
+            'Hotel detail PDF preparation requires a background queue. Use the Summary PDF or complete CSV export for now.');
         $filters = $request->only(['date_from', 'date_to', 'period', 'room', 'invoice', 'customer', 'pra_status',
             'bill_type', 'payment_state', 'payment_method', 'tax_rate']);
         $filters['stream'] = $this->stream;

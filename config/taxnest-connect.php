@@ -13,7 +13,7 @@ $profile = static function (string $key): array {
 
 // Retained public keys are a JSON list; malformed configuration fails closed.
 $retiredImsKeys = env('TAXNEST_CONNECT_IMS_REVIEW_RETIRED_PUBLIC_KEYS', '[]');
-$retiredImsKeys = is_string($retiredImsKeys) ? json_decode($retiredImsKeys, true, 12) : null;
+$retiredImsKeys = is_string($retiredImsKeys) ? json_decode($retiredImsKeys, false, 12) : null;
 
 return [
     'ims_review_retired_public_keys' => is_array($retiredImsKeys) && array_is_list($retiredImsKeys) ? $retiredImsKeys : [],

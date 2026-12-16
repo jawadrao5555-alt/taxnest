@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "d93ce34a1823b6ce1f898b38597b4cab860b3e6d",
+  "base": "eb75d378cbec884e69eb6da07093e5978dc5e52d",
   "reason": "Defer targeted Restaurant POS announcement until protected deployment and both proof-print directions are verified."
 }

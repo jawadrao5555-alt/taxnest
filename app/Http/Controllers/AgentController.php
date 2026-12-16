@@ -2429,7 +2429,11 @@ class AgentController extends Controller
             parse_str((string) $job->render_query, $proofOptions);
             $proofMethod = $proofOptions['payment_method'] ?? null;
             abort_if($proofMethod !== null && !is_string($proofMethod), 422);
-            $order = \App\Services\RestaurantProofBill::prepare($order, $company, $proofMethod);
+            $queuedFee = $proofOptions['proof_fee'] ?? null;
+            abort_if($queuedFee !== null && !in_array($queuedFee, ['0', '1'], true), 422);
+            $order = \App\Services\RestaurantProofBill::prepare(
+                $order, $company, $proofMethod, $queuedFee === null ? null : (float) $queuedFee
+            );
             return response(view('pos.restaurant.proof-bill', ['order' => $order, 'company' => $company])->render())
                 ->header('Content-Type', 'text/html; charset=UTF-8');
         }

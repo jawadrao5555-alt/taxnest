@@ -1293,21 +1293,31 @@ class PosController extends Controller
                 return response()->json(['success' => false, 'reason' => 'not_found'], 404);
             }
             $proofMethod = $validated['proof_payment_method'] ?? null;
+            $proofQuery = null;
             if ($proofMethod !== null) {
-                \App\Services\RestaurantProofBill::prepare($proofOrder, $company, $proofMethod);
+                $preview = \App\Services\RestaurantProofBill::prepare($proofOrder, $company, $proofMethod);
+                // Store only server-owned quote context for the sessionless renderer.
+                // The current saved online-payment marker still wins at render time.
+                $proofQuery = http_build_query([
+                    'payment_method' => $proofMethod,
+                    'proof_fee' => (int) $preview->fbr_service_charge,
+                    'proof_online_marked' => (int) $proofOrder->awaitingOnlinePayment(),
+                ]);
             }
-            $proofQuery = $proofMethod === null ? null : http_build_query(['payment_method' => $proofMethod]);
             // In-flight dedupe (30 Jul 2026): the client now RETRIES on network
             // blips — a first request that succeeded server-side must not print
             // a second physical copy. Mirrors the bill double-press guard.
             $inFlight = \App\Models\PosPrintJob::where('company_id', $companyId)
                 ->where('type', 'proof')
                 ->where('restaurant_order_id', (int) $validated['restaurant_order_id'])
-                ->where(fn ($q) => $proofQuery === null ? $q->whereNull('render_query') : $q->where('render_query', $proofQuery))
-                ->whereIn('status', ['pending', 'printing'])
+                ->where('target_printer', $deviceRoute['printer'] ?? $settings['receipt_printer'])
+                ->where('device_uid', $deviceRoute['device_uid'] ?? null)
                 ->where('created_at', '>=', now()->subMinutes(2))
                 ->orderByDesc('id')->first();
-            if ($inFlight) {
+            // Only retry the latest matching quote; Cash → Card → Cash is a
+            // deliberate third print, not a retry of the first Cash document.
+            if ($inFlight && $inFlight->render_query === $proofQuery
+                && in_array($inFlight->status, ['pending', 'printing'], true)) {
                 return response()->json(['success' => true, 'job_id' => $inFlight->id, 'deduped' => true]);
             }
             $job = \App\Models\PosPrintJob::create([

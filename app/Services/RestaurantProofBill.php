@@ -10,7 +10,7 @@ class RestaurantProofBill
     public const METHODS = ['cash', 'card', 'debit_card', 'credit_card', 'qr_payment', 'online', 'split'];
 
     /** Render a quote, never persist/re-tax the saved order or a finalized bill. */
-    public static function prepare(RestaurantOrder $order, Company $company, ?string $method): RestaurantOrder
+    public static function prepare(RestaurantOrder $order, Company $company, ?string $method, ?float $queuedFee = null): RestaurantOrder
     {
         $copy = clone $order;
         if ($method !== null) {
@@ -19,8 +19,8 @@ class RestaurantProofBill
             PosPromotions::assertHeldCurrent($order, $company);
             // The live persisted marker wins over a stale counter's Cash/Card print request.
             $quote = RestaurantOrderPaymentCalculator::calculate($order, $company,
-                $order->awaitingOnlinePayment() ? 'qr_payment' : $method);
-            foreach (['subtotal', 'discount_amount', 'tax_amount', 'total_amount', 'payment_method'] as $field) {
+                $order->awaitingOnlinePayment() ? 'qr_payment' : $method, $queuedFee);
+            foreach (['subtotal', 'discount_amount', 'tax_amount', 'total_amount', 'payment_method', 'fbr_service_charge'] as $field) {
                 $copy->setAttribute($field, $quote[$field]);
             }
         }

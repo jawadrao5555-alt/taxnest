@@ -2214,6 +2214,7 @@ class RestaurantPosController extends Controller
                 'priority'        => (bool) ($o->priority ?? false),
                 'staff_name'      => $o->creator?->name,
                 'online_payment_awaited_at' => $o->online_payment_awaited_at ? $o->online_payment_awaited_at->toJSON() : null,
+                'online_payment_mark_revision' => $o->online_payment_awaited_at ? $o->online_payment_mark_revision : null,
                 'created_at'      => $o->created_at ? $o->created_at->toJSON() : null,
                 'customer_id'     => $o->customer_id,
                 'customer_name'   => $o->customer_name,
@@ -2355,13 +2356,16 @@ class RestaurantPosController extends Controller
     {
         $companyId = app('currentCompanyId');
 
-        if (!Schema::hasColumn('restaurant_orders', 'online_payment_awaited_at')) {
+        if (!Schema::hasColumns('restaurant_orders', ['online_payment_awaited_at', 'online_payment_mark_revision'])) {
             // Deploy-before-migrate window: fail loudly instead of pretending
             // the mark was saved (an optimistic switch must never lie).
             return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 503);
         }
 
-        $validated = $request->validate(['expected_awaited_at' => 'sometimes|required|string|max:64']);
+        $validated = $request->validate([
+            'expected_awaited_at' => 'sometimes|required|string|max:64',
+            'expected_mark_revision' => 'nullable|uuid',
+        ]);
         $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
         $awaited = $request->boolean('awaited');
 
@@ -2376,17 +2380,21 @@ class RestaurantPosController extends Controller
             }
 
             $currentStamp = $order->online_payment_awaited_at?->toJSON();
-            if (!$awaited && isset($validated['expected_awaited_at'])
-                && $validated['expected_awaited_at'] !== $currentStamp) {
+            $currentRevision = $currentStamp === null ? null : $order->online_payment_mark_revision;
+            $expectedStamp = $validated['expected_awaited_at'] ?? null;
+            $expectedRevision = $validated['expected_mark_revision'] ?? null;
+            if (!$awaited && ($expectedStamp !== $currentStamp || $expectedRevision !== $currentRevision)) {
                 return response()->json([
                     'success' => false,
                     'code' => 'online_mark_changed',
                     'online_payment_awaited_at' => $currentStamp,
+                    'online_payment_mark_revision' => $currentRevision,
                     'message' => __('pos.proof_online_mark_changed'),
                 ], 409);
             }
 
             $order->online_payment_awaited_at = $awaited ? now()->startOfSecond() : null;
+            $order->online_payment_mark_revision = $awaited ? (string) \Illuminate\Support\Str::uuid() : null;
             if (Schema::hasColumn('restaurant_orders', 'online_payment_marked_by')) {
                 $order->online_payment_marked_by = $awaited ? Auth::guard('pos')->id() : null;
             }
@@ -2396,6 +2404,7 @@ class RestaurantPosController extends Controller
                 'success' => true,
                 'awaited' => $awaited,
                 'online_payment_awaited_at' => $order->online_payment_awaited_at?->toJSON(),
+                'online_payment_mark_revision' => $order->online_payment_mark_revision,
                 'message' => $awaited ? __('pos.online_mark_saved') : __('pos.online_mark_cleared'),
             ]);
         });

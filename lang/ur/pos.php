@@ -3498,6 +3498,7 @@ return [
     'proof_amount' => 'رقم',
     'proof_bill_banner' => '*** پروف بل ***',
     'proof_bill_no' => 'بل نمبر:',
+    'proof_print_unconfirmed' => 'پروف بل کی پرنٹنگ کی تصدیق نہیں ہو سکی۔ دوبارہ کوشش سے پہلے پرنٹر چیک کریں۔',
     'proof_bill_sent_to_printer' => 'پروف بل پرنٹر کو بھیج دیا گیا',
     'proof_not_paid' => '*** ادا نہیں ہوا ***',
     'proof_online_awaited' => '*** ادائیگی آن لائن — ابھی موصول نہیں ***',

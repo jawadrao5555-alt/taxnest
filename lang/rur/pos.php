@@ -3500,6 +3500,7 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'proof_amount' => 'Raqam',
     'proof_bill_banner' => '*** PROOF BILL ***',
     'proof_bill_no' => 'BILL NO:',
+    'proof_print_unconfirmed' => 'Proof bill print honay ki tasdeeq nahi hui. Dobara koshish se pehle printer check karein.',
     'proof_bill_sent_to_printer' => 'Proof bill printer par bhej diya gaya',
     'proof_not_paid' => '*** ADAIGI BAQI - NOT PAID ***',
     'proof_online_awaited' => '*** ADAIGI ONLINE - ABHI WASOOL NAHI ***',

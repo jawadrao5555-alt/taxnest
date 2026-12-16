@@ -118,15 +118,20 @@ class PosOnlinePaymentAwaitedTest extends TestCase
             $t->string('target_printer'); $t->string('device_uid')->nullable();
             $t->unsignedBigInteger('restaurant_order_id'); $t->string('render_query')->nullable();
             $t->string('status'); $t->unsignedBigInteger('created_by'); $t->timestamps();
+            $t->uuid('print_attempt_uuid')->nullable();
+            $t->unique(['company_id', 'print_attempt_uuid']);
         });
         $companyId = $this->makeShop(['agent_enabled' => true, 'agent_last_seen' => now(),
             'pos_printer_settings' => json_encode(['silent_print_enabled' => true, 'receipt_printer' => 'Fictional Receipt'])]);
         $user = $this->makeCashier($companyId);
         $orderId = $this->makeOrder($companyId);
         $ids = [];
+        $attempts = [];
         foreach (['cash', 'card', 'cash'] as $method) {
+            $attempt = $attempts[] = (string) \Illuminate\Support\Str::uuid();
             $response = $this->actingAs($user, 'pos')->postJson('/pos/api/print-jobs', [
                 'type' => 'proof', 'restaurant_order_id' => $orderId, 'proof_payment_method' => $method,
+                'print_attempt_uuid' => $attempt,
                 'proof_fee' => 1, // Untrusted client data must not affect a saved fee.
             ])->assertOk()->assertJson(['success' => true]);
             $ids[] = $response->json('job_id');
@@ -134,9 +139,15 @@ class PosOnlinePaymentAwaitedTest extends TestCase
                 DB::table('pos_print_jobs')->find(end($ids))->render_query);
         }
         $this->assertCount(3, array_unique($ids));
+        DB::table('pos_print_jobs')->where('id', $ids[0])->update(['status' => 'completed']);
         $this->actingAs($user, 'pos')->postJson('/pos/api/print-jobs', [
             'type' => 'proof', 'restaurant_order_id' => $orderId, 'proof_payment_method' => 'cash',
-        ])->assertOk()->assertJson(['job_id' => $ids[2], 'deduped' => true]);
+            'print_attempt_uuid' => $attempts[0],
+        ])->assertOk()->assertJson(['job_id' => $ids[0], 'deduped' => true]);
+        $this->postJson('/pos/api/print-jobs', [
+            'type' => 'proof', 'restaurant_order_id' => $orderId, 'proof_payment_method' => 'card',
+            'print_attempt_uuid' => $attempts[0],
+        ])->assertConflict()->assertJson(['reason' => 'idempotency_conflict']);
         $this->assertSame(3, DB::table('pos_print_jobs')->count());
         $this->assertSame('held', DB::table('restaurant_orders')->find($orderId)->status);
     }
@@ -250,7 +261,8 @@ class PosOnlinePaymentAwaitedTest extends TestCase
         $orderId = $this->makeOrder($companyId, ['subtotal' => 320, 'tax_amount' => 51, 'total_amount' => 371]);
         DB::table('restaurant_order_items')->where('order_id', $orderId)->update(['unit_price' => 320, 'subtotal' => 320]);
 
-        $stamp = $this->mark($orderId, $user, true)->assertOk()->json('online_payment_awaited_at');
+        $first = $this->mark($orderId, $user, true)->assertOk();
+        $stamp = $first->json('online_payment_awaited_at');
         $url = "/pos/restaurant/orders/{$orderId}";
         foreach (['cash', 'card'] as $staleMethod) {
             $this->actingAs($user, 'pos')->get($url."/proof-bill?payment_method={$staleMethod}")
@@ -261,7 +273,8 @@ class PosOnlinePaymentAwaitedTest extends TestCase
             'awaited' => false, 'expected_awaited_at' => '2020-01-01T00:00:00.000000Z',
         ])->assertConflict()->assertJson(['code' => 'online_mark_changed']);
         $this->assertNotNull($this->awaitedAt($orderId));
-        $this->postJson($url.'/online-payment', ['awaited' => false, 'expected_awaited_at' => $stamp])
+        $this->postJson($url.'/online-payment', ['awaited' => false, 'expected_awaited_at' => $stamp,
+            'expected_mark_revision' => $first->json('online_payment_mark_revision')])
             ->assertOk()->assertJson(['awaited' => false]);
         $before = (array) DB::table('restaurant_orders')->find($orderId);
 
@@ -479,6 +492,7 @@ class PosOnlinePaymentAwaitedTest extends TestCase
             $t->string('payment_method')->nullable();
             // The feature under test — same shape as the live migration.
             $t->timestamp('online_payment_awaited_at')->nullable();
+            $t->uuid('online_payment_mark_revision')->nullable();
             $t->unsignedBigInteger('online_payment_marked_by')->nullable();
             $t->text('kitchen_notes')->nullable();
             $t->string('kitchen_status')->nullable();
@@ -656,7 +670,11 @@ class PosOnlinePaymentAwaitedTest extends TestCase
     private function mark(int $orderId, \App\Models\User $user, bool $awaited)
     {
         return $this->actingAs($user, 'pos')
-            ->postJson("/pos/restaurant/orders/{$orderId}/online-payment", ['awaited' => $awaited]);
+            ->postJson("/pos/restaurant/orders/{$orderId}/online-payment", $awaited ? ['awaited' => true] : [
+                'awaited' => false,
+                'expected_awaited_at' => \Illuminate\Support\Carbon::parse($this->awaitedAt($orderId))->toJSON(),
+                'expected_mark_revision' => DB::table('restaurant_orders')->where('id', $orderId)->value('online_payment_mark_revision'),
+            ]);
     }
 
     private function pay(int $orderId, \App\Models\User $user, array $body = [])
@@ -691,6 +709,26 @@ class PosOnlinePaymentAwaitedTest extends TestCase
 
         $off = $this->mark($orderId, $user, false);
         $off->assertOk()->assertJson(['success' => true, 'awaited' => false]);
+        $this->assertNull($this->awaitedAt($orderId));
+    }
+
+    public function test_same_second_replacement_cannot_be_cleared_by_a_stale_counter(): void
+    {
+        $this->freezeSecond();
+        $companyId = $this->makeShop();
+        $user = $this->makeCashier($companyId);
+        $orderId = $this->makeOrder($companyId);
+        $first = $this->mark($orderId, $user, true)->assertOk();
+        $second = $this->mark($orderId, $user, true)->assertOk();
+        $stamp = $first->json('online_payment_awaited_at');
+        $this->assertSame($stamp, $second->json('online_payment_awaited_at'));
+        $this->assertNotSame($first->json('online_payment_mark_revision'), $second->json('online_payment_mark_revision'));
+        $this->postJson("/pos/restaurant/orders/{$orderId}/online-payment", [
+            'awaited' => false, 'expected_awaited_at' => $stamp,
+            'expected_mark_revision' => $first->json('online_payment_mark_revision'),
+        ])->assertConflict()->assertJson(['online_payment_mark_revision' => $second->json('online_payment_mark_revision')]);
+        $this->assertNotNull($this->awaitedAt($orderId));
+        $this->mark($orderId, $user, false)->assertOk();
         $this->assertNull($this->awaitedAt($orderId));
     }
 

@@ -1304,32 +1304,58 @@ class PosController extends Controller
                     'proof_online_marked' => (int) $proofOrder->awaitingOnlinePayment(),
                 ]);
             }
-            // In-flight dedupe (30 Jul 2026): the client now RETRIES on network
-            // blips — a first request that succeeded server-side must not print
-            // a second physical copy. Mirrors the bill double-press guard.
-            $inFlight = \App\Models\PosPrintJob::where('company_id', $companyId)
-                ->where('type', 'proof')
-                ->where('restaurant_order_id', (int) $validated['restaurant_order_id'])
-                ->where('target_printer', $deviceRoute['printer'] ?? $settings['receipt_printer'])
-                ->where('device_uid', $deviceRoute['device_uid'] ?? null)
-                ->where('created_at', '>=', now()->subMinutes(2))
-                ->orderByDesc('id')->first();
-            // Only retry the latest matching quote; Cash → Card → Cash is a
-            // deliberate third print, not a retry of the first Cash document.
-            if ($inFlight && $inFlight->render_query === $proofQuery
-                && in_array($inFlight->status, ['pending', 'printing'], true)) {
-                return response()->json(['success' => true, 'job_id' => $inFlight->id, 'deduped' => true]);
+            $attempt = strtolower(trim((string) ($validated['print_attempt_uuid'] ?? '')));
+            $matchingAttempt = static function ($job) use ($proofOrder, $proofMethod, $user): bool {
+                parse_str($job->render_query ?? '', $saved);
+                return $job->type === 'proof'
+                    && (int) $job->restaurant_order_id === (int) $proofOrder->id
+                    && (int) $job->created_by === (int) $user->id
+                    && ($saved['payment_method'] ?? null) === $proofMethod;
+            };
+            $replay = static function ($job) use ($matchingAttempt) {
+                return $matchingAttempt($job)
+                    ? response()->json(['success' => true, 'job_id' => $job->id, 'deduped' => true])
+                    : response()->json(['success' => false, 'reason' => 'idempotency_conflict'], 409);
+            };
+            $byAttempt = static fn () => \App\Models\PosPrintJob::where('company_id', $companyId)
+                ->where('print_attempt_uuid', $attempt)->first();
+            if ($attempt !== '') {
+                if ($existing = $byAttempt()) {
+                    return $replay($existing);
+                }
+            } else {
+                // Older clients retain the original in-flight-only suppression.
+                $inFlight = \App\Models\PosPrintJob::where('company_id', $companyId)
+                    ->where('type', 'proof')
+                    ->where('restaurant_order_id', $proofOrder->id)
+                    ->where('created_by', $user->id)
+                    ->where('target_printer', $deviceRoute['printer'] ?? $settings['receipt_printer'])
+                    ->where('device_uid', $deviceRoute['device_uid'] ?? null)
+                    ->where('created_at', '>=', now()->subMinutes(2))
+                    ->orderByDesc('id')->first();
+                if ($inFlight && $inFlight->render_query === $proofQuery
+                    && in_array($inFlight->status, ['pending', 'printing'], true)) {
+                    return response()->json(['success' => true, 'job_id' => $inFlight->id, 'deduped' => true]);
+                }
             }
-            $job = \App\Models\PosPrintJob::create([
-                'company_id' => $companyId,
-                'type' => 'proof',
-                'render_query' => $proofQuery,
-                'target_printer' => $deviceRoute['printer'] ?? $settings['receipt_printer'],
-                'device_uid' => $deviceRoute['device_uid'] ?? null,
-                'restaurant_order_id' => (int) $validated['restaurant_order_id'],
-                'status' => 'pending',
-                'created_by' => $user->id,
-            ]);
+            try {
+                $job = \App\Models\PosPrintJob::create([
+                    'company_id' => $companyId,
+                    'type' => 'proof',
+                    'render_query' => $proofQuery,
+                    ...($attempt !== '' ? ['print_attempt_uuid' => $attempt] : []),
+                    'target_printer' => $deviceRoute['printer'] ?? $settings['receipt_printer'],
+                    'device_uid' => $deviceRoute['device_uid'] ?? null,
+                    'restaurant_order_id' => $proofOrder->id,
+                    'status' => 'pending',
+                    'created_by' => $user->id,
+                ]);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if ($attempt === '' || !self::isPrintAttemptUuidCollision($e) || !($winner = $byAttempt())) {
+                    throw $e;
+                }
+                return $replay($winner);
+            }
             return response()->json(['success' => true, 'job_id' => $job->id]);
         }
 

@@ -2356,20 +2356,10 @@ class RestaurantPosController extends Controller
     {
         $companyId = app('currentCompanyId');
 
-        if (!Schema::hasColumns('restaurant_orders', ['online_payment_awaited_at', 'online_payment_mark_revision'])) {
-            // Deploy-before-migrate window: fail loudly instead of pretending
-            // the mark was saved (an optimistic switch must never lie).
-            return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 503);
-        }
-
-        $validated = $request->validate([
-            'expected_awaited_at' => 'sometimes|required|string|max:64',
-            'expected_mark_revision' => 'nullable|uuid',
-        ]);
         $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
         $awaited = $request->boolean('awaited');
 
-        return DB::transaction(function () use ($companyId, $stream, $orderId, $awaited, $validated) {
+        return DB::transaction(function () use ($companyId, $stream, $orderId, $awaited, $request) {
             $order = $this->ordersForBillingStream($companyId, $stream)
                 ->whereIn('status', ['held', 'preparing', 'ready'])
                 ->lockForUpdate()
@@ -2379,6 +2369,16 @@ class RestaurantPosController extends Controller
                 return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 404);
             }
 
+            if (!Schema::hasColumns('restaurant_orders', ['online_payment_awaited_at', 'online_payment_mark_revision'])) {
+                // Deploy-before-migrate window: fail loudly instead of pretending
+                // the mark was saved (an optimistic switch must never lie).
+                return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 503);
+            }
+
+            $validated = $request->validate([
+                'expected_awaited_at' => 'sometimes|required|string|max:64',
+                'expected_mark_revision' => 'nullable|uuid',
+            ]);
             $currentStamp = $order->online_payment_awaited_at?->toJSON();
             $currentRevision = $currentStamp === null ? null : $order->online_payment_mark_revision;
             $expectedStamp = $validated['expected_awaited_at'] ?? null;

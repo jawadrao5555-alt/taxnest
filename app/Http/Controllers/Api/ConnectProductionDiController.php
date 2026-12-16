@@ -33,7 +33,8 @@ final class ConnectProductionDiController extends Controller
         abort_unless($request->isJson(), 415);
         abort_if(strlen($request->getContent()) > 32768, 413);
         abort_unless(! $request->query->count() && $request->headers->all('x-connect-mode') === ['production-submit'], 422);
-        $id = $submission->submit($request->bearerToken(), $request->json()->all());
+        $id = $submission->submit($request->bearerToken(), $request->json()->all(),
+            $request->headers->all('x-connect-diagnostics') === ['1']);
 
         return $this->original($request, $id);
     }

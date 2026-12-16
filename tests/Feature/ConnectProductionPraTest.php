@@ -90,6 +90,11 @@ final class ConnectProductionPraTest extends TestCase
         SystemSetting::set('demo_mode', 'true');
         $send($invoice)->assertConflict();
         SystemSetting::set('demo_mode', 'false');
+        $invalid = $invoice;
+        $invalid['lines'][0]['quantity'] = 'private-bad-quantity';
+        $this->postJson(self::API, $invalid, $headers + ['X-Connect-Diagnostics' => '1'])
+            ->assertUnprocessable()->assertJsonStructure(['diagnostic' => ['fields' => ['lines.*.quantity']]])
+            ->assertDontSee('private-bad-quantity');
         $wrong = $invoice;
         $wrong['lines'][0]['item_code'] = 'UNKNOWN';
         $send($wrong)->assertUnprocessable();

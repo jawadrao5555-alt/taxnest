@@ -32,7 +32,7 @@ final class ConnectPublicPortalTest extends TestCase
         $input = ['email' => 'Example@sample.test', 'service' => 'fbr_pos', 'consent' => '1'];
         $this->post('/connect/access-requests', $input + ['status' => 'reviewed', 'company_id' => 45])
             ->assertRedirect(route('connect.public.index').'#request')->assertStatus(303);
-        $this->get('/connect')->assertSee('Request received for review');
+        $this->get('/connect')->assertSee('No production access was issued. If this was your first request');
         $this->post('/connect/access-requests', ['email' => 'example@sample.test'] + $input)
             ->assertRedirect(route('connect.public.index').'#request')->assertStatus(303);
         $this->post('/connect/access-requests', ['service' => 'other'] + $input)->assertSessionHasErrors('service');
@@ -70,6 +70,25 @@ final class ConnectPublicPortalTest extends TestCase
         $this->assertDatabaseCount('connect_api_grants', 0);
         $this->assertDatabaseCount('connect_invoice_inbox', 0);
         $this->withSession(['impersonation' => true])->get($queue)->assertForbidden();
+    }
+
+    public function test_repeat_after_decline_uses_the_same_neutral_guest_confirmation(): void
+    {
+        $request = ['email' => 'guest@example.test', 'service' => 'pra_eims', 'consent' => '1'];
+        $this->post('/connect/access-requests', $request)->assertStatus(303);
+        $notice = 'No production access was issued. If this was your first request';
+        $this->get('/connect')->assertSee($notice);
+        $admin = $this->admin('super_admin');
+        $this->actingAs($admin, 'admin')->post('/admin/connect/access-requests/1/declined')->assertStatus(303);
+        auth('admin')->logout();
+
+        $this->post('/connect/access-requests', $request)->assertStatus(303);
+        $this->get('/connect')->assertSee($notice)->assertDontSee($request['email'])
+            ->assertDontSee('Declined');
+        $this->assertDatabaseCount('connect_public_access_requests', 1);
+        $this->assertDatabaseHas('connect_public_access_requests', [
+            'email' => $request['email'], 'status' => 'declined', 'reviewed_by' => $admin->id,
+        ]);
     }
 
     private function admin(string $role): AdminUser

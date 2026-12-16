@@ -17,7 +17,8 @@ final class ConnectProductionPraController extends Controller
         abort_if(strlen($request->getContent()) > 32768, 413);
         abort_unless(!$request->query->count() && $request->headers->all('x-connect-mode') === ['production-submit'], 422);
         try {
-            return $this->json($pra->submit($request->bearerToken(), $request->json()->all()));
+            return $this->json($pra->submit($request->bearerToken(), $request->json()->all(),
+                $request->headers->all('x-connect-diagnostics') === ['1']));
         } catch (DomainException) {
             abort(409, 'Invoice or paid admission conflict.');
         }

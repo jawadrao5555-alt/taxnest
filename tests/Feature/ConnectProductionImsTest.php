@@ -23,6 +23,15 @@ final class ConnectProductionImsTest extends TestCase
         extract($this->fixture());
         $read = ['Authorization' => $headers['Authorization'], 'X-Connect-External-Invoice-Id' => $invoice['external_invoice_id']];
         $this->postJson(self::URL, $invoice, ['Authorization' => $headers['Authorization']])->assertUnprocessable();
+        $invalid = array_replace($invoice, ['external_invoice_id' => 'non-public value']);
+        $this->postJson(self::URL, $invalid, $headers + ['X-Connect-Diagnostics' => '1'])
+            ->assertUnprocessable()->assertJsonPath('diagnostic.source', 'request')
+            ->assertJsonPath('diagnostic.fields.external_invoice_id', 'Use the original ID and the documented format.')
+            ->assertDontSee('non-public value');
+        $this->postJson(self::URL, $invalid, array_replace($headers, [
+            'Authorization' => 'Bearer wrong-key', 'X-Connect-Diagnostics' => '1',
+        ]))->assertUnauthorized()->assertJsonMissingPath('diagnostic');
+        $this->assertDatabaseCount('connect_invoice_inbox', 0);
         $ref = $this->postJson(self::URL, $invoice, $headers)->assertStatus(202)->assertJsonPath('fiscal_number', null)->json('reference');
         $this->assertNotEmpty($ref);
         $this->postJson(self::URL, $invoice, $headers)->assertOk()->assertJsonPath('reference', $ref);

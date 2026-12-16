@@ -61,6 +61,7 @@
             <h2 id="diagnostics-title">When an invoice does not go through</h2>
             <p>With approved branch access, use the read-only recovery request from your scoped guide. Send the original ID in <code>X-Connect-External-Invoice-Id</code> and add <code>X-Connect-Diagnostics: 1</code>. Keep the bearer key in the Authorization header on your server, never in a URL or this page.</p>
             <p>The source field separates a confirmed TaxNest-side pause, an evidenced provider or local IMS result, and a pending or unknown outcome. A provider rejection does not by itself mean the developer caused it.</p>
+            <p>For a production submission with authorized branch credentials, the same header can add safe field hints to payload validation errors. Hints identify contract fields only, not submitted values. A lookup or authentication error might not include field hints.</p>
             <dl>
                 <dt><strong>Dispatch paused or not recorded</strong></dt><dd>Ask the company owner to check branch setup and whether dispatch is enabled.</dd>
                 <dt><strong>Pending or unknown</strong></dt><dd>Check the same original later. Do not submit a replacement.</dd>
@@ -73,9 +74,9 @@
         </section>
         <section class="card" id="request" aria-labelledby="request-title">
             <h2 id="request-title">Request developer access</h2>
-            <p id="request-info">We use your email to review this request. Do not send a password, API key, CNIC or invoice data. No live access is granted by this form. <a href="{{ route('privacy') }}">Privacy policy</a></p>
+            <p id="request-info">We use your email to review this request. Do not send a password, API key, CNIC or invoice data. Send one request per email and service. This form does not display existing requests or their decisions. No live access is granted. <a href="{{ route('privacy') }}">Privacy policy</a></p>
             @if(session('connect_access_received'))
-                <p role="status" class="message">Request received for review. No production access was issued.</p>
+                <p role="status" class="message">No production access was issued. If this was your first request for this email and service, it is queued for review.</p>
             @endif
             @if($errors->any())
                 <p role="alert" class="message error">Please correct the fields marked below.</p>

@@ -23,7 +23,7 @@ export async function checkConnectPublicPortal(browser, requestedBase, viewport)
     await page.getByLabel('Integration', {exact: true}).selectOption('fbr_pos');
     await page.getByLabel('I agree to be contacted about this request.').check();
     await page.getByRole('button', {name: 'Send request'}).click();
-    await page.getByRole('status').filter({hasText: 'Request received for review'}).waitFor();
+    await page.getByRole('status').filter({hasText: 'No production access was issued. If this was your first request'}).waitFor();
     await saveEvidenceScreenshot(page, 'connect-public-' + viewport.width);
   } finally {
     await context.close();

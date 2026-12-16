@@ -108,6 +108,13 @@ final class ConnectProductionDiSubmissionTest extends TestCase
         $this->getJson($capabilities, $headers)->assertOk()->assertJsonPath('dispatch_enabled', false);
         $term = $this->paidConnectTerm($company, 'fbr_di');
         $this->getJson($capabilities, $headers)->assertOk()->assertJsonPath('dispatch_enabled', true);
+        $invalid = $p;
+        $invalid['buyer']['tax_id'] = 'not-a-public-id';
+        $this->postJson(self::API, $invalid, $headers + ['X-Connect-Diagnostics' => '1'])
+            ->assertUnprocessable()->assertJsonPath('diagnostic.reason', 'invalid_invoice_fields')
+            ->assertJsonStructure(['diagnostic' => ['fields' => ['buyer.tax_id']]])
+            ->assertDontSee('not-a-public-id');
+        $this->postJson(self::API, $invalid, $headers)->assertUnprocessable()->assertJsonMissingPath('diagnostic');
         $wrong = $p;
         $wrong['lines'][0]['item_code'] = 'UNKNOWN';
         $send($wrong)->assertUnprocessable();

@@ -206,6 +206,7 @@ Route::get('/__diag/infrastructure', function () {
 })->middleware('auth:admin');
 
 Route::view('/', 'landing');
+require __DIR__.'/connect-public.php';
 Route::view('/compare', 'landing', ['comparisonPage' => true])->name('public.compare');
 
 Route::get('/contact', fn () => view('contact'))->name('contact');
@@ -221,6 +222,7 @@ Route::get('/data-deletion', fn () => view('data-deletion'))->name('data-deletio
 Route::get('/sitemap.xml', function () {
     $urls = [
         ['loc' => url('/'),                'priority' => '1.0', 'changefreq' => 'weekly'],
+        ['loc' => route('connect.public.index'), 'priority' => '0.7', 'changefreq' => 'monthly'],
         ['loc' => route('public.compare'), 'priority' => '0.8', 'changefreq' => 'monthly'],
         ['loc' => route('upcoming-products.index'), 'priority' => '0.7', 'changefreq' => 'weekly'],
         ['loc' => url('/pos'),             'priority' => '0.9', 'changefreq' => 'monthly'],

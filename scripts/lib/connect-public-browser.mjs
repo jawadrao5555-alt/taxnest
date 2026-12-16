@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {assertLocalOnlyBaseUrl, saveEvidenceScreenshot} from './local-browser.mjs';
+
+export async function checkConnectPublicPortal(browser, requestedBase, viewport) {
+  const base = assertLocalOnlyBaseUrl(requestedBase);
+  const context = await browser.newContext({viewport, serviceWorkers: 'block'});
+  try {
+    await context.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
+      ? route.continue() : route.abort('blockedbyclient'));
+    const page = await context.newPage();
+    assert.equal((await page.goto(base + '/', {waitUntil: 'domcontentloaded'})).status(), 200);
+    if (viewport.width < 1280) await page.getByRole('button', {name: 'Menu'}).click();
+    await page.getByRole('link', {name: 'Developers', exact: true}).click();
+    await page.getByRole('heading', {name: 'Developer Portal'}).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/connect');
+    const email = page.getByLabel('Work email');
+    await email.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert(await email.evaluate(el => el.matches(':focus-visible') && parseFloat(getComputedStyle(el).outlineWidth) >= 2));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await email.fill('connect-browser-' + viewport.width + '@example.test');
+    await page.getByLabel('Integration', {exact: true}).selectOption('fbr_pos');
+    await page.getByLabel('I agree to be contacted about this request.').check();
+    await page.getByRole('button', {name: 'Send request'}).click();
+    await page.getByRole('status').filter({hasText: 'Request received for review'}).waitFor();
+    await saveEvidenceScreenshot(page, 'connect-public-' + viewport.width);
+  } finally {
+    await context.close();
+  }
+}

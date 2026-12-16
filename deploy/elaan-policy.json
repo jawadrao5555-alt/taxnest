@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "70a73898691c6fd09c5159453c845c92923f415f",
-  "reason": "Internal Connect rollout candidate and read-only vendor-perspective proof; no automatic announcement."
+  "base": "d93ce34a1823b6ce1f898b38597b4cab860b3e6d",
+  "reason": "Dependency-only FPDI security update. Keep customer publication deferred."
 }

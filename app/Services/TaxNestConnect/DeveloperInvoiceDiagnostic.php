@@ -64,7 +64,14 @@ final class DeveloperInvoiceDiagnostic
             ],
         };
 
-        $result['diagnostic'] = ['reason' => $reason, 'message' => $message, 'next_action' => $next];
+        $source = match ($reason) {
+            'dispatch_paused' => 'taxnest',
+            'provider_accepted', 'provider_rejected', 'central_confirmed' => 'provider',
+            'ims_local_only', 'ims_rejected' => 'local_ims',
+            'response_pending', 'outcome_unverified' => 'pending',
+            default => 'unknown',
+        };
+        $result['diagnostic'] = ['reason' => $reason, 'source' => $source, 'message' => $message, 'next_action' => $next];
 
         return $result;
     }

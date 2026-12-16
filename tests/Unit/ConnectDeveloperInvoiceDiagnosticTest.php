@@ -16,6 +16,8 @@ final class ConnectDeveloperInvoiceDiagnosticTest extends TestCase
             $pending, $values
         ), true)['diagnostic'];
         $this->assertSame('dispatch_paused', $diagnostic([])['reason']);
+        $this->assertSame('taxnest', $diagnostic([])['source']);
+        $this->assertSame('unknown', $diagnostic(['status' => 'unrecognized'])['source']);
         $this->assertSame('unknown', $diagnostic(['status' => 'ims_local_accepted'])['reason']);
         $this->assertSame('ims_local_only', $diagnostic(['status' => 'ims_local_accepted', 'fiscal_number' => 'SYNTHETIC'])['reason']);
         $this->assertSame('central_confirmed', $diagnostic([
@@ -23,6 +25,9 @@ final class ConnectDeveloperInvoiceDiagnosticTest extends TestCase
         ])['reason']);
         $rejected = $diagnostic(['status' => 'ims_rejected', 'error' => 'Secret provider response']);
         $this->assertSame('ims_rejected', $rejected['reason']);
+        $this->assertSame('local_ims', $rejected['source']);
+        $this->assertSame('provider', $diagnostic(['status' => 'rejected', 'service' => 'fbr_di'])['source']);
+        $this->assertSame('pending', $diagnostic(['status' => 'verification_pending'])['source']);
         $this->assertStringNotContainsString('Secret provider response', json_encode($rejected));
         $this->assertSame('outcome_unverified', $diagnostic(['status' => 'verification_pending'])['reason']);
     }

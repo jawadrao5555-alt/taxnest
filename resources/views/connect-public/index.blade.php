@@ -60,6 +60,7 @@
         <section id="diagnostics" aria-labelledby="diagnostics-title">
             <h2 id="diagnostics-title">When an invoice does not go through</h2>
             <p>With approved branch access, use the read-only recovery request from your scoped guide. Send the original ID in <code>X-Connect-External-Invoice-Id</code> and add <code>X-Connect-Diagnostics: 1</code>. Keep the bearer key in the Authorization header on your server, never in a URL or this page.</p>
+            <p>The source field separates a confirmed TaxNest-side pause, an evidenced provider or local IMS result, and a pending or unknown outcome. A provider rejection does not by itself mean the developer caused it.</p>
             <dl>
                 <dt><strong>Dispatch paused or not recorded</strong></dt><dd>Ask the company owner to check branch setup and whether dispatch is enabled.</dd>
                 <dt><strong>Pending or unknown</strong></dt><dd>Check the same original later. Do not submit a replacement.</dd>

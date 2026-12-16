@@ -4,6 +4,11 @@ const root = 'https://taxnest.pk/api/connect/v1/production/';
 const services = new Set(['fbr_pos', 'fbr_di', 'pra_eims']);
 const actions = new Set(['guide', 'recover', 'receipt']);
 const safeTag = /^[a-zA-Z0-9_-]{1,45}$/;
+const sourceByReason = Object.freeze({
+    central_confirmed: 'provider', ims_local_only: 'local_ims', provider_accepted: 'provider',
+    provider_rejected: 'provider', ims_rejected: 'local_ims', dispatch_paused: 'taxnest',
+    not_dispatched: 'unknown', response_pending: 'pending', outcome_unverified: 'pending', unknown: 'unknown',
+});
 const nextActions = Object.freeze({
     central_confirmed: 'Use the saved original. Do not resubmit.',
     ims_local_only: 'Check the original for separate central confirmation. Do not resubmit.',
@@ -44,6 +49,20 @@ export async function checkProduction({service, action, externalId, key}, reques
     const summary = { service, action, http: response.status, ok: response.ok };
     const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!response.ok) {
+        if (action === 'recover') {
+            const details = {
+                401: ['check_key', 'request', 'Confirm your current branch key and Authorization header.'],
+                403: ['check_scope', 'unknown', 'Ask the owner to verify your approval and scope.'],
+                404: ['unavailable_in_scope', 'unknown', 'Verify the service and original ID with the owner.'],
+                409: ['reconcile_original', 'unknown', 'Reconcile the original; do not resubmit.'],
+                422: ['invalid_lookup', 'request', 'Check the original ID format and send one ID header.'],
+                429: ['rate_limited', 'request', 'Wait before another read. Do not submit again.'],
+            }[response.status];
+            if (details) {
+                const [reason, source, nextAction] = details;
+                summary.diagnostic = {reason, source, nextAction};
+            }
+        }
         await response.body?.cancel();
         return summary;
     }
@@ -65,7 +84,7 @@ export async function checkProduction({service, action, externalId, key}, reques
     summary.status = body.status;
     const reason = body.diagnostic?.reason;
     if (typeof reason === 'string' && Object.hasOwn(nextActions, reason)) {
-        summary.diagnostic = {reason, nextAction: nextActions[reason]};
+        summary.diagnostic = {reason, source: sourceByReason[reason], nextAction: nextActions[reason]};
     }
     if (typeof body.reported === 'boolean') summary.reported = body.reported;
     summary.fiscalNumberPresent = typeof body.fiscal_number === 'string' && body.fiscal_number.length > 0;

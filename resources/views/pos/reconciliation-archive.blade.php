@@ -19,17 +19,20 @@
                     <a class="underline" href="{{ route($archivePrefix.'.package.download', [$report->id, 'xlsx']) }}">Excel · XLSX</a>
                     <a class="underline" href="{{ route($archivePrefix.'.package.download', [$report->id, 'zip']) }}">ZIP</a>
                 </div>
+            @elseif(config('queue.default') === 'sync')
+                <p role="status">{{ __('pos_history.archive_package_no_worker') }}</p>
+            @elseif($report->package_status === 'revoked')
+                <p role="status">{{ __('pos_history.archive_package_failed') }}</p>
             @else
-                <p>{{ __('pos_history.archive_package_pending') }}</p>
                 @if($report->package_status === 'failed')
                     <p role="alert">{{ __('pos_history.archive_package_failed') }}</p>
+                @else
+                    <p>{{ __('pos_history.archive_package_pending') }}</p>
                 @endif
-                @if(config('queue.default') !== 'sync' && $report->package_status !== 'revoked')
-                    <form method="POST" action="{{ route($archivePrefix.'.package.prepare', $report->id) }}">
-                        @csrf
-                        <button class="rounded-lg bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.archive_package_prepare') }}</button>
-                    </form>
-                @endif
+                <form method="POST" action="{{ route($archivePrefix.'.package.prepare', $report->id) }}">
+                    @csrf
+                    <button class="rounded-lg bg-indigo-700 text-white px-4 py-2">{{ __('pos_history.archive_package_prepare') }}</button>
+                </form>
             @endif
             <details>
                 <summary>{{ __('pos_history.archive_parts') }}</summary>

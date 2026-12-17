@@ -17,4 +17,5 @@ return [
     'category_size' => 'Category / size', 'channel' => 'Sale ka zariya / bunyaad',
     'refund_note' => 'Credit note sales kam karta hai; is se cash wapsi ka saboot nahin milta. Majmooi totals se deleted bill restore nahin hota. Support-copy ki ijazat aur muddat pehle jaisi hain.',
     'detail_note' => 'Neeche charts aur invoice lists apni dikhai hui muddat ke dastiyab bill detail par hain. Gross analytics mein returns shamil nahin. Net raqam aur deleted sales ke totals upar milaan mein dekhein.',
+    'archive_package_no_worker' => 'Background worker ke baghair Excel aur ZIP tayyar nahin ho saktin. Mukammal CSV upar dastiyab hai.',
 ];

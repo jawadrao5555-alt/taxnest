@@ -525,6 +525,7 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertSame(206, $download->getStatusCode());
         $this->assertSame('bytes 1-15/'.$manifest['bytes'], $download->headers->get('Content-Range'));
         $this->assertSame('"'.$manifest['sha256'].'"', $download->getEtag());
+        $this->assertResumedDownloadBytes(fn () => $controller->downloadReconciliationArchive($id), $manifest['sha256']);
 
         (new \App\Jobs\BuildPosReconciliationPackage($id))->handle();
         $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
@@ -536,6 +537,12 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertSame('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $xlsx->headers->get('Content-Type'));
         $this->assertSame('application/zip', $zip->headers->get('Content-Type'));
         $this->assertSame('"'.$manifest['package_files']['xlsx']['sha256'].'"', $xlsx->getEtag());
+        foreach (['xlsx', 'zip'] as $format) {
+            $this->assertResumedDownloadBytes(
+                fn () => $controller->downloadReconciliationPackage($id, $format),
+                $manifest['package_files'][$format]['sha256'],
+            );
+        }
         if (class_exists(\ZipArchive::class)) {
             $package = new \ZipArchive();
             $this->assertTrue($package->open($zip->getFile()->getPathname()));
@@ -566,6 +573,35 @@ class PosFinancialHistoryTest extends TestCase
         Auth::guard('pos')->setUser(User::findOrFail($otherId));
         $this->expectException(\Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class);
         $controller->downloadReconciliationArchive($id);
+    }
+
+    private function assertResumedDownloadBytes(callable $download, string $sha256): void
+    {
+        $read = function (array $headers) use ($download): array {
+            $response = $download();
+            $response->prepare(Request::create('/file', 'GET', server: $headers));
+            ob_start();
+            try {
+                $response->sendContent();
+                return [$response, (string) ob_get_contents()];
+            } finally {
+                ob_end_clean();
+            }
+        };
+        $etag = '"'.$sha256.'"';
+        [$full, $original] = $read([]);
+        $this->assertSame(200, $full->getStatusCode());
+        $this->assertSame($etag, $full->getEtag());
+        $this->assertSame($sha256, hash('sha256', $original));
+        $cut = intdiv(strlen($original), 2);
+        $this->assertGreaterThan(0, $cut);
+        [$suffix, $resumed] = $read(['HTTP_RANGE' => 'bytes='.$cut.'-', 'HTTP_IF_RANGE' => $etag]);
+        $this->assertSame(206, $suffix->getStatusCode());
+        $this->assertSame('bytes '.$cut.'-'.(strlen($original) - 1).'/'.strlen($original), $suffix->headers->get('Content-Range'));
+        $this->assertSame($sha256, hash('sha256', substr($original, 0, $cut).$resumed));
+        [$stale, $replacement] = $read(['HTTP_RANGE' => 'bytes='.$cut.'-', 'HTTP_IF_RANGE' => '"different-export"']);
+        $this->assertSame(200, $stale->getStatusCode());
+        $this->assertSame($original, $replacement);
     }
 
     public function test_sales_archive_uses_the_same_exact_selected_rows_as_ordinary_scoped_sales_csv(): void

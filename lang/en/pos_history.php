@@ -33,4 +33,5 @@ return [
     'archive_package_pending' => 'CSV is ready. Excel and ZIP are built separately by the background worker.',
     'archive_package_failed' => 'Excel or ZIP could not be completed. The verified CSV remains available.',
     'archive_package_prepare' => 'Prepare Excel and ZIP',
+    'archive_package_no_worker' => 'Excel and ZIP preparation is unavailable without a background worker. The complete CSV is available above.',
 ];

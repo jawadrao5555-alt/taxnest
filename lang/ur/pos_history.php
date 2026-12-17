@@ -33,4 +33,5 @@ return [
     'archive_package_pending' => 'CSV تیار ہے۔ ایکسل اور ZIP بیک گراؤنڈ ورکر الگ تیار کرتا ہے۔',
     'archive_package_failed' => 'ایکسل یا ZIP مکمل نہیں ہو سکی۔ تصدیق شدہ CSV دستیاب ہے۔',
     'archive_package_prepare' => 'ایکسل اور ZIP تیار کریں',
+    'archive_package_no_worker' => 'بیک گراؤنڈ ورکر کے بغیر ایکسل اور ZIP تیار نہیں ہو سکتیں۔ مکمل CSV اوپر دستیاب ہے۔',
 ];

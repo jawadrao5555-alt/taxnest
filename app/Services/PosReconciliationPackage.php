@@ -14,14 +14,20 @@ final class PosReconciliationPackage
     public const LEASE_MINUTES = 15;
 
     /** Register one durable request. Replace only a retryable or abandoned request. */
-    public static function request(string $id, ?string $request = null): ?string
+    public static function request(string $id, ?string $request = null, bool $adoptLegacy = false): ?string
     {
         $request ??= (string) Str::uuid();
 
-        return DB::transaction(function () use ($id, $request) {
+        return DB::transaction(function () use ($id, $request, $adoptLegacy) {
             $row = self::open($id)->lockForUpdate()->first();
             if (!$row || in_array($row->package_status, ['ready', 'revoked'], true)) return null;
             if ($row->package_request_id === $request) return $request;
+            if ($adoptLegacy && $row->package_request_id === null && $row->package_status === 'building') {
+                // A pre-migration worker may still hold the old lease. Adopt
+                // its legacy job without stealing that specific attempt.
+                self::open($id)->update(['package_request_id' => $request]);
+                return $request;
+            }
             if (in_array($row->package_status, ['queued', 'building'], true) && self::secondsUntilStale($row) > 0) {
                 return null;
             }

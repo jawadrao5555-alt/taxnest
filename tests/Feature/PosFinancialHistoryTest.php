@@ -650,10 +650,11 @@ class PosFinancialHistoryTest extends TestCase
             'branch_id' => null, 'cashier_scope' => 'all', 'date_from' => '2024-01-01', 'date_to' => '2026-07-01',
             'tab' => 'combined', 'source_complete' => true, 'gap_count' => 0,
         ];
-        $prepare = function () use ($archive, $scope, $job): array {
+        $prepare = function (bool $schedule = true) use ($archive, $scope, $job): array {
             $id = $archive::capture($scope, [['Fictional report', 'Value'], ['A', 125.0]]);
             $this->assertFalse($archive::advance($id));
             $csv = file_get_contents($archive::file($id));
+            if (!$schedule) return [$id, null, $csv];
             $job::schedule($id);
             $record = DB::table($archive::TABLE)->where('id', $id)->first();
             $this->assertSame('queued', $record->package_status);
@@ -724,6 +725,23 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertDatabaseHas($archive::TABLE, ['id' => $retryId, 'package_status' => 'queued', 'package_request_id' => $replacement]);
         $worker();
         $verify($retryId, $retryCsv);
+
+        [$legacyId, , $legacyCsv] = $prepare(false);
+        $legacyLease = (string) \Illuminate\Support\Str::uuid();
+        DB::table($archive::TABLE)->where('id', $legacyId)->update([
+            'package_status' => 'building', 'package_lease' => $legacyLease, 'package_leased_at' => now(),
+        ]);
+        \Illuminate\Support\Facades\Bus::dispatch(new $job($legacyId)); // serialized without a request token
+        $legacyPayload = json_decode(DB::table('jobs')->value('payload'), true, flags: JSON_THROW_ON_ERROR);
+        $worker();
+        $this->assertDatabaseHas('jobs', ['queue' => 'archive-restart', 'attempts' => 1, 'reserved_at' => null]);
+        $this->assertDatabaseHas($archive::TABLE, [
+            'id' => $legacyId, 'package_status' => 'building', 'package_lease' => $legacyLease,
+            'package_request_id' => $legacyPayload['uuid'],
+        ]);
+        $this->travel(16)->minutes();
+        $worker();
+        $verify($legacyId, $legacyCsv);
     }
 
     private function assertResumedDownloadBytes(callable $download, string $sha256): void

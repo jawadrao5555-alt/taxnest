@@ -52,7 +52,8 @@ class BuildPosReconciliationPackage implements ShouldQueue
     public function handle(): void
     {
         // Queue payload UUID identifies older serialized commands too.
-        $owner = $this->requestId ?? PosReconciliationPackage::request($this->archiveId, $this->job?->uuid());
+        $legacy = $this->job?->uuid();
+        $owner = $this->requestId ?? PosReconciliationPackage::request($this->archiveId, $legacy, $legacy !== null);
         if ($owner === null) return;
         $retryIn = PosReconciliationPackage::build($this->archiveId, $owner, $this->attempts());
         if ($retryIn > 0) $this->release($retryIn);

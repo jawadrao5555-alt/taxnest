@@ -11,30 +11,82 @@ use ZipStream\ZipStream;
 /** Packages the already sealed accounting report; never reevaluates live bills. */
 final class PosReconciliationPackage
 {
-    /** Seconds to retry after another worker's lease, or 0 for a terminal attempt. */
-    public static function build(string $id): int
+    public const LEASE_MINUTES = 15;
+
+    /** Register one durable request. Replace only a retryable or abandoned request. */
+    public static function request(string $id, ?string $request = null): ?string
     {
-        $lease = (string) Str::uuid();
-        $job = DB::transaction(function () use ($id, $lease) {
-            $row = DB::table(PosReconciliationArchive::TABLE)->where('id', $id)->where('status', 'ready')
-                ->where('expires_at', '>', now())->lockForUpdate()->first();
+        $request ??= (string) Str::uuid();
+
+        return DB::transaction(function () use ($id, $request) {
+            $row = self::open($id)->lockForUpdate()->first();
             if (!$row || in_array($row->package_status, ['ready', 'revoked'], true)) return null;
-            if ($row->package_status === 'building' && $row->package_leased_at !== null) {
-                $leaseEnds = \Carbon\CarbonImmutable::parse($row->package_leased_at)->addMinutes(15);
-                if ($leaseEnds->isFuture()) {
-                    // A killed worker cannot mark the lease failed. Do not
-                    // consume its redelivery as a successful no-op.
-                    return max(1, $leaseEnds->getTimestamp() - now()->getTimestamp() + 1);
-                }
+            if ($row->package_request_id === $request) return $request;
+            if (in_array($row->package_status, ['queued', 'building'], true) && self::secondsUntilStale($row) > 0) {
+                return null;
             }
-            DB::table(PosReconciliationArchive::TABLE)->where('id', $id)->update([
-                'package_status' => 'building', 'package_lease' => $lease, 'package_leased_at' => now(), 'updated_at' => now(),
+            self::open($id)->update([
+                'package_status' => 'queued', 'package_request_id' => $request, 'package_attempt' => 0,
+                'package_lease' => null, 'package_leased_at' => now(), 'updated_at' => now(),
             ]);
 
-            return $row;
+            return $request;
         });
-        if (is_int($job)) return $job;
-        if (!$job) return 0;
+    }
+
+    /** Acquire an attempt-specific fence, return a retry delay, or discard an obsolete job. */
+    public static function claim(string $id, string $request, int $attempt): array|int|null
+    {
+        return DB::transaction(function () use ($id, $request, $attempt) {
+            $row = self::open($id)->lockForUpdate()->first();
+            if (!$row || $row->package_request_id !== $request || !in_array($row->package_status, ['queued', 'building', 'failed'], true)
+                || $attempt <= (int) $row->package_attempt) return null;
+            if ($row->package_status === 'building' && ($delay = self::secondsUntilStale($row)) > 0) return $delay;
+            $lease = (string) Str::uuid();
+            self::open($id)->update([
+                'package_status' => 'building', 'package_lease' => $lease, 'package_attempt' => $attempt,
+                'package_leased_at' => now(), 'updated_at' => now(),
+            ]);
+
+            return [$row, $lease];
+        });
+    }
+
+    /** Queued or abandoned work becomes retryable; never overwrite another request/attempt or sealed output. */
+    public static function failRequest(string $id, string $request, int $attempt): void
+    {
+        DB::transaction(function () use ($id, $request, $attempt) {
+            $row = self::open($id)->lockForUpdate()->first();
+            if (!$row || $row->package_request_id !== $request || (int) $row->package_attempt > $attempt
+                || !in_array($row->package_status, ['queued', 'building'], true)) return;
+            // An exhausted redelivery can run before the abandoned lease
+            // expires. Fence that request immediately; a late worker cannot publish.
+            self::open($id)->update([
+                'package_status' => 'failed', 'package_request_id' => null,
+                'package_lease' => null, 'package_leased_at' => null, 'updated_at' => now(),
+            ]);
+        });
+    }
+
+    private static function secondsUntilStale(object $row): int
+    {
+        if ($row->package_leased_at === null) return 0;
+        $until = \Carbon\CarbonImmutable::parse($row->package_leased_at)->addMinutes(self::LEASE_MINUTES);
+        return $until->isFuture() ? max(1, $until->getTimestamp() - now()->getTimestamp() + 1) : 0;
+    }
+
+    private static function open(string $id): \Illuminate\Database\Query\Builder
+    {
+        return DB::table(PosReconciliationArchive::TABLE)->where('id', $id)->where('status', 'ready')->where('expires_at', '>', now());
+    }
+
+    /** Seconds to retry after another attempt's lease, or 0 for a terminal attempt. */
+    public static function build(string $id, string $request, int $attempt): int
+    {
+        $claim = self::claim($id, $request, $attempt);
+        if (is_int($claim)) return $claim;
+        if ($claim === null) return 0;
+        [$job, $lease] = $claim;
         if (!PosReconciliationArchive::authorized($job)) {
             self::update($id, $lease, ['package_status' => 'revoked']);
             return 0;

@@ -24,7 +24,7 @@ class BuildPosReconciliationArchive implements ShouldQueue
             if ($more) {
                 self::dispatch($this->archiveId);
             } else {
-                BuildPosReconciliationPackage::dispatch($this->archiveId);
+                BuildPosReconciliationPackage::schedule($this->archiveId);
             }
         }
     }

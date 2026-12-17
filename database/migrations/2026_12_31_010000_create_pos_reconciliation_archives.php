@@ -33,6 +33,8 @@ return new class extends Migration {
             $table->json('parts')->nullable();
             $table->string('typed_sha256', 64)->nullable();
             $table->string('package_status', 16)->default('waiting');
+            $table->uuid('package_request_id')->nullable();
+            $table->unsignedSmallInteger('package_attempt')->default(0);
             $table->uuid('package_lease')->nullable();
             $table->timestamp('package_leased_at')->nullable();
             $table->json('package_files')->nullable();

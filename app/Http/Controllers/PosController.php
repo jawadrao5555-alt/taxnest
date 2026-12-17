@@ -7913,7 +7913,7 @@ class PosController extends Controller
         $this->scopedReconciliationArchive($archive);
         $more = \App\Services\PosReconciliationArchive::advance($archive);
         if (!$more && config('queue.default') !== 'sync') {
-            \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
+            \App\Jobs\BuildPosReconciliationPackage::schedule($archive);
         }
 
         return redirect()->route($this->archiveRoutePrefix().'.status', $archive);
@@ -7934,7 +7934,7 @@ class PosController extends Controller
         $report = $this->scopedReconciliationArchive($archive);
         abort_unless($report->status === 'ready', 409);
         if (config('queue.default') !== 'sync') {
-            \App\Jobs\BuildPosReconciliationPackage::dispatch($archive);
+            \App\Jobs\BuildPosReconciliationPackage::schedule($archive);
         }
 
         return redirect()->route($this->archiveRoutePrefix().'.status', $archive);

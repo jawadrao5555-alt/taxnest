@@ -573,32 +573,7 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertSame('"'.$manifest['sha256'].'"', $download->getEtag());
         $this->assertResumedDownloadBytes(fn () => $controller->downloadReconciliationArchive($id), $manifest['sha256']);
 
-        $abandonedLease = (string) \Illuminate\Support\Str::uuid();
-        DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)->update([
-            'package_status' => 'building', 'package_lease' => $abandonedLease, 'package_leased_at' => now(),
-        ]);
-        $redelivery = (new \App\Jobs\BuildPosReconciliationPackage($id))->withFakeQueueInteractions();
-        $redelivery->handle();
-        $redelivery->assertReleased();
-        $this->assertDatabaseHas(\App\Services\PosReconciliationArchive::TABLE, [
-            'id' => $id, 'package_status' => 'building', 'package_lease' => $abandonedLease,
-        ]);
-        $replacementLease = (string) \Illuminate\Support\Str::uuid();
-        DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)
-            ->update(['package_lease' => $replacementLease, 'package_leased_at' => now()->subMinutes(16)]);
-        $staleWrite = new \ReflectionMethod(\App\Services\PosReconciliationPackage::class, 'update');
-        $this->assertSame(0, $staleWrite->invoke(null, $id, $abandonedLease, ['package_status' => 'failed']));
-        $this->assertDatabaseHas(\App\Services\PosReconciliationArchive::TABLE, [
-            'id' => $id, 'package_status' => 'building', 'package_lease' => $replacementLease,
-        ]);
         (new \App\Jobs\BuildPosReconciliationPackage($id))->handle();
-        $package = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)->first();
-        $this->assertNotSame($abandonedLease, $package->package_lease);
-        (new \App\Jobs\BuildPosReconciliationPackage($id))->handle();
-        $this->assertDatabaseHas(\App\Services\PosReconciliationArchive::TABLE, [
-            'id' => $id, 'package_status' => 'ready', 'package_lease' => $package->package_lease,
-            'package_files' => $package->package_files,
-        ]);
         $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
         $this->assertSame('ready', $manifest['package_status']);
         $this->assertGreaterThan(0, $manifest['package_files']['xlsx']['bytes']);
@@ -644,6 +619,111 @@ class PosFinancialHistoryTest extends TestCase
         Auth::guard('pos')->setUser(User::findOrFail($otherId));
         $this->expectException(\Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class);
         $controller->downloadReconciliationArchive($id);
+    }
+
+    public function test_database_worker_recovers_abandoned_archive_package_and_fences_exhaustion(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        Schema::create('jobs', function (Blueprint $table) {
+            $table->bigIncrements('id');
+            $table->string('queue')->index();
+            $table->longText('payload');
+            $table->unsignedTinyInteger('attempts');
+            $table->unsignedInteger('reserved_at')->nullable();
+            $table->unsignedInteger('available_at');
+            $table->unsignedInteger('created_at');
+        });
+        config(['queue.default' => 'database', 'queue.connections.database.queue' => 'archive-restart',
+            'queue.connections.database.retry_after' => 360, 'queue.connections.database.after_commit' => false,
+            'queue.failed.driver' => 'null']);
+        $archive = \App\Services\PosReconciliationArchive::class;
+        $packages = \App\Services\PosReconciliationPackage::class;
+        $job = \App\Jobs\BuildPosReconciliationPackage::class;
+        $company = $this->makeCompany(['is_internal_account' => true]);
+        $owner = $this->makePosUser($company);
+        $owner->pos_billing_scope = 'both';
+        $owner->save();
+        $scope = [
+            'company_id' => $company, 'actor_id' => $owner->id,
+            'scope_key' => $archive::scopeKey(\App\Models\Company::findOrFail($company), $owner, null),
+            'branch_id' => null, 'cashier_scope' => 'all', 'date_from' => '2024-01-01', 'date_to' => '2026-07-01',
+            'tab' => 'combined', 'source_complete' => true, 'gap_count' => 0,
+        ];
+        $prepare = function () use ($archive, $scope, $job): array {
+            $id = $archive::capture($scope, [['Fictional report', 'Value'], ['A', 125.0]]);
+            $this->assertFalse($archive::advance($id));
+            $csv = file_get_contents($archive::file($id));
+            $job::schedule($id);
+            $record = DB::table($archive::TABLE)->where('id', $id)->first();
+            $this->assertSame('queued', $record->package_status);
+            $this->assertNotNull($record->package_request_id);
+            return [$id, $record->package_request_id, $csv];
+        };
+        $worker = fn () => \Illuminate\Support\Facades\Artisan::call('queue:work', [
+            'connection' => 'database', '--queue' => 'archive-restart', '--once' => true, '--sleep' => 0,
+        ]);
+        $verify = function (string $id, string $csv) use ($archive): void {
+            $meta = DB::table($archive::TABLE)->where('id', $id)->first();
+            $this->assertSame('ready', $meta->package_status);
+            $this->assertSame(hash('sha256', $csv), $meta->sha256);
+            $this->assertSame($csv, file_get_contents($archive::file($id)));
+            $files = json_decode($meta->package_files, true, flags: JSON_THROW_ON_ERROR);
+            $dir = \Illuminate\Support\Facades\Storage::disk('local')->path($archive::packageDirectory($id, $meta->package_lease));
+            foreach (['xlsx', 'zip'] as $format) {
+                $path = $dir.'/reconciliation.'.$format;
+                $this->assertSame($files[$format]['bytes'], filesize($path));
+                $this->assertSame($files[$format]['sha256'], hash_file('sha256', $path));
+            }
+            $zip = new \ZipArchive();
+            $this->assertTrue($zip->open($dir.'/reconciliation.zip'));
+            try {
+                $this->assertSame($csv, $zip->getFromName('reconciliation.csv'));
+                $this->assertSame(file_get_contents($dir.'/reconciliation.xlsx'), $zip->getFromName('reconciliation.xlsx'));
+            } finally {
+                $zip->close();
+            }
+        };
+
+        [$id, $request, $csv] = $prepare();
+        $job::schedule($id);
+        $this->assertDatabaseCount('jobs', 1);
+        $dead = app('queue')->connection('database')->pop('archive-restart');
+        $this->assertSame(1, $dead->attempts());
+        [, $oldLease] = $packages::claim($id, $request, $dead->attempts());
+        // Abandon real database reservation and persisted lease without ack or
+        // exception callback, as if the first worker was killed after its claim.
+        $this->travel(361)->seconds();
+        $worker();
+        $this->assertDatabaseHas('jobs', ['queue' => 'archive-restart', 'attempts' => 2, 'reserved_at' => null]);
+        $this->assertDatabaseHas($archive::TABLE, ['id' => $id, 'package_lease' => $oldLease, 'package_status' => 'building']);
+        $this->travel(16)->minutes();
+        $worker();
+        $this->assertDatabaseCount('jobs', 0);
+        $verify($id, $csv);
+
+        [$retryId, $oldRequest, $retryCsv] = $prepare();
+        $last = app('queue')->connection('database')->pop('archive-restart');
+        $budget = (new $job($retryId, $oldRequest))->tries;
+        // Simulate earlier lost reservations and strand the last attempt.
+        DB::table('jobs')->where('id', $last->getJobId())->update(['attempts' => $budget]);
+        [, $lastLease] = $packages::claim($retryId, $oldRequest, $budget);
+        $this->travel(361)->seconds();
+        $worker();
+        $this->assertDatabaseCount('jobs', 0);
+        $this->assertDatabaseHas($archive::TABLE, [
+            'id' => $retryId, 'status' => 'ready', 'package_status' => 'failed',
+            'package_request_id' => null, 'package_lease' => null, 'sha256' => hash('sha256', $retryCsv),
+        ]);
+        $fence = new \ReflectionMethod($packages, 'update');
+        $this->assertSame(0, $fence->invoke(null, $retryId, $lastLease, ['package_status' => 'ready']));
+        $job::schedule($retryId);
+        $replacement = DB::table($archive::TABLE)->where('id', $retryId)->value('package_request_id');
+        $this->assertNotSame($oldRequest, $replacement);
+        $packages::failRequest($retryId, $oldRequest, $budget + 1);
+        $this->assertDatabaseHas($archive::TABLE, ['id' => $retryId, 'package_status' => 'queued', 'package_request_id' => $replacement]);
+        $worker();
+        $verify($retryId, $retryCsv);
     }
 
     private function assertResumedDownloadBytes(callable $download, string $sha256): void

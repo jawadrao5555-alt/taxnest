@@ -158,7 +158,9 @@
         @endforeach
     </table>
     <table class="totals" style="width:100%">
-        @if($order->payment_method)
+        @if($order->online_payment_awaited_at ?? null)
+        <tr><td>Payment method</td><td style="text-align:right">{{ __('pos.proof_online_method') }}</td></tr>
+        @elseif($order->payment_method)
         <tr><td>Payment method</td><td style="text-align:right">{{ in_array($order->payment_method, ['card', 'debit_card', 'credit_card'], true) ? 'CARD' : strtoupper(str_replace('_', ' ', $order->payment_method)) }}</td></tr>
         @endif
         <tr><td>{{ __('pos.receipt_total') }}</td><td style="text-align:right">Rs {{ number_format((float)$order->subtotal, 0) }}</td></tr>

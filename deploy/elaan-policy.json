@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "3e863309fb64f044f11b8ef2deafedaac51c42bc",
-  "reason": "Dependency-only Symfony security maintenance. Keep customer publication deferred."
+  "base": "655732390fab73f70c2dae02fba1d7d78f506e24",
+  "reason": "Defer targeted Restaurant POS announcement until protected deployment and both proof-print directions are verified."
 }

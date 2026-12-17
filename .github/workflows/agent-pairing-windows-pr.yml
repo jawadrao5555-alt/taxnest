@@ -50,6 +50,34 @@ jobs:
         run: node --test pra-agent/test/company-pairing.test.js pra-agent/test/renderer-buttons.test.js pra-agent/test/release-manifest.test.js pra-agent/test/diagnostic-buffer.test.js pra-agent/test/agent-diagnostic-heartbeat.test.js pra-agent/test/pr-package-evidence.test.js
       - name: Verify locked packaging dependencies against ASAR and Windows paths
         run: node --test pra-agent/test/packaging-glob-compat.test.js
+      # Isolate Windows provider cold-start from the unchanged native monitor test.
+      - name: Initialize the disposable Windows print evidence providers
+        shell: powershell
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Measure-Provider([string]$Label, [scriptblock]$Probe) {
+            $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
+            try {
+              & $Probe | Out-Null
+            } finally {
+              Write-Host "$Label took $($elapsed.ElapsedMilliseconds) ms"
+            }
+          }
+          Measure-Provider 'Print queue CIM provider' {
+            Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxNest-%'" -OperationTimeoutSec 30
+          }
+          Measure-Provider 'Printer inventory CIM provider' {
+            Get-CimInstance -ClassName Win32_Printer -OperationTimeoutSec 30 | Select-Object -First 100
+          }
+          try {
+            Measure-Provider 'PrintService event metadata' {
+              Get-WinEvent -ListLog 'Microsoft-Windows-PrintService/Operational'
+            }
+          } catch {
+            # The runtime supports an unavailable or disabled history channel.
+            Write-Host 'PrintService event metadata unavailable; continuing to native assertions.'
+          }
       - name: Check the Windows print monitor against the runner spooler without printing
         run: node --test pra-agent/test/windows-print-monitor.test.js
       - name: Build actual disposable Windows installer and portable package; publish never

@@ -284,6 +284,9 @@ Route::get('/api/app-version', function () {
 })->name('api.app-version');
 Route::get('/download/agent', [\App\Http\Controllers\AgentManagementController::class, 'downloadAgent'])->name('public.agent.download');
 
+Route::post('/api/download-publication/v1/agent', \App\Http\Controllers\AgentDownloadRefreshController::class)
+    ->middleware('throttle:15,1')->withoutMiddleware($statelessMachine);
+
 // Urdu tutorial video library (owner request, 2 Aug 2026) — public page,
 // linked from the marketing top nav. In-app twin lives at /pos/tutorials.
 Route::get('/tutorials', [\App\Http\Controllers\TutorialController::class, 'publicIndex'])->name('tutorials.page');

@@ -106,11 +106,38 @@ class GitHubActionsOidcVerifierTest extends TestCase
         ];
     }
 
+    public function test_download_refresh_identity_is_not_an_approval_identity(): void
+    {
+        $repo = config('deployment_approval.repository');
+        $token = $this->tokenWithClaims([
+            'aud' => 'taxnest-agent-download-refresh',
+            'sub' => 'repo:'.$repo.':ref:refs/heads/main',
+            'event_name' => 'workflow_run',
+            'workflow_ref' => $repo.'/.github/workflows/refresh-agent-download.yml@refs/heads/main',
+        ]);
+        $verifier = app(GitHubActionsOidcVerifier::class);
+        $request = fn ($bearer) => Request::create('/', 'POST', [], [], [], ['HTTP_AUTHORIZATION' => 'Bearer '.$bearer]);
+        $this->assertSame($repo, $verifier->verifyAgentDownloadRefresh($request($token))['repository']);
+        try {
+            $verifier->verifyAgentDownloadRefresh($request($this->token));
+            $this->fail('Relay credential must not be accepted for refresh.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $verifier->verify($request($token), 'owner-merge-and-deploy.yml');
+    }
+
     private function tokenWithClaim(string $claim, mixed $value): string
+    {
+        return $this->tokenWithClaims([$claim => $value]);
+    }
+
+    private function tokenWithClaims(array $overrides): string
     {
         $parts = explode('.', $this->token);
         $claims = json_decode(base64_decode(strtr($parts[1], '-_', '+/')), true, 512, JSON_THROW_ON_ERROR);
-        $claims[$claim] = $value;
+        $claims = array_replace($claims, $overrides);
         $payload = $this->base64url(json_encode($claims, JSON_THROW_ON_ERROR));
         $input = $parts[0].'.'.$payload;
         // The verifier must reject identity changes even when the signature is valid.

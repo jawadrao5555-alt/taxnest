@@ -13,6 +13,25 @@ class GitHubActionsOidcVerifier
 {
     public function verify(Request $request, string $expectedWorkflow): array
     {
+        $allowedWorkflow = config('deployment_approval.allowed_workflow_refs')[$expectedWorkflow] ?? null;
+        return $this->verifyIdentity(
+            $request, $allowedWorkflow, (string) config('deployment_approval.oidc_audience'),
+            $expectedWorkflow === 'approval-dispatch.yml' ? ['schedule', 'workflow_dispatch'] : ['workflow_dispatch']
+        );
+    }
+
+    public function verifyAgentDownloadRefresh(Request $request): array
+    {
+        $repo = (string) config('deployment_approval.repository');
+        return $this->verifyIdentity(
+            $request, $repo.'/.github/workflows/refresh-agent-download.yml@refs/heads/main',
+            'taxnest-agent-download-refresh', ['workflow_run'], 'repo:'.$repo.':ref:refs/heads/main'
+        );
+    }
+
+    private function verifyIdentity(
+        Request $request, ?string $allowedWorkflow, string $audience, array $events, ?string $subject = null
+    ): array {
         $token = preg_replace('/^Bearer\s+/i', '', (string) $request->header('Authorization'));
         $parts = explode('.', $token);
 
@@ -40,13 +59,12 @@ class GitHubActionsOidcVerifier
 
         $now = time();
         $audiences = (array) ($claims['aud'] ?? []);
-        $allowedWorkflow = config('deployment_approval.allowed_workflow_refs')[$expectedWorkflow] ?? null;
-
         if (
             !is_string($allowedWorkflow)
             || $allowedWorkflow === ''
             || ($claims['iss'] ?? null) !== config('deployment_approval.oidc_issuer')
-            || !in_array(config('deployment_approval.oidc_audience'), $audiences, true)
+            || !in_array($audience, $audiences, true)
+            || ($subject !== null && ($audiences !== [$audience] || ($claims['sub'] ?? null) !== $subject))
             || !is_numeric($claims['exp'] ?? null)
             || !is_numeric($claims['nbf'] ?? null)
             || !is_numeric($claims['iat'] ?? null)
@@ -61,8 +79,7 @@ class GitHubActionsOidcVerifier
             || ($claims['ref'] ?? null) !== 'refs/heads/main'
             || ($claims['workflow_ref'] ?? null) !== $allowedWorkflow
             || !preg_match('/^[0-9a-f]{40}$/i', (string) ($claims['workflow_sha'] ?? ''))
-            || !in_array(($claims['event_name'] ?? null), $expectedWorkflow === 'approval-dispatch.yml'
-                ? ['schedule', 'workflow_dispatch'] : ['workflow_dispatch'], true)
+            || !in_array(($claims['event_name'] ?? null), $events, true)
         ) {
             abort(403, 'OIDC workflow identity is not allowed.');
         }

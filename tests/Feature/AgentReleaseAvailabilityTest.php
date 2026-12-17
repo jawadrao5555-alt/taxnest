@@ -12,8 +12,71 @@ class AgentReleaseAvailabilityTest extends TestCase
     protected function tearDown(): void
     {
         Cache::forget('taxnest_agent_latest_release');
+        Cache::forget('taxnest_agent_latest_release:generation');
         Http::clearResolvedInstance('http');
         parent::tearDown();
+    }
+
+    public function test_refresh_is_default_off_and_rejects_unauthenticated_calls(): void
+    {
+        Http::fake();
+        $uri = '/api/download-publication/v1/agent';
+        $this->postJson($uri)->assertNotFound();
+        config(['agent_download_refresh.enabled' => true]);
+        $this->postJson($uri)->assertUnauthorized();
+        Http::assertNothingSent();
+    }
+
+    public function test_refresh_promotes_only_the_exact_verified_release_without_old_cache_race(): void
+    {
+        config(['agent_download_refresh.enabled' => true]);
+        $this->mock(\App\Services\GitHubActionsOidcVerifier::class, function ($mock) {
+            $mock->shouldReceive('verifyAgentDownloadRefresh')->times(4)->andReturn([]);
+        });
+        $version = '1.13.23';
+        $source = str_repeat('a', 40);
+        $exe = "TaxNest-Agent-Setup-{$version}.exe";
+        $zip = 'TaxNest-PRA-Agent-Windows.zip';
+        $repo = 'jawadrao5555-alt/taxnest';
+        $prefix = "https://github.com/{$repo}/releases/download/v{$version}/";
+        $assets = [
+            ['name' => $exe, 'size' => 10, 'sha256' => str_repeat('b', 64)],
+            ['name' => $zip, 'size' => 20, 'sha256' => str_repeat('c', 64)],
+        ];
+        $meta = array_map(static fn ($item) => [
+            'name' => $item['name'], 'size' => $item['size'], 'digest' => 'sha256:'.$item['sha256'],
+            'browser_download_url' => $prefix.$item['name'],
+        ], $assets);
+        $meta[] = ['name' => 'release-manifest.json', 'browser_download_url' => $prefix.'release-manifest.json', 'size' => 100];
+        Http::fake([
+            "https://api.github.com/repos/{$repo}/releases/latest" => Http::response(['tag_name' => 'v'.$version, 'assets' => $meta]),
+            $prefix.'release-manifest.json' => Http::response([
+                'schema_version' => 1, 'product' => 'taxnest-pra-agent', 'version' => $version,
+                'source_sha' => $source, 'build_sha' => $source, 'assets' => $assets,
+                'compatibility' => ['min_agent_version' => '1.3.0', 'max_agent_version' => '2.99.99'],
+            ]),
+            '*' => Http::response([], 404),
+        ]);
+        $old = ['tag' => 'v1.13.22', 'version' => '1.13.22', 'source_sha' => str_repeat('e', 40), 'available' => true];
+        Cache::put('taxnest_agent_latest_release', $old, 600);
+        $uri = '/api/download-publication/v1/agent';
+        $this->postJson($uri, ['version' => $version, 'source_sha' => str_repeat('d', 40)])
+            ->assertStatus(503)->assertJsonPath('refreshed', false);
+        $this->assertSame($old, AgentManagementController::latestReleaseInfo());
+
+        $this->postJson($uri, ['version' => $version, 'source_sha' => $source])->assertOk();
+        Cache::put('taxnest_agent_latest_release', $old, 600); // delayed old-generation cache fill
+        foreach (['exe' => $assets[0], 'zip' => $assets[1]] as $type => $asset) {
+            $this->get(route('public.agent.download', ['type' => $type]))
+                ->assertRedirect($prefix.$asset['name'])
+                ->assertHeader('X-Agent-Version', $version)->assertHeader('X-Agent-SHA256', $asset['sha256']);
+        }
+
+        $requests = Http::recorded()->count();
+        $this->postJson($uri, ['version' => $version, 'source_sha' => $source])->assertOk();
+        $this->travel(601)->seconds();
+        $this->postJson($uri, ['version' => '1.13.22', 'source_sha' => $old['source_sha']])->assertStatus(503);
+        Http::assertSentCount($requests); // Exact replay and expired-cache downgrade do not re-query.
     }
 
     public function test_current_release_without_manifest_is_not_advertised_as_an_update(): void

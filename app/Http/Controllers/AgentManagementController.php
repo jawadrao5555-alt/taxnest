@@ -259,91 +259,153 @@ class AgentManagementController extends Controller
         return $repo;
     }
 
+    private const RELEASE_CACHE_KEY = 'taxnest_agent_latest_release';
+
+    private static function releaseCacheKey(): string
+    {
+        $key = self::RELEASE_CACHE_KEY;
+        // Off means the exact pre-existing read/cache path.
+        if (!config('agent_download_refresh.enabled')) {
+            return $key;
+        }
+        $marker = \Illuminate\Support\Facades\Cache::get($key.':generation');
+        $generation = is_array($marker) ? ($marker['key'] ?? null) : null;
+        return is_string($generation) && preg_match('/^[a-f0-9]{32}$/D', $generation)
+            ? $key.':'.$generation : $key;
+    }
+
     public static function latestReleaseInfo(): array
     {
-        return \Illuminate\Support\Facades\Cache::remember('taxnest_agent_latest_release', 600, function () {
-            $candidates = [];
+        return \Illuminate\Support\Facades\Cache::remember(self::releaseCacheKey(), 600, fn () => self::readReleaseInfo());
+    }
 
-            // Release assets historically lived in both the public
-            // releases-only repository and this repository. A release API
-            // listing is only an inventory, not integrity provenance: every
-            // candidate must carry a validated canonical manifest. Do not
-            // fall back to a smaller/older release if the newest is malformed;
-            // a shop needs an explicit unavailable result, not a fake update.
-            foreach (array_unique([self::releaseRepo(), 'jawadrao5555-alt/taxnest']) as $repo) {
-                try {
-                    $resp = \Illuminate\Support\Facades\Http::timeout(6)
-                        ->withHeaders(['Accept' => 'application/vnd.github+json', 'User-Agent' => 'TaxNest'])
-                        ->get('https://api.github.com/repos/' . $repo . '/releases/latest');
-                    $tag = (string) $resp->json('tag_name', '');
-                    $version = \App\Services\AgentReleaseManifest::versionFromTag($tag);
-                    if (!$resp->successful() || $version === null) {
-                        continue;
-                    }
-                    $assets = collect($resp->json('assets', []))->map(fn($a) => [
-                        'name' => $a['name'] ?? null,
-                        'url' => $a['browser_download_url'] ?? null,
-                        'size' => isset($a['size']) ? (int) $a['size'] : -1,
-                        'digest' => $a['digest'] ?? null,
-                    ])->values()->all();
-                    $manifestAssets = array_values(array_filter($assets, fn ($asset) => ($asset['name'] ?? null) === \App\Services\AgentReleaseManifest::ASSET_NAME));
-                    $manifest = null;
-                    $reason = count($manifestAssets) === 1 ? 'manifest_invalid' : 'manifest_missing_or_ambiguous';
-                    if (count($manifestAssets) === 1) {
-                        $manifestResponse = \Illuminate\Support\Facades\Http::timeout(6)
-                            ->withHeaders(['Accept' => 'application/json', 'User-Agent' => 'TaxNest'])
-                            ->get($manifestAssets[0]['url']);
-                        if ($manifestResponse->successful() && is_array($manifestResponse->json())) {
-                            $manifest = $manifestResponse->json();
-                        } else {
-                            $reason = 'manifest_unreadable';
-                        }
-                    }
-                    $validated = is_array($manifest)
-                        ? \App\Services\AgentReleaseManifest::validate($manifest, $tag, $repo, $assets)
-                        : null;
-                    $candidates[] = [
-                        'repo' => $repo,
-                        'tag' => $tag,
-                        'version' => $version,
-                        'validated' => $validated,
-                        'reason' => $validated ? null : $reason,
-                    ];
-                } catch (\Throwable $e) {
-                    // Never advertise an unchecked mirror when the release
-                    // host/API is unavailable.
+    /**
+     * Refresh only from independently verified public release inventory.
+     * Generation-specific keys prevent an old in-flight cache miss from
+     * overwriting the new version after the pointer changes.
+     */
+    public static function refreshPublishedRelease(string $version, string $source): bool
+    {
+        if (!config('agent_download_refresh.enabled')) {
+            return false;
+        }
+        return \Illuminate\Support\Facades\Cache::lock(self::RELEASE_CACHE_KEY.':refresh', 90)->get(
+            static function () use ($version, $source): bool {
+                $key = self::RELEASE_CACHE_KEY;
+                $prior = \Illuminate\Support\Facades\Cache::get($key.':generation');
+                if (is_array($prior) && isset($prior['version'], $prior['source']) &&
+                    (version_compare($prior['version'], $version, '>')
+                    || ($prior['version'] === $version && $prior['source'] !== $source))) {
+                    return false;
                 }
-            }
+                $cache = \Illuminate\Support\Facades\Cache::get(self::releaseCacheKey());
+                $matches = static fn (array $release): bool => ($release['available'] ?? false) === true
+                    && ($release['version'] ?? null) === $version && ($release['source_sha'] ?? null) === $source;
+                if (is_array($cache) && $matches($cache)) {
+                    return true; // Idempotent exact replay does not extend the TTL or fetch again.
+                }
+                if (is_array($cache) && ($cache['available'] ?? false) === true && isset($cache['version'])
+                    && version_compare($cache['version'], $version, '>=')) {
+                    return false; // Old notifications or conflicting same-version candidates cannot replace it.
+                }
+                $release = self::readReleaseInfo();
+                if (!$matches($release)) {
+                    return false;
+                }
 
-            if ($candidates === []) {
-                return ['tag' => null, 'assets' => [], 'available' => false, 'reason' => 'release_unavailable'];
+                $generation = bin2hex(random_bytes(16));
+                return \Illuminate\Support\Facades\Cache::put($key.':'.$generation, $release, 600)
+                    && \Illuminate\Support\Facades\Cache::forever($key.':generation', [
+                        'key' => $generation, 'version' => $version, 'source' => $source,
+                    ]);
             }
-            usort($candidates, fn ($a, $b) => version_compare($b['version'], $a['version']));
-            $newestVersion = $candidates[0]['version'];
-            $newest = array_values(array_filter($candidates, fn ($candidate) => $candidate['version'] === $newestVersion));
-            $valid = array_values(array_filter($newest, fn ($candidate) => is_array($candidate['validated'])));
-            if ($valid === []) {
-                return [
-                    'tag' => $newest[0]['tag'],
-                    'assets' => [],
-                    'available' => false,
-                    'reason' => $newest[0]['reason'] ?? 'manifest_invalid',
+        );
+    }
+
+    private static function readReleaseInfo(): array
+    {
+        $candidates = [];
+
+        // Release assets historically lived in both the public
+        // releases-only repository and this repository. A release API
+        // listing is only an inventory, not integrity provenance: every
+        // candidate must carry a validated canonical manifest. Do not
+        // fall back to a smaller/older release if the newest is malformed;
+        // a shop needs an explicit unavailable result, not a fake update.
+        foreach (array_unique([self::releaseRepo(), 'jawadrao5555-alt/taxnest']) as $repo) {
+            try {
+                $resp = \Illuminate\Support\Facades\Http::timeout(6)
+                    ->withHeaders(['Accept' => 'application/vnd.github+json', 'User-Agent' => 'TaxNest'])
+                    ->get('https://api.github.com/repos/' . $repo . '/releases/latest');
+                $tag = (string) $resp->json('tag_name', '');
+                $version = \App\Services\AgentReleaseManifest::versionFromTag($tag);
+                if (!$resp->successful() || $version === null) {
+                    continue;
+                }
+                $assets = collect($resp->json('assets', []))->map(fn($a) => [
+                    'name' => $a['name'] ?? null,
+                    'url' => $a['browser_download_url'] ?? null,
+                    'size' => isset($a['size']) ? (int) $a['size'] : -1,
+                    'digest' => $a['digest'] ?? null,
+                ])->values()->all();
+                $manifestAssets = array_values(array_filter($assets, fn ($asset) => ($asset['name'] ?? null) === \App\Services\AgentReleaseManifest::ASSET_NAME));
+                $manifest = null;
+                $reason = count($manifestAssets) === 1 ? 'manifest_invalid' : 'manifest_missing_or_ambiguous';
+                $manifestUrl = 'https://github.com/'.$repo.'/releases/download/'.rawurlencode($tag).'/'.\App\Services\AgentReleaseManifest::ASSET_NAME;
+                if (count($manifestAssets) === 1 && ($manifestAssets[0]['url'] ?? null) === $manifestUrl) {
+                    $manifestResponse = \Illuminate\Support\Facades\Http::timeout(6)
+                        ->withHeaders(['Accept' => 'application/json', 'User-Agent' => 'TaxNest'])
+                        ->get($manifestAssets[0]['url']);
+                    if ($manifestResponse->successful() && is_array($manifestResponse->json())) {
+                        $manifest = $manifestResponse->json();
+                    } else {
+                        $reason = 'manifest_unreadable';
+                    }
+                }
+                $validated = is_array($manifest)
+                    ? \App\Services\AgentReleaseManifest::validate($manifest, $tag, $repo, $assets)
+                    : null;
+                $candidates[] = [
+                    'repo' => $repo,
+                    'tag' => $tag,
+                    'version' => $version,
+                    'validated' => $validated,
+                    'reason' => $validated ? null : $reason,
                 ];
+            } catch (\Throwable $e) {
+                // Never advertise an unchecked mirror when the release
+                // host/API is unavailable.
             }
+        }
 
-            $release = $valid[0]['validated'];
-            // Retain a validated matching legacy mirror only. Agent <1.7.0
-            // pins this hostname, so an unchecked URL rewrite would bypass
-            // the manifest control exactly where backward compatibility is
-            // most fragile.
-            $legacy = collect($valid)->first(fn ($candidate) => $candidate['repo'] === 'jawadrao5555-alt/taxnest');
-            if ($legacy) {
-                $release['legacy_zip'] = $legacy['validated']['zip'];
-            }
-            $release['available'] = true;
-            $release['reason'] = null;
-            return $release;
-        });
+        if ($candidates === []) {
+            return ['tag' => null, 'assets' => [], 'available' => false, 'reason' => 'release_unavailable'];
+        }
+        usort($candidates, fn ($a, $b) => version_compare($b['version'], $a['version']));
+        $newestVersion = $candidates[0]['version'];
+        $newest = array_values(array_filter($candidates, fn ($candidate) => $candidate['version'] === $newestVersion));
+        $valid = array_values(array_filter($newest, fn ($candidate) => is_array($candidate['validated'])));
+        if ($valid === []) {
+            return [
+                'tag' => $newest[0]['tag'],
+                'assets' => [],
+                'available' => false,
+                'reason' => $newest[0]['reason'] ?? 'manifest_invalid',
+            ];
+        }
+
+        $release = $valid[0]['validated'];
+        // Retain a validated matching legacy mirror only. Agent <1.7.0
+        // pins this hostname, so an unchecked URL rewrite would bypass
+        // the manifest control exactly where backward compatibility is
+        // most fragile.
+        $legacy = collect($valid)->first(fn ($candidate) => $candidate['repo'] === 'jawadrao5555-alt/taxnest');
+        if ($legacy) {
+            $release['legacy_zip'] = $legacy['validated']['zip'];
+        }
+        $release['available'] = true;
+        $release['reason'] = null;
+        return $release;
     }
 
     public function downloadAgent(\Illuminate\Http\Request $request)

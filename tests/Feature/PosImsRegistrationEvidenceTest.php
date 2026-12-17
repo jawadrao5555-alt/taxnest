@@ -227,6 +227,24 @@ class PosImsRegistrationEvidenceTest extends TestCase
         $this->assertNull($this->feePreview(2, '203987')); // Unbounded import is not current review authority.
     }
 
+    public function test_fee_preview_rejects_a_misbound_scope_and_never_derives_fee_from_income_tax(): void
+    {
+        $this->enableRevocations();
+        $window = ['effective_until_utc' => '2026-12-06 00:00:00'];
+        // Even an internally consistent registration hash cannot make a
+        // branch owned by another tenant available to the requested company.
+        $misbound = $this->binding(3);
+        $this->record($misbound, Evidence::TIER1_POS_FEE, false, $window);
+        $this->assertNull($this->feePreview(3));
+        $this->assertNull($this->feePreview(3, company: 2));
+
+        $incomeOnly = $this->binding();
+        $this->record($incomeOnly, Evidence::INCOME_TAX_REPORTING, true, $window);
+        $this->assertSame(['income_tax_reporting' => true, 'tier1_pos_fee' => null], $this->read());
+        $this->assertNull($this->feePreview());
+        $this->assertNull($this->feePreview(pos: '0203986'));
+    }
+
     public function test_rollback_refuses_to_remove_existing_review_evidence(): void
     {
         $this->binding();

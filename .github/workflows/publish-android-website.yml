@@ -101,7 +101,7 @@ jobs:
             bearer="$(token)"
             echo "::add-mask::$bearer"
             curl --fail-with-body --silent --show-error --retry 3 --max-time 90 --request PUT \
-              -H "Authorization: Bearer $bearer" -H 'Content-Type: application/vnd.android.package-archive' \
+              -H "Authorization: Bearer $bearer" -H 'Content-Type: application/vnd.android.package-archive' -H 'Accept: application/json' \
               -H "X-APK-SHA256: $sha256" -H "X-APK-Version: $version" -H "X-APK-Version-Code: $code" \
               --data-binary "@$directory/$name" "$api/stage/$app" \
               | jq -e --arg sha "$sha256" '.sha256 == $sha and (.status == "staged" or .status == "already_staged")' >/dev/null
@@ -109,7 +109,7 @@ jobs:
           bearer="$(token)"
           echo "::add-mask::$bearer"
           batch="$(curl --fail-with-body --silent --show-error --retry 3 --max-time 90 \
-            -H "Authorization: Bearer $bearer" -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer $bearer" -H 'Content-Type: application/json' -H 'Accept: application/json' \
             --data-binary "@$directory/activate.json" "$api/activate" \
             | jq -er 'select(.status == "published" or .status == "already_current") | .batch | select(test("^[a-f0-9]{64}$"))')"
           while IFS=$'\t' read -r app name version code sha256; do

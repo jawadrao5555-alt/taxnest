@@ -63,6 +63,17 @@ final class AtomicAndroidWebsitePublicationTest extends TestCase
         $this->assertSame('published', $old['status']);
         $second = $this->fleet('1.2.0', 12);
         foreach (array_slice($second, 0, 6, true) as $app => $entry) $this->upload($app, $entry);
+        $interrupted = fopen('php://temp', 'w+b');
+        fwrite($interrupted, substr(file_get_contents($second['caller_plus']['path']), 0, 25));
+        rewind($interrupted);
+        try {
+            $this->releases->stage('caller_plus', $interrupted, $second['caller_plus']);
+            $this->fail('A truncated upload must not produce an immutable APK.');
+        } catch (ValidationException $error) {
+            $this->assertStringContainsString('Incomplete', $error->errors()['release'][0]);
+        } finally {
+            fclose($interrupted);
+        }
         try {
             $this->releases->activate(str_repeat('b', 40), 1002, $second);
             $this->fail('An incomplete fleet must not activate.');

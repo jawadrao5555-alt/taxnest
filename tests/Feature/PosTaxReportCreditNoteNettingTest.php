@@ -676,7 +676,7 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         return $view->getData();
     }
 
-    public function test_standalone_fbr_sales_archive_preserves_cashier_scope_and_revocation(): void
+    public function test_standalone_fbr_archives_cover_over_twenty_thousand_bills_and_preserve_scope(): void
     {
         DB::table('companies')->where('id', $this->companyId)->update(['product_type' => 'fbrpos', 'fbr_pos_enabled' => true]);
         DB::table('users')->where('id', $this->posAdmin->id)->update(['pos_role' => 'pos_cashier']);
@@ -686,30 +686,63 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         config(['queue.default' => 'sync']);
         (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
         $old = now()->subDays(600)->toDateString();
+        $middle = now()->subDays(585)->toDateString();
+        $end = now()->subDays(570)->toDateString();
         $sale = ['company_id' => $this->companyId, 'created_by' => $this->posAdmin->id, 'customer_name' => '=BAD()',
             'subtotal' => 10, 'discount_amount' => 0, 'tax_amount' => 1, 'total_amount' => 11,
             'created_at' => $old.' 12:00:00'];
-        $rows = [];
-        for ($i = 1; $i <= 501; ++$i) $rows[] = $sale + ['invoice_number' => 'OLD-'.$i];
-        foreach (array_chunk($rows, 50) as $page) DB::table('fbr_pos_transactions')->insert($page);
+        $count = 20_501;
+        foreach (array_chunk(range(1, $count), 50) as $page) {
+            DB::table('fbr_pos_transactions')->insert(array_map(
+                static fn (int $number) => array_replace($sale, [
+                    'invoice_number' => 'OLD-'.$number,
+                    'created_at' => match ($number % 3) {
+                        0 => $old.' 00:00:00',
+                        1 => $middle.' 12:00:00',
+                        default => $end.' 23:59:59',
+                    },
+                ]), $page
+            ));
+        }
         DB::table('fbr_pos_transactions')->insert(array_replace($sale, ['invoice_number' => 'OTHER-CASHIER', 'created_by' => 12345]));
         DB::table('fbr_pos_transactions')->insert(array_replace($sale, ['invoice_number' => 'OTHER-TENANT', 'company_id' => $this->companyId + 1]));
 
+        DB::table('fbr_pos_transactions')->insert(array_replace($sale, [
+            'invoice_number' => 'OTHER-DATE',
+            'created_at' => now()->subDays(569)->toDateString().' 00:00:00',
+        ]));
+
         $controller = new \App\Http\Controllers\FbrSalesArchiveController();
-        $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', ['from' => $old, 'to' => $old]));
+        $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', ['from' => $old, 'to' => $end]));
         $id = DB::table(\App\Services\PosReconciliationArchive::TABLE)->value('id');
-        $controller->advanceReconciliationArchive($id);
-        $csv = file_get_contents(\App\Services\PosReconciliationArchive::file($id));
-        $this->assertSame(501, preg_match_all('/,OLD-\d+,/m', $csv));
+        for ($part = 0; $part < 21; ++$part) {
+            $controller->advanceReconciliationArchive($id);
+        }
+        $archivePath = \App\Services\PosReconciliationArchive::file($id);
+        $csv = file_get_contents($archivePath);
+        $this->assertSame($count, preg_match_all('/,OLD-(\d+),/m', $csv, $matches));
+        $this->assertSame(range(1, $count), array_map('intval', $matches[1]));
         $this->assertStringContainsString("'=BAD()", $csv);
         $this->assertStringNotContainsString('OTHER-', $csv);
-        $this->assertSame('fbr-sales', $controller->reconciliationArchiveManifest($id)->getData(true)['source']);
+        $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+        $this->assertSame('fbr-sales', $manifest['source']);
+        $this->assertSame('ready', $manifest['status']);
+        $this->assertSame($count + 1, $manifest['records'], 'The manifest includes the CSV header.');
+        $this->assertCount(21, $manifest['parts']);
+        $this->assertSame(hash_file('sha256', $archivePath), $manifest['sha256']);
+        $combined = hash_init('sha256');
+        foreach ($manifest['parts'] as $segment) {
+            $segmentPath = \App\Services\PosReconciliationArchive::file($id, $segment['part']);
+            $this->assertSame(hash_file('sha256', $segmentPath), $segment['sha256']);
+            hash_update_file($combined, $segmentPath);
+        }
+        $this->assertSame($manifest['sha256'], hash_final($combined));
 
         DB::table('fbr_pos_transactions')->insert(array_replace($sale, [
             'invoice_number' => 'R-1', 'transaction_type' => 'return', 'tax_rate' => 0,
         ]));
         $created = $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', [
-            'source' => 'fbr-tax', 'from' => $old, 'to' => $old,
+            'source' => 'fbr-tax', 'from' => $old, 'to' => $end,
         ]));
         $taxId = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('source', 'fbr-tax')->value('id');
         $this->assertSame(route('fbrpos.sales-archive.status', $taxId), $created->getTargetUrl());
@@ -720,8 +753,8 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $this->assertTrue($download->headers->hasCacheControlDirective('no-store'));
         $this->assertFalse($download->headers->hasCacheControlDirective('public'));
         $taxCsv = file_get_contents($download->getFile()->getPathname());
-        $this->assertStringContainsString('"Bill Total (PKR)",5500', $taxCsv);
-        $this->assertStringContainsString('"Unknown (header only)",501,5010,501,5511', $taxCsv);
+        $this->assertStringContainsString('"Bill Total (PKR)",225500', $taxCsv);
+        $this->assertStringContainsString('"Unknown (header only)",20501,205010,20501,225511', $taxCsv);
         $this->assertStringContainsString('"0.00% (header only)",0,-10,-1,-11', $taxCsv);
         $this->assertSame('fbr-tax', $controller->reconciliationArchiveManifest($taxId)->getData(true)['source']);
 

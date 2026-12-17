@@ -23,6 +23,35 @@ class LiveOpsAdminAndRunnerTest extends LiveOpsTestCase
         ]);
         $staff = AdminUser::where('email', 'staff@taxnest.test')->first();
         $this->actingAs($staff, 'admin')->get('/admin/live-ops')->assertStatus(403);
+        $this->post('/admin/live-ops/diagnose', [
+            '_token' => csrf_token(),
+            'operation' => 'BILLING_SUMMARY',
+            'detail_page' => 2,
+        ])->assertStatus(403);
+    }
+
+    public function test_super_admin_can_page_billing_company_detail_without_mutating_invoices(): void
+    {
+        config(['live_ops.limits.max_companies_in_report' => 1]);
+        $a = $this->makeCompany('First Detail Shop');
+        $b = $this->makeCompany('Second Detail Shop');
+        $this->makeTxn($a, ['total_amount' => 200]);
+        $this->makeTxn($b, ['total_amount' => 100]);
+        $this->actingAsAdmin();
+        $input = [
+            '_token' => csrf_token(),
+            'operation' => 'BILLING_SUMMARY',
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ];
+        $first = $this->post('/admin/live-ops/diagnose', $input)->assertOk()
+            ->assertSee('Next companies')->assertDontSee('Previous companies')->viewData('report');
+        $second = $this->post('/admin/live-ops/diagnose', $input + ['detail_page' => 2])->assertOk()
+            ->assertSee('Previous companies')->assertDontSee('Next companies')->viewData('report');
+        $this->assertSame($first['data']['totals'], $second['data']['totals']);
+        $this->assertSame([$a], array_column($first['data']['companies'], 'company_id'));
+        $this->assertSame([$b], array_column($second['data']['companies'], 'company_id'));
+        $this->assertSame(2, DB::table('pos_transactions')->count());
     }
 
     public function test_runner_api_daily_ops_without_company(): void

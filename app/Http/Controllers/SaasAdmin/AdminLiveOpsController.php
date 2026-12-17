@@ -158,10 +158,12 @@ class AdminLiveOpsController extends Controller
             'invoice_reference' => ['nullable', 'string', 'max:80', 'regex:/\\A[A-Za-z0-9][A-Za-z0-9._\\/-]{0,79}\\z/'],
             'date_from' => 'nullable|date',
             'date_to' => 'nullable|date',
+            'detail_page' => 'nullable|integer|min:1',
         ]);
 
         try {
             $report = $diagnostics->run($validated['operation'], [
+                'detail_page' => $validated['detail_page'] ?? 1,
                 'company_id' => $validated['company_id'] ?? null,
                 'company_name' => $validated['company_name'] ?? null,
                 'invoice_reference' => $validated['invoice_reference'] ?? null,

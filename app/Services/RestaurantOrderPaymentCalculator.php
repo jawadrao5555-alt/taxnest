@@ -33,7 +33,7 @@ class RestaurantOrderPaymentCalculator
      *   total_amount:float
      * }
      */
-    public static function calculate(RestaurantOrder $order, Company $company, string $paymentMethod): array
+    public static function calculate(RestaurantOrder $order, Company $company, string $paymentMethod, ?float $proofFee = null): array
     {
         if (!$order->relationLoaded('items')) {
             $order->load('items');
@@ -75,8 +75,8 @@ class RestaurantOrderPaymentCalculator
             $totalAmount = (float) round($subtotal - $discountAmount + $taxAmount);
         }
 
-        $fee = (auth('pos')->user()?->praReportingEnabled($company) ?? false)
-            ? PosImsFee::quote((int)$company->id) : 0;
+        $fee = $proofFee ?? ((auth('pos')->user()?->praReportingEnabled($company) ?? false)
+            ? PosImsFee::quote((int)$company->id) : 0);
         $totalAmount = round($totalAmount + $fee, 2);
         return [
             'payment_method' => $paymentMethod,

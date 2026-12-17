@@ -1911,8 +1911,10 @@ window.addEventListener('popstate', function() {
                             <span class="text-[10px] font-bold text-gray-500 dark:text-gray-400" x-text="panelTableInfo() ? 'T-' + panelTableInfo().table_number : (panelOrderMeta().order_number || '')"></span>
                         </div>
                         <div class="grid grid-cols-2 gap-1.5">
-                            <button @click="panelProofBill('cash')" :disabled="submitting || boardBusy" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Cash</button>
-                            <button @click="panelProofBill('card')" :disabled="submitting || boardBusy" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Card</button>
+                            <button x-show="!panelOrderMeta().online_payment_awaited_at" @click="panelProofBill('cash')" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Cash</button>
+                            <button x-show="!panelOrderMeta().online_payment_awaited_at" @click="panelProofBill('card')" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 px-1 rounded-lg text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">&#128462; {{ __('pos.panel_proof_bill') }} — Card</button>
+                            <button type="button" x-show="panelOrderMeta().online_payment_awaited_at" @click="panelProofBill('qr_payment')" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-indigo-300 text-xs font-bold text-indigo-800 dark:text-indigo-200">{{ __('pos.proof_online_pending_button') }}</button>
+                            <button type="button" x-show="panelOrderMeta().online_payment_awaited_at" @click="toggleOnlinePayment({ id: panelOrderId(), online_payment_awaited_at: panelOrderMeta().online_payment_awaited_at, online_payment_mark_revision: panelOrderMeta().online_payment_mark_revision }, true)" :disabled="submitting || boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-amber-500 text-xs font-bold text-amber-900 dark:text-amber-200">{{ __('pos.proof_clear_online_button') }}</button>
                             <button @click="panelAskFinal()" :disabled="submitting || boardBusy" class="py-2 px-1 rounded-lg text-[11px] font-extrabold text-white bg-green-600 hover:bg-green-700 disabled:opacity-40 transition" x-text="window.TXT.make_final_rs_prefix + Math.round(roundedTotal).toLocaleString()"></button>
                         </div>
                         {{-- Task 1379: kitchen-ticket reprint gate ($canKotReprint =
@@ -2408,8 +2410,14 @@ window.addEventListener('popstate', function() {
                             <button @click="boardViewEdit()" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 disabled:opacity-40 transition" x-text="boardBusy ? window.TXT.loading_generic : (boardMenuTable.order.source === 'waiter' ? window.TXT.add_items : window.TXT.open_edit_bill)"></button>
                             {{-- Proof Bill (Pizza Master feedback, Jul 2026): customer ko bill
                                  dikhana ho to FINAL kiye BAGHAIR parchi — koi invoice nahi banta. --}}
-                            <button @click="boardProofBill('cash')" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_cash') }}</button>
-                            <button @click="boardProofBill('card')" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_card') }}</button>
+                            <button x-show="!boardMenuTable.order.online_payment_awaited_at" @click="boardProofBill('cash')" :disabled="boardBusy || onlineMarkBusy !== null" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_cash') }}</button>
+                            <button x-show="!boardMenuTable.order.online_payment_awaited_at" @click="boardProofBill('card')" :disabled="boardBusy || onlineMarkBusy !== null" class="w-full py-2.5 rounded-xl text-sm font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 disabled:opacity-40 transition">{{ __('pos.sale_proof_card') }}</button>
+                            <template x-if="boardMenuTable.order.online_payment_awaited_at">
+                                <div class="grid grid-cols-2 gap-2">
+                                    <button type="button" @click="boardProofBill('qr_payment')" :disabled="boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-indigo-300 text-xs font-bold text-indigo-800 dark:text-indigo-200">{{ __('pos.proof_online_pending_button') }}</button>
+                                    <button type="button" @click="toggleOnlinePayment(boardMenuTable.order, true)" :disabled="boardBusy || onlineMarkBusy !== null" class="py-2 rounded-lg border border-amber-500 text-xs font-bold text-amber-900 dark:text-amber-200">{{ __('pos.proof_clear_online_button') }}</button>
+                                </div>
+                            </template>
                             {{-- ONLINE ADAIGI (owner, 26 Aug 2026): dine-in table kehta hai
                                  "online bhej deta hoon" — nishan lagao, proof bill khud
                                  ONLINE likh dega aur bill tasdeeq ke baghair final nahi
@@ -2849,6 +2857,7 @@ window.addEventListener('popstate', function() {
                                     :title="{{ Js::from(__('pos.online_mark_btn')) }}"
                                     class="py-2 px-2.5 text-xs font-black rounded-xl border transition disabled:opacity-40"
                                     :class="'text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-900/20'">&#128179;</button>
+                            <button type="button" x-show="order.online_payment_awaited_at" @click="toggleOnlinePayment(order, true)" :disabled="onlineMarkBusy !== null" class="py-2 px-2 rounded-lg border border-amber-500 text-xs font-bold text-amber-900 dark:text-amber-200">{{ __('pos.proof_clear_online_button') }}</button>
                             <button @click="payHeldOrder(order.id)" class="flex-1 py-2 text-xs font-bold text-white rounded-xl transition"
                                     :class="order.online_payment_awaited_at ? 'bg-indigo-600 hover:bg-indigo-700 font-black' : 'bg-green-600 hover:bg-green-700'"
                                     x-text="order.online_payment_awaited_at ? window.TXT.online_payment_prefix + 'Rs ' + Math.round(order.total_amount || 0).toLocaleString() : {{ Js::from(__('pos.pay')) }}"></button>
@@ -4867,6 +4876,7 @@ $heldOrdersJson = $heldOrders->map(function ($o) use ($recipes) {
         // the order, and whether it is waiting on an online transfer.
         'staff_name' => $o->creator?->name,
         'online_payment_awaited_at' => $o->online_payment_awaited_at ? $o->online_payment_awaited_at->toJSON() : null,
+        'online_payment_mark_revision' => $o->online_payment_awaited_at ? $o->online_payment_mark_revision : null,
         'created_at' => $o->created_at ? $o->created_at->toJSON() : null,
         'discount_type' => $o->discount_type,
         'discount_value' => (float) ($o->discount_value ?? 0),
@@ -9907,9 +9917,7 @@ function restaurantPos() {
             // print dialog inside the desktop app — route through the agent
             // queue like receipts; iframe stays as the fallback.
             if (this.silentBillPrint) {
-                this.trySilentPrint({ type: 'proof', restaurant_order_id: t.order.id, proof_payment_method: method }).then(ok => {
-                    if (ok) this.showToast(window.TXT.proof_bill_sent_to_printer, 'success'); else fallback();
-                });
+                this.printProofAttempt(t.order.id, method, fallback);
                 return;
             }
             fallback();
@@ -10255,17 +10263,25 @@ function restaurantPos() {
         // ke baghair FINAL nahi hota. Switch optimistic hai magar jhoot nahi
         // bolta — server ka jawab hi sach hai, fail par nishan wapas palat jata.
         async toggleOnlinePayment(order, fromBoard = false) {
-            if (!order || !order.id || this.onlineMarkBusy === order.id) return;
+            if (!order || !order.id || this.onlineMarkBusy !== null) return;
             const prev = order.online_payment_awaited_at || null;
+            const prevRevision = order.online_payment_mark_revision || null;
             const want = !prev;
-            // Live PDO ids string ho sakti hain — hamesha Number() se match.
             const same = (a) => a != null && Number(a) === Number(order.id);
-            const mirror = (val) => {
-                order.online_payment_awaited_at = val;
-                const h = (this.heldOrders || []).find(o => same(o.id));
-                if (h) h.online_payment_awaited_at = val;
-                if (this.boardMenuTable && this.boardMenuTable.order && same(this.boardMenuTable.order.id)) this.boardMenuTable.order.online_payment_awaited_at = val;
-                (this.tableFloors || []).forEach(f => (f.tables || []).forEach(t => { if (t.order && same(t.order.id)) t.order.online_payment_awaited_at = val; }));
+            const mirror = (val, revision = null) => {
+                const apply = (target) => {
+                    if (!target) return;
+                    target.online_payment_awaited_at = val;
+                    target.online_payment_mark_revision = revision;
+                };
+                apply(order);
+                apply((this.heldOrders || []).find(o => same(o.id)));
+                if (this.boardMenuTable?.order && same(this.boardMenuTable.order.id)) apply(this.boardMenuTable.order);
+                if (this.recalledOrderMeta && same(this.recalledOrderId)) apply(this.recalledOrderMeta);
+                if (this.incomingOrderInfo && same(this.incomingOrderId)) apply(this.incomingOrderInfo);
+                (this.tableFloors || []).forEach(f => (f.tables || []).forEach(t => {
+                    if (t.order && same(t.order.id)) apply(t.order);
+                }));
             };
             this.onlineMarkBusy = order.id;
             mirror(want ? new Date().toISOString() : null);
@@ -10273,21 +10289,29 @@ function restaurantPos() {
                 const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${order.id}/online-payment`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                    body: JSON.stringify({ awaited: want })
+                    body: JSON.stringify(want ? { awaited: true } : { awaited: false, expected_awaited_at: prev, expected_mark_revision: prevRevision })
                 });
                 let data = null;
                 try { data = await res.json(); } catch (_) {}
+                if (res.status === 409 && data?.code === 'online_mark_changed') {
+                    mirror(data.online_payment_awaited_at || null, data.online_payment_mark_revision || null);
+                    delete this._onlineOkByOrder[order.id];
+                    this.showToast(data.message, 'error');
+                    return;
+                }
                 if (!res.ok || !data || data.success !== true) {
                     throw new Error((data && data.message) || ('HTTP ' + res.status));
                 }
-                mirror(data.awaited ? (data.online_payment_awaited_at || new Date().toISOString()) : null);
-                // Nishan hatate hi purani tasdeeq bhi khatam — agli dafa counter
-                // se dobara poocha jayega.
-                if (!data.awaited) delete this._onlineOkByOrder[order.id];
+                mirror(data.awaited ? data.online_payment_awaited_at : null, data.online_payment_mark_revision || null);
+                // A local confirmation must never survive clearing the mark.
+                if (!data.awaited) {
+                    delete this._onlineOkByOrder[order.id];
+                    if (same(this.onlineConfirm?.orderId)) this.onlineConfirm = null;
+                }
                 this.showToast(data.message || (data.awaited ? window.TXT.online_mark_saved : window.TXT.online_mark_cleared), 'success');
             } catch (e) {
                 console.error('[toggleOnlinePayment] FAIL', e);
-                mirror(prev);
+                mirror(prev, prevRevision);
                 this.showToast(window.TXT.online_mark_failed, 'error');
             } finally {
                 this.onlineMarkBusy = null;
@@ -10492,9 +10516,7 @@ function restaurantPos() {
             const url = '/pos/restaurant/orders/' + oid + '/proof-bill?auto_print=1&payment_method=' + encodeURIComponent(method);
             const fallback = () => this._printViaIframe('print-receipt-frame', url, 'width=400,height=700');
             if (this.silentBillPrint) {
-                this.trySilentPrint({ type: 'proof', restaurant_order_id: oid, proof_payment_method: method }).then(ok => {
-                    if (ok) this.showToast(window.TXT.proof_bill_sent_to_printer, 'success'); else fallback();
-                });
+                this.printProofAttempt(oid, method, fallback);
                 return;
             }
             fallback();
@@ -12521,6 +12543,48 @@ function restaurantPos() {
                 if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))) return;
                 fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
             } catch (_) {}
+        },
+
+        async printProofAttempt(orderId, method, fallback) {
+            // The same click's retries must reuse the same ID. A fresh Cash,
+            // Card or Online click is deliberately a separate print.
+            const attempts = window.NestPosPrintAttempt;
+            if (!attempts) { fallback(); return; }
+            const payload = { type: 'proof', restaurant_order_id: orderId,
+                proof_payment_method: method, print_attempt_uuid: attempts.newUuid() };
+            let uncertain = false;
+            this.printWorkInFlight++;
+            try {
+                const decision = await attempts.run({
+                    payload, retryDelay: 1200,
+                    send: async (samePayload) => {
+                        try {
+                            const res = await this.fetchWithTimeout('/pos/api/print-jobs', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                                body: JSON.stringify(samePayload),
+                            });
+                            const data = await res.json().catch(() => null);
+                            if (res.ok && data?.success === true) return { accepted: true, data: data };
+                            if (!uncertain && res.status >= 400 && res.status < 500 && data?.success === false) {
+                                return { definitiveFailure: true, retryable: false };
+                            }
+                        } catch (_) {}
+                        uncertain = true;
+                        return {};
+                    }
+                });
+                if (decision.state === 'accepted') {
+                    this.showToast(window.TXT.proof_bill_sent_to_printer, 'success');
+                } else if (uncertain) {
+                    this.printBeacon('silent-print-accepted-unknown', { type: 'proof', order_id: orderId });
+                    this.showToast({{ Js::from(__('pos.proof_print_unconfirmed')) }}, 'warning');
+                } else {
+                    fallback();
+                }
+            } finally {
+                this.printWorkInFlight--;
+            }
         },
 
         async trySilentPrint(payload, _retry = true) {
@@ -14604,7 +14668,7 @@ function restaurantPos() {
             // Task 781: meta snapshot for the in-panel table actions — the order
             // leaves heldOrders on the next line, so KOT gating + the cancel
             // modal would otherwise lose kot_sent_at / order_number.
-            this.recalledOrderMeta = { order_number: order.order_number || null, kot_sent_at: order.kot_sent_at || null, source: order.source || null, online_payment_awaited_at: order.online_payment_awaited_at || null, local: order.local === true, local_revision: order.local_revision || 0 };
+            this.recalledOrderMeta = { order_number: order.order_number || null, kot_sent_at: order.kot_sent_at || null, source: order.source || null, online_payment_awaited_at: order.online_payment_awaited_at || null, online_payment_mark_revision: order.online_payment_mark_revision || null, local: order.local === true, local_revision: order.local_revision || 0 };
             // Task 1028: recall ke foran baad ka fingerprint — table-switch par
             // isi se compare ho kar dirty (edited) carts ko explicit choice milti hai.
             this._recallCartBaseline = this.cartEditFingerprint();

@@ -22,8 +22,12 @@ final class ConnectPublicPortalTest extends TestCase
             ->assertDontSee('Lab IMS owner workspace');
         $this->get(route('connect.public.readonly-client'))->assertOk()->assertDownload('production-readonly.mjs')
             ->assertHeader('X-Content-Type-Options', 'nosniff');
-        $this->get('/connect/developer')->assertNotFound();
-        $this->get('/connect/developer/external')->assertNotFound();
+        foreach (['/connect/developer', '/connect/developer/external'] as $legacy) {
+            // The production HTML handler redirects missing legacy pages to
+            // the public home; its JSON response must still deny as not found.
+            $this->get($legacy)->assertRedirect('/');
+            $this->getJson($legacy)->assertNotFound()->assertExactJson(['error' => 'Resource not found.']);
+        }
         $this->assertGuest('admin');
         $this->assertDatabaseCount('connect_public_access_requests', 0);
     }
@@ -56,18 +60,28 @@ final class ConnectPublicPortalTest extends TestCase
         config(['connect-developer.production_management' => false, 'taxnest-connect.enabled' => false]);
         $queue = '/admin/connect/access-requests';
         $review = $queue.'/1/reviewed';
-        $this->get($queue)->assertRedirect();
-        $this->post('/connect/access-requests', ['email' => 'sample@example.test', 'service' => 'fbr_di', 'consent' => '1']);
-        $this->actingAs($this->admin('admin'), 'admin')->get($queue)->assertForbidden();
-        $this->post($review)->assertForbidden();
+        $this->get($queue)->assertRedirect('/admin/login');
+        // Setting the application environment to production enables normal
+        // CSRF checks. Prove the protected handler's role denial separately.
+        $csrf = str_repeat('x', 40);
+        $this->withSession(['_token' => $csrf])->post('/connect/access-requests', [
+            '_token' => $csrf, 'email' => 'sample@example.test', 'service' => 'fbr_di', 'consent' => '1',
+        ])->assertStatus(303);
+        $this->actingAs($this->admin('admin'), 'admin')->get($queue)->assertForbidden()
+            ->assertDontSee('sample@example.test');
+        $this->withSession(['_token' => $csrf])->post($review, ['_token' => $csrf])->assertForbidden();
+        $this->assertDatabaseHas('connect_public_access_requests', [
+            'id' => 1, 'status' => 'pending', 'reviewed_by' => null,
+        ]);
         $owner = $this->admin('super_admin');
         $this->actingAs($owner, 'admin')->get('/admin/taxnest-connect?company=98765&branch=435')
             ->assertOk()->assertSee('Production key management is off')
             ->assertSee(route('connect.public.admin.queue'));
         $private = $this->get($queue)->assertOk()->assertSee('sample@example.test');
         $this->assertStringContainsString('no-store', $private->headers->get('Cache-Control'));
-        $this->post($review)->assertRedirect($queue)->assertStatus(303);
-        $this->post($queue.'/1/declined')->assertStatus(409);
+        $this->withSession(['_token' => $csrf])->post($review, ['_token' => $csrf])
+            ->assertRedirect($queue)->assertStatus(303);
+        $this->withSession(['_token' => $csrf])->post($queue.'/1/declined', ['_token' => $csrf])->assertStatus(409);
         $this->assertDatabaseHas('connect_public_access_requests', ['id' => 1, 'status' => 'reviewed', 'reviewed_by' => $owner->id]);
         $this->assertDatabaseCount('connect_api_grants', 0);
         $this->assertDatabaseCount('connect_invoice_inbox', 0);

@@ -18,7 +18,12 @@ export async function checkConnectPublicPortal(browser, requestedBase, viewport)
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     assert(await email.evaluate(el => el.matches(':focus-visible') && parseFloat(getComputedStyle(el).outlineWidth) >= 2));
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const width = await page.evaluate(() => ({
+      viewport: innerWidth, document: document.documentElement.scrollWidth,
+    }));
+    assert(width.document <= width.viewport, `Connect portal overflows: ${width.document}px at ${width.viewport}px`);
+    const apiRoute = page.getByText('GET /api/connect/v1/production/{service}/invoices/recovery', {exact: true});
+    assert(await apiRoute.evaluate(el => [...el.getClientRects()].every(rect => rect.left >= 0 && rect.right <= innerWidth)));
     await email.fill('connect-browser-' + viewport.width + '@example.test');
     await page.getByLabel('Integration', {exact: true}).selectOption('fbr_pos');
     await page.getByLabel('I agree to be contacted about this request.').check();

@@ -11,6 +11,7 @@ section { margin: 2.6rem 0; scroll-margin-top: 1rem }
 h1 { font-size: clamp(2.15rem, 6vw, 3.7rem); line-height: 1.05; margin: .35em 0 }
 h2, h3 { line-height: 1.2 }
 p, li { max-width: 71ch }
+p code, li code, dd code { overflow-wrap: anywhere }
 a { color: #154592; text-underline-offset: .2em }
 :focus-visible { outline: 3px solid #ac4209; outline-offset: 4px }
 .skip { position: absolute; top: .3rem; left: .3rem; background: #fff; padding: .5rem; transform: translateY(-200%) }
@@ -19,9 +20,9 @@ a { color: #154592; text-underline-offset: .2em }
 article, .card { background: white; border: 1px solid #bac7d9; border-radius: 1rem; padding: 1.25rem }
 article h3 { margin-top: 0 }
 pre { max-width: 100%; overflow: auto; background: #182640; color: white; border-radius: .7rem; padding: 1rem }
-form { display: grid; gap: .6rem; max-width: 31rem }
+form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; max-width: 31rem }
 label { font-weight: 650 }
-input:not([type=checkbox]), select { font: inherit; width: 100%; min-height: 2.75rem; padding: .4rem .6rem; border-radius: .35rem; border: 1px solid #637898; background: #fff; color: #17243a }
+input:not([type=checkbox]), select { font: inherit; width: 100%; min-inline-size: 0; min-height: 2.75rem; padding: .4rem .6rem; border-radius: .35rem; border: 1px solid #637898; background: #fff; color: #17243a }
 .check { display: flex; align-items: start; gap: .5rem; margin-block: .4rem }
 .check input { inline-size: 1.1rem; block-size: 1.1rem }
 .primary { display: inline-block; justify-self: start; background: #184a9e; color: white; border: 1px solid #184a9e; border-radius: .45rem; padding: .6rem .95rem; font: inherit; font-weight: 750; text-decoration: none; cursor: pointer }

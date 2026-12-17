@@ -44,17 +44,70 @@ test('preview owns checkout shortcuts without blocking native activation of its 
   assert.equal(stopped,true);assert.equal(ui.reprintPreviewBill,null);
   assert.equal(ui.reprintPreviewOwnsKey({key:'Enter'}),false);
 });
+const printAttemptSource = fs.readFileSync(new URL('../../public/js/pos-print-attempt.js', import.meta.url), 'utf8');
+function proofUi(methodName, responses, silent = true) {
+  const queued = [], framed = [], toasts = [], beacons = [];
+  const context = vm.createContext({
+    encodeURIComponent,
+    setTimeout: callback => callback(),
+    window: {TXT: {proof_bill_sent_to_printer: 'Queued'}},
+  });
+  vm.runInContext(printAttemptSource, context);
+  context.window.NestPosPrintAttempt = context.NestPosPrintAttempt;
+  const helper = method('printProofAttempt').replace("{{ Js::from(__('pos.proof_print_unconfirmed')) }}", '"Unconfirmed"');
+  const ui = vm.runInContext('({' + method(methodName) + helper + '})', context);
+  Object.assign(ui, {
+    boardMenuTable: {order: {id: 51}}, panelOrderId: () => 51, silentBillPrint: silent, printWorkInFlight: 0,
+    async fetchWithTimeout(url, options) {
+      assert.equal(url, '/pos/api/print-jobs');
+      queued.push(JSON.parse(options.body));
+      const status = responses.shift();
+      if (status == null) throw new Error('Agent response lost');
+      return {ok: status === 200, status, json: async () => ({success: status === 200})};
+    },
+    _printViaIframe: (_id, url) => framed.push(url),
+    showToast: (...args) => toasts.push(args),
+    printBeacon: name => beacons.push(name),
+  });
+  return {ui, queued, framed, toasts, beacons};
+}
+
 for (const methodName of ['boardProofBill', 'panelProofBill']) {
-  test(`${methodName} carries fresh cash/card choice through silent and browser printing`, async () => {
-    for (const silent of [false, true]) for (const payment of ['cash', 'card', 'cash']) {
-      const queued = [], framed = [];
-      const ui = vm.runInNewContext('({' + method(methodName) + '})', {encodeURIComponent, window:{TXT:{proof_bill_sent_to_printer:'Queued'}}});
-      Object.assign(ui, {boardMenuTable:{order:{id:51}}, panelOrderId:()=>51, silentBillPrint:silent,
-        trySilentPrint:async p=>{queued.push(p);return true;}, _printViaIframe:(_id,url)=>framed.push(url), showToast:()=>{}});
+  test(methodName + ' carries a fresh choice and distinct print ID through each silent click', async () => {
+    const {ui, queued, framed} = proofUi(methodName, [200, 200, 200]);
+    for (const payment of ['cash', 'card', 'cash']) {
+      ui.boardMenuTable = {order: {id: 51}};
       ui[methodName](payment);
-      await Promise.resolve();
-      if (silent) { assert.equal(queued[0].proof_payment_method, payment); assert.equal(framed.length,0); }
-      else { assert.ok(framed[0].endsWith('payment_method='+payment)); assert.equal(queued.length,0); }
+      await flush();
+    }
+    assert.deepEqual(queued.map(p => p.proof_payment_method), ['cash', 'card', 'cash']);
+    assert.ok(queued.every(p => p.type === 'proof' && p.restaurant_order_id === 51 && p.print_attempt_uuid));
+    assert.equal(new Set(queued.map(p => p.print_attempt_uuid)).size, 3);
+    assert.equal(framed.length, 0);
+    assert.equal(ui.printWorkInFlight, 0);
+  });
+
+  test(methodName + ' retries an ambiguous enqueue with the same ID and never double prints via iframe', async () => {
+    for (const responses of [[null, 503], [500, 409], [null, 200]]) {
+      const {ui, queued, framed, toasts, beacons} = proofUi(methodName, [...responses]);
+      ui[methodName]('card');
+      await flush();
+      assert.equal(queued.length, 2);
+      assert.deepEqual(queued[0], queued[1]);
+      assert.equal(framed.length, 0);
+      assert.equal(ui.printWorkInFlight, 0);
+      assert.equal(toasts.at(-1)[0], responses[1] === 200 ? 'Queued' : 'Unconfirmed');
+      assert.equal(beacons.length, responses[1] === 200 ? 0 : 1);
+    }
+  });
+
+  test(methodName + ' permits browser printing without silent printing or after definite rejection', async () => {
+    for (const silent of [false, true]) for (const payment of ['cash', 'card']) {
+      const {ui, queued, framed} = proofUi(methodName, [409], silent);
+      ui[methodName](payment);
+      await flush();
+      assert.ok(framed[0].endsWith('payment_method=' + payment));
+      assert.equal(queued.length, silent ? 1 : 0);
     }
   });
 }

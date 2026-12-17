@@ -82,6 +82,74 @@ final class HrReviewedTerminalsTest extends TestCase
         $this->assertDatabaseCount('hr_payroll_lines', 0);
     }
 
+    public function test_staff_can_page_only_own_terminal_evidence_even_after_revocation(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-02-01 12:00:00', 'UTC'));
+        $site = HrOrganization::create(['name' => 'Fictional evidence site', 'timezone' => 'UTC', 'status' => 'active']);
+        $foreign = HrOrganization::create(['name' => 'Fictional foreign site', 'timezone' => 'UTC', 'status' => 'active']);
+        $owner = $this->member($site, 'owner');
+        $foreignOwner = $this->member($foreign, 'owner');
+        $manager = $this->member($site, 'manager');
+        $employee = $site->employees()->create(['employee_number' => 'E01', 'full_name' => 'Fictional employee', 'status' => 'active']);
+        $foreignEmployee = $foreign->employees()->create(['employee_number' => 'E01', 'full_name' => 'Fictional other employee', 'status' => 'active']);
+        $service = app(HrReviewedTerminals::class);
+        $expectStatus = function (int $status, callable $call): void {
+            try {
+                $call();
+                $this->fail('Expected a rejected read.');
+            } catch (AuthorizationException $exception) {
+                $this->assertSame(403, $status);
+            } catch (HttpExceptionInterface $exception) {
+                $this->assertSame($status, $exception->getStatusCode());
+            }
+        };
+
+        $expectStatus(403, fn () => $service->evidenceForReview($site->id, 1));
+        $this->actingAs($foreignOwner, 'hr');
+        $foreignTerminal = $service->register($foreign->id, 'fictional-terminal');
+        $foreignBinding = $service->bind($foreign->id, $foreignTerminal, $foreignEmployee->id);
+        $event = ['event_id' => 'synthetic-source-1', 'binding_id' => $foreignBinding, 'action' => 'check_in',
+            'occurred_at_utc' => '2027-02-01T11:00:00Z'];
+        $foreignId = $service->import($foreign->id, $foreignTerminal, $event);
+
+        $this->actingAs($owner, 'hr');
+        $terminal = $service->register($site->id, 'fictional-terminal');
+        $binding = $service->bind($site->id, $terminal, $employee->id);
+        $event['binding_id'] = $binding;
+        $older = $service->import($site->id, $terminal, $event);
+        $newer = $service->import($site->id, $terminal, array_replace($event, [
+            'event_id' => 'synthetic-source-2', 'action' => 'check_out',
+        ]));
+        $anotherTerminal = $service->register($site->id, 'fictional-terminal-2');
+        $service->revoke($site->id, $terminal, $binding);
+        $service->revoke($site->id, $terminal);
+
+        $expectStatus(403, fn () => $service->evidenceForReview($foreign->id, $foreignTerminal));
+        $expectStatus(404, fn () => $service->evidenceForReview($site->id, $foreignTerminal));
+        $expectStatus(422, fn () => $service->evidenceForReview($site->id, $terminal, limit: 101));
+        $expectStatus(422, fn () => $service->evidenceForReview($site->id, $terminal, beforeId: 0));
+        $this->assertSame(['rows' => [], 'next_before_id' => null],
+            $service->evidenceForReview($site->id, $anotherTerminal));
+        $first = $service->evidenceForReview($site->id, $terminal, limit: 1);
+        $this->assertSame($newer, $first['next_before_id']);
+        $this->assertSame([[
+            'id' => $newer, 'employee_id' => $employee->id, 'action' => 'check_out',
+            'occurred_at_utc' => '2027-02-01 11:00:00', 'recorded_at_utc' => '2027-02-01 12:00:00',
+        ]], $first['rows']);
+        $second = $service->evidenceForReview($site->id, $terminal, beforeId: $first['next_before_id'], limit: 1);
+        $this->assertSame([$older], array_column($second['rows'], 'id'));
+        $this->assertNull($second['next_before_id']);
+        $this->assertSame(['rows' => [], 'next_before_id' => null],
+            $service->evidenceForReview($site->id, $terminal, beforeId: $foreignId));
+
+        $this->actingAs($manager, 'hr');
+        $expectStatus(403, fn () => $service->evidenceForReview($site->id, $terminal));
+        $this->assertDatabaseCount('hr_terminal_attendance_evidence', 3);
+        $this->assertDatabaseCount('hr_terminal_review_events', 10);
+        $this->assertDatabaseCount('hr_attendance_punches', 0);
+        $this->assertDatabaseCount('hr_payroll_lines', 0);
+    }
+
     private function member(HrOrganization $workspace, string $role): User
     {
         $user = User::factory()->create(['is_active'=>true]);

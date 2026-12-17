@@ -114,6 +114,34 @@ final class HrReviewedTerminals
         }, 3);
     }
 
+    /**
+     * Retained normalized evidence, not accepted punches. No raw device identity or replay material.
+     *
+     * @return array{rows: list<array{id: int, employee_id: int, action: string, occurred_at_utc: string, recorded_at_utc: string}>, next_before_id: ?int}
+     */
+    public function evidenceForReview(int $organizationId, int $terminalId, ?int $beforeId = null, int $limit = 50): array
+    {
+        $this->access->membership($organizationId, $this->actorId(), 'attendance.approve');
+        abort_unless($limit >= 1 && $limit <= 100 && ($beforeId === null || $beforeId > 0), 422);
+        abort_unless(DB::table('hr_reviewed_terminals')->where('organization_id', $organizationId)
+            ->where('id', $terminalId)->exists(), 404);
+
+        $evidence = DB::table('hr_terminal_attendance_evidence')
+            ->where('organization_id', $organizationId)->where('terminal_id', $terminalId)
+            ->when($beforeId !== null, fn ($query) => $query->where('id', '<', $beforeId))
+            ->orderByDesc('id')->limit($limit + 1)
+            ->get(['id', 'employee_id', 'action', 'occurred_at_utc', 'recorded_at_utc']);
+        $rows = $evidence->take($limit)->map(static fn ($row): array => [
+            'id' => (int) $row->id,
+            'employee_id' => (int) $row->employee_id,
+            'action' => (string) $row->action,
+            'occurred_at_utc' => (string) $row->occurred_at_utc,
+            'recorded_at_utc' => (string) $row->recorded_at_utc,
+        ])->values()->all();
+
+        return ['rows' => $rows, 'next_before_id' => $evidence->count() > $limit ? $rows[count($rows) - 1]['id'] : null];
+    }
+
     private function actorId(): int
     {
         $id = (int) auth('hr')->id();

@@ -25,7 +25,7 @@ $jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxN
     }
   })
 $printers = @(Get-CimInstance -ClassName Win32_Printer |
-  Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline)
+  Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline, PrinterStatus)
 $events = @()
 $cancellations = @()
 $logAvailable = $false
@@ -178,7 +178,9 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
       }
       printers = (data.printers || []).map(printer => ({
         name: printer.Name, driver: printer.DriverName, port: printer.PortName,
-        isDefault: printer.Default === true, workOffline: printer.WorkOffline === true,
+        isDefault: printer.Default === true, workOffline: printer.WorkOffline === true || printer.WorkOffline === 1 ||
+          (typeof printer.WorkOffline === 'string' && /^(?:true|1)$/i.test(printer.WorkOffline.trim())),
+        printerStatus: printer.PrinterStatus,
       }));
       lastChecked = now();
       health = data.logAvailable ? 'online' : 'event_log_unavailable';

@@ -3,6 +3,9 @@
 @section('content')
     <h1>{{ $team ? 'Team attendance corrections' : 'My attendance corrections' }}</h1>
     <a href="{{ route('hr.organizations.show', compact('organization')) }}">Back to attendance</a>
+    @if ($team)
+        <p><a href="{{ route('hr.terminal-evidence.index', compact('organization')) }}">Review terminal evidence</a></p>
+    @endif
     <section>
         <div class="table">
             <table>

@@ -104,6 +104,8 @@ final class HrReviewedTerminalsTest extends TestCase
             }
         };
 
+        $this->get(route('hr.terminal-evidence.index', ['organization' => $site->id]))
+            ->assertRedirect(route('hr.login'));
         $expectStatus(403, fn () => $service->evidenceForReview($site->id, 1));
         $this->actingAs($foreignOwner, 'hr');
         $foreignTerminal = $service->register($foreign->id, 'fictional-terminal');
@@ -133,7 +135,7 @@ final class HrReviewedTerminalsTest extends TestCase
         $first = $service->evidenceForReview($site->id, $terminal, limit: 1);
         $this->assertSame($newer, $first['next_before_id']);
         $this->assertSame([[
-            'id' => $newer, 'employee_id' => $employee->id, 'action' => 'check_out',
+            'id' => $newer, 'terminal_id' => $terminal, 'employee_id' => $employee->id, 'action' => 'check_out',
             'occurred_at_utc' => '2027-02-01 11:00:00', 'recorded_at_utc' => '2027-02-01 12:00:00',
         ]], $first['rows']);
         $second = $service->evidenceForReview($site->id, $terminal, beforeId: $first['next_before_id'], limit: 1);
@@ -142,8 +144,24 @@ final class HrReviewedTerminalsTest extends TestCase
         $this->assertSame(['rows' => [], 'next_before_id' => null],
             $service->evidenceForReview($site->id, $terminal, beforeId: $foreignId));
 
+        $view = fn (array $query = []): string => route('hr.terminal-evidence.index', ['organization' => $site->id] + $query);
+        $this->get(route('hr.attendance-corrections.index', ['organization' => $site->id]))
+            ->assertOk()->assertSee('Review terminal evidence')->assertSee($view(), false);
+        $response = $this->get($view())->assertOk()->assertSee('Terminal evidence review')->assertSee('Not recorded as attendance');
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        $response->assertViewHas('rows', fn (array $rows) => array_column($rows, 'id') === [$newer, $older])
+            ->assertDontSee('synthetic-source-1')->assertDontSee('fictional-terminal');
+        $this->get($view(['terminal' => $terminal, 'before' => $newer]))->assertOk()
+            ->assertViewHas('rows', fn (array $rows) => array_column($rows, 'id') === [$older]);
+        $this->get($view(['terminal' => $foreignTerminal]))->assertNotFound();
+        $this->getJson($view(['before' => 'invalid']))->assertUnprocessable();
+        $this->post($view())->assertStatus(405);
+
         $this->actingAs($manager, 'hr');
         $expectStatus(403, fn () => $service->evidenceForReview($site->id, $terminal));
+        $this->get($view())->assertForbidden();
+        $this->actingAs($foreignOwner, 'hr');
+        $this->get($view())->assertForbidden();
         $this->assertDatabaseCount('hr_terminal_attendance_evidence', 3);
         $this->assertDatabaseCount('hr_terminal_review_events', 10);
         $this->assertDatabaseCount('hr_attendance_punches', 0);

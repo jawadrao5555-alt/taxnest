@@ -131,6 +131,8 @@ jobs:
           php-version: '8.4'
       - name: Install locked PHP dependencies without application scripts
         run: composer install --no-interaction --prefer-dist --no-progress --no-ansi --no-scripts
+      - name: Check Connect IMS review-key rotation, original receipts and paid usage
+        run: bash scripts/rc-safe-run -- vendor/bin/phpunit tests/Feature/ConnectProductionImsTest.php tests/Feature/ConnectProductionBillingTest.php --testdox
       - name: Check school and hospital collections and existing retail regressions
         run: |
           for test in tests/Feature/SharedFbrCategorySettingsTest.php tests/Feature/CollectionFbrSubmissionTest.php tests/Feature/FbrPosSchoolFeePilotTest.php tests/Feature/FbrPosHospitalCollectionTest.php tests/Feature/RequestedPackageSignupTest.php tests/Feature/FbrPosStoreReplayGuardTest.php tests/Feature/FbrPosFiscalReceiptIdentityTest.php; do
@@ -498,7 +500,7 @@ jobs:
           (cd pra-agent && bash ../scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund)
           (cd agent-realtime-gateway && bash ../scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund)
       - name: Run TaxNest Connect demo CLI tests with egress blocked
-        run: bash scripts/rc-safe-run -- node --test examples/taxnest-connect-demo/demo.test.mjs
+        run: bash scripts/rc-safe-run -- node --test examples/taxnest-connect-demo/demo.test.mjs examples/taxnest-connect-demo/production-readonly.test.mjs
       - name: Verify redacted fiscal field evidence and exact-build Windows handoff
         run: |
           bash scripts/rc-safe-run -- python3 scripts/tests/connect-field-evidence-test.py

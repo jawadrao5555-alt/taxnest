@@ -99,7 +99,77 @@ final class ConnectProductionImsTest extends TestCase
         $this->postJson(self::URL, $invoice, $headers)->assertOk()->assertJsonPath('reference', $next);
         $this->assertDatabaseCount('connect_accepted_usage', 2);
         $this->assertDatabaseHas('connect_accepted_usage', ['inbox_id' => $second->id, 'charge_minor' => 145]);
+        // Preserve both the included and the billable acceptance, including
+        // their original review evidence and timestamps, across key rotation.
+        $reviewsBefore = DB::table('connect_ims_central_reviews')->orderBy('inbox_id')->get()->all();
+        $usageBefore = DB::table('connect_accepted_usage')->orderBy('inbox_id')->get()->all();
+        $inboxBefore = DB::table('connect_invoice_inbox')->orderBy('id')->get()->all();
+        $oldKey = base64_encode(sodium_crypto_sign_publickey($pair));
+        $newPair = sodium_crypto_sign_keypair();
+        $newKey = base64_encode(sodium_crypto_sign_publickey($newPair));
+        $secondRead = ['Authorization' => $headers['Authorization'], 'X-Connect-External-Invoice-Id' => 'SECOND'];
+
+        config(['taxnest-connect.ims_review_public_key' => $newKey]);
+        // Without preserving the outgoing trust anchor, a historical review
+        // cannot be trusted merely because its inbox or billing row exists.
+        $this->getJson(self::URL.'/recovery', $secondRead)->assertJsonPath('reported', false);
+        config(['taxnest-connect.ims_review_retired_public_keys' => ['not-a-key', $oldKey]]);
+        $this->getJson(self::URL.'/recovery', $read)->assertJsonPath('reported', true);
+        $this->getJson(self::URL.'/recovery', $secondRead)->assertJsonPath('reported', true)
+            ->assertJsonPath('central_verification', 'independently_reviewed')
+            ->assertJsonPath('fiscal_number', $number)->assertJsonPath('qr_payload', $number);
+        $this->get(self::URL.'/receipt', $secondRead)->assertOk()->assertSee(QrImage::dataUri($number), false)->assertSee($number);
+        self::assertTrue(ImsCentralReview::reconcile($next, $hash, $signature)); // Exact historical retry.
+        $freshSignature = base64_encode(sodium_crypto_sign_detached(ImsCentralReview::message($second, $number, $hash),
+            sodium_crypto_sign_secretkey($newPair)));
+        self::assertTrue(ImsCentralReview::reconcile($next, $hash, $freshSignature)); // Active retry, no rewrite.
+        self::assertFalse(ImsCentralReview::reconcile($next, hash('sha256', 'different-evidence'), $freshSignature));
+        $this->postJson(self::URL, $invoice, $headers)->assertOk()->assertJsonPath('reference', $next);
+        self::assertEquals($reviewsBefore, DB::table('connect_ims_central_reviews')->orderBy('inbox_id')->get()->all());
+        self::assertEquals($usageBefore, DB::table('connect_accepted_usage')->orderBy('inbox_id')->get()->all());
+        self::assertEquals($inboxBefore, DB::table('connect_invoice_inbox')->orderBy('id')->get()->all());
         $this->assertPaidStatement($company, 'fbr_pos_ims');
+
+        // A correctly signed *new* original must still be refused when only
+        // the retired signer attests it. The same frozen original is accepted
+        // once under the new signer, without another fiscal submission.
+        $invoice['external_invoice_id'] = 'THIRD';
+        $thirdRef = $this->postJson(self::URL, $invoice, $headers)->assertStatus(202)->json('reference');
+        $job = $this->getJson($poll, $agent)->assertJsonPath('count', 1)->json('invoices.0');
+        $thirdNumber = '9999992611301234564522';
+        $this->postJson('/api/agent/submit-result', ['transaction_id' => $job['transaction_id'], 'device_uid' => $device,
+            'submission_claim' => $job['submission_claim'], 'success' => true, 'pra_invoice_number' => $thirdNumber,
+            'response' => ['Code' => '100', 'InvoiceNumber' => $thirdNumber]], $agent)->assertOk();
+        $third = DB::table('connect_invoice_inbox')->where('reference', $thirdRef)->sole();
+        $thirdHash = hash('sha256', 'third-independent-check');
+        $retiredSignature = base64_encode(sodium_crypto_sign_detached(ImsCentralReview::message($third, $thirdNumber, $thirdHash),
+            sodium_crypto_sign_secretkey($pair)));
+        self::assertFalse(ImsCentralReview::reconcile($thirdRef, $thirdHash, $retiredSignature));
+        $thirdRead = ['Authorization' => $headers['Authorization'], 'X-Connect-External-Invoice-Id' => 'THIRD'];
+        $this->getJson(self::URL.'/recovery', $thirdRead)->assertJsonPath('reported', false);
+        $this->assertDatabaseCount('connect_accepted_usage', 2);
+        $this->assertDatabaseCount('connect_ims_central_reviews', 2);
+        // Scope binding is preserved across rotation: a signature for a
+        // different company cannot authorize this invoice even with the active signer.
+        $otherScope = clone $third;
+        $otherScope->company_id++;
+        $wrongScope = base64_encode(sodium_crypto_sign_detached(ImsCentralReview::message($otherScope, $thirdNumber, $thirdHash),
+            sodium_crypto_sign_secretkey($newPair)));
+        self::assertFalse(ImsCentralReview::reconcile($thirdRef, $thirdHash, $wrongScope));
+        $newSignature = base64_encode(sodium_crypto_sign_detached(ImsCentralReview::message($third, $thirdNumber, $thirdHash),
+            sodium_crypto_sign_secretkey($newPair)));
+        self::assertTrue(ImsCentralReview::reconcile($thirdRef, $thirdHash, $newSignature));
+        self::assertTrue(ImsCentralReview::reconcile($thirdRef, $thirdHash, $newSignature));
+        self::assertFalse(ImsCentralReview::reconcile($thirdRef, $thirdHash, $retiredSignature));
+        $this->getJson(self::URL.'/recovery', $thirdRead)->assertJsonPath('reported', true)
+            ->assertJsonPath('fiscal_number', $thirdNumber);
+        $this->postJson(self::URL, $invoice, $headers)->assertOk()->assertJsonPath('reference', $thirdRef);
+        $this->getJson($poll, $agent)->assertJsonPath('count', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 3);
+        $this->assertDatabaseCount('connect_ims_central_reviews', 3);
+        $this->assertDatabaseCount('connect_accepted_usage', 3);
+        $this->assertDatabaseHas('connect_accepted_usage', ['inbox_id' => $third->id, 'ordinal' => 3, 'charge_minor' => 145]);
+        self::assertSame(290, (int) DB::table('connect_accepted_usage')->sum('charge_minor'));
         Http::assertNothingSent();
     }
 

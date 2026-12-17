@@ -13,6 +13,7 @@ final class PosReconciliationArchive
 {
     public const TABLE = 'pos_reconciliation_archives';
     private const CHUNK_ROWS = 1000;
+    private const CAPTURE_IDLE_MINUTES = 15;
 
     private static function disk()
     {
@@ -109,8 +110,15 @@ final class PosReconciliationArchive
             // number of selected invoices or reconciliation rows.
             DB::table('users')->where('id', $scope['actor_id'])->where('company_id', $scope['company_id'])->lockForUpdate()->first();
             $existing = DB::table(self::TABLE)->where('company_id', $scope['company_id'])->where('actor_id', $scope['actor_id'])
-                ->whereIn('status', ['capturing', 'building'])->where('expires_at', '>', now())->exists();
-            abort_if($existing, 409, 'A reconciliation archive is already being prepared.');
+                ->whereIn('status', ['capturing', 'building'])->where('expires_at', '>', now())->lockForUpdate()->first();
+            if ($existing) {
+                abort_if($existing->status !== 'capturing' || !self::abandonedCapture($existing),
+                    409, 'A reconciliation archive is already being prepared.');
+                // Fence the old request before admitting a fresh snapshot. Its
+                // unsealed files are private and pruned at expiration, not reused.
+                DB::table(self::TABLE)->where('id', $existing->id)->where('status', 'capturing')
+                    ->update(['status' => 'failed', 'updated_at' => now()]);
+            }
             DB::table(self::TABLE)->insert($scope + ['id' => $id, 'status' => 'capturing',
                 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHours(6)]);
         });
@@ -165,11 +173,33 @@ final class PosReconciliationArchive
             if ($sealed !== 1) throw new \RuntimeException('Reconciliation archive capture expired.');
         } catch (\Throwable $error) {
             self::disk()->deleteDirectory(self::directory($id));
-            DB::table(self::TABLE)->where('id', $id)->update(['status' => 'failed', 'updated_at' => now()]);
+            DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')
+                ->update(['status' => 'failed', 'updated_at' => now()]);
             throw $error;
         }
 
         return $id;
+    }
+
+    private static function abandonedCapture(object $job): bool
+    {
+        $idleBefore = now()->subMinutes(self::CAPTURE_IDLE_MINUTES)->getTimestamp();
+        if (\Carbon\CarbonImmutable::parse($job->updated_at)->getTimestamp() > $idleBefore) {
+            return false;
+        }
+        // Row writes can run inside a consistent-read transaction, so only
+        // private spool activity, not uncommitted DB heartbeats, extends this
+        // provisional capture. On uncertainty, preserve the active request.
+        foreach ([self::file($job->id), self::typedFile($job->id)] as $sealed) {
+            foreach ([$sealed.'.tmp', $sealed] as $path) {
+                clearstatcache(true, $path);
+                if (!is_file($path)) continue;
+                $modified = @filemtime($path);
+                if ($modified === false || $modified > $idleBefore) return false;
+            }
+        }
+
+        return true;
     }
 
     /** Worker or authenticated manual retry. Returns whether there is more work. */

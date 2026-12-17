@@ -19,6 +19,7 @@ class BuildPosReconciliationPackage implements ShouldQueue
 
     public function handle(): void
     {
-        PosReconciliationPackage::build($this->archiveId);
+        $retryIn = PosReconciliationPackage::build($this->archiveId);
+        if ($retryIn > 0) $this->release($retryIn);
     }
 }

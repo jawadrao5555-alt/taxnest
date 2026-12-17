@@ -11,24 +11,33 @@ use ZipStream\ZipStream;
 /** Packages the already sealed accounting report; never reevaluates live bills. */
 final class PosReconciliationPackage
 {
-    public static function build(string $id): void
+    /** Seconds to retry after another worker's lease, or 0 for a terminal attempt. */
+    public static function build(string $id): int
     {
         $lease = (string) Str::uuid();
         $job = DB::transaction(function () use ($id, $lease) {
             $row = DB::table(PosReconciliationArchive::TABLE)->where('id', $id)->where('status', 'ready')
                 ->where('expires_at', '>', now())->lockForUpdate()->first();
             if (!$row || in_array($row->package_status, ['ready', 'revoked'], true)) return null;
-            if ($row->package_status === 'building' && \Carbon\Carbon::parse($row->package_leased_at)->gt(now()->subMinutes(15))) return null;
+            if ($row->package_status === 'building' && $row->package_leased_at !== null) {
+                $leaseEnds = \Carbon\CarbonImmutable::parse($row->package_leased_at)->addMinutes(15);
+                if ($leaseEnds->isFuture()) {
+                    // A killed worker cannot mark the lease failed. Do not
+                    // consume its redelivery as a successful no-op.
+                    return max(1, $leaseEnds->getTimestamp() - now()->getTimestamp() + 1);
+                }
+            }
             DB::table(PosReconciliationArchive::TABLE)->where('id', $id)->update([
                 'package_status' => 'building', 'package_lease' => $lease, 'package_leased_at' => now(), 'updated_at' => now(),
             ]);
 
             return $row;
         });
-        if (!$job) return;
+        if (is_int($job)) return $job;
+        if (!$job) return 0;
         if (!PosReconciliationArchive::authorized($job)) {
             self::update($id, $lease, ['package_status' => 'revoked']);
-            return;
+            return 0;
         }
 
         $disk = Storage::disk('local');
@@ -64,7 +73,7 @@ final class PosReconciliationPackage
             if (!PosReconciliationArchive::authorized($job)) {
                 $disk->deleteDirectory($directory);
                 self::update($id, $lease, ['package_status' => 'revoked']);
-                return;
+                return 0;
             }
             if (self::update($id, $lease, [
                 'package_status' => 'ready', 'package_files' => json_encode(['zip' => self::integrity($package), 'xlsx' => $xlsx], JSON_THROW_ON_ERROR),
@@ -76,6 +85,7 @@ final class PosReconciliationPackage
             self::update($id, $lease, ['package_status' => 'failed']);
             throw $error;
         }
+        return 0;
     }
 
     private static function integrity(string $path): array

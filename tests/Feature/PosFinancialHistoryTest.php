@@ -453,6 +453,52 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertFileDoesNotExist($service::file($id));
     }
 
+    public function test_abandoned_initial_archive_restarts_fresh_and_late_writer_cannot_seal(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        $company = $this->makeCompany(['is_internal_account' => true]);
+        $owner = $this->makePosUser($company);
+        $service = \App\Services\PosReconciliationArchive::class;
+        $scope = [
+            'company_id' => $company, 'actor_id' => $owner->id,
+            'scope_key' => $service::scopeKey(\App\Models\Company::findOrFail($company), $owner, null),
+            'branch_id' => null, 'cashier_scope' => 'all', 'date_from' => '2024-01-01', 'date_to' => '2026-07-01',
+            'tab' => 'combined', 'source_complete' => true, 'gap_count' => 0,
+        ];
+        $old = $new = null;
+        try {
+            $service::capture($scope, function ($emit) use ($service, $scope, &$old, &$new) {
+                $emit(['Partial old inputs']);
+                $old = DB::table($service::TABLE)->where('status', 'capturing')->value('id');
+                $stale = now()->subMinutes(16);
+                DB::table($service::TABLE)->where('id', $old)->update(['updated_at' => $stale]);
+                // A long capture with recent spool activity still owns admission.
+                try {
+                    $service::capture($scope, [['must not be written']]);
+                    $this->fail('An active spool must not be displaced.');
+                } catch (\Symfony\Component\HttpKernel\Exception\HttpException $blocked) {
+                    $this->assertSame(409, $blocked->getStatusCode());
+                }
+                $this->assertDatabaseCount($service::TABLE, 1);
+                $this->assertTrue(touch($service::file($old).'.tmp', $stale->getTimestamp()));
+                $this->assertTrue(touch($service::typedFile($old).'.tmp', $stale->getTimestamp()));
+                $new = $service::capture($scope, [['Fresh snapshot']]);
+                $emit(['Late write from abandoned request']);
+            });
+            $this->fail('A fenced writer must not publish its unfinished snapshot.');
+        } catch (\RuntimeException $fenced) {
+            $this->assertSame('Reconciliation archive capture expired.', $fenced->getMessage());
+        }
+        $this->assertNotSame($old, $new);
+        $this->assertDatabaseHas($service::TABLE, ['id' => $old, 'status' => 'failed']);
+        $this->assertFileDoesNotExist($service::file($old));
+        $this->assertFalse($service::advance($old));
+        $this->assertFalse($service::advance($new));
+        $this->assertDatabaseHas($service::TABLE, ['id' => $new, 'status' => 'ready', 'expected_rows' => 1]);
+        $this->assertSame("\"Fresh snapshot\"\n", file_get_contents($service::file($new)));
+    }
+
     public function test_archive_worker_rechecks_branch_and_actor_before_more_private_parts(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');
@@ -527,7 +573,32 @@ class PosFinancialHistoryTest extends TestCase
         $this->assertSame('"'.$manifest['sha256'].'"', $download->getEtag());
         $this->assertResumedDownloadBytes(fn () => $controller->downloadReconciliationArchive($id), $manifest['sha256']);
 
+        $abandonedLease = (string) \Illuminate\Support\Str::uuid();
+        DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)->update([
+            'package_status' => 'building', 'package_lease' => $abandonedLease, 'package_leased_at' => now(),
+        ]);
+        $redelivery = (new \App\Jobs\BuildPosReconciliationPackage($id))->withFakeQueueInteractions();
+        $redelivery->handle();
+        $redelivery->assertReleased();
+        $this->assertDatabaseHas(\App\Services\PosReconciliationArchive::TABLE, [
+            'id' => $id, 'package_status' => 'building', 'package_lease' => $abandonedLease,
+        ]);
+        $replacementLease = (string) \Illuminate\Support\Str::uuid();
+        DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)
+            ->update(['package_lease' => $replacementLease, 'package_leased_at' => now()->subMinutes(16)]);
+        $staleWrite = new \ReflectionMethod(\App\Services\PosReconciliationPackage::class, 'update');
+        $this->assertSame(0, $staleWrite->invoke(null, $id, $abandonedLease, ['package_status' => 'failed']));
+        $this->assertDatabaseHas(\App\Services\PosReconciliationArchive::TABLE, [
+            'id' => $id, 'package_status' => 'building', 'package_lease' => $replacementLease,
+        ]);
         (new \App\Jobs\BuildPosReconciliationPackage($id))->handle();
+        $package = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)->first();
+        $this->assertNotSame($abandonedLease, $package->package_lease);
+        (new \App\Jobs\BuildPosReconciliationPackage($id))->handle();
+        $this->assertDatabaseHas(\App\Services\PosReconciliationArchive::TABLE, [
+            'id' => $id, 'package_status' => 'ready', 'package_lease' => $package->package_lease,
+            'package_files' => $package->package_files,
+        ]);
         $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
         $this->assertSame('ready', $manifest['package_status']);
         $this->assertGreaterThan(0, $manifest['package_files']['xlsx']['bytes']);

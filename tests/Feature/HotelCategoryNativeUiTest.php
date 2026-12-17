@@ -245,9 +245,21 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->get(route('pos.hotel.folios.pdf', ['parts' => 1, 'payment_state' => 'paid']))->assertUnprocessable();
 
         \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Bus::fake([\App\Jobs\BuildHotelPaidPrintSnapshot::class]);
         config(['queue.default' => 'sync']);
+        $this->post(route('pos.hotel.paid-print.create'), ['payment_state' => 'paid', 'stream' => 'pra'])
+            ->assertStatus(503);
+        $this->assertDatabaseMissing(\App\Services\HotelPaidPrintSnapshot::TABLE, ['actor_id' => $owner->id]);
+        \Illuminate\Support\Facades\Bus::assertNotDispatched(\App\Jobs\BuildHotelPaidPrintSnapshot::class);
+
+        // Model a real background queue without requiring an external worker in CI.
+        config(['queue.default' => 'database']);
         $this->post(route('pos.hotel.paid-print.create'), ['payment_state' => 'paid', 'stream' => 'pra'])->assertRedirect();
         $pending = $db::table(\App\Services\HotelPaidPrintSnapshot::TABLE)->where('actor_id', $owner->id)->first();
+        \Illuminate\Support\Facades\Bus::assertDispatched(
+            \App\Jobs\BuildHotelPaidPrintSnapshot::class,
+            fn ($job) => $job->snapshotId === $pending->id
+        );
         $this->assertSame('queued', $pending->status);
         $this->assertSame(0, (int) $pending->rows);
         // The worker reads stored tenant and actor, not a request session.

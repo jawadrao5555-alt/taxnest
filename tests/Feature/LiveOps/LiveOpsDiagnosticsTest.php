@@ -80,6 +80,43 @@ class LiveOpsDiagnosticsTest extends LiveOpsTestCase
         ]);
     }
 
+    public function test_billing_detail_pages_keep_fleet_totals_and_authorized_scope(): void
+    {
+        config(['live_ops.limits.max_companies_in_report' => 1]);
+        $a = $this->makeCompany('Lower ID');
+        $b = $this->makeCompany('Higher ID');
+        $otherProduct = $this->makeCompany('Other product', ['product_type' => 'di']);
+        $excluded = $this->makeCompany('Scale fixture', ['email' => 'example@scaletest.pk']);
+        foreach ([$a, $b, $otherProduct, $excluded] as $company) {
+            $this->makeTxn($company, ['total_amount' => 116]);
+        }
+        $this->makeTxn($a, ['total_amount' => 999, 'business_date' => now()->subDay()->toDateString()]);
+        $source = app(LiveOpsDiagnosticsService::class);
+        $input = ['date_from' => now()->toDateString(), 'date_to' => now()->toDateString()];
+
+        foreach (['BILLING_SUMMARY', 'BILLING_BY_COMPANY'] as $operation) {
+            $first = $source->run($operation, $input + ['detail_page' => 1])['data'];
+            $second = $source->run($operation, $input + ['detail_page' => 2])['data'];
+            $legacy = $source->run($operation, $input)['data'];
+            $this->assertSame([$a], array_column($first['companies'], 'company_id'));
+            $this->assertSame([$b], array_column($second['companies'], 'company_id'));
+            $this->assertSame($first['totals'], $second['totals']);
+            $this->assertSame($legacy['totals'], $second['totals']);
+            $this->assertArrayNotHasKey('detail_pagination', $legacy);
+            $this->assertEquals(232.0, $second['totals']['gross_total']);
+            $this->assertSame(2, $first['detail_pagination']['next_page']);
+            $this->assertSame(1, $second['detail_pagination']['previous_page']);
+            $this->assertNull($second['detail_pagination']['next_page']);
+        }
+
+        $scoped = $source->run('BILLING_SUMMARY', $input + ['detail_page' => PHP_INT_MAX, 'company_id' => $b])['data'];
+        $this->assertSame([$b], array_column($scoped['companies'], 'company_id'));
+        $this->assertEquals(116.0, $scoped['totals']['gross_total']);
+        $this->assertSame(1, $scoped['detail_pagination']['page']);
+        $this->assertNull($scoped['detail_pagination']['previous_page']);
+        $this->assertNull($scoped['detail_pagination']['next_page']);
+    }
+
     public function test_billing_summary_aggregates_authoritative_totals(): void
     {
         $a = $this->makeCompany('Bill A');

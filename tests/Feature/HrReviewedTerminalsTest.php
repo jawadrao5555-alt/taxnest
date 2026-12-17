@@ -153,9 +153,15 @@ final class HrReviewedTerminalsTest extends TestCase
             ->assertDontSee('synthetic-source-1')->assertDontSee('fictional-terminal');
         $this->get($view(['terminal' => $terminal, 'before' => $newer]))->assertOk()
             ->assertViewHas('rows', fn (array $rows) => array_column($rows, 'id') === [$older]);
-        $this->get($view(['terminal' => $foreignTerminal]))->assertNotFound();
+        $this->get($view(['terminal' => $foreignTerminal]))->assertRedirect('/dashboard')
+            ->assertSessionHas('error', 'Page not found or has been deleted.')
+            ->assertDontSee('Terminal evidence review');
+        foreach ([$foreignTerminal, $anotherTerminal + 1] as $unavailableTerminal) {
+            $this->getJson($view(['terminal' => $unavailableTerminal]))->assertNotFound()
+                ->assertExactJson(['error' => 'Resource not found.']);
+        }
         $this->getJson($view(['before' => 'invalid']))->assertUnprocessable();
-        $this->post($view())->assertStatus(405);
+        $this->postJson($view())->assertStatus(405)->assertExactJson(['error' => 'Method not allowed.']);
 
         $this->actingAs($manager, 'hr');
         $expectStatus(403, fn () => $service->evidenceForReview($site->id, $terminal));

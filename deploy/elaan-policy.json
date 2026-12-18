@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "7854702eea6f736fcfac71498ec67f54a3c83557",
-  "reason": "Pre-V3 Work Mode rolling Draft; no automatic customer announcement."
+  "base": "a82beddd3508fedaac755c218e941eceb1a3bd0e",
+  "reason": "Focused digital-invoice correction; keep notice in Admin draft until owner-approved deployment and verification."
 }

@@ -101,7 +101,7 @@
 @if($invoice->fbr_invoice_number)
 <p class="text-sm text-gray-600 dark:text-gray-400">FBR #: <span class="font-semibold text-emerald-700">{{ $invoice->fbr_invoice_number }}</span></p>
 @endif
-                            <p class="text-sm text-gray-600 dark:text-gray-400">Date: <span class="font-semibold text-gray-900">{{ $invoice->created_at->format('d M Y') }}</span></p>
+                            <p class="text-sm text-gray-600 dark:text-gray-400">Date: <span class="font-semibold text-gray-900">{{ \Illuminate\Support\Carbon::parse($invoice->invoice_date ?: $invoice->created_at)->format('d M Y') }}</span></p>
                             @if($invoice->branch)
                             <p class="text-sm text-gray-600 dark:text-gray-400">Branch: <span class="font-semibold text-gray-900">{{ $invoice->branch->name }}</span></p>
                             @endif

@@ -1642,7 +1642,7 @@ window.addEventListener('popstate', function() {
                             <p x-show="selectedDeliveryAddress" x-text="selectedDeliveryAddress" class="whitespace-pre-wrap break-words text-sm text-blue-900 dark:text-blue-100"></p>
                             <div id="tnNewAddrEditor" x-show="showAddrNew" x-cloak class="space-y-2">
                                 <label for="tnNewAddrInput" class="block text-xs font-semibold">{{ __('pos.ph_full_delivery_address') }}</label>
-                                <textarea id="tnNewAddrInput" rows="4" maxlength="500" x-model="newAddrText" aria-required="true" aria-describedby="tnNewAddrError" data-required-message="{{ __('validation.required', ['attribute' => __('pos.ph_full_delivery_address')]) }}" @input="addressSaveError = ''" :disabled="addressSaving" @keydown.escape.prevent="if (!addressSaving) showAddrNew = false" autocomplete="off" name="pos_new_addr_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="block w-full min-w-0 resize-y text-sm rounded-md border-blue-200 dark:border-blue-800 dark:bg-gray-800 dark:text-white py-1.5 px-2"></textarea>
+                                <textarea id="tnNewAddrInput" data-confirm-order="{{ __('pos-checkout.use_order_address') }}" rows="4" maxlength="500" x-model="newAddrText" aria-required="true" aria-describedby="tnNewAddrError" data-required-message="{{ __('validation.required', ['attribute' => __('pos.ph_full_delivery_address')]) }}" @input="addressSaveError = ''" :disabled="addressSaving" @keydown.escape.prevent="if (!addressSaving) showAddrNew = false" autocomplete="off" name="pos_new_addr_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="block w-full min-w-0 resize-y text-sm rounded-md border-blue-200 dark:border-blue-800 dark:bg-gray-800 dark:text-white py-1.5 px-2"></textarea>
                                 <p id="tnNewAddrError" x-show="addressSaveError" x-text="addressSaveError" role="alert" class="text-xs text-red-700 dark:text-red-300"></p>
                                 <label for="tnNewAddrLabel" class="block text-xs font-semibold">{{ __('pos.ph_addr_label') }}</label>
                                 <input id="tnNewAddrLabel" type="text" maxlength="50" x-model="newAddrLabel" :disabled="addressSaving" @keydown.enter.prevent="saveNewAddress()" autocomplete="off" name="pos_new_addr_label_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="block w-full min-w-0 text-sm rounded-md border-blue-200 dark:border-blue-800 dark:bg-gray-800 dark:text-white py-1.5 px-2">
@@ -9115,7 +9115,7 @@ function restaurantPos() {
                     if (selected && !addresses.some(a => a.address === selected)) addresses.unshift({ id: null, label: null, address: selected });
                     this.customerAddresses = addresses;
                     // Never overwrite a deliberate selection (including clearing the picker).
-                    if (!selected && !seed && choiceVersion === (this._deliveryAddressChoiceVersion || 0) && addresses.length) {
+                    if (!selected && snapshot === null && !seed && choiceVersion === (this._deliveryAddressChoiceVersion || 0) && addresses.length) {
                         this.selectedDeliveryAddress = addresses[0].address;
                     }
                 } catch (e) { load.failed = true; console.error('[addresses] load failed', e); }
@@ -9124,7 +9124,23 @@ function restaurantPos() {
             this._deliveryAddressLoad = load;
             return pending;
         },
+        confirmTypedDeliveryAddress() {
+            const text = this.showAddrNew && (this.newAddrText || '').trim();
+            if (!text || text === this.selectedDeliveryAddress) return true;
+            const prompt = document.getElementById('tnNewAddrInput')?.dataset.confirmOrder;
+            if (!prompt || !window.confirm(prompt + '\n' + text)) {
+                this.showPayModal = false;
+                return false;
+            }
+            if (!this.customerAddresses.some(row => row.address === text)) {
+                this.customerAddresses.push({ id: null, label: null, address: text });
+            }
+            this.selectedDeliveryAddress = text;
+            this.showAddrNew = false; this.newAddrText = ''; this.newAddrLabel = '';
+            return true;
+        },
         async waitForDeliveryAddress() {
+            if (!this.payingHeldOrderId && this.showAddrNew && !this.confirmTypedDeliveryAddress()) return false;
             if (this.selectedDeliveryAddress) return true;
             // If a new current lookup replaced the one we awaited, wait for that one too.
             for (;;) {
@@ -10698,11 +10714,11 @@ function restaurantPos() {
             this.showToast(window.TXT.customer_prefix + c.name + (this.customerStats.is_frequent ? ' (VIP)' : ''), 'success');
         },
 
-        async selectCustomerWithStats(c, resolvedStats = undefined) {
+        async selectCustomerWithStats(c, resolvedStats = undefined, orderAddress = null) {
             this.selectedCustomer = { ...c };
             this.customerAddresses = [];
-            this.selectedDeliveryAddress = '';
-            if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+            this.selectedDeliveryAddress = orderAddress || '';
+            if (this.hasDeliveryPortion()) this.loadCustomerAddresses(orderAddress);
             this.customerStats = resolvedStats ?? null;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
             this.showCustomerPicker = false;
@@ -10958,6 +10974,8 @@ function restaurantPos() {
             // Name is OPTIONAL (owner request, Jul 2026): phone is the real identifier —
             // blank name = backend stores the phone number as the display name.
             const name = this.newCustomerName.trim();
+            const phone = this.newCustomerPhone;
+            const address = this.newCustomerAddress.trim();
             const customer = this.selectedCustomer;
             const order = this.cart;
             // Save & Select is also a customer replacement when opened from a ring.
@@ -10977,11 +10995,13 @@ function restaurantPos() {
             try {
                 const res = await fetch('{{ route("pos.restaurant.customer-store") }}', {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                    body: JSON.stringify({ name: name || null, phone: this.newCustomerPhone, address: this.newCustomerAddress.trim() || null })
+                    body: JSON.stringify({ name: name || null, phone, address: address || null })
                 });
                 const data = await res.json();
                 if (data.success) {
-                    if (this.cart !== order || this.selectedCustomer !== customer || !current()) return;
+                    if (this.cart !== order || this.selectedCustomer !== customer || !current()
+                        || phone !== this.newCustomerPhone || address !== this.newCustomerAddress.trim()
+                        || name !== this.newCustomerName.trim()) return;
                     if (draft && (!incoming || window.TNPosPhone.canonical(data.customer?.phone) !== incoming ||
                         data.customer.is_active === false || Number(data.customer.is_active) === 0 ||
                         (customer?.id && incoming === window.TNPosPhone.canonical(customer.phone) &&
@@ -10991,7 +11011,10 @@ function restaurantPos() {
                     }
                     this._callerCustomerDraft = null;
                     this.selectedCustomer = { id: data.customer.id, name: data.customer.name, phone: data.customer.phone, address: data.customer.address };
-                    if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+                    // The phone may resolve to an existing profile with a different default.
+                    this.customerAddresses = [];
+                    this.selectedDeliveryAddress = address;
+                    if (this.hasDeliveryPortion()) this.loadCustomerAddresses(address || null);
                     this.customerStats = { total_orders: 0, total_spent: 0, is_frequent: false, last_order_date: null };
                     this.customerPhoneQuery = data.customer.name + (data.customer.phone ? ' · ' + data.customer.phone : '');
                     if (this.guidedFlow) this.flowStep = 'items';
@@ -10999,7 +11022,7 @@ function restaurantPos() {
                     this.showNewCustomerModal = false;
                     this.customerPhoneDropdown = false;
                     this.customerPhoneResults = [];
-                    if (this.allCustomers) this.allCustomers.push(data.customer);
+                    if (!data.existing && this.allCustomers) this.allCustomers.push(data.customer);
                     this.showToast(window.TXT.new_customer_prefix + data.customer.name, 'success');
                     this.$nextTick(() => { this.$refs.searchInput?.focus(); });
                 } else { this.showToast(data.message || window.TXT.failed_save_customer, 'error'); }
@@ -14462,7 +14485,8 @@ function restaurantPos() {
                 // PROVISIONAL BILL FLOW — when true, RestaurantPosController::payOrder
                 // forces pra_status='local' and skips PRA submission. Bill remains
                 // editable / deletable until promoted via "Submit to PRA — Make Final".
-                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, delivery_address: (payOrderType === 'delivery' || heldOrd?.items?.some(i => i.fulfillment === 'delivery')) ? (((heldOrd && (heldOrd.delivery_address || '').trim()) || (this.selectedDeliveryAddress || '').trim()) || null) : null, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
+                // Pay uses the snapshot already stored on this order. The open cart may be unrelated.
+                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
                 if (!res.ok) {
                     const bodyText = await res.text().catch(() => '');
                     console.error('[payOrder] HTTP', res.status, res.statusText, bodyText.slice(0, 500));
@@ -14729,29 +14753,37 @@ function restaurantPos() {
             const name = this.quickCustomerName.trim();
             const phone = this.quickCustomerPhone.trim();
             const address = this.quickCustomerAddress.trim();
+            const order = this.cart, customer = this.selectedCustomer;
+            const current = () => this.cart === order && this.selectedCustomer === customer && this.showQuickAdd
+                && this.quickCustomerName.trim() === name && this.quickCustomerPhone.trim() === phone && this.quickCustomerAddress.trim() === address;
             try {
                 const res = await this.fetchWithTimeout('{{ route("pos.restaurant.customer-store", [], false) }}', {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     body: JSON.stringify({ name: name || null, phone: phone, address: address || null }),
                 }, 12000);
                 const data = await res.json();
+                if (!current()) return;
                 if (data.customer || data.success) {
                     const cust = data.customer || { id: Date.now(), name: name || phone, phone: phone, address: address };
                     if (!data.existing) this.allCustomers.push(cust);
-                    this._selectQuickCustomer(cust, data.existing ? window.TXT.customer_found_prefix + cust.name : window.TXT.customer_added_prefix + cust.name, 'success');
+                    this._selectQuickCustomer(cust, data.existing ? window.TXT.customer_found_prefix + cust.name : window.TXT.customer_added_prefix + cust.name, 'success', address);
                 } else { this.showToast(data.message || window.TXT.failed_word, 'error'); }
             } catch (e) {
                 // No line (or the request timed out). The number the cashier just
                 // typed is real work — queue it instead of throwing it away, and
                 // let the bill go out with the same name/phone right now.
+                if (!current()) return;
                 const queued = await this._queueOfflineCustomer(name, phone, address);
+                if (!current()) return;
                 if (!queued) { this.showToast(window.TXT.error_adding_customer, 'error'); return; }
-                this._selectQuickCustomer(queued, window.TXT.customer_saved_offline, 'success');
+                this._selectQuickCustomer(queued, window.TXT.customer_saved_offline, 'success', address);
             }
         },
-        _selectQuickCustomer(cust, msg, tone) {
-            this.selectedCustomer = cust; this.showQuickAdd = false;
-            if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+        _selectQuickCustomer(cust, msg, tone, address = '') {
+            this.selectedCustomer = { ...cust }; this.showQuickAdd = false;
+            this.customerAddresses = [];
+            this.selectedDeliveryAddress = address;
+            if (this.hasDeliveryPortion()) this.loadCustomerAddresses(address || null);
             this.customerPhoneQuery = cust.phone || cust.name;
             this.quickCustomerName = ''; this.quickCustomerPhone = ''; this.quickCustomerAddress = ''; this.showCustomerPicker = false;
             this.showToast(msg, tone);
@@ -15208,10 +15240,15 @@ function restaurantPos() {
                 this.selectedDeliveryAddress = '';
                 this.showToast(window.TXT.customer_prefix + (name || phone), 'success');
                 const selected = this.selectedCustomer;
+                const addressChoice = this._deliveryAddressChoiceVersion;
                 if (!ev.match) {
                     void window.TNPosPhone.lookupCaller('/pos/restaurant/api/customer-lookup', phone).then(data => {
                         if (data && this.selectedCustomer === selected) {
-                            this.selectCustomerWithStats({ ...data.customer, phone }, data.stats ?? null);
+                            // A late profile lookup must not reset an address edit in progress.
+                            if (this.showAddrNew || this.$refs?.deliveryContactEditor?.open) return;
+                            const snapshot = addressChoice === this._deliveryAddressChoiceVersion
+                                ? this.selectedDeliveryAddress || null : this.selectedDeliveryAddress;
+                            this.selectCustomerWithStats({ ...data.customer, phone }, data.stats ?? null, snapshot);
                         }
                     });
                 }

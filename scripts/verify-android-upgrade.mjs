@@ -31,12 +31,20 @@ function run(executable, args, stage, name, side, execute) {
 }
 
 export function parseBadging(text, name, side) {
-  const rows = text.split(/\r?\n/).filter(row => row.startsWith('package:'));
+  const lines = text.split(/\r?\n/);
+  const rows = lines.filter(row => row.startsWith('package:'));
   const match = rows.length === 1 &&
     /^package: name='([A-Za-z0-9._]+)' versionCode='([1-9][0-9]*)' versionName='([0-9]+\.[0-9]+\.[0-9]+)'(?:\s|$)/.exec(rows[0]);
   const versionCode = match && Number(match[2]);
   if (!match || !Number.isSafeInteger(versionCode)) error('invalid_apk_identity', name, side);
-  return { packageId: match[1], versionCode, versionName: match[3] };
+  // Older AAPT2 labels the minimum "sdkVersion"; newer AAPT2 also
+  // exposes it as "minSdkVersion". A target SDK is not a minimum.
+  const minimums = lines.filter(row => /^(?:sdkVersion|minSdkVersion)\b/.test(row));
+  const minimum = minimums.length === 1 &&
+    /^(?:sdkVersion|minSdkVersion):'([1-9][0-9]*)'$/.exec(minimums[0]);
+  const minSdk = minimum && Number(minimum[1]);
+  if (!minimum || !Number.isSafeInteger(minSdk)) error('invalid_apk_min_sdk', name, side);
+  return { packageId: match[1], versionCode, versionName: match[3], minSdk };
 }
 
 export function parseSigner(text, name, side) {
@@ -90,14 +98,16 @@ export async function verifyAndroidUpgradeFleet(prior, candidate, adapters) {
     const old = await read(prior, 'prior');
     const next = await read(candidate, 'candidate');
     if (old.signer !== next.signer) error('apk_signer_changed', name);
+    if (next.minSdk > old.minSdk) error('apk_min_sdk_increased', name, old.minSdk + ' → ' + next.minSdk);
     if (old.hash === next.hash) {
-      if (old.versionCode !== next.versionCode || old.versionName !== next.versionName) {
+      if (old.versionCode !== next.versionCode || old.versionName !== next.versionName || old.minSdk !== next.minSdk) {
         error('unchanged_apk_identity_changed', name);
       }
     } else if (next.versionCode <= old.versionCode || !newerName(next.versionName, old.versionName)) {
       error('changed_apk_requires_version_increase', name);
     }
-    checks.push({ name, unchanged: old.hash === next.hash, priorCode: old.versionCode, candidateCode: next.versionCode });
+    checks.push({ name, unchanged: old.hash === next.hash, priorCode: old.versionCode, candidateCode: next.versionCode,
+      priorMinSdk: old.minSdk, candidateMinSdk: next.minSdk });
   }
   return checks;
 }
@@ -116,7 +126,8 @@ export async function main(args) {
     identify: (file, name, side) => identifyAndroidApk(file, name, side, binaries, checkScript),
   });
   for (const row of checks) {
-    console.log(row.name + ': ' + (row.unchanged ? 'byte-identical' : row.priorCode + ' → ' + row.candidateCode));
+    console.log(row.name + ': ' + (row.unchanged ? 'byte-identical' : row.priorCode + ' → ' + row.candidateCode) +
+      ' (minSdk ' + row.priorMinSdk + ' → ' + row.candidateMinSdk + ')');
   }
   console.log('Verified offline continuity for all seven APKs. Installed-device testing remains separate.');
 }

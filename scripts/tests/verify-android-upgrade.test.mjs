@@ -30,7 +30,9 @@ function fixture({ files = new Map(), behavior = () => ({}) } = {}) {
         if (command === 'aapt2') {
           return { status: 0, stdout: "package: name='" + (row.packageId ?? expected.get(basename(file))) +
             "' versionCode='" + (row.code ?? (old ? 10 : 11)) + "' versionName='" +
-            (row.version ?? (old ? '1.9.0' : '1.10.0')) + "' platformBuildVersionName='15'\n" };
+            (row.version ?? (old ? '1.9.0' : '1.10.0')) + "' platformBuildVersionName='15'\n" +
+            (row.minimumLine ?? "sdkVersion:'" + (row.minSdk ?? (name.startsWith('taxnest-caller') ? 26 : 24)) + "'\n") +
+            "targetSdkVersion:'36'\n" };
         }
         if (command === 'apksigner') {
           const output = bespoke.stdout ?? 'Signer #1 certificate SHA-256 digest: ' + (row.signer ?? signer) + '\n';
@@ -88,3 +90,35 @@ test('rejects wrongly flavoured Caller bytes even though both variants share the
     cmd === 'bash' && name === 'taxnest-caller-plus.apk' && side === 'candidate' ? { status: 1 } : {} });
   await assert.rejects(f.verify(), /apk_canonical_check_failed: taxnest-caller-plus.apk: candidate/);
 });
+
+test('allows the existing API floors and proven lower floor with either AAPT2 label', async () => {
+  const checks = await fixture({ files: new Map([
+    ['/candidate/taxnest-waiter.apk', { minimumLine: "minSdkVersion:'23'\n" }],
+  ]) }).verify();
+  assert.deepEqual(checks.map(row => [row.priorMinSdk, row.candidateMinSdk]),
+    [[24, 24], [24, 24], [24, 24], [24, 23], [24, 24], [26, 26], [26, 26]]);
+});
+
+test('blocks a raised minimum on either a regular APK or a Caller variant', async () => {
+  for (const [name, minSdk, expected] of [
+    ['taxnest-waiter.apk', 25, /apk_min_sdk_increased: taxnest-waiter.apk: 24 → 25/],
+    ['taxnest-caller-plus.apk', 27, /apk_min_sdk_increased: taxnest-caller-plus.apk: 26 → 27/],
+  ]) {
+    await assert.rejects(fixture({ files: new Map([['/candidate/' + name, { minSdk }]]) }).verify(), expected);
+  }
+});
+
+test('fails closed without an unambiguous numeric minimum on either side', async () => {
+  for (const side of ['prior', 'candidate']) {
+    for (const minimumLine of [
+      '', "sdkVersion:'Baklava'\n", "sdkVersion:'24.0'\n",
+      "minSdkVersion:'0'\n", "sdkVersion:'9007199254740992'\n",
+      "sdkVersion:'24'\nminSdkVersion:'24'\n", "sdkVersion:24\n",
+    ]) {
+      await assert.rejects(fixture({ files: new Map([
+        ['/' + side + '/taxnest-pos.apk', { minimumLine }],
+      ]) }).verify(), new RegExp('invalid_apk_min_sdk: taxnest-pos.apk: ' + side));
+    }
+  }
+});
+

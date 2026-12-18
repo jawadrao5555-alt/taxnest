@@ -531,7 +531,7 @@ class InvoiceZipBuilderService
         self::snapshotQuery($export)
             ->where('id', '<=', (int) $export->cursor_id)
             ->orderBy('id')
-            ->select(['id', 'company_id', 'created_at', 'updated_at'])
+            ->select(['id', 'company_id', 'invoice_date', 'created_at', 'updated_at'])
             ->chunk(1000, function ($rows) use (&$ready, &$bytes, &$missing, &$missingCount) {
                 foreach ($rows as $invoice) {
                     $path = InvoicePdfCacheService::currentPath($invoice);
@@ -607,7 +607,7 @@ class InvoiceZipBuilderService
             ->where('id', '<=', (int) $export->cursor_id)
             ->orderBy('id')
             ->select([
-                'id', 'company_id', 'created_at', 'updated_at', 'status',
+                'id', 'company_id', 'invoice_date', 'created_at', 'updated_at', 'status',
                 'fbr_invoice_number', 'internal_invoice_number', 'invoice_number',
             ])
             ->chunk(500, function ($rows) use ($export, $zip, &$used, &$packed, &$omitted, &$omittedIds) {

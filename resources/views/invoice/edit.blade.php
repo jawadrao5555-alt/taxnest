@@ -532,7 +532,7 @@
                     case 'fed_services':
                         return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: false, optional_serial: false, hint: scheduleHints.fed_services };
                     case 'services':
-                        return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: false, optional_serial: false, hint: scheduleHints.services };
+                        return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: true, optional_serial: true, hint: scheduleHints.services };
                     default:
                         return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: false, optional_serial: false, hint: '' };
                 }
@@ -615,8 +615,8 @@
                         'requires_sro' => $rules['requires_sro'],
                         'requires_serial' => $rules['requires_serial'],
                         'requires_mrp' => $rules['requires_mrp'],
-                        'optional_sro' => $scheduleType === 'zero_rated',
-                        'optional_serial' => $scheduleType === 'zero_rated',
+                        'optional_sro' => in_array($scheduleType, ['zero_rated', 'services'], true),
+                        'optional_serial' => in_array($scheduleType, ['zero_rated', 'services'], true),
                         'schedule_hint' => '',
                         'productSearch' => '',
                         'showDropdown' => false,

@@ -7,6 +7,8 @@ trait RunsReportArchiveProofWorker
 {
     private function runReportArchiveProofWorker(string $dir, string $database, string $storage, int $jobs): void
     {
+        $views = $storage.'/framework/views';
+        $this->assertTrue(is_dir($views) || mkdir($views, 0700, true));
         $script = <<<'PHP'
         require 'vendor/autoload.php';
         $app = require 'bootstrap/app.php';

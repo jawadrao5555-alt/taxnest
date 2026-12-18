@@ -45,10 +45,15 @@ class WhtReportController extends Controller
         return $map[$status] ?? 'locked';
     }
 
-    private function reportInvoiceScope($companyId, $status)
+    private function reportInvoiceScope($companyId, $status, bool $authorizedArchive = false)
     {
         $dbStatus = $this->resolveDbStatus($status);
         $query = Invoice::where('company_id', $companyId)->where('status', $dbStatus);
+        if ($authorizedArchive) {
+            // The queue revalidates the saved archive grant; the explicit company
+            // predicate above remains authoritative even if a request tenant lingers.
+            $query->withoutGlobalScope(\App\Models\Scopes\CompanyScope::class);
+        }
         // Locked status alone does not distinguish a production acknowledgement
         // from a sandbox one. Keep the historical treatment of unmarked locked
         // invoices, but never include a documented sandbox invoice in production.
@@ -60,10 +65,10 @@ class WhtReportController extends Controller
         return $query;
     }
 
-    private function getWhtQuery($companyId, $fromDate, $toDate, $partyFilter = null, $status = 'production')
+    private function getWhtQuery($companyId, $fromDate, $toDate, $partyFilter = null, $status = 'production', bool $authorizedArchive = false)
     {
         $like = $this->dbLike();
-        $query = $this->reportInvoiceScope($companyId, $status)
+        $query = $this->reportInvoiceScope($companyId, $status, $authorizedArchive)
             ->where('wht_rate', '>', 0)
             ->whereBetween('invoice_date', [$fromDate, $toDate]);
 
@@ -416,7 +421,7 @@ class WhtReportController extends Controller
         $status = $validated['status'] ?? 'production';
         $partywise = $viewType === 'partywise';
 
-        $query = $this->getWhtQuery($companyId, $fromDate, $toDate, $validated['party'] ?? null, $status);
+        $query = $this->getWhtQuery($companyId, $fromDate, $toDate, $validated['party'] ?? null, $status, $reportCompanyId !== null);
         $upper = (clone $query)->max('invoices.id');
         $buildGroups = function () use ($query, $upper, $partywise) {
             // Keep request-time admission cutoff, but recompute eligible groups inside the export snapshot.
@@ -482,7 +487,7 @@ class WhtReportController extends Controller
         $yearExpr = $this->dbExtractYear('invoice_date');
         $monthLabelExpr = $this->dbDateFormat('invoice_date', 'YYYY-MM');
 
-        $query = $this->reportInvoiceScope($companyId, $status)->whereRaw("{$yearExpr} = ?", [$year]);
+        $query = $this->reportInvoiceScope($companyId, $status, $reportCompanyId !== null)->whereRaw("{$yearExpr} = ?", [$year]);
         if ($partyFilter) {
             $like = $this->dbLike();
             $query->where(fn ($q) => $q->where('buyer_name', $like, "%{$partyFilter}%")

@@ -359,6 +359,8 @@ class FbrPosReportsBranchScopeTest extends TestCase
         Auth::guard('fbrpos')->forgetUser();
         app()->instance('currentCompanyId', $this->companyId + 1);
         (new \App\Jobs\CaptureFbrReportArchive($sales->id))->handle();
+        $this->assertSame('building', DB::table($archive::TABLE)->where('id', $sales->id)->value('status'));
+        $this->assertSame($this->companyId + 1, app('currentCompanyId'));
         $this->assertFalse($archive::advance($sales->id));
         $csv = file_get_contents($archive::file($sales->id));
         $this->assertStringContainsString('F-MAIN', $csv);
@@ -374,13 +376,17 @@ class FbrPosReportsBranchScopeTest extends TestCase
         ]));
         $tax = DB::table($archive::TABLE)->where('source', 'fbr-tax')->sole();
         Auth::guard('fbrpos')->forgetUser();
+        app()->instance('currentCompanyId', $this->companyId + 1);
         (new \App\Jobs\CaptureFbrReportArchive($tax->id))->handle();
+        $this->assertSame('building', DB::table($archive::TABLE)->where('id', $tax->id)->value('status'));
+        $this->assertSame($this->companyId + 1, app('currentCompanyId'));
         $this->assertFalse($archive::advance($tax->id));
         $csv = file_get_contents($archive::file($tax->id));
         $this->assertStringContainsString('"Bill Total (PKR)",40', $csv);
         $this->assertStringContainsString('"Total Tax Collected (PKR)",5', $csv);
         $this->assertStringNotContainsString('800', $csv);
 
+        app()->instance('currentCompanyId', $this->companyId);
         $this->actAs($cashier, $this->mainBranchId);
         $controller->createReconciliationArchive($request('fbr-sales'));
         $pending = DB::table($archive::TABLE)->where('status', 'queued')->sole();
@@ -481,7 +487,7 @@ class FbrPosReportsBranchScopeTest extends TestCase
             $this->assertIsString($firstPart);
             $disk->put($archive::directory($id).'/part-2.csv.tmp', 'unfinished part checkpoint');
 
-            $this->runFbrArchiveProofWorker($dir, $database, $storage, 20);
+            $this->runReportArchiveProofWorker($dir, $database, $storage, 20);
             $report = DB::table($archive::TABLE)->sole();
             $this->assertSame('ready', $report->status);
             $this->assertSame(20502, (int) $report->expected_rows); // 20,501 data rows + header.

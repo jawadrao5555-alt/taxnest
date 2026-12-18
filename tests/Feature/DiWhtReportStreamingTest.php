@@ -246,6 +246,8 @@ class DiWhtReportStreamingTest extends TestCase
         auth('web')->forgetUser();
         $job = new \App\Jobs\CaptureDiReportArchive($report->id);
         $job->handle();
+        $this->assertSame('building', DB::table($archive::TABLE)->where('id', $report->id)->value('status'));
+        $this->assertSame(2, app('currentCompanyId'));
         $this->assertFalse($archive::advance($report->id));
         $csv = file_get_contents($archive::file($report->id));
         $this->assertStringContainsString('Own original', $csv);

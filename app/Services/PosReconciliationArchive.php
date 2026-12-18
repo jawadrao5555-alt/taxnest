@@ -80,7 +80,7 @@ final class PosReconciliationArchive
         return hash('sha256', 'hotel-folio:'.$base);
     }
 
-    public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch, string $source = 'fbr-sales'): ?string
+    public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch, string $source = 'fbr-sales', bool $persistedArchive = false): ?string
     {
         PosFeatureService::flushGateCaches();
         if (!in_array($source, ['fbr-sales', 'fbr-tax'], true) || $company->product_type !== 'fbrpos' || !$company->fbr_pos_enabled || $company->isLocalCollectionPilot() ||
@@ -92,8 +92,8 @@ final class PosReconciliationArchive
         }
 
         $branches = app(BranchContextService::class);
-        if (!$branches->canReadReportBranch($actor, $branch) ||
-            ($explicitBranch !== null && !$branches->canReadReportBranch($actor, $explicitBranch))) {
+        if (!$branches->canReadReportBranch($actor, $branch, $persistedArchive) ||
+            ($explicitBranch !== null && !$branches->canReadReportBranch($actor, $explicitBranch, $persistedArchive))) {
             return null;
         }
 
@@ -413,7 +413,7 @@ final class PosReconciliationArchive
         $filters = json_decode($job->filters ?? '[]', true, flags: JSON_THROW_ON_ERROR);
         $explicitBranch = isset($filters['branch_id']) ? (int) $filters['branch_id'] : null;
         $currentScope = !$company || !$actor ? null : match ($job->source) {
-            'fbr-sales', 'fbr-tax' => self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source),
+            'fbr-sales', 'fbr-tax' => self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source, persistedArchive: true),
             'hotel-folio' => self::hotelScopeKey($company, $actor, $branch),
             'di-wht', 'di-annual' => self::diScopeKey($company, $actor, $job->source, $job->tab),
             'sales', 'pra-tax', 'reconciliation' => self::scopeKey($company, $actor, $branch),

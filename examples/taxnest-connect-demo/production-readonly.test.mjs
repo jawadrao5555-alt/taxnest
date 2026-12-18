@@ -78,3 +78,21 @@ test('a 2xx response in the wrong environment or service is not evidence', async
         assert.equal(out.fiscalNumberPresent,undefined);
     }
 });
+
+test('diagnostics distinguish request, TaxNest and evidence without printing private response detail', async () => {
+    const input = {service:'fbr_di',action:'recover',key,externalId};
+    for (const [http, source] of [[422, 'request'], [404, 'unknown']]) {
+        const out = await checkProduction(input, async (_, options) => {
+            assert.equal(options.headers['X-Connect-Diagnostics'], '1');
+            return fake('secret error response', http, 'application/json');
+        });
+        assert.equal(out.diagnostic.source, source);
+        assert.ok(!JSON.stringify(out).includes('secret error response'));
+    }
+    const out = await checkProduction(input, async () =>
+        fake(JSON.stringify({environment:'production',service:'fbr_di',status:'received',diagnostic:{
+            reason:'dispatch_paused',source:'untrusted',message:'private provider details',
+        }}),200,'application/json'));
+    assert.equal(out.diagnostic.source, 'taxnest');
+    assert.ok(!JSON.stringify(out).includes('private provider details'));
+});

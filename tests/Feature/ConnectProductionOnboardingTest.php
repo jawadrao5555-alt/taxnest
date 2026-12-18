@@ -261,6 +261,8 @@ final class ConnectProductionOnboardingTest extends TestCase
                     $this->get($guide, $headers)->assertOk()->assertSee('Company '.$company->id.' · Branch '.$branch)
                         ->assertSee($endpoint.'/invoices')->assertSee($endpoint.'/invoices/recovery')
                         ->assertSee('X-Connect-External-Invoice-Id')->assertSee('fiscal_number')
+                        ->assertSee('X-Connect-Diagnostics: 1')->assertSee('node production-readonly.mjs '.$service.' recover EXISTING_INVOICE_ID')
+                        ->assertSee(route('connect.public.readonly-client', [], false))
                         ->assertDontSee('Request rotate')->assertDontSee($token)->assertDontSee('tn_live_');
                     $this->get($guide.'?branch='.$other, $headers + ['Accept' => 'application/json'])->assertUnprocessable();
                     $this->get('https://localhost/api/connect/v1/production/fbr_di/guide', $headers + ['Accept' => 'application/json'])->assertUnauthorized();

@@ -51,8 +51,8 @@ final class ConnectProductionPraTest extends TestCase
             'taxnest-connect-billing.production_purchase_company_ids' => (string) $company->id]);
         $headers = ['Authorization' => 'Bearer '.$token, 'X-Connect-Mode' => 'production-submit'];
         $send = fn (array $body) => $this->postJson(self::API, $body, $headers);
-        $recover = fn (string $id, string $key) => $this->getJson(self::API.'/recovery',
-            ['Authorization' => 'Bearer '.$key, 'X-Connect-External-Invoice-Id' => $id]);
+        $recover = fn (string $id, string $key, array $extra = []) => $this->getJson(self::API.'/recovery',
+            ['Authorization' => 'Bearer '.$key, 'X-Connect-External-Invoice-Id' => $id] + $extra);
 
         $mode = 'accept';
         $requests = 0;
@@ -90,6 +90,11 @@ final class ConnectProductionPraTest extends TestCase
         SystemSetting::set('demo_mode', 'true');
         $send($invoice)->assertConflict();
         SystemSetting::set('demo_mode', 'false');
+        $invalid = $invoice;
+        $invalid['lines'][0]['quantity'] = 'private-bad-quantity';
+        $this->postJson(self::API, $invalid, $headers + ['X-Connect-Diagnostics' => '1'])
+            ->assertUnprocessable()->assertJsonStructure(['diagnostic' => ['fields' => ['lines.*.quantity']]])
+            ->assertDontSee('private-bad-quantity');
         $wrong = $invoice;
         $wrong['lines'][0]['item_code'] = 'UNKNOWN';
         $send($wrong)->assertUnprocessable();
@@ -100,6 +105,7 @@ final class ConnectProductionPraTest extends TestCase
             'fiscal_number' => 'PRA-12345678', 'qr_payload' => 'PRA-12345678'])->json();
         $send($invoice)->assertExactJson($accepted);
         $recover('EXT-1', $token)->assertExactJson($accepted);
+        $recover('EXT-1', $token, ['X-Connect-Diagnostics' => '1'])->assertJsonPath('diagnostic.reason', 'provider_accepted');
         $send($wrong)->assertConflict();
         self::assertSame(1, $requests);
         self::assertSame(1, DB::table('connect_accepted_usage')->count());

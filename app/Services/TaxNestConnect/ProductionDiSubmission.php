@@ -48,11 +48,11 @@ final class ProductionDiSubmission
         return $branch && app(ProductionDiProfile::class)->matches($company, $branch);
     }
 
-    public function submit(?string $bearer, array $input): string
+    public function submit(?string $bearer, array $input, bool $diagnostics = false): string
     {
         abort_if(DB::transactionLevel() !== 0, 503);
-        [$identity, $attempt] = ProductionGrant::run($bearer, 'fbr_di', function ($grant, $company) use ($input) {
-            $payload = DiSandboxInvoice::normalize($input);
+        [$identity, $attempt] = ProductionGrant::run($bearer, 'fbr_di', function ($grant, $company) use ($input, $diagnostics) {
+            $payload = DeveloperInvoiceDiagnostic::validatePayload(fn () => DiSandboxInvoice::normalize($input), $diagnostics);
             $identity = new InvoiceIdentity((int) $company->id, (int) $grant->branch_id, 'production', 'fbr_di', $payload['external_invoice_id']);
             $existing = DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())->lockForUpdate()->first();
             // Never turn an old intake, recovery or uncertain original into a new fiscal operation.

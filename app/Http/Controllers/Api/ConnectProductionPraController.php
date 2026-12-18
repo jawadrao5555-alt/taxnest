@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\TaxNestConnect\DeveloperInvoiceDiagnostic;
 use App\Services\TaxNestConnect\ProductionPraDispatch;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -16,7 +17,8 @@ final class ConnectProductionPraController extends Controller
         abort_if(strlen($request->getContent()) > 32768, 413);
         abort_unless(!$request->query->count() && $request->headers->all('x-connect-mode') === ['production-submit'], 422);
         try {
-            return $this->json($pra->submit($request->bearerToken(), $request->json()->all()));
+            return $this->json($pra->submit($request->bearerToken(), $request->json()->all(),
+                $request->headers->all('x-connect-diagnostics') === ['1']));
         } catch (DomainException) {
             abort(409, 'Invoice or paid admission conflict.');
         }
@@ -27,7 +29,8 @@ final class ConnectProductionPraController extends Controller
         $ids = $request->headers->all('x-connect-external-invoice-id');
         abort_unless(count($ids) === 1 && preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/', $ids[0]), 422);
 
-        return $this->json($pra->recover($request->bearerToken(), $ids[0]));
+        return $this->json(DeveloperInvoiceDiagnostic::include($pra->recover($request->bearerToken(), $ids[0]),
+            $request->headers->all('x-connect-diagnostics') === ['1']));
     }
 
     private function json(array $result): JsonResponse

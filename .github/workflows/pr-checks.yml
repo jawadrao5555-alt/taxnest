@@ -501,7 +501,7 @@ jobs:
           (cd pra-agent && bash ../scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund)
           (cd agent-realtime-gateway && bash ../scripts/npm-bootstrap-pinned.sh ci --ignore-scripts --no-audit --no-fund)
       - name: Run TaxNest Connect demo CLI tests with egress blocked
-        run: bash scripts/rc-safe-run -- node --test examples/taxnest-connect-demo/demo.test.mjs
+        run: bash scripts/rc-safe-run -- node --test examples/taxnest-connect-demo/demo.test.mjs examples/taxnest-connect-demo/production-readonly.test.mjs
       - name: Verify redacted fiscal field evidence and exact-build Windows handoff
         run: |
           bash scripts/rc-safe-run -- python3 scripts/tests/connect-field-evidence-test.py

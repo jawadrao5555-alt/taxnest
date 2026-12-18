@@ -4,6 +4,7 @@ namespace App\Http\Controllers\SaasAdmin;
 
 use App\Http\Controllers\Controller;
 use App\Services\TaxNestConnect\ProductionPurchaseAdmission;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Services\TaxNestConnect\ProductionGrant;
 use App\Services\TaxNestConnect\ProductionOnboarding;
 use App\Models\AdminUser;
@@ -29,8 +30,13 @@ final class ConnectOverviewController extends Controller
     public function __invoke(Request $request): Response
     {
         AdminUser::requireSuperAdministrator();
-        abort_if($request->session()->has('impersonation'), 403);
-        $production = app()->environment('production') && ProductionGrant::enabled();
+        abort_if(ConnectOwner::delegatedSession(), 403);
+        $live = app()->environment('production');
+        $production = $live && ProductionGrant::enabled();
+        if ($live && ! $production) {
+            return response()->view('admin.connect-public-overview')
+                ->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
+        }
         abort_unless($production || config('taxnest-connect.enabled') === true, 404);
 
         $input = $request->validate([

@@ -51,7 +51,11 @@ final class ConnectProductionDiRecoveryTest extends TestCase
         $this->getJson(self::API.'/capabilities', $headers)->assertOk()->assertJsonPath('dispatch_enabled', false);
         $this->getJson($url, array_replace($headers, ['Authorization' => 'Bearer '.$otherToken]))->assertNotFound();
         $this->getJson($url, array_replace($headers, ['Authorization' => 'Bearer tn_sandbox_'.str_repeat('a', 64)]))->assertUnauthorized();
-        $this->getJson($url, $headers)->assertOk()->assertJsonPath('status', 'verification_pending');
+        $this->getJson($url, $headers)->assertOk()->assertJsonPath('status', 'verification_pending')->assertJsonMissingPath('diagnostic');
+        $withDiagnostic = $headers + ['X-Connect-Diagnostics' => '1'];
+        $this->getJson($url, $withDiagnostic)->assertOk()->assertJsonPath('diagnostic.reason', 'outcome_unverified');
+        $this->getJson($url, array_replace($withDiagnostic, ['Authorization' => 'Bearer '.$otherToken]))
+            ->assertNotFound()->assertJsonMissingPath('diagnostic');
         $this->postJson($url, [], $headers)->assertStatus(405);
 
         $native = Invoice::withoutGlobalScopes()->create([

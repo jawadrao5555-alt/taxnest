@@ -7,6 +7,7 @@ use App\Services\GitHubActionsOidcVerifier;
 use App\Support\TaxNestDownloads;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final class AndroidWebsitePublicationController extends Controller
 {
@@ -64,7 +65,16 @@ final class AndroidWebsitePublicationController extends Controller
         abort_if($app === false, 404);
         $batch = $request->query('batch');
         abort_unless($batch === null || (is_string($batch) && preg_match('/^[a-f0-9]{64}$/D', $batch)), 404);
-        $snapshot = $releases->snapshot($batch);
+        try {
+            $snapshot = $releases->snapshot($batch);
+        } catch (NotFoundHttpException $exception) {
+            if ($batch === null) {
+                throw $exception;
+            }
+
+            // Pinned APK clients need a terminal 404, not the HTML fallback redirect.
+            return response('', 404, ['Cache-Control' => 'no-store']);
+        }
         $release = $releases->resolved($app, $snapshot);
         abort_unless(is_file($release['path']), 404);
         $headers = [

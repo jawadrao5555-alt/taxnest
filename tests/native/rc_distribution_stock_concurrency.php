@@ -65,6 +65,28 @@ $item = DB::table('distribution_items')->insertGetId($tenant + ['sku' => 'SYNTH'
 $unit = DB::table('distribution_item_units')->insertGetId($tenant + ['item_id' => $item, 'code' => 'piece', 'base_units_per_unit' => 1]);
 $ledger->record($actor, $source, $unit, '10', (string) Str::uuid());
 
+// DS-02 is advisory only: native fractional pack conversion is exact and
+// a net-exact item still surfaces the damage without updating the ledger.
+$pack = DB::table('distribution_item_units')->insertGetId($tenant + [
+    'item_id' => $item, 'code' => 'pack', 'base_units_per_unit' => 12,
+]);
+$proposal = [
+    ['unit_id' => $pack, 'ordered' => '1.5', 'received' => '2', 'damaged' => '0.5'],
+    ['unit_id' => $unit, 'ordered' => '2', 'received' => '2', 'damaged' => '0'],
+];
+$preview = $ledger->reconcileGoodsReceipt($actor, $source, $proposal);
+requireProof(($preview['items'][0]['ordered_base_units'] ?? null) === 20, 'Native receipt preview did not convert packs exactly');
+requireProof(($preview['items'][0]['accepted_base_units'] ?? null) === 20, 'Native receipt preview did not exclude damage exactly');
+requireProof(($preview['items'][0]['received_variance_base_units'] ?? null) === 6, 'Native receipt preview lost the gross variance');
+requireProof(($preview['exceptions'][0]['damaged_base_units'] ?? null) === 6, 'Native receipt preview suppressed net-exact damage');
+requireProof(($preview['supplier_review'][0]['short'] ?? null) === 0 && ($preview['review_line_numbers'] ?? null) === [1],
+    'Native receipt preview lost original damage evidence or double counted shortage');
+requireProof($ledger->reconcileGoodsReceipt($actor, $source, $proposal) === $preview, 'Native repeated receipt preview changed its output');
+requireProof(DB::table('distribution_stock_movements')->where($tenant)->count() === 1
+    && DB::table('distribution_stock_transfers')->where($tenant)->count() === 0
+    && $ledger->stockAt($actor, $source, $item)['quantity_base_units'] === 10, 'Read-only receipt preview changed the ledger');
+echo "PASS: native DS-02 receipt preview preserves exact damaged pack evidence without ledger writes\n";
+
 $barrier = dirname($socket).'/distribution-start-'.bin2hex(random_bytes(8));
 $workers = [];
 try {

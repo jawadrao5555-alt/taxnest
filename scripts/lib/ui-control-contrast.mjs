@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function assertControlContrast(locator, label, {minimum = 4.5, placeholder = false, focus = false} = {}) {
+export async function assertControlContrast(locator, label, {minimum = 4.5, placeholder = false, focus = false, boundary = false} = {}) {
   await locator.waitFor({state: 'visible'});
   const result = await locator.evaluate((el, args) => {
     const context = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
@@ -28,6 +28,10 @@ export async function assertControlContrast(locator, label, {minimum = 4.5, plac
       return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
     };
     const style = getComputedStyle(el);
+    if (args.boundary) {
+      const border = style.borderTopColor;
+      return { ratio: Math.min(ratio(border, surface(el.parentElement)), ratio(border, surface(el))) };
+    }
     if (!args.focus) {
       const color = args.placeholder ? getComputedStyle(el, '::placeholder').color : style.color;
       return {ratio: ratio(color, surface(el))};
@@ -38,7 +42,7 @@ export async function assertControlContrast(locator, label, {minimum = 4.5, plac
       ratio: Math.max(ratio(style.outlineColor, adjacent), shadow ? ratio(shadow, adjacent) : 0),
       visible: el.matches(':focus-visible') && parseFloat(style.outlineWidth) >= 2 && style.outlineStyle !== 'none',
     };
-  }, {placeholder, focus});
+  }, {placeholder, focus, boundary});
   assert(result.ratio >= minimum, `${label}: ${result.ratio.toFixed(2)}:1, expected at least ${minimum}:1`);
   if (focus) assert(result.visible, `${label}: no visible keyboard focus outline`);
   return result.ratio;

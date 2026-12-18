@@ -88,12 +88,17 @@
             {{-- ── Info lines ── --}}
             <table data-optional-info style="width:100%;border-collapse:collapse;margin:2px 0;">
                 <tr x-show="optionShow('show_date')"><td style="font-size:11px;font-weight:bold;padding:1px 0;white-space:nowrap;">Date:</td><td style="font-size:11px;text-align:right;padding:1px 0;font-weight:600;" x-text="optional.date_format === 'iso' ? '2026-08-14 19:45' : (optional.date_format === '24h' ? '14/08/2026 19:45' : '14/08/2026 07:45 PM')">14/08/2026 07:45 PM</td></tr>
-                <tr x-show="optionShow('show_payment')"><td style="font-size:11px;font-weight:bold;padding:1px 0;white-space:nowrap;">Payment:</td><td style="font-size:11px;text-align:right;padding:1px 0;font-weight:600;">Cash</td></tr>
+                <tr x-show="paymentLayout() === 'row'"><td style="font-size:11px;font-weight:bold;padding:1px 0;white-space:nowrap;">Payment:</td><td style="font-size:11px;text-align:right;padding:1px 0;font-weight:600;">Cash</td></tr>
                 <tr x-show="optionShow('show_cashier', p.cashier)"><td style="font-size:11px;font-weight:bold;padding:1px 0;white-space:nowrap;">Cashier:</td><td style="font-size:11px;text-align:right;padding:1px 0;font-weight:600;">Ali Raza</td></tr>
             </table>
 
             @if($tnMode === 'pra')
             <div x-show="optionShow('show_order_type')" style="text-align:center;font-weight:bold;">DINE-IN</div>
+            @if($tnMode === 'pra')
+                <div style="font-size:11px;" x-show="optionShow('show_customer_name', false)">Customer: Sample Customer</div>
+                <div style="font-size:11px;" x-show="optionShow('show_customer_phone', false)">Phone: 03XX XXX XXXX</div>
+                <div style="font-size:11px;" x-show="optionShow('show_delivery_address', false)">Delivery: Sample Street</div>
+            @endif
             <div data-optional-preview="terminal" x-show="optionShow('show_terminal')" style="font-size:11px;">Terminal: Sample Counter</div>
             <div x-show="optionShow('show_closed_by')" style="font-size:11px;">Closed by: Sample Staff</div>
             <div data-optional-preview="waiter" x-show="optionShow('show_waiter')" style="font-size:11px;">Waiter: Sample Waiter</div>
@@ -156,14 +161,18 @@
             @else
             <div x-show="qrNow()" style="text-align:center;margin:6px 0 2px;">
                 <div x-show="tab === 'pra'" style="font-size:10px;font-weight:bold;">PRA fiscal number: EXAMPLE-PRA-001</div>
+                <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;">
                 <span data-optional-qr style="display:inline-block;width:64px;height:64px;border:2px solid #000;padding:6px;">
                     <span style="display:block;width:100%;height:100%;background:
                         linear-gradient(90deg,#000 25%,transparent 25%,transparent 50%,#000 50%,#000 75%,transparent 75%),
                         linear-gradient(#000 25%,transparent 25%,transparent 50%,#000 50%,#000 75%,transparent 75%);
                         background-size:14px 14px;"></span>
                 </span>
+                    <strong x-show="paymentLayout() === 'fiscal'" style="font-size:11px;">Payment: Cash</strong>
+                </div>
                 <div style="font-size:10px;margin-top:2px;font-weight:600;" x-show="tab === 'local' ? optionShow('show_qr_caption') : optionShow('show_verify_line',p.verifyLine)" x-text="tab === 'local' ? 'Scan to view invoice' : 'Verify via PRA Sahulat app'"></div>
             </div>
+            <div x-show="paymentLayout() === 'compact'" style="text-align:center;font-size:11px;font-weight:bold;">Payment: Cash</div>
             @endif
 
             {{-- ── Footer ── --}}
@@ -293,6 +302,11 @@ if (!window.rcptThemePicker) {
                         });
                     });
                 }
+            },
+            paymentLayout: function () {
+                if (!this.optionShow('show_payment')) return 'hidden';
+                if (cfg.mode !== 'pra' || this.optional.show_payment !== 'show') return 'row';
+                return this.tab === 'local' ? 'compact' : 'fiscal';
             },
             optionShow: function (key, legacy) {
                 if (legacy === undefined) legacy = true;

@@ -33,8 +33,12 @@ function harness(t) {
   const buffer=(c=config)=>new DiagnosticBuffer(path.join(root,'.taxnest-pra-agent'),c,()=>clock);
   const reply=(request,accepted)=>request.resolve({data:{company:{id:request.body.company_id},diagnostic_evidence_ack:{version:1,stream_id:request.body.diagnostic_evidence.stream_id,accepted}}});
   t.after(()=>agent.stopAgent());
-  agent.setHeartbeatExtraProvider(()=>({agent_diagnostics:{printer:{printing_enabled:true,healthy:false,printers_reported:2},queue:{pending_callbacks:3}}}));
-  return {agent,config,requests,buffer,reply,advance:()=>{clock+=SAMPLE_MS;}};
+  agent.setHeartbeatExtraProvider(()=>({agent_diagnostics:{printer:{printing_enabled:true,healthy:false,printers_reported:2},queue:{pending_callbacks:3,last_sync_at:'2026-11-03T12:00:00Z'}}}));
+  return {agent,config,requests,buffer,reply,advance:()=>{clock+=SAMPLE_MS;},spool: (text)=> {
+    const file=path.join(root,'.taxnest-pra-agent','pending-callbacks.json');
+    fs.mkdirSync(path.dirname(file),{recursive:true});
+    fs.writeFileSync(file,text);
+  }};
 }
 
 test('actual heartbeat retains offline samples and only removes server-acknowledged evidence',async t=>{
@@ -42,7 +46,7 @@ test('actual heartbeat retains offline samples and only removes server-acknowled
   assert.equal(h.requests[0].body.diagnostic_evidence.events.length,0);
   h.reply(h.requests[0],[]);await tick();
   h.advance();h.agent.wakeAgent();await tick();
-  const failed=h.requests[1];assert.equal(failed.body.diagnostic_evidence.events[0].pending_callbacks,3);
+  const failed=h.requests[1];assert.equal(failed.body.diagnostic_evidence.events[0].pending_callbacks,0);
   failed.reject(new Error('Synthetic network cut'));await tick();
   assert.equal(h.buffer().batch().events.length,1);
   h.advance();h.agent.wakeAgent();await tick();
@@ -64,3 +68,25 @@ test('late acknowledgement after company switch cannot consume either pairing bu
   assert.equal(h.buffer(next).state.enabled,true);
   assert.equal(h.agent.getStatus().serverInfo.id,2);
 });
+
+
+for (const [name, spool, count] of [
+  ['missing spool', null, 0],
+  ['explicit empty spool', '[]', 0],
+  ['nonempty spool', '[{"transaction_id":431}]', 1],
+  ['malformed spool', '{', null],
+  ['blank spool', '', null],
+  ['non-array spool', '{}', null],
+]) {
+  test(`actual heartbeat distinguishes ${name} from a legacy zero`,async t=>{
+    const h=harness(t);
+    if (spool !== null) h.spool(spool);
+    h.agent.startAgent(h.config);await tick();
+    const q=h.requests[0].body.agent_diagnostics.queue;
+    assert.equal(q.pending_callbacks,count);
+    if (count===null) assert.equal(q.sampled_at,null); else assert.ok(Number.isFinite(Date.parse(q.sampled_at)));
+    assert.equal(q.last_sync_at,'2026-11-03T12:00:00Z');
+    assert.ok(!JSON.stringify(q).includes('431'));
+    h.requests[0].reject(new Error('Synthetic network cut'));await tick();
+  });
+}

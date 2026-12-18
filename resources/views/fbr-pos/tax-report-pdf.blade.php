@@ -41,7 +41,7 @@
 <body>
     <div class="header">
         <div class="company-name">{{ $company->company_name ?? $company->name ?? 'Company' }}</div>
-        <div class="report-title">{{ __('pos.tax_reports') }} &mdash; {{ __('pos.month_fbr_tax_summary', ['month' => now()->format('F Y')]) }}{{ ($billTypeFilter ?? '') === 'returns' ? ' — ' . __('pos.opt_credit_notes_only') : (($billTypeFilter ?? '') === 'sales' ? ' — ' . __('pos.opt_sales_only') : '') }}</div>
+        <div class="report-title">{{ __('pos.tax_reports') }} &mdash; {{ $reportPeriod['from'] }} → {{ $reportPeriod['to'] }}{{ ($billTypeFilter ?? '') === 'returns' ? ' — ' . __('pos.opt_credit_notes_only') : (($billTypeFilter ?? '') === 'sales' ? ' — ' . __('pos.opt_sales_only') : '') }}</div>
         <div class="report-meta">
             <span>{{ __('pos.dcp_generated') }} {{ now()->format('d M Y, h:i A') }}</span>
             <span>NTN: {{ $company->ntn ?? 'N/A' }}</span>
@@ -64,6 +64,10 @@
                     <div class="summary-value">PKR {{ number_format($monthlyTax->total_pos_fee ?? 0, 2) }}</div>
                 </div>
                 <div class="summary-item">
+                    <div class="summary-label">{{ __('pos.total_amount_label') }}</div>
+                    <div class="summary-value">PKR {{ number_format($monthlyTax->billed_total ?? 0, 2) }}</div>
+                </div>
+                <div class="summary-item">
                     <div class="summary-label">{{ __('pos.total_invoices') }}</div>
                     <div class="summary-value">{{ number_format($monthlyTax->invoice_count ?? 0) }}</div>
                 </div>
@@ -81,6 +85,13 @@
         </div>
         @endif
 
+        <p class="mb-4">
+        {{ __('Cart discounts') }}: PKR {{ number_format($monthlyTax->cart_discount, 2) }} ·
+        {{ __('Loyalty redemption') }}: PKR {{ number_format($monthlyTax->loyalty_discount, 2) }}
+        @if($monthlyTax->unallocated_adjustment != 0)
+            · {{ __('Unallocated bill difference') }}: PKR {{ number_format($monthlyTax->unallocated_adjustment, 2) }}
+        @endif
+    </p>
         <div class="section-title">{{ __('pos.fbr_submission_status') }}</div>
         <table>
             <thead>
@@ -102,6 +113,7 @@
         </table>
 
         <div class="section-title">{{ __('pos.tax_breakdown_by_rate') }}</div>
+        <p>{{ __('A mixed-rate invoice is counted once in each applicable rate row. Value + tax excludes bill-level adjustments.') }}</p>
         <table>
             <thead>
                 <tr>
@@ -109,18 +121,20 @@
                     <th class="center">{{ __('pos.invoices_word') }}</th>
                     <th class="right">{{ __('pos.sales_word') }}</th>
                     <th class="right">{{ __('pos.tax_word') }}</th>
+                            <th>{{ __('Value + tax') }}</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse($taxByRate as $rate)
                 <tr>
-                    <td style="font-weight:bold;">{{ number_format($rate->tax_rate, 0) }}%</td>
+                    <td style="font-weight:bold;">{{ __($rate->rate_label) }}</td>
                     <td class="center">{{ number_format($rate->count) }}</td>
                     <td class="right">PKR {{ number_format($rate->sales_total, 2) }}</td>
                     <td class="right" style="font-weight:bold;color:#2563eb;">PKR {{ number_format($rate->tax_total, 2) }}</td>
+                            <td class="right text-right">PKR {{ number_format($rate->gross_total, 2) }}</td>
                 </tr>
                 @empty
-                <tr><td colspan="4" style="text-align:center;color:#9ca3af;padding:12px;">{{ __('pos.no_tax_data') }}</td></tr>
+                <tr><td colspan="5" style="text-align:center;color:#9ca3af;padding:12px;">{{ __('pos.no_tax_data') }}</td></tr>
                 @endforelse
             </tbody>
         </table>

@@ -4,6 +4,44 @@ const DURABLY_RECEIVED = new Set([
     'accepted', 'projected', 'rejected', 'retryable', 'pending-domain', 'blocked-dependency', 'reconciliation-required',
 ]);
 
+// AgentCoreController returns one projection result per submitted event.
+// Validate all supplied evidence before writing any terminal state. A
+// missing result without a corresponding claim is still unconfirmed.
+function validateConfirmation(reply, ids) {
+    const invalid = () => { throw new Error('invalid_cloud_confirmation'); };
+    if (!reply || reply.ok !== true || reply.error != null ||
+        !Array.isArray(reply.results) || !reply.results.length || reply.results.length > ids.size ||
+        (reply.received_count !== ids.size && reply.received_count !== reply.results.length) ||
+        !Number.isInteger(reply.stored_count) || reply.stored_count < 0 ||
+        !Number.isInteger(reply.duplicate_count) || reply.duplicate_count < 0 ||
+        reply.stored_count + reply.duplicate_count !== reply.received_count ||
+        !Array.isArray(reply.acknowledged_ids) || !Array.isArray(reply.rejected)) invalid();
+
+    const ack = new Set(reply.acknowledged_ids);
+    if (ack.size !== reply.acknowledged_ids.length) invalid();
+    for (const id of ack) if (!ids.has(id)) invalid();
+
+    const terminal = new Map();
+    for (const row of reply.rejected) {
+        if (!row || !ids.has(row.event_id) || terminal.has(row.event_id) ||
+            row.error !== 'projection_rejected') invalid();
+        terminal.set(row.event_id, row);
+    }
+    const mappings = new Map();
+    for (const row of reply.results) {
+        if (!row || !ids.has(row.event_id) || mappings.has(row.event_id) ||
+            !DURABLY_RECEIVED.has(row.status)) invalid();
+        const success = row.status === 'accepted' || row.status === 'projected';
+        if (ack.has(row.event_id) !== success ||
+            terminal.has(row.event_id) !== (row.status === 'rejected')) invalid();
+        mappings.set(row.event_id, row);
+    }
+    for (const id of ack) if (!mappings.has(id)) invalid();
+    for (const id of terminal.keys()) if (!mappings.has(id)) invalid();
+    return { complete: mappings.size === ids.size,
+        mappings: Object.fromEntries(mappings), terminal: Object.fromEntries(terminal) };
+}
+
 // One in-process flight even when timer, network-resume and manual callers
 // request a drain together. fetch is injected so this remains plain Node.
 class CloudSyncClient {
@@ -29,17 +67,11 @@ class CloudSyncClient {
 
     async _sync() {
         if (this.store.status().read_only) return (this.lastResult = { ok: false, error: 'store_read_only' });
-        let events = this.store.pending(this.batchSize, undefined, this.afterId);
-        if (!events.length && this.afterId !== null) {
-            // Start a new traversal only in a separate request: wrapping
-            // within a batch would reorder a signed lease on the wire.
-            this.afterId = null;
-            events = this.store.pending(this.batchSize);
-        }
-        if (!events.length) return (this.lastResult = { ok: true, sent: 0, pending: 0 });
         try {
-            this.store.noteAttempt(events.map((e) => e.id));
-            const submittedIds = new Set(events.map((e) => e.id));
+            const events = this.store.beginSyncBatch(this.batchSize, this.afterId);
+            if (!events.length) return (this.lastResult = { ok: true, sent: 0, pending: 0 });
+            const ids = events.map(e => e.id);
+            this.store.noteAttempt(ids);
             const response = await this.request({
                 version: 1,
                 device_uid: this.deviceUid,
@@ -54,40 +86,19 @@ class CloudSyncClient {
                     payload: e.payload,
                 })),
             });
-            // A server response is untrusted input. Never allow an ACK for an
-            // event that was not in this exact flight to mutate the outbox.
-            const acknowledged = response && Array.isArray(response.acknowledged_ids)
-                ? Array.from(new Set(response.acknowledged_ids
-                    .map(String).filter((id) => submittedIds.has(id))))
-                : [];
-            const mappings = {};
-            if (response && Array.isArray(response.results)) {
-                for (const result of response.results) {
-                    if (result && submittedIds.has(String(result.event_id))) mappings[String(result.event_id)] = result;
-                }
-            }
-            this.store.markSent(acknowledged, mappings);
-            const rejected = response && Array.isArray(response.rejected) ? response.rejected : [];
-            const terminal = {};
-            for (const rejection of rejected) {
-                if (rejection && rejection.error === 'projection_rejected' && submittedIds.has(String(rejection.event_id))) {
-                    terminal[String(rejection.event_id)] = rejection;
-                }
-            }
+            const { complete, mappings, terminal } = validateConfirmation(response, new Set(ids));
+            this.store.markSent(response.acknowledged_ids, mappings);
             this.store.markRejected(Object.keys(terminal), terminal);
-            // The server persists and validates the whole inbox batch before
-            // reporting projection results. A pending review may be passed
-            // only when every event in this request is known to have reached
-            // that inbox. A lost/partial response must retry this same range
-            // before any later signed sequences are selected.
-            const acknowledgedSet = new Set(acknowledged);
-            if (response && response.ok === true && events.every(({ id }) =>
-                acknowledgedSet.has(id) || Object.hasOwn(terminal, id) ||
-                    DURABLY_RECEIVED.has(mappings[id]?.status))) {
-                this.afterId = events[events.length - 1].id;
+            // Review rows stay queued. Only a fully persisted flight may
+            // advance beyond them to avoid starving later signed events.
+            if (complete) {
+                this.store.finishSyncBatch();
+                this.afterId = ids[ids.length - 1];
             }
-            return (this.lastResult = { ok: true, sent: acknowledged.length,
-                rejected,
+            return (this.lastResult = { ok: complete,
+                ...(!complete ? { error: 'partial_cloud_confirmation' } : {}),
+                sent: response.acknowledged_ids.length,
+                rejected: response.rejected,
                 pending: this.store.status().pending_count });
         } catch (e) {
             return (this.lastResult = { ok: false, error: (e && e.message) || 'cloud_sync_failed', pending: this.store.status().pending_count });

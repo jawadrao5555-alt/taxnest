@@ -65,23 +65,40 @@
                 <p class="text-xs text-gray-500">{{ \Carbon\Carbon::parse($ra->from)->format('d M Y') }} — {{ \Carbon\Carbon::parse($ra->to)->format('d M Y') }} ({{ __('pos.n_days', ['count' => \Carbon\Carbon::parse($ra->from)->diffInDays(\Carbon\Carbon::parse($ra->to)) + 1]) }})</p>
             </div>
             <form method="GET" action="{{ route('fbrpos.reports') }}" class="flex flex-wrap items-end gap-2">
+                @if(request()->filled('branch_id'))
+                    <input type="hidden" name="branch_id" value="{{ (int) request('branch_id') }}">
+                @endif
                 <div>
                     <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('pos.from_word') }}</label>
-                    <input type="date" name="from" value="{{ $ra->from }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-blue-500 focus:border-blue-500">
+                    <input type="date" name="from" value="{{ $exportRange['from'] }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-blue-500 focus:border-blue-500">
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('pos.to_word') }}</label>
-                    <input type="date" name="to" value="{{ $ra->to }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-blue-500 focus:border-blue-500">
+                    <input type="date" name="to" value="{{ $exportRange['to'] }}" max="{{ today()->toDateString() }}" class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-blue-500 focus:border-blue-500">
                 </div>
                 <button type="submit" class="px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 transition">{{ __('pos.apply_word') }}</button>
                 @if(\App\Services\PosFeatureService::planAllows($company, 'analytics_enabled'))
-                <a href="{{ route('fbrpos.reports.analytics-pdf', ['from' => $ra->from, 'to' => $ra->to]) }}" class="px-4 py-2 bg-emerald-600 text-white text-sm font-semibold rounded-lg hover:bg-emerald-700 transition">{{ __('pos.pdf_word') }}</a>
+                <a href="{{ route('fbrpos.reports.analytics-pdf', ['from' => $ra->from, 'to' => $ra->to] + (request()->filled('branch_id') ? ['branch_id' => (int) request('branch_id')] : [])) }}" class="px-4 py-2 bg-emerald-600 text-white text-sm font-semibold rounded-lg hover:bg-emerald-700 transition">{{ __('pos.pdf_word') }}</a>
                 @endif
                 @if(\App\Services\PosFeatureService::planAllows($company, 'reports_enabled'))
-                <a href="{{ route('fbrpos.reports.export-csv', ['from' => $ra->from, 'to' => $ra->to]) }}" class="px-4 py-2 bg-teal-600 text-white text-sm font-semibold rounded-lg hover:bg-teal-700 transition">{{ __('pos.export_csv') }}</a>
+                @if(\Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+                    <form method="POST" action="{{ route('fbrpos.sales-archive.create') }}">
+                        @csrf
+                        @foreach($exportRange + (request()->filled('branch_id') ? ['branch_id' => (int) request('branch_id')] : []) as $key => $value)
+                            @if(in_array($key, ['from', 'to', 'branch_id'], true))
+                                <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                            @endif
+                        @endforeach
+                        <button class="px-4 py-2 border border-teal-600 rounded-lg text-sm font-semibold">{{ __('pos_history.archive_create') }}</button>
+                    </form>
+                @endif
+                <a href="{{ route('fbrpos.reports.export-csv', $exportRange + (request()->filled('branch_id') ? ['branch_id' => (int) request('branch_id')] : [])) }}" class="px-4 py-2 bg-teal-600 text-white text-sm font-semibold rounded-lg hover:bg-teal-700 transition">{{ __('pos.export_csv') }}</a>
                 @endif
             </form>
         </div>
+        @if($exportRange['from'] !== $ra->from)
+            <p class="mb-3 text-sm text-gray-700 dark:text-gray-200">{{ __('The on-screen analytics shows a shorter period. CSV includes the full selected date range.') }}</p>
+        @endif
         <div class="flex flex-wrap gap-2 mb-5">
             @foreach([
                 __('pos.preset_today') => [today()->toDateString(), today()->toDateString()],
@@ -90,7 +107,7 @@
                 __('pos.preset_last_month') => [today()->subMonthNoOverflow()->startOfMonth()->toDateString(), today()->subMonthNoOverflow()->endOfMonth()->toDateString()],
                 __('pos.preset_last_90_days') => [today()->subDays(89)->toDateString(), today()->toDateString()],
             ] as $label => $preset)
-            <a href="{{ route('fbrpos.reports', ['from' => $preset[0], 'to' => $preset[1]]) }}"
+            <a href="{{ route('fbrpos.reports', ['from' => $preset[0], 'to' => $preset[1]] + (request()->filled('branch_id') ? ['branch_id' => (int) request('branch_id')] : [])) }}"
                class="px-3 py-1.5 rounded-full text-xs font-semibold transition {{ $ra->from === $preset[0] && $ra->to === $preset[1] ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-blue-100 hover:text-blue-700 dark:bg-gray-800 dark:text-gray-300' }}">{{ $label }}</a>
             @endforeach
         </div>

@@ -3136,6 +3136,7 @@ window.addEventListener('popstate', function() {
             </div>
             <div class="flex-1 overflow-y-auto">
                 <div class="flex flex-wrap gap-3 p-3 text-xs" aria-live="polite">
+                        <button type="button" x-show="deliveryRefreshFailed" x-cloak :disabled="localBillsLoading" @click="loadLocalBills()" class="font-bold text-red-700 dark:text-red-300 underline">{{ __('pos.delivery_board_load_failed') }} {{ __('pos.ti_refresh_list') }}</button>
                     <button type="button" x-show="deliveryBefore && finalDeliveryBills.length < 2000" :disabled="localBillsLoading || !!riderAssignBusyId"
                             class="rounded bg-indigo-600 text-white p-2" @click="reviewDeliveryPages()">Load remaining final deliveries</button>
                     <span x-show="deliveryBefore && finalDeliveryBills.length >= 2000">More final bills remain beyond this 2,000-bill review. Assign a reviewed group and refresh.</span>
@@ -5462,6 +5463,7 @@ function restaurantPos() {
         finalDeliveryBills: [],
         deliveryBefore: null,
         deliveryReview: false,
+        deliveryRefreshFailed: false,
         deliveryPage: 0,
         showOldDeliveries: false, // Task 524: collapsed "Purani deliveries" group
         // Task 513: active riders + assign permission for the Pending Deliveries
@@ -13246,6 +13248,7 @@ function restaurantPos() {
         async loadLocalBills() {
             const requestId = ++this.localBillsRequestId;
             this.localBillsLoading = true;
+            let refreshed = false;
             try {
                 const res = await this.fetchWithTimeout('{{ route('pos.api.provisional-bills') }}', {
                     headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
@@ -13253,7 +13256,9 @@ function restaurantPos() {
                 });
                 if (!res.ok) return;
                 const data = await res.json();
-                if (requestId === this.localBillsRequestId && data && data.success) {
+                if (requestId === this.localBillsRequestId && data && data.success && Array.isArray(data.final_deliveries)
+                    && (data.bills === undefined || Array.isArray(data.bills))) {
+                    refreshed = true;
                     this.localBills = data.bills || [];
                     this.finalDeliveryBills = data.final_deliveries || [];
                     this.deliveryBefore = data.next_delivery_before || null;
@@ -13268,7 +13273,12 @@ function restaurantPos() {
                     }
                 }
             } catch (e) { console.warn('loadLocalBills error', e); }
-            finally { if (requestId === this.localBillsRequestId) this.localBillsLoading = false; }
+            finally {
+                if (requestId === this.localBillsRequestId) {
+                    this.localBillsLoading = false;
+                    this.deliveryRefreshFailed = !refreshed;
+                }
+            }
         },
         openLocalBills() {
             this.activeLocalIndex = 0;
@@ -13535,6 +13545,7 @@ function restaurantPos() {
                     this.showToast(data?.message || @json(__('pos.rider_assign_failed')), 'error');
                 } else {
                     this.bulkDeliveryIds = [];
+                    this.deliveryReview = false;
                     this.showToast(@json(__('pos.rider_assign_ok')), 'success');
                 }
                 await this.loadLocalBills();
@@ -15506,7 +15517,12 @@ function tnRetryDeliveryBoard() {
     if (!frame) return;
     function refreshDeliveryList(event) {
         if (event && (!frame.getAttribute('src') || event.currentTarget !== frame.contentDocument)) return;
-        tnDeliverySaleState()?.loadLocalBills();
+        const sale = tnDeliverySaleState();
+        if (!sale) return;
+        // A confirmed board change invalidates the old review even if the read fails.
+        sale.deliveryReview = false;
+        sale.bulkDeliveryIds = [];
+        sale.loadLocalBills();
     }
     frame.addEventListener('error', function () { clearTimeout(window._tnDeliveryBoardTimer); tnDeliveryBoardError(true); });
     frame.addEventListener('load', function () {

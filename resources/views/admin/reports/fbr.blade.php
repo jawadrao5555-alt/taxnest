@@ -1,6 +1,6 @@
 <x-admin-layout>
-    <x-slot name="header"><h2 class="font-bold text-xl text-gray-800 dark:text-gray-100">🛡️ {{ $title }}</h2></x-slot>
-    <div class="py-8 max-w-7xl mx-auto px-4">
+    <x-slot name="header" data-mobile-toolbar><h2 class="font-bold text-xl tn-admin-report-heading">🛡️ {{ $title }}</h2></x-slot>
+    <div class="tn-admin-report py-8 max-w-7xl mx-auto px-4">
         @include('admin.reports._filters', ['action' => '/admin/reports/fbr'])
 
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
@@ -23,7 +23,7 @@
         </div>
 
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow p-6">
-            <div class="flex items-center justify-between mb-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <h3 class="font-bold text-lg">Status breakdown</h3>
                 @include('admin.reports._export-buttons', ['route' => '/admin/reports/fbr'])
             </div>
@@ -39,7 +39,7 @@
                         <td class="px-3 py-2 text-right font-bold tabular-nums">{{ number_format($r->total, 2) }}</td>
                     </tr>
                     @empty
-                    <tr><td colspan="3" class="px-3 py-6 text-center text-slate-500">No data in selected range.</td></tr>
+                    <tr><td colspan="3" class="px-3 py-6 text-center tn-admin-report-muted">No data in selected range.</td></tr>
                     @endforelse
                 </tbody>
             </table>

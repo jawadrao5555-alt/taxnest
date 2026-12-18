@@ -2178,7 +2178,14 @@ class FbrService
     {
         $identity = app(\App\Services\FbrPosIdentity::class)->capture($transaction);
 
-        return $this->serializeFbrPosPayload($transaction, (string) $identity['pos_id']);
+        try {
+            return $this->serializeFbrPosPayload($transaction, (string) $identity['pos_id']);
+        } catch (\DomainException $e) {
+            if ($transaction->transaction_type === 'return') {
+                FbrPosReturnReference::holdUnclaimed($transaction);
+            }
+            throw $e;
+        }
     }
 
     /** Serialize a fiscal plan against an already authorized POS identity. */
@@ -2198,14 +2205,10 @@ class FbrService
         $invoiceType = 1;
         if ($isReturn) {
             $invoiceType = 3;
-            $parent = $transaction->parent_transaction_id
-                ? \App\Models\FbrPosTransaction::find($transaction->parent_transaction_id)
-                : null;
-            // RefUSIN must be the FBR fiscal USIN of the original bill (fbr_invoice_number),
-            // NOT the local invoice_number (e.g. FPOS-2026-00003). Using invoice_number caused
-            // TaxAsaan to show "no record" because the RefUSIN didn't match any fiscal USIN
-            // in FBR's portal (Aug 2026, X-Way Shoes live return test, credit note 196354FHGP22214428).
-            $refUsin = $parent?->fbr_invoice_number;
+            $refUsin = FbrPosReturnReference::resolve($transaction);
+            if ($refUsin === null) {
+                throw new \DomainException('The credit note needs an accepted sale in the same original IMS environment.');
+            }
         }
 
         $items = [];
@@ -2622,6 +2625,20 @@ class FbrService
             ];
         }
 
+        // Check the credit reference before taking a dispatch claim.
+        $returnPayload = null;
+        if ($transaction->transaction_type === 'return') {
+            if ($transaction->fbr_requested_environment_snapshot !== $posEnv) {
+                FbrPosReturnReference::holdUnclaimed($transaction);
+                return ['status' => 'blocked', 'errors' => ['Credit note environment changed. Reconcile before dispatch.']];
+            }
+            try {
+                $returnPayload = $this->buildFbrPosPayload($transaction);
+            } catch (\DomainException $e) {
+                return ['status' => 'blocked', 'errors' => [$e->getMessage()]];
+            }
+        }
+
         // FISCAL DEVICE MODE (central guard) — FBR retired cloud bulk PostData (Code 112).
         // In fiscal_device mode the server NEVER direct-submits: the bill is queued 'pending' and
         // the Desktop Sync Agent POSTs it to the LOCAL FBR IMS component (localhost:8524) on the
@@ -2670,7 +2687,7 @@ class FbrService
             $transaction->refresh();
         };
 
-        $payload = $this->buildFbrPosPayload($transaction);
+        $payload = $returnPayload ?? $this->buildFbrPosPayload($transaction);
 
         // IMS mandatory-field guards — fail with a clear message instead of an opaque FBR rejection.
         // These are PERMANENT config errors (not transient network failures): set fbr_status =

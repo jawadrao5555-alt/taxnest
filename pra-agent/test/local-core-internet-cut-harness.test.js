@@ -107,6 +107,7 @@ function cloud() {
             const payload = body.length ? JSON.parse(Buffer.concat(body).toString()) : {};
             assert.strictEqual(payload.device_uid, scope.device_id);
             assert.strictEqual(payload.version, 1);
+            const duplicates = payload.events.filter(e => state.projected.has(e.event_id)).length;
             state.attempts += 1;
             (payload.events || []).forEach((event) => {
                 verifyEvent(event);
@@ -127,6 +128,8 @@ function cloud() {
             if (state.loseResponse) { state.loseResponse = false; req.socket.destroy(); return; }
             res.setHeader('content-type', 'application/json');
             res.end(JSON.stringify({
+                ok: true, received_count: payload.events.length, rejected: [],
+                stored_count: payload.events.length - duplicates, duplicate_count: duplicates,
                 acknowledged_ids: payload.events.map((e) => e.event_id),
                 results: payload.events.map((e) => state.projected.get(e.event_id)),
             }));
@@ -232,7 +235,9 @@ function holdOnce(engine, orderId, snapshot, kot) {
         assert.strictEqual(lost.ok, false, 'lost acknowledgement must not mark the outbox sent');
         const retry = await client.sync();
         assert.strictEqual(retry.ok, true);
-        assert.ok(retry.sent >= 2, 'reconnect delivers the hold and the print ack');
+        assert.strictEqual(retry.sent, 1, 'retry only the original hold');
+        assert.strictEqual((await client.sync()).sent, 1, 'deliver the later print ack separately');
+        assert.deepStrictEqual(mock.state.eventTypes, ['order.held', 'order.held', 'print.completed']);
         assert.strictEqual(mock.state.projected.size, 2, 'exactly one hold + one print.complete after reconnect');
         assert.deepStrictEqual(
             Array.from(mock.state.projected.values()).map((r) => r.event_type).sort(),

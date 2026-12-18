@@ -1,0 +1,30 @@
+/* Standalone OAuth pages use the OS preference; they do not load the admin shell. */
+:root {
+    color-scheme: light dark;
+    --report-canvas: #f3f6fa;
+    --report-panel: #fff;
+    --report-ink: #152536;
+    --report-border: #64748b;
+    --report-link: #125ab7;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --report-canvas: #0f172a;
+        --report-panel: #1e293b;
+        --report-ink: #f8fafc;
+        --report-border: #94a3b8;
+        --report-link: #bfdbfe;
+    }
+}
+* { box-sizing: border-box; }
+body { font: 1rem/1.55 system-ui, sans-serif; background: var(--report-canvas); color: var(--report-ink); margin: 0; }
+main { max-width: 53rem; margin: clamp(.75rem, 4vw, 2rem) auto; width: calc(100% - 1.5rem); background: var(--report-panel); padding: clamp(1rem, 4vw, 1.75rem); border-radius: 1rem; }
+article, fieldset { border: 1px solid var(--report-border); border-radius: .75rem; padding: 1rem; margin: 1rem 0; min-width: 0; }
+h1, h2 { line-height: 1.22; }
+code, h2 { overflow-wrap: anywhere; }
+label { display: block; margin: .75rem 0; }
+a { color: var(--report-link); text-underline-offset: .18em; }
+summary { cursor: pointer; }
+button { font: inherit; color: var(--report-ink); background: var(--report-panel); border: 1px solid var(--report-border); border-radius: .5rem; padding: .55rem .9rem; margin: .25rem .25rem .25rem 0; cursor: pointer; }
+button:hover { text-decoration: underline; text-underline-offset: .18em; }
+:is(a, summary, input, button):focus-visible { outline: 2px solid var(--report-link); outline-offset: 2px; }

@@ -1402,6 +1402,21 @@ class HealthLabWorkflowTest extends TestCase
         $this->get($remoteReport)->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->getJson($remoteReport.'?preset_version_id='.$firstId)->assertNotFound();
 
+        // The existing verified PDF must become inaccessible when the same patient is made confidential.
+        // Use a role already proven to have both branch access and lab.report, not an unprivileged login.
+        DB::table('health_patients')->where('id', $remotePatient->id)->where('company_id', $company->id)
+            ->update(['is_confidential' => true]);
+        $exports = fn (): int => DB::table('health_audit_events')->where('company_id', $company->id)
+            ->where('event', 'lab.report_opened')->where('entity_id', $remoteOrder->id)->count();
+        $exportCount = $exports();
+        $this->getJson($remoteReport)->assertNotFound();
+        $this->assertSame($exportCount, $exports());
+        $pdf = $this->actingAs($owner, 'health')->get($remoteReport)->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringContainsString('no-store', (string) $pdf->headers->get('Cache-Control'));
+        $this->assertSame($exportCount + 1, $exports());
+        $this->assertNotNull($remoteResult->fresh()->verified_at);
+
         $otherCompany = $this->makeWorkspace('lab', 'LAB-REPORT-PRESETS-FOREIGN');
         $otherOwner = $this->staff($otherCompany, HealthAccessService::ROLE_OWNER);
         $this->actingAs($otherOwner, 'health')->getJson($report.'?preset_version_id='.$firstId)->assertNotFound();

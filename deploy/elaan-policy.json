@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "92a398ccc687f639fa0bd2782fc2aaf7263fa002",
-  "reason": "New public developer docs and staff-reviewed Connect intake; no customer publication or production fiscal activation in this release."
+  "base": "7854702eea6f736fcfac71498ec67f54a3c83557",
+  "reason": "Prepare protected Android website publication without activating or publishing a signed fleet."
 }

@@ -21,7 +21,7 @@ const manifest = () => ({ artifacts: names.map(([name]) => ({
   sha256: digest(body(name)),
 })) });
 
-function fixture({ wrongBody, wrongUrl, status, metadataVariant, suffix = () => '' } = {}) {
+function fixture({ wrongBody, wrongUrl, status, metadataVariant, suffix = () => '', responseBatch = (_, batch) => batch } = {}) {
   const seen = [];
   const fetcher = async (url, options) => {
     const parsed = new URL(url);
@@ -42,7 +42,10 @@ function fixture({ wrongBody, wrongUrl, status, metadataVariant, suffix = () => 
     if (name === status) return new Response('Not found', { status: 404 });
     const bytes = body(name);
     if (name === wrongBody) bytes[0] ^= 1; // Same length and truthful-looking version.
-    return new Response(bytes, { headers: { 'X-APK-Version': '1.2.3' } });
+    const headers = { 'X-APK-Version': '1.2.3' };
+    const batch = responseBatch(name, parsed.searchParams.get('batch'));
+    if (batch != null) headers['X-Android-Batch'] = batch;
+    return new Response(bytes, { headers });
   };
   return { seen, fetcher };
 }
@@ -112,5 +115,17 @@ test('rejects malformed or extra components on a pinned updater URL before GET',
     const f = fixture({ suffix: () => suffix });
     await assert.rejects(verifyPublicAndroid(manifest(), f.fetcher), /Unexpected updater download URL: pos/);
     assert.equal(f.seen.length, 1);
+  }
+});
+
+test('requires the server to honor a pinned generation even when stale APK bytes match', async () => {
+  for (const stale of [null, 'b'.repeat(64)]) {
+    const f = fixture({
+      suffix: () => `?batch=${'a'.repeat(64)}`,
+      responseBatch: (name, requested) => name === 'taxnest-fbr-pos.apk' ? stale : requested,
+    });
+    await assert.rejects(verifyPublicAndroid(manifest(), f.fetcher),
+      /APK response batch does not match updater URL: taxnest-fbr-pos.apk/);
+    assert.equal(f.seen.length, 4);
   }
 });

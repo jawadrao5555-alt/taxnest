@@ -384,7 +384,8 @@ class DiWhtReportStreamingTest extends TestCase
             $this->assertSame('queued', $report->status);
             $this->assertSame(1, DB::table('jobs')->count());
 
-            $this->runReportArchiveProofWorker($dir, $database, $storage, 3);
+            // Capture, two CSV-part jobs, then the real workbook/ZIP job.
+            $this->runReportArchiveProofWorker($dir, $database, $storage, 4);
             $report = DB::table($archive::TABLE)->sole();
             $this->assertSame('ready', $report->status);
             $this->assertSame(1202, (int) $report->expected_rows);
@@ -425,13 +426,70 @@ class DiWhtReportStreamingTest extends TestCase
             $range = $this->get(route('reports.archive.download', $id), [
                 'Range' => "bytes={$offset}-{$last}", 'If-Range' => '"'.$report->sha256.'"',
             ])->assertStatus(206)->assertHeader('Content-Range', "bytes {$offset}-{$last}/".strlen($whole));
-            ob_start();
-            try {
-                $range->baseResponse->sendContent();
-                $this->assertSame(substr($whole, $offset, 32), ob_get_contents());
-            } finally {
-                ob_end_clean();
+            $body = static function ($response): string {
+                ob_start();
+                try {
+                    $response->baseResponse->sendContent();
+                    return ob_get_contents();
+                } finally {
+                    ob_end_clean();
+                }
+            };
+            $this->assertSame(substr($whole, $offset, 32), $body($range));
+
+            $this->assertSame('ready', $manifest['package_status']);
+            $this->assertSame(0, DB::table('jobs')->count());
+            $packageBodies = [];
+            foreach (['xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'zip' => 'application/zip'] as $format => $mime) {
+                $entry = $manifest['package_files'][$format];
+                $size = (int) $entry['bytes'];
+                $etag = '"'.$entry['sha256'].'"';
+                $url = route('reports.archive.package.download', [$id, $format]);
+                $download = $this->get($url)->assertOk()->assertHeader('Content-Type', $mime)
+                    ->assertHeader('Content-Length', (string) $size)->assertHeader('ETag', $etag);
+                $binary = $body($download);
+                $this->assertStringStartsWith("PK\x03\x04", $binary);
+                $this->assertSame($size, strlen($binary));
+                $this->assertSame($entry['sha256'], hash('sha256', $binary));
+                $packageBodies[$format] = $binary;
+
+                $from = intdiv($size, 2);
+                $to = $from + 63;
+                $resumed = $this->get($url, ['Range' => "bytes={$from}-{$to}", 'If-Range' => $etag])
+                    ->assertStatus(206)->assertHeader('Content-Range', "bytes {$from}-{$to}/{$size}")
+                    ->assertHeader('ETag', $etag);
+                $this->assertSame(substr($binary, $from, 64), $body($resumed));
+                $this->get($url, ['Range' => "bytes={$from}-{$to}", 'If-Range' => '"stale"'])
+                    ->assertOk()->assertHeaderMissing('Content-Range')->assertHeader('ETag', $etag);
+                $this->get($url, ['Range' => "bytes={$size}-", 'If-Range' => $etag])->assertStatus(416)
+                    ->assertHeader('Content-Range', 'bytes */'.$size);
             }
+            if (class_exists(\ZipArchive::class)) {
+                // Cross-check actual package members when the optional reader
+                // is available; the real HTTP assertions above run regardless.
+                $package = \Illuminate\Support\Facades\Storage::disk('local')->path(
+                    $archive::packageDirectory($id, $report->package_lease).'/reconciliation.zip'
+                );
+                $zip = new \ZipArchive();
+                $this->assertTrue($zip->open($package, \ZipArchive::RDONLY));
+                try {
+                    $this->assertSame($whole, $zip->getFromName('di-wht.csv'));
+                    $this->assertSame($packageBodies['xlsx'], $zip->getFromName('di-wht.xlsx'));
+                    $bundled = json_decode($zip->getFromName('manifest.json'), true, flags: JSON_THROW_ON_ERROR);
+                    $this->assertSame($manifest['sha256'], $bundled['sha256']);
+                    $this->assertSame($manifest['package_files']['xlsx'], $bundled['workbook']);
+                } finally {
+                    $zip->close();
+                }
+            }
+
+            // A once-valid resume URL/ETag cannot outlive actor authority.
+            DB::table('users')->where('id', 7)->update(['is_active' => false]);
+            $this->actingAs(\App\Models\User::findOrFail(7), 'web');
+            $this->getJson(route('reports.archive.package.download', [$id, 'zip']), [
+                'Range' => 'bytes=0-63', 'If-Range' => '"'.$manifest['package_files']['zip']['sha256'].'"',
+            ])->assertNotFound()->assertHeaderMissing('ETag');
         } finally {
             \Illuminate\Support\Facades\Storage::forgetDisk('local');
             DB::setDefaultConnection($original);

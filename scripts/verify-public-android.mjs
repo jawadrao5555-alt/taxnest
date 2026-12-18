@@ -42,8 +42,13 @@ function checkManifest(manifest) {
   return rows;
 }
 
-async function checkBytes(url, row, fetcher) {
+async function checkBytes(url, row, fetcher, batch) {
   const response = await get(url, fetcher);
+  // A stale unpinned or differently pinned response can contain identical
+  // bytes when the app was unchanged across two fleet activations.
+  if (batch !== null && response.headers.get('X-Android-Batch') !== batch) {
+    throw new Error(`APK response batch does not match updater URL: ${row.name}`);
+  }
   const hash = createHash('sha256');
   let size = 0;
   for await (const chunk of response.body ?? []) {
@@ -79,7 +84,7 @@ export async function verifyPublicAndroid(manifest, fetcher = globalThis.fetch) 
       throw new Error(`Unexpected mixed Android publication batches: ${app}`);
     }
     fleetBatch = batch;
-    await checkBytes(url, row, fetcher);
+    await checkBytes(url, row, fetcher, batch);
   }
 }
 

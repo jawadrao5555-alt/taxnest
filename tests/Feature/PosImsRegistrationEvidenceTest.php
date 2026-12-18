@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Services\PosImsFee;
+use App\Services\PosImsFeeDecisionPreview;
+use Carbon\CarbonImmutable;
 use App\Services\PosImsRegistrationEvidence as Evidence;
 use DateTimeImmutable;
 use Illuminate\Database\Schema\Blueprint;
@@ -132,6 +134,145 @@ class PosImsRegistrationEvidenceTest extends TestCase
         $this->assertSame(0.0, PosImsFee::forCheckout($checkout, 1, true, ['fbr_service_charge' => 0]));
         $legacy = Request::create('/', 'POST', ['offline_queued_at' => '2026-11-30T00:00:00Z', 'fbr_service_charge' => 1]);
         $this->assertSame(1.0, PosImsFee::forCheckout($legacy, 1, true));
+    }
+
+    private function feePreview(
+        int $branch = 1,
+        string $pos = '203986',
+        string $at = '2026-12-04T00:00:00Z',
+        int $company = 1,
+        string $identity = self::IDENTITY,
+        string $scope = 'retail_bill',
+        string $saleHash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    ): ?PosImsFeeDecisionPreview {
+        return (new Evidence)->proposedFinalizationSnapshotForVerifiedRoute(
+            $company, $branch, $identity, $pos, $scope, $saleHash, new DateTimeImmutable($at),
+        );
+    }
+
+    private function enableRevocations(): void
+    {
+        (require database_path('migrations/2027_01_02_140100_create_pos_ims_registration_fact_revocations.php'))->up();
+        $this->travelTo(CarbonImmutable::parse('2026-12-05T00:00:00Z'));
+    }
+
+    public function test_fee_preview_binds_one_exact_review_revision_without_inheriting_other_routes(): void
+    {
+        $this->enableRevocations();
+        Http::fake();
+        $charged = $this->binding();
+        $exemptOutlet = $this->binding(2, '203987');
+        $exemptSecondRegistration = $this->binding(1, '203988');
+        $window = ['effective_until_utc' => '2026-12-06 00:00:00'];
+
+        $this->record($charged, Evidence::INCOME_TAX_REPORTING, false, $window);
+        $this->record($charged, Evidence::TIER1_POS_FEE, true, $window);
+        $this->record($exemptOutlet, Evidence::INCOME_TAX_REPORTING, true, $window);
+        $this->record($exemptOutlet, Evidence::TIER1_POS_FEE, false, $window);
+        $this->record($exemptSecondRegistration, Evidence::TIER1_POS_FEE, false, $window);
+
+        $snapshot = $this->feePreview(at: '2026-12-04T05:00:00+05:00');
+        $this->assertNotNull($snapshot);
+        $this->assertSame(1, $snapshot->companyId);
+        $this->assertSame(1, $snapshot->branchId);
+        $this->assertSame('retail_bill', $snapshot->invoiceScope);
+        $this->assertSame(str_repeat('a', 64), $snapshot->finalizedSaleHash);
+        $this->assertSame('2026-12-04T00:00:00Z', $snapshot->finalizedAtUtc);
+        $this->assertSame(Evidence::productionScopeHash(1, 1, self::IDENTITY, '203986'), $snapshot->registrationScopeHash);
+        $this->assertSame($charged, $snapshot->bindingRevisionId);
+        $this->assertSame('ims_tier1_evidence_v1', $snapshot->policyRevision);
+        $this->assertSame((int) DB::table('pos_ims_registration_facts')->where('binding_id', $charged)
+            ->where('fact', Evidence::TIER1_POS_FEE)->value('id'), $snapshot->factRevisionId);
+        $this->assertSame(1, $snapshot->proposedRupees);
+        $this->assertSame(0, $this->feePreview(2, '203987')?->proposedRupees);
+        $this->assertSame(0, $this->feePreview(1, '203988')?->proposedRupees);
+        $this->assertNull($this->feePreview(2));
+        $this->assertNull($this->feePreview(3, company: 1));
+        $this->assertNull($this->feePreview(company: 2));
+        $this->assertNull($this->feePreview(identity: 'STRN:123456780'));
+        $this->assertNull($this->feePreview(scope: 'services'));
+        $this->assertNull($this->feePreview(saleHash: 'untrusted'));
+        $this->assertSame(5, DB::table('pos_ims_registration_facts')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_fee_preview_requires_bounded_unambiguous_nonwithdrawn_evidence_without_rewriting_old_decision(): void
+    {
+        $binding = $this->binding();
+        $window = ['effective_until_utc' => '2026-12-05 00:00:00'];
+        $this->record($binding, Evidence::INCOME_TAX_REPORTING, true, $window);
+        $this->record($binding, Evidence::TIER1_POS_FEE, true, $window);
+        $this->assertNull($this->feePreview()); // Incomplete schema must not confer authority.
+        $this->enableRevocations();
+        $snapshot = $this->feePreview();
+        $this->assertSame(1, $snapshot?->proposedRupees);
+        $this->assertNull($this->feePreview(at: '2026-12-02T23:59:59Z'));
+        $this->assertNull($this->feePreview(at: '2026-12-05T00:00:00Z'));
+        $this->assertNull($this->feePreview(at: '2026-12-06T00:00:00Z'));
+        DB::table('pos_ims_registration_fact_revocations')->insert([
+            'fact_id' => $snapshot->factRevisionId,
+            'reviewed_by' => 101,
+            'evidence_reference' => 'synthetic-withdrawal',
+            'reviewed_at_utc' => '2026-12-04 07:30:00',
+            'effective_at_utc' => '2026-12-04 08:00:00',
+        ]);
+        $this->assertNull($this->feePreview(at: '2026-12-04T08:00:00Z'));
+        $this->assertSame($snapshot->factRevisionId, $this->feePreview()?->factRevisionId);
+        $this->assertSame(1, $snapshot->proposedRupees);
+
+        $this->record($binding, Evidence::TIER1_POS_FEE, false, $window);
+        $this->assertNull($this->feePreview()); // Conflicting revisions must not waive a fee.
+        $other = $this->binding(2, '203987');
+        $this->record($other, Evidence::TIER1_POS_FEE, false);
+        $this->assertNull($this->feePreview(2, '203987')); // Unbounded import is not current review authority.
+    }
+
+    public function test_fee_preview_rejects_a_misbound_scope_and_never_derives_fee_from_income_tax(): void
+    {
+        $this->enableRevocations();
+        $window = ['effective_until_utc' => '2026-12-06 00:00:00'];
+        // Even an internally consistent registration hash cannot make a
+        // branch owned by another tenant available to the requested company.
+        $misbound = $this->binding(3);
+        $this->record($misbound, Evidence::TIER1_POS_FEE, false, $window);
+        $this->assertNull($this->feePreview(3));
+        $this->assertNull($this->feePreview(3, company: 2));
+
+        $incomeOnly = $this->binding();
+        $this->record($incomeOnly, Evidence::INCOME_TAX_REPORTING, true, $window);
+        $this->assertSame(['income_tax_reporting' => true, 'tier1_pos_fee' => null], $this->read());
+        $this->assertNull($this->feePreview());
+        $this->assertNull($this->feePreview(pos: '0203986'));
+    }
+
+    public function test_new_preview_refuses_same_registration_across_outlets_but_preserves_history(): void
+    {
+        $this->enableRevocations();
+        Http::fake();
+        $window = ['effective_until_utc' => '2026-12-06 00:00:00'];
+        $firstOutlet = $this->binding();
+        $this->record($firstOutlet, Evidence::TIER1_POS_FEE, true, $window);
+        $anchoredPreview = $this->feePreview();
+        $this->assertSame(1, $anchoredPreview?->proposedRupees);
+
+        // Simulate retained legacy evidence that predates the writer guard.
+        $duplicate = $this->binding(2);
+        $this->record($duplicate, Evidence::TIER1_POS_FEE, false, $window);
+        $other = $this->binding(2, '203987');
+        $this->record($other, Evidence::TIER1_POS_FEE, false, $window);
+
+        $this->assertNull($this->feePreview());
+        $this->assertNull($this->feePreview(2));
+        $this->assertSame(0, $this->feePreview(2, '203987')?->proposedRupees);
+        $this->assertTrue($this->read()[Evidence::TIER1_POS_FEE]);
+        $this->assertSame(1, $anchoredPreview->proposedRupees);
+
+        // Inactive outlets retain evidence; status is not a transfer signal.
+        DB::table('branches')->where('id', 2)->update(['is_active' => false]);
+        $this->assertNull($this->feePreview());
+        $this->assertSame(3, DB::table('pos_ims_registration_facts')->count());
+        $this->assertSame(0, DB::table('pos_ims_registration_fact_revocations')->count());
+        Http::assertNothingSent();
     }
 
     public function test_rollback_refuses_to_remove_existing_review_evidence(): void

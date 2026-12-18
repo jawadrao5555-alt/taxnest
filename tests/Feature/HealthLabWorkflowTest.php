@@ -1376,13 +1376,37 @@ class HealthLabWorkflowTest extends TestCase
         $this->getJson($report.'?preset_version_id='.$firstId.'&accent=navy')
             ->assertUnprocessable()->assertJsonValidationErrors('preset_version_id');
         $this->assertSame('Unchanged clinical result', $result->fresh()->value);
-        // A same-company user cannot select a version from a different branch.
-        try {
-            app(\App\Services\HealthLabReportPresets::class)->resolve($remoteOrder, $firstId);
-            $this->fail('A foreign branch version was readable.');
-        } catch (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException) {
-            $this->assertDatabaseCount('health_lab_results', 1);
-        }
+        // Make the second branch's report valid before trying the first branch's preset.
+        // A 404 caused by an unverified result would not prove preset isolation.
+        DB::table('branch_user')->insert([
+            ['branch_id' => $remote->id, 'user_id' => $technician->id],
+            ['branch_id' => $remote->id, 'user_id' => $verifier->id],
+        ]);
+        $remoteItem = $remoteOrder->items()->sole();
+        $remoteSpecimen = $remoteItem->specimens()->sole();
+        $remoteArgs = [$remoteOrder, $remoteItem];
+        $remoteOrderUrl = route('health.lab.orders.show', $remoteOrder);
+        $remoteReport = route('health.lab.orders.report', $remoteOrder);
+
+        $this->actingAs($technician->fresh(), 'health')->post(route('health.lab.orders.collect', $remoteArgs), [
+            'specimen_id' => $remoteSpecimen->id,
+        ])->assertRedirect($remoteOrderUrl);
+        $this->post(route('health.lab.orders.result', $remoteArgs), [
+            'specimen_id' => $remoteSpecimen->id, 'expected_revision' => 0, 'expected_version' => 0,
+            'value' => 'Separate synthetic branch result',
+        ])->assertRedirect($remoteOrderUrl);
+        $remoteResult = $remoteItem->results()->sole();
+        $this->actingAs($verifier->fresh(), 'health')->post(route('health.lab.orders.verify', $remoteArgs), [
+            'result_id' => $remoteResult->id, 'result_version' => $remoteResult->version,
+        ])->assertRedirect($remoteOrderUrl);
+        $this->get($remoteReport)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->getJson($remoteReport.'?preset_version_id='.$firstId)->assertNotFound();
+
+        $otherCompany = $this->makeWorkspace('lab', 'LAB-REPORT-PRESETS-FOREIGN');
+        $otherOwner = $this->staff($otherCompany, HealthAccessService::ROLE_OWNER);
+        $this->actingAs($otherOwner, 'health')->getJson($report.'?preset_version_id='.$firstId)->assertNotFound();
+        $this->postJson($save, ['expected_version' => 2, 'layout' => 'standard', 'accent' => 'plain'])->assertNotFound();
+        $this->assertDatabaseCount('health_lab_results', 2);
 
         $migration = require database_path('migrations/2027_01_02_130500_create_health_lab_report_preset_versions.php');
         try {

@@ -89,6 +89,13 @@
                     <div x-show="validationResult" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/50" @click.self="validationResult = null">
                         <div class="bg-white dark:bg-gray-900 rounded-xl shadow-xl max-w-lg w-full mx-4 p-6 max-h-[80vh] overflow-y-auto">
                             <h3 class="text-lg font-bold text-gray-900 mb-4">FBR Payload Validation</h3>
+                <div x-show="validationResult?.payload?.invoiceDate" class="mb-3 rounded bg-gray-100 dark:bg-gray-800 p-2 text-xs">
+                    <p>Payload invoice date: <strong x-text="validationResult?.payload?.invoiceDate"></strong></p>
+                    <p>Supplier province: <span x-text="validationResult?.payload?.sellerProvince"></span> · Buyer province: <span x-text="validationResult?.payload?.buyerProvince"></span></p>
+                    <template x-for="(line, i) in validationResult?.payload?.items || []" :key="i">
+                        <p>Item <span x-text="i + 1"></span>: <span x-text="line.hsCode"></span> · <span x-text="line.saleType"></span> · <span x-text="line.rate"></span> · <span x-text="line.uoM"></span> · SRO: <span x-text="line.sroScheduleNo || 'Not supplied'"></span> · Serial: <span x-text="line.sroItemSerialNo || 'Not supplied'"></span></p>
+                    </template>
+                </div>
                             <div x-show="validationResult?.status === 'valid'" class="p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
                                 <p class="text-sm text-emerald-700 font-medium" x-text="validationResult?.message"></p>
                             </div>
@@ -377,6 +384,13 @@
                     <div x-show="validationResult" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/50" @click.self="validationResult = null">
                         <div class="bg-white dark:bg-gray-900 rounded-xl shadow-xl max-w-lg w-full mx-4 p-6 max-h-[80vh] overflow-y-auto">
                             <h3 class="text-lg font-bold text-gray-900 mb-4">FBR Payload Validation</h3>
+                <div x-show="validationResult?.payload?.invoiceDate" class="mb-3 rounded bg-gray-100 dark:bg-gray-800 p-2 text-xs">
+                    <p>Payload invoice date: <strong x-text="validationResult?.payload?.invoiceDate"></strong></p>
+                    <p>Supplier province: <span x-text="validationResult?.payload?.sellerProvince"></span> · Buyer province: <span x-text="validationResult?.payload?.buyerProvince"></span></p>
+                    <template x-for="(line, i) in validationResult?.payload?.items || []" :key="i">
+                        <p>Item <span x-text="i + 1"></span>: <span x-text="line.hsCode"></span> · <span x-text="line.saleType"></span> · <span x-text="line.rate"></span> · <span x-text="line.uoM"></span> · SRO: <span x-text="line.sroScheduleNo || 'Not supplied'"></span> · Serial: <span x-text="line.sroItemSerialNo || 'Not supplied'"></span></p>
+                    </template>
+                </div>
                             <div x-show="validationResult?.status === 'valid'" class="p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
                                 <p class="text-sm text-emerald-700 font-medium" x-text="validationResult?.message"></p>
                             </div>
@@ -774,7 +788,7 @@
 @if($invoice->fbr_submission_date)
 <p class="text-sm text-gray-600 dark:text-gray-400">FBR Date: <span class="font-semibold text-gray-900 dark:text-white">{{ $invoice->fbr_submission_date->format('d M Y H:i') }}</span></p>
 @endif
-                            <p class="text-sm text-gray-600 dark:text-gray-400">Date: <span class="font-semibold text-gray-900 dark:text-white">{{ $invoice->created_at->format('d M Y') }}</span></p>
+                            <p class="text-sm text-gray-600 dark:text-gray-400">Date: <span class="font-semibold text-gray-900 dark:text-white">{{ \Illuminate\Support\Carbon::parse($invoice->invoice_date ?: $invoice->created_at)->format('d M Y') }}</span></p>
                             @if($invoice->branch)
                             <p class="text-sm text-gray-600 dark:text-gray-400">Branch: <span class="font-semibold text-gray-900 dark:text-white">{{ $invoice->branch->name }}</span></p>
                             @endif

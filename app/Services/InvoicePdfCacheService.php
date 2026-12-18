@@ -67,7 +67,11 @@ class InvoicePdfCacheService
         $changedAt = max(
             (int) ($invoice->updated_at?->getTimestamp() ?? 0),
             (int) ($invoice->created_at?->getTimestamp() ?? 0),
-            self::TEMPLATE_CHANGED_AT
+            self::TEMPLATE_CHANGED_AT,
+            // Invalidate only documents affected by the original supply-date display bug.
+            $invoice->invoice_date && $invoice->created_at
+                && \Illuminate\Support\Carbon::parse($invoice->invoice_date)->toDateString() !== $invoice->created_at->toDateString()
+                ? 1797573280 : 0
         );
 
         // Rendered before the invoice last changed: what is on disk shows the

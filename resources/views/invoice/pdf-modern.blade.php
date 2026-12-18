@@ -307,7 +307,7 @@
                         </tr>
                         <tr>
                             <td class="dl">Date</td>
-                            <td class="dv">{{ $invoice->created_at->format('d M Y') }}</td>
+                            <td class="dv">{{ \Illuminate\Support\Carbon::parse($invoice->invoice_date ?: $invoice->created_at)->format('d M Y') }}</td>
                         </tr>
                         <tr>
                             <td class="dl">Status</td>

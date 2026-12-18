@@ -418,6 +418,11 @@ class FbrService
             if ($special) {
                 $itemPayload['sroScheduleNo'] = $special['schedule'];
                 $itemPayload['sroItemSerialNo'] = $special['serial'];
+            } elseif ($scheduleType === 'services' && (filled($item->sro_schedule_no) || filled($item->serial_no))) {
+                // A service concession may carry a selected ICTO reference.
+                // Preserve the exact selected pair; referenceSelectionErrors verifies it.
+                $itemPayload['sroScheduleNo'] = trim((string) $item->sro_schedule_no);
+                $itemPayload['sroItemSerialNo'] = trim((string) $item->serial_no);
             } elseif ($item->fbr_reference_checked) {
                 // Validate the exact selected pair before sending. Static or
                 // learned mappings would silently change its meaning.
@@ -1988,7 +1993,13 @@ class FbrService
         $errors = [];
         foreach ($invoice->items->values() as $index => $item) {
             $special = DiSpecialTax::rule($item->schedule_type);
-            if (!$special && !$item->fbr_reference_checked) {
+            $servicePair = $item->schedule_type === 'services'
+                && (filled($item->sro_schedule_no) || filled($item->serial_no));
+            if ($servicePair && (!filled($item->sro_schedule_no) || !filled($item->serial_no))) {
+                $errors[] = 'Item '.($index + 1).': Select both the service Schedule/SRO and item serial.';
+                continue;
+            }
+            if (!$special && !$item->fbr_reference_checked && !$servicePair) {
                 continue;
             }
             $date = \Illuminate\Support\Carbon::parse($payload['invoiceDate'])->toDateString();

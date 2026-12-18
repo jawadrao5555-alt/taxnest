@@ -1027,7 +1027,7 @@ class FbrService
             'export of goods' => 'Export of goods',
             'export' => 'Export of goods',
             'services at standard rate' => 'Services at standard rate',
-            'services' => 'Services at standard rate',
+            'services' => 'Services',
             'steel melting and re-rolling' => 'Steel melting and re-rolling',
             'ship breaking' => 'Ship breaking',
             'cotton ginners' => 'Cotton Ginners',

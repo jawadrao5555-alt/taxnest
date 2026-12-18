@@ -32,12 +32,12 @@ final class ProductionPraDispatch
             && is_array($profile['services'] ?? null) && $profile['services'] !== [];
     }
 
-    public function submit(?string $token, array $input): array
+    public function submit(?string $token, array $input, bool $diagnostics = false): array
     {
         // No outer transaction may roll back the sole durable claim after HTTP.
         abort_unless(DB::transactionLevel() === 0, 503);
-        $send = ProductionGrant::run($token, 'pra_eims', function ($grant, Company $company) use ($input) {
-            $invoice = UniversalImsPlan::normalize($input);
+        $send = ProductionGrant::run($token, 'pra_eims', function ($grant, Company $company) use ($input, $diagnostics) {
+            $invoice = DeveloperInvoiceDiagnostic::validatePayload(fn () => UniversalImsPlan::normalize($input), $diagnostics);
             $identity = self::identity($grant, $invoice['external_invoice_id']);
             $existing = DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())->lockForUpdate()->first();
             if ($existing) {

@@ -38,6 +38,17 @@
         with the current scoped bearer and <code>X-Connect-External-Invoice-Id: EXAMPLE-1</code>.
         A pending, unknown, rejected or missing result requires reconciliation. Do not create a replacement invoice.
         Save the accepted <code>fiscal_number</code> and applicable <code>qr_payload</code> with the original invoice.</p>
+    <h2>Troubleshoot an existing invoice</h2>
+    <p>Add <code>X-Connect-Diagnostics: 1</code> to the recovery GET or an authorized submission that needs safe validation hints. Never resend an invoice just to check its status.</p>
+    <dl>
+        <dt><strong>Request</strong></dt><dd>Check the named contract fields or lookup header. If the ID is not new, recover the original first.</dd>
+        <dt><strong>TaxNest</strong></dt><dd>Dispatch for the service is currently off. Check setup with the owner; this does not explain why an earlier attempt did not go through.</dd>
+        <dt><strong>Provider / local IMS</strong></dt><dd>A matching acceptance or rejection was recorded. Local IMS acceptance does not prove central reporting.</dd>
+        <dt><strong>Pending / unknown</strong></dt><dd>There is not enough verified evidence to identify the outcome or who caused it. Check the same original later; do not submit a replacement.</dd>
+    </dl>
+    <p><a href="{{ route('connect.public.readonly-client', [], false) }}">Download the read-only Node.js client</a> and run it on your server.
+        Set <code>TAXNEST_CONNECT_KEY</code> through your server’s secret environment. Replace the last argument with the original invoice ID. Do not put the key in the command or URL.</p>
+    <pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>node production-readonly.mjs {{ $service }} recover EXISTING_INVOICE_ID</code></pre>
     @if($service === 'fbr_pos')
         <p>Use only one Lab reporting path. A paired Desktop Agent processes the queue.
             <code>ims_local_accepted</code> confirms the local device only. Check central verification separately.

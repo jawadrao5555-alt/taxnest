@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\TaxNestConnect\DeveloperInvoiceDiagnostic;
 use App\Services\TaxNestConnect\FrozenInvoiceSource;
 use App\Services\TaxNestConnect\ImsReceipt;
 use App\Services\TaxNestConnect\ProductionGrant;
@@ -19,7 +20,10 @@ final class ConnectProductionImsController
         return ProductionGrant::run($request->bearerToken(), 'fbr_pos', function ($grant) use ($request) {
             abort_unless($request->isJson() && $request->headers->all('x-connect-mode') === ['production-submit']
                 && !$request->query->count() && strlen($request->getContent()) <= 262144, 422);
-            $payload = UniversalImsPlan::normalize($request->json()->all());
+            $payload = DeveloperInvoiceDiagnostic::validatePayload(
+                fn () => UniversalImsPlan::normalize($request->json()->all()),
+                $request->headers->all('x-connect-diagnostics') === ['1'],
+            );
             try {
                 [$row, $created] = ProductionImsDispatch::submit($grant, $payload);
             } catch (DomainException) {
@@ -50,7 +54,8 @@ final class ConnectProductionImsController
 
             return $receipt
                 ? response(ImsReceipt::render($row, FrozenInvoiceSource::read($row)), 200, self::HEADERS)
-                : response()->json(ImsReceipt::forRecord($row), 200, self::HEADERS);
+                : response()->json(DeveloperInvoiceDiagnostic::include(ImsReceipt::forRecord($row),
+                    $request->headers->all('x-connect-diagnostics') === ['1']), 200, self::HEADERS);
         });
     }
 }

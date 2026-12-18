@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "f3afd71ca4a6f63efece385dcbe5a5ea5ea7fa30",
-  "reason": "Internal IMS review-key rotation safety fix. No customer announcement."
+  "base": "92a398ccc687f639fa0bd2782fc2aaf7263fa002",
+  "reason": "New public developer docs and staff-reviewed Connect intake; no customer publication or production fiscal activation in this release."
 }

@@ -12,9 +12,27 @@ const documentPattern = /^TaxNest-[a-f0-9-]{36}$/i;
 const folded = value => String(value || '').trim().toLowerCase();
 const finalState = state => ['completed', 'cancelled', 'no_document', 'pre_spool_failed'].includes(state);
 
+const legacyPrinterHeader = 'TaxNestPrinterInventoryV1';
 const readSpooler = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+# Stock Windows 7 PowerShell 2 has neither CIM cmdlets nor ConvertTo-Json.
+# Only read printer inventory here: WMI inventory does not prove job status.
+if ($PSVersionTable.PSVersion.Major -lt 3) {
+  function WireText([string]$text) {
+    return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))
+  }
+  $legacyPrinters = @(Get-WmiObject -Class Win32_Printer |
+    Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline, PrinterStatus)
+  'TaxNestPrinterInventoryV1'
+  foreach ($item in $legacyPrinters) {
+    if ($null -eq $item.WorkOffline -or $null -eq $item.PrinterStatus) { continue }
+    $fields = @((WireText $item.Name), (WireText $item.DriverName), (WireText $item.PortName),
+      ([int][bool]$item.Default), ([int][bool]$item.WorkOffline), ([int]$item.PrinterStatus))
+    $fields -join [char]9
+  }
+  return
+}
 $jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxNest-%'" |
   ForEach-Object {
     [pscustomobject]@{
@@ -25,7 +43,7 @@ $jobs = @(Get-CimInstance -ClassName Win32_PrintJob -Filter "Document LIKE 'TaxN
     }
   })
 $printers = @(Get-CimInstance -ClassName Win32_Printer |
-  Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline)
+  Select-Object -First 100 Name, DriverName, PortName, Default, WorkOffline, PrinterStatus)
 $events = @()
 $cancellations = @()
 $logAvailable = $false
@@ -58,6 +76,28 @@ async function readWindowsPrintEvidence(watchHistory) {
     windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
     env: { ...process.env, TAXNEST_WATCH_PRINT_HISTORY: watchHistory ? '1' : '0' },
   });
+  return decodePrinterEvidence(stdout);
+}
+
+function decodePrinterEvidence(stdout) {
+  const lines = stdout.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
+  if (lines[0] === legacyPrinterHeader) {
+    if (lines.length > 101) throw new Error('Invalid legacy printer inventory');
+    const text = value => {
+      const data = Buffer.from(value, 'base64');
+      if (data.toString('base64') !== value) throw new Error('Invalid legacy printer inventory');
+      return data.toString('utf8');
+    };
+    const printers = lines.slice(1).map(line => {
+      const fields = line.split('\t');
+      if (fields.length !== 6 || !/^[01]$/.test(fields[3]) || !/^[01]$/.test(fields[4]) || !/^\d{1,5}$/.test(fields[5])) {
+        throw new Error('Invalid legacy printer inventory');
+      }
+      return { Name: text(fields[0]), DriverName: text(fields[1]), PortName: text(fields[2]),
+        Default: fields[3] === '1', WorkOffline: fields[4] === '1', PrinterStatus: Number(fields[5]) };
+    });
+    return { inventoryOnly: true, jobs: [], completed: [], cancelled: [], printers, logAvailable: false };
+  }
   const data = JSON.parse(stdout);
   if (!Array.isArray(data.jobs) || !Array.isArray(data.completed) || !Array.isArray(data.cancelled) || !Array.isArray(data.printers)) throw new Error('Invalid Windows queue response');
   return data;
@@ -158,7 +198,7 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
       const cancelled = indexRows(data.cancelled || []);
       let changed = false;
       for (const job of jobs) {
-        if (!watched.has(job.document) || finalState(job.state)) continue;
+        if (data.inventoryOnly === true || !watched.has(job.document) || finalState(job.state)) continue;
         const key = folded(job.document) + '\0' + folded(job.printer);
         const exact = row => row && (!job.windowsJobId || job.windowsJobId === Number(row.id));
         const observed = queue.get(key);
@@ -178,10 +218,12 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
       }
       printers = (data.printers || []).map(printer => ({
         name: printer.Name, driver: printer.DriverName, port: printer.PortName,
-        isDefault: printer.Default === true, workOffline: printer.WorkOffline === true,
+        isDefault: printer.Default === true, workOffline: printer.WorkOffline === true || printer.WorkOffline === 1 ||
+          (typeof printer.WorkOffline === 'string' && /^(?:true|1)$/i.test(printer.WorkOffline.trim())),
+        printerStatus: printer.PrinterStatus,
       }));
       lastChecked = now();
-      health = data.logAvailable ? 'online' : 'event_log_unavailable';
+      health = data.inventoryOnly === true ? 'printer_inventory_only' : (data.logAvailable ? 'online' : 'event_log_unavailable');
       if (changed) save();
     } catch (_) {
       if (!stopped) health = 'queue_unavailable';
@@ -198,4 +240,4 @@ function createWindowsPrintMonitor({ directory, session, read = readWindowsPrint
   };
 }
 
-module.exports = { createWindowsPrintMonitor, readWindowsPrintEvidence, statusFromWindows };
+module.exports = { createWindowsPrintMonitor, decodePrinterEvidence, readWindowsPrintEvidence, statusFromWindows };

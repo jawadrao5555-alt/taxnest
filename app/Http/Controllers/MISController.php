@@ -92,55 +92,9 @@ class MISController extends Controller
     {
         $companyId = app('currentCompanyId');
         $type = $request->get('type', 'monthly');
-        $viewType = $request->get('view', 'whole');
-        $status = $request->get('status', 'all');
 
         if ($type === 'monthly') {
-            $query = Invoice::where('company_id', $companyId)
-                ->whereMonth('created_at', now()->month)
-                ->whereYear('created_at', now()->year);
-
-            if ($status !== 'all') {
-                $dbStatus = $this->resolveDbStatus($status);
-                $query->where('status', $dbStatus);
-            }
-
-            $invoices = $query->orderBy('created_at')->get();
-
-            if ($viewType === 'partywise') {
-                $csv = "Party Name,NTN,Invoice No,Date,Subtotal,Sales Tax,WHT,Total,Status\n";
-                $grouped = $invoices->groupBy('buyer_name');
-                foreach ($grouped as $party => $rows) {
-                    foreach ($rows as $inv) {
-                        $csv .= '"' . str_replace('"', '""', $party) . '",'
-                            . '"' . ($inv->buyer_ntn ?? '') . '",'
-                            . '"' . $inv->display_invoice_number . '",'
-                            . '"' . $inv->invoice_date . '",'
-                            . number_format($inv->total_value_excluding_st ?? ($inv->total_amount - $inv->total_sales_tax), 2, '.', '') . ','
-                            . number_format($inv->total_sales_tax, 2, '.', '') . ','
-                            . number_format($inv->wht_amount, 2, '.', '') . ','
-                            . number_format($inv->total_amount, 2, '.', '') . ','
-                            . $this->displayStatus($inv->status) . "\n";
-                    }
-                }
-            } else {
-                $csv = "Invoice Number,Date,Buyer Name,Buyer NTN,Subtotal,Sales Tax,WHT,Total,Status\n";
-                foreach ($invoices as $inv) {
-                    $csv .= implode(',', [
-                        '"' . $inv->display_invoice_number . '"',
-                        '"' . $inv->invoice_date . '"',
-                        '"' . str_replace('"', '""', $inv->buyer_name) . '"',
-                        '"' . ($inv->buyer_ntn ?? '') . '"',
-                        number_format($inv->total_value_excluding_st ?? ($inv->total_amount - $inv->total_sales_tax), 2, '.', ''),
-                        number_format($inv->total_sales_tax, 2, '.', ''),
-                        number_format($inv->wht_amount, 2, '.', ''),
-                        number_format($inv->total_amount, 2, '.', ''),
-                        $this->displayStatus($inv->status),
-                    ]) . "\n";
-                }
-            }
-            $statusSuffix = $status !== 'all' ? '_' . $status : '';
-            $filename = "mis_monthly" . $statusSuffix . '_' . $viewType . '_' . now()->format('Y_m') . ".csv";
+            return $this->streamInvoiceExport($request, (int) $companyId);
         } elseif ($type === 'tax') {
             $csv = "Month,Tax Collected,Subtotal,Effective Rate %\n";
             for ($i = 5; $i >= 0; $i--) {
@@ -204,6 +158,119 @@ class MISController extends Controller
             'Content-Type' => 'text/csv',
             'Content-Disposition' => 'attachment; filename="' . $filename . '"',
         ]);
+    }
+
+    /** Bound application memory without changing the report's original created-at and stored-money contract. */
+    private function streamInvoiceExport(Request $request, int $companyId)
+    {
+        abort_unless($companyId > 0, 403);
+        $filters = $request->validate([
+            'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'view' => ['nullable', 'in:whole,partywise'],
+            'status' => ['nullable', 'in:all,production,draft'],
+            'format' => ['nullable', 'in:detail,summary'],
+        ]);
+        $party = ($filters['view'] ?? 'whole') === 'partywise';
+        $summary = ($filters['format'] ?? 'detail') === 'summary';
+        $status = $filters['status'] ?? 'all';
+        $from = isset($filters['from']) ? Carbon::parse($filters['from'])->startOfDay() : now()->startOfMonth();
+        $to = isset($filters['to']) ? Carbon::parse($filters['to'])->startOfDay() : now()->endOfMonth()->startOfDay();
+        $query = Invoice::query()->where('company_id', $companyId)
+            ->where('created_at', '>=', $from)->where('created_at', '<', $to->copy()->addDay());
+        if ($status !== 'all') $query->where('status', $this->resolveDbStatus($status));
+        $filename = 'mis_invoices_'.$status.'_'.($summary ? 'summary' : ($party ? 'partywise' : 'whole'))
+            .'_'.$from->toDateString().'_to_'.$to->toDateString().'.csv';
+        $connection = $query->getModel()->getConnection();
+
+        return response()->streamDownload(function () use ($query, $party, $summary, $status, $from, $to, $connection) {
+            $output = fopen('php://output', 'w');
+            if (!$output) throw new \RuntimeException('Cannot open invoice CSV.');
+            try {
+                $write = static function (array $fields) use ($output): void {
+                    if (fputcsv($output, $fields, ',', '"', '') === false) throw new \RuntimeException('Cannot finish invoice CSV.');
+                };
+                $read = function () use ($query, $party, $summary, $status, $from, $to, $write) {
+                    if ($summary) {
+                        $totals = (clone $query)->toBase()->selectRaw('COUNT(*) as invoices,
+                            COALESCE(SUM(COALESCE(total_value_excluding_st, total_amount - total_sales_tax)), 0) as subtotal,
+                            COALESCE(SUM(total_sales_tax), 0) as sales_tax, COALESCE(SUM(wht_amount), 0) as wht,
+                            COALESCE(SUM(total_amount), 0) as billed')->first();
+                        $write(['From (created date)', 'To (created date)', 'Scope', 'Invoice Count', 'Subtotal', 'Sales Tax', 'WHT', 'Total']);
+                        $write([$from->toDateString(), $to->toDateString(), $status, (int) $totals->invoices,
+                            self::misMoney($totals->subtotal), self::misMoney($totals->sales_tax), self::misMoney($totals->wht), self::misMoney($totals->billed)]);
+                        return;
+                    }
+
+                    $write($party
+                        ? ['Party Name', 'NTN', 'Invoice No', 'Date', 'Subtotal', 'Sales Tax', 'WHT', 'Total', 'Status']
+                        : ['Invoice Number', 'Date', 'Buyer Name', 'Buyer NTN', 'Subtotal', 'Sales Tax', 'WHT', 'Total', 'Status']);
+                    $expected = (clone $query)->count();
+                    $written = 0;
+                    $buyerKey = "COALESCE(buyer_name, '')";
+                    if ($party) $query->orderByRaw($buyerKey.' ASC');
+                    $query->orderBy('created_at')->orderBy('id');
+                    $last = null;
+                    do {
+                        $page = clone $query;
+                        if ($last !== null) {
+                            $time = $last->getRawOriginal('created_at');
+                            $chronological = static function ($query) use ($last, $time) {
+                                $query->where('created_at', '>', $time)->orWhere(fn ($tied) => $tied
+                                    ->where('created_at', $time)->where('id', '>', $last->id));
+                            };
+                            if ($party) {
+                                $name = $last->getRawOriginal('buyer_name') ?? '';
+                                $page->where(function ($next) use ($buyerKey, $name, $chronological) {
+                                    $next->whereRaw($buyerKey.' > ?', [$name])->orWhere(function ($same) use ($buyerKey, $name, $chronological) {
+                                        $same->whereRaw($buyerKey.' = ?', [$name])->where($chronological);
+                                    });
+                                });
+                            } else {
+                                $page->where($chronological);
+                            }
+                        }
+                        $batch = $page->limit(500)->get();
+                        foreach ($batch as $invoice) {
+                            $name = self::misCsvText($invoice->buyer_name);
+                            $ntn = self::misCsvText($invoice->buyer_ntn);
+                            $number = self::misCsvText($invoice->display_invoice_number);
+                            $date = self::misCsvText($invoice->invoice_date);
+                            $head = $party ? [$name, $ntn, $number, $date] : [$number, $date, $name, $ntn];
+                            $write([...$head, self::misMoney($invoice->total_value_excluding_st ?? ($invoice->total_amount - $invoice->total_sales_tax)),
+                                self::misMoney($invoice->total_sales_tax), self::misMoney($invoice->wht_amount),
+                                self::misMoney($invoice->total_amount), self::misCsvText($this->displayStatus($invoice->status))]);
+                            $last = $invoice;
+                            ++$written;
+                        }
+                    } while ($batch->count() === 500);
+                    if ($written !== $expected) throw new \RuntimeException('Invoice CSV row count differs from the report snapshot.');
+                };
+                if ($connection->transactionLevel() !== 0) {
+                    $read();
+                } else {
+                    $driver = $connection->getDriverName();
+                    if (in_array($driver, ['mysql', 'mariadb'], true)) $connection->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+                    $connection->transaction(function () use ($connection, $driver, $read) {
+                        if ($driver === 'pgsql') $connection->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+                        $read();
+                    });
+                }
+            } finally {
+                fclose($output);
+            }
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store']);
+    }
+
+    private static function misCsvText(mixed $value): string
+    {
+        $text = (string) $value;
+        return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $text) ? "'".$text : $text;
+    }
+
+    private static function misMoney(mixed $amount): string
+    {
+        return number_format((float) $amount, 2, '.', '');
     }
 
     public function exportPdf(Request $request)

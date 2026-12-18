@@ -80,6 +80,8 @@ jobs:
           }
       - name: Check the Windows print monitor against the runner spooler without printing
         run: node --test pra-agent/test/windows-print-monitor.test.js
+      - name: Check current local readiness and waiter session scope
+        run: node --test pra-agent/test/local-core-readiness.test.js
       - name: Build actual disposable Windows installer and portable package; publish never
         working-directory: pra-agent
         env:

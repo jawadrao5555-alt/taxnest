@@ -51,8 +51,8 @@ final class DiFbrReferences
         $sandbox = $company->fbr_environment === 'sandbox';
         $saleType = $this->saleTypeKey($line['sale_type'] ?? '', $sandbox);
         $type = $this->matchingId($types, fn ($label) => $this->saleTypeKey($label, $sandbox) === $saleType);
-        if (!$sandbox && !$type && in_array($saleType, ['services', 'services at standard rate'], true)) {
-            $options['selected_service_type_unconfirmed'] = true;
+        if (!$sandbox && !$type) {
+            $options['selected_sale_type_unconfirmed'] = true;
         }
         if (!$origin || !$type) {
             return $options;
@@ -96,8 +96,8 @@ final class DiFbrReferences
             'rate' => $rate, 'schedule' => $schedule,
         ]);
 
-        if ($options['selected_service_type_unconfirmed'] ?? false) {
-            return ['The selected service sale type is not uniquely confirmed by FBR. No alternative sale type was selected.'];
+        if ($options['selected_sale_type_unconfirmed'] ?? false) {
+            return ['The selected sale type is not uniquely confirmed by FBR. No alternative sale type was selected.'];
         }
 
         if ($options['rates'] === null || $options['units'] === null
@@ -216,11 +216,14 @@ final class DiFbrReferences
     private function saleTypeKey(string $label, bool $sandbox): string
     {
         $label = strtolower(trim($label));
+        if (!$sandbox) {
+            return $label;
+        }
         return match ($label) {
             'goods at standard rate' => 'goods at standard rate (default)',
             'goods at zero rate', 'zero rated' => 'goods at zero-rate',
             'exempt', 'goods exempt' => 'exempt goods',
-            'services at standard rate' => $sandbox ? 'services' : $label,
+            'services at standard rate' => 'services',
             'cement /concrete block' => 'cement/concrete block',
             default => $label,
         };

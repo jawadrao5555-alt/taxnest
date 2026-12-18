@@ -115,13 +115,59 @@ class HotelGuestHouseV1Test extends TestCase
         $rows = \App\Services\HotelPaidPrintSnapshot::part($ready, 1);
         $this->assertSame($bill->invoice_number, $rows[0]['invoice']);
         $this->assertEquals((float) $bill->total_amount, $rows[0]['total']);
-        $this->actingAs($owner, 'pos')->get($url)->assertOk()
-            ->assertHeader('Content-Type', 'application/pdf');
+        $pdf = $this->actingAs($owner, 'pos')->get($url)->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')->assertHeader('Accept-Ranges', 'bytes');
+        $readResponse = static function ($response): string {
+            ob_start();
+            try {
+                $response->baseResponse->sendContent();
+                return ob_get_contents();
+            } finally {
+                ob_end_clean();
+            }
+        };
+        $whole = $readResponse($pdf);
+        $etag = '"'.hash('sha256', $whole).'"';
+        $this->assertStringStartsWith('%PDF-', $whole);
+        $pdf->assertHeader('ETag', $etag);
+        $archivePath = "hotel-paid-print-snapshots/{$snapshot->id}/{$ready->lease_id}";
+        $artifacts = array_values(array_filter($disk->files($archivePath), fn ($file) => str_ends_with($file, '.pdf.enc')));
+        $this->assertCount(1, $artifacts);
+        $sealed = $disk->get($artifacts[0]);
+        $this->assertStringNotContainsString('%PDF-', $sealed);
+
+        // Changing current company display data would change a fresh render.
+        // The sealed response, ETag and exact resumed bytes must not change.
+        \Illuminate\Support\Facades\DB::table('companies')->where('id', $owner->company_id)->update(['name' => 'Renamed after capture']);
+        $size = strlen($whole);
+        $range = $this->get($url, ['Range' => 'bytes=9-40', 'If-Range' => $etag])->assertStatus(206)
+            ->assertHeader('Content-Range', 'bytes 9-40/'.$size)->assertHeader('ETag', $etag);
+        $this->assertSame(substr($whole, 9, 32), $readResponse($range));
+        $mismatch = $this->get($url, ['Range' => 'bytes=9-40', 'If-Range' => '"not-this-version"'])
+            ->assertOk()->assertHeaderMissing('Content-Range')->assertHeader('ETag', $etag);
+        $this->assertSame($whole, $readResponse($mismatch));
+        $this->get($url, ['Range' => "bytes={$size}-", 'If-Range' => $etag])->assertStatus(416)
+            ->assertHeader('Content-Range', 'bytes */'.$size);
+        $this->assertSame($sealed, $disk->get($artifacts[0]));
+
         $this->get(route('pos.hotel.paid-print.download', [$snapshot->id, 2]))->assertNotFound();
         $other = $this->company('hotel');
-        $this->actingAs($this->owner($other), 'pos')->get($url)->assertNotFound();
-        $disk->put("hotel-paid-print-snapshots/{$snapshot->id}/{$ready->lease_id}/part-1.enc", 'tampered');
-        $this->actingAs($owner, 'pos')->get($url)->assertStatus(409);
+        $this->actingAs($this->owner($other), 'pos')->get($url, ['Range' => 'bytes=9-40'])->assertNotFound();
+
+        $this->actingAs($owner, 'pos');
+        $disk->put($artifacts[0], 'tampered PDF');
+        $this->get($url, ['Range' => 'bytes=9-40'])->assertStatus(409);
+        $disk->put($artifacts[0], $sealed);
+        $partPath = $archivePath.'/part-1.enc';
+        $originalPart = $disk->get($partPath);
+        $disk->put($partPath, 'tampered rows');
+        $this->get($url, ['Range' => 'bytes=9-40'])->assertStatus(409);
+        $disk->put($partPath, $originalPart);
+
+        \Illuminate\Support\Facades\DB::table($table)->where('id', $snapshot->id)->update(['expires_at' => now()->subSecond()]);
+        $this->get($url, ['Range' => 'bytes=9-40'])->assertNotFound();
+        \App\Services\HotelPaidPrintSnapshot::prune();
+        $this->assertFalse($disk->directoryExists($archivePath));
     }
 
     private function previewStay(bool $reporting = false): array

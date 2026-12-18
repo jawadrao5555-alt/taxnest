@@ -21,7 +21,7 @@ const manifest = () => ({ artifacts: names.map(([name]) => ({
   sha256: digest(body(name)),
 })) });
 
-function fixture({ wrongBody, wrongUrl, status, metadataVariant } = {}) {
+function fixture({ wrongBody, wrongUrl, status, metadataVariant, suffix = () => '' } = {}) {
   const seen = [];
   const fetcher = async (url, options) => {
     const parsed = new URL(url);
@@ -35,7 +35,7 @@ function fixture({ wrongBody, wrongUrl, status, metadataVariant } = {}) {
       return Response.json({
         ok: true, app: app === metadataVariant ? 'caller' : app, latest: '1.2.3',
         apk_url: name === wrongUrl ? `https://example.test/downloads/${name}`
-          : `https://taxnest.pk/downloads/${name}`,
+          : `https://taxnest.pk/downloads/${name}${suffix(name)}`,
       });
     }
     const name = parsed.pathname.split('/').pop();
@@ -83,4 +83,34 @@ test('rejects incomplete or duplicate manifest rows before any request', async (
   duplicate.artifacts[1] = duplicate.artifacts[0];
   await assert.rejects(verifyPublicAndroid(duplicate, f.fetcher), /duplicate/);
   assert.deepEqual(f.seen, []);
+});
+
+
+test('hashes all seven pinned updater URLs from the same activated batch', async () => {
+  const batch = 'a'.repeat(64);
+  const f = fixture({ suffix: () => `?batch=${batch}` });
+  await verifyPublicAndroid(manifest(), f.fetcher);
+  assert.equal(f.seen.length, 14);
+  for (const [name] of names) {
+    assert.ok(f.seen.includes(`https://taxnest.pk/downloads/${name}?batch=${batch}`));
+  }
+});
+
+test('rejects mixed activated batches or legacy URLs before fetching divergent bytes', async () => {
+  for (const divergent of ['', `?batch=${'b'.repeat(64)}`]) {
+    const f = fixture({ suffix: name => name === 'taxnest-fbr-pos.apk'
+      ? divergent : `?batch=${'a'.repeat(64)}` });
+    await assert.rejects(verifyPublicAndroid(manifest(), f.fetcher),
+      /mixed Android publication batches: fbrpos/);
+    assert.equal(f.seen.length, 3);
+  }
+});
+
+test('rejects malformed or extra components on a pinned updater URL before GET', async () => {
+  for (const suffix of ['?batch=short', `?batch=${'a'.repeat(64)}&x=1`,
+    `?batch=${'a'.repeat(64)}#unsafe`, `?batch=${'a'.repeat(64)}\n`, `/child?batch=${'a'.repeat(64)}`]) {
+    const f = fixture({ suffix: () => suffix });
+    await assert.rejects(verifyPublicAndroid(manifest(), f.fetcher), /Unexpected updater download URL: pos/);
+    assert.equal(f.seen.length, 1);
+  }
 });

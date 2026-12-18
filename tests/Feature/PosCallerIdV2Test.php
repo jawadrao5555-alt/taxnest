@@ -356,7 +356,109 @@ class PosCallerIdV2Test extends TestCase
             ->keyBy(fn ($call) => \App\Services\PkPhone::normalize($call['phone']));
         $this->assertCount(4, $calls);
         $this->assertNull($calls['923340000111']['match']);
+        $this->assertTrue($calls['923340000111']['ambiguous']);
+        $this->assertFalse($calls['923340000111']['inactive']);
         $this->assertSame($expected['923340000222'], $calls['923340000222']['match']['customer_id']);
+    }
+
+    public function test_delayed_recovery_does_not_move_an_older_call_above_the_current_ring(): void
+    {
+        $company = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $this->makeUser((int) $company->id);
+        $now = now()->startOfSecond();
+        foreach ([0, 480] as $delay) {
+            $ids[] = DB::table('pos_caller_events')->insertGetId([
+                'company_id' => $company->id, 'phone' => '923000000055', 'source' => 'sim',
+                'ring_at' => $now->copy()->subSeconds($delay), 'created_at' => $now,
+            ]);
+        }
+        $calls = $this->posGet('recentCalls')->getData(true)['calls'];
+        $this->assertSame($ids, array_column($calls, 'id'));
+        $this->assertSame($now->getTimestamp() * 1000, $calls[0]['at_ms']);
+        $this->assertSame([$ids[0]], array_column($this->posGet('events')->getData(true)['events'], 'id'));
+    }
+
+    public function test_live_and_recent_calls_share_lan_identity_and_callback_status(): void
+    {
+        Schema::table('pos_caller_events', function (Blueprint $t) {
+            $t->string('offline_uuid', 64)->nullable();
+            $t->timestamp('called_back_at')->nullable();
+        });
+        $company = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $this->makeUser((int) $company->id);
+        $uuid = '65baf410-7af0-4aaf-ad91-a3fe8e01d252';
+        $backAt = now();
+        DB::table('pos_caller_events')->insert([
+            'company_id' => $company->id, 'phone' => '923000000055', 'source' => 'sim',
+            'ring_at' => $backAt->copy()->subSeconds(15), 'created_at' => $backAt,
+            'offline_uuid' => $uuid, 'called_back_at' => $backAt,
+        ]);
+
+        $live = $this->posGet('events')->getData(true)['events'];
+        $recent = $this->posGet('recentCalls')->getData(true)['calls'];
+        $this->assertCount(1, $live);
+        $this->assertSame($live, $recent);
+        $this->assertSame($uuid, $live[0]['uuid']);
+        $this->assertTrue($live[0]['called_back']);
+        $this->assertSame($backAt->format('h:i A'), $live[0]['called_back_at']);
+    }
+
+    public function test_live_and_recent_calls_keep_shared_inactive_and_unknown_numbers_distinct(): void
+    {
+        // The other fixtures also exercise legacy installations without is_active.
+        Schema::table('pos_customers', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
+        $company = $this->makeCompany();
+        $other = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $this->makeUser((int) $company->id);
+
+        foreach ([
+            [$company->id, '0300-0000011', true],
+            [$company->id, '+92 300 0000011', false],
+            [$company->id, '0300 0000022', false],
+            [$other->id, '0300 0000033', false],
+        ] as [$shop, $phone, $active]) {
+            DB::table('pos_customers')->insert([
+                'company_id' => $shop, 'phone' => $phone, 'is_active' => $active,
+                'name' => 'Private profile', 'address' => 'Private address', 'khata_balance' => 111,
+            ]);
+        }
+        $activeId = DB::table('pos_customers')->insertGetId([
+            'company_id' => $company->id, 'phone' => '00923000000033', 'name' => 'Active customer',
+        ]);
+        foreach (['923000000011', '923000000022'] as $phone) {
+            DB::table('pos_transactions')->insert([
+                'company_id' => $company->id, 'customer_phone' => $phone, 'customer_name' => 'Private history',
+                'status' => 'completed', 'total_amount' => 150, 'created_at' => now(),
+            ]);
+        }
+        foreach (['923000000011', '923000000022', '923000000033', '923000000044', null] as $phone) {
+            DB::table('pos_caller_events')->insert([
+                'company_id' => $company->id, 'phone' => $phone, 'caller_name' => 'Incoming caller',
+                'source' => $phone ? 'sim' : 'whatsapp', 'ring_at' => now(), 'created_at' => now(),
+            ]);
+        }
+
+        foreach (['events' => 'events', 'recentCalls' => 'calls'] as $method => $key) {
+            $rows = $this->posGet($method)->getData(true)[$key];
+            $this->assertCount(5, $rows);
+            $this->assertStringNotContainsString('Private', json_encode($rows, JSON_THROW_ON_ERROR));
+            $calls = collect($rows)->keyBy(fn ($call) => $call['phone'] ?? 'name-only');
+            $this->assertSame($activeId, $calls['0300-0000033']['match']['customer_id']);
+            foreach (['0300-0000011', '0300-0000022', '0300-0000033', '0300-0000044', 'name-only'] as $number) {
+                $this->assertNull($calls[$number]['uuid']);
+                $this->assertFalse($calls[$number]['called_back']);
+                $this->assertNull($calls[$number]['called_back_at']);
+                $this->assertSame($number === '0300-0000011', $calls[$number]['ambiguous']);
+                $this->assertSame($number === '0300-0000022', $calls[$number]['inactive']);
+                $this->assertSame('Incoming caller', $calls[$number]['name']);
+                if ($number !== '0300-0000033') {
+                    $this->assertNull($calls[$number]['match']);
+                }
+            }
+        }
     }
 
     public function test_calls_only_match_customers_by_the_full_number_in_the_current_company(): void

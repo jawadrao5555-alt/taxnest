@@ -10630,16 +10630,14 @@ class FbrPosController extends Controller
         }
 
         $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
-        if ($matches->count() > 1) {
-            return response()->json(['found' => false, 'ambiguous' => true]);
+        $blocked = \App\Services\PosCustomerPhoneIdentity::automaticMatchBlock($matches);
+        if ($blocked !== null) {
+            return response()->json(['found' => false, $blocked => true]);
         }
         $customer = $matches->first();
 
         if (!$customer) {
-            $partials = \App\Models\PosCustomer::where('company_id', $companyId)
-                ->whereRaw('LOWER(phone) LIKE ?', ['%' . strtolower($phone) . '%'])
-                ->limit(5)
-                ->get(['id', 'name', 'phone', 'address']);
+            $partials = \App\Services\PosCustomerPhoneIdentity::phoneSuggestions((int) $companyId, $phone);
 
             return response()->json(['found' => false, 'suggestions' => $partials]);
         }

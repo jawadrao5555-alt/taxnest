@@ -193,6 +193,19 @@ class CallSourceRulesTest {
     // ── number aur naam ─────────────────────────────────────────────────────
 
     @Test
+    fun forwarded_sim_ring_keeps_the_incoming_number_and_outgoing_guard() {
+        val title = "0300 0000001"
+        val text = "Incoming call via ZONG"
+        assertEquals("sim", classify("com.google.android.dialer"))
+        assertTrue(CallSourceRules.isIncomingRing(title, text, null))
+        assertTrue(CallSourceRules.isIncomingRing(title, "Forwarded call", CallSourceRules.CALL_TYPE_INCOMING))
+        assertEquals(title, CallSourceRules.extractNumber(title, text))
+        assertNull(CallSourceRules.extractNumber("Private number", "Forwarded call"))
+        assertFalse(CallSourceRules.isIncomingRing(title, "Outgoing call", null))
+        assertFalse(CallSourceRules.isIncomingRing(title, text, CallSourceRules.CALL_TYPE_ONGOING))
+    }
+
+    @Test
     fun number_comes_from_title_then_text() {
         assertEquals("0300 1234567", CallSourceRules.extractNumber("0300 1234567", "Incoming"))
         assertEquals("+92 300 1234567", CallSourceRules.extractNumber("Incoming", "+92 300 1234567"))

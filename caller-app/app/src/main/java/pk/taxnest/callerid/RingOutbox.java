@@ -57,10 +57,38 @@ public final class RingOutbox {
             }
         }
     }
+    /** Full-number comparison only. Mirrors PkPhone::normalize without changing the dialable payload. */
+    private static String simKey(String phone) {
+        if (phone == null || phone.length() > 64) return null;
+        String digits = phone.replaceFirst("(?i)^tel:", "").replaceAll("[\\s\\p{Zs}\\p{Cf}().-]", "");
+        if (!digits.matches("\\+?[0-9]{10,17}")) return null;
+        if (digits.startsWith("+")) digits = digits.substring(1);
+        if (digits.startsWith("00")) digits = digits.substring(2);
+        if (digits.startsWith("920") && digits.length() == 13) digits = "92" + digits.substring(3);
+        if (digits.startsWith("0")) digits = "92" + digits.substring(1);
+        if (digits.startsWith("3") && digits.length() == 10) digits = "92" + digits;
+        if (digits.startsWith("92")) return digits.length() == 11 || digits.length() == 12 ? digits : null;
+        return digits.length() >= 10 && digits.length() <= 15 ? digits : null;
+    }
+
+    /** Only a durable, usable telephony event can suppress the dialer's fallback. */
+    public boolean enqueueTelephony(String scope, String lanScope, String raw, long now, Runnable onSaved)
+            throws IOException {
+        if (simKey(raw) == null) return false;
+        enqueue(scope, lanScope, raw.replaceAll("[^+0-9]", ""), "", "sim", now);
+        onSaved.run();
+        return true;
+    }
+
     public Event enqueue(String scope,String lanScope,String phone,String name,String source,long now) throws IOException {
+        String key = "sim".equals(source) ? simKey(phone) : null;
         return change(scope,now,events -> {
-            for(Event e:events) if(e.phone.equals(phone) && e.name.equals(name) &&
-                now >= e.at && now-e.at < DEDUPE_MS) return e;
+            for (Event e : events) {
+                if (!e.source.equals(source) || now < e.at || now - e.at >= DEDUPE_MS) continue;
+                if (e.phone.equals(phone) && e.name.equals(name)) return e;
+                // Telephony and the dialer may represent the same SIM ring as 03… and +923….
+                if (key != null && key.equals(simKey(e.phone))) return e;
+            }
             if(events.size()>=LIMIT) throw new IOException("Caller outbox full; pending calls retained");
             Event e=new Event(UUID.randomUUID().toString(),scope,lanScope,phone,name,source,now,false);
             events.add(e); return e;

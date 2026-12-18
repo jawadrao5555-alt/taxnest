@@ -893,21 +893,7 @@ class PosCallerIdController extends Controller
                 ->max('id') ?? $after);
         }
 
-        $events = $rows->map(function ($row) use ($companyId) {
-            return [
-                'id' => (int) $row->id,
-                // LAN Mode: rings the counter already showed from the shop's own
-                // PC come back through this lane once the line recovers. The
-                // uuid is how the sale screen recognises them and stays quiet —
-                // otherwise one call pops twice. NULL for a normal cloud ring.
-                'uuid' => property_exists($row, 'offline_uuid') ? $row->offline_uuid : null,
-                'phone' => $this->displayPhone($row->phone),
-                'name' => $row->caller_name,
-                'source' => $row->source,
-                'at' => Carbon::parse($row->ring_at)->format('h:i A'),
-                'match' => $this->matchCustomer($companyId, $row->phone),
-            ];
-        })->values();
+        $events = $rows->map(fn ($row) => $this->callerRow($companyId, $row))->values();
 
         return response()->json([
             'enabled' => true,
@@ -946,24 +932,14 @@ class PosCallerIdController extends Controller
             ->where('company_id', $companyId)
             ->where('created_at', '>=', now()->subHours(24))
             ->when($this->clearSupported(), fn ($q) => $q->whereNull('cleared_at'))
+            // A delayed outbox upload must not displace a newer call at the top.
+            ->where(fn ($q) => $q->whereNull('ring_at')->orWhere('ring_at', '>=', now()->subHours(24)))
+            ->orderByRaw('COALESCE(ring_at, created_at) DESC')
             ->orderByDesc('id')
             ->limit(30)
             ->get();
 
-        $calls = $rows->map(function ($row) use ($companyId) {
-            // Task 1381: "call back kiya" ka nishan — missed vs handled ka farq.
-            $backAt = $row->called_back_at ?? null;
-            return [
-                'id' => (int) $row->id,
-                'phone' => $this->displayPhone($row->phone),
-                'name' => $row->caller_name,
-                'source' => $row->source,
-                'at' => Carbon::parse($row->ring_at)->format('h:i A'),
-                'called_back' => (bool) $backAt,
-                'called_back_at' => $backAt ? Carbon::parse($backAt)->format('h:i A') : null,
-                'match' => $this->matchCustomer($companyId, $row->phone),
-            ];
-        })->values();
+        $calls = $rows->map(fn ($row) => $this->callerRow($companyId, $row))->values();
 
         return response()->json([
             'enabled' => true,
@@ -1277,21 +1253,47 @@ class PosCallerIdController extends Controller
         return array_values(array_unique($v));
     }
 
+    /** Live rings and recent calls share one row shape and one identity lookup. */
+    private function callerRow(int $companyId, object $row): array
+    {
+        $ring = Carbon::parse($row->ring_at ?? $row->created_at);
+        $blockedReason = null;
+        $match = $this->matchCustomer($companyId, $row->phone, $blockedReason);
+        $backAt = $row->called_back_at ?? null;
+        return [
+            'id' => (int) $row->id,
+            // A LAN ring and its later cloud record share one UUID.
+            'uuid' => $row->offline_uuid ?? null,
+            'phone' => $this->displayPhone($row->phone),
+            'name' => $row->caller_name,
+            'source' => $row->source,
+            'at' => $ring->format('h:i A'),
+            'at_ms' => $ring->getTimestamp() * 1000,
+            'called_back' => (bool) $backAt,
+            'called_back_at' => $backAt ? Carbon::parse($backAt)->format('h:i A') : null,
+            'match' => $match,
+            'ambiguous' => $blockedReason === 'ambiguous',
+            'inactive' => $blockedReason === 'inactive',
+        ];
+    }
+
     /**
      * Match a ring against pos_customers + bill history.
      * Only a matching phone number can identify a saved customer.
      * A name supplied without a number remains display text on the event.
      */
-    private function matchCustomer(int $companyId, ?string $phone): ?array
+    private function matchCustomer(int $companyId, ?string $phone, ?string &$blockedReason = null): ?array
     {
+        $blockedReason = null;
         $variants = $this->phoneVariants($phone);
         if (!$variants) {
             return null;
         }
 
         $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches($companyId, $phone);
-        if ($matches->count() > 1) {
-            return null; // A shared number has no automatic customer or address.
+        $blockedReason = \App\Services\PosCustomerPhoneIdentity::automaticMatchBlock($matches);
+        if ($blockedReason !== null) {
+            return null; // Never fall back to walk-in history for a blocked profile.
         }
         $customer = $matches->first();
 

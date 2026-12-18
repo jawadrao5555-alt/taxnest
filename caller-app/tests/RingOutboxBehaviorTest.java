@@ -37,6 +37,31 @@ public final class RingOutboxBehaviorTest {
             RingOutbox.Event live=reopened.enqueue(B,"lan-a","03000000003","","sim",NOW+300_000);
             check(reopened.pending(B,NOW+300_001).get(0).uuid.equals(live.uuid),"fresh LAN call is prioritized ahead of stale cloud history");
             reopened.clear(B,NOW+300_002);
+            // A forwarded SIM ring may have blank and numbered broadcasts in either order.
+            int[] savedSignals = {0};
+            Runnable savedSignal = () -> savedSignals[0]++;
+            for (String invalid : new String[]{null, "", "Unknown", "Private", "-1", "030000000", "12#345678901",
+                    "03000000001 / 03000000002", "+9230000000012"}) {
+                check(!reopened.enqueueTelephony(B, "", invalid, NOW, savedSignal), "invalid caller ID cannot claim the ring");
+            }
+            check(savedSignals[0] == 0 && reopened.pending(B, NOW).isEmpty(), "no suppression before a usable ring");
+            check(reopened.enqueueTelephony(B, "", "0300 0000001", NOW, savedSignal), "valid incoming SIM");
+            check(!reopened.enqueueTelephony(B, "", null, NOW+1, savedSignal), "blank second broadcast ignored");
+            RingOutbox.Event sim = reopened.pending(B, NOW+2).get(0);
+            check(savedSignals[0] == 1 && "03000000001".equals(sim.phone), "dialable payload retained");
+            check(reopened.enqueue(B, "", "+923000000001", "Fictional Caller", "sim", NOW+3).uuid.equals(sim.uuid),
+                "numbered SIM notification reuses broadcast identity");
+            check(reopened.enqueueTelephony(B, "", "0092-300-0000001", NOW+4, savedSignal)
+                && reopened.pending(B, NOW+5).size() == 1, "one SIM ring across duplicate formats");
+            check(!reopened.enqueue(B, "", "03000000001", "", "whatsapp", NOW+6).uuid.equals(sim.uuid),
+                "a different channel does not consume a SIM ring");
+            check(reopened.enqueueTelephony(B, "", "+92 42 35678901", NOW+7, savedSignal)
+                && reopened.enqueueTelephony(B, "", "tel:+971500000001", NOW+8, savedSignal), "landline and international");
+            check(reopened.pending(B, NOW+9).size() == 4, "distinct full numbers preserved");
+            reopened.acknowledge(B, sim.uuid, NOW+10);
+            check(reopened.enqueueTelephony(B, "", "03000000001", NOW+480_000, savedSignal)
+                && !reopened.pending(B, NOW+480_001).get(0).uuid.equals(sim.uuid), "repeat after eight minutes is new");
+            reopened.clear(B, NOW+480_002);
             // Parallel detector/job instances must not lose or duplicate pending snapshots.
             ExecutorService pool=Executors.newFixedThreadPool(6);
             List<Future<?>> futures=new ArrayList<>();
@@ -47,6 +72,13 @@ public final class RingOutboxBehaviorTest {
             for(int i=0;i<500;i++) reopened.enqueue(B,"","030001"+i,"","sim",NOW+200_000);
             boolean full=false;try{reopened.enqueue(B,"","overflow","","sim",NOW+200_001);}catch(IOException e){full=true;}
             check(full && reopened.pending(B,NOW+200_002).size()==500,"capacity never evicts pending events silently");
+            int beforeFailure = savedSignals[0];
+            try {
+                reopened.enqueueTelephony(B, "", "03000000004", NOW+200_003, savedSignal);
+                throw new AssertionError("full queue accepted a ring");
+            } catch (IOException expected) {
+                check(savedSignals[0] == beforeFailure, "failed persistence never silences the dialer fallback");
+            }
             byte[] good=Files.readAllBytes(new File(dir,"caller-ring-outbox.v1").toPath());
             byte[] damaged=good.clone();damaged[12]^=1;Files.write(new File(dir,"caller-ring-outbox.v1").toPath(),damaged);
             boolean corrupt=false;try{reopened.pending(B,NOW+200_003);}catch(IOException e){corrupt=true;}

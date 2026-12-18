@@ -27,6 +27,7 @@ return [
     'archive_part_help' => 'یہ ایک ہی CSV کے مسلسل حصے ہیں۔ صرف پہلے حصے میں عنوان ہے۔',
     'archive_part' => 'حصہ :number (:count ریکارڈ)',
     'archive_failed' => 'مکمل ڈاؤن لوڈ نہیں بنا۔ رپورٹس سے نئی کاپی تیار کریں۔',
+    'archive_capture_queued' => 'رپورٹ پس منظر میں تیار ہونے کے لیے قطار میں ہے۔ پیش رفت دیکھنے کے لیے صفحہ تازہ کریں۔',
     'archive_progress' => ':total میں سے :done CSV ریکارڈ تیار ہیں۔',
     'archive_continue' => 'تیاری جاری رکھیں',
     'archive_refresh' => 'پیش رفت دیکھیں',

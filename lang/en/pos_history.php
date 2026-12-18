@@ -27,6 +27,7 @@ return [
     'archive_part_help' => 'Parts are consecutive segments of the same CSV. Only the first part includes the document header.',
     'archive_part' => 'Part :number (:count records)',
     'archive_failed' => 'No complete download was generated. Return to Reports to prepare a fresh copy.',
+    'archive_capture_queued' => 'The report is queued for background capture. Refresh to check progress.',
     'archive_progress' => 'Prepared :done of :total CSV records.',
     'archive_continue' => 'Continue preparing',
     'archive_refresh' => 'Check progress',

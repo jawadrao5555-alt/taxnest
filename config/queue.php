@@ -15,6 +15,10 @@ return [
 
     'default' => env('QUEUE_CONNECTION', 'sync'),
 
+    // Enable only after the report DB worker and shared private archive storage
+    // have been verified. Already-enqueued reports are allowed to finish.
+    'di_archive_background_capture' => (bool) env('DI_ARCHIVE_BACKGROUND_CAPTURE', false),
+
     /*
     |--------------------------------------------------------------------------
     | Queue Connections

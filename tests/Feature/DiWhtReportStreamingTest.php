@@ -174,6 +174,111 @@ class DiWhtReportStreamingTest extends TestCase
         }
     }
 
+    public function test_database_queue_captures_di_rows_without_an_http_tenant_and_dedupes_replays(): void
+    {
+        Schema::create('companies', function (Blueprint $t) {
+            $t->id(); $t->string('product_type'); $t->string('company_status');
+            $t->string('status'); $t->boolean('onboarding_completed'); $t->boolean('is_internal_account');
+            $t->softDeletes();
+        });
+        Schema::create('users', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->string('role'); $t->boolean('is_active');
+        });
+        DB::table('companies')->insert([
+            'id' => 1, 'product_type' => 'di', 'company_status' => 'active', 'status' => 'approved',
+            'onboarding_completed' => true, 'is_internal_account' => false,
+        ]);
+        DB::table('users')->insert(['id' => 7, 'company_id' => 1, 'role' => 'company_admin', 'is_active' => true]);
+        $this->actingAs(\App\Models\User::findOrFail(7), 'web');
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config([
+            'queue.default' => 'database',
+            'queue.di_archive_background_capture' => true,
+            'queue.connections.database.connection' => DB::getDefaultConnection(),
+            'queue.connections.database.retry_after' => \App\Jobs\CaptureDiReportArchive::CAPTURE_TIMEOUT,
+        ]);
+        $this->assertFalse(\App\Services\PosReconciliationArchive::supportsQueuedDiCapture());
+        config(['queue.connections.database.retry_after' => 360]);
+        config(['queue.di_archive_background_capture' => false]);
+        $this->assertFalse(\App\Services\PosReconciliationArchive::supportsQueuedDiCapture());
+        config(['queue.di_archive_background_capture' => true]);
+        $this->assertTrue(\App\Services\PosReconciliationArchive::supportsQueuedDiCapture());
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        Schema::create('jobs', function (Blueprint $t) {
+            $t->id();
+            $t->string('queue')->index();
+            $t->longText('payload');
+            $t->unsignedTinyInteger('attempts');
+            $t->unsignedInteger('reserved_at')->nullable();
+            $t->unsignedInteger('available_at');
+            $t->unsignedInteger('created_at');
+        });
+
+        DB::table('invoices')->insert([
+            $this->invoice(['buyer_name' => 'Own original']),
+            $this->invoice(['buyer_name' => 'Excluded sandbox', 'fiscal_submission_environment' => 'sandbox']),
+            $this->invoice(['buyer_name' => 'Excluded tenant', 'company_id' => 2]),
+        ]);
+        $controller = new \App\Http\Controllers\DiReportArchiveController();
+        $archive = \App\Services\PosReconciliationArchive::class;
+        $request = static fn ($source, $range) => Request::create('/reports/archives', 'POST', [
+            'source' => $source, 'status' => 'production', 'view' => 'partywise',
+        ] + $range);
+        $controller->createReconciliationArchive($request('di-wht', [
+            'from_date' => '2025-01-01', 'to_date' => '2025-01-31',
+        ]));
+        $report = DB::table($archive::TABLE)->sole();
+        $this->assertSame('queued', $report->status);
+        $this->assertSame(1, DB::table('jobs')->count());
+        $this->assertFileDoesNotExist($archive::file($report->id));
+        $controller->advanceReconciliationArchive($report->id);
+        $this->assertSame('queued', DB::table($archive::TABLE)->where('id', $report->id)->value('status'));
+        $this->assertSame(1, DB::table('jobs')->count());
+
+        // A dead worker can leave unpublished bytes. Restart the same archive
+        // ID from a complete snapshot rather than appending to those bytes.
+        \Illuminate\Support\Facades\Storage::disk('local')->put(
+            $archive::directory($report->id).'/report.csv.tmp', 'abandoned bytes'
+        );
+        app()->instance('currentCompanyId', 2);
+        auth('web')->forgetUser();
+        $job = new \App\Jobs\CaptureDiReportArchive($report->id);
+        $job->handle();
+        $this->assertFalse($archive::advance($report->id));
+        $csv = file_get_contents($archive::file($report->id));
+        $this->assertStringContainsString('Own original', $csv);
+        $this->assertStringNotContainsString('Excluded', $csv);
+        $this->assertStringNotContainsString('abandoned bytes', $csv);
+        $job->handle();
+        $this->assertSame($csv, file_get_contents($archive::file($report->id)));
+        $this->assertSame(2, DB::table('jobs')->count());
+
+        app()->instance('currentCompanyId', 1);
+        $this->actingAs(\App\Models\User::findOrFail(7), 'web');
+        $controller->createReconciliationArchive($request('di-annual', ['year' => '2025']));
+        $revokedId = DB::table($archive::TABLE)->where('source', 'di-annual')->value('id');
+        DB::table('users')->where('id', 7)->update(['is_active' => false]);
+        (new \App\Jobs\CaptureDiReportArchive($revokedId))->handle();
+        $this->assertSame('revoked', DB::table($archive::TABLE)->where('id', $revokedId)->value('status'));
+        $this->assertFileDoesNotExist($archive::file($revokedId));
+
+        // A queue insertion failure must not strand an archive or block retry.
+        DB::table('users')->where('id', 7)->update(['is_active' => true]);
+        $this->actingAs(\App\Models\User::findOrFail(7), 'web');
+        Schema::rename('jobs', 'temporarily_unavailable_jobs');
+        try {
+            $controller->createReconciliationArchive($request('di-annual', ['year' => '2025']));
+            $this->fail('A failed queue insert unexpectedly admitted an archive.');
+        } catch (\Illuminate\Database\QueryException $exception) {
+            $this->assertStringContainsString('jobs', $exception->getMessage());
+        } finally {
+            Schema::rename('temporarily_unavailable_jobs', 'jobs');
+        }
+        $this->assertSame(2, DB::table($archive::TABLE)->count());
+        $controller->createReconciliationArchive($request('di-annual', ['year' => '2025']));
+        $this->assertSame(1, DB::table($archive::TABLE)->where('status', 'queued')->count());
+    }
+
     public function test_di_artifact_keeps_draft_and_production_origins_separate_and_revokes_inactive_tenant(): void
     {
         Schema::create('companies', function (Blueprint $t) {

@@ -399,7 +399,7 @@ class WhtReportController extends Controller
         return $this->streamReportGroups($groups, $headers, $filename, $map, $order);
     }
 
-    private function downloadWhtSpec(Request $request, bool $typed = false): array
+    private function downloadWhtSpec(Request $request, bool $typed = false, ?int $reportCompanyId = null): array
     {
         $validated = $request->validate([
             'from_date' => ['nullable', 'date_format:Y-m-d'],
@@ -408,7 +408,7 @@ class WhtReportController extends Controller
             'view' => ['nullable', 'in:whole,partywise'],
             'status' => ['nullable', 'in:production,draft'],
         ]);
-        $companyId = app('currentCompanyId');
+        $companyId = $reportCompanyId ?? app('currentCompanyId');
         $fromDate = $validated['from_date'] ?? Carbon::now()->startOfMonth()->toDateString();
         $toDate = $validated['to_date'] ?? Carbon::now()->toDateString();
         abort_if($fromDate > $toDate, 422, 'End date must not precede start date.');
@@ -465,7 +465,7 @@ class WhtReportController extends Controller
         return $this->streamReportGroups($groups, $headers, $filename, $map, $order);
     }
 
-    private function downloadTaxSummarySpec(Request $request, bool $typed = false): array
+    private function downloadTaxSummarySpec(Request $request, bool $typed = false, ?int $reportCompanyId = null): array
     {
         $validated = $request->validate([
             'year' => ['nullable', 'integer', 'between:1000,9999'],
@@ -473,7 +473,7 @@ class WhtReportController extends Controller
             'view' => ['nullable', 'in:whole,partywise'],
             'status' => ['nullable', 'in:production,draft'],
         ]);
-        $companyId = app('currentCompanyId');
+        $companyId = $reportCompanyId ?? app('currentCompanyId');
         $year = (int) ($validated['year'] ?? Carbon::now()->year);
         $partyFilter = $validated['party'] ?? null;
         $viewType = $validated['view'] ?? 'whole';
@@ -539,11 +539,11 @@ class WhtReportController extends Controller
         }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    public function sealedReportRows(Request $request, string $source): \Generator
+    public function sealedReportRows(Request $request, string $source, ?int $reportCompanyId = null): \Generator
     {
         [$groups, $headers, , $map, $order] = match ($source) {
-            'di-wht' => $this->downloadWhtSpec($request, typed: true),
-            'di-annual' => $this->downloadTaxSummarySpec($request, typed: true),
+            'di-wht' => $this->downloadWhtSpec($request, typed: true, reportCompanyId: $reportCompanyId),
+            'di-annual' => $this->downloadTaxSummarySpec($request, typed: true, reportCompanyId: $reportCompanyId),
             default => throw new \InvalidArgumentException('Invalid DI report source.'),
         };
         yield from $this->reportGroupRows($groups(), $headers, $map, $order);

@@ -104,13 +104,49 @@ final class PosReconciliationArchive
     /** @param iterable<array>|callable $rows */
     public static function capture(array $scope, iterable|callable $rows): string
     {
+        $id = self::reserve($scope, 'capturing');
+        self::writeCapture($id, $rows, 'capturing');
+        return $id;
+    }
+
+    public static function supportsQueuedDiCapture(): bool
+    {
+        if (!config('queue.di_archive_background_capture')) return false;
+
+        $connection = config('queue.default');
+        $driver = config("queue.connections.{$connection}.driver");
+        $database = config("queue.connections.{$connection}.connection");
+
+        return $driver === 'database'
+            && ($database ?: config('database.default')) === DB::getDefaultConnection()
+            && (int) config("queue.connections.{$connection}.retry_after")
+                > \App\Jobs\CaptureDiReportArchive::CAPTURE_TIMEOUT;
+    }
+
+    /** Enqueue durably in the same database transaction as archive admission. */
+    public static function queueDiCapture(array $scope): string
+    {
+        abort_unless(self::supportsQueuedDiCapture(), 503);
+        $connection = config('queue.default');
+
+        return self::reserve($scope, 'queued', static function (string $id) use ($connection): void {
+            \Illuminate\Support\Facades\Queue::connection($connection)->push(
+                (new \App\Jobs\CaptureDiReportArchive($id))->onConnection($connection)->beforeCommit()
+            );
+        });
+    }
+
+    private static function reserve(array $scope, string $status, ?callable $enqueue = null): string
+    {
         $id = (string) Str::uuid();
-        DB::transaction(function () use ($id, $scope) {
+        DB::transaction(function () use ($id, $scope, $status, $enqueue) {
             // Serialize per-person admission; limits concurrent work, not the
             // number of selected invoices or reconciliation rows.
-            DB::table('users')->where('id', $scope['actor_id'])->where('company_id', $scope['company_id'])->lockForUpdate()->first();
+            $actor = DB::table('users')->where('id', $scope['actor_id'])->where('company_id', $scope['company_id'])
+                ->lockForUpdate()->first();
+            abort_if($status === 'queued' && !$actor, 403);
             $existing = DB::table(self::TABLE)->where('company_id', $scope['company_id'])->where('actor_id', $scope['actor_id'])
-                ->whereIn('status', ['capturing', 'building'])->where('expires_at', '>', now())->lockForUpdate()->first();
+                ->whereIn('status', ['capturing', 'queued', 'building'])->where('expires_at', '>', now())->lockForUpdate()->first();
             if ($existing) {
                 abort_if($existing->status !== 'capturing' || !self::abandonedCapture($existing),
                     409, 'A reconciliation archive is already being prepared.');
@@ -119,10 +155,65 @@ final class PosReconciliationArchive
                 DB::table(self::TABLE)->where('id', $existing->id)->where('status', 'capturing')
                     ->update(['status' => 'failed', 'updated_at' => now()]);
             }
-            DB::table(self::TABLE)->insert($scope + ['id' => $id, 'status' => 'capturing',
+            DB::table(self::TABLE)->insert($scope + ['id' => $id, 'status' => $status,
                 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHours(6)]);
+            if ($enqueue !== null) $enqueue($id);
         });
 
+        return $id;
+    }
+
+    /** Exclusive private storage lock also covers retries after abrupt process death. */
+    public static function processQueuedDi(string $id, callable $work): bool
+    {
+        $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', ['di-wht', 'di-annual'])
+            ->where('status', 'queued')->where('expires_at', '>', now())->first();
+        if (!$report) return true;
+
+        if (!self::disk()->makeDirectory(self::directory($id))) {
+            throw new \RuntimeException('Cannot prepare private reconciliation storage.');
+        }
+        $lock = fopen(self::disk()->path(self::directory($id).'/capture.lock'), 'c');
+        if (!$lock) throw new \RuntimeException('Cannot lock reconciliation capture.');
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB)) return false;
+            // Read again after acquiring the lock. Another worker may have sealed it.
+            $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', ['di-wht', 'di-annual'])
+                ->where('status', 'queued')->where('expires_at', '>', now())->first();
+            if ($report) $work($report);
+            return true;
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    public static function captureQueuedDi(object $report, callable $rows): void
+    {
+        $id = $report->id;
+        if (!self::authorized($report)) {
+            self::finishQueuedDi($id, 'revoked');
+            return;
+        }
+        // Never continue a dead worker's database snapshot. Discard only its
+        // unpublished spool and recapture the complete report on a new snapshot.
+        foreach ([self::file($id), self::typedFile($id)] as $path) {
+            foreach ([$path, $path.'.tmp'] as $spool) {
+                if (is_file($spool) && !unlink($spool)) {
+                    throw new \RuntimeException('Cannot reset incomplete reconciliation snapshot.');
+                }
+            }
+        }
+        self::writeCapture($id, $rows, 'queued', static fn () => self::authorized($report));
+    }
+
+    public static function finishQueuedDi(string $id, string $status): void
+    {
+        DB::table(self::TABLE)->where('id', $id)->where('status', 'queued')
+            ->whereIn('source', ['di-wht', 'di-annual'])->update(['status' => $status, 'updated_at' => now()]);
+    }
+
+    private static function writeCapture(string $id, iterable|callable $rows, string $status, ?callable $reauthorize = null): void
+    {
         $path = self::file($id);
         $typed = self::typedFile($id);
         try {
@@ -166,19 +257,26 @@ final class PosReconciliationArchive
             if ($hash === false || $typedHash === false || !rename($path.'.tmp', $path) || !rename($typed.'.tmp', $typed)) {
                 throw new \RuntimeException('Cannot seal reconciliation archive.');
             }
-            $sealed = DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')->where('expires_at', '>', now())->update([
+            if ($reauthorize !== null && !$reauthorize()) {
+                self::finishQueuedDi($id, 'revoked');
+                foreach ([$path, $typed] as $spool) {
+                    if (is_file($spool)) unlink($spool);
+                }
+                return;
+            }
+            $sealed = DB::table(self::TABLE)->where('id', $id)->where('status', $status)->where('expires_at', '>', now())->update([
                 'status' => 'building', 'size' => $size, 'sha256' => $hash,
                 'expected_rows' => $count, 'typed_sha256' => $typedHash, 'updated_at' => now(),
             ]);
             if ($sealed !== 1) throw new \RuntimeException('Reconciliation archive capture expired.');
         } catch (\Throwable $error) {
-            self::disk()->deleteDirectory(self::directory($id));
-            DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')
-                ->update(['status' => 'failed', 'updated_at' => now()]);
+            if ($status === 'capturing') {
+                self::disk()->deleteDirectory(self::directory($id));
+                DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')
+                    ->update(['status' => 'failed', 'updated_at' => now()]);
+            }
             throw $error;
         }
-
-        return $id;
     }
 
     private static function abandonedCapture(object $job): bool

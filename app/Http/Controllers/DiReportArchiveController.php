@@ -43,13 +43,20 @@ final class DiReportArchiveController extends PosController
         abort_if($key === null, 403);
         $period = $source === 'di-wht' ? [$fields['from_date'], $fields['to_date']]
             : [sprintf('%04d-01-01', $fields['year']), sprintf('%04d-12-31', $fields['year'])];
-        $capture = Request::create('/reports/archives', 'GET', $fields);
-        $id = PosReconciliationArchive::capture([
+        $scope = [
             'company_id' => $company->id, 'actor_id' => $actor->id, 'branch_id' => null, 'scope_key' => $key,
             'date_from' => $period[0], 'date_to' => $period[1], 'tab' => $status, 'source' => $source,
             'cashier_scope' => 'di-company-report', 'filters' => json_encode($fields, JSON_THROW_ON_ERROR),
             'source_complete' => true, 'gap_count' => 0,
-        ], static function (callable $emit) use ($capture, $source) {
+        ];
+        if (PosReconciliationArchive::supportsQueuedDiCapture()) {
+            $id = PosReconciliationArchive::queueDiCapture($scope);
+
+            return redirect()->route($this->archiveRoutePrefix().'.status', $id);
+        }
+        // Keep the existing archive path where admission and enqueue cannot commit atomically.
+        $capture = Request::create('/reports/archives', 'GET', $fields);
+        $id = PosReconciliationArchive::capture($scope, static function (callable $emit) use ($capture, $source) {
             PosFinancialHistory::consistentReportRead(static function () use ($capture, $source, $emit) {
                 foreach ((new WhtReportController())->sealedReportRows($capture, $source) as $row) $emit($row);
             });

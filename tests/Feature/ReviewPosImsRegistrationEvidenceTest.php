@@ -131,6 +131,36 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_company_profile_cannot_authorize_new_reviews_for_sibling_outlets(): void
+    {
+        $work = new ReviewPosImsRegistrationEvidence;
+        $this->actingAs(AdminUser::findOrFail(1), 'admin');
+        $binding = $work->recordBinding(self::COMPANY, self::BRANCH, $this->packet());
+        $old = $work->recordFact(self::COMPANY, self::BRANCH, $binding, $this->fact(Evidence::TIER1_POS_FEE, 'applicable'));
+        DB::table('branches')->insert(['id' => 23, 'company_id' => self::COMPANY]);
+
+        $siblingPacket = $this->packet([
+            'expected_scope_hash' => Evidence::productionScopeHash(self::COMPANY, 23, self::TAXPAYER, self::POS),
+        ]);
+        $this->rejects(409, fn () => $work->recordBinding(self::COMPANY, 23, $siblingPacket));
+        $this->rejects(409, fn () => $work->recordFact(self::COMPANY, self::BRANCH, $binding,
+            $this->fact(Evidence::INCOME_TAX_REPORTING, 'not_applicable')));
+        $this->assertSame(1, DB::table('pos_ims_registration_bindings')->count());
+        $this->assertSame(1, DB::table('pos_ims_registration_facts')->count());
+        $this->assertSame(2, DB::table('admin_audit_logs')->count());
+
+        $read = fn (string $at) => (new Evidence)->factsForReviewedRoute(
+            self::COMPANY, self::BRANCH, self::TAXPAYER, self::POS, 'retail_bill', new \DateTimeImmutable($at)
+        )[Evidence::TIER1_POS_FEE];
+        $this->assertTrue($read('2026-12-04T00:00:00Z'));
+        $work->revokeFact(self::COMPANY, self::BRANCH, $binding, $old,
+            $this->packet(['effective_at_utc' => '2026-12-04T12:00:00Z']));
+        $this->assertTrue($read('2026-12-04T11:59:59Z'));
+        $this->assertNull($read('2026-12-04T12:00:00Z'));
+        $this->assertSame(1, DB::table('pos_ims_registration_facts')->count());
+        $this->assertSame(3, DB::table('admin_audit_logs')->count());
+    }
+
     public function test_withdrawal_and_replacement_are_audited_without_rewriting_past_facts(): void
     {
         $work = new ReviewPosImsRegistrationEvidence;

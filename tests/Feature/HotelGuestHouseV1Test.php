@@ -58,6 +58,72 @@ class HotelGuestHouseV1Test extends TestCase
         $this->assertDatabaseCount('hotel_paid_print_snapshots', 0);
     }
 
+    public function test_paid_pdf_redelivery_waits_for_dead_lease_and_resumes_through_the_hotel_route(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        [, $owner, $stay] = $this->previewStay();
+        $this->actingAs($owner, 'pos');
+        $sale = ['flow' => 'settle', 'payment_method' => 'cash'];
+        $preview = $this->getJson(route('pos.hotel.bill-preview', $stay->id).'?'.http_build_query($sale))->assertOk()->json();
+        $billId = $this->postJson(route('pos.hotel.bill-confirm', $stay->id), $sale + [
+            'preview_token' => $preview['preview_token'], 'idempotency_key' => (string) \Illuminate\Support\Str::uuid(),
+        ])->assertOk()->json('bill_id');
+        $bill = \App\Models\PosTransaction::findOrFail($billId);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Queue::fake();
+        config(['queue.default' => 'database']);
+
+        $this->post(route('pos.hotel.paid-print.create'), [
+            'payment_state' => 'paid', 'invoice' => $bill->invoice_number,
+            'stream' => 'all', 'date_from' => $bill->created_at->toDateString(),
+            'date_to' => $bill->created_at->toDateString(),
+        ])->assertRedirect();
+        $table = \App\Services\HotelPaidPrintSnapshot::TABLE;
+        $snapshot = \Illuminate\Support\Facades\DB::table($table)->sole();
+        $this->assertSame('queued', $snapshot->status);
+        $url = route('pos.hotel.paid-print.download', [$snapshot->id, 1]);
+        $this->get($url)->assertStatus(409);
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\BuildHotelPaidPrintSnapshot::class,
+            fn ($job) => $job->snapshotId === $snapshot->id);
+
+        // Redelivery at the database queue's visibility timeout. The old
+        // worker cannot still own runnable work, but its spool lease is fresh.
+        $abandoned = (string) \Illuminate\Support\Str::uuid();
+        $leasedAt = now()->subMinutes(6);
+        \Illuminate\Support\Facades\DB::table($table)->where('id', $snapshot->id)->update([
+            'status' => 'capturing', 'lease_id' => $abandoned, 'leased_at' => $leasedAt,
+        ]);
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        $disk->put("hotel-paid-print-snapshots/{$snapshot->id}/{$abandoned}/part-1.enc", 'incomplete');
+        $queueJob = \Mockery::mock(\Illuminate\Contracts\Queue\Job::class);
+        $queueJob->shouldReceive('release')->once()->with(541);
+        $delivery = new \App\Jobs\BuildHotelPaidPrintSnapshot($snapshot->id);
+        $delivery->setJob($queueJob);
+        $delivery->handle();
+        $this->assertSame($abandoned, \Illuminate\Support\Facades\DB::table($table)->value('lease_id'));
+        $this->get($url)->assertStatus(409);
+
+        $this->travel(10)->minutes();
+        // No browser session or current-company binding in the capture worker.
+        auth('pos')->forgetUser();
+        app()->forgetInstance('currentCompanyId');
+        (new \App\Jobs\BuildHotelPaidPrintSnapshot($snapshot->id))->handle();
+        $ready = \Illuminate\Support\Facades\DB::table($table)->sole();
+        $this->assertSame('ready', $ready->status);
+        $this->assertNotSame($abandoned, $ready->lease_id);
+        $this->assertSame(1, (int) $ready->rows);
+        $rows = \App\Services\HotelPaidPrintSnapshot::part($ready, 1);
+        $this->assertSame($bill->invoice_number, $rows[0]['invoice']);
+        $this->assertEquals((float) $bill->total_amount, $rows[0]['total']);
+        $this->actingAs($owner, 'pos')->get($url)->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+        $this->get(route('pos.hotel.paid-print.download', [$snapshot->id, 2]))->assertNotFound();
+        $other = $this->company('hotel');
+        $this->actingAs($this->owner($other), 'pos')->get($url)->assertNotFound();
+        $disk->put("hotel-paid-print-snapshots/{$snapshot->id}/{$ready->lease_id}/part-1.enc", 'tampered');
+        $this->actingAs($owner, 'pos')->get($url)->assertStatus(409);
+    }
+
     private function previewStay(bool $reporting = false): array
     {
         $company = $this->company('hotel', ['pra_reporting_enabled' => false, 'pra_connection_mode' => 'fiscal_device']);

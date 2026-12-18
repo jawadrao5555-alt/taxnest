@@ -14,6 +14,7 @@ use Illuminate\Support\Str;
 final class HotelPaidPrintSnapshot
 {
     public const TABLE = 'hotel_paid_print_snapshots';
+    private const LEASE_MINUTES = 15;
 
     private static function directory(string $id): string
     {
@@ -29,7 +30,7 @@ final class HotelPaidPrintSnapshot
             DB::table('users')->where('id', $scope['actor_id'])->where('company_id', $scope['company_id'])->lockForUpdate()->first();
             abort_if(DB::table(self::TABLE)->where('company_id', $scope['company_id'])->where('actor_id', $scope['actor_id'])
                 ->where(fn ($q) => $q->where('status', 'queued')->orWhere(fn ($w) => $w->where('status', 'capturing')
-                    ->where('leased_at', '>', now()->subMinutes(15))))->where('expires_at', '>', now())->exists(),
+                    ->where('leased_at', '>', now()->subMinutes(self::LEASE_MINUTES))))->where('expires_at', '>', now())->exists(),
                 409, 'A Hotel print snapshot is already being prepared.');
             DB::table(self::TABLE)->insert($scope + [
                 'id' => $id, 'status' => 'queued', 'filters' => Crypt::encryptString(json_encode($filters, JSON_THROW_ON_ERROR)),
@@ -40,25 +41,35 @@ final class HotelPaidPrintSnapshot
         return $id;
     }
 
-    public static function process(string $id): void
+    /** Returns a delay for redelivery if another attempt still holds the lease. */
+    public static function process(string $id): int
     {
         $lease = (string) Str::uuid();
         $job = DB::transaction(function () use ($id, $lease) {
             $record = DB::table(self::TABLE)->where('id', $id)->where('expires_at', '>', now())->lockForUpdate()->first();
             if (!$record || !in_array($record->status, ['queued', 'capturing'], true)) return null;
-            if ($record->status === 'capturing' && \Carbon\Carbon::parse($record->leased_at)->gt(now()->subMinutes(15))) return null;
+            if ($record->status === 'capturing' && $record->leased_at) {
+                $expires = \Carbon\CarbonImmutable::parse($record->leased_at)->addMinutes(self::LEASE_MINUTES);
+                $delay = $expires->getTimestamp() - now()->getTimestamp();
+                if ($delay > 0) {
+                    // The queue can redeliver after its visibility timeout,
+                    // before this private spool's lease becomes reclaimable.
+                    return $delay + 1;
+                }
+            }
             DB::table(self::TABLE)->where('id', $id)->update([
                 'status' => 'capturing', 'lease_id' => $lease, 'leased_at' => now(), 'updated_at' => now(),
             ]);
 
             return $record;
         });
-        if ($job === null) return;
+        if (is_int($job)) return $job;
+        if ($job === null) return 0;
 
         $actor = self::authorizedActor($job);
         if (!$actor) {
             DB::table(self::TABLE)->where('id', $id)->where('lease_id', $lease)->update(['status' => 'revoked', 'updated_at' => now()]);
-            return;
+            return 0;
         }
 
         $disk = Storage::disk('local');
@@ -93,7 +104,7 @@ final class HotelPaidPrintSnapshot
             if (!self::authorizedActor($job)) {
                 $disk->deleteDirectory($dir);
                 DB::table(self::TABLE)->where('id', $id)->where('lease_id', $lease)->update(['status' => 'revoked', 'updated_at' => now()]);
-                return;
+                return 0;
             }
             $updated = DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')->where('lease_id', $lease)
                 ->where('expires_at', '>', now())->update(['status' => 'ready', 'parts' => $parts, 'rows' => $rows,
@@ -109,13 +120,15 @@ final class HotelPaidPrintSnapshot
                 ->update(['status' => 'queued', 'lease_id' => null, 'leased_at' => null, 'updated_at' => now()]);
             throw $error;
         }
+
+        return 0;
     }
 
     public static function requestRetry(string $id): bool
     {
         $job = DB::table(self::TABLE)->where('id', $id)->where('expires_at', '>', now())->first();
         return $job && ($job->status === 'queued' || ($job->status === 'capturing'
-            && $job->leased_at && \Carbon\Carbon::parse($job->leased_at)->lt(now()->subMinutes(15))));
+            && (!$job->leased_at || \Carbon\Carbon::parse($job->leased_at)->lte(now()->subMinutes(self::LEASE_MINUTES)))));
     }
 
     private static function authorizedActor(object $job): ?User

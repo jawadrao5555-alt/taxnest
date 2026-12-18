@@ -94,7 +94,7 @@ final class AtomicAndroidWebsitePublicationTest extends TestCase
         $this->assertSame('already_current', $this->releases->activate(str_repeat('b', 40), 1002, $second)['status']);
         foreach (TaxNestDownloads::ANDROID as $app => [, $file]) {
             $info = $this->getJson('/api/app-version?app='.$app)->assertOk()->assertJsonPath('latest', '1.2.0');
-            $this->assertStringEndsWith('?batch='.$new['batch'], $info->json('apk_url'));
+            $this->assertSame('https://taxnest.pk/downloads/'.$file.'?batch='.$new['batch'], $info->json('apk_url'));
             $download = $this->get('/downloads/'.$file)->assertOk()
                 ->assertHeader('X-Android-Batch', $new['batch'])->assertHeader('X-APK-SHA256', $second[$app]['sha256']);
             $this->assertSame($second[$app]['sha256'], hash_file('sha256', $download->baseResponse->getFile()->getPathname()));

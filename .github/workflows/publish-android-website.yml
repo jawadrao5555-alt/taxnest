@@ -113,10 +113,11 @@ jobs:
             --data-binary "@$directory/activate.json" "$api/activate" \
             | jq -er 'select(.status == "published" or .status == "already_current") | .batch | select(test("^[a-f0-9]{64}$"))')"
           while IFS=$'\t' read -r app name version code sha256; do
+            apk_url="https://taxnest.pk/downloads/$name?batch=$batch"
             curl --fail --silent --show-error "https://taxnest.pk/api/app-version?app=$app" \
-              | jq -e --arg version "$version" --arg batch "$batch" \
-                '.ok and .latest == $version and (.apk_url|endswith("?batch="+$batch))' >/dev/null
-            downloaded="$(curl --fail --silent --show-error --max-time 90 "https://taxnest.pk/downloads/$name?batch=$batch" \
+              | jq -e --arg version "$version" --arg url "$apk_url" \
+                '.ok and .latest == $version and .apk_url == $url' >/dev/null
+            downloaded="$(curl --fail --silent --show-error --max-time 90 "$apk_url" \
               | sha256sum | cut -d ' ' -f1)"
             test "$downloaded" = "$sha256"
           done < "$directory/upload-rows.tsv"

@@ -65,7 +65,7 @@ class DiServiceOtherUomReferenceTest extends TestCase
         Http::assertNotSent(fn (Request $r) => $r->method() === 'POST');
     }
 
-    public function test_production_payload_retains_selected_service_label_and_reference_pair(): void
+    public function test_production_payload_retains_all_saved_sale_labels_and_reference_pairs(): void
     {
         $company = new Company;
         $company->fbr_environment = 'production';
@@ -85,13 +85,42 @@ class DiServiceOtherUomReferenceTest extends TestCase
         $plain->serial_no = '1(ii)(ii)(a)';
         $standard = clone $plain;
         $standard->sale_type = 'Services at standard rate';
-        $invoice->setRelation('items', collect([$plain, $standard]));
+        $saved = [$plain, $standard];
+        foreach ([
+            ['standard', 'Goods at standard rate (FMCG)'],
+            ['standard', 'Goods at standard rate (wholesale)'],
+            ['reduced', 'Goods at Reduced Rate'],
+            ['exempt', 'Exempt Goods'],
+            ['zero_rated', 'Goods at zero-rate'],
+            ['3rd_schedule', '3rd Schedule (Taxable)'],
+            ['di_potassium_kg', 'Potassium Chlorate'],
+        ] as [$scheduleType, $saleType]) {
+            $item = clone $plain;
+            $item->schedule_type = $scheduleType;
+            $item->sale_type = $saleType;
+            $item->sro_schedule_no = 'Saved schedule '.$scheduleType;
+            $item->serial_no = '001(ii)';
+            $saved[] = $item;
+        }
+        $invoice->setRelation('items', collect($saved));
 
         $items = app(FbrService::class)->buildPayload($invoice, localOnly: true)['items'];
-        $this->assertSame(['Services', 'Services at standard rate'], array_column($items, 'saleType'));
-        $this->assertSame(['ICTO TABLE I', 'ICTO TABLE I'], array_column($items, 'sroScheduleNo'));
-        $this->assertSame(['1(ii)(ii)(a)', '1(ii)(ii)(a)'], array_column($items, 'sroItemSerialNo'));
-        $this->assertSame(['5%', '5%'], array_column($items, 'rate'));
+        foreach ($saved as $index => $item) {
+            $this->assertSame($item->sale_type, $items[$index]['saleType']);
+            $this->assertSame($item->sro_schedule_no, $items[$index]['sroScheduleNo']);
+            $this->assertSame($item->serial_no, $items[$index]['sroItemSerialNo']);
+        }
+        $this->assertSame('5%', $items[0]['rate']);
+        $this->assertSame('5%', $items[1]['rate']);
+
+        // A rate with a prescribed pair must reject this saved mismatch,
+        // not replace it with the prescribed reference behind the user's back.
+        $invoice->setRelation('items', collect([end($saved)]));
+        $service = app(FbrService::class);
+        $payload = $service->buildPayload($invoice, localOnly: true);
+        $check = new \ReflectionMethod(FbrService::class, 'referenceSelectionErrors');
+        $this->assertSame(['Item 1: Saved sale type, Schedule/SRO or serial conflicts with the selected regulated treatment. Review the line before sending.'],
+            $check->invoke($service, $invoice, $payload));
     }
 
     public function test_production_service_labels_use_distinct_provider_ids(): void
@@ -116,7 +145,7 @@ class DiServiceOtherUomReferenceTest extends TestCase
         $payload = $this->payload();
         $payload['saleType'] = 'Services at standard rate';
 
-        $this->assertSame(['The selected service sale type is not uniquely confirmed by FBR. No alternative sale type was selected.'],
+        $this->assertSame(['The selected sale type is not uniquely confirmed by FBR. No alternative sale type was selected.'],
             $refs->errors($company, '2026-11-30', 'Punjab', $payload));
         Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v2/SaleTypeToRate');
     }

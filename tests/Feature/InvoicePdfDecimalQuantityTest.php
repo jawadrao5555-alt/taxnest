@@ -209,4 +209,58 @@ class InvoicePdfDecimalQuantityTest extends TestCase
             );
         }
     }
+
+    public function test_buyer_facing_invoice_date_is_the_saved_supply_date_not_creation_date(): void
+    {
+        $invoice = $this->invoice();
+        $invoice->invoice_date = '2026-11-14';
+        $invoice->created_at = \Illuminate\Support\Carbon::parse('2026-12-18 10:42:00', 'Asia/Karachi');
+        foreach (self::TEMPLATES as $template) {
+            $html = view($template, InvoicePdfService::buildData($invoice))->render();
+            $this->assertStringContainsString('14 Nov 2026', $html, $template);
+        }
+        foreach (['show', 'preview', 'pdf'] as $template) {
+            $source = file_get_contents(resource_path('views/invoice/'.$template.'.blade.php'));
+            $this->assertStringContainsString('$invoice->invoice_date ?: $invoice->created_at', $source);
+            $this->assertStringNotContainsString("\$invoice->created_at->format('d M Y')", $source);
+        }
+    }
+
+    public function test_date_corrected_cache_never_serves_legacy_pdf_even_with_recent_mtime(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $invoice = $this->invoice();
+        $invoice->created_at = \Illuminate\Support\Carbon::parse('2026-12-18 10:42:00', 'Asia/Karachi');
+        $invoice->updated_at = $invoice->created_at;
+        $invoice->invoice_date = '2026-11-14';
+        $cache = \App\Services\InvoicePdfCacheService::class;
+        \Illuminate\Support\Facades\Storage::disk('local')->makeDirectory($cache::dir((int) $invoice->company_id));
+        $legacy = $cache::path((int) $invoice->company_id, (int) $invoice->id);
+        file_put_contents($legacy, 'old PDF');
+        touch($legacy, max(time(), $invoice->created_at->getTimestamp(), $cache::TEMPLATE_CHANGED_AT) + 60);
+        $this->assertNull($cache::currentPath($invoice));
+        $invoice->invoice_date = '2026-12-18';
+        $this->assertSame($legacy, $cache::currentPath($invoice));
+    }
+
+    public function test_local_payload_keeps_prior_month_and_explicit_service_reference(): void
+    {
+        $invoice = $this->invoice();
+        $invoice->invoice_date = '2026-11-30';
+        $invoice->created_at = \Illuminate\Support\Carbon::parse('2026-12-18 10:43:00', 'Asia/Karachi');
+        $invoice->company->fbr_environment = 'production';
+        $line = $invoice->items->first();
+        $line->schedule_type = 'services';
+        $line->sale_type = 'Services';
+        $line->hs_code = '9815.6000';
+        $line->tax_rate = 5;
+        $line->sro_schedule_no = 'Synthetic Schedule';
+        $line->serial_no = 'Synthetic Serial';
+        $invoice->setRelation('items', collect([$line]));
+        $payload = (new \App\Services\FbrService())->buildPayload($invoice, true);
+        $this->assertSame('2026-11-30', $payload['invoiceDate']);
+        $this->assertSame('5%', $payload['items'][0]['rate']);
+        $this->assertSame('Synthetic Schedule', $payload['items'][0]['sroScheduleNo']);
+        $this->assertSame('Synthetic Serial', $payload['items'][0]['sroItemSerialNo']);
+    }
 }

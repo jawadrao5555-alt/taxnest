@@ -178,6 +178,22 @@ final class ReviewPosImsRegistrationEvidence
         $scope = PosImsRegistrationEvidence::productionScopeHash($companyId, $branchId, $taxpayer, (string) $profile->production_pos_id);
         abort_unless($scope !== null, 409, 'The saved taxpayer and production POS identifiers must be canonical before review.');
 
+        // The existing binding key includes branch, so uniqueness alone
+        // cannot stop the same taxpayer/POS pair being rebound to a sibling.
+        // The durable company lock above serializes these same-tenant reviews.
+        // Deliberately include inactive or deleted outlet IDs retained in
+        // evidence; a branch status change is not registration transfer proof.
+        $siblingBindings = DB::table('pos_ims_registration_bindings')
+            ->where('company_id', $companyId)->where('branch_id', '!=', $branchId)
+            ->orderBy('id')->lockForUpdate()->get(['branch_id', 'scope_hash']);
+        foreach ($siblingBindings as $prior) {
+            $priorScope = PosImsRegistrationEvidence::productionScopeHash(
+                $companyId, (int) $prior->branch_id, $taxpayer, (string) $profile->production_pos_id,
+            );
+            abort_if($priorScope !== null && hash_equals((string) $prior->scope_hash, $priorScope),
+                409, 'This production registration has retained evidence for another outlet. An outlet transfer cannot be inferred.');
+        }
+
         return $scope;
     }
 

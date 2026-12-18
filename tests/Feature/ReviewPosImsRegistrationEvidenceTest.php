@@ -161,6 +161,48 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         $this->assertSame(3, DB::table('admin_audit_logs')->count());
     }
 
+    public function test_outlet_status_rotation_cannot_transfer_retained_registration_evidence(): void
+    {
+        $work = new ReviewPosImsRegistrationEvidence;
+        $this->actingAs(AdminUser::findOrFail(1), 'admin');
+        $outletA = self::BRANCH;
+        $outletB = 23;
+        $otherPos = '203987';
+        $packetFor = fn (int $branch, string $pos) => [
+            'expected_scope_hash' => Evidence::productionScopeHash(self::COMPANY, $branch, self::TAXPAYER, $pos),
+        ];
+        $original = $work->recordBinding(self::COMPANY, $outletA, $this->packet());
+        $work->recordFact(self::COMPANY, $outletA, $original, $this->fact(Evidence::TIER1_POS_FEE, 'applicable'));
+
+        DB::table('branches')->insert(['id' => $outletB, 'company_id' => self::COMPANY]);
+        DB::table('branches')->where('id', $outletA)->update(['is_active' => false]);
+        $this->rejects(409, fn () => $work->recordBinding(self::COMPANY, $outletB,
+            $this->packet($packetFor($outletB, self::POS))));
+        $this->assertSame(1, DB::table('pos_ims_registration_bindings')->count());
+        $this->assertSame(2, DB::table('admin_audit_logs')->count());
+
+        // Distinct canonical registration on B is not an inferred transfer.
+        DB::table('pos_ims_profiles')->where('company_id', self::COMPANY)->update(['production_pos_id' => $otherPos]);
+        $second = $work->recordBinding(self::COMPANY, $outletB, $this->packet($packetFor($outletB, $otherPos)));
+        $work->recordFact(self::COMPANY, $outletB, $second,
+            $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', $packetFor($outletB, $otherPos)));
+
+        DB::table('branches')->where('id', $outletB)->update(['is_active' => false]);
+        DB::table('branches')->where('id', $outletA)->update(['is_active' => true]);
+        $this->rejects(409, fn () => $work->recordBinding(self::COMPANY, $outletA,
+            $this->packet($packetFor($outletA, $otherPos))));
+        DB::table('pos_ims_profiles')->where('company_id', self::COMPANY)->update(['production_pos_id' => self::POS]);
+        $work->recordFact(self::COMPANY, $outletA, $original, $this->fact(Evidence::INCOME_TAX_REPORTING, 'applicable'));
+        $asOf = new \DateTimeImmutable('2026-12-04T00:00:00Z');
+        $this->assertSame(['income_tax_reporting' => true, 'tier1_pos_fee' => true],
+            (new Evidence)->factsForReviewedRoute(self::COMPANY, $outletA, self::TAXPAYER, self::POS, 'retail_bill', $asOf));
+        $this->assertNull((new Evidence)->factsForReviewedRoute(
+            self::COMPANY, $outletA, self::TAXPAYER, $otherPos, 'retail_bill', $asOf)[Evidence::TIER1_POS_FEE]);
+        $this->assertSame(2, DB::table('pos_ims_registration_bindings')->count());
+        $this->assertSame(3, DB::table('pos_ims_registration_facts')->count());
+        $this->assertSame(5, DB::table('admin_audit_logs')->count());
+    }
+
     public function test_withdrawal_and_replacement_are_audited_without_rewriting_past_facts(): void
     {
         $work = new ReviewPosImsRegistrationEvidence;

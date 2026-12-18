@@ -255,13 +255,15 @@
                                             SRO Reference
                                         </button>
                                     </div>
-                                    <input type="text" :name="'items[' + index + '][sro_schedule_no]'" x-model="item.sro_schedule_no" list="dsi-sro-schedules" placeholder="e.g. SRO 1125(I)/2011"
+                                    <input type="text" :name="'items[' + index + '][sro_schedule_no]'" :value="item.sro_schedule_no" :readonly="!!window.diSpecialTax.getRule(item)"
+                                        @input="window.diManualSroInput($event.target, item, 'sro_schedule_no')" list="dsi-sro-schedules" placeholder="e.g. SRO 1125(I)/2011"
                                         :class="item.requires_sro ? 'border-amber-300 bg-amber-50 focus:ring-amber-500 focus:border-amber-500' : 'border-gray-300 focus:ring-emerald-500 focus:border-emerald-500'"
                                         class="w-full rounded-lg shadow-sm text-sm">
                                 </div>
                                 <div x-show="item.requires_serial || item.optional_serial">
                                     <label class="block text-xs font-medium mb-1" :class="item.requires_serial ? 'text-amber-600' : 'text-gray-500 dark:text-gray-400'" x-text="item.requires_serial ? 'SRO Item Serial No *' : 'SRO Item Serial No (optional)'"></label>
-                                    <input type="text" :name="'items[' + index + '][serial_no]'" x-model="item.serial_no" list="dsi-item-serials" placeholder="e.g. 42"
+                                    <input type="text" :name="'items[' + index + '][serial_no]'" :value="item.serial_no" :readonly="!!window.diSpecialTax.getRule(item)"
+                                        @input="window.diManualSroInput($event.target, item, 'serial_no')" list="dsi-item-serials" placeholder="e.g. 42"
                                         :class="item.requires_serial ? 'border-amber-300 bg-amber-50 focus:ring-amber-500 focus:border-amber-500' : 'border-gray-300 focus:ring-emerald-500 focus:border-emerald-500'"
                                         class="w-full rounded-lg shadow-sm text-sm">
                                     <p class="mt-1 text-xs text-gray-600 dark:text-gray-300">The DSI template lists schedules and serials separately. Check the selected pair with Validate FBR Payload.</p>
@@ -767,8 +769,8 @@
                             item.show_petroleum_levy = !!data.petroleum_levy_applicable;
                             if (!item.show_st_withheld) item.st_withheld_at_source = false;
                             if (!item.show_petroleum_levy) item.petroleum_levy = '';
-                            if (data.default_sro_number && !item.sro_schedule_no) item.sro_schedule_no = data.default_sro_number;
-                            if (data.default_serial_no && !item.serial_no) item.serial_no = data.default_serial_no;
+                            if (!item.fbr_reference_checked && data.default_sro_number && !item.sro_schedule_no) item.sro_schedule_no = data.default_sro_number;
+                            if (!item.fbr_reference_checked && data.default_serial_no && !item.serial_no) item.serial_no = data.default_serial_no;
                             this.applyScheduleRules(item);
                             let sourceLabel = data.source === 'hs_master_global' ? 'Intelligence' : 'Auto-detected';
                             item.hsLookupInfo = sourceLabel + ': PCT ' + data.pct_code + ' | Schedule: ' + data.schedule_type + ' | Tax: ' + data.tax_rate + '%';

@@ -390,9 +390,10 @@ class FbrService
             }
 
             $hsCode = $item->hs_code ?? "";
+            $servicePair = $scheduleType === 'services' && (filled($item->sro_schedule_no) || filled($item->serial_no));
             $uomCode = match (true) {
                 $localOnly => $this->normalizeUom($item->default_uom),
-                $special !== null || (bool) $item->fbr_reference_checked => app(DiFbrReferences::class)->payloadUnit($company, $hsCode, $item->default_uom ?? 'U'),
+                $special !== null || (bool) $item->fbr_reference_checked || $servicePair => app(DiFbrReferences::class)->payloadUnit($company, $hsCode, $item->default_uom ?? 'U'),
                 default => $this->getUomByHsCode($hsCode, $item->default_uom ?? 'U', $company),
             };
 
@@ -418,7 +419,7 @@ class FbrService
             if ($special) {
                 $itemPayload['sroScheduleNo'] = $special['schedule'];
                 $itemPayload['sroItemSerialNo'] = $special['serial'];
-            } elseif ($scheduleType === 'services' && (filled($item->sro_schedule_no) || filled($item->serial_no))) {
+            } elseif ($servicePair) {
                 // A service concession may carry a selected ICTO reference.
                 // Preserve the exact selected pair; referenceSelectionErrors verifies it.
                 $itemPayload['sroScheduleNo'] = trim((string) $item->sro_schedule_no);

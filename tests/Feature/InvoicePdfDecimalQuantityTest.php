@@ -226,6 +226,23 @@ class InvoicePdfDecimalQuantityTest extends TestCase
         }
     }
 
+    public function test_date_corrected_cache_never_serves_legacy_pdf_even_with_recent_mtime(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $invoice = $this->invoice();
+        $invoice->created_at = \Illuminate\Support\Carbon::parse('2026-12-18 10:42:00', 'Asia/Karachi');
+        $invoice->updated_at = $invoice->created_at;
+        $invoice->invoice_date = '2026-11-14';
+        $cache = \App\Services\InvoicePdfCacheService::class;
+        \Illuminate\Support\Facades\Storage::disk('local')->makeDirectory($cache::dir((int) $invoice->company_id));
+        $legacy = $cache::path((int) $invoice->company_id, (int) $invoice->id);
+        file_put_contents($legacy, 'old PDF');
+        touch($legacy, max(time(), $invoice->created_at->getTimestamp(), $cache::TEMPLATE_CHANGED_AT) + 60);
+        $this->assertNull($cache::currentPath($invoice));
+        $invoice->invoice_date = '2026-12-18';
+        $this->assertSame($legacy, $cache::currentPath($invoice));
+    }
+
     public function test_local_payload_keeps_prior_month_and_explicit_service_reference(): void
     {
         $invoice = $this->invoice();

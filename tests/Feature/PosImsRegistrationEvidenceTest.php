@@ -129,11 +129,17 @@ class PosImsRegistrationEvidenceTest extends TestCase
         $this->assertSame(self::NO_FACTS, $this->read());
         $this->record($this->binding(), Evidence::TIER1_POS_FEE, false);
         $this->assertSame(['income_tax_reporting' => null, 'tier1_pos_fee' => false], $this->read());
-        $checkout = Request::create('/', 'POST');
-        $this->assertSame(1.0, PosImsFee::forCheckout($checkout, 1, true, ['fbr_service_charge' => 1]));
-        $this->assertSame(0.0, PosImsFee::forCheckout($checkout, 1, true, ['fbr_service_charge' => 0]));
+        $signedOne = Request::create('/', 'POST', ['fbr_service_charge' => 0]);
+        $signedZero = Request::create('/', 'POST', ['fbr_service_charge' => 1]);
+        // Request fields and today's evidence must not override the original
+        // signed amount, including snapshots from before the fee field existed.
+        $this->assertSame(1.0, PosImsFee::forCheckout($signedOne, 1, true, ['fbr_service_charge' => 1]));
+        $this->assertSame(0.0, PosImsFee::forCheckout($signedZero, 1, true, ['fbr_service_charge' => 0]));
+        $this->assertSame(0.0, PosImsFee::forCheckout($signedZero, 1, true, []));
         $legacy = Request::create('/', 'POST', ['offline_queued_at' => '2026-11-30T00:00:00Z', 'fbr_service_charge' => 1]);
+        $legacyWithoutFee = Request::create('/', 'POST', ['offline_queued_at' => '2026-11-30T00:00:00Z']);
         $this->assertSame(1.0, PosImsFee::forCheckout($legacy, 1, true));
+        $this->assertSame(0.0, PosImsFee::forCheckout($legacyWithoutFee, 1, true));
     }
 
     private function feePreview(

@@ -1378,9 +1378,13 @@ class HealthLabWorkflowTest extends TestCase
         $this->assertSame('Unchanged clinical result', $result->fresh()->value);
         // Make the second branch's report valid before trying the first branch's preset.
         // A 404 caused by an unverified result would not prove preset isolation.
+        // Distinct staff with established remote assignments avoid changing a memoized
+        // branch list inside Laravel's single-process feature-test session.
+        $remoteTechnician = $this->staff($company, 'health_lab_tech');
+        $remoteVerifier = $this->staff($company, 'health_lab_supervisor');
         DB::table('branch_user')->insert([
-            ['branch_id' => $remote->id, 'user_id' => $technician->id],
-            ['branch_id' => $remote->id, 'user_id' => $verifier->id],
+            ['branch_id' => $remote->id, 'user_id' => $remoteTechnician->id],
+            ['branch_id' => $remote->id, 'user_id' => $remoteVerifier->id],
         ]);
         $remoteItem = $remoteOrder->items()->sole();
         $remoteSpecimen = $remoteItem->specimens()->sole();
@@ -1388,7 +1392,7 @@ class HealthLabWorkflowTest extends TestCase
         $remoteOrderUrl = route('health.lab.orders.show', $remoteOrder);
         $remoteReport = route('health.lab.orders.report', $remoteOrder);
 
-        $this->actingAs($technician->fresh(), 'health')->post(route('health.lab.orders.collect', $remoteArgs), [
+        $this->actingAs($remoteTechnician, 'health')->post(route('health.lab.orders.collect', $remoteArgs), [
             'specimen_id' => $remoteSpecimen->id,
         ])->assertRedirect($remoteOrderUrl);
         $this->post(route('health.lab.orders.result', $remoteArgs), [
@@ -1396,7 +1400,7 @@ class HealthLabWorkflowTest extends TestCase
             'value' => 'Separate synthetic branch result',
         ])->assertRedirect($remoteOrderUrl);
         $remoteResult = $remoteItem->results()->sole();
-        $this->actingAs($verifier->fresh(), 'health')->post(route('health.lab.orders.verify', $remoteArgs), [
+        $this->actingAs($remoteVerifier, 'health')->post(route('health.lab.orders.verify', $remoteArgs), [
             'result_id' => $remoteResult->id, 'result_version' => $remoteResult->version,
         ])->assertRedirect($remoteOrderUrl);
         $this->get($remoteReport)->assertOk()->assertHeader('Content-Type', 'application/pdf');

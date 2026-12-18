@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reviewed 17 Dec 2026: Vite 7.3.8 in root and mockup; only version, registry URL and integrity changed.
-// Reviewed: Agent 1.13.58 advances only the two root lockfile release versions.
+// Reviewed: Agent 1.13.59 advances only the two root lockfile release versions.
 // Reviewed: Agent 1.13.57 uses a new release identity for the scoped semver updates.
 // The mockup lock updates semver; the Agent graph drops one redundant nested entry.
 // Reviewed: Agent 1.13.55 changes only the two root lockfile version fields.
@@ -100,7 +100,7 @@ const LOCKS = [
     lock: 'pra-agent/package-lock.json',
     packages: 286,
     resolved: 285,
-    graph: '99d036175cb2ae700a529dcd5df0fe0dd49c9979b3c50a06b9446df357839b84',
+    graph: '18977675a4e321e7750ce50a4ba9017b556fa592425b6869b5ec385a364a70fd',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

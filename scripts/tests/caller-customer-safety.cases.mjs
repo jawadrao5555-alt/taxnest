@@ -19,7 +19,10 @@ function fixture(html, accept = true, reply = () => success(incoming)) {
     const context = vm.createContext({
         window,
         confirm(msg) { prompts.push(msg); return accept; },
-        async fetch(url, options) { posts.push(JSON.parse(options.body)); return reply(); },
+        async fetch(url, options) {
+            posts.push(options.body ? JSON.parse(options.body) : { url });
+            return reply();
+        },
     });
     vm.runInContext(phoneScript, context);
     const code = [
@@ -74,6 +77,67 @@ for (const panel of ['pos', 'fbr-pos']) {
             assert.equal(ui.selectedDeliveryAddress, saved.address);
         });
     }
+
+    test(panel + ' changing the customer on an open order preserves the items and order type', () => {
+        for (const orderType of ['takeaway', 'dine_in', 'delivery']) {
+            for (const accept of [false, true]) {
+                const { ui, prompts } = fixture(html, accept);
+                const items = ui.cart;
+                const table = orderType === 'dine_in' ? { id: 7 } : null;
+                Object.assign(ui, { orderType, selectedTable: table, guidedOrderTypes: () => ['takeaway', 'delivery'] });
+                const event = { ...ring, match: { ...incoming, customer_id: incoming.id } };
+                assert.equal(ui.callerBillFrom(event), accept);
+                assert.deepEqual(prompts, ['Replace?']);
+                assert.equal(ui.selectedCustomer.id, accept ? incoming.id : saved.id);
+                assert.equal(ui.selectedCustomer.address, accept ? incoming.address : saved.address);
+                assert.equal(ui.cart, items);
+                assert.deepEqual(ui.cart, [{ id: 3, quantity: 1 }]);
+                assert.equal(ui.selectedTable, table);
+                assert.equal(ui.orderType, orderType);
+            }
+        }
+    });
+
+    test(panel + ' empty, unavailable and stale repeat orders leave the open bill alone', async () => {
+        for (const mode of ['empty', 'skipped', 'edited', 'declined', 'rejected']) {
+            const items = mode === 'empty' ? [] : [{ item_type: 'product', item_id: 42, quantity: 2 }];
+            const { ui, prompts, posts } = fixture(html, mode !== 'declined', () => ({
+                json: async () => ({ ok: mode !== 'rejected', items }),
+            }));
+            const original = ui.selectedCustomer;
+            Object.assign(ui, {
+                allProducts: mode === 'skipped' ? [] : [{ id: 42, price: 10 }], isInventoryEnabled: () => false,
+            });
+            ui.callerRepeatOrder({ ...ring, match: { ...incoming, customer_id: incoming.id } });
+            if (mode === 'edited') original.phone = '03000000009';
+            await new Promise(setImmediate);
+            assert.ok(posts[0].url.includes('expected_phone=' + ring.phone));
+            assert.deepEqual(prompts, mode === 'declined' ? ['Replace?'] : []);
+            assert.equal(ui.selectedCustomer, original);
+            assert.deepEqual(ui.cart, [{ id: 3, quantity: 1 }]);
+        }
+    });
+
+    test(panel + ' repeat applies the saved quantity to the selected line at current price', async () => {
+        const items = [{ item_type: 'product', item_id: 42, quantity: '0.5' }];
+        const { ui, prompts } = fixture(html, true, () => ({ json: async () => ({ ok: true, items }) }));
+        Object.assign(ui, {
+            allProducts: [{ id: 42, type: 'product', price: 10 }], isInventoryEnabled: () => false,
+            cart: [{ item_id: 42, item_type: 'product', quantity: 3, kot_sent_quantity: 3 }],
+            addToCart(item) {
+                this.activeCartIndex = this.cart.length;
+                this.cart.push({ item_id: item.id, item_type: item.type, quantity: 1, unit_price: item.price });
+            },
+            applyPetiRate() {},
+        });
+        ui.callerRepeatOrder({ ...ring, match: { ...incoming, customer_id: incoming.id } });
+        await new Promise(setImmediate);
+        assert.deepEqual(prompts, ['Replace?']);
+        assert.equal(ui.selectedCustomer.id, incoming.id);
+        assert.equal(ui.cart[0].quantity, 3);
+        assert.equal(ui.cart[1].quantity, 0.5);
+        assert.equal(ui.cart[1].unit_price, 10);
+    });
 
     test(panel + ' declined Save & Select leaves the cart, contact and address intact without posting', async () => {
         const { ui, prompts, posts } = fixture(html, false);
@@ -138,3 +202,14 @@ for (const panel of ['pos', 'fbr-pos']) {
         assert.deepEqual(ui.selectedCustomer, saved);
     });
 }
+
+test('FBR defaults to Delivery only on a fresh bill when available', () => {
+    const html = read('resources/views/fbr-pos/universal.blade.php');
+    for (const state of [{}, { recalledOrderId: 14 }, { selectedTable: { id: 5 } }, { cart: [{ id: 3 }] }]) {
+        const { ui } = fixture(html);
+        Object.assign(ui, { selectedCustomer: null, cart: [], orderType: 'takeaway',
+            guidedOrderTypes: () => ['takeaway', 'delivery'] }, state);
+        assert.equal(ui.callerBillFrom(ring), true);
+        assert.equal(ui.orderType, Object.keys(state).length ? 'takeaway' : 'delivery');
+    }
+});

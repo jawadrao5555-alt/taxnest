@@ -26,8 +26,9 @@ function fixture(panel) {
     }).join('\n');
     const source = ('({' + history + methods + '})').replace(/\{\{[^\n]*?\}\}/g, str =>
         str.includes('caller-events') ? '/events' : str.includes('caller-clear') ? '/clear' : '/recent');
-    const state = {calls:[second, first], reads:0, beeps:0, events:[latest], cursor:3, pending:3, storage:{}};
+    const state = {clock:now, calls:[second, first], reads:0, beeps:0, events:[latest], cursor:3, pending:3, storage:{}};
     const ui = vm.runInNewContext(source, {
+        Date: class extends Date { static now() { return state.clock; } },
         window:{TXT:{}}, setTimeout(){}, clearTimeout(){}, localStorage:{setItem(k, v){state.storage[k] = v;}},
         async fetch(url) {
             if (url.includes('?after=')) return state.poll?.() ?? response({
@@ -43,6 +44,24 @@ function fixture(panel) {
         scheduleCallerPoll(){}, playCallerBeep(){state.beeps++;}, showToast(){}, callerLanPorts:()=>[],
     });
     return {ui, state};
+}
+
+async function openAfterFirstPopup(panel) {
+    const {ui, state} = fixture(panel);
+    await ui.openCallerLog();
+    await ui.pollCallerEvents();
+    assert.equal(ui.callerPopup.id, 3);
+    ui.dismissCallerPopup();
+    async function incoming(elapsed, source = 'sim') {
+        state.clock = now + elapsed;
+        const id = ++state.cursor;
+        state.events = [{...ring(id, -elapsed), source}];
+        await ui.pollCallerEvents();
+        assert.equal(ui.callerLog[0].id, id);
+        assert.equal(ui.callerLog[0].source, source);
+        return id;
+    }
+    return {ui, state, incoming};
 }
 
 for (const panel of ['pos', 'fbr-pos']) {
@@ -64,6 +83,41 @@ for (const panel of ['pos', 'fbr-pos']) {
         await ui.pollCallerEvents();
         assert.equal(state.beeps, 1);
         assert.equal(ui.callerLog.length, 3);
+    });
+    test(panel + ' same caller alerts at 90 seconds and again after eight minutes', async () => {
+        const {ui, state, incoming} = await openAfterFirstPopup(panel);
+        const secondId = await incoming(90000);
+        assert.equal(ui.callerPopup?.id, secondId);
+        ui.dismissCallerPopup();
+        const nextId = await incoming(90000 + 480000);
+        assert.equal(ui.callerPopup?.id, nextId);
+        assert.equal(state.beeps, 3);
+    });
+    test(panel + ' repeated SIM copies cannot slide popup suppression past four minutes', async () => {
+        const {ui, state, incoming} = await openAfterFirstPopup(panel);
+        for (const elapsed of [60000, 120000, 180000, 239999]) {
+            await incoming(elapsed);
+            assert.equal(ui.callerPopup, null);
+            assert.equal(state.beeps, 1);
+        }
+        const nextId = await incoming(240000);
+        assert.equal(ui.callerPopup?.id, nextId);
+        assert.equal(state.beeps, 2);
+        ui.dismissCallerPopup();
+        await incoming(240001);
+        assert.equal(ui.callerPopup, null);
+        assert.equal(state.beeps, 2);
+    });
+    test(panel + ' SIM suppression leaves WhatsApp for the same number independent', async () => {
+        const {ui, state, incoming} = await openAfterFirstPopup(panel);
+        const waId = await incoming(30000, 'whatsapp');
+        assert.equal(ui.callerPopup?.id, waId);
+        ui.dismissCallerPopup();
+        await incoming(60000, 'whatsapp');
+        assert.equal(ui.callerPopup, null);
+        const simId = await incoming(90000);
+        assert.equal(ui.callerPopup?.id, simId);
+        assert.equal(state.beeps, 3);
     });
     test(panel + ' late initial history cannot lose a live ring or overwrite its pending count', async () => {
         const {ui, state} = fixture(panel);

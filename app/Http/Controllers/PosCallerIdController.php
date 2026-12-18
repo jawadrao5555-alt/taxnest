@@ -3,12 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\Company;
+use App\Models\FbrPosTransaction;
 use App\Models\PosCustomer;
 use App\Models\PosTransaction;
 use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\PkPhone;
+use App\Services\PosCustomerPhoneIdentity;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -483,8 +486,12 @@ class PosCallerIdController extends Controller
             }
         }
 
+        // A SIM ring and a WhatsApp ring can legitimately share a number.
+        // The exact UUID check above still wins on a replay from either lane.
+        $source = $request->input('source') === 'whatsapp' ? 'whatsapp' : 'sim';
         $recent = DB::table('pos_caller_events')
             ->where('company_id', $company->id)
+            ->where('source', $source)
             ->where('created_at', '>=', now()->subSeconds(self::DEDUPE_SECONDS))
             ->whereBetween('ring_at', [$ringAt->copy()->subSeconds(self::DEDUPE_SECONDS), $ringAt->copy()->addSeconds(self::DEDUPE_SECONDS)])
             ->when($phone, fn ($q) => $q->where('phone', $phone))
@@ -503,7 +510,7 @@ class PosCallerIdController extends Controller
             'company_id' => $company->id,
             'phone' => $phone,
             'caller_name' => $name,
-            'source' => $request->input('source') === 'whatsapp' ? 'whatsapp' : 'sim',
+            'source' => $source,
             'ring_at' => $ringAt,
             'created_at' => now(),
         ];
@@ -1139,8 +1146,28 @@ class PosCallerIdController extends Controller
             return response()->json(['ok' => false, 'error' => 'empty'], 422);
         }
 
-        $q = PosTransaction::where('company_id', $companyId)->where('status', 'completed');
-        if (Schema::hasColumn('pos_transactions', 'transaction_type')) {
+        // A customer shown in the popup may have changed before Repeat was tapped.
+        // expected_phone only verifies that snapshot. It must never expand an
+        // ID-only lookup to unrelated walk-in transactions.
+        $customer = $customerId > 0 ? PosCustomer::where('company_id', $companyId)->find($customerId) : null;
+        $expected = $request->query('expected_phone');
+        $savedPhone = PkPhone::normalize($customer?->phone);
+        if (($customerId > 0 && (!$customer || (isset($customer->is_active) && !$customer->is_active)))
+            || ($expected !== null && (!is_string($expected) || !$savedPhone || PkPhone::normalize($expected) !== $savedPhone))
+            || ($customer && $phone && $phone !== $savedPhone)) {
+            return response()->json(['ok' => false, 'error' => 'customer_changed'], 409);
+        }
+        if ($lookupPhone = $customer?->phone ?: $phone) {
+            $matches = PosCustomerPhoneIdentity::exactMatches($companyId, $lookupPhone);
+            if (PosCustomerPhoneIdentity::automaticMatchBlock($matches) !== null
+                || ($customer && (int) $matches->first()?->id !== $customerId)) {
+                return response()->json(['ok' => false, 'error' => 'customer_changed'], 409);
+            }
+        }
+
+        $q = $this->callerBills($companyId);
+        $fbr = $q->getModel() instanceof FbrPosTransaction;
+        if (Schema::hasColumn($q->getModel()->getTable(), 'transaction_type')) {
             $q->where(function ($w) {
                 $w->whereNull('transaction_type')->orWhere('transaction_type', '!=', 'return');
             });
@@ -1160,13 +1187,19 @@ class PosCallerIdController extends Controller
 
         $items = [];
         $skipped = [];
-        $lines = DB::table('pos_transaction_items')->where('transaction_id', $last->id)->get();
+        $lines = DB::table($fbr ? 'fbr_pos_transaction_items' : 'pos_transaction_items')
+            ->where('transaction_id', $last->id)->orderBy('id')->get();
         foreach ($lines as $line) {
-            $type = (string) ($line->item_type ?? 'product');
-            if (in_array($type, ['product', 'service'], true) && ($line->item_id ?? null)) {
+            // FBR stores a product_id, including on deal components. A loose
+            // pharmacy unit must never be repeated as a full pack.
+            $type = $fbr ? 'product' : (string) ($line->item_type ?? 'product');
+            $itemId = $fbr ? ($line->product_id ?? null) : ($line->item_id ?? null);
+            $composite = $fbr && (!empty($line->deal_group) || !empty($line->deal_id)
+                || !empty($line->parent_item_id) || ($line->loose_units ?? 0) > 0);
+            if (!$composite && in_array($type, ['product', 'service'], true) && $itemId) {
                 $items[] = [
                     'item_type' => $type,
-                    'item_id' => (int) $line->item_id,      // live-pdo-string-ints
+                    'item_id' => (int) $itemId,
                     'name' => (string) $line->item_name,
                     'quantity' => (float) $line->quantity,
                 ];
@@ -1253,6 +1286,30 @@ class PosCallerIdController extends Controller
         return array_values(array_unique($v));
     }
 
+    /** The authenticated panel determines both customer statistics and repeat-order history. */
+    private function callerBills(int $companyId): Builder
+    {
+        if (!request()->routeIs('fbrpos.*')) {
+            return PosTransaction::where('company_id', $companyId)->where('status', 'completed');
+        }
+
+        // Match FBR Transactions' regular tab. A caller popup has no PIN
+        // authorization for the separate local/provisional stream.
+        $bills = FbrPosTransaction::where('company_id', $companyId)->where('status', 'completed')
+            ->where(fn ($q) => $q->where('invoice_mode', 'fbr')->orWhereNull('invoice_mode'));
+        // FbrPosAuth already resolved the branch for this request. Keep the
+        // BranchContextService convention for pre-branch rows and denied users.
+        $branchId = app('currentBranchId');
+        if ($branchId !== null && $branchId < 0) {
+            return $bills->whereRaw('1 = 0');
+        }
+        if ($branchId) {
+            $bills->where(fn ($q) => $q->where('branch_id', $branchId)->orWhereNull('branch_id'));
+        }
+
+        return $bills;
+    }
+
     /** Live rings and recent calls share one row shape and one identity lookup. */
     private function callerRow(int $companyId, object $row): array
     {
@@ -1290,8 +1347,8 @@ class PosCallerIdController extends Controller
             return null;
         }
 
-        $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches($companyId, $phone);
-        $blockedReason = \App\Services\PosCustomerPhoneIdentity::automaticMatchBlock($matches);
+        $matches = PosCustomerPhoneIdentity::exactMatches($companyId, $phone);
+        $blockedReason = PosCustomerPhoneIdentity::automaticMatchBlock($matches);
         if ($blockedReason !== null) {
             return null; // Never fall back to walk-in history for a blocked profile.
         }
@@ -1299,7 +1356,7 @@ class PosCallerIdController extends Controller
 
         // Bill history: by customer_id when known, else by raw phone variants
         // (walk-in bills store the phone without a customer row).
-        $txn = PosTransaction::where('company_id', $companyId)->where('status', 'completed');
+        $txn = $this->callerBills($companyId);
         $txn->where(function ($q) use ($customer, $variants) {
             if ($customer) {
                 $q->orWhere('customer_id', $customer->id);
@@ -1307,7 +1364,7 @@ class PosCallerIdController extends Controller
             $q->orWhere(fn ($legacy) => $legacy->whereNull('customer_id')->whereIn('customer_phone', $variants));
         });
 
-        $typeReady = Schema::hasColumn('pos_transactions', 'transaction_type');
+        $typeReady = Schema::hasColumn($txn->getModel()->getTable(), 'transaction_type');
         $signExpr = $typeReady ? "CASE WHEN transaction_type = 'return' THEN -1 ELSE 1 END" : '1';
         $saleRowExpr = $typeReady ? "CASE WHEN transaction_type = 'return' THEN 0 ELSE 1 END" : '1';
         $agg = (clone $txn)->selectRaw(

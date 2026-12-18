@@ -127,6 +127,18 @@ class PosCallerRingUuidTest extends TestCase
         $this->assertCount(1, $this->rows());
     }
 
+    public function test_two_sources_can_ring_the_same_number_but_a_uuid_still_identifies_one_call(): void
+    {
+        Carbon::setTestNow('2026-08-29 20:10:00');
+        $phone = '03000000055';
+        $this->assertTrue($this->ring(['phone' => $phone, 'uuid' => 'sim-1'])['accepted']);
+        $this->assertFalse($this->ring(['phone' => $phone, 'source' => 'whatsapp', 'uuid' => 'sim-1'])['accepted']);
+        $this->assertTrue($this->ring(['phone' => $phone, 'source' => 'whatsapp', 'uuid' => 'wa-1'])['accepted']);
+        $this->assertFalse($this->ring(['phone' => $phone, 'source' => 'sim'])['accepted']);
+        $this->assertFalse($this->ring(['phone' => $phone, 'source' => 'whatsapp'])['accepted']);
+        $this->assertSame(['sim', 'whatsapp'], $this->rows()->pluck('source')->all());
+    }
+
     /**
      * ASAL FAIDA: yeh pehchan waqt ki mohtaaj nahi.
      *

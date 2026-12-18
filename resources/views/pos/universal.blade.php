@@ -15356,28 +15356,34 @@ function restaurantPos() {
             if (!m || !m.customer_id) { return; }
             const active = this.selectedCustomer;
             const cart = this.cart;
-            fetch('{{ route('pos.api.caller-last-order', [], false) }}?customer_id=' + m.customer_id, { headers: { 'Accept': 'application/json' } })
+            const id = active?.id;
+            const phone = active?.phone;
+            fetch('{{ route('pos.api.caller-last-order', [], false) }}?customer_id=' + m.customer_id + '&expected_phone=' + encodeURIComponent(ev.phone), { headers: { 'Accept': 'application/json' } })
                 .then(r => r.json())
                 .then(data => {
                     if (!data || !data.ok) { this.showToast(window.TXT.caller_repeat_none, 'error'); return; }
-                    if (this.selectedCustomer !== active || this.cart !== cart || !this.callerBillFrom(ev)) return;
+                    if (this.selectedCustomer !== active || this.cart !== cart || active?.id !== id || active?.phone !== phone) return;
                     const skipped = Array.isArray(data.skipped) ? [...data.skipped] : [];
                     let added = 0;
-                    (data.items || []).forEach(li => {
+                    for (const li of (data.items || [])) {
                         const pool = li.item_type === 'service' ? this.allServices : this.allProducts;
                         const it = pool.find(p => p.id === (parseInt(li.item_id, 10) || 0) && parseFloat(p.price) > 0);
-                        if (!it) { skipped.push(li.name); return; }
-                        if (this.isInventoryEnabled() && it.stockStatus === 'out' && this.blockOutOfStock) { skipped.push(li.name); return; }
+                        if (!it) { skipped.push(li.name); continue; }
+                        if (this.isInventoryEnabled() && it.stockStatus === 'out' && this.blockOutOfStock) { skipped.push(li.name); continue; }
                         // MERGE, never overwrite: the cashier may already have this
                         // item in the ACTIVE cart (qty 5 + repeat qty 2 = 7, not 2).
                         // addToCart() increments an existing row by 1; correct that
                         // +1 to the historical line qty by ADDING (qty - 1) more.
-                        const qty = Math.max(1, parseFloat(li.quantity) || 1);
+                        const qty = Number(li.quantity);
+                        if (!Number.isFinite(qty) || qty <= 0) { skipped.push(li.name); continue; }
+                        // No customer change for an empty, stale or entirely skipped repeat.
+                        if (!added && !this.callerBillFrom(ev)) return;
                         this.addToCart(it);
-                        const row = this.cart.find(c => c.item_id === it.id && c.item_type === it.type);
-                        if (row) { row.quantity = row.quantity + qty - 1; }
+                        // addToCart selects its actual target. Another line for this item may already be on a KOT.
+                        const row = this.cart[this.activeCartIndex];
+                        if (row) row.quantity = Number(row.quantity) - 1 + qty;
                         added++;
-                    });
+                    }
                     if (added === 0 && skipped.length === 0) { this.showToast(window.TXT.caller_repeat_none, 'info'); }
                     else if (skipped.length) { this.showToast(window.TXT.caller_repeat_skipped + skipped.join(', '), 'info'); }
                     else { this.showToast(window.TXT.caller_repeat_done, 'success'); }

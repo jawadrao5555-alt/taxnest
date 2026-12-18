@@ -10059,28 +10059,38 @@ function restaurantPos() {
                 this.pollCallerEvents();
             }, this._callerFast ? 1500 : 7000);
         },
-        // Ek number = ek popup, 5 minute tak (PRA universal ke barabar).
-        // Ek call ki kai copies aa sakti hain aur band kiya hua popup dobara
-        // khulna "band hi nahi hota" lagta hai. Ring phir bhi bell ki ginti aur
-        // "Haaliya calls" list mein jati hai — sirf popup dobara nahi kholta.
+        // Same as PRA: suppress reposts per source for 90 s, capped at four minutes.
         callerMuteKey(ev) {
             const k = ev && (ev.phone || ev.name);
-            return k ? String(k) : '';
+            if (!k) { return ''; }
+            // SIM aur WhatsApp alag lanes — ek ki khamoshi doosri par na lage.
+            const src = (ev && ev.source === 'whatsapp') ? 'wa' : 'sim';
+            return src + '|' + String(k);
         },
         callerMuted(ev) {
             const k = this.callerMuteKey(ev);
             if (!k) { return false; }
             return Date.now() < ((this._callerMuted || {})[k] || 0);
         },
-        muteCaller(ev) {
+        // firstPopup = yeh ring counter par DIKHAI gai hai (nai khamoshi shuru).
+        // Warna yeh sirf dabai gai copy hai — window sarkao, magar CAP ke andar.
+        muteCaller(ev, firstPopup) {
             const k = this.callerMuteKey(ev);
             if (!k) { return; }
             if (!this._callerMuted) { this._callerMuted = {}; }
+            if (!this._callerMutedFrom) { this._callerMutedFrom = {}; }
             const t = Date.now();
-            this._callerMuted[k] = t + 300000; // 5 minute
+            // Naya popup = khamoshi ka nishan yahin se. Copy ke liye purana
+            // nishan hi chalta hai (na mile to abhi se — cap phir bhi lagta hai).
+            if (firstPopup || !this._callerMutedFrom[k]) { this._callerMutedFrom[k] = t; }
+            const cap = this._callerMutedFrom[k] + 240000;      // 4 min: sakht hadd
+            this._callerMuted[k] = Math.min(t + 90000, cap);    // 90s: sarakta window
             // Purani entries saaf — warna poori shift ka object banta jata hai.
             Object.keys(this._callerMuted).forEach(x => {
-                if (this._callerMuted[x] < t) { delete this._callerMuted[x]; }
+                if (this._callerMuted[x] < t) {
+                    delete this._callerMuted[x];
+                    delete this._callerMutedFrom[x];
+                }
             });
         },
         maybeShowCallerPopup() {
@@ -10096,7 +10106,7 @@ function restaurantPos() {
             }
             if (!next) { return; }
             this.callerPopup = next;
-            this.muteCaller(next);
+            this.muteCaller(next, true);
             // Soft beep, ONCE per event id (KDS-beep guard pattern — re-polls /
             // requeues must never re-fire the same ring's beep).
             const bid = this.callerPopup && this.callerPopup.id;
@@ -10166,7 +10176,9 @@ function restaurantPos() {
                 this.selectedDeliveryAddress = '';
                 this.showToast(window.TXT.customer_prefix + (name || phone), 'success');
             }
-            if (this.guidedOrderTypes().includes('delivery') && this.orderType !== 'delivery') {
+            // Caller defaults apply only before a cashier has started a bill.
+            const fresh = !active && !this.cart.length && !this.selectedTable && !this.recalledOrderId;
+            if (fresh && this.guidedOrderTypes().includes('delivery') && this.orderType !== 'delivery') {
                 this.orderType = 'delivery';
             }
             return true;
@@ -10298,28 +10310,35 @@ function restaurantPos() {
             if (!m || !m.customer_id) { return; }
             const active = this.selectedCustomer;
             const cart = this.cart;
-            fetch('{{ route('fbrpos.api.caller-last-order', [], false) }}?customer_id=' + m.customer_id, { headers: { 'Accept': 'application/json' } })
+            const id = active?.id;
+            const phone = active?.phone;
+            fetch('{{ route('fbrpos.api.caller-last-order', [], false) }}?customer_id=' + m.customer_id + '&expected_phone=' + encodeURIComponent(ev.phone), { headers: { 'Accept': 'application/json' } })
                 .then(r => r.json())
                 .then(data => {
                     if (!data || !data.ok) { this.showToast(window.TXT.caller_repeat_none, 'error'); return; }
-                    if (this.selectedCustomer !== active || this.cart !== cart || !this.callerBillFrom(ev)) return;
+                    if (this.selectedCustomer !== active || this.cart !== cart || active?.id !== id || active?.phone !== phone) return;
                     const skipped = Array.isArray(data.skipped) ? [...data.skipped] : [];
                     let added = 0;
-                    (data.items || []).forEach(li => {
+                    for (const li of (data.items || [])) {
                         const pool = li.item_type === 'service' ? this.allServices : this.allProducts;
                         const it = pool.find(p => p.id === (parseInt(li.item_id, 10) || 0) && parseFloat(p.price) > 0);
-                        if (!it) { skipped.push(li.name); return; }
-                        if (this.isInventoryEnabled() && it.stockStatus === 'out' && this.blockOutOfStock) { skipped.push(li.name); return; }
+                        if (!it) { skipped.push(li.name); continue; }
+                        if (this.isInventoryEnabled() && it.stockStatus === 'out' && this.blockOutOfStock) { skipped.push(li.name); continue; }
                         // MERGE, never overwrite: the cashier may already have this
                         // item in the ACTIVE cart (qty 5 + repeat qty 2 = 7, not 2).
                         // addToCart() increments an existing row by 1; correct that
                         // +1 to the historical line qty by ADDING (qty - 1) more.
-                        const qty = Math.max(1, parseFloat(li.quantity) || 1);
+                        const qty = Number(li.quantity);
+                        if (!Number.isFinite(qty) || qty <= 0) { skipped.push(li.name); continue; }
+                        // No customer change for an empty, stale or entirely skipped repeat.
+                        if (!added && !this.callerBillFrom(ev)) return;
                         this.addToCart(it);
-                        const row = this.cart.find(c => c.item_id === it.id && c.item_type === it.type);
-                        if (row) { row.quantity = row.quantity + qty - 1; }
+                        // addToCart selects its actual target. Another line for this item may already be on a KOT.
+                        const row = this.cart[this.activeCartIndex];
+                        if (row) row.quantity = Number(row.quantity) - 1 + qty;
+                        if (row && qty !== 1) this.applyPetiRate(this.activeCartIndex);
                         added++;
-                    });
+                    }
                     if (added === 0 && skipped.length === 0) { this.showToast(window.TXT.caller_repeat_none, 'info'); }
                     else if (skipped.length) { this.showToast(window.TXT.caller_repeat_skipped + skipped.join(', '), 'info'); }
                     else { this.showToast(window.TXT.caller_repeat_done, 'success'); }

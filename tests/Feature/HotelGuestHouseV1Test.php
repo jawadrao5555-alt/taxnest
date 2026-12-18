@@ -143,6 +143,16 @@ class HotelGuestHouseV1Test extends TestCase
         $range = $this->get($url, ['Range' => 'bytes=9-40', 'If-Range' => $etag])->assertStatus(206)
             ->assertHeader('Content-Range', 'bytes 9-40/'.$size)->assertHeader('ETag', $etag);
         $this->assertSame(substr($whole, 9, 32), $readResponse($range));
+        // Simulate a reader going away mid-transfer. Retain only the received
+        // prefix and make a separate authorized request for the entire tail.
+        $cut = intdiv($size, 2) + 1;
+        $saved = substr($whole, 0, $cut);
+        $resume = $this->get($url, ['Range' => "bytes={$cut}-", 'If-Range' => $etag])
+            ->assertStatus(206)->assertHeader('ETag', $etag)
+            ->assertHeader('Content-Range', "bytes {$cut}-".($size - 1)."/{$size}");
+        $reassembled = $saved.$readResponse($resume);
+        $this->assertSame($size, strlen($reassembled));
+        $this->assertSame(hash('sha256', $whole), hash('sha256', $reassembled));
         $mismatch = $this->get($url, ['Range' => 'bytes=9-40', 'If-Range' => '"not-this-version"'])
             ->assertOk()->assertHeaderMissing('Content-Range')->assertHeader('ETag', $etag);
         $this->assertSame($whole, $readResponse($mismatch));

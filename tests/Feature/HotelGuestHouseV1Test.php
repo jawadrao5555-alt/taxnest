@@ -150,9 +150,15 @@ class HotelGuestHouseV1Test extends TestCase
             ->assertHeader('Content-Range', 'bytes */'.$size);
         $this->assertSame($sealed, $disk->get($artifacts[0]));
 
-        $this->get(route('pos.hotel.paid-print.download', [$snapshot->id, 2]))->assertNotFound();
+        // HTML not-found intentionally redirects inside POS. The JSON
+        // contract exposes a uniform 404 without disclosing the reason.
+        $missing = route('pos.hotel.paid-print.download', [$snapshot->id, 2]);
+        $this->get($missing)->assertRedirect('/pos/dashboard');
+        $this->getJson($missing, ['Range' => 'bytes=9-40'])->assertNotFound()
+            ->assertExactJson(['error' => 'Resource not found.'])->assertHeaderMissing('ETag');
         $other = $this->company('hotel');
-        $this->actingAs($this->owner($other), 'pos')->get($url, ['Range' => 'bytes=9-40'])->assertNotFound();
+        $this->actingAs($this->owner($other), 'pos')->getJson($url, ['Range' => 'bytes=9-40'])->assertNotFound()
+            ->assertExactJson(['error' => 'Resource not found.'])->assertHeaderMissing('ETag');
 
         $this->actingAs($owner, 'pos');
         $disk->put($artifacts[0], 'tampered PDF');
@@ -165,7 +171,8 @@ class HotelGuestHouseV1Test extends TestCase
         $disk->put($partPath, $originalPart);
 
         \Illuminate\Support\Facades\DB::table($table)->where('id', $snapshot->id)->update(['expires_at' => now()->subSecond()]);
-        $this->get($url, ['Range' => 'bytes=9-40'])->assertNotFound();
+        $this->getJson($url, ['Range' => 'bytes=9-40'])->assertNotFound()
+            ->assertExactJson(['error' => 'Resource not found.'])->assertHeaderMissing('ETag');
         \App\Services\HotelPaidPrintSnapshot::prune();
         $this->assertFalse($disk->directoryExists($archivePath));
     }

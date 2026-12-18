@@ -547,10 +547,15 @@ class FbrPosReportsBranchScopeTest extends TestCase
         ], new Symfony\Component\Console\Output\ConsoleOutput()));
         PHP;
         $env = array_fill_keys(array_keys(getenv()), false);
+        // Preserve the existing CI egress guard in the worker, not app credentials.
+        unset($env['LD_PRELOAD'], $env['RC_SAFE_RUN']);
         $env = array_replace($env, [
             'APP_ENV' => 'testing', 'APP_KEY' => 'base64:'.base64_encode(str_repeat('t', 32)),
             'APP_CONFIG_CACHE' => $dir.'/no-config-cache.php',
             'APP_ROUTES_CACHE' => $dir.'/no-routes-cache.php',
+            'APP_EVENTS_CACHE' => $dir.'/no-events-cache.php',
+            'APP_URL' => 'http://127.0.0.1', 'BROADCAST_CONNECTION' => 'null',
+            'TAXNEST_RC_NO_EXTERNAL_FISCAL' => '1',
             'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $database, 'QUEUE_CONNECTION' => 'database',
             'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'LOG_CHANNEL' => 'stderr', 'MAIL_MAILER' => 'array',
         ]);

@@ -50,11 +50,12 @@
         };
     })();
 
-    window.diManualSroInput = (input, item, field) => {
+    window.diManualSroInput = (input, item, field, committed = false) => {
         if (window.diSpecialTax.getRule(item)) return;
         const raw = input.value;
-        const exact = raw.trim() === '' ? null
-            : Array.from(input.list?.options ?? []).find(option => option.value === raw.trim());
+        const candidate = committed ? raw.trim() : raw;
+        const exact = candidate === '' ? null
+            : Array.from(input.list?.options ?? []).find(option => option.value === candidate);
         const value = exact ? exact.value : raw;
         if (value !== raw) input.value = value;
         item[field] = value;

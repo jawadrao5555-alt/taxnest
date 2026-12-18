@@ -296,6 +296,98 @@ class FbrPosReportsBranchScopeTest extends TestCase
         $this->assertNotContains('LATE-INSERT', $invoiceNumbers);
     }
 
+    public function test_queued_sales_and_tax_apply_saved_report_bounds_without_a_fbr_session(): void
+    {
+        Schema::table('companies', function (Blueprint $table) {
+            $table->boolean('fbr_pos_enabled')->default(false);
+        });
+        Schema::table('fbr_pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->decimal('subtotal', 12, 2)->default(0);
+            $table->decimal('tax_rate', 8, 2)->nullable();
+            $table->decimal('fbr_service_charge', 12, 2)->default(0);
+            $table->string('fbr_status')->nullable();
+        });
+        DB::table('companies')->where('id', $this->companyId)->update([
+            'fbr_pos_enabled' => true, 'is_internal_account' => true,
+        ]);
+        $cashier = $this->makeUser('pos_cashier', $this->mainBranchId, 'employee');
+        $this->actAs($cashier, $this->mainBranchId);
+        DB::table('fbr_pos_transactions')->update(['created_by' => $cashier->id]);
+        $this->makeBill('EXCLUDED-OTHER-CASHIER', 800, $this->mainBranchId);
+        $this->makeBill('INCLUDED-RETURN', 40, $this->mainBranchId);
+        DB::table('fbr_pos_transactions')->where('invoice_number', 'INCLUDED-RETURN')->update([
+            'created_by' => $cashier->id, 'transaction_type' => 'return', 'subtotal' => 35, 'tax_amount' => 5,
+        ]);
+        $this->makeBill('EXCLUDED-FOREIGN-TENANT', 999, $this->mainBranchId);
+        DB::table('fbr_pos_transactions')->where('invoice_number', 'EXCLUDED-FOREIGN-TENANT')->update([
+            'created_by' => $cashier->id, 'company_id' => $this->companyId + 1,
+        ]);
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        Schema::create('jobs', function (Blueprint $table) {
+            $table->id();
+            $table->string('queue')->index();
+            $table->longText('payload');
+            $table->unsignedTinyInteger('attempts');
+            $table->unsignedInteger('reserved_at')->nullable();
+            $table->unsignedInteger('available_at');
+            $table->unsignedInteger('created_at');
+        });
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config([
+            'queue.default' => 'database',
+            'queue.connections.database.connection' => DB::getDefaultConnection(),
+            'queue.connections.database.retry_after' => 360,
+            'queue.fbr_archive_background_capture' => true,
+        ]);
+
+        $archive = \App\Services\PosReconciliationArchive::class;
+        $controller = new \App\Http\Controllers\FbrSalesArchiveController();
+        $request = fn ($source, $filters = []) => Request::create('/fbr-pos/reports/sales-archives', 'POST', $filters + [
+            'source' => $source, 'from' => now()->toDateString(), 'to' => now()->toDateString(),
+        ]);
+
+        $controller->createReconciliationArchive($request('fbr-sales'));
+        $sales = DB::table($archive::TABLE)->where('source', 'fbr-sales')->sole();
+        $this->assertSame('queued', $sales->status);
+        $this->assertFileDoesNotExist($archive::file($sales->id));
+        $this->assertSame(1, DB::table('jobs')->count());
+
+        // Simulate a queue worker: no FBR user and an unrelated request tenant.
+        Auth::guard('fbrpos')->forgetUser();
+        app()->instance('currentCompanyId', $this->companyId + 1);
+        (new \App\Jobs\CaptureFbrReportArchive($sales->id))->handle();
+        $this->assertFalse($archive::advance($sales->id));
+        $csv = file_get_contents($archive::file($sales->id));
+        $this->assertStringContainsString('F-MAIN', $csv);
+        $this->assertStringContainsString('F-OLD', $csv);
+        $this->assertStringContainsString('INCLUDED-RETURN', $csv);
+        $this->assertStringNotContainsString('F-CITY', $csv);
+        $this->assertStringNotContainsString('EXCLUDED-', $csv);
+
+        app()->instance('currentCompanyId', $this->companyId);
+        $this->actAs($cashier, $this->mainBranchId);
+        $controller->createReconciliationArchive($request('fbr-tax', [
+            'branch_id' => $this->mainBranchId, 'bill_type' => 'returns',
+        ]));
+        $tax = DB::table($archive::TABLE)->where('source', 'fbr-tax')->sole();
+        Auth::guard('fbrpos')->forgetUser();
+        (new \App\Jobs\CaptureFbrReportArchive($tax->id))->handle();
+        $this->assertFalse($archive::advance($tax->id));
+        $csv = file_get_contents($archive::file($tax->id));
+        $this->assertStringContainsString('"Bill Total (PKR)",40', $csv);
+        $this->assertStringContainsString('"Total Tax Collected (PKR)",5', $csv);
+        $this->assertStringNotContainsString('800', $csv);
+
+        $this->actAs($cashier, $this->mainBranchId);
+        $controller->createReconciliationArchive($request('fbr-sales'));
+        $pending = DB::table($archive::TABLE)->where('status', 'queued')->sole();
+        DB::table('users')->where('id', $cashier->id)->update(['is_active' => false]);
+        (new \App\Jobs\CaptureFbrReportArchive($pending->id))->handle();
+        $this->assertSame('revoked', DB::table($archive::TABLE)->where('id', $pending->id)->value('status'));
+        $this->assertFileDoesNotExist($archive::file($pending->id));
+    }
+
     public function test_a_shop_without_branches_still_sees_every_bill(): void
     {
         DB::table('branches')->delete();

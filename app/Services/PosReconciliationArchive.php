@@ -111,27 +111,47 @@ final class PosReconciliationArchive
 
     public static function supportsQueuedDiCapture(): bool
     {
-        if (!config('queue.di_archive_background_capture')) return false;
+        return config('queue.di_archive_background_capture')
+            && self::configuredCaptureQueue(\App\Jobs\CaptureDiReportArchive::CAPTURE_TIMEOUT);
+    }
 
+    public static function supportsQueuedFbrCapture(): bool
+    {
+        return config('queue.fbr_archive_background_capture')
+            && self::configuredCaptureQueue(\App\Jobs\CaptureFbrReportArchive::CAPTURE_TIMEOUT);
+    }
+
+    private static function configuredCaptureQueue(int $captureTimeout): bool
+    {
         $connection = config('queue.default');
         $driver = config("queue.connections.{$connection}.driver");
         $database = config("queue.connections.{$connection}.connection");
 
         return $driver === 'database'
             && ($database ?: config('database.default')) === DB::getDefaultConnection()
-            && (int) config("queue.connections.{$connection}.retry_after")
-                > \App\Jobs\CaptureDiReportArchive::CAPTURE_TIMEOUT;
+            && (int) config("queue.connections.{$connection}.retry_after") > $captureTimeout;
     }
 
     /** Enqueue durably in the same database transaction as archive admission. */
     public static function queueDiCapture(array $scope): string
     {
-        abort_unless(self::supportsQueuedDiCapture(), 503);
+        abort_unless(self::supportsQueuedDiCapture() && in_array($scope['source'], ['di-wht', 'di-annual'], true), 503);
+        return self::queueCapture($scope, \App\Jobs\CaptureDiReportArchive::class);
+    }
+
+    public static function queueFbrCapture(array $scope): string
+    {
+        abort_unless(self::supportsQueuedFbrCapture() && in_array($scope['source'], ['fbr-sales', 'fbr-tax'], true), 503);
+        return self::queueCapture($scope, \App\Jobs\CaptureFbrReportArchive::class);
+    }
+
+    private static function queueCapture(array $scope, string $jobClass): string
+    {
         $connection = config('queue.default');
 
-        return self::reserve($scope, 'queued', static function (string $id) use ($connection): void {
+        return self::reserve($scope, 'queued', static function (string $id) use ($connection, $jobClass): void {
             \Illuminate\Support\Facades\Queue::connection($connection)->push(
-                (new \App\Jobs\CaptureDiReportArchive($id))->onConnection($connection)->beforeCommit()
+                (new $jobClass($id))->onConnection($connection)->beforeCommit()
             );
         });
     }
@@ -164,9 +184,9 @@ final class PosReconciliationArchive
     }
 
     /** Exclusive private storage lock also covers retries after abrupt process death. */
-    public static function processQueuedDi(string $id, callable $work): bool
+    public static function processQueuedReport(string $id, array $sources, callable $work): bool
     {
-        $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', ['di-wht', 'di-annual'])
+        $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', $sources)
             ->where('status', 'queued')->where('expires_at', '>', now())->first();
         if (!$report) return true;
 
@@ -178,7 +198,7 @@ final class PosReconciliationArchive
         try {
             if (!flock($lock, LOCK_EX | LOCK_NB)) return false;
             // Read again after acquiring the lock. Another worker may have sealed it.
-            $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', ['di-wht', 'di-annual'])
+            $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', $sources)
                 ->where('status', 'queued')->where('expires_at', '>', now())->first();
             if ($report) $work($report);
             return true;
@@ -187,11 +207,11 @@ final class PosReconciliationArchive
         }
     }
 
-    public static function captureQueuedDi(object $report, callable $rows): void
+    public static function captureQueuedReport(object $report, callable $rows): void
     {
         $id = $report->id;
         if (!self::authorized($report)) {
-            self::finishQueuedDi($id, 'revoked');
+            self::finishQueuedReport($report, 'revoked');
             return;
         }
         // Never continue a dead worker's database snapshot. Discard only its
@@ -203,16 +223,16 @@ final class PosReconciliationArchive
                 }
             }
         }
-        self::writeCapture($id, $rows, 'queued', static fn () => self::authorized($report));
+        self::writeCapture($id, $rows, 'queued', $report);
     }
 
-    public static function finishQueuedDi(string $id, string $status): void
+    public static function finishQueuedReport(object $report, string $status): void
     {
-        DB::table(self::TABLE)->where('id', $id)->where('status', 'queued')
-            ->whereIn('source', ['di-wht', 'di-annual'])->update(['status' => $status, 'updated_at' => now()]);
+        DB::table(self::TABLE)->where('id', $report->id)->where('status', 'queued')
+            ->where('source', $report->source)->update(['status' => $status, 'updated_at' => now()]);
     }
 
-    private static function writeCapture(string $id, iterable|callable $rows, string $status, ?callable $reauthorize = null): void
+    private static function writeCapture(string $id, iterable|callable $rows, string $status, ?object $scope = null): void
     {
         $path = self::file($id);
         $typed = self::typedFile($id);
@@ -257,8 +277,8 @@ final class PosReconciliationArchive
             if ($hash === false || $typedHash === false || !rename($path.'.tmp', $path) || !rename($typed.'.tmp', $typed)) {
                 throw new \RuntimeException('Cannot seal reconciliation archive.');
             }
-            if ($reauthorize !== null && !$reauthorize()) {
-                self::finishQueuedDi($id, 'revoked');
+            if ($scope !== null && !self::authorized($scope)) {
+                self::finishQueuedReport($scope, 'revoked');
                 foreach ([$path, $typed] as $spool) {
                     if (is_file($spool)) unlink($spool);
                 }

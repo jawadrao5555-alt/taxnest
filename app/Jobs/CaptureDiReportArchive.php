@@ -25,8 +25,8 @@ final class CaptureDiReportArchive implements ShouldQueue
 
     public function handle(): void
     {
-        if (!PosReconciliationArchive::processQueuedDi($this->archiveId, static function (object $report): void {
-            PosReconciliationArchive::captureQueuedDi($report, static function (callable $emit) use ($report): void {
+        if (!PosReconciliationArchive::processQueuedReport($this->archiveId, ['di-wht', 'di-annual'], static function (object $report): void {
+            PosReconciliationArchive::captureQueuedReport($report, static function (callable $emit) use ($report): void {
                 $fields = json_decode($report->filters, true, flags: JSON_THROW_ON_ERROR);
                 $fields['status'] = $report->tab;
                 if ($report->source === 'di-wht') {
@@ -57,8 +57,8 @@ final class CaptureDiReportArchive implements ShouldQueue
 
     public function failed(?\Throwable $error): void
     {
-        PosReconciliationArchive::processQueuedDi($this->archiveId, static function (object $report): void {
-            PosReconciliationArchive::finishQueuedDi($report->id, 'failed');
+        PosReconciliationArchive::processQueuedReport($this->archiveId, ['di-wht', 'di-annual'], static function (object $report): void {
+            PosReconciliationArchive::finishQueuedReport($report, 'failed');
         });
     }
 }

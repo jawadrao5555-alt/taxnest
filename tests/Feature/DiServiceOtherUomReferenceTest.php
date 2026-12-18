@@ -78,15 +78,31 @@ class DiServiceOtherUomReferenceTest extends TestCase
         Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
     }
 
-    public function test_missing_or_ambiguous_global_others_remains_blocked(): void
+    public function test_missing_global_others_remains_blocked(): void
     {
-        foreach ([[['uoM_ID' => 13, 'description' => 'KG']], [
+        [$refs, $company] = $this->fixture([], [['uoM_ID' => 13, 'description' => 'KG']]);
+        $this->assertContains('The reporting unit is not confirmed for this HS code.',
+            $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
+    }
+
+    public function test_ambiguous_global_others_remains_blocked(): void
+    {
+        [$refs, $company] = $this->fixture([], [
             ['uoM_ID' => 17, 'description' => 'Others'],
             ['uoM_ID' => 18, 'description' => 'Others'],
-        ]] as $catalogue) {
-            [$refs, $company] = $this->fixture([], $catalogue);
-            $this->assertContains('The reporting unit is not confirmed for this HS code.',
-                $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
-        }
+        ]);
+        $this->assertContains('The reporting unit is not confirmed for this HS code.',
+            $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
+    }
+
+    public function test_reference_cache_is_company_scoped(): void
+    {
+        [$refs, $company] = $this->fixture([], [['uoM_ID' => 17, 'description' => 'Others']]);
+        $this->assertSame([], $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
+        $other = clone $company;
+        $other->id = 456;
+        $this->assertSame([], $refs->errors($other, '2026-11-30', 'Punjab', $this->payload()));
+        $calls = Http::recorded(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
+        $this->assertCount(2, $calls);
     }
 }

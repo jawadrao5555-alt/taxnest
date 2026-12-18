@@ -23,6 +23,8 @@ use Tests\TestCase;
  */
 class FbrPosReportsBranchScopeTest extends TestCase
 {
+    use \Tests\Support\RunsReportArchiveProofWorker;
+
     protected int $companyId;
     protected int $mainBranchId;
     protected int $cityBranchId;
@@ -471,7 +473,7 @@ class FbrPosReportsBranchScopeTest extends TestCase
             $disk = \Illuminate\Support\Facades\Storage::disk('local');
             $disk->put($archive::directory($id).'/report.csv.tmp', 'unfinished capture checkpoint');
 
-            $this->runFbrArchiveProofWorker($dir, $database, $storage, 2);
+            $this->runReportArchiveProofWorker($dir, $database, $storage, 2);
             $report = DB::table($archive::TABLE)->sole();
             $this->assertSame('building', $report->status);
             $this->assertSame(1000, (int) $report->completed_rows);
@@ -501,6 +503,20 @@ class FbrPosReportsBranchScopeTest extends TestCase
             preg_match_all('/\bQUEUE-[0-9]{5}\b/', $whole, $matches);
             $this->assertSame(array_map(fn ($n) => sprintf('QUEUE-%05d', $n), range(1, 20501)), $matches[0]);
             $this->assertStringNotContainsString('DENIED-', $whole);
+            // Sum the actual exported columns, not the synthetic input list.
+            $csv = fopen($archive::file($id), 'rb');
+            try {
+                $columns = array_flip(fgetcsv($csv, null, ',', '"', ''));
+                $gross = $tax = 0;
+                while (($row = fgetcsv($csv, null, ',', '"', '')) !== false) {
+                    $gross += (int) round((float) $row[$columns['Total']] * 100);
+                    $tax += (int) round((float) $row[$columns['Tax']] * 100);
+                }
+            } finally {
+                fclose($csv);
+            }
+            $this->assertSame(2_562_625, $gross);
+            $this->assertSame(512_525, $tax);
             $url = route('fbrpos.sales-archive.download', $id);
             $range = $this->get($url, ['Range' => 'bytes=123-250', 'If-Range' => '"'.$report->sha256.'"'])
                 ->assertStatus(206)->assertHeader('Content-Range', 'bytes 123-250/'.strlen($whole));
@@ -517,53 +533,6 @@ class FbrPosReportsBranchScopeTest extends TestCase
             DB::purge('archive_worker_test');
             \Illuminate\Support\Facades\File::deleteDirectory($dir);
         }
-    }
-
-    private function runFbrArchiveProofWorker(string $dir, string $database, string $storage, int $jobs): void
-    {
-        $script = <<<'PHP'
-        require 'vendor/autoload.php';
-        $app = require 'bootstrap/app.php';
-        $app->loadEnvironmentFrom('.never-load-real-taxnest-env');
-        $app->useStoragePath($argv[1]);
-        $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
-        $kernel->bootstrap();
-        config([
-            'database.default' => 'sqlite',
-            'database.connections.sqlite.database' => $argv[2],
-            'database.connections.sqlite.url' => null,
-            'queue.default' => 'database',
-            'queue.connections.database.connection' => 'sqlite',
-            'queue.connections.database.queue' => 'archive-proof',
-            'queue.connections.database.retry_after' => 360,
-            'queue.failed.driver' => 'null',
-            'filesystems.disks.local.root' => $argv[1],
-            'cache.default' => 'array',
-        ]);
-        if (app()->bound('currentCompanyId')) exit(98);
-        exit($kernel->call('queue:work', [
-            'connection' => 'database', '--queue' => 'archive-proof', '--sleep' => 0, '--tries' => 1,
-            '--max-jobs' => (int) $argv[3], '--max-time' => 90, '--timeout' => 75, '--stop-when-empty' => true,
-        ], new Symfony\Component\Console\Output\ConsoleOutput()));
-        PHP;
-        $env = array_fill_keys(array_keys(getenv()), false);
-        // Preserve the existing CI egress guard in the worker, not app credentials.
-        unset($env['LD_PRELOAD'], $env['RC_SAFE_RUN']);
-        $env = array_replace($env, [
-            'APP_ENV' => 'testing', 'APP_KEY' => 'base64:'.base64_encode(str_repeat('t', 32)),
-            'APP_CONFIG_CACHE' => $dir.'/no-config-cache.php',
-            'APP_ROUTES_CACHE' => $dir.'/no-routes-cache.php',
-            'APP_EVENTS_CACHE' => $dir.'/no-events-cache.php',
-            'APP_URL' => 'http://127.0.0.1', 'BROADCAST_CONNECTION' => 'null',
-            'TAXNEST_RC_NO_EXTERNAL_FISCAL' => '1',
-            'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $database, 'QUEUE_CONNECTION' => 'database',
-            'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'LOG_CHANNEL' => 'stderr', 'MAIL_MAILER' => 'array',
-        ]);
-        $process = new \Symfony\Component\Process\Process(
-            [PHP_BINARY, '-r', $script, $storage, $database, (string) $jobs], base_path(), $env, null, 105,
-        );
-        $process->mustRun();
-        $this->assertStringNotContainsString('FAIL', $process->getOutput());
     }
 
     public function test_a_shop_without_branches_still_sees_every_bill(): void

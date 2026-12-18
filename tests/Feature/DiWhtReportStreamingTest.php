@@ -12,6 +12,8 @@ use Tests\TestCase;
 
 class DiWhtReportStreamingTest extends TestCase
 {
+    use \Tests\Support\RunsReportArchiveProofWorker;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -277,6 +279,165 @@ class DiWhtReportStreamingTest extends TestCase
         $this->assertSame(2, DB::table($archive::TABLE)->count());
         $controller->createReconciliationArchive($request('di-annual', ['year' => '2025']));
         $this->assertSame(1, DB::table($archive::TABLE)->where('status', 'queued')->count());
+    }
+
+    public function test_di_partywise_archive_groups_across_pages_in_a_real_database_worker(): void
+    {
+        if (DB::connection()->getDriverName() !== 'sqlite' || !function_exists('proc_open')) {
+            $this->markTestSkipped('File-backed SQLite and subprocess support are required.');
+        }
+        $original = DB::getDefaultConnection();
+        $dir = sys_get_temp_dir().'/taxnest-di-report-'.bin2hex(random_bytes(12));
+        $this->assertTrue(mkdir($dir, 0700));
+        $database = $dir.'/report.sqlite';
+        $storage = $dir.'/storage';
+        $this->assertTrue(mkdir($storage, 0700));
+        try {
+            Schema::create('companies', function (Blueprint $table) {
+                $table->id();
+                $table->string('product_type');
+                $table->string('company_status');
+                $table->string('status');
+                $table->boolean('onboarding_completed');
+                $table->boolean('is_internal_account');
+                $table->softDeletes();
+            });
+            Schema::create('users', function (Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('company_id');
+                $table->string('role');
+                $table->boolean('is_active');
+            });
+            DB::table('companies')->insert([
+                'id' => 1, 'product_type' => 'di', 'company_status' => 'active', 'status' => 'approved',
+                'onboarding_completed' => true, 'is_internal_account' => false,
+            ]);
+            DB::table('users')->insert(['id' => 7, 'company_id' => 1, 'role' => 'company_admin', 'is_active' => true]);
+            (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+            Schema::create('jobs', function (Blueprint $table) {
+                $table->id();
+                $table->string('queue')->index();
+                $table->longText('payload');
+                $table->unsignedTinyInteger('attempts');
+                $table->unsignedInteger('reserved_at')->nullable();
+                $table->unsignedInteger('available_at');
+                $table->unsignedInteger('created_at');
+            });
+            $expected = [];
+            $days = ['2025-01-02', '2026-02-03', '2026-04-05'];
+            foreach (array_chunk(range(0, 1200), 30) as $chunk) {
+                $batch = [];
+                foreach ($chunk as $n) {
+                    $party = $n % 401 + 1;
+                    $day = $days[intdiv($n, 401)];
+                    $name = sprintf('WHT-%04d', $party);
+                    // Repeat names across days, and alternate null NTN/CNIC
+                    // so date and NULL-aware composite cursor boundaries matter.
+                    $ntn = $party % 2 ? sprintf('000%04d', $party) : null;
+                    $cnic = $party % 2 ? null : sprintf('999%010d', $party);
+                    $row = $this->invoice([
+                        'invoice_date' => $day, 'buyer_name' => $name, 'buyer_ntn' => $ntn, 'buyer_cnic' => $cnic,
+                        'total_value_excluding_st' => 100, 'total_amount' => 117, 'total_sales_tax' => 17,
+                        'wht_amount' => 2, 'net_receivable' => 115,
+                    ]);
+                    $batch[] = $row;
+                    // The legacy import belongs to production and must join its own group.
+                    $batch[] = $n === 1200 ? array_replace($row, [
+                        'fiscal_submission_environment' => null, 'source' => 'archive_import', 'submission_mode' => 'manual',
+                    ]) : $row;
+                    $expected[implode('|', [$name, $ntn, $cnic, $day])] = [2, 20_000, 3_400, 200, 400, 23_000];
+                }
+                DB::table('invoices')->insert($batch);
+            }
+            DB::table('invoices')->insert([
+                $this->invoice(['buyer_name' => 'DENIED-TENANT', 'company_id' => 2]),
+                $this->invoice(['buyer_name' => 'DENIED-DRAFT', 'status' => 'draft']),
+                $this->invoice(['buyer_name' => 'DENIED-SANDBOX', 'fiscal_submission_environment' => 'sandbox']),
+                $this->invoice(['buyer_name' => 'DENIED-DATE', 'invoice_date' => '2026-04-06']),
+                $this->invoice(['buyer_name' => 'DENIED-NONWHT', 'wht_rate' => 0]),
+            ]);
+            DB::connection()->getPdo()->exec('VACUUM INTO '.DB::connection()->getPdo()->quote($database));
+            config([
+                'database.connections.archive_worker_test' => array_replace(config('database.connections.'.$original), [
+                    'database' => $database, 'url' => null,
+                ]),
+                'queue.default' => 'database',
+                'queue.connections.database.connection' => 'archive_worker_test',
+                'queue.connections.database.queue' => 'archive-proof',
+                'queue.connections.database.retry_after' => 360,
+                'queue.di_archive_background_capture' => true,
+                'filesystems.disks.local.root' => $storage,
+            ]);
+            DB::setDefaultConnection('archive_worker_test');
+            \Illuminate\Support\Facades\Storage::forgetDisk('local');
+            $this->actingAs(\App\Models\User::findOrFail(7), 'web');
+            // Entry route/controller and validation remain real; company
+            // onboarding middleware is outside this synthetic fixture.
+            $this->withoutMiddleware();
+            $this->post(route('reports.archive.create'), [
+                'source' => 'di-wht', 'status' => 'production', 'view' => 'partywise',
+                'from_date' => '2025-01-02', 'to_date' => '2026-04-05',
+            ])->assertRedirect();
+            $archive = \App\Services\PosReconciliationArchive::class;
+            $report = DB::table($archive::TABLE)->sole();
+            $id = $report->id;
+            $this->assertSame('queued', $report->status);
+            $this->assertSame(1, DB::table('jobs')->count());
+
+            $this->runReportArchiveProofWorker($dir, $database, $storage, 3);
+            $report = DB::table($archive::TABLE)->sole();
+            $this->assertSame('ready', $report->status);
+            $this->assertSame(1202, (int) $report->expected_rows);
+            $this->assertSame(1202, (int) $report->completed_rows);
+
+            $manifest = $this->getJson(route('reports.archive.manifest', $id))->assertOk()->json();
+            $this->assertCount(2, $manifest['parts']);
+            $whole = file_get_contents($archive::file($id));
+            $rebuilt = '';
+            foreach ($manifest['parts'] as $part) {
+                $bytes = file_get_contents($archive::file($id, $part['part']));
+                $this->assertSame($part['sha256'], hash('sha256', $bytes));
+                $this->assertSame((int) $part['bytes'], strlen($bytes));
+                $rebuilt .= $bytes;
+            }
+            $this->assertSame($whole, $rebuilt);
+            $this->assertSame($report->sha256, hash('sha256', $whole));
+            $file = fopen($archive::file($id), 'rb');
+            $actual = [];
+            try {
+                $this->assertSame(['Party Name', 'NTN', 'CNIC', 'Date', 'Invoice Count', 'Total Value (Excl ST)',
+                    'Sales Tax', 'WHT Rate %', 'WHT Amount', 'Net Receivable'], fgetcsv($file, null, ',', '"', ''));
+                while (($row = fgetcsv($file, null, ',', '"', '')) !== false) {
+                    $key = implode('|', array_slice($row, 0, 4));
+                    $this->assertArrayNotHasKey($key, $actual);
+                    $actual[$key] = [(int) $row[4], ...array_map(
+                        static fn ($value) => (int) round((float) $value * 100), array_slice($row, 5),
+                    )];
+                }
+            } finally {
+                fclose($file);
+            }
+            ksort($expected);
+            ksort($actual);
+            $this->assertSame($expected, $actual);
+            $offset = (int) $manifest['parts'][0]['bytes'] - 11;
+            $last = $offset + 31;
+            $range = $this->get(route('reports.archive.download', $id), [
+                'Range' => "bytes={$offset}-{$last}", 'If-Range' => '"'.$report->sha256.'"',
+            ])->assertStatus(206)->assertHeader('Content-Range', "bytes {$offset}-{$last}/".strlen($whole));
+            ob_start();
+            try {
+                $range->baseResponse->sendContent();
+                $this->assertSame(substr($whole, $offset, 32), ob_get_contents());
+            } finally {
+                ob_end_clean();
+            }
+        } finally {
+            \Illuminate\Support\Facades\Storage::forgetDisk('local');
+            DB::setDefaultConnection($original);
+            DB::purge('archive_worker_test');
+            \Illuminate\Support\Facades\File::deleteDirectory($dir);
+        }
     }
 
     public function test_di_artifact_keeps_draft_and_production_origins_separate_and_revokes_inactive_tenant(): void

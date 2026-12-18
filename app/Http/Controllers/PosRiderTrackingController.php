@@ -1200,6 +1200,14 @@ class PosRiderTrackingController extends Controller
     /** GET /api/rider-app/v1/version — app self-update check (public). */
     public function appVersion()
     {
+        $android = app(\App\Services\AndroidWebsiteRelease::class);
+        if ($snapshot = $android->snapshot()) {
+            $release = $android->resolved('rider', $snapshot);
+            return response()->json([
+                'ok' => true, 'latest' => $release['version'],
+                'url' => \App\Support\TaxNestDownloads::apk('downloads/'.$release['filename']).'?batch='.$snapshot['batch'],
+            ])->header('Cache-Control', 'no-store');
+        }
         // Task #443: version comes ONLY from the admin-editable SystemSetting
         // (same release gate as the shell apps' /api/app-version). Empty =
         // update check disabled — no hardcoded fallback, otherwise old riders

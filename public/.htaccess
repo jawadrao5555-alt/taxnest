@@ -55,6 +55,10 @@
     RewriteCond %{HTTP_HOST} ^(?:(?:www\.)?taxnest\.com\.pk|www\.taxnest\.pk)(?::[0-9]+)?$ [NC]
     RewriteRule ^downloads/(taxnest-(?:pos|fbr-pos|waiter|rider|di|caller(?:-plus)?)\.apk)$ https://taxnest.pk/downloads/$1 [R=302,L,NE]
 
+    # These seven APKs share an atomic website manifest in the front controller.
+    # Keep all existing Windows and other static download handling unchanged.
+    RewriteRule ^downloads/taxnest-(?:pos|fbr-pos|waiter|rider|di|caller(?:-plus)?)\.apk$ index.php [L]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

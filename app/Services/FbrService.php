@@ -1609,7 +1609,7 @@ class FbrService
             ];
         }
 
-        if ($frozenEnvironment === 'production' && $this->hasSpecialTaxItems($invoice)) {
+        if (($frozenEnvironment === 'production' && $this->hasSpecialTaxItems($invoice)) || $this->hasServiceOtherUom($payload)) {
             $validation = $this->verifyFbrPayload($payload, $company, $token);
             if ($validation['status'] !== 'valid') {
                 $clearHashOnFailure();
@@ -2026,6 +2026,16 @@ class FbrService
         return $invoice->items->contains(fn ($item) => DiSpecialTax::rule($item->schedule_type) !== null);
     }
 
+    private function hasServiceOtherUom(array $payload): bool
+    {
+        foreach ($payload['items'] as $row) {
+            if (DiFbrReferences::isServiceOtherUom($row['hsCode'] ?? '', $row['saleType'] ?? '', $row['uoM'] ?? '')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function validateOnly($invoice): array
     {
         if ($error = DiInvoiceMath::discountSubmissionError($invoice)) {
@@ -2051,10 +2061,10 @@ class FbrService
         }
 
         $demoMode = \App\Models\SystemSetting::get('demo_mode', 'false') === 'true';
-        if ($this->hasSpecialTaxItems($invoice) && ($demoMode || !$this->getApiToken($company))) {
+        if (($this->hasSpecialTaxItems($invoice) || $this->hasServiceOtherUom($payload)) && ($demoMode || !$this->getApiToken($company))) {
             return [
                 'status' => 'error',
-                'message' => 'Configure an FBR connection to verify a fixed or mixed tax rate.',
+                'message' => 'Configure an FBR connection to verify this regulated rate or service reporting unit.',
                 'payload' => $payload,
             ];
         }

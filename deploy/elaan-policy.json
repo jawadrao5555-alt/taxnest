@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "a82beddd3508fedaac755c218e941eceb1a3bd0e",
-  "reason": "Focused digital-invoice correction; keep notice in Admin draft until owner-approved deployment and verification."
+  "base": "ef7f674fce91b33389e46819e2bb5cb55c649be1",
+  "reason": "Focused digital-invoice service UOM reference correction; preserve the existing Admin draft until owner-approved deployment and verification."
 }

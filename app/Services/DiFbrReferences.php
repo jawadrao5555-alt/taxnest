@@ -30,6 +30,16 @@ final class DiFbrReferences
             $this->lookup($context, $token, $path, $id, $label, $query);
 
         $options['units'] = $this->unitOptions($context, $token, $line['hs'] ?? '');
+        // Services may have no goods-style HS/UOM mapping. Use the official
+        // general UOM catalogue only when the HS lookup positively returns
+        // an empty list, and only for the explicit non-physical "Others".
+        // This is a candidate, not proof that the fiscal payload is valid.
+        if ($options['units'] === [] && self::isServiceOtherUom($line['hs'] ?? '', $line['sale_type'] ?? '', 'Others')) {
+            $general = $fetch('v1/uom', 'uom_id', 'description');
+            $options['units'] = $general === null ? null : array_values(array_filter(
+                $general, fn ($row) => strcasecmp($row['label'], 'Others') === 0
+            ));
+        }
 
         $provinces = $fetch('v1/provinces', 'stateprovincecode', 'stateprovincedesc');
         $types = $fetch('v1/transtypecode', 'transaction_type_id', 'transaction_desc');
@@ -124,6 +134,13 @@ final class DiFbrReferences
         return count($aliases) === 1 ? $aliases[0] : $normalized;
     }
 
+    public static function isServiceOtherUom(string $hs, string $saleType, string $unit): bool
+    {
+        return preg_match('/^98[0-9]{6}$/D', str_replace('.', '', trim($hs))) === 1
+            && in_array(strtolower(trim($saleType)), ['services', 'services at standard rate', 'services (fed in st mode)'], true)
+            && strcasecmp(trim($unit), 'Others') === 0;
+    }
+
     private function unitOptions(array $context, string $token, string $hs): ?array
     {
         $hs = preg_replace('/\D/', '', $hs);
@@ -139,7 +156,7 @@ final class DiFbrReferences
 
     private function lookup(array $context, string $token, string $path, string $idKey, string $labelKey, array $query): ?array
     {
-        $key = 'di-fbr-ref:'.hash('sha256', json_encode([$context, $path, $query], JSON_THROW_ON_ERROR));
+        $key = 'di-fbr-ref:v2:'.hash('sha256', json_encode([$context, $path, $query], JSON_THROW_ON_ERROR));
         if (is_array($cached = Cache::get($key))) {
             return $cached;
         }
@@ -147,7 +164,9 @@ final class DiFbrReferences
         try {
             $response = Http::withToken($token)->acceptJson()->connectTimeout(2)->timeout(4)
                 ->withoutRedirecting()->get(self::URL.$path, $query);
-            $data = $response->successful() ? $response->json() : null;
+            // Associative decoding alone can turn {} or a numeric-key object into a list.
+            $data = $response->successful() && str_starts_with(ltrim($response->body()), '[')
+                ? $response->json() : null;
         } catch (\Illuminate\Http\Client\ConnectionException) {
             return null;
         }

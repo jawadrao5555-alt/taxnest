@@ -1,0 +1,122 @@
+name: Publish approved Android website downloads
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful signed Android beta Actions run approved for publication
+        required: true
+        type: string
+      target_sha:
+        description: Exact approved source SHA recorded in the signed beta
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: android-website-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: android-website-publish
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      TARGET_SHA: ${{ inputs.target_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.target_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: build-tools;34.0.0
+      - name: Validate all seven approved signed artifacts
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]{0,14}$ && "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git merge-base --is-ancestor "$TARGET_SHA" origin/main
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/build-android-beta.yml" and .head_branch == "main" and
+            .event == "workflow_dispatch" and .head_repository.full_name == $repo and .conclusion == "success"' >/dev/null
+          directory="$RUNNER_TEMP/website-android"
+          gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "android-beta-$TARGET_SHA" --dir "$directory"
+          manifest="$directory/beta-manifest.json"
+          inputs_sha="$(jq -er .build_inputs_sha256 "$manifest")"
+          bash scripts/android-release-provenance-check.sh --manifest "$manifest" --source-sha "$TARGET_SHA" \
+            --build-inputs-sha "$inputs_sha" "$directory/"*.apk
+          bash scripts/apk-release-check.sh --require-canonical-host "$directory/"*.apk
+          signer='490d5c3bae13abb212bfe2a33abac66e8387e623cc0ecd724c5fdd8ffb72245b'
+          declare -A keys=([taxnest-pos.apk]=pos [taxnest-fbr-pos.apk]=fbrpos [taxnest-di.apk]=di [taxnest-waiter.apk]=waiter [taxnest-rider.apk]=rider [taxnest-caller.apk]=caller [taxnest-caller-plus.apk]=caller_plus)
+          jq -e '.artifacts | length == 7 and ([.[].name] | unique | length == 7)' "$manifest" >/dev/null
+          jq -r '.artifacts[] | [.name,.version,.version_code,.sha256,.size] | @tsv' "$manifest" > "$directory/manifest-rows.tsv"
+          : > "$directory/activation-entries.jsonl"
+          while IFS=$'\t' read -r name version code sha256 size; do
+            [[ "$name" =~ ^taxnest-(pos|fbr-pos|di|waiter|rider|caller|caller-plus)\.apk$ ]]
+            app="${keys[$name]}"
+            [[ "$version" =~ ^[0-9]{1,2}\.[0-9]+\.[0-9]+$ && "$code" =~ ^[1-9][0-9]{0,9}$ && "$sha256" =~ ^[a-f0-9]{64}$ && "$size" =~ ^[1-9][0-9]{0,7}$ ]]
+            test "$(stat --format='%s' "$directory/$name")" = "$size"
+            test "$(sha256sum "$directory/$name" | cut -d ' ' -f1)" = "$sha256"
+            signer_info="$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$directory/$name")"
+            test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' <<<"$signer_info")" = 1
+            grep -Fx "Signer #1 certificate SHA-256 digest: $signer" <<<"$signer_info" >/dev/null
+            jq -nc --arg app "$app" --arg name "$name" --arg version "$version" --arg sha "$sha256" --argjson code "$code" --argjson size "$size" \
+              '{app:$app,name:$name,version:$version,sha256:$sha,code:$code,size:$size}' >> "$directory/activation-entries.jsonl"
+          done < "$directory/manifest-rows.tsv"
+          jq -s -e --arg source "$TARGET_SHA" --argjson run "$BUILD_RUN_ID" '
+            if length != 7 then error("incomplete seven-app manifest") else
+            {source_sha:$source,build_run_id:$run,apps:(map({key:.app,value:del(.app,.name)})|from_entries)} end
+          ' "$directory/activation-entries.jsonl" > "$directory/activate.json"
+      - name: Stage immutable APKs then activate one manifest
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/website-android"
+          api='https://taxnest.pk/api/download-publication/v2/android'
+          token() {
+            curl --fail --silent --show-error \
+              -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=taxnest-download-publication" | jq -er .value
+          }
+          jq -r '[.app,.name,.version,.code,.sha256] | @tsv' "$directory/activation-entries.jsonl" > "$directory/upload-rows.tsv"
+          while IFS=$'\t' read -r app name version code sha256; do
+            bearer="$(token)"
+            echo "::add-mask::$bearer"
+            curl --fail-with-body --silent --show-error --retry 3 --max-time 90 --request PUT \
+              -H "Authorization: Bearer $bearer" -H 'Content-Type: application/vnd.android.package-archive' -H 'Accept: application/json' \
+              -H "X-APK-SHA256: $sha256" -H "X-APK-Version: $version" -H "X-APK-Version-Code: $code" \
+              --data-binary "@$directory/$name" "$api/stage/$app" \
+              | jq -e --arg sha "$sha256" '.sha256 == $sha and (.status == "staged" or .status == "already_staged")' >/dev/null
+          done < "$directory/upload-rows.tsv"
+          bearer="$(token)"
+          echo "::add-mask::$bearer"
+          batch="$(curl --fail-with-body --silent --show-error --retry 3 --max-time 90 \
+            -H "Authorization: Bearer $bearer" -H 'Content-Type: application/json' -H 'Accept: application/json' \
+            --data-binary "@$directory/activate.json" "$api/activate" \
+            | jq -er 'select(.status == "published" or .status == "already_current") | .batch | select(test("^[a-f0-9]{64}$"))')"
+          while IFS=$'\t' read -r app name version code sha256; do
+            curl --fail --silent --show-error "https://taxnest.pk/api/app-version?app=$app" \
+              | jq -e --arg version "$version" --arg batch "$batch" \
+                '.ok and .latest == $version and (.apk_url|endswith("?batch="+$batch))' >/dev/null
+            downloaded="$(curl --fail --silent --show-error --max-time 90 "https://taxnest.pk/downloads/$name?batch=$batch" \
+              | sha256sum | cut -d ' ' -f1)"
+            test "$downloaded" = "$sha256"
+          done < "$directory/upload-rows.tsv"

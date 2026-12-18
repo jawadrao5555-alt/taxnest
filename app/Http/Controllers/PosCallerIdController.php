@@ -727,6 +727,14 @@ class PosCallerIdController extends Controller
         // Legacy phones (v1.0.0) koi ?build nahi bhejte — woh SAB notification
         // listener wali build hain, is liye param na ho to PLUS.
         $build = $request->query('build') === 'sim' ? 'sim' : 'plus';
+        $android = app(\App\Services\AndroidWebsiteRelease::class);
+        if ($snapshot = $android->snapshot()) {
+            $release = $android->resolved($build === 'sim' ? 'caller' : 'caller_plus', $snapshot);
+            return response()->json([
+                'ok' => true, 'build' => $build, 'latest' => $release['version'],
+                'apk_url' => \App\Support\TaxNestDownloads::apk('downloads/'.$release['filename']).'?batch='.$snapshot['batch'],
+            ])->header('Cache-Control', 'no-store');
+        }
 
         $latest = trim((string) SystemSetting::get(
             $build === 'sim' ? 'caller_app_latest_version' : 'caller_app_plus_latest_version',

@@ -270,6 +270,16 @@ Route::get('/api/app-version', function () {
     if (!isset($map[$app])) {
         return response()->json(['ok' => false, 'error' => 'unknown app'], 404);
     }
+    $android = app(\App\Services\AndroidWebsiteRelease::class);
+    $snapshot = $android->snapshot();
+    if ($snapshot !== null) {
+        $release = $android->resolved($app, $snapshot);
+
+        return response()->json([
+            'ok' => true, 'app' => $app, 'latest' => $release['version'],
+            'apk_url' => \App\Support\TaxNestDownloads::apk('downloads/'.$release['filename']).'?batch='.$snapshot['batch'],
+        ])->header('Cache-Control', 'no-store');
+    }
     $latest = trim((string) \App\Models\SystemSetting::get($map[$app]['setting'], ''));
     // Task 1413 — only advertise a version the HOSTED file actually contains,
     // so a setting flipped before the upload never nags phones into installing
@@ -284,6 +294,8 @@ Route::get('/api/app-version', function () {
         'apk_url'=> $apkUrl,
     ]);
 })->name('api.app-version');
+Route::get('/downloads/{apk}', [\App\Http\Controllers\AndroidWebsitePublicationController::class, 'download'])
+    ->whereIn('apk', array_column(\App\Support\TaxNestDownloads::ANDROID, 1))->withoutMiddleware($statelessMachine);
 Route::get('/download/agent', [\App\Http\Controllers\AgentManagementController::class, 'downloadAgent'])->name('public.agent.download');
 
 // Urdu tutorial video library (owner request, 2 Aug 2026) — public page,
@@ -3345,6 +3357,13 @@ Route::prefix('api/deployment-approval/v1')->middleware('throttle:30,1')->withou
     Route::post('/deploy-run', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'deployRun']);
     Route::post('/provenance/verify', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'provenance']);
     Route::post('/status', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'status']);
+});
+
+// Signed Android website releases only; not a native OTA or owner Relay route.
+Route::prefix('api/download-publication/v2/android')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
+    Route::put('/stage/{app}', [\App\Http\Controllers\AndroidWebsitePublicationController::class, 'stage'])
+        ->whereIn('app', array_keys(\App\Support\TaxNestDownloads::ANDROID));
+    Route::post('/activate', [\App\Http\Controllers\AndroidWebsitePublicationController::class, 'activate']);
 });
 
 // Owner-authorized read-only MCP reporting, isolated from Live Ops runner credentials.

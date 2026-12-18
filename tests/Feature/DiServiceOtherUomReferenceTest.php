@@ -78,14 +78,22 @@ class DiServiceOtherUomReferenceTest extends TestCase
         Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
     }
 
-    public function test_object_hs_mapping_is_unavailable_and_never_uses_the_general_catalogue(): void
+    public function test_empty_object_hs_mapping_does_not_trigger_general_catalogue(): void
     {
-        foreach (['{}', '{"0":{"uoM_ID":17,"description":"Others"}}'] as $object) {
-            [$refs, $company] = $this->fixture($object, [['uoM_ID' => 17, 'description' => 'Others']]);
-            $this->assertSame(['FBR references could not be verified. Keep the draft and retry the lookup before submitting.'],
-                $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
-            Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
-        }
+        $this->assertObjectHsMappingUnavailable('{}');
+    }
+
+    public function test_numeric_key_object_hs_mapping_does_not_supply_others(): void
+    {
+        $this->assertObjectHsMappingUnavailable('{"0":{"uoM_ID":17,"description":"Others"}}');
+    }
+
+    private function assertObjectHsMappingUnavailable(string $object): void
+    {
+        [$refs, $company] = $this->fixture($object, [['uoM_ID' => 17, 'description' => 'Others']]);
+        $this->assertSame(['FBR references could not be verified. Keep the draft and retry the lookup before submitting.'],
+            $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
+        Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
     }
 
     public function test_pre_fix_cached_empty_result_cannot_trigger_the_general_catalogue(): void

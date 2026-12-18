@@ -388,6 +388,179 @@ class FbrPosReportsBranchScopeTest extends TestCase
         $this->assertFileDoesNotExist($archive::file($pending->id));
     }
 
+    public function test_fbr_large_archive_runs_in_an_isolated_database_worker_and_resumes_at_checkpoint(): void
+    {
+        if (DB::connection()->getDriverName() !== 'sqlite' || !function_exists('proc_open')) {
+            $this->markTestSkipped('File-backed SQLite and subprocess support are required.');
+        }
+        $original = DB::getDefaultConnection();
+        $dir = sys_get_temp_dir().'/taxnest-fbr-report-'.bin2hex(random_bytes(12));
+        $this->assertTrue(mkdir($dir, 0700));
+        $database = $dir.'/report.sqlite';
+        $storage = $dir.'/storage';
+        $this->assertTrue(mkdir($storage, 0700));
+        try {
+            Schema::table('companies', function (Blueprint $table) {
+                $table->boolean('fbr_pos_enabled')->default(false);
+            });
+            Schema::table('fbr_pos_transactions', function (Blueprint $table) {
+                $table->unsignedBigInteger('created_by')->nullable();
+            });
+            DB::table('companies')->where('id', $this->companyId)->update([
+                'fbr_pos_enabled' => true, 'is_internal_account' => true,
+            ]);
+            (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+            Schema::create('jobs', function (Blueprint $table) {
+                $table->id();
+                $table->string('queue')->index();
+                $table->longText('payload');
+                $table->unsignedTinyInteger('attempts');
+                $table->unsignedInteger('reserved_at')->nullable();
+                $table->unsignedInteger('available_at');
+                $table->unsignedInteger('created_at');
+            });
+
+            $actor = $this->makeUser();
+            DB::table('fbr_pos_transactions')->delete();
+            $stamp = now()->toDateString().' 12:00:00';
+            $fixture = fn ($name, $tenant, $branch) => [
+                'company_id' => $tenant, 'branch_id' => $branch, 'invoice_number' => $name, 'created_at' => $stamp,
+                'status' => 'completed', 'payment_method' => 'cash', 'total_amount' => 1.25, 'tax_amount' => 0.25,
+            ];
+            for ($start = 1; $start <= 20501; $start += 100) {
+                $rows = [];
+                for ($n = $start; $n <= min($start + 99, 20501); $n++) {
+                    $rows[] = $fixture(sprintf('QUEUE-%05d', $n), $this->companyId, $this->mainBranchId);
+                }
+                DB::table('fbr_pos_transactions')->insert($rows);
+            }
+            DB::table('fbr_pos_transactions')->insert([
+                $fixture('DENIED-BRANCH', $this->companyId, $this->cityBranchId),
+                $fixture('DENIED-TENANT', $this->companyId + 1, $this->mainBranchId),
+            ]);
+            // The existing fixture uses in-memory SQLite. Copy the committed
+            // synthetic DB to the only file that the child worker can open.
+            DB::connection()->getPdo()->exec('VACUUM INTO '.DB::connection()->getPdo()->quote($database));
+            config([
+                'database.connections.archive_worker_test' => array_replace(config('database.connections.'.$original), [
+                    'database' => $database, 'url' => null,
+                ]),
+                'queue.default' => 'database',
+                'queue.connections.database.connection' => 'archive_worker_test',
+                'queue.connections.database.queue' => 'archive-proof',
+                'queue.connections.database.retry_after' => 360,
+                'queue.fbr_archive_background_capture' => true,
+                'filesystems.disks.local.root' => $storage,
+            ]);
+            DB::setDefaultConnection('archive_worker_test');
+            \Illuminate\Support\Facades\Storage::forgetDisk('local');
+            $this->actAs($actor, $this->mainBranchId);
+            // Route, validation and controller are real; synthetic series bypass
+            // company onboarding and heartbeat middleware (tested separately).
+            $this->withoutMiddleware();
+            $this->post(route('fbrpos.sales-archive.create'), [
+                'source' => 'fbr-sales', 'branch_id' => $this->mainBranchId,
+                'from' => now()->toDateString(), 'to' => now()->toDateString(),
+            ])->assertRedirect();
+
+            $archive = \App\Services\PosReconciliationArchive::class;
+            $report = DB::table($archive::TABLE)->sole();
+            $id = $report->id;
+            $this->assertSame('queued', $report->status);
+            $this->assertSame(1, DB::table('jobs')->count());
+            $disk = \Illuminate\Support\Facades\Storage::disk('local');
+            $disk->put($archive::directory($id).'/report.csv.tmp', 'unfinished capture checkpoint');
+
+            $this->runFbrArchiveProofWorker($dir, $database, $storage, 2);
+            $report = DB::table($archive::TABLE)->sole();
+            $this->assertSame('building', $report->status);
+            $this->assertSame(1000, (int) $report->completed_rows);
+            $firstPart = file_get_contents($archive::file($id, 1));
+            $this->assertIsString($firstPart);
+            $disk->put($archive::directory($id).'/part-2.csv.tmp', 'unfinished part checkpoint');
+
+            $this->runFbrArchiveProofWorker($dir, $database, $storage, 20);
+            $report = DB::table($archive::TABLE)->sole();
+            $this->assertSame('ready', $report->status);
+            $this->assertSame(20502, (int) $report->expected_rows); // 20,501 data rows + header.
+            $this->assertSame(20502, (int) $report->completed_rows);
+            $this->assertSame($firstPart, file_get_contents($archive::file($id, 1)));
+            $manifest = $this->getJson(route('fbrpos.sales-archive.manifest', $id))->assertOk()->json();
+            $parts = $manifest['parts'];
+            $this->assertCount(21, $parts);
+            $whole = file_get_contents($archive::file($id));
+            $rebuilt = '';
+            foreach ($parts as $part) {
+                $bytes = file_get_contents($archive::file($id, $part['part']));
+                $this->assertSame($part['sha256'], hash('sha256', $bytes));
+                $this->assertSame((int) $part['bytes'], strlen($bytes));
+                $rebuilt .= $bytes;
+            }
+            $this->assertSame($whole, $rebuilt);
+            $this->assertSame($report->sha256, hash('sha256', $whole));
+            preg_match_all('/\bQUEUE-[0-9]{5}\b/', $whole, $matches);
+            $this->assertSame(array_map(fn ($n) => sprintf('QUEUE-%05d', $n), range(1, 20501)), $matches[0]);
+            $this->assertStringNotContainsString('DENIED-', $whole);
+            $url = route('fbrpos.sales-archive.download', $id);
+            $range = $this->get($url, ['Range' => 'bytes=123-250', 'If-Range' => '"'.$report->sha256.'"'])
+                ->assertStatus(206)->assertHeader('Content-Range', 'bytes 123-250/'.strlen($whole));
+            ob_start();
+            try {
+                $range->baseResponse->sendContent();
+                $this->assertSame(substr($whole, 123, 128), ob_get_contents());
+            } finally {
+                ob_end_clean();
+            }
+        } finally {
+            \Illuminate\Support\Facades\Storage::forgetDisk('local');
+            DB::setDefaultConnection($original);
+            DB::purge('archive_worker_test');
+            \Illuminate\Support\Facades\File::deleteDirectory($dir);
+        }
+    }
+
+    private function runFbrArchiveProofWorker(string $dir, string $database, string $storage, int $jobs): void
+    {
+        $script = <<<'PHP'
+        require 'vendor/autoload.php';
+        $app = require 'bootstrap/app.php';
+        $app->loadEnvironmentFrom('.never-load-real-taxnest-env');
+        $app->useStoragePath($argv[1]);
+        $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+        $kernel->bootstrap();
+        config([
+            'database.default' => 'sqlite',
+            'database.connections.sqlite.database' => $argv[2],
+            'database.connections.sqlite.url' => null,
+            'queue.default' => 'database',
+            'queue.connections.database.connection' => 'sqlite',
+            'queue.connections.database.queue' => 'archive-proof',
+            'queue.connections.database.retry_after' => 360,
+            'queue.failed.driver' => 'null',
+            'filesystems.disks.local.root' => $argv[1],
+            'cache.default' => 'array',
+        ]);
+        if (app()->bound('currentCompanyId')) exit(98);
+        exit($kernel->call('queue:work', [
+            'connection' => 'database', '--queue' => 'archive-proof', '--sleep' => 0, '--tries' => 1,
+            '--max-jobs' => (int) $argv[3], '--max-time' => 90, '--timeout' => 75, '--stop-when-empty' => true,
+        ], new Symfony\Component\Console\Output\ConsoleOutput()));
+        PHP;
+        $env = array_fill_keys(array_keys(getenv()), false);
+        $env = array_replace($env, [
+            'APP_ENV' => 'testing', 'APP_KEY' => 'base64:'.base64_encode(str_repeat('t', 32)),
+            'APP_CONFIG_CACHE' => $dir.'/no-config-cache.php',
+            'APP_ROUTES_CACHE' => $dir.'/no-routes-cache.php',
+            'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $database, 'QUEUE_CONNECTION' => 'database',
+            'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'LOG_CHANNEL' => 'stderr', 'MAIL_MAILER' => 'array',
+        ]);
+        $process = new \Symfony\Component\Process\Process(
+            [PHP_BINARY, '-r', $script, $storage, $database, (string) $jobs], base_path(), $env, null, 105,
+        );
+        $process->mustRun();
+        $this->assertStringNotContainsString('FAIL', $process->getOutput());
+    }
+
     public function test_a_shop_without_branches_still_sees_every_bill(): void
     {
         DB::table('branches')->delete();

@@ -156,7 +156,7 @@ final class DiFbrReferences
 
     private function lookup(array $context, string $token, string $path, string $idKey, string $labelKey, array $query): ?array
     {
-        $key = 'di-fbr-ref:'.hash('sha256', json_encode([$context, $path, $query], JSON_THROW_ON_ERROR));
+        $key = 'di-fbr-ref:v2:'.hash('sha256', json_encode([$context, $path, $query], JSON_THROW_ON_ERROR));
         if (is_array($cached = Cache::get($key))) {
             return $cached;
         }
@@ -164,7 +164,9 @@ final class DiFbrReferences
         try {
             $response = Http::withToken($token)->acceptJson()->connectTimeout(2)->timeout(4)
                 ->withoutRedirecting()->get(self::URL.$path, $query);
-            $data = $response->successful() ? $response->json() : null;
+            // Associative decoding alone can turn {} or a numeric-key object into a list.
+            $data = $response->successful() && str_starts_with(ltrim($response->body()), '[')
+                ? $response->json() : null;
         } catch (\Illuminate\Http\Client\ConnectionException) {
             return null;
         }

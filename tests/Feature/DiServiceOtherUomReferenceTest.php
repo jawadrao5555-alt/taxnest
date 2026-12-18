@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 class DiServiceOtherUomReferenceTest extends TestCase
 {
-    private function fixture(array $hsUnits, array $general, int $hsStatus = 200): array
+    private function fixture(array|string $hsUnits, array|string $general, int $hsStatus = 200): array
     {
         config(['cache.default' => 'array']);
         Cache::flush();
@@ -21,8 +21,8 @@ class DiServiceOtherUomReferenceTest extends TestCase
         Http::fake(function (Request $request) use ($hsUnits, $general, $hsStatus) {
             $path = parse_url($request->url(), PHP_URL_PATH);
             return match ($path) {
-                '/pdi/v2/HS_UOM' => Http::response($hsUnits, $hsStatus),
-                '/pdi/v1/uom' => Http::response($general),
+                '/pdi/v2/HS_UOM' => Http::response($hsUnits, $hsStatus, ['Content-Type' => 'application/json']),
+                '/pdi/v1/uom' => Http::response($general, 200, ['Content-Type' => 'application/json']),
                 '/pdi/v1/provinces' => Http::response([['stateProvinceCode' => 1, 'stateProvinceDesc' => 'Punjab']]),
                 '/pdi/v1/transtypecode' => Http::response([['transaction_type_id' => 2, 'transaction_desc' => 'Services']]),
                 '/pdi/v2/SaleTypeToRate' => Http::response([['rate_id' => 3, 'rate_desc' => '5%']]),
@@ -76,6 +76,38 @@ class DiServiceOtherUomReferenceTest extends TestCase
         $this->assertSame(['FBR references could not be verified. Keep the draft and retry the lookup before submitting.'],
             $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
         Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
+    }
+
+    public function test_object_hs_mapping_is_unavailable_and_never_uses_the_general_catalogue(): void
+    {
+        foreach (['{}', '{"0":{"uoM_ID":17,"description":"Others"}}'] as $object) {
+            [$refs, $company] = $this->fixture($object, [['uoM_ID' => 17, 'description' => 'Others']]);
+            $this->assertSame(['FBR references could not be verified. Keep the draft and retry the lookup before submitting.'],
+                $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
+            Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
+        }
+    }
+
+    public function test_pre_fix_cached_empty_result_cannot_trigger_the_general_catalogue(): void
+    {
+        [$refs, $company] = $this->fixture('{}', [['uoM_ID' => 17, 'description' => 'Others']]);
+        $oldKey = 'di-fbr-ref:'.hash('sha256', json_encode([
+            [123, 'production', hash('sha256', 'local-fixture-token')],
+            'v2/HS_UOM', ['hs_code' => '9815.6000', 'annexure_id' => 3],
+        ], JSON_THROW_ON_ERROR));
+        Cache::put($oldKey, [], now()->addHour());
+
+        $this->assertSame(['FBR references could not be verified. Keep the draft and retry the lookup before submitting.'],
+            $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
+        Http::assertSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v2/HS_UOM');
+        Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_PATH) === '/pdi/v1/uom');
+    }
+
+    public function test_object_general_catalogue_cannot_supply_others_candidate(): void
+    {
+        [$refs, $company] = $this->fixture([], '{"0":{"uoM_ID":17,"description":"Others"}}');
+        $this->assertSame(['FBR references could not be verified. Keep the draft and retry the lookup before submitting.'],
+            $refs->errors($company, '2026-11-30', 'Punjab', $this->payload()));
     }
 
     public function test_missing_global_others_remains_blocked(): void

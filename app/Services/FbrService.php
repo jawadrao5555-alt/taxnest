@@ -327,7 +327,11 @@ class FbrService
             $taxRate = $money['taxRate'];
             $quantity = $money['quantity'];
             $valueSalesExcludingST = $money['valueSalesExcludingST'];
-            $retailPrice = $money['retailPrice'];
+            // Ordinary DI services have sale consideration, not a notified retail price.
+            // Keep the separate sale value, tax, and saved reference selections unchanged.
+            $ordinaryService = $special === null
+                && in_array(strtolower(trim($saleType)), ['services', 'services at standard rate'], true);
+            $retailPrice = $ordinaryService ? 0.0 : $money['retailPrice'];
             $salesTaxApplicable = $money['salesTaxApplicable'];
             $extraTaxVal = $money['extraTaxVal'];
             $furtherTax = $money['furtherTax'];

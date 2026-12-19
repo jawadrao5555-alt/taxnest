@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "05ce92538ea0b16b89f146b50ac99dae90a00654",
-  "reason": "Correct the production DI Islamabad buyer destination using FBR's province catalogue; keep the existing notice draft unpublished pending authorized Validate Only evidence."
+  "base": "74c7253ed4e8fc28073eedcd7498fdc799ae4a7a",
+  "reason": "Correct only the ordinary DI service retail-price field; no public announcement before provider verification."
 }

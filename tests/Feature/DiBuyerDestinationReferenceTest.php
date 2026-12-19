@@ -82,6 +82,13 @@ class DiBuyerDestinationReferenceTest extends TestCase
             ['stateProvinceCode' => 5, 'stateProvinceDesc' => 'CAPITAL TERRITORY'],
         ]);
         $invoice = $this->invoice();
+        $item = $invoice->items[0];
+        $item->price = 45000;
+        $item->mrp = 45000;
+        $item->tax = 2250;
+        $invoice->total_value_excluding_st = 45000;
+        $invoice->total_sales_tax = 2250;
+        $invoice->total_amount = 47250;
         $outbound = $service->buildPayload($invoice);
         $service->shouldReceive('sendDirectToFbr')->once()->withArgs(
             fn ($url, $token, $body, $id) => str_ends_with($url, '/validateinvoicedata')
@@ -104,7 +111,32 @@ class DiBuyerDestinationReferenceTest extends TestCase
         $this->assertSame('Services', $line['saleType']);
         $this->assertSame('ICTO TABLE I', $line['sroScheduleNo']);
         $this->assertSame('1(ii)(ii)(a)', $line['sroItemSerialNo']);
-        $this->assertSame(1050.0, $line['totalValues']);
+        $this->assertSame('5%', $line['rate']);
+        $this->assertSame('9815.6000', $line['hsCode']);
+        $this->assertSame('Others', $line['uoM']);
+        $this->assertSame(1.0, $line['quantity']);
+        $this->assertSame(0.0, $line['fixedNotifiedValueOrRetailPrice']);
+        $this->assertSame(45000.0, $line['valueSalesExcludingST']);
+        $this->assertSame(2250.0, $line['salesTaxApplicable']);
+        $this->assertSame(47250.0, $line['totalValues']);
+    }
+
+    public function test_third_schedule_notified_price_is_not_zeroed(): void
+    {
+        $invoice = $this->invoice();
+        $item = $invoice->items[0];
+        $item->schedule_type = '3rd_schedule';
+        $item->sale_type = '3rd Schedule Goods';
+        $item->hs_code = '2202.1010';
+        $item->quantity = 2;
+        $item->mrp = 1500;
+        $item->tax_rate = 18;
+
+        $line = (new FbrService)->buildPayload($invoice, localOnly: true)['items'][0];
+
+        $this->assertSame(3000.0, $line['fixedNotifiedValueOrRetailPrice']);
+        $this->assertSame(2000.0, $line['valueSalesExcludingST']);
+        $this->assertSame(540.0, $line['salesTaxApplicable']);
     }
 
     public function test_missing_ambiguous_or_malformed_catalogue_cannot_post_a_guessed_province(): void

@@ -1,6 +1,5 @@
 {
   "mode": "deferred",
-  "base": "c6a55c69e81d3684fc81113ecfc9be75ebe0fe05",
-  "reason": "Recover the already-merged DI sale type, SRO and serial fix across the verified two-commit production gap. Keep the Admin draft unpublished pending authorized invoice validation.",
-  "live_base": "347cc531a1fa275cae2e6bfd5e90c7ed45d49ada"
+  "base": "05ce92538ea0b16b89f146b50ac99dae90a00654",
+  "reason": "Correct the production DI Islamabad buyer destination using FBR's province catalogue; keep the existing notice draft unpublished pending authorized Validate Only evidence."
 }

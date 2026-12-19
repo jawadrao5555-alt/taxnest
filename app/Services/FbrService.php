@@ -664,7 +664,9 @@ class FbrService
 
             $rate = str_replace('%', '', $item['rate'] ?? '0');
             $valueExclST = floatval($item['valueSalesExcludingST'] ?? 0);
-            if (is_numeric($rate) && floatval($rate) == 5 && $valueExclST > 20000) {
+            // PRAL's 0079 check concerns electricity supply to retailers only.
+            if (strtolower(trim((string) ($item['saleType'] ?? ''))) === 'electricity supply to retailers'
+                && is_numeric($rate) && floatval($rate) == 5 && $valueExclST > 20000) {
                 $errors[] = ['code' => '0079', 'message' => "Item #{$sn}: Value exceeds PKR 20,000 - 5% rate is not allowed for values above this threshold."];
             }
 

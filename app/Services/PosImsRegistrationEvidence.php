@@ -171,7 +171,11 @@ final class PosImsRegistrationEvidence
             // No precedence on overlap. Avoid case-insensitive cross-scope
             // matches on MariaDB and fallback to Unknown on malformed rows.
             if ($matches->count() !== 1 || $row->fact !== $fact || $row->invoice_scope !== $invoiceScope
-                || ($feeOnly && $row->effective_until_utc === null)
+                // Historical reads may include imported rows; a current fee
+                // finding must follow the prospective writer's review order.
+                || ($feeOnly && ($row->effective_until_utc === null
+                    || $row->reviewed_at_utc < $binding->reviewed_at_utc
+                    || $row->effective_from_utc < $row->reviewed_at_utc))
                 || (int) $row->reviewed_by < 1 || trim((string) $row->authority_reference) === ''
                 || trim((string) $row->evidence_reference) === ''
                 || ! in_array($row->applicable, [true, false, 1, 0, '1', '0'], true)) {

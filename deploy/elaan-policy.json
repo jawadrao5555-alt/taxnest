@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "74c7253ed4e8fc28073eedcd7498fdc799ae4a7a",
-  "reason": "Correct only the ordinary DI service retail-price field; no public announcement before provider verification."
+  "base": "d58f693069024e02100ec250db96b4ae9e474fe9",
+  "reason": "Scope local DI 0079 to electricity; defer public announcement until provider verification."
 }

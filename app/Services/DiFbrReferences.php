@@ -86,6 +86,31 @@ final class DiFbrReferences
         return $options;
     }
 
+    /** Keep the official description verbatim; never use the numeric code on the wire. */
+    public function buyerDestinationLabel(Company $company, string $destination): ?string
+    {
+        $token = $this->fbr->resolveDiToken($company);
+        if ($token === '') {
+            return null;
+        }
+
+        $context = [$company->id, $company->fbr_environment, hash('sha256', $token)];
+        $provinces = $this->lookup($context, $token, 'v1/provinces',
+            'stateprovincecode', 'stateprovincedesc', []) ?? [];
+        $matches = [];
+        foreach ($provinces as $province) {
+            if ($this->fbr->normalizeProvince($province['label']) === $destination) {
+                $matches[$province['id']][$province['label']] = true;
+            }
+        }
+
+        if (count($matches) !== 1 || count($labels = reset($matches)) !== 1) {
+            return null;
+        }
+
+        return array_key_first($labels);
+    }
+
     public function errors(Company $company, string $date, string $province, array $payload): array
     {
         $rate = (string) ($payload['rate'] ?? '');

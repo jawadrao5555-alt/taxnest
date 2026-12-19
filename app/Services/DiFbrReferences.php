@@ -48,8 +48,12 @@ final class DiFbrReferences
         }
 
         $origin = $this->matchingId($provinces, fn ($label) => $this->fbr->normalizeProvince($label) === $province);
-        $saleType = $this->saleTypeKey($line['sale_type'] ?? '');
-        $type = $this->matchingId($types, fn ($label) => $this->saleTypeKey($label) === $saleType);
+        $sandbox = $company->fbr_environment === 'sandbox';
+        $saleType = $this->saleTypeKey($line['sale_type'] ?? '', $sandbox);
+        $type = $this->matchingId($types, fn ($label) => $this->saleTypeKey($label, $sandbox) === $saleType);
+        if (!$sandbox && !$type) {
+            $options['selected_sale_type_unconfirmed'] = true;
+        }
         if (!$origin || !$type) {
             return $options;
         }
@@ -91,6 +95,10 @@ final class DiFbrReferences
             'hs' => $payload['hsCode'] ?? '', 'sale_type' => $payload['saleType'] ?? '',
             'rate' => $rate, 'schedule' => $schedule,
         ]);
+
+        if ($options['selected_sale_type_unconfirmed'] ?? false) {
+            return ['The selected sale type is not uniquely confirmed by FBR. No alternative sale type was selected.'];
+        }
 
         if ($options['rates'] === null || $options['units'] === null
             || ($schedule !== '' && $options['schedules'] === null)
@@ -205,9 +213,12 @@ final class DiFbrReferences
         return count($ids) === 1 ? array_key_first($ids) : null;
     }
 
-    private function saleTypeKey(string $label): string
+    private function saleTypeKey(string $label, bool $sandbox): string
     {
         $label = strtolower(trim($label));
+        if (!$sandbox) {
+            return $label;
+        }
         return match ($label) {
             'goods at standard rate' => 'goods at standard rate (default)',
             'goods at zero rate', 'zero rated' => 'goods at zero-rate',

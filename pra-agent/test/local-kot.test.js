@@ -141,6 +141,91 @@ function hold(engine, orderId, orderType, withKot) {
     const heldEvent = (eng, orderId) => eng.eventStore.pending(100).find((e) => e.type === 'order.held' && String(e.payload.aggregate_id) === orderId);
     const printSettings = { print: { kot_printer: 'Kitchen-80', silent_print_enabled: true } };
 
+    // This batch saw both holds offline. While the first slip was blocked,
+    // the second hold reached the cloud and its local handoff window ended.
+    const wake = engineWith(printSettings);
+    wake.eventStore.now = () => clock;
+    hold(wake, 'blocked-slip', 'takeaway', true);
+    hold(wake, 'synced-later', 'takeaway', true);
+    let releaseFirst;
+    const printed = [];
+    const wakeDrain = drainLocalKotQueue(wake, { scope, deviceId: 'dev-1', now: () => clock,
+        printHtml: async html => {
+            printed.push(html.includes('L-blocked-slip') ? 'first' : 'second');
+            if (printed.length === 1) await new Promise(resolve => { releaseFirst = resolve; });
+            return { success: true };
+        },
+    });
+    wake.eventStore.markSent([heldEvent(wake, 'synced-later').id], {});
+    clock += 6 * 60 * 1000;
+    releaseFirst();
+    const finished = await wakeDrain;
+    assert.deepStrictEqual(printed, ['first'], 'a stale batch cannot print after cloud handoff');
+    assert.deepStrictEqual([finished.printed, finished.handed_back], [1, 1]);
+    const handoff = kotEvents(wake).filter(e => e.payload.data.order_id === 'synced-later');
+    assert.strictEqual(handoff.length, 1);
+    assert.strictEqual(handoff[0].payload.command_type, 'print.fail');
+    assert.strictEqual(handoff[0].payload.data.error, 'local_kot_handoff_timeout');
+    assert.strictEqual(handoff[0].payload.data.terminal, true);
+    wake.close();
+
+    // An overlapping drain failed the second slip and scheduled a retry.
+    // The original batch must not immediately bypass that new backoff.
+    const retries = engineWith(printSettings);
+    hold(retries, 'slow', 'takeaway', true);
+    hold(retries, 'retry', 'takeaway', true);
+    let releaseSlow;
+    let retryCount = 0;
+    const retryDeps = { scope, deviceId: 'dev-1', now: () => clock,
+        printHtml: async html => {
+            if (html.includes('L-slow')) {
+                await new Promise(resolve => { releaseSlow = resolve; });
+                return { success: true };
+            }
+            retryCount++;
+            return { success: retryCount > 1, error: 'offline' };
+        },
+    };
+    const slowDrain = drainLocalKotQueue(retries, retryDeps);
+    const secondDrain = await drainLocalKotQueue(retries, retryDeps);
+    assert.strictEqual(secondDrain.failed, 1);
+    releaseSlow();
+    await slowDrain;
+    assert.strictEqual(retryCount, 1, 'a stale batch cannot skip a newer retry timer');
+    assert.strictEqual(retries.snapshot().print_queue['kot:retry'].attempts, 1);
+    clock += 5000;
+    assert.strictEqual((await drainLocalKotQueue(retries, retryDeps)).printed, 1);
+    assert.strictEqual(retryCount, 2);
+    assert.strictEqual(kotEvents(retries).length, 2);
+    retries.close();
+
+    // A fresh settings snapshot can reassign a queue while a previous print
+    // is in progress. The next slip must respect the new machine assignment.
+    const routed = engineWith(printSettings);
+    hold(routed, 'pause-routing', 'takeaway', true);
+    hold(routed, 'changed-routing', 'takeaway', true);
+    const destinations = [];
+    const routeDeps = { scope, deviceId: 'dev-1', now: () => clock,
+        printHtml: async (_, printer) => {
+            destinations.push(printer);
+            if (destinations.length === 1) {
+                const payload = { settings: { print: { kot_printer: 'Kitchen-80', kot_printer_device: 'dev-2' } } };
+                routed.importSnapshot({ schema: 'local-core.snapshot.v1', revision: 2, scope,
+                    hash: crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'), payload });
+            }
+            return { success: true };
+        },
+    };
+    const rerouted = await drainLocalKotQueue(routed, routeDeps);
+    assert.deepStrictEqual(destinations, ['Kitchen-80'], 'do not print another machine’s slip');
+    assert.deepStrictEqual([rerouted.printed, rerouted.failed], [1, 1]);
+    assert.strictEqual(routed.snapshot().print_queue['kot:changed-routing'].status, 'queued');
+    routed.eventStore.markSent([heldEvent(routed, 'changed-routing').id], {});
+    clock += 5000;
+    assert.strictEqual((await drainLocalKotQueue(routed, routeDeps)).handed_back, 1);
+    assert.deepStrictEqual(destinations, ['Kitchen-80']);
+    routed.close();
+
     // 1) Successful print → ONE print.complete (kind kot, order_id, printed_at_ms) rides the outbox; never twice.
     const ackEng = engineWith(printSettings);
     hold(ackEng, 'o-ack', 'takeaway', true);

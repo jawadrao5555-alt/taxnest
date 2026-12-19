@@ -20,15 +20,58 @@ class FbrService
     private const IMS_POS_SANDBOX_URL = 'https://esp.fbr.gov.pk:8244/FBR/v1/api/Live/PostData';
     private const IMS_POS_PRODUCTION_URL = 'https://gw.fbr.gov.pk/imsp/v1/api/Live/PostData';
 
-    /**
-     * hs_code => [sale_type => mapping row], filled lazily by buildPayload().
-     * Instance-scoped on purpose: bulk callers reuse one service (so hundreds
-     * of invoices sharing a few HS codes cost a few queries, not hundreds),
-     * while a fresh service still sees an admin's mapping edits immediately.
-     *
-     * @var array<string, array<string, object>>
-     */
+    /** @var array<string, array<string, object>> */
     private array $hsMappingCache = [];
+
+    /**
+     * Only untouched lines may use an existing, complete HS reference.
+     * A saved partial pair or a deliberate clear must never be filled here.
+     */
+    private function mayUseConfiguredHsReference($item, string $hsCode, ?string $mappingType): bool
+    {
+        return $hsCode !== '' && $mappingType !== null && !$item->fbr_reference_checked
+            && (string) $item->sro_schedule_no === '' && (string) $item->serial_no === '';
+    }
+
+    private function preloadConfiguredHsReferences(array $codes): void
+    {
+        $missing = array_values(array_diff(array_unique($codes), array_keys($this->hsMappingCache)));
+        if ($missing === []) {
+            return;
+        }
+
+        try {
+            $rows = \Illuminate\Support\Facades\DB::table('hs_code_mappings')
+                ->whereIn('hs_code', $missing)
+                ->where('is_active', true)
+                ->where('sro_applicable', true)
+                ->orderBy('priority')
+                ->get();
+            foreach ($missing as $code) {
+                $this->hsMappingCache[$code] = [];
+            }
+            foreach ($rows as $row) {
+                $this->hsMappingCache[$row->hs_code][$row->sale_type] ??= $row;
+            }
+        } catch (\Exception $e) {
+            // Do not cache a failed lookup as the absence of a mapping.
+            Log::warning('HS mapping preload failed: '.$e->getMessage());
+        }
+    }
+
+    private function hsReferenceMappingType(string $saleType, ?array $special): ?string
+    {
+        if ($special !== null) {
+            return null;
+        }
+
+        return match (true) {
+            stripos($saleType, 'exempt') !== false => 'exempt',
+            stripos($saleType, '3rd Schedule') !== false => '3rd_schedule',
+            stripos($saleType, 'reduced') !== false => 'reduced',
+            default => null,
+        };
+    }
 
     /** Compatibility entry point: this method can only send to sandbox. */
     public function submitPosSandboxPayload(array $payload, string $sandboxToken, ?int $companyId = null): array
@@ -146,56 +189,6 @@ class FbrService
         return trim($text);
     }
 
-    private function getExemptSerialNo(?string $hsCode, ?string $fallback = ""): string
-    {
-        if (empty($hsCode)) return $fallback ?: "";
-
-        $clean = str_replace('.', '', $hsCode);
-        $chapter = intval(substr($clean, 0, 2));
-
-        $chapterSerialMap = [
-            1 => '1', 2 => '2', 3 => '3', 4 => '4', 5 => '5',
-            6 => '6', 7 => '7', 8 => '8', 9 => '9', 10 => '163',
-            11 => '11', 12 => '12', 13 => '13', 14 => '14', 15 => '15',
-            16 => '16', 17 => '17', 19 => '18', 20 => '19', 21 => '20',
-            22 => '21', 23 => '22', 24 => '23', 25 => '24', 27 => '25',
-            28 => '25', 29 => '25', 30 => '26', 31 => '168',
-            32 => '28', 33 => '29', 34 => '30', 35 => '31',
-            36 => '32', 37 => '33', 38 => '25', 39 => '34',
-            40 => '35', 41 => '36', 42 => '37', 43 => '38',
-            44 => '39', 47 => '40', 48 => '41', 49 => '42',
-            50 => '43', 51 => '44', 52 => '45', 53 => '46',
-            54 => '47', 55 => '48', 56 => '49', 57 => '50',
-            58 => '51', 59 => '52', 60 => '53', 61 => '54',
-            62 => '55', 63 => '56', 64 => '57', 65 => '58',
-            68 => '59', 69 => '60', 70 => '61', 71 => '62',
-            72 => '63', 73 => '64', 76 => '65', 82 => '66',
-            84 => '67', 85 => '68', 87 => '69', 90 => '70',
-            94 => '71', 96 => '72', 97 => '73',
-        ];
-
-        $hsSpecificMap = [
-            '10051000' => '163',
-            '31021000' => '168',
-            '31051000' => '51',
-            '31053000' => '51',
-            '38089210' => '133',
-            '29302020' => '100',
-            '28332940' => '25',
-            '28401900' => '25',
-        ];
-
-        if (isset($hsSpecificMap[$clean])) {
-            return $hsSpecificMap[$clean];
-        }
-
-        if (isset($chapterSerialMap[$chapter])) {
-            return $chapterSerialMap[$chapter];
-        }
-
-        return $fallback ?: "";
-    }
-
     /**
      * FBR-valid UoM list for an HS code (DI reference API pdi/v2/HS_UOM), cached 7 days.
      * FBR rejects a submission with error 0099 when an item's uoM string is not in this
@@ -311,62 +304,25 @@ class FbrService
 
         $invoiceType = $invoice->document_type ?? "Sale Invoice";
 
-        $allHsCodes = $invoice->items->pluck('hs_code')->filter()->unique()->values()->toArray();
-        $preloadedMappings = [];
-        if (!empty($allHsCodes)) {
-            // Only look up codes this instance has not seen yet. Building one
-            // payload is a single query either way, but bulk callers (batch
-            // review, bulk submit) reuse one FbrService for hundreds of
-            // invoices that repeat the same handful of HS codes.
-            $missing = [];
-            foreach ($allHsCodes as $hs) {
-                if (!array_key_exists((string) $hs, $this->hsMappingCache)) {
-                    $missing[] = $hs;
-                }
-            }
-
-            if (!empty($missing)) {
-                try {
-                    $dbMappings = \Illuminate\Support\Facades\DB::table('hs_code_mappings')
-                        ->whereIn('hs_code', $missing)
-                        ->where('is_active', true)
-                        ->where('sro_applicable', true)
-                        ->orderBy('priority')
-                        ->get();
-                    foreach ($missing as $hs) {
-                        $this->hsMappingCache[(string) $hs] = [];
-                    }
-                    foreach ($dbMappings as $m) {
-                        $hs = (string) $m->hs_code;
-                        if (!isset($this->hsMappingCache[$hs][$m->sale_type])) {
-                            $this->hsMappingCache[$hs][$m->sale_type] = $m;
-                        }
-                    }
-                } catch (\Exception $e) {
-                    // A failed lookup must not be remembered as "no mapping".
-                    foreach ($missing as $hs) {
-                        unset($this->hsMappingCache[(string) $hs]);
-                    }
-                    \Illuminate\Support\Facades\Log::warning('HS mapping preload failed: ' . $e->getMessage());
-                }
-            }
-
-            foreach ($allHsCodes as $hs) {
-                foreach ($this->hsMappingCache[(string) $hs] ?? [] as $saleType => $m) {
-                    $preloadedMappings[$hs . '|' . $saleType] = $m;
-                }
+        $lookupCodes = [];
+        foreach ($invoice->items as $item) {
+            $scheduleType = $item->schedule_type ?? 'standard';
+            $saleType = filled($item->sale_type) ? (string) $item->sale_type : ScheduleEngine::mapSaleType($scheduleType);
+            $mappingType = $this->hsReferenceMappingType($saleType, DiSpecialTax::rule($scheduleType));
+            $hsCode = (string) ($item->hs_code ?? '');
+            if ($this->mayUseConfiguredHsReference($item, $hsCode, $mappingType)) {
+                $lookupCodes[] = $hsCode;
             }
         }
+        $this->preloadConfiguredHsReferences($lookupCodes);
 
         $items = [];
         foreach ($invoice->items as $item) {
             $scheduleType = $item->schedule_type ?? 'standard';
             $special = DiSpecialTax::rule($scheduleType);
-            $rawSaleType = $item->sale_type ?: ScheduleEngine::mapSaleType($scheduleType);
-            $is3rdSchedule = stripos($rawSaleType, '3rd Schedule') !== false;
-            $isExempt = stripos($rawSaleType, 'exempt') !== false;
-            $isReduced = stripos($rawSaleType, 'reduced') !== false;
-            $saleTypeNormalized = $this->normalizeSaleType($rawSaleType, $env);
+            $saleType = filled($item->sale_type) ? (string) $item->sale_type : ScheduleEngine::mapSaleType($scheduleType);
+            $isExempt = stripos($saleType, 'exempt') !== false;
+            $isReduced = stripos($saleType, 'reduced') !== false;
             $money = DiInvoiceMath::line($item);
             $taxRate = $money['taxRate'];
             $quantity = $money['quantity'];
@@ -404,7 +360,7 @@ class FbrService
                 "discount" => (float) round($discount, 2),
                 "extraTax" => $isReduced && (float) $extraTaxVal === 0.0 ? "" : (float) round(floatval($extraTaxVal), 2),
                 "quantity" => (float) round($quantity, 4),
-                "saleType" => $saleTypeNormalized,
+                "saleType" => $saleType,
                 "fedPayable" => (float) round($fedPayable, 2),
                 "furtherTax" => (float) round($furtherTax, 2),
                 "totalValues" => (float) round($totalValues, 2),
@@ -415,71 +371,17 @@ class FbrService
                 "fixedNotifiedValueOrRetailPrice" => (float) round($retailPrice, 2),
             ];
 
-            $needsSro = ($is3rdSchedule && $taxRate < 18) || $isExempt || $isReduced;
-            if ($special) {
-                $itemPayload['sroScheduleNo'] = $special['schedule'];
-                $itemPayload['sroItemSerialNo'] = $special['serial'];
-            } elseif ($servicePair) {
-                // A service concession may carry a selected ICTO reference.
-                // Preserve the exact selected pair; referenceSelectionErrors verifies it.
-                $itemPayload['sroScheduleNo'] = trim((string) $item->sro_schedule_no);
-                $itemPayload['sroItemSerialNo'] = trim((string) $item->serial_no);
-            } elseif ($item->fbr_reference_checked) {
-                // Validate the exact selected pair before sending. Static or
-                // learned mappings would silently change its meaning.
-                if ($needsSro || filled($item->sro_schedule_no) || filled($item->serial_no)) {
-                    $itemPayload['sroScheduleNo'] = trim((string) $item->sro_schedule_no);
-                    $itemPayload['sroItemSerialNo'] = trim((string) $item->serial_no);
+            // Saved selections are authoritative; a partial pair stays partial.
+            if ($special || $item->fbr_reference_checked || (string) $item->sro_schedule_no !== '' || (string) $item->serial_no !== '') {
+                $itemPayload['sroScheduleNo'] = (string) $item->sro_schedule_no;
+                $itemPayload['sroItemSerialNo'] = (string) $item->serial_no;
+            } else {
+                $mappingType = $this->hsReferenceMappingType($saleType, $special);
+                $mapping = $this->hsMappingCache[$hsCode][$mappingType] ?? null;
+                if ($mapping && filled($mapping->sro_number) && filled($mapping->serial_number_value)) {
+                    $itemPayload['sroScheduleNo'] = (string) $mapping->sro_number;
+                    $itemPayload['sroItemSerialNo'] = (string) $mapping->serial_number_value;
                 }
-            } elseif ($needsSro) {
-                $sroValue = $item->sro_schedule_no ?? "";
-                $serialNo = $item->serial_no ?? "";
-
-                $dbSroMapping = null;
-                $saleTypeForLookup = $isExempt ? 'exempt' : ($is3rdSchedule ? '3rd_schedule' : ($isReduced ? 'reduced' : null));
-                if ($saleTypeForLookup && $hsCode) {
-                    $lookupKey = trim($hsCode) . '|' . $saleTypeForLookup;
-                    $dbSroMapping = $preloadedMappings[$lookupKey] ?? null;
-                }
-
-                if (!$dbSroMapping && $saleTypeForLookup && $hsCode && config('features.enable_hs_mapping_manager', false)) {
-                    \Illuminate\Support\Facades\Log::warning("HS mapping missing", [
-                        'invoice_id' => $invoice->id,
-                        'hs_code' => $hsCode,
-                        'sale_type' => $saleTypeForLookup,
-                        'company_id' => $invoice->company_id ?? null,
-                        'fallback' => 'static_chapter_map',
-                    ]);
-                }
-
-                if ($env === 'sandbox' && $isReduced && ($sroValue !== '' || $serialNo !== '')) {
-                    // DSI has two independent lists. Only a matching HS rule can complete a partial pair.
-                    $mappedSro = trim((string) ($dbSroMapping->sro_number ?? ''));
-                    $mappedSerial = trim((string) ($dbSroMapping->serial_number_value ?? ''));
-                    if ($mappedSro !== '' && $mappedSerial !== ''
-                        && ($sroValue === '' || $sroValue === $mappedSro)
-                        && ($serialNo === '' || $serialNo === $mappedSerial)) {
-                        $sroValue = $mappedSro;
-                        $serialNo = $mappedSerial;
-                    }
-                } elseif ($dbSroMapping && $dbSroMapping->sro_number) {
-                    $sroValue = $dbSroMapping->sro_number;
-                    $serialNo = $dbSroMapping->serial_number_value ?? $serialNo;
-                } elseif ($isExempt) {
-                    $sroValue = '6th Schd Table I';
-                    $serialNo = $this->getExemptSerialNo($hsCode, $item->serial_no);
-                } elseif ($is3rdSchedule || stripos($sroValue, '3rd schedule') !== false) {
-                    $sroValue = '3rd Schedule goods';
-                    $serialNo = $item->serial_no ?? "51";
-                } elseif (stripos($sroValue, 'zero') !== false || stripos($sroValue, '5th') !== false) {
-                    $sroValue = '5th Schedule';
-                    $serialNo = $item->serial_no ?? "";
-                } elseif (stripos($sroValue, '8th') !== false || $isReduced) {
-                    $sroValue = 'EIGHTH SCHEDULE Table 1';
-                    $serialNo = $item->serial_no ?: "1";
-                }
-                $itemPayload["sroScheduleNo"] = $sroValue;
-                $itemPayload["sroItemSerialNo"] = $serialNo;
             }
 
             if ($item->petroleum_levy && $item->petroleum_levy > 0) {
@@ -960,101 +862,6 @@ class FbrService
         if ($normalized) return $normalized;
 
         return $uom;
-    }
-
-    private function normalizeSaleType(string $saleType, string $env = 'production'): string
-    {
-        $sandboxMap = [
-            'goods at standard rate' => 'Goods at standard rate',
-            'goods at standard rate (default)' => 'Goods at standard rate (default)',
-            'goods at standard rate (fmcg)' => 'Goods at standard rate (FMCG)',
-            'goods at standard rate (cng)' => 'Goods at standard rate (CNG)',
-            'goods at standard rate (wholesale)' => 'Goods at standard rate (wholesale)',
-            'goods at standard rate (retail)' => 'Goods at standard rate (retail)',
-            'cement /concrete block' => 'Cement /Concrete Block',
-            'cement/concrete block' => 'Cement /Concrete Block',
-            '3rd schedule (taxable)' => '3rd Schedule Goods',
-            '3rd schedule goods' => '3rd Schedule Goods',
-            'goods under 3rd schedule' => '3rd Schedule Goods',
-            'goods at zero rate' => 'Zero Rated',
-            'zero rated' => 'Zero Rated',
-            'goods exempt' => 'Exempt',
-            'exempt' => 'Exempt',
-            'exempt goods' => 'Exempt goods',
-            'goods at reduced rate' => 'Goods at Reduced Rate',
-            'export of goods' => 'Export',
-            'export' => 'Export',
-            'services at standard rate' => 'Services',
-            'services' => 'Services',
-            'steel melting and re-rolling' => 'Steel melting and re-rolling',
-            'ship breaking' => 'Ship breaking',
-            'cotton ginners' => 'Cotton Ginners',
-            'telecommunication services' => 'Telecommunication services',
-            'toll manufacturing' => 'Toll Manufacturing',
-            'petroleum products' => 'Petroleum Products',
-            'electricity supply to retailers' => 'Electricity Supply to Retailers',
-            'gas to cng stations' => 'Gas to CNG stations',
-            'mobile phones' => 'Mobile Phones',
-            'processing/ conversion of goods' => 'Processing/ Conversion of Goods',
-            'processing/conversion of goods' => 'Processing/ Conversion of Goods',
-            'goods (fed in st mode)' => 'Goods (FED in ST Mode)',
-            'services (fed in st mode)' => 'Services (FED in ST Mode)',
-            'electric vehicle' => 'Electric Vehicle',
-            'potassium chlorate' => 'Potassium Chlorate',
-            'cng sales' => 'CNG Sales',
-            'goods as per sro.297(|)/2023' => 'Goods as per SRO.297(|)/2023',
-            'non-adjustable supplies' => 'Non-Adjustable Supplies',
-        ];
-
-        $productionMap = [
-            'goods at standard rate' => 'Goods at standard rate (default)',
-            'goods at standard rate (default)' => 'Goods at standard rate (default)',
-            'goods at standard rate (fmcg)' => 'Goods at standard rate (default)',
-            'goods at standard rate (cng)' => 'Goods at standard rate (default)',
-            'goods at standard rate (wholesale)' => 'Goods at standard rate (default)',
-            'goods at standard rate (retail)' => 'Goods at standard rate (default)',
-            'cement /concrete block' => 'Cement/Concrete Block',
-            'cement/concrete block' => 'Cement/Concrete Block',
-            '3rd schedule (taxable)' => '3rd Schedule Goods',
-            '3rd schedule goods' => '3rd Schedule Goods',
-            'goods under 3rd schedule' => '3rd Schedule Goods',
-            'goods at zero rate' => 'Goods at zero rate',
-            'zero rated' => 'Goods at zero rate',
-            'goods exempt' => 'Exempt goods',
-            'exempt' => 'Exempt goods',
-            'exempt goods' => 'Exempt goods',
-            'goods at reduced rate' => 'Goods at Reduced Rate',
-            'export of goods' => 'Export of goods',
-            'export' => 'Export of goods',
-            'services at standard rate' => 'Services at standard rate',
-            'services' => 'Services at standard rate',
-            'steel melting and re-rolling' => 'Steel melting and re-rolling',
-            'ship breaking' => 'Ship breaking',
-            'cotton ginners' => 'Cotton Ginners',
-            'telecommunication services' => 'Telecommunication services',
-            'toll manufacturing' => 'Toll Manufacturing',
-            'petroleum products' => 'Petroleum Products',
-            'electricity supply to retailers' => 'Electricity Supply to Retailers',
-            'gas to cng stations' => 'Gas to CNG stations',
-            'mobile phones' => 'Mobile Phones',
-            'processing/ conversion of goods' => 'Processing/ Conversion of Goods',
-            'processing/conversion of goods' => 'Processing/ Conversion of Goods',
-            'goods (fed in st mode)' => 'Goods (FED in ST Mode)',
-            'services (fed in st mode)' => 'Services (FED in ST Mode)',
-            'electric vehicle' => 'Electric Vehicle',
-            'potassium chlorate' => 'Potassium Chlorate',
-            'cng sales' => 'CNG Sales',
-            'goods as per sro.297(|)/2023' => 'Goods as per SRO.297(|)/2023',
-            'non-adjustable supplies' => 'Non-Adjustable Supplies',
-        ];
-
-        $map = ($env === 'production') ? $productionMap : $sandboxMap;
-        $normalized = $map[strtolower(trim($saleType))] ?? null;
-        if ($normalized) {
-            return $normalized;
-        }
-
-        return $saleType;
     }
 
     private function resolveInvoiceRefNo($invoice): string
@@ -1994,17 +1801,28 @@ class FbrService
         $errors = [];
         foreach ($invoice->items->values() as $index => $item) {
             $special = DiSpecialTax::rule($item->schedule_type);
-            $servicePair = $item->schedule_type === 'services'
-                && (filled($item->sro_schedule_no) || filled($item->serial_no));
-            if ($servicePair && (!filled($item->sro_schedule_no) || !filled($item->serial_no))) {
-                $errors[] = 'Item '.($index + 1).': Select both the service Schedule/SRO and item serial.';
+            $row = $payload['items'][$index];
+            $number = $index + 1;
+            $schedule = trim((string) ($row['sroScheduleNo'] ?? ''));
+            $serial = trim((string) ($row['sroItemSerialNo'] ?? ''));
+            $type = (string) ($row['saleType'] ?? '');
+            $reduced = $item->schedule_type === 'reduced' || stripos($type, 'reduced') !== false;
+            $exempt = $item->schedule_type === 'exempt' || stripos($type, 'exempt') !== false;
+            $servicePair = $item->schedule_type === 'services' && ($schedule !== '' || $serial !== '');
+            if ($special && (strcasecmp($type, $special['sale_type']) !== 0
+                || $schedule !== $special['schedule'] || $serial !== $special['serial'])) {
+                $errors[] = "Item $number: Saved sale type, Schedule/SRO or serial conflicts with the selected regulated treatment. Review the line before sending.";
+                continue;
+            }
+            if (!$special && (($schedule === '' && ($serial !== '' || $reduced || $exempt))
+                || ($serial === '' && ($servicePair || $reduced)))) {
+                $errors[] = "Item $number: Enter the required Schedule/SRO and serial for this sale type. TaxNest did not substitute a reference.";
                 continue;
             }
             if (!$special && !$item->fbr_reference_checked && !$servicePair) {
                 continue;
             }
             $date = \Illuminate\Support\Carbon::parse($payload['invoiceDate'])->toDateString();
-            $row = $payload['items'][$index];
             if ($special && ($date < '2026-07-01'
                 || ($payload['invoiceType'] ?? '') !== 'Sale Invoice'
                 || !DiSpecialTax::matchesHs($special, $row['hsCode'] ?? null)

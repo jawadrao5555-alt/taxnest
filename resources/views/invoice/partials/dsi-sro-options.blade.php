@@ -50,6 +50,18 @@
         };
     })();
 
+    window.diManualSroInput = (input, item, field, committed = false) => {
+        if (window.diSpecialTax.getRule(item)) return;
+        const raw = input.value;
+        const candidate = committed ? raw.trim() : raw;
+        const exact = candidate === '' ? null
+            : Array.from(input.list?.options ?? []).find(option => option.value === candidate);
+        const value = exact ? exact.value : raw;
+        if (value !== raw) input.value = value;
+        item[field] = value;
+        item.fbr_reference_checked = true;
+    };
+
     window.diProductProfileCheck = () => {
         let key = '';
         let sequence = 0;

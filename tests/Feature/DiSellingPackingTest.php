@@ -174,12 +174,12 @@ class DiSellingPackingTest extends TestCase
             $invoice->company->fbr_environment = 'production';
             $production = $service->buildPayload($invoice, true);
             $this->assertArrayNotHasKey('scenarioId', $production);
-            $expectedProductionLine = $payload['items'][0];
             if ($scenario === 'SN021') {
-                $this->assertSame('Cement /Concrete Block', $expectedProductionLine['saleType']);
-                $expectedProductionLine['saleType'] = 'Cement/Concrete Block';
+                $this->assertSame('Cement /Concrete Block', $item->sale_type);
             }
-            $this->assertSame([$expectedProductionLine], $production['items']);
+            $this->assertSame($item->sale_type, $payload['items'][0]['saleType']);
+            $this->assertSame($item->sale_type, $production['items'][0]['saleType']);
+            $this->assertSame($payload['items'], $production['items']);
 
             $html = view('invoice.pdf-bw', InvoicePdfService::buildData($invoice))->render();
             $this->assertStringContainsString($rateLabel, $html);

@@ -78,6 +78,17 @@ final class DiSpecialTax
                 throw ValidationException::withMessages(["items.$index.schedule_type" => $error]);
             }
 
+            // A regulated selection specifies its own reference. Reject an
+            // explicit conflicting value instead of silently replacing it.
+            foreach (['sro_schedule_no' => 'schedule', 'serial_no' => 'serial'] as $field => $key) {
+                $supplied = trim((string) ($item[$field] ?? ''));
+                if ($supplied !== '' && $supplied !== $rule[$key]) {
+                    throw ValidationException::withMessages([
+                        "items.$index.$field" => 'The entered reference does not match the selected regulated treatment.',
+                    ]);
+                }
+            }
+
             $item['tax_rate'] = $rule['percentage'];
             $item['sro_schedule_no'] = $rule['schedule'] ?: null;
             $item['serial_no'] = $rule['serial'] ?: null;

@@ -27,6 +27,7 @@ final class HrPolicySettings
             'grace_minutes' => ['required', 'integer', 'min:0', 'max:1440'],
             'absent_after_minutes' => ['required', 'integer', 'gte:grace_minutes', 'max:1440'],
             'annual_leave_days' => ['required', 'integer', 'min:0', 'max:366'],
+            'emergency_leave_days' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:366'],
             'manual_field_duty' => ['sometimes', 'boolean'],
         ])->validate();
 
@@ -44,6 +45,11 @@ final class HrPolicySettings
                 'absent_after_minutes' => (int) $data['absent_after_minutes'],
                 'annual_leave_days' => (int) $data['annual_leave_days'],
             ]);
+            // A blank/omitted allowance inherits the effective policy. Zero explicitly
+            // makes the emergency allowance unavailable without consuming annual days.
+            if (isset($data['emergency_leave_days']) && $data['emergency_leave_days'] !== '') {
+                $rules['emergency_leave_days'] = (int) $data['emergency_leave_days'];
+            }
             if (array_key_exists('manual_field_duty', $data)) {
                 $rules['manual_field_duty'] = (bool) $data['manual_field_duty'];
             }

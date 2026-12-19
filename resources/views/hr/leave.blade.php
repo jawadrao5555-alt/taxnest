@@ -7,7 +7,13 @@
         <section aria-labelledby="new-leave-title">
             <h2 id="new-leave-title">Request leave</h2>
             @if ($balance)
-                <p>{{ $balance['year'] }} annual leave balance: {{ $balance['remaining'] }} calendar days.</p>
+                <p>{{ $balance['year'] }} annual leave balance: {{ $balance['remaining'] }} calendar day{{ $balance['remaining'] == 1 ? '' : 's' }}.</p>
+                @if ($balance['emergency_remaining'] !== null)
+                    <p>{{ $balance['year'] }} emergency leave balance: {{ $balance['emergency_remaining'] }} calendar day{{ $balance['emergency_remaining'] == 1 ? '' : 's' }}.</p>
+                @else
+                    <p>Emergency requests count against annual leave under your current policy.</p>
+                @endif
+                <p>Pending paid leave: {{ $balance['pending'] }} day{{ $balance['pending'] == 1 ? '' : 's' }} ({{ $balance['emergency_pending'] }} marked emergency). Balances change on approval under the policy in force when leave starts.</p>
                 <form method="POST" action="{{ route('hr.leave.store', ['organization' => $workspace->id]) }}">
                     @csrf
                     <input type="hidden" name="request_key" value="{{ old('request_key', \Illuminate\Support\Str::uuid()) }}">

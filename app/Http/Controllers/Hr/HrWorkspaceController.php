@@ -55,16 +55,28 @@ final class HrWorkspaceController extends Controller
         return view('hr.workspace', compact('membership', 'allows', 'employees', 'members', 'shifts', 'ownOnly', 'from', 'to', 'attendance', 'today', 'actor', 'requestableShifts'));
     }
 
+    private function employeeInput(Request $request): array
+    {
+        // Only accept the optional identifier in the request body. Remove it
+        // before validation so a redirect never flashes it to the session.
+        $body = $request->isJson() ? $request->json() : $request->request;
+        $request->query->remove('cnic');
+        $input = $request->all();
+        $body->remove('cnic');
+
+        return $input;
+    }
+
     public function createEmployee(Request $request, int $organization)
     {
-        $this->directory->create($organization, (int) auth('hr')->id(), $request->all());
+        $this->directory->create($organization, (int) auth('hr')->id(), $this->employeeInput($request));
 
         return redirect()->route('hr.organizations.show', compact('organization'))->with('status', 'Employee created.');
     }
 
     public function updateEmployee(Request $request, int $organization, int $employee)
     {
-        $this->directory->update($organization, (int) auth('hr')->id(), $employee, $request->all());
+        $this->directory->update($organization, (int) auth('hr')->id(), $employee, $this->employeeInput($request));
 
         return redirect()->route('hr.organizations.show', compact('organization'))->with('status', 'Employee updated.');
     }

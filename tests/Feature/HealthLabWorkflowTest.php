@@ -1437,6 +1437,47 @@ class HealthLabWorkflowTest extends TestCase
         $this->assertDatabaseCount('health_lab_report_preset_versions', 2);
     }
 
+    public function test_lab_report_requires_its_patient_and_the_verified_items_own_current_specimen(): void
+    {
+        $company = $this->makeWorkspace('lab', 'LAB-REPORT-LINK');
+        $owner = $this->staff($company, HealthAccessService::ROLE_OWNER);
+        $patient = $this->patient($company, 'REPORT-001');
+        $otherPatient = $this->patient($company, 'REPORT-002');
+        $foreign = $this->patient($this->makeWorkspace('lab', 'LAB-OTHER-LINK'), 'REPORT-001');
+        $this->actingAs($owner, 'health');
+        $this->operationsOrder($owner, $patient, now()->toDateTimeString(), verified: true);
+        $this->operationsOrder($owner, $otherPatient, now()->toDateTimeString(), verified: true);
+        $order = HealthLabOrder::query()->where('health_patient_id', $patient->id)->sole();
+        $other = HealthLabOrder::query()->where('health_patient_id', $otherPatient->id)->sole();
+        $item = $order->items()->sole();
+        $specimen = $item->specimens()->firstOrFail();
+        $result = $item->results()->whereNotNull('verified_at')->sole();
+        $report = route('health.lab.orders.report', $order);
+        $exports = fn () => DB::table('health_audit_events')->where('company_id', $company->id)
+            ->where('event', 'lab.report_opened')->where('entity_id', $order->id)->count();
+        // The fixture includes a newer draft. The previous verified version remains printable.
+        $this->get($report)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $count = $exports();
+
+        // Simulate inconsistent retained links. No fallback to a different sample or patient.
+        $saved = DB::table('health_lab_results')->where('id', $result->id);
+        $saved->update(['health_lab_specimen_id' => $other->items()->sole()->specimens()->firstOrFail()->id]);
+        $this->getJson($report)->assertNotFound();
+        $saved->update(['health_lab_specimen_id' => $specimen->id]);
+        DB::table('health_lab_specimens')->where('id', $specimen->id)->update(['transport_sent_at' => now()]);
+        $this->getJson($report)->assertNotFound();
+        DB::table('health_lab_specimens')->where('id', $specimen->id)->update(['transport_received_at' => now()]);
+        DB::table('health_lab_orders')->where('id', $order->id)->update(['health_patient_id' => $foreign->id]);
+        $this->getJson($report)->assertNotFound()->assertDontSee($foreign->name);
+        $this->getJson(route('health.lab.orders.show', $order))->assertNotFound();
+        $this->assertSame($count, $exports());
+
+        DB::table('health_lab_orders')->where('id', $order->id)->update(['health_patient_id' => $patient->id]);
+        $this->get($report)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertSame($count + 1, $exports());
+        $this->assertSame('Synthetic result text', $result->fresh()->value);
+    }
+
     private function makeWorkspace(string $type, string $name, array $modules = ['lab', 'accounts']): Company
     {
         $company = Company::create([

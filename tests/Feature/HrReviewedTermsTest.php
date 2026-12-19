@@ -64,6 +64,22 @@ final class HrReviewedTermsTest extends TestCase
         $service->revoke($site->id, $id);
         $service->revoke($site->id, $id);
         $this->assertDatabaseHas('hr_paid_access_terms', ['id'=>$id, 'enabled'=>false]);
+        // A repeat of an earlier review after withdrawal is correlation only.
+        // It must not reactivate the term, opt in the workspace or duplicate an audit.
+        $withdrawn = (array) DB::table('hr_paid_access_terms')->find($id);
+        $this->assertSame($id, $service->record($site->id, $review));
+        foreach (['enabled', 'paid_access_required'] as $field) {
+            try {
+                $service->record($site->id, $review + [$field => true]);
+                $this->fail('Activation flags cannot be supplied to evidence review.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('review', $exception->errors());
+            }
+        }
+        $this->assertSame($withdrawn, (array) DB::table('hr_paid_access_terms')->find($id));
+        $this->assertDatabaseCount('hr_paid_access_terms', 1);
+        $this->assertDatabaseHas('hr_organizations', ['id' => $site->id, 'paid_access_required' => false]);
+        $this->assertSame(1, DB::table('admin_audit_logs')->where('action', 'hr_term_evidence_recorded')->count());
         $this->assertSame(1, DB::table('admin_audit_logs')->where('action', 'hr_term_access_revoked')->count());
     }
 }

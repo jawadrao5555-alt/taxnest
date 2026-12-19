@@ -1,86 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Delivery confirmation dialog (Task #1508) — place type + optional label -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="20dp">
+    android:background="@color/tn_surface">
 
-    <!-- Bill info header -->
-    <TextView
-        android:id="@+id/dialogBillInfo"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textSize="14sp"
-        android:textColor="#344054"
-        android:layout_marginBottom="16dp" />
+        android:orientation="vertical"
+        android:padding="20dp">
 
-    <!-- Place type section label -->
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/confirm_place_title"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:textColor="#101828"
-        android:layout_marginBottom="8dp" />
-
-    <!-- Place type radio buttons -->
-    <RadioGroup
-        android:id="@+id/placeTypeGroup"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <RadioButton
-            android:id="@+id/placeHome"
+        <!-- Bill info header -->
+        <TextView
+            android:id="@+id/dialogBillInfo"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:text="@string/confirm_place_home"
+            android:layout_height="wrap_content"
             android:textSize="14sp"
-            android:textColor="#344054"
-            android:checked="true" />
+            android:textColor="@color/tn_text"
+            android:layout_marginBottom="16dp" />
 
-        <RadioButton
-            android:id="@+id/placeBusiness"
+        <!-- Place type section label -->
+        <TextView
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:text="@string/confirm_place_business"
-            android:textSize="14sp"
-            android:textColor="#344054" />
+            android:layout_height="wrap_content"
+            android:text="@string/confirm_place_title"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="@color/tn_text"
+            android:layout_marginBottom="8dp" />
 
-        <RadioButton
-            android:id="@+id/placeOther"
+        <!-- Place type radio buttons -->
+        <RadioGroup
+            android:id="@+id/placeTypeGroup"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:text="@string/confirm_place_other"
-            android:textSize="14sp"
-            android:textColor="#344054" />
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
-    </RadioGroup>
+            <RadioButton
+                android:id="@+id/placeHome"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/confirm_place_home"
+                android:textSize="14sp"
+                android:textColor="@color/tn_text"
+                android:checked="true" />
 
-    <!-- Optional label input -->
-    <EditText
-        android:id="@+id/placeLabel"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:hint="@string/confirm_label_hint"
-        android:textSize="13sp"
-        android:textColor="#101828"
-        android:inputType="textCapSentences"
-        android:maxLines="2"
-        android:maxLength="80"
-        android:background="@android:drawable/edit_text"
-        android:padding="8dp" />
+            <RadioButton
+                android:id="@+id/placeBusiness"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/confirm_place_business"
+                android:textSize="14sp"
+                android:textColor="@color/tn_text" />
 
-    <EditText
-        android:id="@+id/deliveryCashReceived"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:hint="@string/delivery_cash_received"
-        android:inputType="numberDecimal"
-        android:visibility="gone" />
+            <RadioButton
+                android:id="@+id/placeOther"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/confirm_place_other"
+                android:textSize="14sp"
+                android:textColor="@color/tn_text" />
 
-</LinearLayout>
+        </RadioGroup>
+
+        <!-- Optional label input -->
+        <EditText
+            android:id="@+id/placeLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="@string/confirm_label_hint"
+            android:textSize="13sp"
+            android:textColor="@color/tn_text"
+            android:inputType="textCapSentences"
+            android:maxLines="2"
+            android:maxLength="80"
+            android:background="@drawable/login_field"
+            android:padding="12dp"
+            android:minHeight="48dp" />
+
+        <EditText
+            android:id="@+id/deliveryCashReceived"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="@string/delivery_cash_received"
+            android:inputType="numberDecimal"
+            android:background="@drawable/login_field"
+            android:textColor="@color/tn_text"
+            android:minHeight="48dp"
+            android:padding="12dp"
+            android:visibility="gone" />
+
+    </LinearLayout>
+</ScrollView>

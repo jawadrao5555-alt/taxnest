@@ -637,3 +637,97 @@ body[data-theme="midnight"] .tn-premium-sale .bg-gray-50 {
         transition-duration: .01ms !important;
     }
 }
+
+/* The two sale screens use the same modal toggles and localised amounts. Keep
+   those hooks intact and scroll the panel, including when the keyboard opens. */
+@media screen and (max-width: 767px), screen and (max-height: 640px) {
+    .tn-premium-sale :is([x-show="showPayModal"], [x-show="showReceipt"]) {
+        padding-block: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-bottom, 0px));
+        padding-inline: max(8px, env(safe-area-inset-left, 0px)) max(8px, env(safe-area-inset-right, 0px));
+    }
+
+    .tn-premium-sale [x-show="showReceipt"] > .receipt-modal-enter,
+    .tn-premium-sale [x-show="showPayModal"] > div {
+        min-inline-size: 0;
+        max-block-size: 100%;
+        overflow: auto;
+        overscroll-behavior: contain;
+        scroll-padding-block: 8px;
+    }
+
+    .tn-premium-sale [x-show="showPayModal"] :is(button, select, textarea, input:not([type="checkbox"])),
+    .tn-premium-sale .receipt-modal-enter button {
+        min-block-size: 44px;
+        max-inline-size: 100%;
+        overflow-wrap: anywhere;
+    }
+
+    .tn-premium-sale [x-show="showPayModal"] :is(input:not([type="checkbox"]), textarea, select) {
+        font-size: 16px;
+        min-inline-size: 0;
+    }
+
+    .tn-premium-sale [x-show="showPayModal"] > div > .grid.grid-cols-2,
+    .tn-premium-sale .receipt-modal-enter .grid.grid-cols-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+
+    .tn-premium-sale [x-show="showPayModal"] > div > .grid.grid-cols-2 > button {
+        transform: none;
+        padding-block: 10px;
+        min-block-size: 52px;
+    }
+
+    .tn-premium-sale .receipt-modal-enter > button.absolute {
+        min-inline-size: 44px;
+    }
+
+    /* Make room for the existing online iframe and offline receipt, even
+       when the full fiscal status, change due and sharing buttons are shown. */
+    .tn-premium-sale .receipt-modal-enter > .flex-1.overflow-hidden {
+        min-block-size: 180px;
+        overflow: auto;
+    }
+    .tn-premium-sale .receipt-modal-enter > #confettiContainer {
+        padding: 16px 12px 12px;
+        overflow-wrap: anywhere;
+    }
+    .tn-premium-sale #confettiContainer > .w-20,
+    .tn-premium-sale #confettiContainer .success-icon-animate {
+        inline-size: 48px;
+        block-size: 48px;
+    }
+    .tn-premium-sale #confettiContainer .success-icon-animate svg {
+        inline-size: 28px;
+        block-size: 28px;
+    }
+}
+
+@media screen and (max-width: 767px) {
+    .tn-premium-sale[data-tn-sale-document="fbr"] .tn-payment-actions .pay-btn-premium {
+        background: #31558a !important;
+    }
+
+    /* Align the amount under the original translated action; F8 still works. */
+    .tn-premium-sale .tn-order-summary + .tn-payment-actions > .grid.grid-cols-5 > .pay-btn-premium > span {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+        gap: 2px;
+        line-height: 1.1;
+        font-size: .875rem;
+        max-width: 100%;
+    }
+    .tn-premium-sale .tn-payment-actions .pay-btn-premium > span > :is(svg[x-show="!submitting"], kbd) {
+        display: none;
+    }
+    .tn-premium-sale .tn-payment-actions .pay-btn-premium > span > svg[x-show="submitting"] {
+        position: absolute;
+        inset-inline-start: 6px;
+        inset-block-start: calc(50% - 8px);
+    }
+    .tn-premium-sale .tn-payment-actions .pay-btn-premium > span > span {
+        font-size: .8125rem;
+        font-variant-numeric: tabular-nums;
+    }
+}

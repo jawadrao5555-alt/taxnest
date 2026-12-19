@@ -58,21 +58,25 @@ final class HrAttendance
             ];
             $shift = HrShiftAssignment::query()->where('organization_id', $organizationId)
                 ->where('employee_id', $employee->id)->where('work_date', $data['work_date'])->lockForUpdate()->first();
-            if ($shift && $shift->starts_at_utc === $attributes['starts_at_utc']
-                && $shift->ends_at_utc === $attributes['ends_at_utc'] && $shift->timezone === $attributes['timezone']) {
-                return $shift;
-            }
-            if ($shift && ($shift->punches()->where('organization_id', $organizationId)->exists()
-                || CarbonImmutable::parse($shift->starts_at_utc, 'UTC') <= CarbonImmutable::now('UTC'))) {
-                throw ValidationException::withMessages(['work_date' => 'A shift that has started or has punches cannot be replaced.']);
-            }
-            if ($shift && $shift->corrections()->where('organization_id', $organizationId)
-                ->whereIn('status', ['requested', 'approved'])->exists()) {
-                throw ValidationException::withMessages(['work_date' => 'A shift with a pending or approved correction cannot be replaced.']);
-            }
-            if ($shift && $shift->fieldDutyRequests()->where('organization_id', $organizationId)
-                ->whereIn('status', ['requested', 'approved'])->exists()) {
-                throw ValidationException::withMessages(['work_date' => 'A shift with a pending or approved field-duty request cannot be replaced.']);
+            if ($shift) {
+                $sameTimes = $shift->starts_at_utc === $attributes['starts_at_utc']
+                    && $shift->ends_at_utc === $attributes['ends_at_utc']
+                    && $shift->timezone === $attributes['timezone'];
+                if ($sameTimes && (int) $shift->policy_version_id === (int) $attributes['policy_version_id']
+                    && $shift->grace_minutes === $grace && $shift->absent_after_minutes === $absentAfter) {
+                    return $shift;
+                }
+
+                // A frozen shift keeps its original snapshot on a retry, even
+                // when a newer policy has become effective in the meantime.
+                $reason = $this->replacementBlockedReason($shift, $organizationId);
+                if ($reason !== null) {
+                    if ($sameTimes) {
+                        return $shift;
+                    }
+
+                    throw ValidationException::withMessages(['work_date' => $reason]);
+                }
             }
 
             $hasOverlap = HrShiftAssignment::query()->where('organization_id', $organizationId)
@@ -93,6 +97,24 @@ final class HrAttendance
                 'work_date' => $data['work_date'], 'created_by' => $actorId,
             ]);
         }, 3);
+    }
+
+    private function replacementBlockedReason(HrShiftAssignment $shift, int $organizationId): ?string
+    {
+        if (CarbonImmutable::parse($shift->starts_at_utc, 'UTC') <= CarbonImmutable::now('UTC')
+            || $shift->punches()->where('organization_id', $organizationId)->exists()) {
+            return 'A shift that has started or has punches cannot be replaced.';
+        }
+        if ($shift->corrections()->where('organization_id', $organizationId)
+            ->whereIn('status', ['requested', 'approved'])->exists()) {
+            return 'A shift with a pending or approved correction cannot be replaced.';
+        }
+        if ($shift->fieldDutyRequests()->where('organization_id', $organizationId)
+            ->whereIn('status', ['requested', 'approved'])->exists()) {
+            return 'A shift with a pending or approved field-duty request cannot be replaced.';
+        }
+
+        return null;
     }
 
     public function punch(int $organizationId, int $actorId, int $shiftId, string $action, string $requestKey): HrAttendancePunch

@@ -201,14 +201,16 @@ async function drainLocalKotQueue(domain, deps) {
   let jobs;
   try { jobs = domain.localPrintJobs(now()); } catch (e) { return out; }
   if (!jobs.length) return out;
-  let printSettings = {};
-  try { printSettings = ((domain.snapshot() || {}).settings || {}).print || {}; } catch (e) {}
-  for (const job of jobs) {
-    if (job.kind !== 'kot') { out.skipped += 1; continue; }
-    const plan = planKotPrints(job, printSettings, deps && deps.deviceId);
+  for (const listed of jobs) {
+    if (listed.kind !== 'kot') { out.skipped += 1; continue; }
     let claimed;
-    try { claimed = domain.claimLocalPrint(job.id, deps && deps.deviceId); }
-    catch (e) { out.skipped += 1; continue; } // another drain tick already owns it
+    try { claimed = domain.claimLocalPrint(listed.id, deps && deps.deviceId, listed.attempts || 0); }
+    catch (e) { out.skipped += 1; continue; } // stale listing or another drain tick owns it
+    // Earlier slips may have awaited a slow printer across a reconnect.
+    // Only the claim has the current outbox time and assigned printer.
+    const printSettings = claimed.print_settings;
+    const job = { ...claimed, attempts: listed.attempts }; // preserve the existing acknowledgement key
+    const plan = planKotPrints(job, printSettings, deps && deps.deviceId);
     // Handoff window over (cloud accepted the hold ≥ LOCAL_KOT_HANDOFF_MS ago):
     // do NOT print — the cloud is about to (or already may) own this slip.
     // Give it back explicitly so the cloud prints right away instead of

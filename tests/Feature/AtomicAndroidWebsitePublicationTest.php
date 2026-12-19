@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\SystemSetting;
 use App\Services\AndroidWebsiteRelease;
 use App\Services\GitHubActionsOidcVerifier;
 use App\Support\TaxNestDownloads;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\Support\FakeApkBuilder;
@@ -201,5 +203,44 @@ final class AtomicAndroidWebsitePublicationTest extends TestCase
             ->andReturn(['sub' => 'repo:jawadrao5555-alt/taxnest:ref:refs/heads/main']));
         $this->postJson('/api/download-publication/v2/android/activate', [])->assertForbidden();
         $this->assertNull($this->releases->snapshot());
+    }
+
+    public function test_cards_match_updater_before_and_after_atomic_activation(): void
+    {
+        require_once base_path('scripts/verify-android-cards.php');
+        $this->withoutVite();
+        Http::fake(['*' => Http::response([], 404)]);
+        cache()->put('taxnest_agent_latest_release', ['available' => false], 60);
+        $legacy = [];
+        $next = [];
+        foreach (TaxNestDownloads::ANDROID as $app => [$key, $name, $package]) {
+            SystemSetting::set($key, '9.9.9');
+            $legacy[] = ['name' => $name, 'version' => '1.0.1'];
+            $next[] = ['name' => $name, 'version' => '1.1.0'];
+        }
+        $empty = $this->get('https://taxnest.pk/download')->assertOk();
+        foreach ($legacy as $card) {
+            $empty->assertDontSee('/downloads/'.$card['name'], false);
+        }
+        foreach (TaxNestDownloads::ANDROID as [$key, $name, $package]) {
+            FakeApkBuilder::write(public_path('downloads/'.$name), '1.0.1', 10, $package);
+        }
+        SystemSetting::set('caller_app_plus_latest_version', '');
+        $this->get('https://taxnest.pk/download')->assertOk()
+            ->assertSee('downloads/taxnest-caller.apk', false)
+            ->assertDontSee('downloads/taxnest-caller-plus.apk', false);
+        SystemSetting::set('caller_app_plus_latest_version', '9.9.9');
+        $page = $this->get('https://taxnest.pk/download')->assertOk()->assertDontSee('v9.9.9');
+        verifyAndroidCards($page->getContent(), ['artifacts' => $legacy]);
+        $this->getJson('https://taxnest.pk/api/app-version?app=caller_plus')->assertOk()
+            ->assertJsonPath('latest', '1.0.1');
+
+        $fleet = $this->fleet('1.1.0', 11);
+        foreach ($fleet as $app => $entry) $this->upload($app, $entry);
+        $batch = $this->releases->activate(str_repeat('b', 40), 1002, $fleet)['batch'];
+        $published = $this->get('https://taxnest.pk/download')->assertOk()->assertDontSee('v1.0.1');
+        verifyAndroidCards($published->getContent(), ['artifacts' => $next, 'batch' => $batch]);
+        $this->getJson('https://taxnest.pk/api/app-version?app=caller_plus')->assertOk()
+            ->assertJsonPath('apk_url', 'https://taxnest.pk/downloads/taxnest-caller-plus.apk?batch='.$batch);
     }
 }

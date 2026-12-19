@@ -71,4 +71,40 @@ final class AndroidDownloadCardsTest extends TestCase
         $this->expectExceptionMessage('taxnest-rider.apk missing or duplicate canonical link');
         verifyAndroidCards(str_replace('/downloads/taxnest-rider.apk', '/old/rider.apk', $html), $manifest);
     }
+
+    public function test_one_pinned_generation_is_accepted_and_matches_an_expected_batch(): void
+    {
+        [$html, $manifest] = $this->fixture();
+        $batch = str_repeat('b', 64);
+        $html = str_replace('.apk"', '.apk?batch='.$batch.'"', $html);
+        verifyAndroidCards($html, $manifest);
+        verifyAndroidCards($html, $manifest + ['batch' => $batch]);
+
+        $this->expectException(RuntimeException::class);
+        verifyAndroidCards($html, $manifest + ['batch' => str_repeat('c', 64)]);
+    }
+
+    public function test_legacy_page_cannot_contain_a_single_pinned_link(): void
+    {
+        [$html, $manifest] = $this->fixture();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('taxnest-waiter.apk invalid or mixed');
+        verifyAndroidCards(str_replace('waiter.apk', 'waiter.apk?batch='.str_repeat('a', 64), $html), $manifest);
+    }
+
+    public function test_rejects_partial_pins_conflicting_batches_and_noncanonical_queries(): void
+    {
+        [$html, $manifest] = $this->fixture();
+        $pin = '?batch='.str_repeat('a', 64);
+        $pinned = str_replace('.apk"', '.apk'.$pin.'"', $html);
+        foreach (['', '?batch='.str_repeat('f', 64), $pin.'&amp;x=1', '?batch=123', $pin.'#redirect'] as $bad) {
+            $mixed = str_replace('rider.apk'.$pin, 'rider.apk'.$bad, $pinned);
+            try {
+                verifyAndroidCards($mixed, $manifest);
+                $this->fail('The Rider link does not point to the same canonical generation');
+            } catch (RuntimeException $error) {
+                $this->assertStringContainsString('taxnest-rider.apk invalid or mixed', $error->getMessage());
+            }
+        }
+    }
 }

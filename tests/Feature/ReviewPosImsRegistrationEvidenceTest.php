@@ -67,6 +67,21 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         $this->travelTo(Carbon::parse('2026-12-03T00:00:00Z'));
     }
 
+    public function test_admin_review_http_rejects_an_unverified_or_foreign_outlet_and_records_only_a_fee_fact(): void
+    {
+        $url = fn (int $outlet) => route('saas.admin.companies.ims-fee-review.record', [self::COMPANY, $outlet]);
+        $data = $this->fact(Evidence::INCOME_TAX_REPORTING, 'not_applicable');
+        $this->actingAs(AdminUser::findOrFail(2), 'admin')->post($url(self::BRANCH), $data)->assertForbidden();
+        $this->actingAs(AdminUser::findOrFail(1), 'admin')->post($url(22), $data)->assertConflict();
+        $this->postJson($url(self::BRANCH), array_replace($data, ['finding' => 'unknown']))->assertUnprocessable();
+        $this->assertDatabaseCount('pos_ims_registration_bindings', 0);
+        $this->assertDatabaseCount('pos_ims_registration_facts', 0);
+        $this->post($url(self::BRANCH), $data)->assertRedirect(route('saas.admin.companies.ims-fee-review', self::COMPANY));
+        $this->assertDatabaseHas('pos_ims_registration_facts', ['fact' => Evidence::TIER1_POS_FEE, 'applicable' => false]);
+        $this->assertDatabaseCount('pos_ims_registration_facts', 1);
+        Http::assertNothingSent();
+    }
+
     private function packet(array $overrides = []): array
     {
         return array_replace([

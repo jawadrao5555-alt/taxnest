@@ -1,6 +1,6 @@
 # #668 checkout authority and activation gate
 
-This is an implementation contract, not a fee waiver. The read-only evidence service and staff review/withdrawal services do not modify checkout. Continue #667 fallback and preserve all finalized receipts and Agent packets until these gates pass.
+This is an implementation contract, not a fee waiver. The read-only evidence service and direct Super Admin review/withdrawal UI do not modify checkout. An On/Off review records evidence for the prospective validity window; it is not a charge toggle. Continue #667 fallback and preserve all finalized receipts and Agent packets until these gates pass.
 
 ## What exists now
 

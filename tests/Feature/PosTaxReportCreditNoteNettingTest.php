@@ -75,6 +75,7 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
             $table->string('status')->nullable();
             $table->boolean('is_internal_account')->default(false);
             $table->boolean('pra_reporting_enabled')->default(false);
+            $table->boolean('fbr_pos_enabled')->default(false);
             $table->boolean('pos_setup_completed')->default(true);
             $table->softDeletes();
             $table->timestamps();
@@ -157,7 +158,22 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
             $table->decimal('tax_amount', 12, 2)->default(0);
             $table->decimal('fbr_service_charge', 12, 2)->default(0);
             $table->decimal('total_amount', 12, 2)->default(0);
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->string('customer_name')->nullable();
+            $table->string('payment_method')->nullable();
+            $table->string('fbr_invoice_number')->nullable();
+            $table->decimal('discount_amount', 12, 2)->default(0);
+            $table->decimal('loyalty_redemption_amount', 12, 2)->default(0);
             $table->timestamps();
+        });
+        Schema::create('fbr_pos_transaction_items', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('transaction_id')->index();
+            $table->decimal('tax_rate', 8, 2)->nullable();
+            $table->decimal('subtotal', 12, 2);
+            $table->decimal('tax_amount', 12, 2);
+            $table->boolean('is_tax_exempt')->default(false);
+            $table->decimal('deal_unit_price', 12, 2)->nullable();
         });
     }
 
@@ -358,6 +374,102 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         return (string) ob_get_clean();
     }
 
+    public function test_zero_rate_is_not_all_taxes_and_unknown_stays_unknown(): void
+    {
+        $amount = ['subtotal' => 10.25, 'total_amount' => 10.25];
+        foreach ([['ZERO', 0, false], ['UNKNOWN', null, false], ['EXEMPT', 0, true]] as [$invoice, $rate, $exempt]) {
+            $this->makeTxn($this->companyId, $invoice, $amount + ['tax_rate' => $rate], [
+                ['item_name' => $invoice, 'subtotal' => 10.25, 'tax_rate' => $rate, 'tax_amount' => 0, 'is_tax_exempt' => $exempt],
+            ]);
+        }
+        $data = $this->praTaxReport(['tax_rate' => '0']);
+        $this->assertSame('0', $data['taxRateFilter']);
+        $this->assertSame(1, (int) $data['summary']->total_invoices);
+        $this->assertSame(10.25, (float) $data['summary']->total_sales);
+        $this->assertContains(0.0, $data['availableRates']);
+        $this->assertSame(['ZERO'], $data['transactions']->getCollection()->pluck('invoice_number')->all());
+        $filtered = $this->csvExport(['tax_rate' => '0']);
+        $this->assertStringContainsString('PRA-ZERO', $filtered);
+        $this->assertStringNotContainsString('PRA-UNKNOWN', $filtered);
+        $this->assertStringNotContainsString('PRA-EXEMPT', $filtered);
+        $this->assertStringContainsString(',Unknown,', $this->csvExport());
+        $this->assertPdfSummaryMatchesScreen(['tax_rate' => '0'], ['total_invoices', 'total_sales', 'total_tax']);
+        $summaryCsv = $this->csvExport(['tax_rate' => '0', 'summary' => '1']);
+        $this->assertStringContainsString('"Selected Item Total (PKR)",10.25', $summaryCsv);
+        $this->assertStringNotContainsString('PRA-ZERO', $summaryCsv);
+    }
+
+    public function test_summary_csv_includes_full_range_but_not_other_tenants_or_filtered_rows(): void
+    {
+        $old = now()->subDays(550)->toDateString();
+        $bill = [
+            'company_id' => $this->companyId, 'invoice_number' => 'SUMMARY', 'status' => 'completed',
+            'transaction_type' => 'sale', 'invoice_mode' => 'pra', 'pra_status' => 'submitted',
+            'created_at' => $old.' 00:00:00', 'updated_at' => now(), 'payment_method' => 'cash',
+            'subtotal' => 10, 'tax_amount' => 2, 'total_amount' => 12,
+        ];
+        foreach (array_chunk(range(1, 1200), 50) as $numbers) {
+            DB::table('pos_transactions')->insert(array_map(
+                fn ($number) => array_replace($bill, ['invoice_number' => 'SUMMARY-'.$number]), $numbers
+            ));
+        }
+        DB::table('pos_transactions')->insert([
+            array_replace($bill, ['invoice_number' => 'OTHER-TENANT', 'company_id' => $this->companyId + 1]),
+            array_replace($bill, ['invoice_number' => 'OTHER-TENDER', 'payment_method' => 'qr_payment']),
+            array_replace($bill, ['invoice_number' => 'OUTSIDE-DATE', 'created_at' => now()->subDays(551)]),
+        ]);
+        $q = ['date_from' => $old, 'date_to' => $old, 'payment_method' => 'cash'];
+        $page = $this->praTaxReport($q + ['page' => '2']);
+        $this->assertSame(1200, (int) $page['summary']->total_invoices);
+        $this->assertSame(14400.0, (float) $page['summary']->total_sales);
+        $csv = $this->csvExport($q + ['summary' => '1', 'page' => '2']);
+        $this->assertStringContainsString('"Total Invoices",1200', $csv);
+        $this->assertStringContainsString('"Total Sales Amount (PKR)",14400.00', $csv);
+        $this->assertStringContainsString('"Total Tax Amount (PKR)",2400.00', $csv);
+        $this->assertStringNotContainsString('SUMMARY-1', $csv);
+    }
+
+    public function test_full_rate_detail_pages_scoped_old_mixed_bills_with_signed_totals_and_safe_text(): void
+    {
+        $old = now()->subDays(600)->toDateString();
+        $item = ['item_name' => '0% line', 'subtotal' => 10, 'tax_rate' => 0, 'tax_amount' => 0];
+        $otherItem = ['item_name' => '17% line', 'subtotal' => 100, 'tax_rate' => 17, 'tax_amount' => 17];
+        $bill = ['subtotal' => 110, 'tax_rate' => 17, 'tax_amount' => 17, 'total_amount' => 127,
+            'created_at' => $old.' 12:00:00', 'customer_name' => '  =SUM(A1:A3)'];
+        for ($i = 1; $i <= 503; $i++) {
+            $this->makeTxn($this->companyId, 'CSV-'.$i, $bill, [$item, $otherItem]);
+        }
+        $this->makeTxn($this->companyId, 'CSV-CREDIT', $bill + ['transaction_type' => 'return'], [$item, $otherItem]);
+        $this->makeTxn($this->companyId + 1, 'OUTSIDE-COMPANY', $bill, [$item]);
+        $this->makeTxn($this->companyId, 'OUTSIDE-RATE', $bill, [$otherItem]);
+
+        $csv = $this->csvExport(['tax_rate' => '0', 'date_from' => $old, 'date_to' => $old]);
+        $this->assertSame(503, preg_match_all('/^CSV-\d+,/m', $csv));
+        $this->assertStringContainsString('CSV-CREDIT,PRA-CSV-CREDIT,', $csv);
+        $this->assertStringContainsString(',-10.00,0.00,-10.00,', $csv);
+        $this->assertStringContainsString("\"'  =SUM(A1:A3)\"", $csv);
+        $this->assertStringContainsString('"0% Tax Value (PKR)",5020.00', $csv);
+        $this->assertStringContainsString('"Exported detail rows",504', $csv);
+        $this->assertStringNotContainsString('OUTSIDE-', $csv);
+
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        $controller = new PosController();
+        $controller->createReconciliationArchive(Request::create('/pos/reports/reconciliation-archives', 'POST', [
+            'source' => 'pra-tax', 'tax_rate' => '0', 'from' => $old, 'to' => $old, 'customer' => '=SUM',
+        ]));
+        $id = DB::table(\App\Services\PosReconciliationArchive::TABLE)->value('id');
+        $controller->advanceReconciliationArchive($id);
+        $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+        $this->assertSame('pra-tax', $manifest['source']);
+        $this->assertSame('0', $manifest['filters']['tax_rate']);
+        $file = file_get_contents(\App\Services\PosReconciliationArchive::file($id));
+        $this->assertStringContainsString('"0% Tax Value (PKR)",5020', $file);
+        $this->assertStringContainsString('"Exported detail rows",504', $file);
+        $this->assertStringNotContainsString('OUTSIDE-', $file);
+    }
+
     public function test_csv_export_totals_are_netted_and_credit_notes_reported(): void
     {
         $csv = $this->csvExport();
@@ -423,6 +535,53 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         'total_discount', 'return_count', 'return_amount', 'return_tax',
     ];
 
+    public function test_print_parts_and_summary_cover_a_large_range_without_loading_or_printing_every_invoice(): void
+    {
+        app()->setLocale('en');
+        $older = now()->subDays(600)->toDateString();
+        $bill = ['company_id' => $this->companyId, 'invoice_number' => 'PRINT', 'transaction_type' => 'sale',
+            'status' => 'completed', 'invoice_mode' => 'pra', 'pra_status' => 'submitted',
+            'created_at' => $older.' 00:00:00', 'updated_at' => now(), 'payment_method' => 'cash',
+            'subtotal' => 10, 'tax_amount' => 2, 'total_amount' => 12,
+        ];
+        foreach (array_chunk(range(1, 252), 50) as $numbers) {
+            DB::table('pos_transactions')->insert(array_map(
+                fn ($number) => array_replace($bill, ['invoice_number' => 'PRINT-'.$number]), $numbers
+            ));
+        }
+        DB::table('pos_transactions')->insert(array_replace($bill, ['invoice_number' => 'OTHER-TENANT', 'company_id' => $this->companyId + 1]));
+        $filters = ['date_from' => $older, 'date_to' => $older];
+        $summaryOnly = $this->pdfViewData($filters + ['summary' => '1']);
+        $this->assertTrue($summaryOnly['summaryOnly']);
+        $this->assertCount(0, $summaryOnly['transactions']);
+        $this->assertSame(3024.0, (float) $summaryOnly['summary']->total_sales);
+        $summaryHtml = view('pos.tax-report-pdf', $summaryOnly)->render();
+        $this->assertStringContainsString('3,024.00', $summaryHtml);
+        $this->assertStringNotContainsString('PRINT-1', $summaryHtml);
+
+        $first = $this->pdfViewData($filters + ['parts' => '1']);
+        $this->assertSame(['first' => 1, 'last' => 250, 'total' => 252, 'part' => 1], array_diff_key(
+            $first['printPart'], ['next' => true]
+        ));
+        $this->assertCount(250, $first['transactions']);
+        $this->assertSame('PRINT-1', $first['transactions']->first()->invoice_number);
+        $this->assertSame('PRINT-250', $first['transactions']->last()->invoice_number);
+        $this->assertStringContainsString('Open next PDF part', view('pos.tax-report-pdf', $first)->render());
+        DB::table('pos_transactions')->insert(array_replace($bill, ['invoice_number' => 'INSERTED-LATER']));
+
+        $nextUrl = $first['printPart']['next'];
+        $method = new \ReflectionMethod(PosController::class, 'buildTaxReportPdfData');
+        [$last] = $method->invoke(new PosController(), Request::create($nextUrl, 'GET'));
+        $this->assertSame(['PRINT-251', 'PRINT-252'], $last['transactions']->pluck('invoice_number')->all());
+        $this->assertSame(['first' => 251, 'last' => 252, 'total' => 252, 'part' => 2, 'next' => null], $last['printPart']);
+        $this->assertSame(3024.0, (float) $last['summary']->total_sales);
+
+        DB::table('pos_transactions')->where('invoice_number', 'PRINT-252')->delete();
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectExceptionMessage('The selected report has changed.');
+        $method->invoke(new PosController(), Request::create($nextUrl, 'GET'));
+    }
+
     public function test_pdf_all_bills_summary_matches_screen_and_is_netted(): void
     {
         $this->assertPdfSummaryMatchesScreen([], self::PDF_SUMMARY_FIELDS);
@@ -445,7 +604,16 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
     {
         app()->setLocale('en');
         $data = $this->pdfViewData();
-        $sample = $data['transactions']->first();
+        // Use the no-discount sale and reconcile the footer to all 1,450
+        // printed rows. Cloning the first row used to repeat a credit note
+        // while keeping the unrelated three-row summary.
+        $sample = $data['transactions']->firstWhere('invoice_number', 'P-0002');
+        $this->assertNotNull($sample);
+        $data['summary'] = (object) array_merge((array) $data['summary'], [
+            'total_invoices' => 1450, 'total_taxable' => 725000, 'total_discount' => 0,
+            'total_tax' => 123250, 'total_sales' => 848250, 'total_exempt' => 0,
+            'return_count' => 0, 'return_amount' => 0, 'return_tax' => 0,
+        ]);
         $data['transactions'] = collect(range(1, 1450))->map(function (int $number) use ($sample) {
             $row = clone $sample;
             $row->invoice_number = sprintf('MONTH-%04d', $number);
@@ -467,6 +635,23 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $response = $controller->renderTaxReport($data);
         $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
         $this->assertStringStartsWith('%PDF-', (string) $response->getContent());
+
+        // Verify the rendered artifact, including interior pages and footer.
+        $document = (new \Smalot\PdfParser\Parser())->parseContent((string) $response->getContent());
+        $pages = $document->getPages();
+        $this->assertGreaterThan(1, count($pages));
+        $numbers = [];
+        $footer = '';
+        foreach ($pages as $page) {
+            $text = preg_replace('/\s+/', '', $page->getText());
+            preg_match_all('/MONTH-([0-9]{4})/', $text, $matches);
+            array_push($numbers, ...array_map('intval', $matches[1]));
+            $footer = substr($footer.$text, -1500);
+        }
+        $this->assertSame(range(1, 1450), $numbers);
+        foreach (['725,000.00', '123,250.00', '848,250.00'] as $total) {
+            $this->assertStringContainsString($total, $footer);
+        }
     }
 
     public function test_pdf_sales_only_summary_matches_screen(): void
@@ -515,6 +700,145 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $view = (new FbrPosController())->taxReports(Request::create('/fbr-pos/tax-reports', 'GET', $query));
 
         return $view->getData();
+    }
+
+    public function test_standalone_fbr_archives_cover_over_twenty_thousand_bills_and_preserve_scope(): void
+    {
+        DB::table('companies')->where('id', $this->companyId)->update(['product_type' => 'fbrpos', 'fbr_pos_enabled' => true]);
+        DB::table('users')->where('id', $this->posAdmin->id)->update(['pos_role' => 'pos_cashier']);
+        Auth::guard('fbrpos')->setUser($this->posAdmin->fresh());
+        app()->instance('currentBranchGuard', 'fbrpos');
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['queue.default' => 'sync']);
+        (require database_path('migrations/2026_12_31_010000_create_pos_reconciliation_archives.php'))->up();
+        $old = now()->subDays(600)->toDateString();
+        $middle = now()->subDays(585)->toDateString();
+        $end = now()->subDays(570)->toDateString();
+        $sale = ['company_id' => $this->companyId, 'created_by' => $this->posAdmin->id, 'customer_name' => '=BAD()',
+            'subtotal' => 10, 'discount_amount' => 0, 'tax_amount' => 1, 'total_amount' => 11,
+            'created_at' => $old.' 12:00:00'];
+        $count = 20_501;
+        foreach (array_chunk(range(1, $count), 50) as $page) {
+            DB::table('fbr_pos_transactions')->insert(array_map(
+                static fn (int $number) => array_replace($sale, [
+                    'invoice_number' => 'OLD-'.$number,
+                    'created_at' => match ($number % 3) {
+                        0 => $old.' 00:00:00',
+                        1 => $middle.' 12:00:00',
+                        default => $end.' 23:59:59',
+                    },
+                ]), $page
+            ));
+        }
+        DB::table('fbr_pos_transactions')->insert(array_replace($sale, ['invoice_number' => 'OTHER-CASHIER', 'created_by' => 12345]));
+        DB::table('fbr_pos_transactions')->insert(array_replace($sale, ['invoice_number' => 'OTHER-TENANT', 'company_id' => $this->companyId + 1]));
+
+        DB::table('fbr_pos_transactions')->insert(array_replace($sale, [
+            'invoice_number' => 'OTHER-DATE',
+            'created_at' => now()->subDays(569)->toDateString().' 00:00:00',
+        ]));
+
+        $controller = new \App\Http\Controllers\FbrSalesArchiveController();
+        $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', ['from' => $old, 'to' => $end]));
+        $id = DB::table(\App\Services\PosReconciliationArchive::TABLE)->value('id');
+        for ($part = 0; $part < 21; ++$part) {
+            $controller->advanceReconciliationArchive($id);
+        }
+        $archivePath = \App\Services\PosReconciliationArchive::file($id);
+        $csv = file_get_contents($archivePath);
+        $this->assertSame($count, preg_match_all('/,OLD-(\d+),/m', $csv, $matches));
+        $this->assertSame(range(1, $count), array_map('intval', $matches[1]));
+        $this->assertStringContainsString("'=BAD()", $csv);
+        $this->assertStringNotContainsString('OTHER-', $csv);
+        $manifest = $controller->reconciliationArchiveManifest($id)->getData(true);
+        $this->assertSame('fbr-sales', $manifest['source']);
+        $this->assertSame('ready', $manifest['status']);
+        $this->assertSame($count + 1, $manifest['records'], 'The manifest includes the CSV header.');
+        $this->assertCount(21, $manifest['parts']);
+        $this->assertSame(hash_file('sha256', $archivePath), $manifest['sha256']);
+        $combined = hash_init('sha256');
+        foreach ($manifest['parts'] as $segment) {
+            $segmentPath = \App\Services\PosReconciliationArchive::file($id, $segment['part']);
+            $this->assertSame(hash_file('sha256', $segmentPath), $segment['sha256']);
+            hash_update_file($combined, $segmentPath);
+        }
+        $this->assertSame($manifest['sha256'], hash_final($combined));
+
+        DB::table('fbr_pos_transactions')->insert(array_replace($sale, [
+            'invoice_number' => 'R-1', 'transaction_type' => 'return', 'tax_rate' => 0,
+        ]));
+        $created = $controller->createReconciliationArchive(Request::create('/fbr-pos/reports/sales-archives', 'POST', [
+            'source' => 'fbr-tax', 'from' => $old, 'to' => $end,
+        ]));
+        $taxId = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('source', 'fbr-tax')->value('id');
+        $this->assertSame(route('fbrpos.sales-archive.status', $taxId), $created->getTargetUrl());
+        $controller->advanceReconciliationArchive($taxId);
+        $download = $controller->downloadReconciliationArchive($taxId);
+        $this->assertStringContainsString('FBR-Tax-Summary-', $download->headers->get('Content-Disposition'));
+        $this->assertTrue($download->headers->hasCacheControlDirective('private'));
+        $this->assertTrue($download->headers->hasCacheControlDirective('no-store'));
+        $this->assertFalse($download->headers->hasCacheControlDirective('public'));
+        $taxCsv = file_get_contents($download->getFile()->getPathname());
+        $this->assertStringContainsString('"Bill Total (PKR)",225500', $taxCsv);
+        $this->assertStringContainsString('"Unknown (header only)",20501,205010,20501,225511', $taxCsv);
+        $this->assertStringContainsString('"0.00% (header only)",0,-10,-1,-11', $taxCsv);
+        $this->assertSame('fbr-tax', $controller->reconciliationArchiveManifest($taxId)->getData(true)['source']);
+
+        DB::table('companies')->where('id', $this->companyId)->update(['fbr_pos_enabled' => false]);
+        $stored = DB::table(\App\Services\PosReconciliationArchive::TABLE)->where('id', $id)->first();
+        $this->assertFalse(\App\Services\PosReconciliationArchive::authorized($stored));
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $controller->downloadReconciliationArchive($id);
+    }
+
+    public function test_fbr_mixed_rate_lines_reconcile_to_saved_bill_without_allocating_header_adjustments(): void
+    {
+        $stamp = now()->subDays(600)->startOfDay();
+        $period = ['date_from' => $stamp->toDateString(), 'date_to' => $stamp->toDateString()];
+        $add = function (string $number, array $header, array $lines, ?int $company = null) use ($stamp): void {
+            $id = DB::table('fbr_pos_transactions')->insertGetId($header + [
+                'company_id' => $company ?? $this->companyId, 'invoice_number' => $number,
+                'created_at' => $stamp, 'tax_rate' => 18,
+            ]);
+            foreach ($lines as [$rate, $value, $tax, $exempt]) {
+                DB::table('fbr_pos_transaction_items')->insert([
+                    'transaction_id' => $id, 'tax_rate' => $rate, 'subtotal' => $value,
+                    'tax_amount' => $tax, 'is_tax_exempt' => $exempt,
+                    'deal_unit_price' => 223, // Repeated display metadata, never a line amount.
+                ]);
+            }
+        };
+        $add('MIXED', ['subtotal' => 200, 'tax_amount' => 23, 'fbr_service_charge' => 1,
+            'discount_amount' => 12, 'loyalty_redemption_amount' => 4, 'total_amount' => 208],
+            [[18, 100, 18, false], [5, 100, 5, false]]);
+        $add('RETURN', ['subtotal' => 50, 'tax_amount' => 9, 'total_amount' => 59, 'transaction_type' => 'return'],
+            [[18, 50, 9, false]]);
+        $add('FOREIGN', ['subtotal' => 900, 'tax_amount' => 162, 'total_amount' => 1062],
+            [[18, 900, 162, false]], $this->companyId + 1);
+
+        $data = $this->fbrTaxReport($period);
+        $byRate = $data['taxByRate']->keyBy('rate_label');
+        $this->assertEquals([50, 9, 59], [$byRate['18.00%']->sales_total, $byRate['18.00%']->tax_total, $byRate['18.00%']->gross_total]);
+        $this->assertEquals([100, 5, 105], [$byRate['5.00%']->sales_total, $byRate['5.00%']->tax_total, $byRate['5.00%']->gross_total]);
+        $summary = $data['monthlyTax'];
+        $this->assertEquals([150, 14, 164, 1, 12, 4, 0, 149], [
+            $summary->total_sales, $summary->total_tax, $summary->rate_gross_total, $summary->total_pos_fee,
+            $summary->cart_discount, $summary->loyalty_discount, $summary->unallocated_adjustment, $summary->billed_total,
+        ]);
+        $this->assertSame(1, (int) $summary->invoice_count);
+        $returns = $this->fbrTaxReport($period + ['bill_type' => 'returns']);
+        $this->assertSame(59.0, $returns['taxByRate']->sole()->gross_total);
+        $this->assertEquals(59, $returns['monthlyTax']->billed_total);
+
+        $request = Request::create('/fbr-pos/tax-reports', 'GET', $period);
+        $rows = iterator_to_array((new FbrPosController())->fbrTaxSummaryExportRows($request, typed: true));
+        $this->assertContains(['18.00%', 1, 50.0, 9.0, 59.0], $rows);
+        $this->assertContains(['Bill Total (PKR)', 149.0], $rows);
+
+        $add('ZERO-EXEMPT-UNKNOWN', ['subtotal' => 175, 'tax_amount' => 0, 'total_amount' => 175],
+            [[0, 50, 0, false], [0, 100, 0, true], [null, 25, 0, false]]);
+        $rates = $this->fbrTaxReport($period)['taxByRate']->keyBy('rate_label');
+        $this->assertEquals([50, 100, 25], [$rates['0.00%']->sales_total, $rates['Exempt']->sales_total, $rates['Unknown']->sales_total]);
     }
 
     public function test_fbr_monthly_totals_and_rate_breakdown_are_netted(): void

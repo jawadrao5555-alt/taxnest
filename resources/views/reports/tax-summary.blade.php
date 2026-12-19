@@ -102,6 +102,17 @@
                                 <div class="px-3 py-2 border-b border-gray-200 dark:border-gray-800">
                                     <p class="text-xs font-semibold text-emerald-600 dark:text-emerald-400">{{ ucfirst($status) }} Invoices</p>
                                 </div>
+@if((int) auth('web')->user()?->company_id > 0 && \App\Models\Company::find(auth('web')->user()->company_id)?->product_type === 'di' && \Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE))
+<form action="{{ route('reports.archive.create') }}" method="POST" class="p-2">
+    @csrf
+    <input type="hidden" name="source" value="di-annual">
+    <input type="hidden" name="status" value="{{ $status }}">
+    <input type="hidden" name="party" value="{{ $partyFilter }}">
+    <input type="hidden" name="year" value="{{ $year }}">
+    <button class="underline text-xs" name="view" value="whole">Resumable whole report</button>
+    <button class="underline text-xs" name="view" value="partywise">Resumable party-wise report</button>
+</form>
+@endif
                                 <a href="{{ route('reports.tax-summary.download', array_merge($baseParams, ['view' => 'whole'])) }}" class="block px-4 py-2 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700">Whole Report CSV</a>
                                 <a href="{{ route('reports.tax-summary.download', array_merge($baseParams, ['view' => 'partywise'])) }}" class="block px-4 py-2 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700">Party-wise CSV</a>
                             </div>
@@ -118,6 +129,7 @@
                                 </div>
                                 <a href="{{ route('reports.tax-summary.pdf', array_merge($baseParams, ['view' => 'whole'])) }}" onclick="event.preventDefault(); downloadPdf(this.href);" class="block px-4 py-2 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer">Whole Report PDF</a>
                                 <a href="{{ route('reports.tax-summary.pdf', array_merge($baseParams, ['view' => 'partywise'])) }}" onclick="event.preventDefault(); downloadPdf(this.href);" class="block px-4 py-2 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer">Party-wise PDF</a>
+                                <a href="{{ route('reports.tax-summary.pdf', array_merge($baseParams, ['view' => 'partywise', 'parts' => 1])) }}" onclick="event.preventDefault(); downloadPdf(this.href);" class="block px-4 py-2 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer">Party-wise PDF in parts</a>
                             </div>
                         </div>
                         @php

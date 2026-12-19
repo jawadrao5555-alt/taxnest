@@ -39,7 +39,7 @@ class SchoolWorkspace
             || $request->routeIs('fbrpos.connect.purchase.document')
             // The owner controllers enforce entitlement and branch scope before serving private Connect settings.
             || ($request->routeIs('connect.receipt-brand.fbrpos.owner', 'connect.receipt-brand.fbrpos.stage')
-                && ReceiptBrand::available())
+                && ReceiptBrand::workspaceEnvironment() !== null)
             || ($request->routeIs('fbrpos.connect.domains.index', 'fbrpos.connect.domains.issue',
                 'fbrpos.connect.domains.rotate', 'fbrpos.connect.domains.revoke') && CustomDomainEnrollment::available())
             || $request->routeIs('fbrpos.reconcile', 'fbrpos.reconcile.store')

@@ -13,14 +13,27 @@ final class NativePraSandboxPayload
 {
     public static function build(Company $company, int $branchId, string $reference, array $invoice): array
     {
-        $profiles = config('taxnest-connect.pra_sandbox_profiles', []);
+        abort_unless($company->pra_environment === 'sandbox', 409);
+
+        return self::project($company, $branchId, $reference, $invoice, config('taxnest-connect.pra_sandbox_profiles', []));
+    }
+
+    public static function production(Company $company, int $branchId, string $reference, array $invoice): array
+    {
+        abort_unless($company->pra_environment === 'production', 409);
+
+        return self::project($company, $branchId, $reference, $invoice, config('taxnest-connect.pra_production_profiles', []));
+    }
+
+    private static function project(Company $company, int $branchId, string $reference, array $invoice, mixed $profiles): array
+    {
         $profile = is_array($profiles) ? ($profiles[$company->id.':'.$branchId] ?? null) : null;
         abort_unless(is_array($profile) && is_int($profile['pos_id'] ?? null)
             && $profile['pos_id'] > 0 && (string) $profile['pos_id'] === (string) $company->pra_pos_id, 409,
-            'No matching sandbox PRA branch profile.');
-        abort_unless($company->pra_environment === 'sandbox' && ($company->pra_connection_mode ?? 'cloud') === 'cloud'
+            'No matching PRA branch profile.');
+        abort_unless(($company->pra_connection_mode ?? 'cloud') === 'cloud'
             && ! $company->agentHandlesPra() && ! $company->pra_proxy_url && $company->praReportingActive(), 409,
-            'Direct sandbox PRA reporting is unavailable.');
+            'Direct PRA reporting is unavailable.');
         abort_unless(in_array($invoice['payment_method'], ['card', 'cash'], true), 422,
             'This PRA adapter supports cash or card settlement.');
 

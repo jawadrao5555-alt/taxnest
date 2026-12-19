@@ -72,7 +72,9 @@ class CallListenerService : NotificationListenerService() {
         // flag mit jata hai) — us haalat mein hum notification khol kar dekhte
         // tak nahi. MainActivity bhi tab tak "band" hi dikhati hai, aur agla
         // "Ijazat dein" tap disclosure screen par le jata hai.
-        if (!CallSourceRules.gateOpen(Prefs.token(this) != null, Prefs.notifDisclosureAccepted(this))) return
+        val token = Prefs.token(this)
+        if (!CallSourceRules.gateOpen(token != null, Prefs.notifDisclosureAccepted(this))) return
+        if (token == null) return
         val n = sbn.notification ?: return
 
         // Daire se bahar (koi bhi doosri app, ya call ke ilawa notification) →
@@ -106,8 +108,7 @@ class CallListenerService : NotificationListenerService() {
         // SIM ki call ab (v1.5.0) plus build mein telephony se bhi aati hai,
         // jahan number hamesha milta hai — chahe caller phone mein save ho.
         // Dialer ki notification par sirf naam hota hai. Dono chal paren to ek
-        // ring ke DO event jate (ek "No phone" wala) — RingReporter ka dedupe
-        // unhein alag samajhta hai kyunki us ki key phone+naam hai.
+        // ring ke DO event ja sakte hain (ek "No phone" wala).
         //
         // Is liye: telephony ki ring ka nishan taaza ho to yeh copy chhoR do.
         // Nishan na ho to foran chhoRna GHALAT hoga — number chhupa hua ho, ya
@@ -123,14 +124,14 @@ class CallListenerService : NotificationListenerService() {
             if (RingCoordinator.telephonyRingFresh(this)) return
             val ctx = applicationContext
             handler.postDelayed({
-                if (!RingCoordinator.telephonyRingFresh(ctx)) {
-                    reportWithContacts(number, name, source)
+                if (!RingCoordinator.telephonyRingFresh(ctx) && !RingCoordinator.outgoingCallActive(ctx)) {
+                    reportWithContacts(number, name, source, token)
                 }
             }, RingCoordinator.WAIT_MS)
             return
         }
 
-        reportWithContacts(number, name, source)
+        reportWithContacts(number, name, source, token)
     }
 
     /**
@@ -140,11 +141,15 @@ class CallListenerService : NotificationListenerService() {
      * query main thread par nahi chalna chahiye, aur notification callback main
      * thread par aata hai. Play build mein lookup no-op hai.
      */
-    private fun reportWithContacts(number: String?, name: String?, source: String) {
+    private fun reportWithContacts(number: String?, name: String?, source: String, token: String) {
         val ctx = applicationContext
         thread(name = "caller-ring-post") {
             try {
-                RingReporter.report(ctx, number ?: ContactNumberLookup.numberFor(ctx, name), name, source)
+                if (Prefs.token(ctx) != token || !Prefs.notifDisclosureAccepted(ctx)) return@thread
+                // A SIM label alone is not proof of a number. Keep contact lookup WhatsApp-only.
+                val phone = if (number == null && source == CallSourceRules.SOURCE_WHATSAPP)
+                    ContactNumberLookup.numberFor(ctx, name) else number
+                RingReporter.report(ctx, phone, name, source, token)
             } catch (_: Exception) {
                 // Listener kabhi crash na kare.
             }

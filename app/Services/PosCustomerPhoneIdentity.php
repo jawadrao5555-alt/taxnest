@@ -137,6 +137,31 @@ final class PosCustomerPhoneIdentity
         return $query->orderBy('id')->limit(2)->get();
     }
 
+    /** Keep inactive owners in the ambiguity check. Older schemas lack the flag. */
+    public static function automaticMatchBlock(\Illuminate\Database\Eloquent\Collection $matches): ?string
+    {
+        if ($matches->count() > 1) {
+            return 'ambiguous';
+        }
+        $customer = $matches->first();
+        if ($customer && array_key_exists('is_active', $customer->getAttributes()) && !$customer->is_active) {
+            return 'inactive';
+        }
+
+        return null;
+    }
+
+    public static function phoneSuggestions(int $companyId, string $phone): \Illuminate\Database\Eloquent\Collection
+    {
+        $query = PosCustomer::where('company_id', $companyId);
+        if (Schema::hasColumn('pos_customers', 'is_active')) {
+            $query->where('is_active', true);
+        }
+        self::constrain($query, 'phone', $phone);
+
+        return $query->limit(5)->get(['id', 'name', 'phone', 'address']);
+    }
+
     /** Search by a complete phone first. Names and partial numbers are suggestions. */
     public static function checkoutSearch(int $companyId, string $term, array $columns): array
     {
@@ -160,6 +185,24 @@ final class PosCustomerPhoneIdentity
         ];
     }
 
+    public static function historyKey(?string $phone): string
+    {
+        return self::searchDigits((string) $phone) === '' ? '' : self::canonical($phone);
+    }
+
+    /** One company's profiles, including inactive ones. Never guess between shared numbers. */
+    public static function uniquePhoneOwners(iterable $profiles): array
+    {
+        $owners = [];
+        foreach ($profiles as $profile) {
+            $key = self::historyKey($profile->phone);
+            if ($key === '') continue;
+            $owners[$key] = array_key_exists($key, $owners) ? null : (int) $profile->id;
+        }
+
+        return $owners;
+    }
+
     public static function uniquelyIdentifies(PosCustomer $customer): bool
     {
         if (!$customer->phone) {
@@ -177,8 +220,12 @@ final class PosCustomerPhoneIdentity
         return DB::transaction(function () use ($companyId, $phone, $attributes): array {
             Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
             $matches = self::exactMatches($companyId, $phone);
-            if ($matches->count() > 1) {
+            $blocked = self::automaticMatchBlock($matches);
+            if ($blocked === 'ambiguous') {
                 return ['success' => false, 'message' => __('pos.customer_phone_ambiguous')];
+            }
+            if ($blocked === 'inactive') {
+                return ['success' => false, 'inactive' => true, 'message' => __('pos.receipt_customer').' · '.__('pos.inactive_word')];
             }
             if ($existing = $matches->first()) {
                 return ['success' => true, 'customer' => $existing, 'existing' => true];

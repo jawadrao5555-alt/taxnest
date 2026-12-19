@@ -322,6 +322,9 @@ class EventStore {
                 (!Number.isInteger(state[0].generation) || state[0].generation < 0))))) {
                 throw new Error('invalid local state');
             }
+            this.syncBatch = state[0]?.sync_batch ?? [];
+            if (!Array.isArray(this.syncBatch) || this.syncBatch.some(id => typeof id !== 'string') ||
+                new Set(this.syncBatch).size !== this.syncBatch.length) throw new Error('invalid sync batch');
             this.localSaleHighWater = state[0] ? state[0].local_sale_high_water : 0;
             this.generation = state[0] && state[0].generation ? state[0].generation : 0;
         } catch (e) {
@@ -496,7 +499,7 @@ class EventStore {
             const next = this.localSaleHighWater + 1;
             // State is encrypted and non-prunable. Persist it before the sale
             // frame: a power loss can leave a harmless gap, never a reused ref.
-            this._replace(this.stateFile, [{ local_sale_high_water: next, generation: this.generation }]);
+            this._saveState(next, this.generation, this.syncBatch);
             this.localSaleHighWater = next;
             return next;
         });
@@ -506,9 +509,41 @@ class EventStore {
         return this._withMutation(() => {
             if (!Number.isInteger(generation) || generation < this.generation) throw new Error('invalid EventStore generation');
             if (generation === this.generation) return generation;
-            this._replace(this.stateFile, [{ local_sale_high_water: this.localSaleHighWater, generation }]);
+            this._saveState(this.localSaleHighWater, generation, this.syncBatch);
             this.generation = generation;
             return generation;
+        });
+    }
+
+    _saveState(highWater, generation, batch) {
+        this._replace(this.stateFile, [{ local_sale_high_water: highWater, generation, sync_batch: batch }]);
+    }
+
+    // Pin only IDs in encrypted state. The journal owns immutable wire data.
+    // Never extend an uncertain flight with sales recorded while offline.
+    beginSyncBatch(limit, afterId) {
+        return this._withMutation(() => {
+            if (this.readOnly) throw new StoreReadOnlyError('local core store is read-only after corruption');
+            if (this.syncBatch.length) {
+                // A crash while applying a valid reply can leave a sent prefix.
+                const remaining = this.syncBatch.filter(id => this.outbox.get(id)?.state === 'queued');
+                if (remaining.length) return remaining.map(id => clone(this.events.get(id)));
+            }
+            let events = this.pending(limit, undefined, afterId);
+            if (!events.length && afterId !== null) events = this.pending(limit);
+            if (events.length || this.syncBatch.length) {
+                const ids = events.map(e => e.id);
+                this._saveState(this.localSaleHighWater, this.generation, ids);
+                this.syncBatch = ids;
+            }
+            return events;
+        });
+    }
+
+    finishSyncBatch() {
+        return this._withMutation(() => {
+            this._saveState(this.localSaleHighWater, this.generation, []);
+            this.syncBatch = [];
         });
     }
 

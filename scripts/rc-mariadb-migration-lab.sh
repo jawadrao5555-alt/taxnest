@@ -104,7 +104,9 @@ upgrade(){
     printf '%s\n' "PASS: native additive entitlement and Distribution rollback and reapply preserve legacy data"
     # The commercial and portal migrations have no real records on this disposable
     # upgrade. Use their actual batch because the legacy rollback rehearsal just ran.
-    local connect_files=(database/migrations/2027_01_01_000{148,149,150,151,152}_*.php)
+    local connect_files=(
+        database/migrations/2027_01_01_000{148,149,150,151,152}_*.php
+    )
     local connect_paths=() path initial_batch tables columns trigger partner_table partner_columns artwork_owner
     local partner_path=database/migrations/2027_01_01_000153_create_connect_partner_art_delegations.php
     local completion_path=database/migrations/2027_01_01_000154_add_connect_di_usage_completions.php
@@ -116,9 +118,44 @@ upgrade(){
     initial_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='2027_01_01_000148_create_connect_developer_access'")"
     [[ "$initial_batch" =~ ^[1-9][0-9]*$ ]] || fail connect-upgrade-batch
     tables="SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('connect_developer_access','connect_developer_vendors','connect_developer_requests','connect_reseller_profiles','connect_reseller_assignments','connect_reseller_events','connect_usage_statements','connect_usage_settlements','connect_receipt_brand_versions','connect_custom_domains')"
-    columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME,COLUMN_NAME) IN (('connect_invoice_inbox','receipt_brand_snapshot'),('connect_bank_claims','usage_invoice_id'),('connect_partner_branch_grants','reseller_assignment_key'))"
+    columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME,COLUMN_NAME) IN (('connect_invoice_inbox','receipt_brand_snapshot'),('connect_bank_claims','usage_invoice_id'),('connect_partner_branch_grants','reseller_assignment_key'),('connect_reseller_profiles','access_environment'))"
     trigger="SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='connect_reseller_reassign'"
-    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-upgrade-incomplete
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 4 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-upgrade-incomplete
+    local key_path=database/migrations/2027_01_01_000156_create_connect_production_key_requests.php
+    local reseller_environment_path=database/migrations/2027_01_01_000156_scope_connect_reseller_profiles_by_environment.php
+    local brand_environment_path=database/migrations/2027_01_01_000158_scope_connect_receipt_artwork_by_environment.php
+    local key_table brand_environment_column brand_environment_index environment_paths path_stage refusal
+    environment_paths=(--path="$key_path" --path="$reseller_environment_path" --path="$brand_environment_path")
+    key_table="SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_production_key_requests'"
+    brand_environment_column="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_receipt_brand_versions' AND COLUMN_NAME='environment' AND REPLACE(COLUMN_DEFAULT, CHAR(39), '')='sandbox'"
+    brand_environment_index="SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_receipt_brand_versions' AND INDEX_NAME='connect_receipt_brand_environment'"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$key_table")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$brand_environment_column")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$brand_environment_index")" == 4 ]] || fail connect-production-environment-upgrade-incomplete
+    # These fictional rows live only in the disposable upgrade database. Verify
+    # that rollback fails before any DDL while their review evidence is retained.
+    local test_reseller_id=73422314 test_key_id=5a4a5ce5-701f-4921-8919-0e101561fff5 test_brand_id=5a4a5ce5-701f-4921-8919-0e101561fff6
+    mysql "$UPGRADE_DB" -e "INSERT INTO connect_reseller_profiles (franchise_id,state,generation,access_environment) VALUES ($test_reseller_id,'approved',7,'production')"
+    mysql "$UPGRADE_DB" -e "INSERT INTO connect_production_key_requests (id,company_id,branch_id,service,owner_id,reviewed_by,generation,action,status,expires_at) VALUES ('$test_key_id',1,1,'fbr_di',2,3,7,'issue','approved',NOW())"
+    mysql "$UPGRADE_DB" -e "INSERT INTO connect_receipt_brand_versions (id,company_id,branch_id,state,display_name,accent,logo_base64,logo_sha256,staged_by,reviewed_by,environment) VALUES ('$test_brand_id',1,1,'approved','Native regression fixture','#123456','AA==',REPEAT('c',64),2,3,'production')"
+    for path_stage in "$key_path" "$reseller_environment_path" "$brand_environment_path"; do
+        case "$path_stage" in
+            "$key_path") refusal='Connect production key review history exists' ;;
+            "$reseller_environment_path") refusal='Retain production reseller review history' ;;
+            "$brand_environment_path") refusal='Retain production receipt artwork' ;;
+        esac
+        if clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" --path="$path_stage" >"$EVIDENCE_DIR/$(basename "$path_stage" .php)-refusal.log" 2>&1; then
+            fail connect-production-retained-history-unexpected-rollback
+        fi
+        grep -Fq "$refusal" "$EVIDENCE_DIR/$(basename "$path_stage" .php)-refusal.log" || fail connect-production-retained-history-wrong-refusal
+    done
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM connect_reseller_profiles WHERE franchise_id=$test_reseller_id AND generation=7 AND access_environment='production'")" == 1 ]] || fail connect-reseller-review-history-loss
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM connect_production_key_requests WHERE id='$test_key_id' AND generation=7 AND status='approved' AND reviewed_by=3")" == 1 ]] || fail connect-key-review-history-loss
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM connect_receipt_brand_versions WHERE id='$test_brand_id' AND logo_sha256=REPEAT('c',64) AND reviewed_by=3 AND environment='production'")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$brand_environment_index")" == 4 ]] || fail connect-artwork-review-history-loss
+    mysql "$UPGRADE_DB" -e "DELETE FROM connect_receipt_brand_versions WHERE id='$test_brand_id'; DELETE FROM connect_production_key_requests WHERE id='$test_key_id'; DELETE FROM connect_reseller_profiles WHERE franchise_id=$test_reseller_id"
+    # Unapply higher migrations before rolling back their underlying tables;
+    # otherwise 000151 would drop the artwork environment column while 000158
+    # remained recorded as applied.
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" "${environment_paths[@]}"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$key_table")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$brand_environment_column")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$brand_environment_index")" == 0 ]] || fail connect-production-environment-rollback-incomplete
     completion_columns="SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_invoice_admissions' AND COLUMN_NAME IN ('di_usage_completion_state','di_usage_completion_hash') AND IS_NULLABLE='YES'"
     [[ "$(mysql -N "$UPGRADE_DB" -e "$completion_columns")" == 2 ]] || fail incomplete-connect-di-completion-upgrade
     # Preserve an admission that predates completion metering. Either piece of
@@ -158,12 +195,47 @@ upgrade(){
     clean_php php artisan migrate:rollback --force --no-interaction --batch="$initial_batch" "${connect_paths[@]}"
     [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 0 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 0 ]] || fail connect-additive-rollback-incomplete
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
-    clean_php php artisan migrate --force --no-interaction "${connect_paths[@]}" --path="$partner_path" --path="$completion_path"
+    clean_php php artisan migrate --force --no-interaction "${connect_paths[@]}" --path="$partner_path" --path="$completion_path" "${environment_paths[@]}"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$key_table")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$brand_environment_column")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$brand_environment_index")" == 4 ]] || fail connect-production-environment-reapplication-incomplete
+    printf '%s\n' 'PASS: native Connect production environment migrations coexist, retain review evidence on rollback refusal, and reapply cleanly'
     [[ "$(mysql -N "$UPGRADE_DB" -e "$completion_columns")" == 2 && "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM connect_invoice_admissions WHERE inbox_id=$completion_id AND admitted_epoch=1700000000 AND identity_hash=REPEAT('b',64) AND di_usage_completion_state IS NULL AND di_usage_completion_hash IS NULL")" == 1 ]] || fail connect-di-completion-backfilled-or-lost-original
     [[ "$(mysql -N "$UPGRADE_DB" -e "$partner_table")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$partner_columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$artwork_owner")" == YES ]] || fail connect-partner-art-reapplication-incomplete
-    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 3 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-additive-reapplication-incomplete
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$tables")" == 10 && "$(mysql -N "$UPGRADE_DB" -e "$columns")" == 4 && "$(mysql -N "$UPGRADE_DB" -e "$trigger")" == 1 ]] || fail connect-additive-reapplication-incomplete
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     printf '%s\n' 'PASS: empty Connect portal, finance and white-label tables roll back and reapply with their columns and trigger while preserving legacy fixtures'
+    # Synthetic accepted usage and central evidence must survive refused native rollbacks.
+    # These IDs exist only in the isolated upgrade database.
+    local usage_name=2027_01_01_000162_allow_connect_pos_usage_without_di_invoice
+    local review_name=2027_01_01_000163_create_connect_ims_central_reviews
+    local usage_path="database/migrations/$usage_name.php" review_path="database/migrations/$review_name.php"
+    local usage_batch review_batch usage_nullable review_fixture di_fixture pos_fixtures
+    usage_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='$usage_name'")"
+    review_batch="$(mysql -N "$UPGRADE_DB" -e "SELECT batch FROM migrations WHERE migration='$review_name'")"
+    [[ "$usage_batch" =~ ^[1-9][0-9]*$ && "$review_batch" =~ ^[1-9][0-9]*$ ]] || fail connect-pos-review-migration-batches
+    usage_nullable="SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_accepted_usage' AND COLUMN_NAME='native_invoice_id'"
+    di_fixture="SELECT COUNT(*) FROM connect_accepted_usage WHERE inbox_id=73422321 AND native_invoice_id=73422311 AND fiscal_hash=REPEAT('a',64) AND entitlement_id=73422320 AND ordinal=1 AND charge_minor=0 AND accepted_epoch=1700000000"
+    pos_fixtures="SELECT COUNT(*) FROM connect_accepted_usage WHERE native_invoice_id IS NULL AND entitlement_id=73422320 AND accepted_epoch=1700000001 AND ((inbox_id=73422322 AND fiscal_hash=REPEAT('b',64) AND ordinal=2 AND charge_minor=250) OR (inbox_id=73422323 AND fiscal_hash=REPEAT('c',64) AND ordinal=3 AND charge_minor=250))"
+    review_fixture="SELECT COUNT(*) FROM connect_ims_central_reviews WHERE inbox_id=73422322 AND fiscal_hash=REPEAT('b',64) AND evidence_hash=REPEAT('d',64) AND signature='fictional-upgrade-review' AND created_at='2026-01-01 00:00:00'"
+    mysql "$UPGRADE_DB" -e "INSERT INTO connect_accepted_usage (inbox_id,native_invoice_id,fiscal_hash,entitlement_id,ordinal,charge_minor,accepted_epoch) VALUES (73422321,73422311,REPEAT('a',64),73422320,1,0,1700000000),(73422322,NULL,REPEAT('b',64),73422320,2,250,1700000001),(73422323,NULL,REPEAT('c',64),73422320,3,250,1700000001); INSERT INTO connect_ims_central_reviews (inbox_id,evidence_hash,fiscal_hash,signature,created_at) VALUES (73422322,REPEAT('d',64),REPEAT('b',64),'fictional-upgrade-review','2026-01-01 00:00:00')"
+    if clean_php php artisan migrate:rollback --force --no-interaction --batch="$review_batch" --path="$review_path" >"$EVIDENCE_DIR/connect-ims-central-review-refusal.log" 2>&1; then
+        fail connect-ims-central-review-unexpected-rollback
+    fi
+    grep -Fq 'preserve original IMS verification evidence' "$EVIDENCE_DIR/connect-ims-central-review-refusal.log" || fail connect-ims-central-review-wrong-refusal
+    if clean_php php artisan migrate:rollback --force --no-interaction --batch="$usage_batch" --path="$usage_path" >"$EVIDENCE_DIR/connect-pos-usage-refusal.log" 2>&1; then
+        fail connect-pos-usage-unexpected-rollback
+    fi
+    grep -Fq 'preserve the original usage records' "$EVIDENCE_DIR/connect-pos-usage-refusal.log" || fail connect-pos-usage-wrong-refusal
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$usage_nullable")" == YES && "$(mysql -N "$UPGRADE_DB" -e "$di_fixture")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$pos_fixtures")" == 2 && "$(mysql -N "$UPGRADE_DB" -e "$review_fixture")" == 1 ]] || fail connect-pos-review-history-loss
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM migrations WHERE migration IN ('$usage_name','$review_name')")" == 2 ]] || fail connect-pos-review-migration-history-loss
+    # Remove only disposable test evidence. The compatible DI original remains populated.
+    mysql "$UPGRADE_DB" -e "DELETE FROM connect_ims_central_reviews WHERE inbox_id=73422322 AND evidence_hash=REPEAT('d',64); DELETE FROM connect_accepted_usage WHERE inbox_id IN (73422322,73422323) AND entitlement_id=73422320 AND native_invoice_id IS NULL"
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$review_batch" --path="$review_path"
+    clean_php php artisan migrate:rollback --force --no-interaction --batch="$usage_batch" --path="$usage_path"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$usage_nullable")" == NO && "$(mysql -N "$UPGRADE_DB" -e "$di_fixture")" == 1 ]] || fail connect-pos-usage-clean-rollback-data-loss
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='connect_ims_central_reviews'")" == 0 ]] || fail connect-ims-central-review-clean-rollback-incomplete
+    clean_php php artisan migrate --force --no-interaction --path="$usage_path" --path="$review_path"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "$usage_nullable")" == YES && "$(mysql -N "$UPGRADE_DB" -e "$di_fixture")" == 1 && "$(mysql -N "$UPGRADE_DB" -e "$review_fixture")" == 0 ]] || fail connect-pos-review-reapplication-data-loss
+    printf '%s\n' 'PASS: native Connect POS usage and IMS review reject destructive rollback and safely reapply with DI history'
     clean_php php artisan migrate --force --no-interaction | grep -q 'Nothing to migrate' || fail non-idempotent-upgrade-migration
 }
 reviewed_callback(){
@@ -177,6 +249,8 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_pos_offline_day_close_replay.php" | tee "$EVIDENCE_DIR/pos-offline-day-close-replay.log"
     grep -Fqx "PASS: native POS simultaneous retries acknowledge the original deleted Local cash bill without sale payment close history inventory fiscal or print mutations" "$EVIDENCE_DIR/pos-offline-day-close-replay.log" || fail pos-offline-day-close-replay-missing-proof
     clean_php php "$ROOT/tests/native/rc_mariadb_concurrency.php"
+    clean_php php "$ROOT/tests/native/rc_connect_ims_dispatch.php" | tee "$EVIDENCE_DIR/connect-ims-concurrency.log"
+    grep -Fqx 'PASS CONNECT-IMS two workers, one original and one Agent queue entry.' "$EVIDENCE_DIR/connect-ims-concurrency.log" || fail connect-ims-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_connect_pra_dispatch.php" | tee "$EVIDENCE_DIR/connect-pra-concurrency.log"
     grep -Fqx 'PASS: two concurrent MariaDB/PRA workers, one committed reservation and sandbox HTTP fake, one pending read, one saved original receipt.' "$EVIDENCE_DIR/connect-pra-concurrency.log" || fail connect-pra-missing-concurrency-proof
     clean_php php "$ROOT/tests/native/rc_connect_di_dispatch.php" | tee "$EVIDENCE_DIR/connect-di-concurrency.log"

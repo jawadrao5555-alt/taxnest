@@ -255,13 +255,17 @@
                                             SRO Reference
                                         </button>
                                     </div>
-                                    <input type="text" :name="'items[' + index + '][sro_schedule_no]'" x-model="item.sro_schedule_no" list="dsi-sro-schedules" placeholder="e.g. SRO 1125(I)/2011"
+                                    <input type="text" :name="'items[' + index + '][sro_schedule_no]'" :value="item.sro_schedule_no" :readonly="!!window.diSpecialTax.getRule(item)"
+                                        @input="window.diManualSroInput($event.target, item, 'sro_schedule_no')"
+                                        @change="window.diManualSroInput($event.target, item, 'sro_schedule_no', true)" list="dsi-sro-schedules" placeholder="e.g. SRO 1125(I)/2011"
                                         :class="item.requires_sro ? 'border-amber-300 bg-amber-50 focus:ring-amber-500 focus:border-amber-500' : 'border-gray-300 focus:ring-emerald-500 focus:border-emerald-500'"
                                         class="w-full rounded-lg shadow-sm text-sm">
                                 </div>
                                 <div x-show="item.requires_serial || item.optional_serial">
                                     <label class="block text-xs font-medium mb-1" :class="item.requires_serial ? 'text-amber-600' : 'text-gray-500 dark:text-gray-400'" x-text="item.requires_serial ? 'SRO Item Serial No *' : 'SRO Item Serial No (optional)'"></label>
-                                    <input type="text" :name="'items[' + index + '][serial_no]'" x-model="item.serial_no" list="dsi-item-serials" placeholder="e.g. 42"
+                                    <input type="text" :name="'items[' + index + '][serial_no]'" :value="item.serial_no" :readonly="!!window.diSpecialTax.getRule(item)"
+                                        @input="window.diManualSroInput($event.target, item, 'serial_no')"
+                                        @change="window.diManualSroInput($event.target, item, 'serial_no', true)" list="dsi-item-serials" placeholder="e.g. 42"
                                         :class="item.requires_serial ? 'border-amber-300 bg-amber-50 focus:ring-amber-500 focus:border-amber-500' : 'border-gray-300 focus:ring-emerald-500 focus:border-emerald-500'"
                                         class="w-full rounded-lg shadow-sm text-sm">
                                     <p class="mt-1 text-xs text-gray-600 dark:text-gray-300">The DSI template lists schedules and serials separately. Check the selected pair with Validate FBR Payload.</p>
@@ -532,7 +536,7 @@
                     case 'fed_services':
                         return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: false, optional_serial: false, hint: scheduleHints.fed_services };
                     case 'services':
-                        return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: false, optional_serial: false, hint: scheduleHints.services };
+                        return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: true, optional_serial: true, hint: scheduleHints.services };
                     default:
                         return { requires_sro: false, requires_serial: false, requires_mrp: false, optional_sro: false, optional_serial: false, hint: '' };
                 }
@@ -615,8 +619,8 @@
                         'requires_sro' => $rules['requires_sro'],
                         'requires_serial' => $rules['requires_serial'],
                         'requires_mrp' => $rules['requires_mrp'],
-                        'optional_sro' => $scheduleType === 'zero_rated',
-                        'optional_serial' => $scheduleType === 'zero_rated',
+                        'optional_sro' => in_array($scheduleType, ['zero_rated', 'services'], true),
+                        'optional_serial' => in_array($scheduleType, ['zero_rated', 'services'], true),
                         'schedule_hint' => '',
                         'productSearch' => '',
                         'showDropdown' => false,
@@ -767,8 +771,8 @@
                             item.show_petroleum_levy = !!data.petroleum_levy_applicable;
                             if (!item.show_st_withheld) item.st_withheld_at_source = false;
                             if (!item.show_petroleum_levy) item.petroleum_levy = '';
-                            if (data.default_sro_number && !item.sro_schedule_no) item.sro_schedule_no = data.default_sro_number;
-                            if (data.default_serial_no && !item.serial_no) item.serial_no = data.default_serial_no;
+                            if (!item.fbr_reference_checked && data.default_sro_number && !item.sro_schedule_no) item.sro_schedule_no = data.default_sro_number;
+                            if (!item.fbr_reference_checked && data.default_serial_no && !item.serial_no) item.serial_no = data.default_serial_no;
                             this.applyScheduleRules(item);
                             let sourceLabel = data.source === 'hs_master_global' ? 'Intelligence' : 'Auto-detected';
                             item.hsLookupInfo = sourceLabel + ': PCT ' + data.pct_code + ' | Schedule: ' + data.schedule_type + ' | Tax: ' + data.tax_rate + '%';

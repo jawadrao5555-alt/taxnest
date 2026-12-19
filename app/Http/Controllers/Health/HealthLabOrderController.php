@@ -12,12 +12,14 @@ use App\Models\HealthPatient;
 use App\Services\HealthAccessService;
 use App\Services\HealthAudit\HealthAuditRecorder;
 use App\Services\HealthLabWorkflow;
+use App\Services\HealthLabReportPresets;
 use App\Services\HealthPatientService;
 use App\Services\HealthPlatformService;
 use App\Services\HealthScopeService;
 use App\Support\HealthLabPdfRenderer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class HealthLabOrderController extends HealthPanelController
 {
@@ -88,13 +90,14 @@ class HealthLabOrderController extends HealthPanelController
             ->with('success', __('lab_workflow.order_saved'));
     }
 
-    public function show(int $order)
+    public function show(int $order, HealthLabReportPresets $presets)
     {
         $record = $this->findOrder($order);
 
         return response()->view('health.lab.show', [
             'order' => $record,
             'canOpenVisit' => $this->can('clinical.view') || $this->can('nursing.record'),
+            'reportPresets' => $this->can('lab.report') ? $presets->recent($record) : collect(),
         ])
             ->header('Cache-Control', 'private, no-store');
     }
@@ -112,6 +115,18 @@ class HealthLabOrderController extends HealthPanelController
         $workflow->collect($this->user(), $order, $item, (int) $data['specimen_id']);
 
         return redirect()->route('health.lab.orders.show', $order)->with('success', __('lab_workflow.collected'));
+    }
+
+    public function transport(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
+    {
+        $data = $request->validate([
+            'specimen_id' => ['required', 'integer', 'min:1'],
+            'operation' => ['required', 'in:dispatch,receive'],
+            'destination' => ['required_if:operation,dispatch', 'nullable', 'string', 'max:120'],
+        ]);
+        $workflow->transport($this->user(), $order, $item, $data);
+
+        return redirect()->route('health.lab.orders.show', $order);
     }
 
     public function reject(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
@@ -152,6 +167,34 @@ class HealthLabOrderController extends HealthPanelController
         return redirect()->route('health.lab.orders.show', $order)->with('success', __('lab_workflow.result_verified'));
     }
 
+    public function calculateFormula(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
+    {
+        $data = $request->validate([
+            'specimen_id' => ['required', 'integer', 'min:1'],
+            'expected_revision' => ['required', 'integer', 'min:0'],
+            'expected_version' => ['required', 'integer', 'min:0'],
+            'amendment_reason' => ['nullable', 'string', 'max:300'],
+        ]);
+        $workflow->calculateFormulaResult($this->user(), $order, $item, $data);
+
+        return redirect()->route('health.lab.orders.show', $order)
+            ->with('success', __('lab_workflow.formula_calculated'));
+    }
+
+    public function acknowledgeCritical(Request $request, int $order, int $item, HealthLabWorkflow $workflow)
+    {
+        $data = $request->validate([
+            'result_id' => ['required', 'integer', 'min:1'],
+            'result_version' => ['required', 'integer', 'min:1'],
+        ]);
+        $workflow->acknowledgeCriticalResult(
+            $this->user(), $order, $item, (int) $data['result_id'], (int) $data['result_version']
+        );
+
+        return redirect()->route('health.lab.orders.show', $order)
+            ->with('success', __('lab_workflow.critical_acknowledged'));
+    }
+
     public function label(int $order, int $item, int $specimen)
     {
         $record = $this->findOrder($order);
@@ -164,7 +207,21 @@ class HealthLabOrderController extends HealthPanelController
         ], $requested->barcode)->header('Cache-Control', 'private, no-store');
     }
 
-    public function report(int $order)
+    public function saveReportPreset(Request $request, int $order, HealthLabReportPresets $presets)
+    {
+        $record = $this->findOrder($order);
+        $this->requireBranch($record->branch_id);
+        $input = $request->validate([
+            'expected_version' => ['required', 'integer', 'min:0', 'max:2147483646'],
+            'layout' => ['required', Rule::in(HealthLabReportPresets::LAYOUTS)],
+            'accent' => ['required', Rule::in(HealthLabReportPresets::ACCENTS)],
+        ]);
+        $presets->save($record, $this->user(), (int) $input['expected_version'], $input['layout'], $input['accent']);
+
+        return redirect()->route('health.lab.orders.show', $record);
+    }
+
+    public function report(Request $request, int $order, HealthLabWorkflow $workflow, HealthLabReportPresets $presets)
     {
         $record = $this->findOrder($order);
         $lines = $record->items->map(fn (HealthLabOrderItem $item) => [
@@ -172,6 +229,19 @@ class HealthLabOrderController extends HealthPanelController
             'result' => $item->results->first(fn ($result) => $result->verified_at !== null),
         ]);
         abort_if($lines->isEmpty() || $lines->contains(fn (array $line) => !$line['result']), 404);
+        abort_if($lines->contains(fn (array $line): bool => !$workflow->formulaResultIsCurrent(
+            $record, $line['item'], $line['result']
+        )), 409, __('lab_workflow.formula_stale'));
+
+        $design = $request->validate([
+            'layout' => ['sometimes', 'string', 'in:standard,compact,large'],
+            'accent' => ['sometimes', 'string', 'in:plain,teal,navy'],
+            'preset_version_id' => ['sometimes', 'required', 'integer', 'min:1', 'prohibits:layout,accent'],
+        ]);
+        $preset = isset($design['preset_version_id']) ? $presets->resolve($record, (int) $design['preset_version_id']) : null;
+        if ($preset) {
+            $design = ['layout' => $preset->layout, 'accent' => $preset->accent];
+        }
 
         HealthAuditRecorder::record('lab.report_opened', [
             'actor' => $this->user(),
@@ -184,6 +254,7 @@ class HealthLabOrderController extends HealthPanelController
             'entity_type' => 'health_lab_orders',
             'entity_id' => $record->id,
             'entity_label' => $record->order_no,
+            'new' => $preset ? ['report_preset_version_id' => (int) $preset->id] : [],
             'sensitive' => true,
         ]);
 
@@ -191,6 +262,7 @@ class HealthLabOrderController extends HealthPanelController
             'order' => $record,
             'company' => $this->company(),
             'lines' => $lines,
+            'design' => $design,
         ], $record->order_no)->header('Cache-Control', 'private, no-store');
     }
 

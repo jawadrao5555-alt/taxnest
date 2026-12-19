@@ -136,6 +136,9 @@ class DiSellingPackingTest extends TestCase
             $input['invoice_date'] = '2026-11-27';
             $line = &$input['items'][0];
             $line['schedule_type'] = $schedule;
+            if (!$packed) {
+                $line['petroleum_levy'] = '0.00';
+            }
             $line['tax_rate'] = 0;
             $line['tax'] = 0;
             if ($packed) {
@@ -171,12 +174,12 @@ class DiSellingPackingTest extends TestCase
             $invoice->company->fbr_environment = 'production';
             $production = $service->buildPayload($invoice, true);
             $this->assertArrayNotHasKey('scenarioId', $production);
-            $expectedProductionLine = $payload['items'][0];
             if ($scenario === 'SN021') {
-                $this->assertSame('Cement /Concrete Block', $expectedProductionLine['saleType']);
-                $expectedProductionLine['saleType'] = 'Cement/Concrete Block';
+                $this->assertSame('Cement /Concrete Block', $item->sale_type);
             }
-            $this->assertSame([$expectedProductionLine], $production['items']);
+            $this->assertSame($item->sale_type, $payload['items'][0]['saleType']);
+            $this->assertSame($item->sale_type, $production['items'][0]['saleType']);
+            $this->assertSame($payload['items'], $production['items']);
 
             $html = view('invoice.pdf-bw', InvoicePdfService::buildData($invoice))->render();
             $this->assertStringContainsString($rateLabel, $html);
@@ -206,6 +209,18 @@ class DiSellingPackingTest extends TestCase
         $input['items'][0]['schedule_type'] = 'di_potassium_kg';
         $api = $this->withHeader('Authorization', 'Bearer '.$this->key);
         $api->postJson('/api/di/v1/invoices', $input)->assertUnprocessable();
+
+        foreach (['2829X1910', '2829..1910', '282.91910'] as $invalidHs) {
+            $input['items'][0]['hs_code'] = $invalidHs;
+            $api->postJson('/api/di/v1/invoices', $input)->assertUnprocessable();
+        }
+        $input['items'][0]['hs_code'] = '28291910';
+        $this->assertTrue(\App\Services\DiSpecialTax::matchesHs(
+            \App\Services\DiSpecialTax::RULES['di_potassium_kg'], '28291910'
+        ));
+        $input['items'][0]['petroleum_levy'] = '0.01';
+        $api->postJson('/api/di/v1/invoices', $input)->assertUnprocessable();
+        unset($input['items'][0]['petroleum_levy']);
 
         $input['items'][0]['hs_code'] = '2829.1910';
         $input['items'][0]['default_uom'] = 'Liter';

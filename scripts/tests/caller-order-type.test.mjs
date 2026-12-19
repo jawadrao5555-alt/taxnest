@@ -1,3 +1,5 @@
+import "./caller-history-live.cases.mjs";
+import "./caller-customer-safety.cases.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

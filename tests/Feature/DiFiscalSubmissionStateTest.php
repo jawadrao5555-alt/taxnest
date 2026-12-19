@@ -152,10 +152,39 @@ class DiFiscalSubmissionStateTest extends TestCase
         $claimed->fiscal_lease_expires_at = now()->subMinute();
         $claimed->save();
 
-        $this->assertNull(DiFiscalSubmissionState::reserve($invoice->id, 'unsafe_replay', 'sandbox'));
+        $this->assertNull(DiFiscalSubmissionState::reserve($invoice->id, 'unsafe_replay', 'production'));
         $fresh = $invoice->fresh();
         $this->assertSame('pending_verification', $fresh->status);
         $this->assertSame('expired_submission_lease', $fresh->fiscal_submission_provenance);
+        $this->assertSame('sandbox', $fresh->fiscal_submission_environment);
+    }
+
+    public function test_previous_success_blocks_a_fresh_claim_without_creating_an_acknowledgement(): void
+    {
+        Schema::create('fbr_logs', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('invoice_id');
+            $table->string('status');
+        });
+        $invoice = $this->invoice();
+        $logs = \Illuminate\Support\Facades\DB::table('fbr_logs');
+        $logs->insert([
+            ['invoice_id' => $invoice->id, 'status' => 'success'],
+            ['invoice_id' => $invoice->id, 'status' => 'failed'],
+        ]);
+        $this->assertNull(DiFiscalSubmissionState::reserve($invoice->id, 'resubmit', 'production'));
+        $fresh = $invoice->fresh();
+        $this->assertSame('pending_verification', $fresh->status);
+        $this->assertSame('prior_success_requires_reconciliation', $fresh->fiscal_submission_provenance);
+        $this->assertNull($fresh->fiscal_submission_environment);
+        $this->assertNull($fresh->fbr_invoice_number);
+        $this->assertNull($fresh->fbr_submission_hash);
+        $this->assertNull(DiFiscalSubmissionState::reserve($invoice->id, 'smart', 'sandbox'));
+        $this->assertSame(2, $logs->count());
+
+        $other = $this->invoice();
+        $logs->insert(['invoice_id' => $other->id, 'status' => 'simulated']);
+        $this->assertNotNull(DiFiscalSubmissionState::reserve($other->id, 'smart', 'sandbox'));
     }
 
     public function test_synthetic_response_cannot_become_regulator_acceptance(): void

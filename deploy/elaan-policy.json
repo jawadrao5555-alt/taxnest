@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "f288f888c675a58c1916e93843372718759862ba",
-  "reason": "Planning only for IMS setup classification; no customer announcement."
+  "base": "d04ae48f8ae709a02cf325ebf76ec96df2ef12d9",
+  "reason": "Show verified FBR POS fee review status separately from IMS reporting. Checkout unchanged; no automatic announcement."
 }

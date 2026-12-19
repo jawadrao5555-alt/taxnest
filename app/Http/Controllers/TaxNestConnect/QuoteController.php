@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\TaxNestConnect;
 
+use App\Services\TaxNestConnect\ProductionPurchaseAdmission;
 use App\Models\AdminUser;
 use App\Services\TaxNestConnect\ConnectOwner;
 use App\Models\Company;
@@ -25,20 +26,20 @@ final class QuoteController
 
     public function manage(int $company): \Illuminate\Http\Response
     {
-        $this->authorize();
+        $this->authorize($company);
         $tenant = Company::query()->findOrFail($company);
         // Render the same verified snapshots that the machine contract exposes.
         $quotes = $this->index($company)->getData(true)['quotes'];
 
         return response()->view('admin.connect-quotes', [
             'tenant' => $tenant, 'quotes' => $quotes, 'requestId' => (string) Str::uuid(),
-            'services' => BillingQuoteSnapshot::SERVICES,
+            'services' => app()->environment('production') ? [ProductionPurchaseAdmission::module($tenant)] : BillingQuoteSnapshot::SERVICES,
         ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
     public function saveFromForm(Request $request, int $company): \Illuminate\Http\RedirectResponse
     {
-        $this->authorize();
+        $this->authorize($company);
         $amounts = [];
         foreach (['subtotal', 'discount', 'overage_unit'] as $field) {
             $amount = $request->input($field.'_pkr');
@@ -56,17 +57,20 @@ final class QuoteController
 
     public function index(int $company): JsonResponse
     {
-        $this->authorize();
-        Company::query()->findOrFail($company);
+        $this->authorize($company);
+        $tenant = Company::query()->findOrFail($company);
 
         return $this->privateResponse(['quotes' => DB::table('connect_billing_quotes')
             ->where('company_id', $company)->orderByDesc('id')->limit(100)->get()
-            ->map(fn ($row) => $this->present($row))]);
+            ->filter(fn ($row) => ! app()->environment('production') || BillingQuoteSnapshot::verified($row) !== null)
+            ->map(fn ($row) => $this->present($row))
+            ->filter(fn ($offer) => ! app()->environment('production')
+                || ProductionPurchaseAdmission::permits($tenant, $offer['terms']['service']))->values()]);
     }
 
     public function store(Request $request, int $company): JsonResponse
     {
-        $actor = $this->authorize();
+        $actor = $this->authorize($company);
         $branding = $request->input('service') === BillingQuoteSnapshot::WHITE_LABEL;
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
@@ -91,6 +95,10 @@ final class QuoteController
             'overage_unit_minor' => (int) ($input['overage_unit_minor'] ?? 0),
             'expires_on' => $input['expires_on'],
         ];
+        if (app()->environment('production')) {
+            $snapshot['version'] = 2;
+            $snapshot['environment'] = 'production';
+        }
         $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
         $requestId = strtolower($input['request_id']);
         $discountField = $request->routeIs('admin.connect.billing.quotes.save-form') ? 'discount_pkr' : 'discount_minor';
@@ -98,7 +106,10 @@ final class QuoteController
         return DB::transaction(function () use ($company, $actor, $snapshot, $encoded, $requestId, $discountField) {
             // Lock the canonical tenant once to serialize quote creation. The unique
             // constraint is an independent safeguard; no subscription rows are written.
-            Company::query()->whereKey($company)->lockForUpdate()->firstOrFail();
+            $tenant = Company::query()->whereKey($company)->lockForUpdate()->firstOrFail();
+            if (app()->environment('production')) {
+                abort_unless(ProductionPurchaseAdmission::permits($tenant, $snapshot['service']), 403);
+            }
             $query = DB::table('connect_billing_quotes')->where('company_id', $company);
             $previous = (clone $query)->where('request_id', $requestId)->first();
             if ($previous !== null) {
@@ -136,12 +147,15 @@ final class QuoteController
 
     public function preflight(int $company, string $reference, ScopedProductEntitlementService $entitlements): JsonResponse
     {
-        $this->authorize();
+        $this->authorize($company);
         $tenant = Company::query()->findOrFail($company);
         $quote = DB::table('connect_billing_quotes')->where('company_id', $company)
             ->where('reference', strtolower($reference))->first();
         abort_if($quote === null, 404);
         $offer = $this->present($quote);
+        if (app()->environment('production')) {
+            abort_unless(ProductionPurchaseAdmission::permits($tenant, $offer['terms']['service']), 404);
+        }
 
         $existing = $tenant->activeSubscription()->first();
         $policy = ProspectiveSubscriptionPolicy::display($existing);
@@ -182,11 +196,15 @@ final class QuoteController
         ]);
     }
 
-    private function authorize(): AdminUser
+    private function authorize(int $company): AdminUser
     {
-        abort_unless(CommercialRehearsal::enabled(), 404);
+        abort_unless(CommercialRehearsal::enabled() || ProductionPurchaseAdmission::enrolled($company), 404);
         abort_if(ConnectOwner::delegatedSession(), 403);
         $actor = AdminUser::requireBillingAdministrator();
+        if (app()->environment('production')) {
+            $tenant = Company::findOrFail($company);
+            abort_unless(ProductionPurchaseAdmission::permits($tenant, ProductionPurchaseAdmission::module($tenant) ?? ''), 404);
+        }
         abort_unless(Schema::hasTable('connect_billing_quotes'), 503);
 
         return $actor;
@@ -201,8 +219,8 @@ final class QuoteController
             'reference' => $row->reference,
             'terms' => $terms,
             'created_at' => $row->created_at,
-            'activation' => BillingQuoteSnapshot::payable($terms) && BankTransferClaim::enabled()
-                && config('taxnest-connect-billing.activation_enabled') === true
+            'activation' => BillingQuoteSnapshot::payable($terms) && (ProductionPurchaseAdmission::enrolled((int) $row->company_id)
+                || (BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true))
                 ? 'review_required' : 'not_available',
         ];
     }

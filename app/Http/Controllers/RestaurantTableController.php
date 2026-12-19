@@ -360,6 +360,7 @@ class RestaurantTableController extends Controller
                     if (\Illuminate\Support\Facades\Schema::hasColumn('restaurant_orders', 'online_payment_awaited_at')) {
                         $columns[] = 'online_payment_awaited_at';
                     }
+                    if (\Illuminate\Support\Facades\Schema::hasColumn('restaurant_orders', 'online_payment_mark_revision')) $columns[] = 'online_payment_mark_revision';
                     $q->select($columns);
                 },
                 'activeOrders.creator:id,name',
@@ -396,6 +397,7 @@ class RestaurantTableController extends Controller
                         // Owner batch 26 Aug 2026: table waiting on an online transfer —
                         // the tile menu shows/toggles it and the proof bill says so.
                         'online_payment_awaited_at' => $active->online_payment_awaited_at ?? null,
+                        'online_payment_mark_revision' => $active->online_payment_awaited_at ? $active->online_payment_mark_revision : null,
                     ] : null,
                 ];
             });
@@ -427,6 +429,7 @@ class RestaurantTableController extends Controller
 
         $orderColumns = ['id', 'table_id', 'status', 'updated_at'];
         if (\Illuminate\Support\Facades\Schema::hasColumn('restaurant_orders', 'assigned_cashier_id')) $orderColumns[] = 'assigned_cashier_id';
+        if (\Illuminate\Support\Facades\Schema::hasColumn('restaurant_orders', 'online_payment_mark_revision')) $orderColumns[] = 'online_payment_mark_revision';
         $orderRows = $DB::table('restaurant_orders')
             ->where('company_id', $companyId)
             ->whereIn('status', ['held', 'preparing', 'ready'])
@@ -437,7 +440,7 @@ class RestaurantTableController extends Controller
         $payload =
             $tableRows->map(fn ($r) => $r->id . ':' . $r->status . ':' . $r->updated_at . ':' . $r->locked_by_user_id . ':' . $r->occupied_since)->join(',')
             . '|'
-            . $orderRows->map(fn ($r) => $r->id . ':' . $r->table_id . ':' . $r->status . ':' . $r->updated_at . ':' . ($r->assigned_cashier_id ?? ''))->join(',');
+            . $orderRows->map(fn ($r) => $r->id . ':' . $r->table_id . ':' . $r->status . ':' . $r->updated_at . ':' . ($r->assigned_cashier_id ?? '') . ':' . ($r->online_payment_mark_revision ?? ''))->join(',');
 
         return '"tbl-' . $companyId . '-' . md5($payload) . '"';
     }

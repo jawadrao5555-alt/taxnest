@@ -13,11 +13,13 @@ use App\Models\LiveOpsRemediationRequest;
 use App\Models\PosAgentDevice;
 use App\Services\CompanyProductId;
 use App\Services\FbrPosReconciliationService;
+use App\Services\LiveOps\ConnectInboxDiagnostics;
 use App\Services\LiveOps\LiveOpsDiagnosticsService;
 use App\Services\LiveOps\LiveOpsOwnerReportFormatter;
 use App\Services\LiveOps\LiveOpsProductDiagnostics;
 use App\Services\LiveOps\LiveOpsRemediationService;
 use App\Services\Reporting\ErpAdminFinancialSummary;
+use App\Services\TaxNestConnect\ConnectOwner;
 use App\Support\NestErps;
 use App\Support\ProductCatalog;
 use Illuminate\Http\Request;
@@ -156,10 +158,12 @@ class AdminLiveOpsController extends Controller
             'invoice_reference' => ['nullable', 'string', 'max:80', 'regex:/\\A[A-Za-z0-9][A-Za-z0-9._\\/-]{0,79}\\z/'],
             'date_from' => 'nullable|date',
             'date_to' => 'nullable|date',
+            'detail_page' => 'nullable|integer|min:1',
         ]);
 
         try {
             $report = $diagnostics->run($validated['operation'], [
+                'detail_page' => $validated['detail_page'] ?? 1,
                 'company_id' => $validated['company_id'] ?? null,
                 'company_name' => $validated['company_name'] ?? null,
                 'invoice_reference' => $validated['invoice_reference'] ?? null,
@@ -247,10 +251,14 @@ class AdminLiveOpsController extends Controller
                 ->where('company_id', $id)->orderBy('name')->orderBy('id')->get(['id', 'name']),
             'counters' => Schema::hasTable('pos_agent_devices')
                 ? PosAgentDevice::query()->where('company_id', $id)->orderBy('name')->orderBy('id')
-                    ->get(['id', 'name', 'hostname', 'device_uid'])
+                    ->get(array_intersect(['id', 'name', 'hostname', 'device_uid', 'agent_version', 'counter_observations',
+                        'pra_ack_at', 'ims_local_ack_at', 'ims_central_ack_at'], Schema::getColumnListing('pos_agent_devices')))
                 : collect(),
             'filters' => $filters,
             'report' => $diagnostics->read($company, $filters),
+            'connectEvidence' => isset($filters['branch_id']) && ! ConnectOwner::delegatedSession()
+                ? app(ConnectInboxDiagnostics::class)->read($id, $filters['branch_id'], $from, $to)
+                : null,
         ])->header('Cache-Control', 'private, no-store');
     }
 

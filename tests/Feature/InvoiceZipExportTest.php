@@ -580,7 +580,9 @@ class InvoiceZipExportTest extends TestCase
             ['scope' => InvoiceZipBuilderService::SCOPE_COMPLETED]
         ));
 
-        $cached = \App\Services\InvoicePdfCacheService::path($this->company->id, $invoice->id);
+        $cached = \App\Services\InvoicePdfCacheService::currentPath($invoice->fresh());
+        $this->assertNotNull($cached, 'the date-aware cached PDF must be available');
+        $this->assertStringEndsWith('-supply-date-v1.pdf', $cached);
         $this->assertFileExists($cached);
 
         // Age the rendering, but keep it newer than the invoice AND newer than
@@ -615,7 +617,9 @@ class InvoiceZipExportTest extends TestCase
             ['scope' => InvoiceZipBuilderService::SCOPE_COMPLETED]
         ));
 
-        $cached = \App\Services\InvoicePdfCacheService::path($this->company->id, $invoice->id);
+        $cached = \App\Services\InvoicePdfCacheService::currentPath($invoice->fresh());
+        $this->assertNotNull($cached, 'the date-aware cached PDF must be available');
+        $this->assertStringEndsWith('-supply-date-v1.pdf', $cached);
         $this->assertFileExists($cached);
 
         // Rendered by the previous template, one second before the revision.
@@ -639,7 +643,9 @@ class InvoiceZipExportTest extends TestCase
             ['scope' => InvoiceZipBuilderService::SCOPE_COMPLETED]
         ));
 
-        $cached = \App\Services\InvoicePdfCacheService::path($this->company->id, $invoice->id);
+        $cached = \App\Services\InvoicePdfCacheService::currentPath($invoice->fresh());
+        $this->assertNotNull($cached, 'the date-aware cached PDF must be available');
+        $this->assertStringEndsWith('-supply-date-v1.pdf', $cached);
         touch($cached, time() - 86400);
         clearstatcache();
 

@@ -101,7 +101,7 @@
                     @if($invoice->fbr_invoice_number)
                     <p>FBR #: <strong style="color: #059669;">{{ $invoice->fbr_invoice_number }}</strong></p>
                     @endif
-                    <p>Date: <strong>{{ $invoice->created_at->format('d M Y') }}</strong></p>
+                    <p>Date: <strong>{{ \Illuminate\Support\Carbon::parse($invoice->invoice_date ?: $invoice->created_at)->format('d M Y') }}</strong></p>
                     <p>Status: <strong>{{ ucfirst($invoice->status) }}</strong></p>
                     @if($invoice->submission_mode)
                     <p>Mode: <strong>{{ ucfirst($invoice->submission_mode) }}</strong></p>

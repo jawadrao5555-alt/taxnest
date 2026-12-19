@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\TaxNestConnect;
 
+use App\Services\TaxNestConnect\ProductionPurchaseAdmission;
 use App\Models\AdminUser;
 use App\Models\Company;
 use App\Models\PaymentProof;
@@ -28,13 +29,14 @@ final class PurchaseController
     public function index(Request $request): Response|JsonResponse
     {
         $owner = $this->owner($request);
-        $this->company($owner->company_id);
+        $tenant = $this->company($owner->company_id);
         $route = explode('.', $request->route()->getName())[0].'.connect.purchase.show';
         $quotes = DB::table('connect_billing_quotes')->where('company_id', $owner->company_id)->orderByDesc('id')
-            ->limit(100)->get()->map(function ($quote) use ($route) {
+            ->limit(100)->get()->map(function ($quote) use ($route, $tenant) {
                 $terms = BillingQuoteSnapshot::verified($quote);
 
                 return $terms && BillingQuoteSnapshot::payable($terms)
+                    && (! app()->environment('production') || ProductionPurchaseAdmission::permits($tenant, $terms['service']))
                     ? ['reference' => $quote->reference, 'terms' => $terms, 'url' => route($route, $quote->reference)]
                     : null;
             })->filter()->values();
@@ -54,7 +56,8 @@ final class PurchaseController
             ->where('source_reference', 'connect-purchase:'.$quote->reference)->first();
 
         $usage = null;
-        if ($grant && $terms['service'] === 'fbr_di' && config('taxnest-connect-billing.di_metering_enabled') === true) {
+        if ($grant && (ProductionPurchaseAdmission::usageEnabled((int) $company->id)
+            || ($terms['service'] === 'fbr_di' && config('taxnest-connect-billing.di_metering_enabled') === true))) {
             $total = DB::table('connect_accepted_usage')->where('entitlement_id', $grant->id)
                 ->selectRaw('COUNT(*) AS accepted_count, COALESCE(SUM(charge_minor), 0) AS accrued_minor')->first();
             $usage = ['accepted_count' => (int) $total->accepted_count, 'accrued_minor' => (int) $total->accrued_minor];
@@ -134,7 +137,7 @@ final class PurchaseController
 
     public function reviewScreen(int $company, string $reference): Response
     {
-        $this->reviewer();
+        $this->reviewer($company);
         [$quote, $terms] = $this->quote($company, $reference);
         $reference = $quote->reference;
         $proof = $this->proof($company, $quote->id)->first();
@@ -154,7 +157,7 @@ final class PurchaseController
 
     public function evidence(int $company, string $reference)
     {
-        $this->reviewer();
+        $this->reviewer($company);
         [$quote] = $this->quote($company, $reference);
         $proof = $this->proof($company, $quote->id)->firstOrFail();
         $bytes = $this->evidenceBytes($proof);
@@ -166,7 +169,7 @@ final class PurchaseController
 
     public function review(Request $request, int $company, string $reference, ActivatePaidTerm $activation): JsonResponse|RedirectResponse
     {
-        $actor = $this->reviewer();
+        $actor = $this->reviewer($company);
         $input = $request->validate([
             'decision' => ['required', Rule::in(['approve', 'reject'])],
             'verified_bank_reference' => ['required_if:decision,approve', 'string', 'max:80'],
@@ -221,7 +224,7 @@ final class PurchaseController
 
     public function issueUsage(Request $request, int $company, string $reference, CommercialFinance $finance): JsonResponse|RedirectResponse
     {
-        $this->reviewer();
+        $this->reviewer($company);
         $input = $request->validate(['request_id' => ['required', 'uuid'], 'through_ordinal' => ['required', 'integer', 'min:1', 'max:4294967295'],
             'due_on' => ['required', 'date_format:Y-m-d']]);
         $doc = $finance->issue($company, $reference, $input['request_id'], (int) $input['through_ordinal'], $input['due_on']);
@@ -232,7 +235,7 @@ final class PurchaseController
 
     public function settle(Request $request, int $company, string $reference, CommercialFinance $finance): JsonResponse|RedirectResponse
     {
-        $this->reviewer();
+        $this->reviewer($company);
         $input = $request->validate(['request_id' => ['required', 'uuid'], 'document_number' => ['required', 'string', 'max:64'],
             'amount_minor' => ['required', 'integer', 'min:1', 'max:999999999999'], 'transfer_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'bank_reference' => ['required', 'string', 'regex:/\A[A-Za-z0-9][A-Za-z0-9\/-]{3,79}\z/'],
@@ -247,7 +250,7 @@ final class PurchaseController
 
     public function settlementEvidence(int $company, string $reference, string $document, CommercialFinance $finance): Response
     {
-        $this->reviewer();
+        $this->reviewer($company);
         $bytes = $finance->settlementEvidence($company, $reference, $document);
 
         return response($bytes, 200, ['Content-Type' => 'application/octet-stream',
@@ -257,7 +260,7 @@ final class PurchaseController
 
     public function adjust(Request $request, int $company, string $reference, CommercialFinance $finance): JsonResponse|RedirectResponse
     {
-        $this->reviewer();
+        $this->reviewer($company);
         $input = $request->validate(['document_number' => ['required', 'string', 'max:64'], 'kind' => ['required',
             Rule::in([Adjustment::CREDIT, Adjustment::REFUND, Adjustment::REVERSAL])], 'amount_minor' => ['required', 'integer', 'min:1', 'max:999999999999'],
             'reason' => ['required', 'string', 'max:500'], 'request_id' => ['required', 'uuid'],
@@ -289,6 +292,10 @@ final class PurchaseController
         $terms = BillingQuoteSnapshot::verified($quote);
         abort_unless($terms !== null && BillingQuoteSnapshot::payable($terms), 409, 'Quote unavailable.');
 
+        if (app()->environment('production')) {
+            abort_unless(ProductionPurchaseAdmission::permits($this->company($companyId, $lock), $terms['service']), 404);
+        }
+
         return [$quote, $terms];
     }
 
@@ -306,25 +313,26 @@ final class PurchaseController
             ->where('request_type', PaymentProof::CONNECT_PURCHASE);
     }
 
-    private function gate(): void
+    private function gate(int $company): void
     {
-        abort_unless(BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true, 404);
+        abort_unless(ProductionPurchaseAdmission::enrolled($company)
+            || (BankTransferClaim::enabled() && config('taxnest-connect-billing.activation_enabled') === true), 404);
         abort_if(ConnectOwner::delegatedSession(), 403);
     }
 
-    private function reviewer(): AdminUser
+    private function reviewer(int $company): AdminUser
     {
-        $this->gate();
+        $this->gate($company);
 
         return AdminUser::requireBillingAdministrator();
     }
 
     private function owner(Request $request): User
     {
-        $this->gate();
         $guard = explode('.', (string) $request->route()->getName())[0];
         abort_unless(in_array($guard, ['web', 'pos', 'fbrpos', 'health', 'schoolerp'], true), 403);
         $owner = auth($guard)->user()?->fresh();
+        $this->gate((int) $owner?->company_id);
         abort_unless($owner instanceof User && ConnectOwner::account($owner), 403);
 
         return $owner;

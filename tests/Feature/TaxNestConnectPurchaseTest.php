@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -161,14 +162,23 @@ final class TaxNestConnectPurchaseTest extends TestCase
 
     public function test_only_original_centrally_accepted_production_di_consumes_the_purchased_allowance_once(): void
     {
+        Http::fake();
         [$owner, $admin, $adminUrl, $url, $company] = $this->start(1);
         $this->actingAs($owner, 'web')->post($url.'/proof', $this->transfer(), ['Accept' => 'application/json'])->assertCreated();
         $this->actingAs($admin, 'admin')->postJson($adminUrl.'/review', $this->approve())->assertOk();
         $company->forceFill(['fbr_environment' => 'production'])->save();
         $branch = DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'Branch A', 'code' => 'A', 'is_active' => true]);
+        $vendorToken = 'tn_live_'.str_repeat('a', 64);
+        $otherToken = 'tn_live_'.str_repeat('b', 64);
+        $otherBranch = DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'Other', 'code' => 'C', 'is_active' => true]);
         $grant = DB::table('connect_api_grants')->insertGetId(['company_id' => $company->id, 'branch_id' => $branch, 'generation' => 1,
-            'environment' => 'production', 'service' => 'fbr_di', 'token_hash' => hash('sha256', 'fictional-do-not-use')]);
-        config(['taxnest-connect-billing.admission_enabled' => true]);
+            'environment' => 'production', 'service' => 'fbr_di', 'token_hash' => hash('sha256', $vendorToken)]);
+        DB::table('connect_api_grants')->insert(['company_id' => $company->id, 'branch_id' => $otherBranch, 'generation' => 1,
+            'environment' => 'production', 'service' => 'fbr_di', 'token_hash' => hash('sha256', $otherToken)]);
+        config(['taxnest-connect-billing.admission_enabled' => true, 'connect-developer.production_management' => true]);
+        $recover = fn (string $token, string $externalId) => $this->getJson('/api/connect/v1/production/fbr_di/invoices/recovery', [
+            'Authorization' => 'Bearer '.$token, 'X-Connect-External-Invoice-Id' => $externalId,
+        ]);
         $usage = app(\App\Services\TaxNestConnect\PaidInvoiceUsage::class);
         $id = fn ($key, $env = 'production', $service = 'fbr_di') => new \App\Services\TaxNestConnect\InvoiceIdentity(
             $company->id, $branch, $env, $service, $key);
@@ -188,6 +198,9 @@ final class TaxNestConnectPurchaseTest extends TestCase
             self::assertNull($usage->recordAcceptedDi($identity)); // disabled, no provider request
             config(['taxnest-connect-billing.di_metering_enabled' => true]);
             self::assertNull($usage->recordAcceptedDi($identity)); // neither intake nor draft can charge
+            $recover($vendorToken, $key)->assertOk()
+                ->assertJsonPath('status', 'verification_pending')->assertJsonPath('fiscal_number', null);
+            $this->assertDatabaseCount('connect_accepted_usage', $i);
             $invoice->refresh();
             $wire = app(\App\Services\FbrService::class)->buildPayload($invoice, true);
             $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
@@ -219,7 +232,6 @@ final class TaxNestConnectPurchaseTest extends TestCase
             $complete();
             self::assertSame($before, $invoice->fresh()->fiscal_acknowledged_at->timestamp);
             if ($i === 0) {
-                $otherBranch = DB::table('branches')->insertGetId(['company_id' => $company->id, 'name' => 'Other', 'code' => 'C', 'is_active' => true]);
                 foreach (['fiscal_submission_environment' => 'sandbox', 'fiscal_submission_provenance' => 'manual_portal_confirmation',
                     'fiscal_submission_state' => 'verification_required', 'di_api_request_hash' => str_repeat('0', 64), 'branch_id' => $otherBranch,
                     'integrity_hash' => str_repeat('0', 64)] as $field => $changed) {
@@ -237,7 +249,18 @@ final class TaxNestConnectPurchaseTest extends TestCase
             self::assertSame($i + 1, (int) $row->ordinal);
             self::assertSame($i === 0 ? 0 : 250, (int) $row->charge_minor);
             self::assertEquals($row, $usage->recordAcceptedDi($identity));
+
+            $recover($otherToken, $key)->assertNotFound();
+            for ($replay = 0; $replay < 2; $replay++) {
+                $recover($vendorToken, $key)->assertOk()->assertExactJson([
+                    'reference' => $inbox->reference, 'environment' => 'production', 'service' => 'fbr_di',
+                    'status' => 'accepted', 'fiscal_number' => $number, 'qr_payload' => $number,
+                ]);
+            }
+            self::assertEquals($row, $usage->verifyRecordedDi($identity));
+            $this->assertDatabaseCount('connect_accepted_usage', $i + 1);
         }
+        Http::assertNothingSent();
         self::assertNull($usage->recordAcceptedDi($id('one', 'sandbox')));
         self::assertNull($usage->recordAcceptedDi($id('one', 'production', 'fbr_pos')));
         self::assertNull($usage->recordAcceptedDi($id('one', 'production', 'pra_eims')));

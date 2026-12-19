@@ -50,11 +50,36 @@
             <p class="text-xs sm:col-span-2 lg:col-span-4">Branch/campus scopes supported business evidence. Counter scopes the Agent and printer card only; fiscal and billing evidence is never attributed to a counter unless its source retains that scope.</p>
         </form>
 
+        @include('saas-admin.live-ops.connect-inbox-evidence')
+
+        @if($counters->isNotEmpty())
+            <section class="space-y-3 rounded-lg border p-4" aria-labelledby="counter-observations-heading">
+                <h2 id="counter-observations-heading" class="text-lg font-semibold">Latest counter observations</h2>
+                <p class="text-sm">Current device evidence for this company, independent of branch and date filters.
+                    A completed poll does not prove fiscal acceptance. Local IMS acknowledgement does not confirm central receipt.
+                    Only production acknowledgements recorded since monitoring began appear here.</p>
+                <p class="text-sm">Unknown means missing or invalid evidence. A time beside Unknown is the last valid reading.
+                    The POS result retry queue counts POS result retries only, not the separate PRA-to-FBR IMS journal. An empty queue without a sample time is unverified. Readings at least two minutes old are stale. Quiet counters may have older acknowledgements.</p>
+                @foreach($counters as $device)
+                    @continue(isset($filters['counter_id']) && (int) $device->id !== $filters['counter_id'])
+                    <article class="space-y-2 rounded border p-3">
+                        <h3 class="font-semibold break-words">{{ $device->label() }} · Counter #{{ $device->id }}</h3>
+                        <p class="text-sm">Last reported Agent version · {{ $device->agent_version ?: 'Unknown' }}</p>
+                        <dl class="grid gap-2 text-sm sm:grid-cols-2">
+                            @foreach(\App\Services\LiveOps\CounterObservations::display($device) as $label => $reading)
+                                <div><dt class="font-semibold">{{ $label }}</dt><dd class="break-words">{{ $reading }}</dd></div>
+                            @endforeach
+                        </dl>
+                    </article>
+                @endforeach
+            </section>
+        @endif
+
         @if($report['counter'])
             @php($counter = $report['counter'])
             <section class="space-y-2 rounded-lg border p-4" aria-labelledby="counter-evidence-heading">
                 <h2 id="counter-evidence-heading" class="text-lg font-semibold">Selected counter · {{ $counter['label'] }}</h2>
-                <p><strong>{{ $counter['state'] }}</strong> · {{ $counter['reason'] }}</p>
+                <p>Heartbeat only · <strong>{{ $counter['state'] }}</strong> · {{ $counter['reason'] }}</p>
                 <dl class="grid gap-2 text-sm sm:grid-cols-2">
                     <div><dt>Agent version</dt><dd>{{ $counter['agent_version'] ?? 'No Data' }}</dd></div>
                     <div><dt>Last signal</dt><dd>{{ $counter['last_signal_at'] ?? 'No Data' }}</dd></div>

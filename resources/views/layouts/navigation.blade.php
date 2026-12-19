@@ -183,6 +183,14 @@
             API Access
         </a>
 
+        @if(\App\Services\TaxNestConnect\ProductionGrant::enabled()
+            && !\App\Services\TaxNestConnect\ConnectOwner::delegatedSession()
+            && ($connectDiCompany = auth()->user()->company)
+            && \App\Services\TaxNestConnect\ProductionGrant::supports($connectDiCompany)
+            && \App\Services\TaxNestConnect\ConnectOwner::account(auth()->user(), 'di'))
+        <a href="{{ route('connect.developer.production.branches') }}" class="sidebar-link block py-3 px-4 rounded-lg text-sm text-gray-600 dark:text-gray-200">Connect production access</a>
+        @endif
+
         </div>
         @endif
         @endif

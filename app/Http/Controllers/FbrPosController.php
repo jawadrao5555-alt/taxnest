@@ -9,6 +9,7 @@ use App\Models\FbrPosTransaction;
 use App\Models\FbrPosTransactionItem;
 use App\Models\Product;
 use App\Models\User;
+use App\Services\FbrReportArchiveScope;
 use App\Services\FbrService;
 use App\Services\PosSaleReplay;
 use Illuminate\Http\Request;
@@ -5997,12 +5998,15 @@ class FbrPosController extends Controller
         // entitlement (analytics_enabled — Pro on the FBR ladder). Ineligible
         // plans get NULL; the view renders an upgrade-locked card instead.
         $rangeAnalytics = null;
+        $exportRange = null;
         if (\App\Services\PosFeatureService::planAllows($company, 'analytics_enabled')) {
             [$from, $to] = $this->resolveFbrReportRange($request);
+            [$fullFrom, $fullTo] = $this->resolveFbrReportRange($request, bounded: false);
+            $exportRange = ['from' => $fullFrom->toDateString(), 'to' => $fullTo->toDateString()];
             $rangeAnalytics = $this->buildFbrReportRangeAnalytics($companyId, $from, $to, Auth::guard('fbrpos')->user(), $branchScope);
         }
 
-        return view('fbr-pos.reports', compact('company', 'todayStats', 'monthStats', 'dailySales', 'paymentBreakdown', 'rangeAnalytics'));
+        return view('fbr-pos.reports', compact('company', 'todayStats', 'monthStats', 'dailySales', 'paymentBreakdown', 'rangeAnalytics', 'exportRange'));
     }
 
     /**
@@ -6430,54 +6434,79 @@ class FbrPosController extends Controller
     {
         if ($resp = $this->fbrPlanGate('reports_enabled')) return $resp;
 
-        $companyId = app('currentCompanyId');
-        [$from, $to] = $this->resolveFbrReportRange($request);
-        $user = Auth::guard('fbrpos')->user();
+        $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => $request->filled('from')
+                ? ['nullable', 'date_format:Y-m-d', 'after_or_equal:from']
+                : ['nullable', 'date_format:Y-m-d'],
+            'branch_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        [$from, $to] = $this->resolveFbrReportRange($request, bounded: false);
+        $filename = 'FBR-Sales-' . $from->toDateString() . '-to-' . $to->toDateString() . '.csv';
 
-        $q = FbrPosTransaction::where('company_id', $companyId)
-            ->whereBetween('created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
-            ->with('creator:id,name')
-            ->orderBy('created_at');
+        // Capture the authorized scope and admission watermark before
+        // returning the lazy body; later inserts cannot enter this export.
+        $scope = $this->fbrSalesExportScope($request, $from, $to);
+        $upper = (clone $scope)->max('id') ?? 0;
+        $scope->where('id', '<=', $upper);
+
+        return response()->streamDownload(function () use ($scope) {
+            $out = fopen('php://output', 'w');
+            try {
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($scope, $out) {
+                    foreach ($this->streamFbrSalesRows($scope, false) as $row) {
+                        if (fputcsv($out, $row, ',', '"', '') === false) throw new \RuntimeException('Cannot write complete FBR Sales CSV.');
+                    }
+                });
+            } finally {
+                fclose($out);
+            }
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** Shared by the direct CSV and the guarded standalone FBR artifact route. */
+    public function fbrSalesExportRows(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, bool $typed = false, ?FbrReportArchiveScope $archiveScope = null): \Generator
+    {
+        $scope = $this->fbrSalesExportScope($request, $from, $to, $archiveScope);
+        $upper = (clone $scope)->max('id') ?? 0;
+        yield from $this->streamFbrSalesRows($scope->where('id', '<=', $upper), $typed);
+    }
+
+    private function fbrSalesExportScope(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, ?FbrReportArchiveScope $archiveScope = null): \Illuminate\Database\Eloquent\Builder
+    {
+        $q = FbrPosTransaction::where('company_id', $archiveScope?->companyId ?? app('currentCompanyId'))
+            ->where('created_at', '>=', $from)
+            ->where('created_at', '<', $to->copy()->addDay()->startOfDay())
+            ->with('creator:id,name');
+        if ($archiveScope !== null) {
+            $archiveScope->apply($q);
+            return $q;
+        }
+        $user = Auth::guard('fbrpos')->user();
         if ($user && in_array($user->pos_role ?? '', ['pos_cashier', 'local_viewer'], true)) {
             $q->where('created_by', $user->id);
         }
-        // Branch isolation, resolved SERVER-side: a requested branch must be
-        // accessible to THIS user (admin = all, manager = pivot branches,
-        // cashier = own branch only); with no explicit request the active
-        // branch context applies (legacy NULL rows stay visible, same
-        // convention as BranchContextService::applyToQuery everywhere else).
-        $branchCtx = app(\App\Services\BranchContextService::class);
-        if ($request->filled('branch_id')) {
-            $requestedBranch = (int) $request->branch_id;
-            abort_unless(!$user || $branchCtx->canAccess($requestedBranch), 403, __('pos.access_denied'));
-            $q->where('branch_id', $requestedBranch);
-        } else {
-            $branchCtx->applyToQuery($q);
-        }
+        $this->fbrReportBranchScope($request, $user)($q);
+        return $q;
+    }
 
-        $filename = 'FBR-Sales-' . $from->toDateString() . '-to-' . $to->toDateString() . '.csv';
-        return response()->streamDownload(function () use ($q) {
-            $out = fopen('php://output', 'w');
-            fputcsv($out, ['Date', 'Invoice #', 'FBR Invoice #', 'Customer', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'FBR Status', 'Staff']);
-            $q->chunk(500, function ($rows) use ($out) {
-                foreach ($rows as $t) {
-                    fputcsv($out, [
-                        $t->created_at->format('Y-m-d H:i'),
-                        $t->invoice_number,
-                        $t->fbr_invoice_number,
-                        $t->customer_name,
-                        $t->payment_method,
-                        $t->subtotal,
-                        $t->discount_amount,
-                        $t->tax_amount,
-                        $t->total_amount,
-                        $t->fbr_status,
-                        $t->creator->name ?? '',
-                    ]);
-                }
-            });
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    private function streamFbrSalesRows(\Illuminate\Database\Eloquent\Builder $q, bool $typed): \Generator
+    {
+        $expected = (clone $q)->count();
+        $actual = 0;
+        $safe = static function ($value): string {
+            $text = (string) $value;
+            return preg_match('/^(?:[\t\r\n]|[\p{Z}\x00-\x20\x{FEFF}]*[=+\-@＝＋－＠])/u', $text) ? "'".$text : $text;
+        };
+        $money = static fn ($n) => $n === null ? null : ($typed ? round((float) $n, 2) : $n);
+        yield ['Date', 'Invoice #', 'FBR Invoice #', 'Customer', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'FBR Status', 'Staff'];
+        foreach ($q->lazyById(500) as $t) {
+            ++$actual;
+            yield [$t->created_at->format('Y-m-d H:i'), $safe($t->invoice_number), $safe($t->fbr_invoice_number),
+                $safe($t->customer_name), $safe($t->payment_method), $money($t->subtotal), $money($t->discount_amount),
+                $money($t->tax_amount), $money($t->total_amount), $safe($t->fbr_status), $safe($t->creator?->name)];
+        }
+        if ($actual !== $expected) throw new \RuntimeException('FBR Sales invoice count changed inside the export snapshot.');
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -6714,7 +6743,7 @@ class FbrPosController extends Controller
         return $download ? $pdf->download($filename) : $pdf->stream($filename);
     }
 
-    private function resolveFbrReportRange(Request $request): array
+    private function resolveFbrReportRange(Request $request, bool $bounded = true): array
     {
         try {
             $from = $request->filled('from') ? \Carbon\Carbon::parse($request->input('from'))->startOfDay() : now()->startOfDay();
@@ -6729,7 +6758,7 @@ class FbrPosController extends Controller
         if ($from->gt($to)) {
             [$from, $to] = [$to->copy()->startOfDay(), $from->copy()->endOfDay()];
         }
-        if ($from->diffInDays($to) > 366) {
+        if ($bounded && $from->diffInDays($to) > 366) {
             $from = $to->copy()->subDays(366)->startOfDay();
         }
 
@@ -6953,10 +6982,10 @@ class FbrPosController extends Controller
 
     public function taxReports(Request $request)
     {
-        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady] =
-            $this->fbrTaxReportData($request);
+        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
+            \App\Services\PosFinancialHistory::consistentReportRead(fn () => $this->fbrTaxReportData($request));
 
-        return view('fbr-pos.tax-reports', compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady'));
+        return view('fbr-pos.tax-reports', compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady', 'reportPeriod'));
     }
 
     /**
@@ -6965,11 +6994,11 @@ class FbrPosController extends Controller
      * on-screen netted figures exactly (monthly totals, rate-wise table,
      * credit-note count/refunded line), honoring the bill_type filter.
      *
-     * @return array{0:?Company,1:object,2:object,3:\Illuminate\Support\Collection,4:string,5:bool}
+     * @return array{0:?Company,1:object,2:object,3:\Illuminate\Support\Collection,4:string,5:bool,6:array{from:string,to:string}}
      */
-    private function fbrTaxReportData(Request $request): array
+    private function fbrTaxReportData(Request $request, ?FbrReportArchiveScope $archiveScope = null): array
     {
-        $companyId = app('currentCompanyId');
+        $companyId = $archiveScope?->companyId ?? app('currentCompanyId');
         $company = Company::find($companyId);
 
         // Credit-note netting + bill-type filter (Task 695 — FBR mirror of the
@@ -6997,14 +7026,41 @@ class FbrPosController extends Controller
             }
         };
 
-        $monthlyTax = FbrPosTransaction::where('company_id', $companyId)
-            ->whereYear('created_at', now()->year)
-            ->whereMonth('created_at', now()->month)
-            ->tap($applyBillType)
+        $dates = $request->validate([
+            'date_from' => ['nullable', 'required_with:date_to', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'required_with:date_from', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'branch_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $reportPeriod = [
+            'from' => $dates['date_from'] ?? now()->startOfMonth()->toDateString(),
+            'to' => $dates['date_to'] ?? now()->endOfMonth()->toDateString(),
+        ];
+        $endExclusive = \Carbon\Carbon::parse($reportPeriod['to'])->addDay()->startOfDay();
+        $baseQuery = FbrPosTransaction::where('company_id', $companyId)
+            ->where('created_at', '>=', $reportPeriod['from'].' 00:00:00')
+            ->where('created_at', '<', $endExclusive)
+            ->tap($applyBillType);
+        if ($archiveScope !== null) {
+            $archiveScope->apply($baseQuery);
+        } elseif ($user = Auth::guard('fbrpos')->user()) {
+            $baseQuery->tap($this->fbrReportBranchScope($request, $user));
+            if (in_array($user->pos_role ?? '', ['pos_cashier', 'local_viewer'], true)) {
+                $baseQuery->where('created_by', $user->id);
+            }
+        }
+
+        $schema = \Illuminate\Support\Facades\Schema::getFacadeRoot();
+        $loyaltyExpr = $schema->hasColumn('fbr_pos_transactions', 'loyalty_redemption_amount')
+            ? 'COALESCE(loyalty_redemption_amount, 0)' : '0';
+
+        $monthlyTax = (clone $baseQuery)
             ->selectRaw("
                 COALESCE(SUM(({$signExpr}) * tax_amount), 0) as total_tax,
                 COALESCE(SUM(({$signExpr}) * subtotal), 0) as total_sales,
                 COALESCE(SUM(({$signExpr}) * fbr_service_charge), 0) as total_pos_fee,
+                COALESCE(SUM(({$signExpr}) * COALESCE(discount_amount, 0)), 0) as cart_discount,
+                COALESCE(SUM(({$signExpr}) * ({$loyaltyExpr})), 0) as loyalty_discount,
+                COALESCE(SUM(({$signExpr}) * total_amount), 0) as billed_total,
                 COALESCE(SUM({$saleRowExpr}), 0) as invoice_count,
                 COALESCE(SUM({$isReturnExpr}), 0) as return_count,
                 COALESCE(SUM(({$isReturnExpr}) * total_amount), 0) as return_amount,
@@ -7012,10 +7068,7 @@ class FbrPosController extends Controller
             ")
             ->first();
 
-        $fbrStats = FbrPosTransaction::where('company_id', $companyId)
-            ->whereYear('created_at', now()->year)
-            ->whereMonth('created_at', now()->month)
-            ->tap($applyBillType)
+        $fbrStats = (clone $baseQuery)
             ->selectRaw("
                 COUNT(CASE WHEN fbr_status = 'submitted' THEN 1 END) as submitted,
                 COUNT(CASE WHEN fbr_status = 'pending' THEN 1 END) as pending,
@@ -7023,26 +7076,52 @@ class FbrPosController extends Controller
                 COUNT(CASE WHEN fbr_status = 'local' THEN 1 END) as local_count
             ")->first();
 
-        $taxByRate = FbrPosTransaction::where('company_id', $companyId)
-            ->whereYear('created_at', now()->year)
-            ->whereMonth('created_at', now()->month)
-            ->tap($applyBillType)
-            ->selectRaw("
-                tax_rate,
-                COALESCE(SUM({$saleRowExpr}), 0) as count,
-                COALESCE(SUM(({$signExpr}) * tax_amount), 0) as tax_total,
-                COALESCE(SUM(({$signExpr}) * subtotal), 0) as sales_total,
-                COALESCE(SUM({$isReturnExpr}), 0) as return_count
+        // Line amounts are the saved after-item-discount values. Deals are
+        // persisted as allocated component rows; never reuse the per-deal price.
+        // For old bills without lines, disclose header-only evidence explicitly.
+        $scopedBills = (clone $baseQuery)->select(['id', 'tax_rate', 'subtotal', 'tax_amount'])
+            ->selectRaw("({$signExpr}) AS bill_sign, ({$saleRowExpr}) AS sale_flag, ({$isReturnExpr}) AS return_flag");
+        $rateQuery = DB::query()->fromSub($scopedBills, 'bills');
+        $rate = 'bills.tax_rate';
+        $kind = "'header'";
+        $value = 'bills.subtotal';
+        $tax = 'bills.tax_amount';
+        if ($schema->hasTable('fbr_pos_transaction_items')) {
+            $rateQuery->leftJoin('fbr_pos_transaction_items as lines', 'lines.transaction_id', '=', 'bills.id');
+            $kind = "CASE WHEN lines.id IS NULL THEN 'header' WHEN lines.is_tax_exempt = 1 THEN 'exempt'
+                WHEN lines.tax_rate IS NULL THEN 'unknown' ELSE 'rate' END";
+            $rate = 'CASE WHEN lines.id IS NULL THEN bills.tax_rate WHEN lines.is_tax_exempt = 1 THEN NULL ELSE lines.tax_rate END';
+            $value = 'CASE WHEN lines.id IS NULL THEN bills.subtotal ELSE lines.subtotal END';
+            $tax = 'CASE WHEN lines.id IS NULL THEN bills.tax_amount ELSE lines.tax_amount END';
+        }
+        $taxByRate = $rateQuery->selectRaw("
+                {$kind} AS evidence_kind, {$rate} AS tax_rate,
+                COUNT(DISTINCT CASE WHEN bills.sale_flag = 1 THEN bills.id END) AS count,
+                COUNT(DISTINCT CASE WHEN bills.return_flag = 1 THEN bills.id END) AS return_count,
+                COALESCE(SUM(bills.bill_sign * ({$value})), 0) AS sales_total,
+                COALESCE(SUM(bills.bill_sign * ({$tax})), 0) AS tax_total
             ")
-            ->groupBy('tax_rate')
-            ->orderBy('tax_rate')
-            ->get();
+            ->groupByRaw("{$kind}, {$rate}")
+            ->orderBy('evidence_kind')->orderBy('tax_rate')->get();
+        foreach ($taxByRate as $row) {
+            $row->rate_label = match ($row->evidence_kind) {
+                'exempt' => 'Exempt',
+                'unknown' => 'Unknown',
+                'header' => $row->tax_rate === null ? 'Unknown (header only)' : number_format((float) $row->tax_rate, 2).'% (header only)',
+                default => number_format((float) $row->tax_rate, 2).'%',
+            };
+            $row->gross_total = round((float) $row->sales_total + (float) $row->tax_total, 2);
+        }
+        $monthlyTax->rate_gross_total = round($taxByRate->sum('gross_total'), 2);
+        $monthlyTax->unallocated_adjustment = round((float) $monthlyTax->billed_total
+            - ($monthlyTax->rate_gross_total + (float) $monthlyTax->total_pos_fee
+                - (float) $monthlyTax->cart_discount - (float) $monthlyTax->loyalty_discount), 2);
 
-        return [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $typeReady];
+        return [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $typeReady, $reportPeriod];
     }
 
     /**
-     * CSV export of the FBR monthly tax report (Task 698 — PRA parity).
+     * CSV export of the FBR tax report (Task 698 — PRA parity).
      * Same shared data source as the screen, so figures always match exactly.
      */
     public function exportTaxReportCsv(Request $request)
@@ -7050,71 +7129,84 @@ class FbrPosController extends Controller
         if ($resp = $this->fbrPlanGate('reports_enabled')) {
             return $resp;
         }
-        [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady] =
-            $this->fbrTaxReportData($request);
-        $returnsOnly = $billTypeFilter === 'returns';
-
         $filename = 'NestPOS_FBR_Tax_Report_' . now()->format('Ymd_His') . '.csv';
-        $headers = [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-        ];
 
-        $callback = function () use ($monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $returnsOnly) {
+        return response()->streamDownload(function () use ($request) {
             $file = fopen('php://output', 'w');
-            fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
-
-            $billTypeLabel = match ($billTypeFilter) {
-                'sales' => 'Sales Only',
-                'returns' => 'Credit Notes Only — refunded amounts',
-                default => 'All Bills',
-            };
-
-            fputcsv($file, ['FBR POS Tax Report — ' . now()->format('F Y')]);
-            fputcsv($file, ['Generated', now()->format('d/m/Y H:i')]);
-            if ($billTypeReady) {
-                fputcsv($file, ['Bill Type', $billTypeLabel]);
+            try {
+                fwrite($file, "\xEF\xBB\xBF");
+                \App\Services\PosFinancialHistory::consistentReportRead(function () use ($request, $file) {
+                    foreach ($this->fbrTaxSummaryExportRows($request) as $row) {
+                        if (fputcsv($file, $row, ',', '"', '') === false) throw new \RuntimeException('Cannot write complete FBR tax summary.');
+                    }
+                });
+            } finally {
+                fclose($file);
             }
-            fputcsv($file, []);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
 
-            fputcsv($file, ['MONTHLY SUMMARY' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')]);
-            fputcsv($file, ['Total Sales excl. Tax (PKR)', number_format($monthlyTax->total_sales ?? 0, 2, '.', '')]);
-            fputcsv($file, ['Total Tax Collected (PKR)', number_format($monthlyTax->total_tax ?? 0, 2, '.', '')]);
-            fputcsv($file, ['FBR POS Fee Collected (PKR)', number_format($monthlyTax->total_pos_fee ?? 0, 2, '.', '')]);
-            fputcsv($file, ['Total Invoices', (int) ($monthlyTax->invoice_count ?? 0)]);
-            if ($billTypeReady) {
-                fputcsv($file, ['Credit Notes (count)', (int) ($monthlyTax->return_count ?? 0)]);
-                fputcsv($file, ['Credit Notes Refunded (PKR)', number_format($monthlyTax->return_amount ?? 0, 2, '.', '')]);
-                fputcsv($file, ['Credit Notes Tax Reversed (PKR)', number_format($monthlyTax->return_tax ?? 0, 2, '.', '')]);
-            }
-            fputcsv($file, []);
+    /** Exact same signed tax summary rows as the normal CSV, with workbook number cells on demand. */
+    public function fbrTaxSummaryExportRows(Request $request, bool $typed = false, ?FbrReportArchiveScope $archiveScope = null): \Generator
+    {
+        [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
+            $this->fbrTaxReportData($request, $archiveScope);
+        $returnsOnly = $billTypeFilter === 'returns';
+        $money = static fn ($amount) => $typed ? round((float) $amount, 2) : number_format($amount, 2, '.', '');
 
-            fputcsv($file, ['FBR SUBMISSION STATUS']);
-            fputcsv($file, ['Submitted', (int) ($fbrStats->submitted ?? 0)]);
-            fputcsv($file, ['Pending', (int) ($fbrStats->pending ?? 0)]);
-            fputcsv($file, ['Failed', (int) ($fbrStats->failed ?? 0)]);
-            fputcsv($file, ['Local (Offline)', (int) ($fbrStats->local_count ?? 0)]);
-            fputcsv($file, []);
-
-            fputcsv($file, ['TAX BREAKDOWN BY RATE']);
-            fputcsv($file, ['Tax Rate (%)', 'Invoices', 'Sales (PKR)', 'Tax (PKR)']);
-            foreach ($taxByRate as $rate) {
-                fputcsv($file, [
-                    number_format($rate->tax_rate, 2, '.', ''),
-                    (int) $rate->count,
-                    number_format($rate->sales_total, 2, '.', ''),
-                    number_format($rate->tax_total, 2, '.', ''),
-                ]);
-            }
-
-            fclose($file);
+        $billTypeLabel = match ($billTypeFilter) {
+            'sales' => 'Sales Only',
+            'returns' => 'Credit Notes Only — refunded amounts',
+            default => 'All Bills',
         };
 
-        return response()->stream($callback, 200, $headers);
+        yield ['FBR POS Tax Report — ' . $reportPeriod['from'] . ' to ' . $reportPeriod['to']];
+        yield ['Generated', now()->format('d/m/Y H:i')];
+        if ($billTypeReady) {
+            yield ['Bill Type', $billTypeLabel];
+        }
+        yield [];
+
+        yield ['PERIOD SUMMARY' . ($returnsOnly ? ' (Credit Notes Only — refunded amounts)' : '')];
+        yield ['Total Sales excl. Tax (PKR)', $money($monthlyTax->total_sales ?? 0)];
+        yield ['Total Tax Collected (PKR)', $money($monthlyTax->total_tax ?? 0)];
+        yield ['FBR POS Fee Collected (PKR)', $money($monthlyTax->total_pos_fee ?? 0)];
+        yield ['Value plus tax before bill adjustments (PKR)', $money($monthlyTax->rate_gross_total)];
+        yield ['Cart discounts (PKR)', $money($monthlyTax->cart_discount)];
+        yield ['Loyalty redemption (PKR)', $money($monthlyTax->loyalty_discount)];
+        yield ['Unallocated bill difference (PKR)', $money($monthlyTax->unallocated_adjustment)];
+        yield ['Bill Total (PKR)', $money($monthlyTax->billed_total ?? 0)];
+        yield ['Total Invoices', (int) ($monthlyTax->invoice_count ?? 0)];
+        if ($billTypeReady) {
+            yield ['Credit Notes (count)', (int) ($monthlyTax->return_count ?? 0)];
+            yield ['Credit Notes Refunded (PKR)', $money($monthlyTax->return_amount ?? 0)];
+            yield ['Credit Notes Tax Reversed (PKR)', $money($monthlyTax->return_tax ?? 0)];
+        }
+        yield [];
+
+        yield ['FBR SUBMISSION STATUS'];
+        yield ['Submitted', (int) ($fbrStats->submitted ?? 0)];
+        yield ['Pending', (int) ($fbrStats->pending ?? 0)];
+        yield ['Failed', (int) ($fbrStats->failed ?? 0)];
+        yield ['Local (Offline)', (int) ($fbrStats->local_count ?? 0)];
+        yield [];
+
+        yield ['TAX BREAKDOWN BY RATE'];
+        yield ['Tax rate / evidence', 'Invoices in bucket', 'Sales (PKR)', 'Tax (PKR)', 'Value + Tax (PKR)'];
+        foreach ($taxByRate as $rate) {
+            yield [
+                $rate->rate_label,
+                (int) $rate->count,
+                $money($rate->sales_total),
+                $money($rate->tax_total),
+                $money($rate->gross_total),
+            ];
+        }
+
     }
 
     /**
-     * PDF export of the FBR monthly tax report (Task 698 — PRA parity).
+     * PDF export of the FBR tax report (Task 698 — PRA parity).
      * Same shared data source as the screen, so figures always match exactly.
      */
     public function exportTaxReportPdf(Request $request)
@@ -7122,14 +7214,14 @@ class FbrPosController extends Controller
         if ($resp = $this->fbrPlanGate('reports_enabled')) {
             return $resp;
         }
-        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady] =
-            $this->fbrTaxReportData($request);
+        [$company, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
+            \App\Services\PosFinancialHistory::consistentReportRead(fn () => $this->fbrTaxReportData($request));
 
         $filename = 'NestPOS_FBR_Tax_Report_' . now()->format('Ymd_His') . '.pdf';
 
         return $this->renderReportPdf(
             'fbr-pos.tax-report-pdf',
-            compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady'),
+            compact('company', 'monthlyTax', 'fbrStats', 'taxByRate', 'billTypeFilter', 'billTypeReady', 'reportPeriod'),
             $filename
         );
     }
@@ -10538,16 +10630,14 @@ class FbrPosController extends Controller
         }
 
         $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
-        if ($matches->count() > 1) {
-            return response()->json(['found' => false, 'ambiguous' => true]);
+        $blocked = \App\Services\PosCustomerPhoneIdentity::automaticMatchBlock($matches);
+        if ($blocked !== null) {
+            return response()->json(['found' => false, $blocked => true]);
         }
         $customer = $matches->first();
 
         if (!$customer) {
-            $partials = \App\Models\PosCustomer::where('company_id', $companyId)
-                ->whereRaw('LOWER(phone) LIKE ?', ['%' . strtolower($phone) . '%'])
-                ->limit(5)
-                ->get(['id', 'name', 'phone', 'address']);
+            $partials = \App\Services\PosCustomerPhoneIdentity::phoneSuggestions((int) $companyId, $phone);
 
             return response()->json(['found' => false, 'suggestions' => $partials]);
         }

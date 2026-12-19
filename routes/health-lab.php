@@ -55,6 +55,9 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
         Route::get('/orders/{order}', [HealthLabOrderController::class, 'show'])->whereNumber('order')->name('orders.show');
         Route::get('/orders/{order}/report', [HealthLabOrderController::class, 'report'])
             ->whereNumber('order')->middleware('health.can:lab.report')->name('orders.report');
+        Route::post('/orders/{order}/report-preset', [HealthLabOrderController::class, 'saveReportPreset'])
+            ->whereNumber('order')->middleware(['health.can:lab.report', 'health.can:lab.catalogue.manage', HealthSubscriptionLock::class])
+            ->name('orders.report-preset');
 
         Route::post('/orders/{order}/billing', [HealthLabOrderController::class, 'sendFeesToBilling'])
             ->whereNumber('order')->middleware(['health.module:accounts', 'health.can:billing.charge', HealthSubscriptionLock::class])
@@ -65,12 +68,18 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
                 ->whereNumber('specimen')->middleware('health.can:lab.collect')->name('orders.label');
             Route::post('/collect', [HealthLabOrderController::class, 'collect'])
                 ->middleware('health.can:lab.collect')->name('orders.collect');
+            Route::post('/transport', [HealthLabOrderController::class, 'transport'])
+                ->middleware('health.can:lab.collect')->name('orders.transport');
             Route::post('/reject', [HealthLabOrderController::class, 'reject'])
                 ->middleware('health.can:lab.collect')->name('orders.reject');
             Route::post('/result', [HealthLabOrderController::class, 'result'])
                 ->middleware('health.can:lab.result')->name('orders.result');
             Route::post('/verify', [HealthLabOrderController::class, 'verify'])
                 ->middleware('health.can:lab.verify')->name('orders.verify');
+            Route::post('/formula', [HealthLabOrderController::class, 'calculateFormula'])
+                ->middleware('health.can:lab.result')->name('orders.formula');
+            Route::post('/critical-acknowledgement', [HealthLabOrderController::class, 'acknowledgeCritical'])
+                ->middleware('health.can:lab.verify')->name('orders.critical-acknowledgement');
         });
     });
 });

@@ -189,12 +189,19 @@ class BranchContextService
         return $this->branchMemo = $this->resolveAccessibleBranches($user, $role);
     }
 
-    private function resolveAccessibleBranches($user, string $role)
+    private function companyBranches($user, bool $authorizedArchive = false)
+    {
+        $query = Branch::where('company_id', $user->company_id);
+        // Only persisted archive revalidation uses the saved actor directly.
+        return $authorizedArchive ? $query->withoutGlobalScope(\App\Models\Scopes\CompanyScope::class) : $query;
+    }
+
+    private function resolveAccessibleBranches($user, string $role, bool $authorizedArchive = false)
     {
 
         // Owner / admin → all branches in company
         if (in_array($role, ['owner', 'company_admin', 'super_admin'])) {
-            return Branch::where('company_id', $user->company_id)
+            return $this->companyBranches($user, $authorizedArchive)
                 ->where(function ($q) {
                     $q->where('is_active', true)->orWhereNull('is_active');
                 })
@@ -211,7 +218,7 @@ class BranchContextService
             if (empty($pivotIds) && $user->default_branch_id) {
                 $pivotIds = [$user->default_branch_id];
             }
-            return Branch::where('company_id', $user->company_id)
+            return $this->companyBranches($user, $authorizedArchive)
                 ->whereIn('id', $pivotIds)
                 ->where(function ($q) {
                     $q->where('is_active', true)->orWhereNull('is_active');
@@ -226,7 +233,7 @@ class BranchContextService
         // below (head office / first active branch) instead of being locked
         // out or quietly billing a closed shop.
         if ($user->default_branch_id) {
-            $own = Branch::where('company_id', $user->company_id)
+            $own = $this->companyBranches($user, $authorizedArchive)
                 ->where('id', $user->default_branch_id)
                 ->where(function ($q) {
                     $q->where('is_active', true)->orWhereNull('is_active');
@@ -238,7 +245,7 @@ class BranchContextService
         }
 
         // Fallback: no usable default branch — head office, else first active.
-        return Branch::where('company_id', $user->company_id)
+        return $this->companyBranches($user, $authorizedArchive)
             ->where(function ($q) {
                 $q->where('is_active', true)->orWhereNull('is_active');
             })
@@ -251,6 +258,21 @@ class BranchContextService
     public function canAccess(int $branchId): bool
     {
         return $this->accessibleBranches()->contains('id', $branchId);
+    }
+
+    /** Authorization for a captured report scope without changing a session. */
+    public function canReadReportBranch($user, ?int $branchId, bool $authorizedArchive = false): bool
+    {
+        if (!$user || !$user->company_id) return false;
+        if ($branchId !== null) {
+            return $branchId > 0 && $this->branchesReady()
+                && $this->resolveAccessibleBranches($user, $this->effectiveRole($user), $authorizedArchive)->contains('id', $branchId);
+        }
+
+        // NULL is whole-company only for an owner or a branchless legacy
+        // company. Do not let an unassigned manager become company-wide.
+        return $this->isOwner($user) || !$this->branchesReady()
+            || !$this->companyBranches($user, $authorizedArchive)->exists();
     }
 
     public function canSwitch(): bool

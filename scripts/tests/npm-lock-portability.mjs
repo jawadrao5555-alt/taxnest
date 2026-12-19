@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+// Reviewed 17 Dec 2026: Vite 7.3.8 in root and mockup; only version, registry URL and integrity changed.
+// Reviewed: Agent 1.13.59 advances only the two root lockfile release versions.
+// Reviewed: Agent 1.13.57 uses a new release identity for the scoped semver updates.
+// The mockup lock updates semver; the Agent graph drops one redundant nested entry.
 // Reviewed: Agent 1.13.55 changes only the two root lockfile version fields.
 // Reviewed 5 Dec 2026: Agent 1.13.50 pins patched cross-spawn, minimatch and glob.
 // Reviewed 2 Dec 2026: pin patched ws, minimatch and tar for both Agent and gateway audits.
@@ -78,7 +82,7 @@ const LOCKS = [
     lock: 'package-lock.json',
     packages: 245,
     resolved: 238,
-    graph: '350f486f1b17b9a2f90012f80efb4cbb090878ddbda51f158151947ef0a52b57',
+    graph: '5624f051081dd24167345cba17aa61496e78582e2a394cebe15b2aa2a5298439',
   },
   {
     lock: 'agent-realtime-gateway/package-lock.json',
@@ -90,13 +94,13 @@ const LOCKS = [
     lock: 'artifacts/mockup-sandbox/package-lock.json',
     packages: 318,
     resolved: 311,
-    graph: '87b1b51d9abe6ba98ea93ffa586226b83330d2fbc2ba22283de7c9bd991fc2b0',
+    graph: 'dfa0234ed3ae7af1ff9b9bc71f8dfcf32f84d7f54a219effabcfe96b8442140f',
   },
   {
     lock: 'pra-agent/package-lock.json',
-    packages: 287,
-    resolved: 286,
-    graph: '793d93782ff06e280b231c5a65eafbeca9d558ee2d321ebdccd96c93e9a95935',
+    packages: 286,
+    resolved: 285,
+    graph: '18977675a4e321e7750ce50a4ba9017b556fa592425b6869b5ec385a364a70fd',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

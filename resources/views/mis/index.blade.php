@@ -79,6 +79,27 @@
         </div>
     </x-slot>
 
+    <form method="GET" action="{{ route('mis.export') }}" class="mx-auto max-w-7xl px-4 py-3 flex flex-wrap items-end gap-3 text-sm">
+        <input type="hidden" name="type" value="monthly">
+        <label>Created from <input type="date" name="from" value="{{ now()->startOfMonth()->toDateString() }}" required class="block rounded border-gray-300"></label>
+        <label>Created through <input type="date" name="to" value="{{ now()->endOfMonth()->toDateString() }}" required class="block rounded border-gray-300"></label>
+        <label>Status
+            <select name="status" class="block rounded border-gray-300">
+                <option value="production">Production (locked)</option>
+                <option value="draft">Draft</option>
+                <option value="all">All statuses</option>
+            </select>
+        </label>
+        <label>Detail order
+            <select name="view" class="block rounded border-gray-300">
+                <option value="whole">Chronological</option>
+                <option value="partywise">Party-wise</option>
+            </select>
+        </label>
+        <button name="format" value="detail" class="rounded bg-emerald-700 px-3 py-2 text-white">Full invoice CSV</button>
+        <button name="format" value="summary" class="rounded bg-slate-700 px-3 py-2 text-white">Invoice totals CSV</button>
+    </form>
+
     <div class="py-8">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 

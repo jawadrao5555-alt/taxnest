@@ -13,13 +13,20 @@ final class BillingQuoteSnapshot
             && $terms['quoted_total_minor'] > 0;
     }
 
-    /** JSON engines may normalize ordering and whitespace. Verify v1 logical bytes. */
+    /** JSON engines may normalize ordering and whitespace. Verify logical bytes and isolate fiscal purchases from rehearsals. */
     public static function verified(object $quote): ?array
     {
         try {
             $decoded = json_decode($quote->snapshot, true, flags: JSON_THROW_ON_ERROR);
             $keys = ['version', 'currency', 'service', 'term_months', 'subtotal_minor', 'discount_minor',
                 'quoted_total_minor', 'invoice_allowance', 'overage_unit_minor', 'expires_on'];
+            $production = app()->environment('production') && ($decoded['service'] ?? null) !== self::WHITE_LABEL;
+            if ($production) {
+                $keys[] = 'environment';
+                if (($decoded['environment'] ?? null) !== 'production') {
+                    return null;
+                }
+            }
             if (! is_array($decoded) || count($decoded) !== count($keys)) {
                 return null;
             }
@@ -35,7 +42,7 @@ final class BillingQuoteSnapshot
                 return null;
             }
 
-            return $terms['version'] === 1 && is_string($quote->snapshot_hash)
+            return $terms['version'] === ($production ? 2 : 1) && is_string($quote->snapshot_hash)
                 && hash_equals($quote->snapshot_hash, hash('sha256', json_encode($terms, JSON_THROW_ON_ERROR)))
                 ? $terms : null;
         } catch (\JsonException) {

@@ -10,7 +10,7 @@ class CallerOutboxCheck {
         Path output=Files.createTempDirectory("caller-outbox-tests-");
         try {
             String src=root.resolve("caller-app/app/src/main/java/pk/taxnest/callerid/").toString()+"/";
-            int result=ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,"--release","8","-d",output.toString(),
+            int result=ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,"--release","8","-encoding","UTF-8","-d",output.toString(),
                 src+"RingOutbox.java",src+"RingDeliveryPolicy.java",root.resolve("caller-app/tests/RingOutboxBehaviorTest.java").toString());
             if(result!=0) throw new AssertionError("Caller production/test compilation failed: "+result);
             try(URLClassLoader loader=new URLClassLoader(new java.net.URL[]{output.toUri().toURL()})) {

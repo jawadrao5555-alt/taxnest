@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Internal only. Production credentials and submission routes remain unavailable.
+ * Internal usage ledger, independent of provider dispatch and payment collection.
  * No webhook, cost supplied by a caller, local acceptance, or print can post usage.
  */
 final class PaidInvoiceUsage
@@ -50,7 +50,8 @@ final class PaidInvoiceUsage
     /** Reconcile a single original from existing provider evidence. No dispatch or payment collection. */
     public function recordAcceptedDi(InvoiceIdentity $identity, ?string $completion = null): ?object
     {
-        if (! CommercialRehearsal::enabled() || config('taxnest-connect-billing.di_metering_enabled') !== true) {
+        if (! ProductionPurchaseAdmission::usageEnabled($identity->companyId)
+            && (! CommercialRehearsal::enabled() || config('taxnest-connect-billing.di_metering_enabled') !== true)) {
             return null;
         }
 
@@ -63,58 +64,112 @@ final class PaidInvoiceUsage
         return $this->reconcile($identity, null);
     }
 
-    private function reconcile(InvoiceIdentity $identity, ?string $completion): ?object
+    /** Called under the original production callback transaction, never from a vendor read. */
+    public function recordAcceptedPos(InvoiceIdentity $identity): ?object
     {
-        if ($identity->environment !== 'production' || $identity->service !== 'fbr_di') {
+        if (DB::transactionLevel() < 1 || ! ProductionPurchaseAdmission::usageEnabled($identity->companyId)
+            || ! in_array($identity->service, ['pra_eims', 'fbr_pos'], true)) {
             return null;
         }
 
-        return DB::transaction(function () use ($identity, $completion) {
+        try {
+            return $this->reconcile($identity, null, true);
+        } catch (\Throwable $error) {
+            // Roll back only the billing savepoint. A ledger problem must never erase a provider acknowledgement.
+            if ((new \Illuminate\Database\ConcurrencyErrorDetector)->causedByConcurrencyError($error)
+                || (new \Illuminate\Database\LostConnectionDetector)->causedByLostConnection($error)) {
+                throw $error;
+            }
+            \Illuminate\Support\Facades\Log::warning('Connect POS usage held after original acknowledgement.');
+
+            return null;
+        }
+    }
+
+    /** Statements can only consume pre-existing ledger entries, even if called during a write transaction. */
+    public function verifyRecordedPos(InvoiceIdentity $identity): ?object
+    {
+        if (! in_array($identity->service, ['pra_eims', 'fbr_pos'], true)) {
+            return null;
+        }
+
+        return $this->reconcile($identity, null, true, true);
+    }
+
+    private function reconcile(InvoiceIdentity $identity, ?string $completion, bool $pos = false, bool $readOnly = false): ?object
+    {
+        if ($identity->environment !== 'production' || (! $pos && $identity->service !== 'fbr_di')) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($identity, $completion, $readOnly) {
             if (! Company::withoutGlobalScopes()->whereKey($identity->companyId)->lockForUpdate()->first(['id'])) {
                 return null;
             }
             $inbox = DB::table('connect_invoice_inbox')->where('identity_hash', $identity->key())
                 ->where('company_id', $identity->companyId)->where('branch_id', $identity->branchId)
-                ->where('service', 'fbr_di')->where('environment', 'production')->where('dispatch_intended', true)
+                ->where('service', $identity->service)->where('environment', 'production')->where('dispatch_intended', true)
                 ->lockForUpdate()->first();
             if (! $inbox || ! $this->original($inbox, $identity)) {
                 return null;
             }
             $admission = DB::table('connect_invoice_admissions')->where('inbox_id', $inbox->id)
                 ->where('identity_hash', $identity->key())->lockForUpdate()->first();
-            $claim = DB::table('connect_di_links')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
-            if (! $admission || ! $claim) {
+            if (! $admission) {
                 return null;
             }
-            $native = Invoice::withoutGlobalScopes()->whereKey($claim->native_invoice_id)
-                ->where('company_id', $identity->companyId)->where('branch_id', $identity->branchId)
-                ->where('source', NativeDiSandboxBinding::SOURCE)
-                ->where('client_reference', NativeDiSandboxBinding::nativeReference($identity))
-                ->where('fiscal_submission_environment', 'production')->where('fbr_status', 'production')
-                ->where('fiscal_submission_state', DiFiscalSubmissionState::ACCEPTED)
-                ->where('fiscal_submission_provenance', 'fbr_authoritative_acknowledgement')
-                ->where('status', 'locked')->where('is_fbr_processing', false)->lockForUpdate()->first();
-            if (! $native || ! $native->fiscal_acknowledged_at || ! $native->submitted_at
-                || ! is_string($native->di_api_request_hash) || ! hash_equals($inbox->payload_hash, $native->di_api_request_hash)
-                || ! is_string($native->fbr_invoice_number) || trim($native->fbr_invoice_number) === ''
-                || $native->fbr_invoice_number !== $native->fbr_invoice_id) {
-                return null;
-            }
-            $accepted = $native->fiscal_acknowledged_at->timestamp;
             $admitted = (int) $admission->admitted_epoch;
-            try {
-                $submitted = CarbonImmutable::parse($native->submitted_at)->timestamp;
-            } catch (\Carbon\Exceptions\InvalidFormatException) {
-                return null;
-            }
-            if (! OriginalDiProviderEvidence::matches($native)) {
-                return null;
-            }
-            if ($submitted < $admitted || $accepted < $submitted || $accepted > now()->timestamp) {
-                return null;
+            $module = $identity->service === 'fbr_pos' ? 'fbr_pos_ims' : $identity->service;
+            $native = null;
+            if ($identity->service === 'fbr_di') {
+                $claim = DB::table('connect_di_links')->where('inbox_id', $inbox->id)->lockForUpdate()->first();
+                if (! $claim) {
+                    return null;
+                }
+                $native = Invoice::withoutGlobalScopes()->whereKey($claim->native_invoice_id)
+                    ->where('company_id', $identity->companyId)->where('branch_id', $identity->branchId)
+                    ->where('source', NativeDiSandboxBinding::SOURCE)
+                    ->where('client_reference', NativeDiSandboxBinding::nativeReference($identity))
+                    ->where('fiscal_submission_environment', 'production')->where('fbr_status', 'production')
+                    ->where('fiscal_submission_state', DiFiscalSubmissionState::ACCEPTED)
+                    ->where('fiscal_submission_provenance', 'fbr_authoritative_acknowledgement')
+                    ->where('status', 'locked')->where('is_fbr_processing', false)->lockForUpdate()->first();
+                if (! $native || ! $native->fiscal_acknowledged_at || ! $native->submitted_at
+                    || ! is_string($native->di_api_request_hash) || ! hash_equals($inbox->payload_hash, $native->di_api_request_hash)
+                    || ! is_string($native->fbr_invoice_number) || trim($native->fbr_invoice_number) === ''
+                    || $native->fbr_invoice_number !== $native->fbr_invoice_id) {
+                    return null;
+                }
+                $accepted = $native->fiscal_acknowledged_at->timestamp;
+                try {
+                    $submitted = CarbonImmutable::parse($native->submitted_at)->timestamp;
+                } catch (\Carbon\Exceptions\InvalidFormatException) {
+                    return null;
+                }
+                if (! OriginalDiProviderEvidence::matches($native)) {
+                    return null;
+                }
+                if ($submitted < $admitted || $accepted < $submitted || $accepted > now()->timestamp) {
+                    return null;
+                }
+                $number = trim($native->fbr_invoice_number);
+            } else {
+                // Never derive an accrual from the inbox status or a number provided by the caller.
+                $number = match ($identity->service) {
+                    'pra_eims' => ProductionPraDispatch::verifiedNumber($inbox),
+                    'fbr_pos' => ProductionImsDispatch::verifiedNumber($inbox),
+                };
+                if (! is_string($number) || trim($number) === '' || ! $inbox->updated_at) {
+                    return null;
+                }
+                $number = strtoupper(trim($number));
+                $accepted = CarbonImmutable::parse($inbox->updated_at)->timestamp;
+                if ($accepted < $admitted || $accepted > now()->timestamp) {
+                    return null;
+                }
             }
             $term = ScopedProductEntitlement::whereKey($admission->entitlement_id)->where('scope_type', 'company_installation')
-                ->where('scope_id', $identity->companyId)->where('product_key', 'taxnest_connect')->where('module_key', 'fbr_di')
+                ->where('scope_id', $identity->companyId)->where('product_key', 'taxnest_connect')->where('module_key', $module)
                 ->where('source_reference', 'connect-purchase:'.$admission->quote_reference)
                 ->where('starts_at_epoch', '<=', $admitted)->where('ends_at_epoch', '>', $accepted)
                 ->where(fn ($q) => $q->whereNull('revoked_at_epoch')->orWhere('revoked_at_epoch', '>', $accepted))
@@ -130,7 +185,7 @@ final class PaidInvoiceUsage
             $receipt = $doc?->payments()->lockForUpdate()->get();
             if (! $term || $receipt?->count() !== 1
                 || ! PaidPurchaseEvidence::matches($identity->companyId, $quote, $terms, $proof, $doc, $receipt->first())
-                || ($terms['service'] ?? null) !== 'fbr_di'
+                || ($terms['service'] ?? null) !== $module
                 || ($terms['currency'] ?? null) !== 'PKR' || ! is_int($terms['invoice_allowance']) || $terms['invoice_allowance'] < 1
                 || ! is_int($terms['overage_unit_minor']) || $terms['overage_unit_minor'] < 0
                 || ($doc->document_snapshot['connect_quote']['snapshot_hash'] ?? null) !== $admission->quote_hash
@@ -139,11 +194,11 @@ final class PaidInvoiceUsage
             }
             // Same fiscal identifier for this tenant/provider must never be
             // chargeable twice, even with different external IDs or branches.
-            $fiscal = hash('sha256', json_encode([$identity->companyId, 'fbr_di', 'production', trim($native->fbr_invoice_number)], JSON_THROW_ON_ERROR));
+            $fiscal = hash('sha256', json_encode([$identity->companyId, $identity->service, 'production', $number], JSON_THROW_ON_ERROR));
             $rows = DB::table('connect_accepted_usage');
             $existing = (clone $rows)->where('inbox_id', $inbox->id)->lockForUpdate()->first();
             if ($existing) {
-                if ($existing->fiscal_hash !== $fiscal || (int) $existing->native_invoice_id !== (int) $native->id
+                if ($existing->fiscal_hash !== $fiscal || ($native ? (int) $existing->native_invoice_id !== (int) $native->id : $existing->native_invoice_id !== null)
                     || (int) $existing->ordinal < 1
                     || (int) $existing->charge_minor !== ((int) $existing->ordinal > $terms['invoice_allowance'] ? $terms['overage_unit_minor'] : 0)
                     || (int) $existing->entitlement_id !== (int) $term->id || (int) $existing->accepted_epoch !== $accepted) {
@@ -152,17 +207,20 @@ final class PaidInvoiceUsage
 
                 return $existing;
             }
-            if ($completion === null || ($admission->di_usage_completion_state ?? null) !== 'pending'
-                || ($admission->di_usage_completion_hash ?? null) !== $completion
-                || ! hash_equals(OriginalDiAcceptance::digest($identity, (int) $inbox->id, $native), $completion)) {
+            if ($readOnly) {
                 return null;
             }
-            if ((clone $rows)->where('fiscal_hash', $fiscal)->orWhere('native_invoice_id', $native->id)->lockForUpdate()->first()) {
+            if ($native && ($completion === null || ($admission->di_usage_completion_state ?? null) !== 'pending'
+                || ($admission->di_usage_completion_hash ?? null) !== $completion
+                || ! hash_equals(OriginalDiAcceptance::digest($identity, (int) $inbox->id, $native), $completion))) {
+                return null;
+            }
+            if ((clone $rows)->where('fiscal_hash', $fiscal)->when($native, fn ($q) => $q->orWhere('native_invoice_id', $native->id))->lockForUpdate()->first()) {
                 throw new DomainException('Provider acceptance is already attributed to a different invoice.');
             }
             $last = (clone $rows)->where('entitlement_id', $term->id)->orderByDesc('ordinal')->lockForUpdate()->first(['ordinal']);
             $ordinal = ((int) ($last->ordinal ?? 0)) + 1;
-            $rows->insert(['inbox_id' => $inbox->id, 'native_invoice_id' => $native->id, 'fiscal_hash' => $fiscal,
+            $rows->insert(['inbox_id' => $inbox->id, 'native_invoice_id' => $native?->id, 'fiscal_hash' => $fiscal,
                 'entitlement_id' => $term->id, 'ordinal' => $ordinal, 'accepted_epoch' => $accepted,
                 'charge_minor' => $ordinal > $terms['invoice_allowance'] ? $terms['overage_unit_minor'] : 0]);
 

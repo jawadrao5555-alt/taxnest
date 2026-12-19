@@ -292,8 +292,11 @@ class PosProfitFreezeTest extends TestCase
         $this->assertFalse($line->is_tax_exempt, 'Client parent toggle cannot erase taxable component tax.');
         $summary = new \ReflectionMethod(\App\Http\Controllers\PosController::class, 'buildItemLevelSummary');
         $controller = new \App\Http\Controllers\PosController();
-        $exemptSummary = $summary->invoke($controller, [$tx->id], 'exempt');
-        $taxSummary = $summary->invoke($controller, [$tx->id], $method === 'cash' ? '16' : '5');
+        $scope = PosTransaction::query()
+            ->where('pos_transactions.company_id', $tx->company_id)
+            ->whereKey($tx->id);
+        $exemptSummary = $summary->invoke($controller, $scope, 'exempt');
+        $taxSummary = $summary->invoke($controller, $scope, $method === 'cash' ? '16' : '5');
         $this->assertEquals(144, $exemptSummary->total_sales);
         $this->assertEquals(144, $exemptSummary->total_third_schedule);
         $this->assertEquals(0, $exemptSummary->total_tax);

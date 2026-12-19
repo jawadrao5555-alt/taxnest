@@ -1,6 +1,6 @@
     @php
         $money = fn ($amount) => 'PKR ' . number_format($amount, 2);
-        $taxStats = ($taxRateFilter ?? false) ? [
+        $taxStats = (($taxRateFilter ?? null) !== null) ? [
             [__('pos.kpi_invoices'), number_format($summary->total_invoices)],
             [__('pos.kpi_rate_value', ['rate' => $taxRateLabel]), $money($summary->total_sales)],
             [__('pos.kpi_rate_tax', ['rate' => $taxRateLabel]), $money($summary->total_tax)],

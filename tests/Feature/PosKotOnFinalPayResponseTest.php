@@ -562,11 +562,22 @@ class PosKotOnFinalPayResponseTest extends TestCase
             $t->string('environment');$t->string('connection_mode');$t->string('production_pos_id');
             $t->string('device_uid');$t->string('local_ims_url');$t->timestamp('production_confirmed_at')->nullable();$t->timestamps();
         });
-        config(['pra_di_sandbox.production_enabled'=>true]);
-        $companyId=$this->makeShop(['pra_reporting_enabled'=>true,'agent_enabled'=>true,'pra_connection_mode'=>'fiscal_device','pra_pos_id'=>'12345']);
+        (require database_path('migrations/2026_11_04_160000_create_pos_federal_automation.php'))->up();
+        config([
+            'pra_di_sandbox.production_enabled' => true,
+            'pra_di_sandbox.automatic_enabled' => true,
+            'pra_di_sandbox.paid_addon_policy_starts_at' => null,
+        ]);
+        $companyId=$this->makeShop(['status'=>'approved','pra_reporting_enabled'=>true,'agent_enabled'=>true,'pra_connection_mode'=>'fiscal_device','pra_pos_id'=>'12345']);
         $user=$this->makeCashier($companyId);
         \App\Models\PosImsProfile::create(['company_id'=>$companyId,'environment'=>'production','connection_mode'=>'fiscal_device',
             'production_pos_id'=>'54321','device_uid'=>'fictional-device','local_ims_url'=>'http://127.0.0.1:8524/TcpService/IMSHttp','production_confirmed_at'=>now()]);
+        $this->assertSame(0.0, \App\Services\PosImsFee::quote($companyId), 'A connected device is not an active federal reporting route');
+        \App\Models\PosFederalRule::create([
+            'company_id' => $companyId, 'channel' => 'ims', 'environment' => 'production',
+            'enabled' => true, 'version' => 1, 'mapping' => [],
+            'reviewed_by' => $user->id, 'reviewed_at' => now(),
+        ]);
         $orderId=$this->makeOrder($companyId,[false,false],['table_id'=>$this->makeTable($companyId)]);
         $this->pay($orderId,$user,['pay_uuid'=>'synthetic-ims-fee-once'])->assertOk()->assertJson(['success'=>true]);
         $bill=\App\Models\PosTransaction::where('company_id',$companyId)->sole();

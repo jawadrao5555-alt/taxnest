@@ -24,15 +24,15 @@ class BuildPosReconciliationPackage implements ShouldQueue
         $this->requestId = $requestId;
     }
 
-    public static function schedule(string $id): void
+    public static function schedule(string $id, ?string $connection = null): void
     {
-        $connection = config('queue.default');
+        $connection ??= config('queue.default');
         $configuration = config('queue.connections.'.$connection, []);
         if (($configuration['driver'] ?? $connection) === 'sync') return;
         $request = null;
-        $dispatch = function () use ($id, &$request) {
+        $dispatch = function () use ($id, $connection, &$request) {
             $request = PosReconciliationPackage::request($id);
-            if ($request !== null) Bus::dispatch(new self($id, $request));
+            if ($request !== null) Bus::dispatch((new self($id, $request))->onConnection($connection));
         };
         try {
             if (($configuration['driver'] ?? null) === 'database' && !($configuration['after_commit'] ?? false)

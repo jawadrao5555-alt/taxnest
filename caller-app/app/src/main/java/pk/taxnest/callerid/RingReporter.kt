@@ -13,9 +13,10 @@ object RingReporter {
         RingOutbox.scope((Prefs.lanHost(ctx)?.trim() ?: "") + "|" + (Prefs.lanToken(ctx) ?: "")) else ""
 
     /** Persist before network/dedupe acknowledgement, even in a short-lived receiver. */
-    fun report(context: Context, rawPhone: String?, rawName: String?, source: String) {
+    fun report(context: Context, rawPhone: String?, rawName: String?, source: String,
+               receivedToken: String? = Prefs.token(context), fromTelephony: Boolean = false) {
         val ctx = context.applicationContext
-        val token = Prefs.token(ctx) ?: return
+        val token = receivedToken ?: return
         val phone = rawPhone?.replace(Regex("[^+0-9]"), "")?.takeIf { it.length >= 9 }?.take(40) ?: ""
         val name = rawName?.trim()?.take(120) ?: ""
         if (phone.isEmpty() && name.isEmpty()) return
@@ -25,8 +26,18 @@ object RingReporter {
                 // Adopt an existing working pairing once; credential changes thereafter require re-pairing.
                 if (LanClient.isPaired(ctx) && Prefs.lanAccountScope(ctx) == null)
                     Prefs.setLanAccountScope(ctx, RingOutbox.scope(token))
-                outbox(ctx).enqueue(RingOutbox.scope(token), lanScope(ctx), phone, name,
-                    if (source == "whatsapp") "whatsapp" else "sim", System.currentTimeMillis())
+                val box = outbox(ctx)
+                val scope = RingOutbox.scope(token)
+                val now = System.currentTimeMillis()
+                if (fromTelephony) {
+                    val saved = box.enqueueTelephony(scope, lanScope(ctx), rawPhone, now) {
+                        RingCoordinator.markTelephonyRing(ctx)
+                    }
+                    if (!saved) return
+                } else {
+                    box.enqueue(scope, lanScope(ctx), phone, name,
+                        if (source == "whatsapp") "whatsapp" else "sim", now)
+                }
                 // Schedule BEFORE trying a lane: process death must not strand the snapshot.
                 RingRetryJob.schedule(ctx)
             }
@@ -112,7 +123,8 @@ object RingReporter {
     }
 
     fun reportAsync(context: Context, rawPhone: String?, rawName: String?, source: String) {
-        thread(name = "caller-ring-post") { report(context, rawPhone, rawName, source) }
+        val token = Prefs.token(context) ?: return
+        thread(name = "caller-ring-post") { report(context, rawPhone, rawName, source, token) }
     }
 
     fun resume(context: Context) {

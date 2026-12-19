@@ -41,12 +41,14 @@ class GitHubActionsOidcVerifier
         $now = time();
         $audiences = (array) ($claims['aud'] ?? []);
         $allowedWorkflow = config('deployment_approval.allowed_workflow_refs')[$expectedWorkflow] ?? null;
+        $expectedAudience = $expectedWorkflow === 'publish-android-website.yml'
+            ? config('android_website.oidc_audience') : config('deployment_approval.oidc_audience');
 
         if (
             !is_string($allowedWorkflow)
             || $allowedWorkflow === ''
             || ($claims['iss'] ?? null) !== config('deployment_approval.oidc_issuer')
-            || !in_array(config('deployment_approval.oidc_audience'), $audiences, true)
+            || (!is_string($expectedAudience) || !in_array($expectedAudience, $audiences, true))
             || !is_numeric($claims['exp'] ?? null)
             || !is_numeric($claims['nbf'] ?? null)
             || !is_numeric($claims['iat'] ?? null)

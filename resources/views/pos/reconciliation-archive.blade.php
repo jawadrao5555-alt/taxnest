@@ -46,7 +46,11 @@
         @elseif(in_array($report->status, ['failed', 'revoked'], true))
             <p role="alert">{{ __('pos_history.archive_failed') }}</p>
         @else
-            <p role="status">{{ __('pos_history.archive_progress', ['done' => $report->completed_rows, 'total' => $report->expected_rows]) }}</p>
+            @if($report->status === 'queued')
+                <p role="status">{{ __('pos_history.archive_capture_queued') }}</p>
+            @else
+                <p role="status">{{ __('pos_history.archive_progress', ['done' => $report->completed_rows, 'total' => $report->expected_rows]) }}</p>
+            @endif
             @if($report->status === 'building')
             <form method="POST" action="{{ route($archivePrefix.'.advance', $report->id) }}">
                 @csrf

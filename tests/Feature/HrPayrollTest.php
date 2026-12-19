@@ -53,10 +53,21 @@ final class HrPayrollTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('version');
         $this->deleteJson($path.'/lines/'.$line->id, ['version' => 2])->assertUnprocessable();
         $employee->update(['full_name' => 'Renamed profile']);
+
+        // An opted-in workspace without an eligible HR term keeps its approved history.
+        \Illuminate\Support\Facades\DB::table('hr_organizations')->where('id', $workspace->id)
+            ->update(['paid_access_required' => true]);
+        $this->postJson('/hr/workspaces/'.$workspace->id.'/employees', [
+            'employee_number' => 'NEW', 'full_name' => 'Protected employee',
+        ])->assertForbidden();
+        $frozenPayroll = $period->refresh()->getRawOriginal();
+        $frozenLine = $line->refresh()->getRawOriginal();
         $this->get($path.'/payslips/'.$line->id)->assertOk()->assertSee('=Fictional employee')->assertDontSee('Renamed profile');
         $export = $this->get($path.'/export')->assertOk()->assertDownload('payroll-2026-11.csv');
         $this->assertStringContainsString('no-store', $export->headers->get('Cache-Control'));
         $this->assertStringContainsString("'+S1,\"'=Fictional employee\",50000.25,2000.50,100.25,500.50,1000.25,52600.75,PKR", $export->streamedContent());
+        $this->assertSame($frozenPayroll, $period->refresh()->getRawOriginal());
+        $this->assertSame($frozenLine, $line->refresh()->getRawOriginal());
     }
 
     public function test_only_the_approved_recipient_can_read_their_payslip_and_ids_never_cross_workspaces(): void

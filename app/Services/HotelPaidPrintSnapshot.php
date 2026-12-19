@@ -14,6 +14,8 @@ use Illuminate\Support\Str;
 final class HotelPaidPrintSnapshot
 {
     public const TABLE = 'hotel_paid_print_snapshots';
+    private const MAX_PDF_PART_BYTES = 16 * 1024 * 1024;
+    private const LEASE_MINUTES = 15;
 
     private static function directory(string $id): string
     {
@@ -29,7 +31,7 @@ final class HotelPaidPrintSnapshot
             DB::table('users')->where('id', $scope['actor_id'])->where('company_id', $scope['company_id'])->lockForUpdate()->first();
             abort_if(DB::table(self::TABLE)->where('company_id', $scope['company_id'])->where('actor_id', $scope['actor_id'])
                 ->where(fn ($q) => $q->where('status', 'queued')->orWhere(fn ($w) => $w->where('status', 'capturing')
-                    ->where('leased_at', '>', now()->subMinutes(15))))->where('expires_at', '>', now())->exists(),
+                    ->where('leased_at', '>', now()->subMinutes(self::LEASE_MINUTES))))->where('expires_at', '>', now())->exists(),
                 409, 'A Hotel print snapshot is already being prepared.');
             DB::table(self::TABLE)->insert($scope + [
                 'id' => $id, 'status' => 'queued', 'filters' => Crypt::encryptString(json_encode($filters, JSON_THROW_ON_ERROR)),
@@ -40,25 +42,35 @@ final class HotelPaidPrintSnapshot
         return $id;
     }
 
-    public static function process(string $id): void
+    /** Returns a delay for redelivery if another attempt still holds the lease. */
+    public static function process(string $id): int
     {
         $lease = (string) Str::uuid();
         $job = DB::transaction(function () use ($id, $lease) {
             $record = DB::table(self::TABLE)->where('id', $id)->where('expires_at', '>', now())->lockForUpdate()->first();
             if (!$record || !in_array($record->status, ['queued', 'capturing'], true)) return null;
-            if ($record->status === 'capturing' && \Carbon\Carbon::parse($record->leased_at)->gt(now()->subMinutes(15))) return null;
+            if ($record->status === 'capturing' && $record->leased_at) {
+                $expires = \Carbon\CarbonImmutable::parse($record->leased_at)->addMinutes(self::LEASE_MINUTES);
+                $delay = $expires->getTimestamp() - now()->getTimestamp();
+                if ($delay > 0) {
+                    // The queue can redeliver after its visibility timeout,
+                    // before this private spool's lease becomes reclaimable.
+                    return $delay + 1;
+                }
+            }
             DB::table(self::TABLE)->where('id', $id)->update([
                 'status' => 'capturing', 'lease_id' => $lease, 'leased_at' => now(), 'updated_at' => now(),
             ]);
 
             return $record;
         });
-        if ($job === null) return;
+        if (is_int($job)) return $job;
+        if ($job === null) return 0;
 
         $actor = self::authorizedActor($job);
         if (!$actor) {
             DB::table(self::TABLE)->where('id', $id)->where('lease_id', $lease)->update(['status' => 'revoked', 'updated_at' => now()]);
-            return;
+            return 0;
         }
 
         $disk = Storage::disk('local');
@@ -93,7 +105,7 @@ final class HotelPaidPrintSnapshot
             if (!self::authorizedActor($job)) {
                 $disk->deleteDirectory($dir);
                 DB::table(self::TABLE)->where('id', $id)->where('lease_id', $lease)->update(['status' => 'revoked', 'updated_at' => now()]);
-                return;
+                return 0;
             }
             $updated = DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')->where('lease_id', $lease)
                 ->where('expires_at', '>', now())->update(['status' => 'ready', 'parts' => $parts, 'rows' => $rows,
@@ -109,13 +121,15 @@ final class HotelPaidPrintSnapshot
                 ->update(['status' => 'queued', 'lease_id' => null, 'leased_at' => null, 'updated_at' => now()]);
             throw $error;
         }
+
+        return 0;
     }
 
     public static function requestRetry(string $id): bool
     {
         $job = DB::table(self::TABLE)->where('id', $id)->where('expires_at', '>', now())->first();
         return $job && ($job->status === 'queued' || ($job->status === 'capturing'
-            && $job->leased_at && \Carbon\Carbon::parse($job->leased_at)->lt(now()->subMinutes(15))));
+            && (!$job->leased_at || \Carbon\Carbon::parse($job->leased_at)->lte(now()->subMinutes(self::LEASE_MINUTES)))));
     }
 
     private static function authorizedActor(object $job): ?User
@@ -150,6 +164,83 @@ final class HotelPaidPrintSnapshot
         abort_unless(count($rows) === (int) $entry['rows'], 409, 'Stored Hotel print part is incomplete.');
 
         return $rows;
+    }
+
+    /**
+     * Seal the first successful render for this lease/part/locale. Snapshot
+     * rows stay encrypted and are verified by the caller on every request.
+     * Bound each of the three supported locale artifacts independently.
+     *
+     * @param callable():string $render
+     * @param callable():void $recheckAccess
+     */
+    public static function sealedPdf(object $snapshot, int $part, string $locale, callable $render, callable $recheckAccess): string
+    {
+        abort_unless(\App\Support\PosLocale::isValid($locale), 409);
+        $disk = Storage::disk('local');
+        $directory = self::attemptDirectory($snapshot->id, $snapshot->lease_id);
+        $name = $directory.'/part-'.$part.'-'.$locale.'.pdf.enc';
+        $binding = hash('sha256', $name)."\n";
+        $read = static function () use ($disk, $name, $binding): ?string {
+            if (!$disk->exists($name)) return null;
+            // An encrypted string has nested base64 overhead. Reject
+            // unexpected oversized/corrupt storage before allocating it.
+            abort_if($disk->size($name) > 2 * self::MAX_PDF_PART_BYTES, 409, 'Stored Hotel PDF part is invalid.');
+            try {
+                $sealed = $disk->get($name);
+                abort_unless(is_string($sealed), 409, 'Stored Hotel PDF part is unavailable.');
+                $payload = Crypt::decryptString($sealed);
+            } catch (\Illuminate\Contracts\Encryption\DecryptException) {
+                abort(409, 'Stored Hotel PDF part could not be authenticated.');
+            }
+            abort_unless(str_starts_with($payload, $binding), 409, 'Stored Hotel PDF part belongs to a different snapshot.');
+            $bytes = substr($payload, strlen($binding));
+            abort_unless(str_starts_with($bytes, '%PDF-') && strlen($bytes) <= self::MAX_PDF_PART_BYTES,
+                409, 'Stored Hotel PDF part is invalid.');
+
+            return $bytes;
+        };
+
+        // Reads do not lock: only a complete, atomically renamed ciphertext
+        // can have this name. The existing six-hour prune removes the entire
+        // attempt directory including rendered artifacts and its lock files.
+        $bytes = $read();
+        if ($bytes !== null) {
+            $recheckAccess();
+            return $bytes;
+        }
+
+        $lock = @fopen($disk->path($name.'.lock'), 'c');
+        abort_unless($lock, 409, 'Private Hotel PDF storage is unavailable.');
+        $temporary = null;
+        try {
+            abort_unless(flock($lock, LOCK_EX | LOCK_NB), 409, 'This Hotel PDF part is being prepared. Try again.');
+            $bytes = $read();
+            if ($bytes === null) {
+                $bytes = $render();
+                abort_unless(str_starts_with($bytes, '%PDF-'), 409, 'Hotel PDF rendering failed.');
+                abort_if(strlen($bytes) > self::MAX_PDF_PART_BYTES, 422, 'Hotel PDF part exceeds the safe rendering size.');
+                $sealed = Crypt::encryptString($binding.$bytes);
+                DB::transaction(function () use ($snapshot, $disk, $name, $sealed, $recheckAccess, &$temporary) {
+                    // Pruning takes the same short row lock. Never create an
+                    // orphan artifact after its snapshot is expired/deleted.
+                    abort_unless(DB::table(self::TABLE)->where('id', $snapshot->id)->where('status', 'ready')
+                        ->where('lease_id', $snapshot->lease_id)->where('expires_at', '>', now())->lockForUpdate()->first(), 404);
+                    $recheckAccess();
+                    $temporary = $name.'.'.Str::uuid().'.tmp';
+                    if (!$disk->put($temporary, $sealed, ['visibility' => 'private'])
+                        || !rename($disk->path($temporary), $disk->path($name))) {
+                        throw new \RuntimeException('Could not seal the private Hotel PDF part.');
+                    }
+                });
+            }
+            $recheckAccess();
+
+            return $bytes;
+        } finally {
+            if ($temporary !== null && $disk->exists($temporary)) $disk->delete($temporary);
+            fclose($lock);
+        }
     }
 
     public static function prune(): void

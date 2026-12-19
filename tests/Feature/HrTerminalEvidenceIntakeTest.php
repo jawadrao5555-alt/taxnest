@@ -77,6 +77,22 @@ final class HrTerminalEvidenceIntakeTest extends TestCase
         $foreignId = $intake->record($foreign->id, $otherOwner->id, $foreignTerminal,
             array_replace($event, ['binding_id' => $otherBinding]));
         $this->assertNotSame($id, $foreignId);
+
+        // A live terminal alone does not authorize an employee whose reviewed mapping was revoked.
+        $original = (array) DB::table('hr_terminal_attendance_evidence')->find($id);
+        DB::table('hr_terminal_employee_bindings')->where('id', $bindingId)->update(['enabled' => false]);
+        $invalid(NotFoundHttpException::class, fn () => $intake->record($site->id, $owner->id, $terminalId, $event));
+        $invalid(NotFoundHttpException::class, fn () => $intake->record($site->id, $owner->id, $terminalId,
+            array_replace($event, ['event_id' => 'fictional:fresh-after-revocation'])));
+
+        DB::table('hr_terminal_employee_bindings')->where('id', $bindingId)
+            ->update(['enabled' => true, 'reviewed_by' => $viewer->id]);
+        $invalid(AuthorizationException::class, fn () => $intake->record($site->id, $owner->id, $terminalId, $event));
+
+        DB::table('hr_terminal_employee_bindings')->where('id', $bindingId)->update(['reviewed_by' => $reviewer->id]);
+        $this->assertSame($id, $intake->record($site->id, $owner->id, $terminalId, $event));
+        $this->assertSame($original, (array) DB::table('hr_terminal_attendance_evidence')->find($id));
+
         DB::table('hr_reviewed_terminals')->where('id', $terminalId)->update(['enabled' => false]);
         $invalid(NotFoundHttpException::class, fn () => $intake->record($site->id, $owner->id, $terminalId, $event));
         $this->assertDatabaseCount('hr_terminal_attendance_evidence', 2);

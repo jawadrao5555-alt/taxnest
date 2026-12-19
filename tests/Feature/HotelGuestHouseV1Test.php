@@ -58,6 +58,135 @@ class HotelGuestHouseV1Test extends TestCase
         $this->assertDatabaseCount('hotel_paid_print_snapshots', 0);
     }
 
+    public function test_paid_pdf_redelivery_waits_for_dead_lease_and_resumes_through_the_hotel_route(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        [, $owner, $stay] = $this->previewStay();
+        $this->actingAs($owner, 'pos');
+        $sale = ['flow' => 'settle', 'payment_method' => 'cash'];
+        $preview = $this->getJson(route('pos.hotel.bill-preview', $stay->id).'?'.http_build_query($sale))->assertOk()->json();
+        $billId = $this->postJson(route('pos.hotel.bill-confirm', $stay->id), $sale + [
+            'preview_token' => $preview['preview_token'], 'idempotency_key' => (string) \Illuminate\Support\Str::uuid(),
+        ])->assertOk()->json('bill_id');
+        $bill = \App\Models\PosTransaction::findOrFail($billId);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Queue::fake();
+        config(['queue.default' => 'database']);
+
+        $this->post(route('pos.hotel.paid-print.create'), [
+            'payment_state' => 'paid', 'invoice' => $bill->invoice_number,
+            'stream' => 'all', 'date_from' => $bill->created_at->toDateString(),
+            'date_to' => $bill->created_at->toDateString(),
+        ])->assertRedirect();
+        $table = \App\Services\HotelPaidPrintSnapshot::TABLE;
+        $snapshot = \Illuminate\Support\Facades\DB::table($table)->sole();
+        $this->assertSame('queued', $snapshot->status);
+        $url = route('pos.hotel.paid-print.download', [$snapshot->id, 1]);
+        $this->get($url)->assertStatus(409);
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\BuildHotelPaidPrintSnapshot::class,
+            fn ($job) => $job->snapshotId === $snapshot->id);
+
+        // Redelivery at the database queue's visibility timeout. The old
+        // worker cannot still own runnable work, but its spool lease is fresh.
+        $abandoned = (string) \Illuminate\Support\Str::uuid();
+        $leasedAt = now()->subMinutes(6);
+        \Illuminate\Support\Facades\DB::table($table)->where('id', $snapshot->id)->update([
+            'status' => 'capturing', 'lease_id' => $abandoned, 'leased_at' => $leasedAt,
+        ]);
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        $disk->put("hotel-paid-print-snapshots/{$snapshot->id}/{$abandoned}/part-1.enc", 'incomplete');
+        $queueJob = \Mockery::mock(\Illuminate\Contracts\Queue\Job::class);
+        $queueJob->shouldReceive('release')->once()->with(541);
+        $delivery = new \App\Jobs\BuildHotelPaidPrintSnapshot($snapshot->id);
+        $delivery->setJob($queueJob);
+        $delivery->handle();
+        $this->assertSame($abandoned, \Illuminate\Support\Facades\DB::table($table)->value('lease_id'));
+        $this->get($url)->assertStatus(409);
+
+        $this->travel(10)->minutes();
+        // No browser session or current-company binding in the capture worker.
+        auth('pos')->forgetUser();
+        app()->forgetInstance('currentCompanyId');
+        (new \App\Jobs\BuildHotelPaidPrintSnapshot($snapshot->id))->handle();
+        $ready = \Illuminate\Support\Facades\DB::table($table)->sole();
+        $this->assertSame('ready', $ready->status);
+        $this->assertNotSame($abandoned, $ready->lease_id);
+        $this->assertSame(1, (int) $ready->rows);
+        $rows = \App\Services\HotelPaidPrintSnapshot::part($ready, 1);
+        $this->assertSame($bill->invoice_number, $rows[0]['invoice']);
+        $this->assertEquals((float) $bill->total_amount, $rows[0]['total']);
+        $pdf = $this->actingAs($owner, 'pos')->get($url)->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')->assertHeader('Accept-Ranges', 'bytes');
+        $readResponse = static function ($response): string {
+            ob_start();
+            try {
+                $response->baseResponse->sendContent();
+                return ob_get_contents();
+            } finally {
+                ob_end_clean();
+            }
+        };
+        $whole = $readResponse($pdf);
+        $etag = '"'.hash('sha256', $whole).'"';
+        $this->assertStringStartsWith('%PDF-', $whole);
+        $pdf->assertHeader('ETag', $etag);
+        $archivePath = "hotel-paid-print-snapshots/{$snapshot->id}/{$ready->lease_id}";
+        $artifacts = array_values(array_filter($disk->files($archivePath), fn ($file) => str_ends_with($file, '.pdf.enc')));
+        $this->assertCount(1, $artifacts);
+        $sealed = $disk->get($artifacts[0]);
+        $this->assertStringNotContainsString('%PDF-', $sealed);
+
+        // Changing current company display data would change a fresh render.
+        // The sealed response, ETag and exact resumed bytes must not change.
+        \Illuminate\Support\Facades\DB::table('companies')->where('id', $owner->company_id)->update(['name' => 'Renamed after capture']);
+        $size = strlen($whole);
+        $range = $this->get($url, ['Range' => 'bytes=9-40', 'If-Range' => $etag])->assertStatus(206)
+            ->assertHeader('Content-Range', 'bytes 9-40/'.$size)->assertHeader('ETag', $etag);
+        $this->assertSame(substr($whole, 9, 32), $readResponse($range));
+        // Simulate a reader going away mid-transfer. Retain only the received
+        // prefix and make a separate authorized request for the entire tail.
+        $cut = intdiv($size, 2) + 1;
+        $saved = substr($whole, 0, $cut);
+        $resume = $this->get($url, ['Range' => "bytes={$cut}-", 'If-Range' => $etag])
+            ->assertStatus(206)->assertHeader('ETag', $etag)
+            ->assertHeader('Content-Range', "bytes {$cut}-".($size - 1)."/{$size}");
+        $reassembled = $saved.$readResponse($resume);
+        $this->assertSame($size, strlen($reassembled));
+        $this->assertSame(hash('sha256', $whole), hash('sha256', $reassembled));
+        $mismatch = $this->get($url, ['Range' => 'bytes=9-40', 'If-Range' => '"not-this-version"'])
+            ->assertOk()->assertHeaderMissing('Content-Range')->assertHeader('ETag', $etag);
+        $this->assertSame($whole, $readResponse($mismatch));
+        $this->get($url, ['Range' => "bytes={$size}-", 'If-Range' => $etag])->assertStatus(416)
+            ->assertHeader('Content-Range', 'bytes */'.$size);
+        $this->assertSame($sealed, $disk->get($artifacts[0]));
+
+        // HTML not-found intentionally redirects inside POS. The JSON
+        // contract exposes a uniform 404 without disclosing the reason.
+        $missing = route('pos.hotel.paid-print.download', [$snapshot->id, 2]);
+        $this->get($missing)->assertRedirect('/pos/dashboard');
+        $this->getJson($missing, ['Range' => 'bytes=9-40'])->assertNotFound()
+            ->assertExactJson(['error' => 'Resource not found.'])->assertHeaderMissing('ETag');
+        $other = $this->company('hotel');
+        $this->actingAs($this->owner($other), 'pos')->getJson($url, ['Range' => 'bytes=9-40'])->assertNotFound()
+            ->assertExactJson(['error' => 'Resource not found.'])->assertHeaderMissing('ETag');
+
+        $this->actingAs($owner, 'pos');
+        $disk->put($artifacts[0], 'tampered PDF');
+        $this->get($url, ['Range' => 'bytes=9-40'])->assertStatus(409);
+        $disk->put($artifacts[0], $sealed);
+        $partPath = $archivePath.'/part-1.enc';
+        $originalPart = $disk->get($partPath);
+        $disk->put($partPath, 'tampered rows');
+        $this->get($url, ['Range' => 'bytes=9-40'])->assertStatus(409);
+        $disk->put($partPath, $originalPart);
+
+        \Illuminate\Support\Facades\DB::table($table)->where('id', $snapshot->id)->update(['expires_at' => now()->subSecond()]);
+        $this->getJson($url, ['Range' => 'bytes=9-40'])->assertNotFound()
+            ->assertExactJson(['error' => 'Resource not found.'])->assertHeaderMissing('ETag');
+        \App\Services\HotelPaidPrintSnapshot::prune();
+        $this->assertFalse($disk->directoryExists($archivePath));
+    }
+
     private function previewStay(bool $reporting = false): array
     {
         $company = $this->company('hotel', ['pra_reporting_enabled' => false, 'pra_connection_mode' => 'fiscal_device']);

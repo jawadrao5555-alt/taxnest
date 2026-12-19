@@ -117,3 +117,176 @@ test('failed address-book save can be retried without duplicating the bill addre
  assert.equal(f.ui.customerAddresses.filter(row => row.address === 'Office').length, 1);
  assert.equal(f.ui.addressSaveError, '');
 });
+
+// A phone match reuses the profile. A typed destination belongs to this sale.
+function checkoutAddressFixture(panel, action, typed, existing) {
+    const read = path => fs.readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+    const html = read('resources/views/' + panel + '/universal.blade.php');
+    const phone = '03000000001';
+    const profile = { id: 42, name: 'Guest', phone, address: existing ? 'Saved lane' : typed.trim() };
+    const posts = [];
+    const fetch = async (_url, options = {}) => {
+        if (options.method === 'POST') {
+            const body = JSON.parse(options.body);
+            posts.push(body);
+            // Stop the simulated hold after capturing its real outgoing payload.
+            if (body.items || body.cart_data) return { ok: false, json: async () => ({ success: false }) };
+            return { ok: true, json: async () => ({ success: true, existing, customer: { ...profile } }) };
+        }
+        // Deliberately let the saved address book arrive after customer selection.
+        await new Promise(resolve => setImmediate(resolve));
+        return { ok: true, json: async () => ({ addresses: [{ id: 0, address: profile.address }] }) };
+    };
+    const context = vm.createContext({ fetch, window: { TXT: {} }, console, AbortController, setTimeout, clearTimeout,
+        document: {getElementById: () => ({dataset: {confirmOrder: 'Use this address?'}})} });
+    vm.runInContext(read('public/js/pos-phone-identity.js'), context);
+    const ui = {
+        cart: [{ quantity: 1 }], orderType: 'delivery', selectedCustomer: null,
+        selectedDeliveryAddress: '', customerAddresses: [], pendingAddrRestore: null,
+        allCustomers: existing ? [{ ...profile }] : [], customerPhoneQuery: phone,
+        showNewCustomerInline: action === 'saveNewCustomer', showQuickAdd: action === 'addQuickCustomer',
+        showCustomerPicker: action === 'addQuickCustomer', newCustomerPhone: phone, quickCustomerPhone: phone,
+        newCustomerName: 'Guest', quickCustomerName: 'Guest', newCustomerAddress: typed, quickCustomerAddress: typed,
+        fetchWithTimeout: fetch, _fetchWithTimeout: fetch, showToast() {}, $nextTick() {},
+        holdBlockedByManual: () => false, hasManualItems: () => false, hasDealItems: () => false,
+        holdAttemptUuid: 'synthetic', hasMixedService: () => false,
+    };
+    // Exercise the actual FBR customer watcher, including its address reset.
+    let watch = '';
+    if (panel === 'fbr-pos') {
+        const start = html.indexOf("this.$watch('selectedCustomer',");
+        assert.ok(start >= 0);
+        watch = html.slice(start, html.indexOf('\n            });', start) + 16);
+        ui.$watch = (key, callback) => {
+            let value = ui[key];
+            Object.defineProperty(ui, key, {
+                get: () => value,
+                set(next) { const old = value; value = next; queueMicrotask(() => callback(next, old)); },
+            });
+        };
+    }
+    // Include the real helper methods called by each panel's checkout code.
+    const names = [action, 'loadCustomerAddresses', 'confirmTypedDeliveryAddress', 'holdOrder', 'saveNewAddress'];
+    if (panel === 'pos') names.push('hasDeliveryPortion', 'waitForDeliveryAddress', '_selectQuickCustomer');
+    for (const name of names) {
+        const start = html.search(new RegExp('^        (?:async )?' + name + '\\(', 'm'));
+        assert.ok(start >= 0, name);
+        const code = html.slice(start, html.indexOf('\n        },', start) + 11).replace(/\{\{[^\n]*?\}\}/g, '/fixture');
+        Object.assign(ui, vm.runInContext('({' + code + '})', context));
+    }
+    if (watch) vm.runInContext('(function () { ' + watch + ' })', context).call(ui);
+    return { ui, profile, posts, context };
+}
+
+for (const panel of ['pos', 'fbr-pos']) {
+    for (const action of ['saveNewCustomer', 'addQuickCustomer']) {
+        for (const [scenario, typed, existing] of [
+            ['existing phone with a different destination', '  School gate  ', true],
+            ['blank entry keeps the saved default', '  ', true],
+            ['new customer gets the typed destination', 'New lane', false],
+        ]) {
+            test(panel + ' ' + action + ' — ' + scenario, async () => {
+                const { ui, profile, posts } = checkoutAddressFixture(panel, action, typed, existing);
+                await ui[action]();
+                await new Promise(resolve => setImmediate(resolve));
+                assert.equal(posts.length, 1);
+                assert.equal(posts[0].address, typed.trim() || null);
+                assert.equal(ui.selectedCustomer?.id, profile.id);
+                assert.equal(ui.selectedDeliveryAddress, typed.trim() || profile.address);
+                assert.equal(ui.selectedCustomer.address, profile.address);
+                assert.ok(ui.allCustomers.every(row => row.address === profile.address));
+                await ui.holdOrder();
+                assert.equal(posts.length, 2);
+                assert.equal((posts[1].cart_data ?? posts[1]).delivery_address, typed.trim() || profile.address);
+            });
+        }
+        test(panel + ' ' + action + ' ignores a response for a discarded cart', async () => {
+            const {ui} = checkoutAddressFixture(panel, action, 'One order only', true);
+            const saving = ui[action]();
+            ui.cart = [];
+            await saving;
+            assert.equal(ui.selectedCustomer, null);
+            assert.equal(ui.selectedDeliveryAddress, '');
+        });
+    }
+    test(panel + ' typed address needs confirmation before hold, without a profile write', async () => {
+        const {ui, posts, context} = checkoutAddressFixture(panel, 'saveNewCustomer', '', true);
+        await ui.saveNewCustomer();
+        ui.showAddrNew = true;
+        ui.newAddrText = 'New gate';
+        context.window.confirm = () => false;
+        await ui.holdOrder();
+        assert.equal(posts.length, 1);
+        assert.equal(ui.newAddrText, 'New gate');
+        context.window.confirm = text => text.includes('New gate');
+        await ui.holdOrder();
+        assert.equal(posts.length, 2);
+        assert.equal((posts[1].cart_data ?? posts[1]).delivery_address, 'New gate');
+        assert.equal(ui.selectedCustomer.address, 'Saved lane');
+    });
+}
+
+test('FBR address save takes effect on the bill immediately and ignores a late reply for another customer', async () => {
+    const { ui, context } = checkoutAddressFixture('fbr-pos', 'saveNewCustomer', '', true);
+    await ui.saveNewCustomer();
+    let reply;
+    context.fetch = (_url, opts) => opts.method === 'POST' ? new Promise(resolve => { reply = resolve; })
+        : Promise.resolve({ ok: true, json: async () => ({addresses: []}) });
+    ui.newAddrText = 'Office gate';
+    const saving = ui.saveNewAddress();
+    assert.equal(ui.selectedDeliveryAddress, 'Office gate');
+    ui.selectedCustomer = { id: 73, address: 'Another street' };
+    const saved = { id: 2, address: 'Office gate' };
+    reply({ ok: true, json: async () => ({ success: true, address: saved }) });
+    await saving;
+    assert.equal(ui.selectedDeliveryAddress, 'Another street');
+    assert.equal(ui.customerAddresses.some(row => row.address === saved.address), false);
+});
+
+test('PRA late phone lookup keeps the address confirmed for this sale', async () => {
+    const { ui, profile, context } = checkoutAddressFixture('pos', 'saveNewCustomer', '', true);
+    for (const name of ['callerBillFrom', 'callerNumberOf', 'selectCustomerWithStats', 'saveDeliveryContact']) {
+        Object.assign(ui, vm.runInContext('({' + method(name) + '})', context));
+    }
+    ui.$refs = { deliveryContactEditor: { close() {} } };
+    context.window.TNPosPhone.lookupCaller = async () => ({ customer: profile });
+    ui.callerBillFrom({ phone: profile.phone });
+    ui.deliveryContactDraft = { customer: ui.selectedCustomer, address: 'New gate' };
+    ui.saveDeliveryContact();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.selectedCustomer.id, profile.id);
+    assert.equal(ui.selectedDeliveryAddress, 'New gate');
+    assert.equal(ui.selectedCustomer.address, 'Saved lane');
+});
+
+test('PRA paying another held order never sends the open cart destination', async () => {
+    const posted = [];
+    const ui = vm.runInNewContext('({' + method('payHeldOrderDirect').replace(/\{\{[^\n]*?\}\}/g, '/test') + '})');
+    Object.assign(ui, {
+        heldOrders: [{id: 8, order_type: 'delivery', delivery_address: null}],
+        _payUuidByOrder: {}, _onlineOkByOrder: {}, selectedDeliveryAddress: 'Unrelated customer',
+        async fetchWithTimeout(url, options) {
+            posted.push([url, JSON.parse(options.body)]);
+            return { ok: true, json: async () => ({ success: true }) };
+        },
+        applyPaySuccess() { return true; },
+    });
+    assert.equal(await ui.payHeldOrderDirect(8, 'cash', 50, false, null, true, 'sale-key'), true);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0][0], '/pos/restaurant/orders/8/pay');
+    assert.equal(posted[0][1].delivery_address, undefined);
+    assert.equal(posted[0][1].pay_uuid, 'sale-key');
+});
+
+test('FBR failing address-book save preserves the destination as a one-off, even after a late lookup', async () => {
+    const { ui, context } = checkoutAddressFixture('fbr-pos', 'saveNewCustomer', '', true);
+    await ui.saveNewCustomer();
+    context.fetch = async () => { throw Error('offline'); };
+    ui.newAddrText = 'Guest house';
+    await ui.saveNewAddress();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.selectedDeliveryAddress, 'Guest house');
+    assert.equal(ui.customerAddresses.filter(row => row.address === 'Guest house').length, 1);
+    assert.equal(ui.selectedCustomer.address, 'Saved lane');
+    assert.equal(ui.addressSaving, false);
+});

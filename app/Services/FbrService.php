@@ -397,6 +397,13 @@ class FbrService
             'Credit Note' => 3,
         ];
 
+        $buyerProvince = $this->normalizeProvince($invoice->destination_province ?? 'Punjab');
+        // Only the production DI wire name changes; saved/UI province and seller
+        // origination (including rate and SRO lookups) keep their existing names.
+        if (!$localOnly && $env === 'production' && $buyerProvince === 'Islamabad Capital Territory') {
+            $buyerProvince = app(DiFbrReferences::class)->buyerDestinationLabel($company, $buyerProvince) ?? '';
+        }
+
         $payload = [
             "items" => $items,
             "invoiceDate" => $invoice->invoice_date ?? ($invoice->created_at ? $invoice->created_at->toDateString() : now()->toDateString()),
@@ -404,7 +411,7 @@ class FbrService
             "documentTypeId" => $docTypeMap[$invoiceType] ?? 1,
             "buyerAddress" => $this->sanitizeForFbr($invoice->buyer_address ?? 'CUSTOMER ADDRESS'),
             "invoiceRefNo" => $this->resolveInvoiceRefNo($invoice),
-            "buyerProvince" => $this->normalizeProvince($invoice->destination_province ?? "Punjab"),
+            "buyerProvince" => $buyerProvince,
             "sellerAddress" => $this->sanitizeForFbr($company->address ?? ""),
             "sellerNTNCNIC" => $this->formatNtnCnic($company->fbr_registration_no ?: ($company->ntn ?? "")),
             "sellerProvince" => $this->normalizeProvince($invoice->supplier_province ?? $company->province ?? "Punjab"),
@@ -1798,6 +1805,10 @@ class FbrService
 
     private function referenceSelectionErrors($invoice, array $payload): array
     {
+        if (($payload['buyerProvince'] ?? null) === '') {
+            return ['FBR could not confirm the Islamabad destination from its province list. Keep the draft and retry the reference lookup.'];
+        }
+
         $errors = [];
         foreach ($invoice->items->values() as $index => $item) {
             $special = DiSpecialTax::rule($item->schedule_type);

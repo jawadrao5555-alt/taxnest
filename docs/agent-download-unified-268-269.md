@@ -10,11 +10,25 @@ set no-store, version and SHA256 headers. Invalid/unavailable canonical inventor
 still returns 503; no unvalidated legacy asset is substituted. Existing validated
 mirror and legacy Agent compatibility are preserved.
 
-Release inventory remains shared/cached for **up to 10 minutes**, matching existing
-rate-limit-safe behavior. New promotion/rollback can therefore take that long to
-appear; no instant global/CDN freshness claim is made. Versioned GitHub asset URLs
-are immutable. Existing cache entries expire normally. This PR does not introduce
-an unreviewed repository override, public signing claim or new release authority.
+Release inventory is cached for up to ten minutes. For a warm cache, the
+existing minute scheduler runs `agent:refresh-download` in the background.
+It probes the configured public repository and the modern build repository
+without following redirects. A newer stable tag triggers a read of its
+exact published assets and canonical manifest. A probe is never permission
+to build, publish or deploy. Unchanged releases do not extend the cache.
+A failed probe or invalid release leaves the existing TTL unchanged. An
+incomplete or rate-limited tag gets at most one background API attempt per
+repository per ten minutes to limit shared anonymous quota use. The normal
+cold/expired read rejects the newest malformed inventory, including build
+commit conflicts. Historical branch targets still use manifest validation.
+Late responses cannot overwrite an intervening cache generation. Rollbacks
+to an earlier release still require the original TTL and normal revalidation.
+The separate x86 prerelease channel and company permissions are unchanged.
+
+Acceptance needs a running scheduler and shared cache/locks across serving nodes.
+After a successful authorized release compare the actual public, PRA and FBR
+links, installer version and digest with the approved release. Record scheduler
+timing and any network/cache failures separately from physical install tests.
 
 ## Company-specific first run: authenticated exchange
 The shared installer contains no company key or tenant credentials. In the installed

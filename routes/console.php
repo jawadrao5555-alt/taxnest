@@ -15,6 +15,12 @@ use App\Jobs\CheckTrialExpiryJob;
 
 Schedule::command('pos:whatsapp-drain --limit=5')->everyMinute()->withoutOverlapping(5);
 
+// This background command never publishes a build or changes tenant settings.
+Artisan::command('agent:refresh-download', function () {
+    \App\Services\AgentReleaseInventory::refresh();
+})->purpose('Refresh an active Windows download cache from verified published assets');
+Schedule::command('agent:refresh-download')->everyMinute()->withoutOverlapping(2)->runInBackground();
+
 // Optional support copies: expiry reads deny immediately; cleanup uses bounded idempotent batches.
 Schedule::command('local-support-copies:cleanup --limit=100')->everyFiveMinutes()->withoutOverlapping(5);
 Schedule::command('audit-packs:prune --limit=100')->everyFiveMinutes()->withoutOverlapping(5);

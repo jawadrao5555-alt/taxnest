@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "347cc531a1fa275cae2e6bfd5e90c7ed45d49ada",
-  "reason": "Focused DI sale-type and manual SRO correction; preserve the existing Admin draft until protected deployment and verification."
+  "base": "d04ae48f8ae709a02cf325ebf76ec96df2ef12d9",
+  "reason": "Protected release of the merged DI sale-type, SRO and serial preservation fix (#683). Keep the existing announcement draft unpublished pending live validation of the two authorized existing DI drafts."
 }

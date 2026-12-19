@@ -135,7 +135,7 @@ class DiServiceOtherUomReferenceTest extends TestCase
         $ids = $calls->map(function (array $pair) {
             parse_str(parse_url($pair[0]->url(), PHP_URL_QUERY), $query);
             return $query['transTypeId'] ?? null;
-        })->all();
+        })->values()->all();
         $this->assertSame(['2', '6'], $ids);
     }
 

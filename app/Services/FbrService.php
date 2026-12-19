@@ -20,6 +20,59 @@ class FbrService
     private const IMS_POS_SANDBOX_URL = 'https://esp.fbr.gov.pk:8244/FBR/v1/api/Live/PostData';
     private const IMS_POS_PRODUCTION_URL = 'https://gw.fbr.gov.pk/imsp/v1/api/Live/PostData';
 
+    /** @var array<string, array<string, object>> */
+    private array $hsMappingCache = [];
+
+    /**
+     * Only untouched lines may use an existing, complete HS reference.
+     * A saved partial pair or a deliberate clear must never be filled here.
+     */
+    private function mayUseConfiguredHsReference($item, string $hsCode, ?string $mappingType): bool
+    {
+        return $hsCode !== '' && $mappingType !== null && !$item->fbr_reference_checked
+            && (string) $item->sro_schedule_no === '' && (string) $item->serial_no === '';
+    }
+
+    private function preloadConfiguredHsReferences(array $codes): void
+    {
+        $missing = array_values(array_diff(array_unique($codes), array_keys($this->hsMappingCache)));
+        if ($missing === []) {
+            return;
+        }
+
+        try {
+            $rows = \Illuminate\Support\Facades\DB::table('hs_code_mappings')
+                ->whereIn('hs_code', $missing)
+                ->where('is_active', true)
+                ->where('sro_applicable', true)
+                ->orderBy('priority')
+                ->get();
+            foreach ($missing as $code) {
+                $this->hsMappingCache[$code] = [];
+            }
+            foreach ($rows as $row) {
+                $this->hsMappingCache[$row->hs_code][$row->sale_type] ??= $row;
+            }
+        } catch (\Exception $e) {
+            // Do not cache a failed lookup as the absence of a mapping.
+            Log::warning('HS mapping preload failed: '.$e->getMessage());
+        }
+    }
+
+    private function hsReferenceMappingType(string $saleType, ?array $special): ?string
+    {
+        if ($special !== null) {
+            return null;
+        }
+
+        return match (true) {
+            stripos($saleType, 'exempt') !== false => 'exempt',
+            stripos($saleType, '3rd Schedule') !== false => '3rd_schedule',
+            stripos($saleType, 'reduced') !== false => 'reduced',
+            default => null,
+        };
+    }
+
     /** Compatibility entry point: this method can only send to sandbox. */
     public function submitPosSandboxPayload(array $payload, string $sandboxToken, ?int $companyId = null): array
     {
@@ -251,6 +304,18 @@ class FbrService
 
         $invoiceType = $invoice->document_type ?? "Sale Invoice";
 
+        $lookupCodes = [];
+        foreach ($invoice->items as $item) {
+            $scheduleType = $item->schedule_type ?? 'standard';
+            $saleType = filled($item->sale_type) ? (string) $item->sale_type : ScheduleEngine::mapSaleType($scheduleType);
+            $mappingType = $this->hsReferenceMappingType($saleType, DiSpecialTax::rule($scheduleType));
+            $hsCode = (string) ($item->hs_code ?? '');
+            if ($this->mayUseConfiguredHsReference($item, $hsCode, $mappingType)) {
+                $lookupCodes[] = $hsCode;
+            }
+        }
+        $this->preloadConfiguredHsReferences($lookupCodes);
+
         $items = [];
         foreach ($invoice->items as $item) {
             $scheduleType = $item->schedule_type ?? 'standard';
@@ -306,11 +371,17 @@ class FbrService
                 "fixedNotifiedValueOrRetailPrice" => (float) round($retailPrice, 2),
             ];
 
-            // The saved invoice selections are authoritative. HS hints and
-            // reference catalogues may validate them but never replace them.
-            if ($special || $item->fbr_reference_checked || filled($item->sro_schedule_no) || filled($item->serial_no)) {
+            // Saved selections are authoritative; a partial pair stays partial.
+            if ($special || $item->fbr_reference_checked || (string) $item->sro_schedule_no !== '' || (string) $item->serial_no !== '') {
                 $itemPayload['sroScheduleNo'] = (string) $item->sro_schedule_no;
                 $itemPayload['sroItemSerialNo'] = (string) $item->serial_no;
+            } else {
+                $mappingType = $this->hsReferenceMappingType($saleType, $special);
+                $mapping = $this->hsMappingCache[$hsCode][$mappingType] ?? null;
+                if ($mapping && filled($mapping->sro_number) && filled($mapping->serial_number_value)) {
+                    $itemPayload['sroScheduleNo'] = (string) $mapping->sro_number;
+                    $itemPayload['sroItemSerialNo'] = (string) $mapping->serial_number_value;
+                }
             }
 
             if ($item->petroleum_levy && $item->petroleum_levy > 0) {

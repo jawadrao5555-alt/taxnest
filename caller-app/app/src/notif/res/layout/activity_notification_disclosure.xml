@@ -8,7 +8,7 @@
     android:id="@+id/disclosureRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F6F8F9"
+    android:background="@color/tn_canvas"
     android:fillViewport="true">
 
     <LinearLayout
@@ -20,7 +20,7 @@
         <ImageView
             android:layout_width="52dp"
             android:layout_height="52dp"
-            android:src="@drawable/ic_caller"
+            android:src="@mipmap/ic_launcher"
             android:contentDescription="@string/app_name" />
 
         <TextView
@@ -30,7 +30,7 @@
             android:text="@string/disclosure_title"
             android:textSize="20sp"
             android:textStyle="bold"
-            android:textColor="#0A4D5C" />
+            android:textColor="@color/tn_primary" />
 
         <TextView
             android:layout_width="match_parent"
@@ -39,59 +39,59 @@
             android:text="@string/disclosure_lead"
             android:textSize="14sp"
             android:lineSpacingExtra="4dp"
-            android:textColor="#344054" />
+            android:textColor="@color/tn_text" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:orientation="vertical"
-            android:background="#FFFFFF"
+            android:background="@drawable/surface_card"
             android:padding="16dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/disclosure_read"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:lineSpacingExtra="4dp"
-                android:textColor="#344054" />
+                android:textColor="@color/tn_text" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="@string/disclosure_ignore"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:lineSpacingExtra="4dp"
-                android:textColor="#344054" />
+                android:textColor="@color/tn_text" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="@string/disclosure_send"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:lineSpacingExtra="4dp"
-                android:textColor="#344054" />
+                android:textColor="@color/tn_text" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="@string/disclosure_purpose"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:lineSpacingExtra="4dp"
-                android:textColor="#344054" />
+                android:textColor="@color/tn_text" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="@string/disclosure_control"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:lineSpacingExtra="4dp"
-                android:textColor="#344054" />
+                android:textColor="@color/tn_text" />
         </LinearLayout>
 
         <!--
@@ -106,31 +106,35 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:padding="8dp"
+            android:minHeight="48dp"
+            android:gravity="center_vertical"
             android:text="@string/disclosure_privacy"
             android:textSize="13sp"
             android:textStyle="bold"
-            android:textColor="#0A4D5C"
+            android:textColor="@color/tn_primary"
             android:background="?attr/selectableItemBackground" />
 
         <Button
             android:id="@+id/agreeBtn"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="wrap_content"
+            android:minHeight="54dp"
             android:layout_marginTop="14dp"
             android:text="@string/disclosure_agree"
             android:textSize="15sp"
             android:textColor="#FFFFFF"
-            android:backgroundTint="#0A4D5C" />
+            android:backgroundTint="@color/tn_primary" />
 
         <Button
             android:id="@+id/declineBtn"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_marginTop="10dp"
             android:layout_marginBottom="8dp"
             android:text="@string/disclosure_decline"
             android:textSize="14sp"
-            android:textColor="#475467"
-            android:backgroundTint="#E4E7EC" />
+            android:textColor="@color/tn_muted"
+            android:backgroundTint="@color/tn_outline" />
     </LinearLayout>
 </ScrollView>

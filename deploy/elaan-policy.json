@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "1ad3fb91bd56d7f86eac061281222b14e4d6545a",
-  "reason": "Pre-V3 follow-up integration; no automatic announcement, asset publication, fee activation or device enrollment."
+  "base": "347cc531a1fa275cae2e6bfd5e90c7ed45d49ada",
+  "reason": "Pre-V3 follow-up. Customer announcements are reviewed separately after deployment. No APK publication, billing change or device activation."
 }

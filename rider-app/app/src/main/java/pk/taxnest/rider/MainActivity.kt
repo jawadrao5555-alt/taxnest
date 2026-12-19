@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -559,8 +560,8 @@ class MainActivity : AppCompatActivity() {
         }
         val onDuty = Prefs.duty(this)
         dutyBtn.text = getString(if (onDuty) R.string.duty_off else R.string.duty_on)
-        dutyBtn.setBackgroundColor(ContextCompat.getColor(this,
-            if (onDuty) android.R.color.holo_red_dark else android.R.color.holo_green_dark))
+        dutyBtn.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this,
+            if (onDuty) R.color.tn_duty_stop else R.color.tn_primary))
         statusText.text = getString(if (onDuty) R.string.duty_running else R.string.duty_stopped)
 
         val pending = PointQueue.size(this)

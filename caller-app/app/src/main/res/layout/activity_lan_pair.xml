@@ -3,7 +3,7 @@
     android:id="@+id/lanRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F6F8F9"
+    android:background="@color/tn_canvas"
     android:fillViewport="true">
 
     <LinearLayout
@@ -18,7 +18,7 @@
             android:text="@string/lan_title"
             android:textSize="17sp"
             android:textStyle="bold"
-            android:textColor="#0A4D5C" />
+            android:textColor="@color/tn_primary" />
 
         <include
             layout="@layout/view_lang_switch"
@@ -34,18 +34,18 @@
             android:text="@string/lan_intro"
             android:textSize="13sp"
             android:lineSpacingExtra="4dp"
-            android:textColor="#475467" />
+            android:textColor="@color/tn_muted" />
 
         <TextView
             android:id="@+id/lanStatusText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:background="#FFFFFF"
+            android:background="@drawable/surface_card"
             android:padding="16dp"
             android:textSize="14sp"
             android:textStyle="bold"
-            android:textColor="#0A4D5C" />
+            android:textColor="@color/tn_primary" />
 
         <TextView
             android:layout_width="match_parent"
@@ -53,14 +53,14 @@
             android:layout_marginTop="18dp"
             android:text="@string/lan_ip_label"
             android:textSize="13sp"
-            android:textColor="#344054" />
+            android:textColor="@color/tn_text" />
 
         <EditText
             android:id="@+id/lanIpInput"
             android:layout_width="match_parent"
             android:layout_height="50dp"
             android:layout_marginTop="4dp"
-            android:background="#FFFFFF"
+            android:background="@drawable/login_field"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:hint="@string/lan_ip_hint"
@@ -68,8 +68,8 @@
             android:digits="0123456789.:"
             android:maxLength="21"
             android:textSize="15sp"
-            android:textColor="#101828"
-            android:textColorHint="#98A2B3"
+            android:textColor="@color/tn_text"
+            android:textColorHint="@color/tn_muted"
             android:importantForAutofill="no"
             android:autofillHints=""
             android:contentDescription="@string/lan_ip_label" />
@@ -80,14 +80,14 @@
             android:layout_marginTop="14dp"
             android:text="@string/lan_code_label"
             android:textSize="13sp"
-            android:textColor="#344054" />
+            android:textColor="@color/tn_text" />
 
         <EditText
             android:id="@+id/lanCodeInput"
             android:layout_width="match_parent"
             android:layout_height="50dp"
             android:layout_marginTop="4dp"
-            android:background="#FFFFFF"
+            android:background="@drawable/login_field"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:hint="@string/lan_code_hint"
@@ -95,8 +95,8 @@
             android:maxLength="6"
             android:textSize="18sp"
             android:letterSpacing="0.3"
-            android:textColor="#101828"
-            android:textColorHint="#98A2B3"
+            android:textColor="@color/tn_text"
+            android:textColorHint="@color/tn_muted"
             android:importantForAutofill="no"
             android:autofillHints=""
             android:contentDescription="@string/lan_code_label" />
@@ -107,21 +107,21 @@
             android:layout_marginTop="14dp"
             android:text="@string/lan_name_label"
             android:textSize="13sp"
-            android:textColor="#344054" />
+            android:textColor="@color/tn_text" />
 
         <EditText
             android:id="@+id/lanNameInput"
             android:layout_width="match_parent"
             android:layout_height="50dp"
             android:layout_marginTop="4dp"
-            android:background="#FFFFFF"
+            android:background="@drawable/login_field"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:inputType="text"
             android:maxLength="60"
             android:textSize="15sp"
-            android:textColor="#101828"
-            android:textColorHint="#98A2B3"
+            android:textColor="@color/tn_text"
+            android:textColorHint="@color/tn_muted"
             android:importantForAutofill="no"
             android:autofillHints=""
             android:contentDescription="@string/lan_name_label" />
@@ -134,12 +134,13 @@
             android:text="@string/lan_pair_btn"
             android:textSize="14sp"
             android:textColor="#FFFFFF"
-            android:backgroundTint="#0A4D5C" />
+            android:backgroundTint="@color/tn_primary" />
 
         <Button
             android:id="@+id/lanUnpairBtn"
             android:layout_width="match_parent"
-            android:layout_height="46dp"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_marginTop="10dp"
             android:text="@string/lan_unpair_btn"
             android:textSize="13sp"
@@ -154,6 +155,6 @@
             android:text="@string/lan_note"
             android:textSize="12sp"
             android:lineSpacingExtra="4dp"
-            android:textColor="#667085" />
+            android:textColor="@color/tn_muted" />
     </LinearLayout>
 </ScrollView>

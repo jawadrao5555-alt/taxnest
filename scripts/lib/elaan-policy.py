@@ -19,7 +19,7 @@ def distinct(pairs):
     return dict(pairs)
 
 
-def validated_mode(raw, reviewed_base):
+def validated_policy(raw, reviewed_base):
     policy = json.loads(raw, object_pairs_hook=distinct)
     required = {"mode", "base", "reason"}
     if not isinstance(policy, dict) or set(policy) not in (required, required | {"live_base"}):
@@ -37,6 +37,11 @@ def validated_mode(raw, reviewed_base):
     ):
         raise ValueError("explicit live_base requires a distinct exact SHA and a deferred decision")
     return policy["mode"], live_base
+
+
+def validated_mode(raw, reviewed_base):
+    # Historical notice review consumes the mode only.
+    return validated_policy(raw, reviewed_base)[0]
 
 
 def decision(target, reviewed_base=None):
@@ -70,7 +75,7 @@ def decision(target, reviewed_base=None):
     deploy_review = reviewed_base is None
     if deploy_review:
         reviewed_base = git("show", "-s", "--format=%P", target).decode().strip()
-    mode, live_base = validated_mode(contents[POLICY], reviewed_base)
+    mode, live_base = validated_policy(contents[POLICY], reviewed_base)
     # PR review validates the event base and policy shape in a shallow checkout.
     # Deployment additionally proves the pinned live base belongs to the reviewed
     # main history. The server separately checks both live HEAD and deploy marker.

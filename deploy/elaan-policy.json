@@ -1,5 +1,6 @@
 {
   "mode": "deferred",
-  "base": "d04ae48f8ae709a02cf325ebf76ec96df2ef12d9",
-  "reason": "Protected release of the merged DI sale-type, SRO and serial preservation fix (#683). Keep the existing announcement draft unpublished pending live validation of the two authorized existing DI drafts."
+  "base": "c6a55c69e81d3684fc81113ecfc9be75ebe0fe05",
+  "reason": "Recover the already-merged DI sale type, SRO and serial fix across the verified two-commit production gap. Keep the Admin draft unpublished pending authorized invoice validation.",
+  "live_base": "347cc531a1fa275cae2e6bfd5e90c7ed45d49ada"
 }

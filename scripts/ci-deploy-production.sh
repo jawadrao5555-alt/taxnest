@@ -217,10 +217,12 @@ check_elaan_freshness
 if [ "$LIVE_HEAD_BEFORE" = "$TARGET_SHA" ]; then
   step "Live already at TARGET_SHA — refresh migrate/caches/OPcache under lock (no code checkout)"
   # A failed first apply may already have checked out the new framework
-  # without finishing Composer. Recorded decisions prove the exact parent.
+  # without finishing Composer. The receipt pins the full previously-live gap.
   NEED_COMPOSER=0
   if [ "$ELAAN_POLICY" != publish ]; then
-    CHANGED_DEPS=$(git diff --name-only "$TARGET_SHA^" "$TARGET_SHA" -- composer.json composer.lock) \
+    IFS='|' read -r _ DECISION_LIVE_BASE _ _ <<< "$ELAAN_POLICY"
+    [[ "$DECISION_LIVE_BASE" =~ ^[0-9a-f]{40}$ ]] || fail "invalid recorded live base"
+    CHANGED_DEPS=$(git diff --name-only "$DECISION_LIVE_BASE" "$TARGET_SHA" -- composer.json composer.lock) \
       || fail "cannot verify dependency changes on retry"
     if [ -n "$CHANGED_DEPS" ]; then NEED_COMPOSER=1; fi
   fi

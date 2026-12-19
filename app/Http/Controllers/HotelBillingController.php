@@ -494,10 +494,36 @@ class HotelBillingController extends PosController
             : ($taxRateFilter === 'exempt' ? __('pos.tr_exempt_only') : __('pos.tr_tax_rate_pct', ['rate' => $taxRateFilter]));
         $billTypeFilter = $manifest['bill_type'];
 
-        return $this->renderReportPdf('pos.hotel.paid-print-pdf', compact(
-            'company', 'manifest', 'rows', 'part', 'parts', 'next', 'summary', 'taxRateLabel', 'taxRateFilter', 'billTypeFilter'
-        ), 'Hotel-Bills-'.$manifest['payment_state'].'-Part-'.$part.'.pdf', 'landscape')
-            ->header('Cache-Control', 'private, no-store');
+        $filename = 'Hotel-Bills-'.$manifest['payment_state'].'-Part-'.$part.'.pdf';
+        $locale = app()->getLocale();
+        $pdfLocale = \App\Support\PosLocale::normalize($locale);
+        $data = compact('company', 'manifest', 'rows', 'part', 'parts', 'next', 'summary', 'taxRateLabel',
+            'taxRateFilter', 'billTypeFilter');
+        $bytes = \App\Services\HotelPaidPrintSnapshot::sealedPdf(
+            $row, $part, $pdfLocale,
+            function () use ($data, $filename, $locale, $pdfLocale): string {
+                app()->setLocale($pdfLocale);
+                try {
+                    return (string) $this->renderReportPdf('pos.hotel.paid-print-pdf', $data, $filename, 'landscape')->getContent();
+                } finally {
+                    app()->setLocale($locale);
+                }
+            },
+            function () use ($snapshot, $row): void {
+                [, , $fresh] = $this->scopedPaidPrintSnapshot($snapshot);
+                abort_unless($fresh->status === 'ready' && $fresh->lease_id === $row->lease_id, 404);
+            },
+        );
+
+        // The decrypted PDF stays in memory; Symfony handles GET Range,
+        // If-Range, HEAD and unsatisfiable ranges on these stable bytes.
+        $memory = new \SplTempFileObject(-1);
+        if ($memory->fwrite($bytes) !== strlen($bytes)) throw new \RuntimeException('Could not prepare the Hotel PDF response.');
+        $response = new \Symfony\Component\HttpFoundation\BinaryFileResponse($memory, 200, [
+            'Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store',
+        ], false, null, false, false);
+        $response->setContentDisposition('attachment', $filename);
+        return $response->setEtag(hash('sha256', $bytes));
     }
 
     private function scopedPaidPrintSnapshot(string $snapshot): array

@@ -80,7 +80,7 @@ final class PosReconciliationArchive
         return hash('sha256', 'hotel-folio:'.$base);
     }
 
-    public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch, string $source = 'fbr-sales'): ?string
+    public static function fbrSalesScopeKey(Company $company, User $actor, ?int $branch, ?int $explicitBranch, string $source = 'fbr-sales', bool $persistedArchive = false): ?string
     {
         PosFeatureService::flushGateCaches();
         if (!in_array($source, ['fbr-sales', 'fbr-tax'], true) || $company->product_type !== 'fbrpos' || !$company->fbr_pos_enabled || $company->isLocalCollectionPilot() ||
@@ -92,8 +92,8 @@ final class PosReconciliationArchive
         }
 
         $branches = app(BranchContextService::class);
-        if (!$branches->canReadReportBranch($actor, $branch) ||
-            ($explicitBranch !== null && !$branches->canReadReportBranch($actor, $explicitBranch))) {
+        if (!$branches->canReadReportBranch($actor, $branch, $persistedArchive) ||
+            ($explicitBranch !== null && !$branches->canReadReportBranch($actor, $explicitBranch, $persistedArchive))) {
             return null;
         }
 
@@ -104,13 +104,69 @@ final class PosReconciliationArchive
     /** @param iterable<array>|callable $rows */
     public static function capture(array $scope, iterable|callable $rows): string
     {
+        $id = self::reserve($scope, 'capturing');
+        self::writeCapture($id, $rows, 'capturing');
+        return $id;
+    }
+
+    public static function supportsQueuedDiCapture(): bool
+    {
+        return config('queue.di_archive_background_capture')
+            && self::configuredCaptureQueue(\App\Jobs\CaptureDiReportArchive::CAPTURE_TIMEOUT);
+    }
+
+    public static function supportsQueuedFbrCapture(): bool
+    {
+        return config('queue.fbr_archive_background_capture')
+            && self::configuredCaptureQueue(\App\Jobs\CaptureFbrReportArchive::CAPTURE_TIMEOUT);
+    }
+
+    private static function configuredCaptureQueue(int $captureTimeout): bool
+    {
+        $connection = config('queue.default');
+        $driver = config("queue.connections.{$connection}.driver");
+        $database = config("queue.connections.{$connection}.connection");
+
+        return $driver === 'database'
+            && ($database ?: config('database.default')) === DB::getDefaultConnection()
+            && (int) config("queue.connections.{$connection}.retry_after") > $captureTimeout;
+    }
+
+    /** Enqueue durably in the same database transaction as archive admission. */
+    public static function queueDiCapture(array $scope): string
+    {
+        abort_unless(self::supportsQueuedDiCapture() && in_array($scope['source'], ['di-wht', 'di-annual'], true), 503);
+        return self::queueCapture($scope, \App\Jobs\CaptureDiReportArchive::class);
+    }
+
+    public static function queueFbrCapture(array $scope): string
+    {
+        abort_unless(self::supportsQueuedFbrCapture() && in_array($scope['source'], ['fbr-sales', 'fbr-tax'], true), 503);
+        return self::queueCapture($scope, \App\Jobs\CaptureFbrReportArchive::class);
+    }
+
+    private static function queueCapture(array $scope, string $jobClass): string
+    {
+        $connection = config('queue.default');
+
+        return self::reserve($scope, 'queued', static function (string $id) use ($connection, $jobClass): void {
+            \Illuminate\Support\Facades\Queue::connection($connection)->push(
+                (new $jobClass($id))->onConnection($connection)->beforeCommit()
+            );
+        });
+    }
+
+    private static function reserve(array $scope, string $status, ?callable $enqueue = null): string
+    {
         $id = (string) Str::uuid();
-        DB::transaction(function () use ($id, $scope) {
+        DB::transaction(function () use ($id, $scope, $status, $enqueue) {
             // Serialize per-person admission; limits concurrent work, not the
             // number of selected invoices or reconciliation rows.
-            DB::table('users')->where('id', $scope['actor_id'])->where('company_id', $scope['company_id'])->lockForUpdate()->first();
+            $actor = DB::table('users')->where('id', $scope['actor_id'])->where('company_id', $scope['company_id'])
+                ->lockForUpdate()->first();
+            abort_if($status === 'queued' && !$actor, 403);
             $existing = DB::table(self::TABLE)->where('company_id', $scope['company_id'])->where('actor_id', $scope['actor_id'])
-                ->whereIn('status', ['capturing', 'building'])->where('expires_at', '>', now())->lockForUpdate()->first();
+                ->whereIn('status', ['capturing', 'queued', 'building'])->where('expires_at', '>', now())->lockForUpdate()->first();
             if ($existing) {
                 abort_if($existing->status !== 'capturing' || !self::abandonedCapture($existing),
                     409, 'A reconciliation archive is already being prepared.');
@@ -119,10 +175,65 @@ final class PosReconciliationArchive
                 DB::table(self::TABLE)->where('id', $existing->id)->where('status', 'capturing')
                     ->update(['status' => 'failed', 'updated_at' => now()]);
             }
-            DB::table(self::TABLE)->insert($scope + ['id' => $id, 'status' => 'capturing',
+            DB::table(self::TABLE)->insert($scope + ['id' => $id, 'status' => $status,
                 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHours(6)]);
+            if ($enqueue !== null) $enqueue($id);
         });
 
+        return $id;
+    }
+
+    /** Exclusive private storage lock also covers retries after abrupt process death. */
+    public static function processQueuedReport(string $id, array $sources, callable $work): bool
+    {
+        $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', $sources)
+            ->where('status', 'queued')->where('expires_at', '>', now())->first();
+        if (!$report) return true;
+
+        if (!self::disk()->makeDirectory(self::directory($id))) {
+            throw new \RuntimeException('Cannot prepare private reconciliation storage.');
+        }
+        $lock = fopen(self::disk()->path(self::directory($id).'/capture.lock'), 'c');
+        if (!$lock) throw new \RuntimeException('Cannot lock reconciliation capture.');
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB)) return false;
+            // Read again after acquiring the lock. Another worker may have sealed it.
+            $report = DB::table(self::TABLE)->where('id', $id)->whereIn('source', $sources)
+                ->where('status', 'queued')->where('expires_at', '>', now())->first();
+            if ($report) $work($report);
+            return true;
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    public static function captureQueuedReport(object $report, callable $rows): void
+    {
+        $id = $report->id;
+        if (!self::authorized($report)) {
+            self::finishQueuedReport($report, 'revoked');
+            return;
+        }
+        // Never continue a dead worker's database snapshot. Discard only its
+        // unpublished spool and recapture the complete report on a new snapshot.
+        foreach ([self::file($id), self::typedFile($id)] as $path) {
+            foreach ([$path, $path.'.tmp'] as $spool) {
+                if (is_file($spool) && !unlink($spool)) {
+                    throw new \RuntimeException('Cannot reset incomplete reconciliation snapshot.');
+                }
+            }
+        }
+        self::writeCapture($id, $rows, 'queued', $report);
+    }
+
+    public static function finishQueuedReport(object $report, string $status): void
+    {
+        DB::table(self::TABLE)->where('id', $report->id)->where('status', 'queued')
+            ->where('source', $report->source)->update(['status' => $status, 'updated_at' => now()]);
+    }
+
+    private static function writeCapture(string $id, iterable|callable $rows, string $status, ?object $scope = null): void
+    {
         $path = self::file($id);
         $typed = self::typedFile($id);
         try {
@@ -166,19 +277,26 @@ final class PosReconciliationArchive
             if ($hash === false || $typedHash === false || !rename($path.'.tmp', $path) || !rename($typed.'.tmp', $typed)) {
                 throw new \RuntimeException('Cannot seal reconciliation archive.');
             }
-            $sealed = DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')->where('expires_at', '>', now())->update([
+            if ($scope !== null && !self::authorized($scope)) {
+                self::finishQueuedReport($scope, 'revoked');
+                foreach ([$path, $typed] as $spool) {
+                    if (is_file($spool)) unlink($spool);
+                }
+                return;
+            }
+            $sealed = DB::table(self::TABLE)->where('id', $id)->where('status', $status)->where('expires_at', '>', now())->update([
                 'status' => 'building', 'size' => $size, 'sha256' => $hash,
                 'expected_rows' => $count, 'typed_sha256' => $typedHash, 'updated_at' => now(),
             ]);
             if ($sealed !== 1) throw new \RuntimeException('Reconciliation archive capture expired.');
         } catch (\Throwable $error) {
-            self::disk()->deleteDirectory(self::directory($id));
-            DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')
-                ->update(['status' => 'failed', 'updated_at' => now()]);
+            if ($status === 'capturing') {
+                self::disk()->deleteDirectory(self::directory($id));
+                DB::table(self::TABLE)->where('id', $id)->where('status', 'capturing')
+                    ->update(['status' => 'failed', 'updated_at' => now()]);
+            }
             throw $error;
         }
-
-        return $id;
     }
 
     private static function abandonedCapture(object $job): bool
@@ -295,7 +413,7 @@ final class PosReconciliationArchive
         $filters = json_decode($job->filters ?? '[]', true, flags: JSON_THROW_ON_ERROR);
         $explicitBranch = isset($filters['branch_id']) ? (int) $filters['branch_id'] : null;
         $currentScope = !$company || !$actor ? null : match ($job->source) {
-            'fbr-sales', 'fbr-tax' => self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source),
+            'fbr-sales', 'fbr-tax' => self::fbrSalesScopeKey($company, $actor, $branch, $explicitBranch, $job->source, persistedArchive: true),
             'hotel-folio' => self::hotelScopeKey($company, $actor, $branch),
             'di-wht', 'di-annual' => self::diScopeKey($company, $actor, $job->source, $job->tab),
             'sales', 'pra-tax', 'reconciliation' => self::scopeKey($company, $actor, $branch),

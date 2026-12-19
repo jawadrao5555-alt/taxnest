@@ -40,14 +40,91 @@ final class PosImsRegistrationEvidence
         string $invoiceScope,
         DateTimeInterface $asOf,
     ): array {
-        $unknown = [self::INCOME_TAX_REPORTING => null, self::TIER1_POS_FEE => null];
+        $revisions = $this->reviewedRevisions($companyId, $branchId, $taxpayerIdentity, $posId, $invoiceScope, $asOf);
+
+        return [
+            self::INCOME_TAX_REPORTING => $revisions[self::INCOME_TAX_REPORTING]['applicable'] ?? null,
+            self::TIER1_POS_FEE => $revisions[self::TIER1_POS_FEE]['applicable'] ?? null,
+        ];
+    }
+
+    /**
+     * Read-only preflight: capture the intent to use one reviewed production
+     * fee finding at a server-owned finalization time. Accept only trusted
+     * server route data and a server-derived finalized sale identity hash.
+     * Neither request data nor saved company profile alone proves that route.
+     * Null means review required. It must never mean a free fee or override
+     * existing checkout. This is not stored, exposed or wired to checkout.
+     */
+    public function proposedFinalizationSnapshotForVerifiedRoute(
+        int $companyId,
+        int $branchId,
+        string $taxpayerIdentity,
+        string $posId,
+        string $invoiceScope,
+        string $finalizedSaleHash,
+        DateTimeInterface $finalizedAt,
+    ): ?PosImsFeeDecisionPreview {
+        if (! preg_match('/\A[a-f0-9]{64}\z/', $finalizedSaleHash)
+            || $finalizedAt > now()
+            || ! Schema::hasTable('pos_ims_registration_fact_revocations')) {
+            return null;
+        }
+
+        $scope = self::productionScopeHash($companyId, $branchId, $taxpayerIdentity, $posId);
+        if ($scope === null) {
+            return null;
+        }
+
+        $fee = $this->reviewedRevisions($companyId, $branchId, $taxpayerIdentity, $posId, $invoiceScope, $finalizedAt, feeOnly: true)[self::TIER1_POS_FEE] ?? null;
+        if ($fee === null) {
+            return null;
+        }
+
+        // Corrupt/imported legacy evidence may hold the exact registration
+        // under multiple outlets even though the current writer rejects it.
+        // A new proposal must not choose one; do not reinterpret past records.
+        $siblings = DB::table('pos_ims_registration_bindings')->where('company_id', $companyId)
+            ->where('branch_id', '!=', $branchId)->cursor();
+        foreach ($siblings as $prior) {
+            $priorScope = self::productionScopeHash($companyId, (int) $prior->branch_id, $taxpayerIdentity, $posId);
+            if ($priorScope !== null && hash_equals((string) $prior->scope_hash, $priorScope)) {
+                return null;
+            }
+        }
+
+        return new PosImsFeeDecisionPreview(
+            companyId: $companyId,
+            branchId: $branchId,
+            registrationScopeHash: $scope,
+            invoiceScope: $invoiceScope,
+            finalizedSaleHash: $finalizedSaleHash,
+            finalizedAtUtc: DateTimeImmutable::createFromInterface($finalizedAt)
+                ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
+            bindingRevisionId: $fee['binding_id'],
+            factRevisionId: $fee['fact_id'],
+            proposedRupees: $fee['applicable'] ? 1 : 0,
+        );
+    }
+
+    /** @return array<string, array{binding_id: int, fact_id: int, applicable: bool}> */
+    private function reviewedRevisions(
+        int $companyId,
+        int $branchId,
+        string $taxpayerIdentity,
+        string $posId,
+        string $invoiceScope,
+        DateTimeInterface $asOf,
+        bool $feeOnly = false,
+    ): array {
+        $revisions = [];
         $scopeHash = self::productionScopeHash($companyId, $branchId, $taxpayerIdentity, $posId);
         if ($scopeHash === null || ! preg_match('/\A[a-z][a-z0-9_]{0,39}\z/', $invoiceScope)
             || ! Schema::hasTable('pos_ims_registration_bindings')
             || ! Schema::hasTable('pos_ims_registration_facts')
             || ! Schema::hasTable('branches')
             || ! DB::table('branches')->where('id', $branchId)->where('company_id', $companyId)->where('is_active', true)->exists()) {
-            return $unknown;
+            return $revisions;
         }
 
         $at = DateTimeImmutable::createFromInterface($asOf)
@@ -57,10 +134,10 @@ final class PosImsRegistrationEvidence
             ->where('reviewed_at_utc', '<=', $at)->first();
         if (! $binding || ! hash_equals($scopeHash, (string) $binding->scope_hash)
             || (int) $binding->reviewed_by < 1 || trim((string) $binding->evidence_reference) === '') {
-            return $unknown;
+            return $revisions;
         }
 
-        foreach (array_keys($unknown) as $fact) {
+        foreach ($feeOnly ? [self::TIER1_POS_FEE] : [self::INCOME_TAX_REPORTING, self::TIER1_POS_FEE] as $fact) {
             $matches = DB::table('pos_ims_registration_facts')->where('binding_id', $binding->id)
                 ->where('invoice_scope', $invoiceScope)->where('fact', $fact)
                 ->where('reviewed_at_utc', '<=', $at)->where('effective_from_utc', '<=', $at)
@@ -73,14 +150,15 @@ final class PosImsRegistrationEvidence
             // No precedence on overlap. Avoid case-insensitive cross-scope
             // matches on MariaDB and fallback to Unknown on malformed rows.
             if ($matches->count() !== 1 || $row->fact !== $fact || $row->invoice_scope !== $invoiceScope
+                || ($feeOnly && $row->effective_until_utc === null)
                 || (int) $row->reviewed_by < 1 || trim((string) $row->authority_reference) === ''
                 || trim((string) $row->evidence_reference) === ''
                 || ! in_array($row->applicable, [true, false, 1, 0, '1', '0'], true)) {
                 continue;
             }
-            $unknown[$fact] = (bool) $row->applicable;
+            $revisions[$fact] = ['binding_id' => (int) $binding->id, 'fact_id' => (int) $row->id, 'applicable' => (bool) $row->applicable];
         }
 
-        return $unknown;
+        return $revisions;
     }
 }

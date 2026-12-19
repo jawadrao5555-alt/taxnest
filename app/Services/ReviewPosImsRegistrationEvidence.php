@@ -159,7 +159,14 @@ final class ReviewPosImsRegistrationEvidence
         // Same durable company row lock as settings/profile changes; branch
         // scope is checked explicitly instead of inheriting company status.
         $company = DB::table('companies')->where('id', $companyId)->lockForUpdate()->first();
-        $branch = DB::table('branches')->where('id', $branchId)->where('company_id', $companyId)->lockForUpdate()->first();
+        // The legacy profile has no outlet identity. Never reuse it to
+        // create new evidence when two active outlets could own the route.
+        // This write-side guard leaves historical reads and withdrawals intact.
+        $activeOutlets = DB::table('branches')->where('company_id', $companyId)->where('is_active', true)
+            ->orderBy('id')->limit(2)->lockForUpdate()->get();
+        abort_unless($activeOutlets->count() === 1 && (int) $activeOutlets->first()->id === $branchId,
+            409, 'Review requires an unambiguous outlet. Multi-outlet companies need independently verified registration routing.');
+        $branch = $activeOutlets->first();
         $profile = DB::table('pos_ims_profiles')->where('company_id', $companyId)->lockForUpdate()->first();
         abort_unless($company && ! ($company->deleted_at ?? null) && $company->status === 'approved'
             && $company->company_status === 'active' && $company->product_type === 'pos'
@@ -170,6 +177,22 @@ final class ReviewPosImsRegistrationEvidence
         $taxpayer = $strn !== '' ? 'STRN:'.$strn : 'NTN:'.($company->ntn ?? '');
         $scope = PosImsRegistrationEvidence::productionScopeHash($companyId, $branchId, $taxpayer, (string) $profile->production_pos_id);
         abort_unless($scope !== null, 409, 'The saved taxpayer and production POS identifiers must be canonical before review.');
+
+        // The existing binding key includes branch, so uniqueness alone
+        // cannot stop the same taxpayer/POS pair being rebound to a sibling.
+        // The durable company lock above serializes these same-tenant reviews.
+        // Deliberately include inactive or deleted outlet IDs retained in
+        // evidence; a branch status change is not registration transfer proof.
+        $siblingBindings = DB::table('pos_ims_registration_bindings')
+            ->where('company_id', $companyId)->where('branch_id', '!=', $branchId)
+            ->orderBy('id')->lockForUpdate()->get(['branch_id', 'scope_hash']);
+        foreach ($siblingBindings as $prior) {
+            $priorScope = PosImsRegistrationEvidence::productionScopeHash(
+                $companyId, (int) $prior->branch_id, $taxpayer, (string) $profile->production_pos_id,
+            );
+            abort_if($priorScope !== null && hash_equals((string) $prior->scope_hash, $priorScope),
+                409, 'This production registration has retained evidence for another outlet. An outlet transfer cannot be inferred.');
+        }
 
         return $scope;
     }

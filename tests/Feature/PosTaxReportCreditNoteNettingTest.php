@@ -604,7 +604,16 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
     {
         app()->setLocale('en');
         $data = $this->pdfViewData();
-        $sample = $data['transactions']->first();
+        // Use the no-discount sale and reconcile the footer to all 1,450
+        // printed rows. Cloning the first row used to repeat a credit note
+        // while keeping the unrelated three-row summary.
+        $sample = $data['transactions']->firstWhere('invoice_number', 'P-0002');
+        $this->assertNotNull($sample);
+        $data['summary'] = (object) array_merge((array) $data['summary'], [
+            'total_invoices' => 1450, 'total_taxable' => 725000, 'total_discount' => 0,
+            'total_tax' => 123250, 'total_sales' => 848250, 'total_exempt' => 0,
+            'return_count' => 0, 'return_amount' => 0, 'return_tax' => 0,
+        ]);
         $data['transactions'] = collect(range(1, 1450))->map(function (int $number) use ($sample) {
             $row = clone $sample;
             $row->invoice_number = sprintf('MONTH-%04d', $number);
@@ -626,6 +635,23 @@ class PosTaxReportCreditNoteNettingTest extends TestCase
         $response = $controller->renderTaxReport($data);
         $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
         $this->assertStringStartsWith('%PDF-', (string) $response->getContent());
+
+        // Verify the rendered artifact, including interior pages and footer.
+        $document = (new \Smalot\PdfParser\Parser())->parseContent((string) $response->getContent());
+        $pages = $document->getPages();
+        $this->assertGreaterThan(1, count($pages));
+        $numbers = [];
+        $footer = '';
+        foreach ($pages as $page) {
+            $text = preg_replace('/\s+/', '', $page->getText());
+            preg_match_all('/MONTH-([0-9]{4})/', $text, $matches);
+            array_push($numbers, ...array_map('intval', $matches[1]));
+            $footer = substr($footer.$text, -1500);
+        }
+        $this->assertSame(range(1, 1450), $numbers);
+        foreach (['725,000.00', '123,250.00', '848,250.00'] as $total) {
+            $this->assertStringContainsString($total, $footer);
+        }
     }
 
     public function test_pdf_sales_only_summary_matches_screen(): void

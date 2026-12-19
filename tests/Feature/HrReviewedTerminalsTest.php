@@ -174,6 +174,42 @@ final class HrReviewedTerminalsTest extends TestCase
         $this->assertDatabaseCount('hr_payroll_lines', 0);
     }
 
+    public function test_terminal_review_older_link_keeps_every_event_reachable_during_new_intake(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-02-01 12:00:00', 'UTC'));
+        $site = HrOrganization::create(['name' => 'Fictional pagination site', 'timezone' => 'UTC', 'status' => 'active']);
+        $this->actingAs($this->member($site, 'owner'), 'hr');
+        $employee = $site->employees()->create([
+            'employee_number' => 'E01', 'full_name' => 'Fictional employee', 'status' => 'active',
+        ]);
+        $service = app(HrReviewedTerminals::class);
+        $terminal = $service->register($site->id, 'fictional-pagination-terminal');
+        $binding = $service->bind($site->id, $terminal, $employee->id);
+        $import = fn (int $sequence): int => $service->import($site->id, $terminal, [
+            'event_id' => 'pagination-event-'.$sequence,
+            'binding_id' => $binding,
+            'action' => 'check_in',
+            'occurred_at_utc' => '2027-02-01T11:00:00Z',
+        ]);
+        $ids = array_map($import, range(1, 51));
+        $query = ['organization' => $site->id, 'terminal' => $terminal];
+        $page = route('hr.terminal-evidence.index', $query);
+        $older = route('hr.terminal-evidence.index', $query + ['before' => $ids[1]]);
+        $this->get($page)->assertOk()
+            ->assertViewHas('rows', fn (array $rows) => array_column($rows, 'id') === array_reverse(array_slice($ids, 1)))
+            ->assertSee('Older events')->assertSee($older);
+
+        // A newly recorded event above the cursor must not shift or repeat any older row.
+        $import(52);
+        $this->get($older)->assertOk()
+            ->assertViewHas('rows', fn (array $rows) => array_column($rows, 'id') === [$ids[0]])
+            ->assertDontSee('Older events');
+
+        $this->assertDatabaseCount('hr_terminal_attendance_evidence', 52);
+        $this->assertDatabaseCount('hr_attendance_punches', 0);
+        $this->assertDatabaseCount('hr_payroll_lines', 0);
+    }
+
     private function member(HrOrganization $workspace, string $role): User
     {
         $user = User::factory()->create(['is_active'=>true]);

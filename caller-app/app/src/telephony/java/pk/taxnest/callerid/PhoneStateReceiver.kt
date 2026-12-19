@@ -56,20 +56,14 @@ class PhoneStateReceiver : BroadcastReceiver() {
 
             val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)?.trim()
             if (number.isNullOrBlank()) return          // number chhupa hua / permission nahi
-            if (Prefs.token(context) == null) return    // sign-in ke baghair kuch nahi
+            val token = Prefs.token(context) ?: return
 
-            // Plus build mein yehi ring dialer ki notification se bhi dikhti hai
-            // (jahan sirf naam hota hai). Nishan laga do taake wo copy chhoR di
-            // jaye — warna counter par do popup aate, ek "No phone" wala.
-            // Nishan POST se PEHLE, kyunki notification chand hi lamhon mein aa
-            // jati hai aur network yahan slow ho sakta hai. Clean build ke liye
-            // yeh bay-zarar hai (wahan koi parhne wala hi nahi).
-            RingCoordinator.markTelephonyRing(context)
-
+            // Number-less and numbered broadcasts can arrive in either order.
+            // Only a successful queue write suppresses the Plus dialer fallback.
             val pending = goAsync()
             thread(name = "caller-ring-post") {
                 try {
-                    RingReporter.report(context, number, null, "sim")
+                    RingReporter.report(context, number, null, "sim", token, fromTelephony = true)
                 } catch (_: Exception) {
                     // Ring par app kabhi crash na kare.
                 } finally {

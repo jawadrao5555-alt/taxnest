@@ -9,6 +9,7 @@ use App\Models\FbrPosTransaction;
 use App\Models\FbrPosTransactionItem;
 use App\Models\Product;
 use App\Models\User;
+use App\Services\FbrReportArchiveScope;
 use App\Services\FbrService;
 use App\Services\PosSaleReplay;
 use Illuminate\Http\Request;
@@ -6464,20 +6465,24 @@ class FbrPosController extends Controller
     }
 
     /** Shared by the direct CSV and the guarded standalone FBR artifact route. */
-    public function fbrSalesExportRows(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, bool $typed = false): \Generator
+    public function fbrSalesExportRows(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, bool $typed = false, ?FbrReportArchiveScope $archiveScope = null): \Generator
     {
-        $scope = $this->fbrSalesExportScope($request, $from, $to);
+        $scope = $this->fbrSalesExportScope($request, $from, $to, $archiveScope);
         $upper = (clone $scope)->max('id') ?? 0;
         yield from $this->streamFbrSalesRows($scope->where('id', '<=', $upper), $typed);
     }
 
-    private function fbrSalesExportScope(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to): \Illuminate\Database\Eloquent\Builder
+    private function fbrSalesExportScope(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, ?FbrReportArchiveScope $archiveScope = null): \Illuminate\Database\Eloquent\Builder
     {
-        $user = Auth::guard('fbrpos')->user();
-        $q = FbrPosTransaction::where('company_id', app('currentCompanyId'))
+        $q = FbrPosTransaction::where('company_id', $archiveScope?->companyId ?? app('currentCompanyId'))
             ->where('created_at', '>=', $from)
             ->where('created_at', '<', $to->copy()->addDay()->startOfDay())
             ->with('creator:id,name');
+        if ($archiveScope !== null) {
+            $archiveScope->apply($q);
+            return $q;
+        }
+        $user = Auth::guard('fbrpos')->user();
         if ($user && in_array($user->pos_role ?? '', ['pos_cashier', 'local_viewer'], true)) {
             $q->where('created_by', $user->id);
         }
@@ -6991,9 +6996,9 @@ class FbrPosController extends Controller
      *
      * @return array{0:?Company,1:object,2:object,3:\Illuminate\Support\Collection,4:string,5:bool,6:array{from:string,to:string}}
      */
-    private function fbrTaxReportData(Request $request): array
+    private function fbrTaxReportData(Request $request, ?FbrReportArchiveScope $archiveScope = null): array
     {
-        $companyId = app('currentCompanyId');
+        $companyId = $archiveScope?->companyId ?? app('currentCompanyId');
         $company = Company::find($companyId);
 
         // Credit-note netting + bill-type filter (Task 695 — FBR mirror of the
@@ -7035,8 +7040,9 @@ class FbrPosController extends Controller
             ->where('created_at', '>=', $reportPeriod['from'].' 00:00:00')
             ->where('created_at', '<', $endExclusive)
             ->tap($applyBillType);
-        $user = Auth::guard('fbrpos')->user();
-        if ($user) {
+        if ($archiveScope !== null) {
+            $archiveScope->apply($baseQuery);
+        } elseif ($user = Auth::guard('fbrpos')->user()) {
             $baseQuery->tap($this->fbrReportBranchScope($request, $user));
             if (in_array($user->pos_role ?? '', ['pos_cashier', 'local_viewer'], true)) {
                 $baseQuery->where('created_by', $user->id);
@@ -7141,10 +7147,10 @@ class FbrPosController extends Controller
     }
 
     /** Exact same signed tax summary rows as the normal CSV, with workbook number cells on demand. */
-    public function fbrTaxSummaryExportRows(Request $request, bool $typed = false): \Generator
+    public function fbrTaxSummaryExportRows(Request $request, bool $typed = false, ?FbrReportArchiveScope $archiveScope = null): \Generator
     {
         [, $monthlyTax, $fbrStats, $taxByRate, $billTypeFilter, $billTypeReady, $reportPeriod] =
-            $this->fbrTaxReportData($request);
+            $this->fbrTaxReportData($request, $archiveScope);
         $returnsOnly = $billTypeFilter === 'returns';
         $money = static fn ($amount) => $typed ? round((float) $amount, 2) : number_format($amount, 2, '.', '');
 
@@ -10624,16 +10630,14 @@ class FbrPosController extends Controller
         }
 
         $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
-        if ($matches->count() > 1) {
-            return response()->json(['found' => false, 'ambiguous' => true]);
+        $blocked = \App\Services\PosCustomerPhoneIdentity::automaticMatchBlock($matches);
+        if ($blocked !== null) {
+            return response()->json(['found' => false, $blocked => true]);
         }
         $customer = $matches->first();
 
         if (!$customer) {
-            $partials = \App\Models\PosCustomer::where('company_id', $companyId)
-                ->whereRaw('LOWER(phone) LIKE ?', ['%' . strtolower($phone) . '%'])
-                ->limit(5)
-                ->get(['id', 'name', 'phone', 'address']);
+            $partials = \App\Services\PosCustomerPhoneIdentity::phoneSuggestions((int) $companyId, $phone);
 
             return response()->json(['found' => false, 'suggestions' => $partials]);
         }

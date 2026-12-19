@@ -1642,7 +1642,7 @@ window.addEventListener('popstate', function() {
                             <p x-show="selectedDeliveryAddress" x-text="selectedDeliveryAddress" class="whitespace-pre-wrap break-words text-sm text-blue-900 dark:text-blue-100"></p>
                             <div id="tnNewAddrEditor" x-show="showAddrNew" x-cloak class="space-y-2">
                                 <label for="tnNewAddrInput" class="block text-xs font-semibold">{{ __('pos.ph_full_delivery_address') }}</label>
-                                <textarea id="tnNewAddrInput" rows="4" maxlength="500" x-model="newAddrText" aria-required="true" aria-describedby="tnNewAddrError" data-required-message="{{ __('validation.required', ['attribute' => __('pos.ph_full_delivery_address')]) }}" @input="addressSaveError = ''" :disabled="addressSaving" @keydown.escape.prevent="if (!addressSaving) showAddrNew = false" autocomplete="off" name="pos_new_addr_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="block w-full min-w-0 resize-y text-sm rounded-md border-blue-200 dark:border-blue-800 dark:bg-gray-800 dark:text-white py-1.5 px-2"></textarea>
+                                <textarea id="tnNewAddrInput" data-confirm-order="{{ __('pos-checkout.use_order_address') }}" rows="4" maxlength="500" x-model="newAddrText" aria-required="true" aria-describedby="tnNewAddrError" data-required-message="{{ __('validation.required', ['attribute' => __('pos.ph_full_delivery_address')]) }}" @input="addressSaveError = ''" :disabled="addressSaving" @keydown.escape.prevent="if (!addressSaving) showAddrNew = false" autocomplete="off" name="pos_new_addr_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="block w-full min-w-0 resize-y text-sm rounded-md border-blue-200 dark:border-blue-800 dark:bg-gray-800 dark:text-white py-1.5 px-2"></textarea>
                                 <p id="tnNewAddrError" x-show="addressSaveError" x-text="addressSaveError" role="alert" class="text-xs text-red-700 dark:text-red-300"></p>
                                 <label for="tnNewAddrLabel" class="block text-xs font-semibold">{{ __('pos.ph_addr_label') }}</label>
                                 <input id="tnNewAddrLabel" type="text" maxlength="50" x-model="newAddrLabel" :disabled="addressSaving" @keydown.enter.prevent="saveNewAddress()" autocomplete="off" name="pos_new_addr_label_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="block w-full min-w-0 text-sm rounded-md border-blue-200 dark:border-blue-800 dark:bg-gray-800 dark:text-white py-1.5 px-2">
@@ -4597,7 +4597,15 @@ window.addEventListener('popstate', function() {
          blocks hide this layer and callerBlocked() still defers new rings.
          No NEW arbitrary Tailwind classes (vite-arbitrary-classes.md):
          width via inline style, z-[60]/text-[10px]/text-[11px] already built. --}}
-    <div data-tn-caller-incoming x-show="callerPopup" x-cloak x-transition.opacity class="fixed right-4 z-[60]" :style="callerOverlayStyle(330)">
+    <style>
+        @media (min-width: 740px) {
+            [data-tn-caller-incoming].tn-caller-beside-log { right: 372px; }
+        }
+        @media (max-width: 739.98px) {
+            [data-tn-caller-history].tn-caller-behind-ring { visibility: hidden; pointer-events: none; }
+        }
+    </style>
+    <div data-tn-caller-incoming :class="{ 'tn-caller-beside-log': showCallerLog }" x-show="callerPopup" x-cloak x-transition.opacity class="fixed right-4 z-[60]" :style="callerOverlayStyle(330)">
         <div class="rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 overflow-hidden" style="box-shadow: 0 20px 60px -15px rgba(0,0,0,0.35);">
             <div class="flex items-center gap-2 px-4 py-2.5 text-white" :class="callerPopup && callerPopup.source === 'whatsapp' ? 'bg-green-600' : 'bg-sky-600'">
                 <svg class="w-4 h-4 animate-pulse flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
@@ -4627,9 +4635,10 @@ window.addEventListener('popstate', function() {
                     </div>
                 </template>
                 <p x-show="callerPopup && !callerNumberOf(callerPopup)" class="mt-1 text-xs text-gray-600 dark:text-gray-300">{{ __('pos.caller_confirm_number') }}</p>
-                <p x-show="callerNumberOf(callerPopup) && !callerVerifiedMatch(callerPopup)" class="mt-1 text-[11px] text-gray-400">{{ __('pos.caller_new_customer') }}</p>
+                <p x-show="callerCustomerNotice(callerPopup)" x-text="callerCustomerNotice(callerPopup)" class="mt-1 text-xs text-amber-700 dark:text-amber-400"></p>
+                <p x-show="callerCanAttach(callerPopup) && !callerVerifiedMatch(callerPopup)" class="mt-1 text-[11px] text-gray-400">{{ __('pos.caller_new_customer') }}</p>
                 <div class="tn-caller-actions mt-3 flex flex-wrap gap-2">
-                    <button type="button" x-show="callerNumberOf(callerPopup)" @click="callerStartBill()" class="flex-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition">{{ __('pos.caller_make_bill') }}</button>
+                    <button type="button" x-show="callerCanAttach(callerPopup)" @click="callerStartBill()" class="flex-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition">{{ __('pos.caller_make_bill') }}</button>
                     {{-- Task 1381: "Call back" — counter ke paired phone par tap-to-dial
                          request. Customer bill par attach bhi ho jata hai (Bill button
                          jaisa) aur popup band ho jata hai, taake order likhna foran shuru. --}}
@@ -4641,7 +4650,7 @@ window.addEventListener('popstate', function() {
                     {{-- v2: repeat last order (matched saved customer only) --}}
                     <button type="button" x-show="callerVerifiedMatch(callerPopup)?.customer_id" @click="callerRepeatOrder(callerPopup)" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold transition">{{ __('pos.caller_repeat_order') }}</button>
                     {{-- v2: unknown caller → quick-save with phone/name prefilled --}}
-                    <button type="button" x-show="callerNumberOf(callerPopup) && !callerVerifiedMatch(callerPopup)" @click="callerSaveCustomer(callerPopup)" class="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-extrabold transition">{{ __('pos.caller_save_customer') }}</button>
+                    <button type="button" x-show="callerCanAttach(callerPopup) && !callerVerifiedMatch(callerPopup)" @click="callerSaveCustomer(callerPopup)" class="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-extrabold transition">{{ __('pos.caller_save_customer') }}</button>
                     <button type="button" @click="dismissCallerPopup()" class="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 text-xs font-bold hover:bg-gray-50 dark:hover:bg-gray-800 transition">{{ __('pos.close') }}</button>
                 </div>
             </div>
@@ -4675,13 +4684,13 @@ window.addEventListener('popstate', function() {
     </template>
 
     {{-- ── Caller ID v2: recent-calls panel (last 24h) --}}
-    <div x-show="showCallerLog" x-cloak x-transition.opacity data-tn-caller-history class="fixed right-4 z-[60]" :style="callerOverlayStyle(340)">
+    <div x-show="showCallerLog" x-cloak x-transition.opacity data-tn-caller-history :class="{ 'tn-caller-behind-ring': !!callerPopup }" class="fixed right-4 z-[60]" :style="callerOverlayStyle(340)">
         <div class="rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 overflow-hidden" style="box-shadow: 0 20px 60px -15px rgba(0,0,0,0.35);">
             <div class="flex items-center gap-2 px-4 py-2.5 bg-sky-600 text-white">
                 <span class="text-xs font-extrabold">{{ __('pos.caller_log_title') }}</span>
                 {{-- Task 1380: test + purani calls 24 ghante list mein padi rehti thin.
                      "Sab hatayen" poori list ko cleared mark karta hai (shop-wide). --}}
-                <button type="button" x-show="callerLog.length > 0" x-cloak @click="clearAllCallerEvents()" class="ml-auto flex-shrink-0 px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[10px] font-bold transition" title="{{ __('pos.caller_clear_all') }}">{{ __('pos.caller_clear_all') }}</button>
+                <button type="button" x-show="callerLog.some(row => !row.local)" x-cloak @click="clearAllCallerEvents()" class="ml-auto flex-shrink-0 px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[10px] font-bold transition" title="{{ __('pos.caller_clear_all') }}">{{ __('pos.caller_clear_all') }}</button>
                 <button type="button" @click="showCallerLog = false" class="ml-auto flex-shrink-0 w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition" title="{{ __('pos.close') }}">
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
                 </button>
@@ -4699,6 +4708,7 @@ window.addEventListener('popstate', function() {
                             </p>
                             {{-- Task 1381: handled ka nishan — kaun si missed call abhi
                                  baqi hai, ek nazar mein. --}}
+                            <p x-show="callerCustomerNotice(ev)" x-text="callerCustomerNotice(ev)" class="text-[10px] text-amber-700 dark:text-amber-400"></p>
                             <p x-show="ev.called_back" x-cloak class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 truncate">
                                 ✔ <span x-text="window.TXT.caller_called_back"></span><template x-if="ev.called_back_at"><span> · <span x-text="ev.called_back_at"></span></span></template>
                             </p>
@@ -4710,10 +4720,10 @@ window.addEventListener('popstate', function() {
                                 class="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white disabled:opacity-60 transition">
                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
                         </button>
-                        <button type="button" x-show="callerNumberOf(ev)" @click="callerBillFrom(ev); showCallerLog = false" class="flex-shrink-0 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold transition">{{ __('pos.caller_make_bill_short') }}</button>
+                        <button type="button" x-show="callerCanAttach(ev)" @click="callerBillFrom(ev); showCallerLog = false" class="flex-shrink-0 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold transition">{{ __('pos.caller_make_bill_short') }}</button>
                         {{-- Task 1380: handle ho chuki call ko list se hatao (server par
                              cleared mark — refresh aur doosre counter par bhi saaf). --}}
-                        <button type="button" @click="clearCallerEvent(ev)" title="{{ __('pos.caller_clear_call') }}" aria-label="{{ __('pos.caller_clear_call') }}" class="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-500 transition">
+                        <button type="button" x-show="!ev.local" @click="clearCallerEvent(ev)" title="{{ __('pos.caller_clear_call') }}" aria-label="{{ __('pos.caller_clear_call') }}" class="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-500 transition">
                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
                         </button>
                     </div>
@@ -5179,6 +5189,7 @@ function restaurantPos() {
         customerPhoneTimer: null,
         showNewCustomerModal: false, // legacy, kept for backward compat — not used
         showNewCustomerInline: false,
+        _callerCustomerDraft: null,
         savingCustomer: false,
         customerSearching: false,
         newCustomerPhone: '',
@@ -6255,8 +6266,8 @@ function restaurantPos() {
             // setInterval. Cursor survives reloads via localStorage so an
             // already-shown ring never re-alerts after a refresh.
             if (this.callerIdOn) {
-                try { this.callerLastId = parseInt(localStorage.getItem('tn_caller_last_id') || '0', 10) || 0; } catch (e) {}
-                try { this.callerSeenId = parseInt(localStorage.getItem('tn_caller_seen_id') || '0', 10) || 0; } catch (e) {}
+                try { this.callerLastId = parseInt(localStorage.getItem('tn_caller_last_id:' + this._offlineCompanyId) || '0', 10) || 0; } catch (e) {}
+                try { this.callerSeenId = parseInt(localStorage.getItem('tn_caller_seen_id:' + this._offlineCompanyId) || '0', 10) || 0; } catch (e) {}
                 setTimeout(() => this.pollCallerEvents(), 1500);
                 // v2: unseen badge survives reloads — one boot fetch counts the
                 // last-24h calls newer than the cashier's seen-cursor.
@@ -9104,7 +9115,7 @@ function restaurantPos() {
                     if (selected && !addresses.some(a => a.address === selected)) addresses.unshift({ id: null, label: null, address: selected });
                     this.customerAddresses = addresses;
                     // Never overwrite a deliberate selection (including clearing the picker).
-                    if (!selected && !seed && choiceVersion === (this._deliveryAddressChoiceVersion || 0) && addresses.length) {
+                    if (!selected && snapshot === null && !seed && choiceVersion === (this._deliveryAddressChoiceVersion || 0) && addresses.length) {
                         this.selectedDeliveryAddress = addresses[0].address;
                     }
                 } catch (e) { load.failed = true; console.error('[addresses] load failed', e); }
@@ -9113,7 +9124,23 @@ function restaurantPos() {
             this._deliveryAddressLoad = load;
             return pending;
         },
+        confirmTypedDeliveryAddress() {
+            const text = this.showAddrNew && (this.newAddrText || '').trim();
+            if (!text || text === this.selectedDeliveryAddress) return true;
+            const prompt = document.getElementById('tnNewAddrInput')?.dataset.confirmOrder;
+            if (!prompt || !window.confirm(prompt + '\n' + text)) {
+                this.showPayModal = false;
+                return false;
+            }
+            if (!this.customerAddresses.some(row => row.address === text)) {
+                this.customerAddresses.push({ id: null, label: null, address: text });
+            }
+            this.selectedDeliveryAddress = text;
+            this.showAddrNew = false; this.newAddrText = ''; this.newAddrLabel = '';
+            return true;
+        },
         async waitForDeliveryAddress() {
+            if (!this.payingHeldOrderId && this.showAddrNew && !this.confirmTypedDeliveryAddress()) return false;
             if (this.selectedDeliveryAddress) return true;
             // If a new current lookup replaced the one we awaited, wait for that one too.
             for (;;) {
@@ -10687,11 +10714,11 @@ function restaurantPos() {
             this.showToast(window.TXT.customer_prefix + c.name + (this.customerStats.is_frequent ? ' (VIP)' : ''), 'success');
         },
 
-        async selectCustomerWithStats(c, resolvedStats = undefined) {
+        async selectCustomerWithStats(c, resolvedStats = undefined, orderAddress = null) {
             this.selectedCustomer = { ...c };
             this.customerAddresses = [];
-            this.selectedDeliveryAddress = '';
-            if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+            this.selectedDeliveryAddress = orderAddress || '';
+            if (this.hasDeliveryPortion()) this.loadCustomerAddresses(orderAddress);
             this.customerStats = resolvedStats ?? null;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
             this.showCustomerPicker = false;
@@ -10814,6 +10841,7 @@ function restaurantPos() {
         openInlineNewCustomer() {
             const q = this.customerPhoneQuery.trim();
             if (!this.isPhoneLike(q)) { this.showToast(window.TXT.enter_valid_mobile, 'error'); return; }
+            this._callerCustomerDraft = null;
             this.newCustomerPhone = this.phoneDigits(q);
             this.newCustomerName = '';
             this.newCustomerAddress = '';
@@ -10827,6 +10855,7 @@ function restaurantPos() {
         },
 
         cancelInlineNewCustomer() {
+            this._callerCustomerDraft = null;
             this.showNewCustomerInline = false;
             this.newCustomerName = '';
             this.newCustomerAddress = '';
@@ -10945,19 +10974,47 @@ function restaurantPos() {
             // Name is OPTIONAL (owner request, Jul 2026): phone is the real identifier —
             // blank name = backend stores the phone number as the display name.
             const name = this.newCustomerName.trim();
+            const phone = this.newCustomerPhone;
+            const address = this.newCustomerAddress.trim();
             const customer = this.selectedCustomer;
             const order = this.cart;
+            // Save & Select is also a customer replacement when opened from a ring.
+            const draft = this._callerCustomerDraft;
+            const current = () => this._callerCustomerDraft === draft && (!draft ||
+                (this.showNewCustomerInline && draft.order === this.cart && draft.customer === this.selectedCustomer &&
+                 draft.id === this.selectedCustomer?.id && draft.phone === this.selectedCustomer?.phone &&
+                 draft.incoming === this.newCustomerPhone));
+            if (!current()) {
+                this.showToast(window.TXT.customer_contact_changed, 'error');
+                return;
+            }
+            const incoming = draft && window.TNPosPhone.canonical(draft.incoming);
+            if (draft && customer && !(incoming && incoming === window.TNPosPhone.canonical(customer.phone)) &&
+                !confirm(window.TXT.replace_order_customer)) return;
             this.savingCustomer = true;
             try {
                 const res = await fetch('{{ route("pos.restaurant.customer-store") }}', {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                    body: JSON.stringify({ name: name || null, phone: this.newCustomerPhone, address: this.newCustomerAddress.trim() || null })
+                    body: JSON.stringify({ name: name || null, phone, address: address || null })
                 });
                 const data = await res.json();
                 if (data.success) {
-                    if (this.cart !== order || this.selectedCustomer !== customer) return;
+                    if (this.cart !== order || this.selectedCustomer !== customer || !current()
+                        || phone !== this.newCustomerPhone || address !== this.newCustomerAddress.trim()
+                        || name !== this.newCustomerName.trim()) return;
+                    if (draft && (!incoming || window.TNPosPhone.canonical(data.customer?.phone) !== incoming ||
+                        data.customer.is_active === false || Number(data.customer.is_active) === 0 ||
+                        (customer?.id && incoming === window.TNPosPhone.canonical(customer.phone) &&
+                         Number(customer.id) !== Number(data.customer.id)))) {
+                        this.showToast(window.TXT.customer_contact_changed, 'error');
+                        return;
+                    }
+                    this._callerCustomerDraft = null;
                     this.selectedCustomer = { id: data.customer.id, name: data.customer.name, phone: data.customer.phone, address: data.customer.address };
-                    if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+                    // The phone may resolve to an existing profile with a different default.
+                    this.customerAddresses = [];
+                    this.selectedDeliveryAddress = address;
+                    if (this.hasDeliveryPortion()) this.loadCustomerAddresses(address || null);
                     this.customerStats = { total_orders: 0, total_spent: 0, is_frequent: false, last_order_date: null };
                     this.customerPhoneQuery = data.customer.name + (data.customer.phone ? ' · ' + data.customer.phone : '');
                     if (this.guidedFlow) this.flowStep = 'items';
@@ -10965,7 +11022,7 @@ function restaurantPos() {
                     this.showNewCustomerModal = false;
                     this.customerPhoneDropdown = false;
                     this.customerPhoneResults = [];
-                    if (this.allCustomers) this.allCustomers.push(data.customer);
+                    if (!data.existing && this.allCustomers) this.allCustomers.push(data.customer);
                     this.showToast(window.TXT.new_customer_prefix + data.customer.name, 'success');
                     this.$nextTick(() => { this.$refs.searchInput?.focus(); });
                 } else { this.showToast(data.message || window.TXT.failed_save_customer, 'error'); }
@@ -10988,6 +11045,7 @@ function restaurantPos() {
         },
 
         clearCustomerInput() {
+            this._callerCustomerDraft = null;
             this.customerPhoneQuery = '';
             this.customerPhoneResults = [];
             this.customerPhoneDropdown = false;
@@ -14427,7 +14485,8 @@ function restaurantPos() {
                 // PROVISIONAL BILL FLOW — when true, RestaurantPosController::payOrder
                 // forces pra_status='local' and skips PRA submission. Bill remains
                 // editable / deletable until promoted via "Submit to PRA — Make Final".
-                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, delivery_address: (payOrderType === 'delivery' || heldOrd?.items?.some(i => i.fulfillment === 'delivery')) ? (((heldOrd && (heldOrd.delivery_address || '').trim()) || (this.selectedDeliveryAddress || '').trim()) || null) : null, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
+                // Pay uses the snapshot already stored on this order. The open cart may be unrelated.
+                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
                 if (!res.ok) {
                     const bodyText = await res.text().catch(() => '');
                     console.error('[payOrder] HTTP', res.status, res.statusText, bodyText.slice(0, 500));
@@ -14694,29 +14753,37 @@ function restaurantPos() {
             const name = this.quickCustomerName.trim();
             const phone = this.quickCustomerPhone.trim();
             const address = this.quickCustomerAddress.trim();
+            const order = this.cart, customer = this.selectedCustomer;
+            const current = () => this.cart === order && this.selectedCustomer === customer && this.showQuickAdd
+                && this.quickCustomerName.trim() === name && this.quickCustomerPhone.trim() === phone && this.quickCustomerAddress.trim() === address;
             try {
                 const res = await this.fetchWithTimeout('{{ route("pos.restaurant.customer-store", [], false) }}', {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     body: JSON.stringify({ name: name || null, phone: phone, address: address || null }),
                 }, 12000);
                 const data = await res.json();
+                if (!current()) return;
                 if (data.customer || data.success) {
                     const cust = data.customer || { id: Date.now(), name: name || phone, phone: phone, address: address };
                     if (!data.existing) this.allCustomers.push(cust);
-                    this._selectQuickCustomer(cust, data.existing ? window.TXT.customer_found_prefix + cust.name : window.TXT.customer_added_prefix + cust.name, 'success');
+                    this._selectQuickCustomer(cust, data.existing ? window.TXT.customer_found_prefix + cust.name : window.TXT.customer_added_prefix + cust.name, 'success', address);
                 } else { this.showToast(data.message || window.TXT.failed_word, 'error'); }
             } catch (e) {
                 // No line (or the request timed out). The number the cashier just
                 // typed is real work — queue it instead of throwing it away, and
                 // let the bill go out with the same name/phone right now.
+                if (!current()) return;
                 const queued = await this._queueOfflineCustomer(name, phone, address);
+                if (!current()) return;
                 if (!queued) { this.showToast(window.TXT.error_adding_customer, 'error'); return; }
-                this._selectQuickCustomer(queued, window.TXT.customer_saved_offline, 'success');
+                this._selectQuickCustomer(queued, window.TXT.customer_saved_offline, 'success', address);
             }
         },
-        _selectQuickCustomer(cust, msg, tone) {
-            this.selectedCustomer = cust; this.showQuickAdd = false;
-            if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+        _selectQuickCustomer(cust, msg, tone, address = '') {
+            this.selectedCustomer = { ...cust }; this.showQuickAdd = false;
+            this.customerAddresses = [];
+            this.selectedDeliveryAddress = address;
+            if (this.hasDeliveryPortion()) this.loadCustomerAddresses(address || null);
             this.customerPhoneQuery = cust.phone || cust.name;
             this.quickCustomerName = ''; this.quickCustomerPhone = ''; this.quickCustomerAddress = ''; this.showCustomerPicker = false;
             this.showToast(msg, tone);
@@ -14844,6 +14911,7 @@ function restaurantPos() {
                 if (Date.now() - (this._callerBusyAt || 0) > 20000) { this._callerBusy = false; }
                 else { this.scheduleCallerPoll(); return; }
             }
+            const clearRevision = this._callerClearRevision;
             this._callerBusy = true;
             this._callerBusyAt = Date.now();
             // Hard deadline: a request that never settles would leave NO timer
@@ -14856,6 +14924,11 @@ function restaurantPos() {
                 if (res.ok) {
                     const data = await res.json();
                     if (data && data.enabled) {
+                        // A poll started before a clear may contain deleted rows.
+                        // Keep the cursor unchanged and read again after the clear.
+                        if (clearRevision !== this._callerClearRevision || this._callerClearing) return;
+                        const changed = Number(data.last_id) > this.callerLastId;
+                        const pendingChanged = data.pending != null && Number(data.pending) !== this.callerPending;
                         if (Array.isArray(data.events) && data.events.length) {
                             // LAN Mode: a ring this counter already popped from
                             // the shop's own PC comes back through the cloud
@@ -14865,6 +14938,12 @@ function restaurantPos() {
                             this.callerQueue.push(...fresh);
                             // v2: unseen badge — new rings count until the log is opened.
                             fresh.forEach(ev => { if ((parseInt(ev.id, 10) || 0) > this.callerSeenId) this.callerUnseen++; });
+                            if (this.showCallerLog || this.callerLog.some(row => row.local)) {
+                                this.mergeCallerRows([...this.callerLog, ...data.events]);
+                            }
+                        } else if (this.showCallerLog && (changed || pendingChanged)) {
+                            // Recovered history and callbacks on other counters carry no live popup.
+                            this.loadCallerLog();
                         }
                         // Task 1397: badge ki ginti HAR tick par server se —
                         // counter apne taur par jama-nafi nahi karta. Warna
@@ -14877,7 +14956,7 @@ function restaurantPos() {
                         const lid = parseInt(data.last_id, 10) || 0; // live-pdo-string-ints
                         if (lid > this.callerLastId) {
                             this.callerLastId = lid;
-                            try { localStorage.setItem('tn_caller_last_id', String(lid)); } catch (e) {}
+                            try { localStorage.setItem('tn_caller_last_id:' + this._offlineCompanyId, String(lid)); } catch (e) {}
                         }
                         // Cadence follows the phone: online → 1.5 s ticks so the
                         // popup is near-instant, offline → back to 7 s.
@@ -14891,7 +14970,7 @@ function restaurantPos() {
                     } else if (data && data.enabled === false) {
                         // Task 1397: feature beech shift mein band ya plan lock
                         // ho jaye to badge bhi ghayab — purani ginti chipki na reh jaye.
-                        this.callerPending = 0;
+                        this.resetCallerHistory();
                         this._callerFast = false;
                     }
                 } else {
@@ -14930,7 +15009,7 @@ function restaurantPos() {
                     this.rememberCallerKey(key);
                     // Own id space ('L…') so a local ring can never be confused
                     // with a cloud one by the cursor or the beep guard.
-                    this.callerQueue.push({
+                    const localRing = {
                         id: 'L' + ev.id,
                         uuid: key,
                         phone: ev.number || '',
@@ -14939,8 +15018,11 @@ function restaurantPos() {
                         at: this.callerLocalTime(ev.at),
                         match: null,   // customer history lives in the cloud
                         local: true,
-                    });
+                        at_ms: Date.parse(ev.at) || Date.now(),
+                    };
+                    this.callerQueue.push(localRing);
                     this.callerUnseen++;
+                    this.mergeCallerRows([localRing, ...this.callerLog]);
                 });
                 const lid = parseInt(data.last_id, 10) || 0;
                 if (lid > this._callerLanLastId) { this._callerLanLastId = lid; }
@@ -15134,11 +15216,15 @@ function restaurantPos() {
         // v2 (Task 1101): shared by the popup AND the recent-calls panel rows.
         callerBillFrom(ev) {
             const phone = this.callerNumberOf(ev);
-            if (!phone) return false;
+            if (!phone || ev.ambiguous || ev.inactive) return false;
             const active = this.selectedCustomer;
             const match = window.TNPosPhone.verifiedCallerMatch(ev);
             const key = window.TNPosPhone.canonical(phone);
             const sameNumber = active && key && window.TNPosPhone.canonical(active.phone) === key;
+            if (sameNumber && active.id && match?.customer_id && Number(active.id) !== Number(match.customer_id)) {
+                this.showToast(window.TXT.customer_contact_changed, 'error');
+                return false;
+            }
             if (sameNumber && (active.id || !match?.customer_id)) return true;
             if (active && !sameNumber && !confirm(window.TXT.replace_order_customer)) return false;
             const name = match?.name || ev?.name || '';
@@ -15154,10 +15240,15 @@ function restaurantPos() {
                 this.selectedDeliveryAddress = '';
                 this.showToast(window.TXT.customer_prefix + (name || phone), 'success');
                 const selected = this.selectedCustomer;
+                const addressChoice = this._deliveryAddressChoiceVersion;
                 if (!ev.match) {
                     void window.TNPosPhone.lookupCaller('/pos/restaurant/api/customer-lookup', phone).then(data => {
                         if (data && this.selectedCustomer === selected) {
-                            this.selectCustomerWithStats({ ...data.customer, phone }, data.stats ?? null);
+                            // A late profile lookup must not reset an address edit in progress.
+                            if (this.showAddrNew || this.$refs?.deliveryContactEditor?.open) return;
+                            const snapshot = addressChoice === this._deliveryAddressChoiceVersion
+                                ? this.selectedDeliveryAddress || null : this.selectedDeliveryAddress;
+                            this.selectCustomerWithStats({ ...data.customer, phone }, data.stats ?? null, snapshot);
                         }
                     });
                 }
@@ -15168,7 +15259,15 @@ function restaurantPos() {
         callerNumberOf(ev) {
             return String(ev?.phone || '').trim();
         },
+        callerCustomerNotice(ev) {
+            if (ev?.inactive) return window.TXT.receipt_customer + ' · ' + window.TXT.inactive_word;
+            return ev?.ambiguous ? window.TXT.customer_phone_ambiguous : '';
+        },
+        callerCanAttach(ev) {
+            return !!this.callerNumberOf(ev) && !ev.ambiguous && !ev.inactive;
+        },
         callerVerifiedMatch(ev) {
+            if (ev?.ambiguous || ev?.inactive) return null;
             return window.TNPosPhone.verifiedCallerMatch(ev);
         },
         /**
@@ -15192,7 +15291,7 @@ function restaurantPos() {
             const name = this.callerVerifiedMatch(ev)?.name || ev?.name || '';
             // Attach pehle: server jawab ka intezar kiye baghair order likhna
             // shuru ho sake (Bill button jaisa foran).
-            if (o.attach) { this.callerBillFrom(ev); }
+            if (o.attach && !ev.ambiguous && !ev.inactive) { this.callerBillFrom(ev); }
             if (o.closePopup) { this.dismissCallerPopup(); }
 
             fetch('{{ route('pos.api.caller-dial', [], false) }}', {
@@ -15271,8 +15370,12 @@ function restaurantPos() {
             });
         },
         callerSaveCustomer(ev) {
-            if (!ev || !ev.phone) { return; }
+            if (!ev?.phone || ev.ambiguous || ev.inactive || this.savingCustomer) return;
             const digits = String(ev.phone).replace(/[^0-9+]/g, '');
+            const customer = this.selectedCustomer;
+            this._callerCustomerDraft = {
+                order: this.cart, customer, id: customer?.id, phone: customer?.phone, incoming: digits,
+            };
             this.newCustomerPhone = digits;
             this.newCustomerName = ev.name || '';
             this.newCustomerAddress = '';
@@ -15290,28 +15393,34 @@ function restaurantPos() {
             if (!m || !m.customer_id) { return; }
             const active = this.selectedCustomer;
             const cart = this.cart;
-            fetch('{{ route('pos.api.caller-last-order', [], false) }}?customer_id=' + m.customer_id, { headers: { 'Accept': 'application/json' } })
+            const id = active?.id;
+            const phone = active?.phone;
+            fetch('{{ route('pos.api.caller-last-order', [], false) }}?customer_id=' + m.customer_id + '&expected_phone=' + encodeURIComponent(ev.phone), { headers: { 'Accept': 'application/json' } })
                 .then(r => r.json())
                 .then(data => {
                     if (!data || !data.ok) { this.showToast(window.TXT.caller_repeat_none, 'error'); return; }
-                    if (this.selectedCustomer !== active || this.cart !== cart || !this.callerBillFrom(ev)) return;
+                    if (this.selectedCustomer !== active || this.cart !== cart || active?.id !== id || active?.phone !== phone) return;
                     const skipped = Array.isArray(data.skipped) ? [...data.skipped] : [];
                     let added = 0;
-                    (data.items || []).forEach(li => {
+                    for (const li of (data.items || [])) {
                         const pool = li.item_type === 'service' ? this.allServices : this.allProducts;
                         const it = pool.find(p => p.id === (parseInt(li.item_id, 10) || 0) && parseFloat(p.price) > 0);
-                        if (!it) { skipped.push(li.name); return; }
-                        if (this.isInventoryEnabled() && it.stockStatus === 'out' && this.blockOutOfStock) { skipped.push(li.name); return; }
+                        if (!it) { skipped.push(li.name); continue; }
+                        if (this.isInventoryEnabled() && it.stockStatus === 'out' && this.blockOutOfStock) { skipped.push(li.name); continue; }
                         // MERGE, never overwrite: the cashier may already have this
                         // item in the ACTIVE cart (qty 5 + repeat qty 2 = 7, not 2).
                         // addToCart() increments an existing row by 1; correct that
                         // +1 to the historical line qty by ADDING (qty - 1) more.
-                        const qty = Math.max(1, parseFloat(li.quantity) || 1);
+                        const qty = Number(li.quantity);
+                        if (!Number.isFinite(qty) || qty <= 0) { skipped.push(li.name); continue; }
+                        // No customer change for an empty, stale or entirely skipped repeat.
+                        if (!added && !this.callerBillFrom(ev)) return;
                         this.addToCart(it);
-                        const row = this.cart.find(c => c.item_id === it.id && c.item_type === it.type);
-                        if (row) { row.quantity = row.quantity + qty - 1; }
+                        // addToCart selects its actual target. Another line for this item may already be on a KOT.
+                        const row = this.cart[this.activeCartIndex];
+                        if (row) row.quantity = Number(row.quantity) - 1 + qty;
                         added++;
-                    });
+                    }
                     if (added === 0 && skipped.length === 0) { this.showToast(window.TXT.caller_repeat_none, 'info'); }
                     else if (skipped.length) { this.showToast(window.TXT.caller_repeat_skipped + skipped.join(', '), 'info'); }
                     else { this.showToast(window.TXT.caller_repeat_done, 'success'); }
@@ -15321,32 +15430,8 @@ function restaurantPos() {
                 .catch(() => this.showToast(window.TXT.network_error, 'error'));
         },
         // v2: recent-calls panel — opening it clears the unseen badge (cursor).
-        openCallerLog() {
-            this.showCallerLog = true;
-            this.loadCallerLog();
-        },
-        loadCallerLog() {
-            this.callerLogLoading = true;
-            this.callerLog = [];
-            fetch('{{ route('pos.api.caller-recent', [], false) }}', { headers: { 'Accept': 'application/json' } })
-                .then(r => r.json())
-                .then(data => {
-                    this.callerLog = (data && Array.isArray(data.calls)) ? data.calls : [];
-                    const maxId = this.callerLog.reduce((mx, c) => Math.max(mx, parseInt(c.id, 10) || 0), this.callerSeenId);
-                    this.callerSeenId = Math.max(maxId, this.callerLastId);
-                    this.callerUnseen = 0;
-                    // Task 1397: list dekh lene se baqi ka number KAM nahi hota —
-                    // sirf call back ya clear se girta hai. Wahi server ki ginti.
-                    this.applyCallerPending(data && data.pending);
-                    try { localStorage.setItem('tn_caller_seen_id', String(this.callerSeenId)); } catch (e) {}
-                })
-                .catch(() => {})
-                .finally(() => { this.callerLogLoading = false; });
-        },
-        // ── Task 1380: handled call ko list se hatana ─────────────────────────
-        // Row foran ghayab (optimistic) + server par cleared_at stamp, taake
-        // refresh par aur usi shop ke doosre counter par bhi na dikhe. Rings ka
-        // poll/cursor waise ka waisa — nai call pehle ki tarah popup + list mein.
+        @include('pos.partials.caller-history', ['recentRoute' => 'pos.api.caller-recent'])
+
         clearCallerEvent(ev) {
             const id = ev && (parseInt(ev.id, 10) || 0);
             if (!id) { return; }
@@ -15365,9 +15450,9 @@ function restaurantPos() {
         clearAllCallerEvents() {
             if (this.callerLog.length === 0) { return; }
             if (!confirm(window.TXT.caller_clear_all_q)) { return; }
-            this.callerLog = [];
-            this.callerQueue = [];
-            if (this.callerPopup) { this.dismissCallerPopup(); }
+            this.callerLog = this.callerLog.filter(row => row.local);
+            this.callerQueue = this.callerQueue.filter(row => row.local);
+            if (this.callerPopup && !this.callerPopup.local) { this.dismissCallerPopup(); }
             this.callerUnseen = 0;
             // "Sab hatayen" shop ki HAR un-cleared ring hata deta hai — baqi sifar.
             this.callerPending = 0;
@@ -15376,10 +15461,17 @@ function restaurantPos() {
         // Server hi sach hai: clear fail ho to list dobara load kar ke asli
         // haalat dikhao (warna cashier ko lagta hai call hat gayi).
         postCallerClear(body, toastOnSuccess) {
-            fetch('{{ route('pos.api.caller-clear', [], false) }}', {
+            this._callerClearRevision++;
+            this._callerClearing++;
+            // A stalled clear must not suspend the live poll indefinitely.
+            const controller = typeof AbortController === 'undefined' ? null : new AbortController();
+            const timeout = setTimeout(() => controller?.abort(), 15000);
+            this._callerHistoryRead++;
+            this.callerLogLoading = false;
+            return fetch('{{ route('pos.api.caller-clear', [], false) }}', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                body: JSON.stringify(body),
+                body: JSON.stringify(body), signal: controller?.signal,
             })
                 .then(r => r.json())
                 .then(data => {
@@ -15390,11 +15482,14 @@ function restaurantPos() {
                         return;
                     }
                     this.showToast(window.TXT.caller_clear_failed, 'error');
-                    this.loadCallerLog();
                 })
                 .catch(() => {
                     this.showToast(window.TXT.caller_clear_failed, 'error');
-                    this.loadCallerLog();
+                })
+                .finally(() => {
+                    this._callerClearRevision++;
+                    clearTimeout(timeout);
+                    if (--this._callerClearing === 0 && this.showCallerLog) this.loadCallerLog();
                 });
         },
         // Task 1397: server hi baqi-calls ka sach hai. Poora number sirf tab
@@ -15408,10 +15503,13 @@ function restaurantPos() {
         // for fresh rings) — one cheap fetch, then the poll increments.
         // Task 1397: wohi ek fetch baqi-calls ka badge bhi bhar deta hai.
         refreshCallerUnseen() {
+            if (this.showCallerLog || this._callerClearing) return;
+            const read = this._callerHistoryRead;
+            const cursor = this.callerLastId;
             fetch('{{ route('pos.api.caller-recent', [], false) }}', { headers: { 'Accept': 'application/json' } })
                 .then(r => r.json())
                 .then(data => {
-                    if (!data) return;
+                    if (!data || this.showCallerLog || read !== this._callerHistoryRead || cursor !== this.callerLastId) return;
                     this.applyCallerPending(data.pending);
                     if (!Array.isArray(data.calls)) return;
                     this.callerUnseen = data.calls.filter(c => (parseInt(c.id, 10) || 0) > this.callerSeenId).length;

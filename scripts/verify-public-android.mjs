@@ -42,8 +42,13 @@ function checkManifest(manifest) {
   return rows;
 }
 
-async function checkBytes(url, row, fetcher) {
+async function checkBytes(url, row, fetcher, batch) {
   const response = await get(url, fetcher);
+  // A stale unpinned or differently pinned response can contain identical
+  // bytes when the app was unchanged across two fleet activations.
+  if (batch !== null && response.headers.get('X-Android-Batch') !== batch) {
+    throw new Error(`APK response batch does not match updater URL: ${row.name}`);
+  }
   const hash = createHash('sha256');
   let size = 0;
   for await (const chunk of response.body ?? []) {
@@ -57,6 +62,7 @@ async function checkBytes(url, row, fetcher) {
 }
 
 export async function verifyPublicAndroid(manifest, fetcher = globalThis.fetch) {
+  let fleetBatch;
   for (const row of checkManifest(manifest)) {
     const app = apps.get(row.name);
     const stable = `${origin}/downloads/${row.name}`;
@@ -64,12 +70,21 @@ export async function verifyPublicAndroid(manifest, fetcher = globalThis.fetch) 
     if (metadata.ok !== true || metadata.app !== app || metadata.latest !== row.version) {
       throw new Error(`Unexpected updater metadata: ${app}`);
     }
-    // The updater and website currently resolve to the same stable URL.
-    // Assert that exact contract; the one full GET then proves both.
-    if (metadata.apk_url !== stable) {
+    // Before the first activation, both surfaces use the stable URL. Once
+    // activated, both advertise an immutable URL pinned to one fleet batch.
+    const url = metadata.apk_url;
+    const suffix = typeof url === 'string' && url.startsWith(stable)
+      ? url.slice(stable.length) : undefined;
+    const batch = suffix === '' ? null
+      : suffix?.length === 71 ? /^\?batch=([a-f0-9]{64})$/.exec(suffix)?.[1] : undefined;
+    if (batch === undefined) {
       throw new Error(`Unexpected updater download URL: ${app}`);
     }
-    await checkBytes(stable, row, fetcher);
+    if (fleetBatch !== undefined && fleetBatch !== batch) {
+      throw new Error(`Unexpected mixed Android publication batches: ${app}`);
+    }
+    fleetBatch = batch;
+    await checkBytes(url, row, fetcher, batch);
   }
 }
 

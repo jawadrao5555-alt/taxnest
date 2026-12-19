@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "1ad3fb91bd56d7f86eac061281222b14e4d6545a",
+  "base": "347cc531a1fa275cae2e6bfd5e90c7ed45d49ada",
   "reason": "Focused DI sale-type and manual SRO correction; preserve the existing Admin draft until protected deployment and verification."
 }

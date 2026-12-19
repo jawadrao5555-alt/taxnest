@@ -10,7 +10,9 @@ class BuildHotelPaidPrintSnapshot implements ShouldQueue
 {
     use Queueable;
 
-    public $tries = 3;
+    // Delayed duplicate deliveries consume an attempt while waiting for a
+    // dead worker's private lease to expire.
+    public $tries = 8;
     public $timeout = 300;
 
     public function __construct(public string $snapshotId)
@@ -19,6 +21,7 @@ class BuildHotelPaidPrintSnapshot implements ShouldQueue
 
     public function handle(): void
     {
-        HotelPaidPrintSnapshot::process($this->snapshotId);
+        $retryIn = HotelPaidPrintSnapshot::process($this->snapshotId);
+        if ($retryIn > 0) $this->release($retryIn);
     }
 }

@@ -673,6 +673,52 @@ class PosKotOnFinalPayResponseTest extends TestCase
         return [$id, $user];
     }
 
+    public function test_full_setup_checks_the_original_production_registration_before_switching_it_off(): void
+    {
+        [$id, $user] = $this->reportingShop();
+        Schema::table('pos_ims_profiles', function (Blueprint $t) {
+            foreach (['production_url','sandbox_url','production_token','sandbox_token','sandbox_pos_id'] as $key) {
+                $t->text($key)->nullable();
+            }
+            $t->unsignedBigInteger('updated_by')->nullable();
+        });
+        Schema::table('pos_di_sandbox_profiles', fn (Blueprint $t) => $t->timestamps());
+        $screen = route('pos.tax-integrations.ims');
+        $save = fn ($fields) => $this->actingAs($user, 'pos')->withSession(['_token' => 'synthetic-token'])
+            ->post(route('pos.tax-integrations.ims.save'), $fields + [
+                '_token' => 'synthetic-token', 'enabled' => 0, 'environment' => 'production',
+                'connection_mode' => 'fiscal_device', 'production_pos_id' => '54321',
+                'confirm_setup' => 1, 'confirm_production' => 1,
+            ]);
+        $profile = fn () => \App\Models\PosImsProfile::where('company_id', $id)->firstOrFail();
+        $details = fn () => view('saas-admin.companies.reporting-controls',
+            ['company' => \App\Models\Company::findOrFail($id)])->render();
+        $before = $profile()->getRawOriginal();
+        $save([])->assertConflict();
+        $save(['environment' => 'sandbox', 'production_pos_id' => '65432'])->assertConflict();
+        $save(['enabled' => 1, 'environment' => 'sandbox', 'sandbox_pos_id' => '999'])->assertConflict();
+        $this->assertSame($before, $profile()->getRawOriginal());
+        $fact = (array) DB::table('pos_ims_registration_facts')->first();
+        unset($fact['id']);
+        $fact['fact'] = 'income_tax_reporting';
+        $fact['applicable'] = true;
+        DB::table('pos_ims_registration_facts')->insert($fact);
+        $save([])->assertConflict();
+        $save(['enabled' => 1, 'production_token' => 'synthetic-rotation'])->assertRedirect($screen);
+        $this->assertSame('synthetic-rotation', $profile()->production_token);
+        $this->assertTrue($profile()->enabled);
+        $this->assertStringContainsString('Production IMS cannot be switched off', $details());
+        $this->get($screen)->assertOk()->assertSee('Production IMS cannot be switched off');
+        DB::table('pos_ims_registration_facts')->where('fact', 'income_tax_reporting')->update(['applicable' => false]);
+        $save([])->assertRedirect($screen);
+        $this->assertFalse($profile()->enabled);
+        $this->assertSame('synthetic-rotation', $profile()->production_token);
+        $this->assertStringContainsString('Turn On FBR POS / IMS reporting', $details());
+        $this->get($screen)->assertOk()->assertSee('Turn On FBR POS / IMS reporting');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'pos_reporting_changed', 'company_id' => $id]);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_manage_company_switches_round_trip_and_preserve_federal_work(): void
     {
         [$id, $user] = $this->reportingShop();
@@ -829,6 +875,9 @@ class PosKotOnFinalPayResponseTest extends TestCase
             ->assertOk()->assertJson(['total_amount' => 117]);
         $this->assertDatabaseHas('pos_transactions', ['company_id' => $other, 'fbr_service_charge' => 1]);
         $this->actingAs($user, 'pos');
+        // This direct preview follows a second tenant's HTTP request.
+        // Bind the original company's POS guard as request middleware would.
+        app(\App\Services\BranchContextService::class)->useGuard('pos');
         // An extra production profile makes the company-wide route ambiguous.
         DB::table('pos_ims_profiles')->insert(array_replace($profile, ['production_pos_id' => '54322']));
         $this->assertSame(1.0, \App\Services\PosImsFee::quote($id));

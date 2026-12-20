@@ -183,7 +183,15 @@ class PosTaxIntegrationController extends Controller
                 PosDiSandboxProfile::where('company_id',$c->id)->update(['enabled'=>false]);
             }
             $p->fill(['environment'=>$data['environment'],'connection_mode'=>$data['connection_mode'],'updated_by'=>$actor->id]);
-            \App\Services\PosReportingPreference::saveIms($p, (bool) $data['enabled']);
+            $beforeEnabled = (bool) $p->getRawOriginal('enabled');
+            $previousEnvironment = $p->getRawOriginal('environment');
+            \App\Services\PosReportingPreference::saveIms($c, $p, (bool) $data['enabled']);
+            if ($beforeEnabled && (!$p->enabled || $previousEnvironment !== $p->environment)) {
+                AuditLog::create(['company_id'=>$c->id,'user_id'=>$actor->id,'action'=>'pos_reporting_changed',
+                    'entity_type'=>'Company','entity_id'=>$c->id,'ip_address'=>$request->ip(),
+                    'new_values'=>['channel'=>'ims','before'=>$beforeEnabled,'enabled'=>$p->enabled,
+                        'previous_environment'=>$previousEnvironment,'environment'=>$p->environment]]);
+            }
             if ($replaced) AuditLog::create([
                 'company_id'=>$c->id,'user_id'=>$actor->id,'action'=>'pra_fbr_ims_counter_replaced',
                 'entity_type'=>'pos_ims_profile','entity_id'=>$p->getKey(),

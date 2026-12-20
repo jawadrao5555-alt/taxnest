@@ -91,8 +91,19 @@ final class PosReportingPreference
     }
 
     /** Both the full setup and the narrow switch persist the same profile field. */
-    public static function saveIms(PosImsProfile $profile, bool $enabled): void
+    public static function saveIms(Company $company, PosImsProfile $profile, bool $enabled): void
     {
+        // Both callers hold company + profile locks. Setup can already have
+        // filled new attributes in memory. Evaluate the persisted route.
+        abort_unless(DB::transactionLevel() > 0 && (int) $profile->company_id === (int) $company->id, 409);
+        if ($profile->exists && $profile->getRawOriginal('enabled')
+            && $profile->getRawOriginal('environment') === 'production'
+            && (!$enabled || $profile->environment !== 'production'
+                || (string) $profile->production_pos_id !== (string) $profile->getRawOriginal('production_pos_id'))) {
+            $original = self::state($company, 'ims', true);
+            abort_unless($original['enabled'] && $original['profile']?->is($profile) && !$original['reason'],
+                409, $original['reason'] ?? 'Reload the original IMS registration before changing it.');
+        }
         $profile->enabled = $enabled;
         $profile->saveOrFail();
     }
@@ -118,7 +129,7 @@ final class PosReportingPreference
                 $company->pra_reporting_enabled = $next;
                 $company->saveOrFail();
             } else {
-                self::saveIms($state['profile'], $next);
+                self::saveIms($company, $state['profile'], $next);
             }
             $values = ['channel' => $channel, 'before' => $state['enabled'], 'enabled' => $next,
                 'environment' => $state['environment'], 'pos_id' => $state['pos']];

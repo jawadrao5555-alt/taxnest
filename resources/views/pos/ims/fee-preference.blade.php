@@ -1,6 +1,6 @@
 <section class="card rounded border p-4 space-y-2" aria-labelledby="fee-preference-heading">
     <h2 id="fee-preference-heading" class="font-semibold">FBR POS Rs 1 fee · new online bills</h2>
-    <p>Only cloud-finalized retail sales use this preference. It leaves offline settlement, PRA tax, IMS reporting and existing invoices unchanged.</p>
+    <p>The saved preference applies only to eligible new retail bills finalized in the cloud. Checkout rechecks the registration and evidence for each bill. Offline and Local Core settlement, PRA tax, IMS reporting and existing invoices stay unchanged.</p>
     @if(!$activationAvailable)
         <p>Fee settings are unavailable. Contact support.</p>
     @elseif(config('pra_di_sandbox.reviewed_online_fee') === true)
@@ -20,7 +20,7 @@
             @if(!$finding || $finding['applicable'] || $finding['fact_id'] !== (int) $activation->fact_id || $scope !== $activation->scope_hash)
                 <p>Inactive for this route. Remove the previous preference before choosing another registration.</p>
             @else
-                <p>Off · {{ $outlet['label'] }} · Production POS {{ $activation->production_pos_id }}</p>
+                <p>Eligible cloud checkout only · {{ $outlet['label'] }} · Production POS {{ $activation->production_pos_id }}</p>
             @endif
             <form method="POST" action="{{ $superAdmin ? route('saas.admin.companies.ims-fee-review.activation', [$company->id, $activation->branch_id, $activation->fact_id]) : route('pos.tax-integrations.ims.fee', [$activation->branch_id, $activation->fact_id]) }}">
                 @csrf
@@ -32,7 +32,7 @@
                 <button class="button block underline" name="action" value="stop">On · restore standard fee policy</button>
             </form>
         @elseif($finding && !$finding['applicable'])
-            <p>On · standard fee policy</p>
+            <p>Saved preference · On · standard fee policy</p>
             <form method="POST" action="{{ $superAdmin ? route('saas.admin.companies.ims-fee-review.activation', [$company->id, $outlet['key'], $finding['fact_id']]) : route('pos.tax-integrations.ims.fee', [$outlet['key'], $finding['fact_id']]) }}">
                 @csrf
                 @if($fromCompanyDetails ?? false)<input type="hidden" name="from_details" value="1">@endif

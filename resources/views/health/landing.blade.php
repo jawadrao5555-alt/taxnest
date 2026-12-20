@@ -6,6 +6,10 @@
     use App\Support\NestErps;
     use App\Support\SchoolErpPanel;
 
+    $seoTitle = NestErps::LABEL . ' | Hospital, Lab & School ERP Pakistan';
+    $seoDescription = 'Hospital, laboratory, pharmacy and school management software in Pakistan. Explore patient, billing, lab, admissions and attendance workflows by package.';
+    $seoCanonical = 'https://taxnest.pk'.NestErps::LANDING_PATH;
+
     $healthUser = auth('health')->user();
     $healthOwner = in_array($healthUser?->role, ['company_admin', 'super_admin'], true);
     $healthLogin = url(NestErps::loginPath(NestErps::HEALTH));
@@ -22,8 +26,23 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#092a33">
-    <title>{{ NestErps::LABEL }} — Hospital, Laboratory and School</title>
-    <meta name="description" content="Explore {{ NestErps::LABEL }} for hospitals, laboratories and schools, see published packages, and plan a move to ERP.">
+    <title>{{ $seoTitle }}</title>
+    <meta name="description" content="{{ $seoDescription }}">
+    <link rel="canonical" href="{{ $seoCanonical }}">
+    @include('partials.meta-og', ['ogTitle' => $seoTitle, 'ogDescription' => $seoDescription, 'ogUrl' => $seoCanonical])
+    <script type="application/ld+json">
+    {
+        "@@context": "https://schema.org",
+        "@@type": "SoftwareApplication",
+        "@@id": "https://taxnest.pk/nest-erps#software",
+        "name": "{{ NestErps::LABEL }}",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web",
+        "description": "Hospital, laboratory, pharmacy and school management workflows for Pakistan, depending on package and configured modules.",
+        "url": "{{ $seoCanonical }}",
+        "publisher": { "@@id": "https://taxnest.pk/#organization" }
+    }
+    </script>
     @include('partials.font-css', ['fontFamilies' => 'inter:400,500,600,700|playfair-display:600,700'])
     @vite(['resources/css/app.css'])
     <style>
@@ -113,7 +132,7 @@
 <main>
     <section class="erp-hub-hero" aria-labelledby="erp-hub-heading">
         <div class="erp-hub-width">
-            <h1 id="erp-hub-heading">ERP for hospitals, labs and schools</h1>
+            <h1 id="erp-hub-heading">ERP for hospitals, labs and schools in Pakistan</h1>
             <p>Run your hospital or lab in the Healthcare panel, or manage admissions, attendance and fees in the School workspace.</p>
             <div class="erp-hub-actions">
                 <a href="#pricing" class="erp-hub-button">See ERP packages</a>

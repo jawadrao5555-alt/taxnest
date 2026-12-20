@@ -34,7 +34,11 @@ class UpcomingProductsTest extends TestCase
             ->assertSee('href="/nest-erps"', false)
             ->assertSee('View the existing product');
         $this->get('/')->assertOk()->assertSee(route('upcoming-products.index'), false);
-        $this->get('/sitemap.xml')->assertOk()->assertSee(route('upcoming-products.index'), false);
+        // Sitemap entries use the primary search domain rather than the request host.
+        $this->get('/sitemap.xml')->assertOk()
+            ->assertHeader('Content-Type', 'application/xml')
+            ->assertSee('<loc>https://taxnest.pk/upcoming-products</loc>', false)
+            ->assertDontSee('<loc>http://127.0.0.1/upcoming-products</loc>', false);
     }
 
     public function test_super_admin_manages_lifecycle_without_assigning_plans_or_exposing_drafts(): void

@@ -1462,7 +1462,7 @@ function waiterApp() {
             }
             // A retry resolves the previous punch, never a new body under its UUID.
             if (this.pendingSend) {
-                if (!window.confirm('The last order is unconfirmed. Retry that original order only? Later changes will stay in the cart.')) return;
+                if (this.pendingSend.state !== this._sendState() && !window.confirm('The last order is unconfirmed. Retry that original order only? Later changes will stay in the cart.')) return;
             } else {
                 // Table-required guard (owner, 9 Aug 2026): a dine-in punch without a
                 // table printed a KOT at a live shop. Server enforces the same rule;

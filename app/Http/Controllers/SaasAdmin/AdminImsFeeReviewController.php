@@ -35,7 +35,26 @@ final class AdminImsFeeReviewController extends Controller
         $finding = $scope === null ? null
             : $evidence->currentFeeFinding($companyId, (int) $outlet->id, $taxpayer, $posId, 'retail_bill', now());
 
-        return response()->view('saas-admin.ims-fee-review', compact('company', 'outlet', 'posId', 'scope', 'finding'))
+        // Active status still comes from the current route. Withdrawal must
+        // also survive a future start or a change of the production route.
+        $utcNow = now()->utc()->format('Y-m-d H:i:s');
+        $withdrawable = DB::table('pos_ims_registration_bindings as binding')
+            ->join('pos_ims_registration_facts as fact', 'fact.binding_id', '=', 'binding.id')
+            ->where('binding.company_id', $companyId)
+            ->where('fact.fact', Evidence::TIER1_POS_FEE)
+            ->where('fact.invoice_scope', 'retail_bill')
+            ->where(fn ($query) => $query->whereNull('fact.effective_until_utc')
+                ->orWhere('fact.effective_until_utc', '>', $utcNow))
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('pos_ims_registration_fact_revocations as withdrawal')
+                ->whereColumn('withdrawal.fact_id', 'fact.id'))
+            ->orderBy('fact.effective_from_utc')->orderBy('fact.id')
+            ->simplePaginate(20, [
+                'binding.id as binding_id', 'binding.branch_id', 'binding.scope_hash',
+                'fact.id as fact_id', 'fact.applicable', 'fact.effective_from_utc',
+                'fact.effective_until_utc', 'fact.authority_reference', 'fact.evidence_reference',
+            ], 'finding_page');
+
+        return response()->view('saas-admin.ims-fee-review', compact('company', 'outlet', 'posId', 'scope', 'finding', 'withdrawable', 'utcNow'))
             ->header('Cache-Control', 'private, no-store');
     }
 

@@ -40,6 +40,7 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         });
         Schema::create('companies', function (Blueprint $table): void {
             $table->id();
+            $table->softDeletes();
             foreach (['status', 'company_status', 'product_type', 'fbr_sales_tax_registration_number'] as $name) {
                 $table->string($name);
             }
@@ -79,6 +80,34 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         $this->post($url(self::BRANCH), $data)->assertRedirect(route('saas.admin.companies.ims-fee-review', self::COMPANY));
         $this->assertDatabaseHas('pos_ims_registration_facts', ['fact' => Evidence::TIER1_POS_FEE, 'applicable' => false]);
         $this->assertDatabaseCount('pos_ims_registration_facts', 1);
+        Http::assertNothingSent();
+    }
+
+    public function test_admin_can_withdraw_future_fee_finding_after_the_route_changes(): void
+    {
+        $this->withoutVite();
+        $page = route('saas.admin.companies.ims-fee-review', self::COMPANY);
+        $data = $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable');
+        $this->actingAs(AdminUser::findOrFail(1), 'admin')
+            ->post(route('saas.admin.companies.ims-fee-review.record', [self::COMPANY, self::BRANCH]), $data)
+            ->assertRedirect($page);
+        $binding = DB::table('pos_ims_registration_bindings')->first();
+        $factId = DB::table('pos_ims_registration_facts')->value('id');
+        $withdraw = route('saas.admin.companies.ims-fee-review.withdraw',
+            [self::COMPANY, self::BRANCH, $binding->id, $factId]);
+
+        $this->get($page)->assertOk()->assertSee('Not verified')
+            ->assertSee('Withdraw scheduled finding')->assertSee($withdraw);
+        DB::table('pos_ims_profiles')->where('company_id', self::COMPANY)->update(['production_pos_id' => '203987']);
+        $this->get($page)->assertOk()->assertSee('Retained registration')->assertSee($withdraw);
+        $this->post($withdraw, $this->packet(['effective_at_utc' => '2026-12-03T12:00:00Z']))
+            ->assertRedirect($page);
+
+        DB::table('pos_ims_profiles')->where('company_id', self::COMPANY)->update(['production_pos_id' => self::POS]);
+        $this->travelTo(Carbon::parse('2026-12-04T00:00:00Z'));
+        $this->get($page)->assertOk()->assertSee('Not verified')->assertDontSee($withdraw);
+        $this->assertDatabaseCount('pos_ims_registration_facts', 1);
+        $this->assertDatabaseHas('pos_ims_registration_fact_revocations', ['fact_id' => $factId]);
         Http::assertNothingSent();
     }
 

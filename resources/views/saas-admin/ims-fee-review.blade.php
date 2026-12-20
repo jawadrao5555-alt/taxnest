@@ -31,11 +31,18 @@
             <label class="block">Effective until (UTC, same format) <input class="block w-full rounded border" name="effective_until_utc" required></label>
             <button type="submit" class="tn-admin-action rounded border px-3 py-2">Save reviewed finding</button>
         </form>
-        @if($finding)
-        <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.withdraw', [$company->id, $outlet->id, $finding['binding_id'], $finding['fact_id']]) }}" class="space-y-3 rounded border p-4">
-            <h2 class="font-semibold">Withdraw current finding</h2>
+    @endif
+    @foreach($withdrawable as $review)
+        <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.withdraw', [$company->id, $review->branch_id, $review->binding_id, $review->fact_id]) }}" class="space-y-3 rounded border p-4">
+            <h2 class="font-semibold">Withdraw {{ $review->effective_from_utc > $utcNow ? 'scheduled' : 'effective' }} finding</h2>
+            <p>Outlet #{{ $review->branch_id }} · Registration binding #{{ $review->binding_id }} · Finding #{{ $review->fact_id }}</p>
+            @if($review->scope_hash !== $scope)
+                <p>Retained registration. This is not the current review scope.</p>
+            @endif
+            <p>{{ $review->applicable ? 'On' : 'Off' }} · From {{ $review->effective_from_utc }} UTC @if($review->effective_until_utc) until {{ $review->effective_until_utc }} UTC @endif</p>
+            <p>Authority: {{ $review->authority_reference }} · Evidence: {{ $review->evidence_reference }}</p>
             @csrf
-<input type="hidden" name="expected_scope_hash" value="{{ $scope }}">
+<input type="hidden" name="expected_scope_hash" value="{{ $review->scope_hash }}">
 <label class="block">Reviewed evidence reference <input class="block w-full rounded border" name="evidence_reference" required maxlength="191"></label>
 <label class="block">Reviewed evidence SHA-256 <input class="block w-full rounded border" name="evidence_sha256" required pattern="[a-f0-9]{64}" maxlength="64"></label>
 <label class="block">Review note <textarea class="block w-full rounded border" name="review_note" required minlength="10" maxlength="400"></textarea></label>
@@ -43,7 +50,9 @@
             <label class="block">Effective withdrawal (UTC, e.g. 2027-01-01T00:00:00Z) <input class="block w-full rounded border" name="effective_at_utc" required></label>
             <button type="submit" class="tn-admin-action rounded border px-3 py-2">Record withdrawal</button>
         </form>
-        @endif
+    @endforeach
+    @if($withdrawable->hasPages())
+        {{ $withdrawable->links() }}
     @endif
 </div>
 </x-admin-layout>

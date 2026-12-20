@@ -638,6 +638,62 @@ class PosKotOnFinalPayResponseTest extends TestCase
         return [$companyId, $user];
     }
 
+    public function test_scoped_activation_applies_only_to_the_exact_online_registration_and_review(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        config(['pra_di_sandbox.reviewed_online_fee' => false]);
+        (require database_path('migrations/2027_01_06_120000_create_pos_ims_fee_activations.php'))->up();
+        $company = \App\Models\Company::findOrFail($id);
+        $preview = fn () => \App\Services\PosImsOnlineFee::preview($company->fresh());
+        $order = fn () => $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
+        $this->pay($order(), $user)->assertOk()->assertJson(['total_amount' => 117]);
+        $binding = DB::table('pos_ims_registration_bindings')->get()->sole();
+        $fact = DB::table('pos_ims_registration_facts')->get()->sole();
+        $grant = ['company_id' => $id, 'branch_id' => 0, 'scope_hash' => $binding->scope_hash,
+            'production_pos_id' => '54321', 'binding_id' => $binding->id, 'fact_id' => $fact->id,
+            'activated_by' => 111, 'activated_at_utc' => now()->utc()];
+        $table = fn () => DB::table('pos_ims_fee_activations');
+        $table()->insert($grant);
+        foreach (['company_id' => $id + 1, 'branch_id' => 42, 'scope_hash' => str_repeat('0', 64),
+            'production_pos_id' => '54322', 'binding_id' => 234, 'fact_id' => 345] as $column => $foreign) {
+            $table()->update([$column => $foreign]);
+            $this->assertNull($preview(), $column);
+            $table()->update([$column => $grant[$column]]);
+        }
+        $revision = $preview()['revision'];
+        $held = $order();
+        $this->getJson("/pos/restaurant/orders/{$held}/payment-quote?payment_method=cash")
+            ->assertOk()->assertJson(['total_amount' => 116, 'fbr_service_charge' => 0]);
+        $this->pay($held, $user, ['pay_uuid' => 'scoped-sale', 'ims_fee_revision' => $revision,
+            'fbr_service_charge' => 0])->assertOk()->assertJson(['total_amount' => 116]);
+        $this->actingAs($user, 'pos')->postJson('/pos/invoice/store', [
+            'items' => [['type' => 'product', '_manual' => true, 'item_id' => null, 'name' => 'Tea',
+                'quantity' => 1, 'unit_price' => 100, 'is_tax_exempt' => false]],
+            'payment_method' => 'cash', 'discount_type' => 'amount', 'discount_value' => 0,
+            'offline_uuid' => 'scoped-cart', 'ims_fee_revision' => $revision, 'fbr_service_charge' => 0,
+        ])->assertOk();
+        $this->assertDatabaseCount('pos_ims_checkout_decisions', 2);
+        foreach (DB::table('pos_ims_checkout_decisions')->get() as $decision) {
+            $this->assertEquals(0, $decision->fee_rupees);
+            $this->assertEquals(116, $decision->original_total);
+            $this->assertDatabaseHas('pos_federal_outbox', ['source_transaction_id' => $decision->transaction_id,
+                'company_id' => $id, 'channel' => 'ims', 'environment' => 'production']);
+        }
+        $offline = \Illuminate\Http\Request::create('/', 'POST', ['offline_queued_at' => '2026-12-01']);
+        $this->assertNull(\App\Services\PosImsOnlineFee::finalize($company, $offline, true));
+        $local = \Illuminate\Http\Request::create('/', 'POST');
+        $local->attributes->set('agent_core_sale_branch_id', null);
+        $this->assertNull(\App\Services\PosImsOnlineFee::finalize($company, $local, true));
+        DB::table('pos_ims_registration_facts')->update(['effective_until_utc' => now()->utc()->subMinute()]);
+        $this->assertNull($preview());
+        $table()->delete();
+        $this->pay($order(), $user, ['ims_fee_revision' => $revision, 'fbr_service_charge' => 0])->assertUnprocessable();
+        $this->pay($held, $user, ['pay_uuid' => 'scoped-sale'])->assertOk()->assertJson(['replayed' => true, 'total_amount' => 116]);
+        $this->pay($order(), $user)->assertOk()->assertJson(['total_amount' => 117]);
+        $this->assertFalse(config('pra_di_sandbox.reviewed_online_fee'));
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_ordinary_counter_can_recover_a_committed_reviewed_payment_without_a_second_post(): void
     {
         [$id, $user] = $this->reviewedShop();

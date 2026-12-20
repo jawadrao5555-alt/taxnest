@@ -146,6 +146,43 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_outlet_activation_is_explicit_audited_and_requires_a_current_verified_negative_finding(): void
+    {
+        $this->withoutVite();
+        config(['pra_di_sandbox.reviewed_online_fee' => false]);
+        (require database_path('migrations/2027_01_05_120000_create_pos_ims_checkout_decisions.php'))->up();
+        (require database_path('migrations/2027_01_06_120000_create_pos_ims_fee_activations.php'))->up();
+        DB::table('branches')->where('company_id', self::COMPANY)->delete();
+        $scope = Evidence::productionScopeHash(self::COMPANY, 0, self::TAXPAYER, self::POS);
+        $page = route('saas.admin.companies.ims-fee-review', self::COMPANY);
+        $url = fn (int $id) => route('saas.admin.companies.ims-fee-review.activation', [self::COMPANY, 0, $id]);
+        $input = ['expected_scope_hash' => $scope, 'confirm_outlet' => 'yes', 'action' => 'activate'];
+        $this->actingAs(AdminUser::findOrFail(2), 'admin')->post($url(1), $input)->assertForbidden();
+        $this->actingAs(AdminUser::findOrFail(1), 'admin')->post($url(1), $input)->assertConflict();
+        $this->get($page)->assertOk()->assertDontSee('Activate reviewed Rs 0');
+        $this->post(route('saas.admin.companies.ims-fee-review.record', [self::COMPANY, 0]),
+            $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', ['expected_scope_hash' => $scope]))->assertRedirect($page);
+        $id = (int) DB::table('pos_ims_registration_facts')->value('id');
+        $this->post($url($id), $input)->assertConflict();
+        $this->travelTo(Carbon::parse('2026-12-04T01:00:00Z'));
+        $this->get($page)->assertOk()->assertSee('Activate reviewed Rs 0');
+        $this->post($url($id + 1), $input)->assertConflict();
+        $this->post($url($id), array_replace($input, ['expected_scope_hash' => str_repeat('a', 64)]))->assertConflict();
+        $this->post($url($id), array_replace($input, ['confirm_outlet' => false]))->assertSessionHasErrors('confirm_outlet');
+        $this->assertDatabaseCount('pos_ims_fee_activations', 0);
+        $this->post($url($id), $input)->assertRedirect($page);
+        $this->assertDatabaseHas('pos_ims_fee_activations', ['company_id' => self::COMPANY, 'branch_id' => 0,
+            'production_pos_id' => self::POS, 'scope_hash' => $scope, 'fact_id' => $id, 'activated_by' => 1]);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'ims_fee_outlet_activated']);
+        DB::table('pos_ims_profiles')->update(['production_pos_id' => '54321']);
+        $this->get($page)->assertOk()->assertSee('Inactive for this route');
+        $this->post($url($id), array_replace($input, ['action' => 'stop']))->assertRedirect($page);
+        $this->assertDatabaseCount('pos_ims_fee_activations', 0);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'ims_fee_outlet_stopped']);
+        $this->assertFalse(config('pra_di_sandbox.reviewed_online_fee'));
+        Http::assertNothingSent();
+    }
+
     private function packet(array $overrides = []): array
     {
         return array_replace([

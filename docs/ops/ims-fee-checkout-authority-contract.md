@@ -1,5 +1,13 @@
 # #668 checkout authority and activation gate
 
+## Single-outlet authorization
+
+A direct Super Admin can activate one current, independently reviewed retail fee non-applicability finding from the company fee review page. First verify the exact taxpayer, outlet, confirmed production POS and authority evidence. Obtain authorization for the prospective change. Recording the finding alone does not opt a company in. An empty activation table changes no fees.
+
+Activation is bound to the finding, binding, company, outlet and production POS. Removal is audited and remains available after a route change. Revocation, expiry or replacement makes the old grant ineffective. A replacement requires a fresh explicit activation. Keep the deployment-wide flag off for a scoped rollout. If independently enabled, the global flag still applies after removal of a scoped grant.
+
+Only cloud-finalized eligible new retail sales are covered. Offline and Local Core settlement, previously collected amounts, returns, edits and existing receipts keep their original rules. Local fiscal transport alone cannot identify the settlement path.
+
 ## Prospective online checkout
 
 This applies only to new sales finalized in the cloud. A local IMS transport can forward a fiscal request for a cloud sale. Its presence cannot establish whether an outlet settles online or offline. Confirm the settlement path separately before any rollout.

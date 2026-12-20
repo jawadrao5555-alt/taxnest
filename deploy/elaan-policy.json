@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "bcbe6ef57a53a54c04c050d86ffab43358e39472",
-  "reason": "Keep reviewed online IMS fee consumption off until authorized activation. Defer customer notice until rollout."
+  "base": "276b17b0247f957249507c584dbde47f42583673",
+  "reason": "Keep the scoped online fee exception inactive until independent review and explicit outlet authorization. Defer public announcements."
 }

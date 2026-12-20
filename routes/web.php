@@ -1730,6 +1730,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
         ->controller(\App\Http\Controllers\SaasAdmin\AdminImsFeeReviewController::class)
         ->group(function () {
             Route::get('/', 'show')->name('saas.admin.companies.ims-fee-review');
+            Route::post('/outlets/{branchId}/facts/{factId}/activation', 'activation')
+                ->whereNumber(['branchId', 'factId'])->name('saas.admin.companies.ims-fee-review.activation');
             Route::post('/outlets/{branchId}', 'record')->whereNumber('branchId')->name('saas.admin.companies.ims-fee-review.record');
             Route::post('/outlets/{branchId}/bindings/{bindingId}/facts/{factId}/withdraw', 'withdraw')
                 ->whereNumber(['branchId', 'bindingId', 'factId'])->name('saas.admin.companies.ims-fee-review.withdraw');

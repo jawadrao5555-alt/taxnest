@@ -35,6 +35,9 @@ final class AdminImsFeeReviewController extends Controller
         $finding = $scope === null ? null
             : $evidence->currentFeeFinding($companyId, $outlet['key'], $taxpayer, $posId, 'retail_bill', now());
 
+        $activationAvailable = Schema::hasTable('pos_ims_fee_activations') && Schema::hasTable('pos_ims_checkout_decisions');
+        $activation = $activationAvailable ? DB::table('pos_ims_fee_activations')->where('company_id', $companyId)->first() : null;
+
         // Active status still comes from the current route. Withdrawal must
         // also survive a future start or a change of the production route.
         $utcNow = now()->utc()->format('Y-m-d H:i:s');
@@ -54,7 +57,7 @@ final class AdminImsFeeReviewController extends Controller
                 'fact.effective_until_utc', 'fact.authority_reference', 'fact.evidence_reference',
             ], 'finding_page');
 
-        return response()->view('saas-admin.ims-fee-review', compact('company', 'outlet', 'posId', 'scope', 'finding', 'withdrawable', 'utcNow'))
+        return response()->view('saas-admin.ims-fee-review', compact('company', 'outlet', 'posId', 'scope', 'finding', 'withdrawable', 'utcNow', 'activationAvailable', 'activation'))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -69,6 +72,21 @@ final class AdminImsFeeReviewController extends Controller
 
         return redirect()->route('saas.admin.companies.ims-fee-review', $companyId)
             ->with('success', 'Fee finding recorded. Only eligible future online sales can use this finding. IMS reporting stays independent.');
+    }
+
+    public function activation(Request $request, int $companyId, int $branchId, int $factId, Reviews $reviews): RedirectResponse
+    {
+        $this->authorizeReview();
+        abort_unless(Schema::hasTable('pos_ims_fee_activations') && Schema::hasTable('pos_ims_checkout_decisions'), 503);
+        $input = $request->validate([
+            'expected_scope_hash' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+            'action' => ['required', 'in:activate,stop'],
+            'confirm_outlet' => ['accepted'],
+        ]);
+        $reviews->setOnlineActivation($companyId, $branchId, $factId, $input['expected_scope_hash'], $input['action'] === 'activate');
+
+        return redirect()->route('saas.admin.companies.ims-fee-review', $companyId)
+            ->with('success', 'Outlet activation updated for future cloud checkout. Existing receipts and reporting are unchanged.');
     }
 
     public function withdraw(Request $request, int $companyId, int $branchId, int $bindingId, int $factId, Reviews $reviews): RedirectResponse

@@ -445,6 +445,25 @@ class PosReceiptOptionalControlsTest extends TestCase
         }
     }
 
+    public function test_thermal_reprints_keep_the_original_fee_total_and_fiscal_reference_after_policy_changes(): void
+    {
+        $company = Company::findOrFail($this->companyId);
+        foreach ([0, 1] as $fee) {
+            $bill = $this->bill($company, 'submitted');
+            $bill->fbr_service_charge = $fee;
+            $bill->total_amount = 580 + $fee;
+            foreach ([false, true] as $enabled) {
+                config(['pra_di_sandbox.reviewed_online_fee' => $enabled]);
+                foreach (['58mm', '80mm'] as $width) {
+                    $html = view('pos.receipts.receipt_'.$width, ['company' => $company, 'transaction' => $bill])->render();
+                    $this->assertSame($fee === 1, str_contains($html, 'FBR POS Fee:'));
+                    $this->assertStringContainsString($fee ? '581.00' : '580.00', $html);
+                    $this->assertStringContainsString('SYNTHETIC-FISCAL-2240', $html);
+                }
+            }
+        }
+    }
+
     public function test_design_previews_use_actual_renderers_without_saving_or_printing_and_reject_invalid_choices(): void
     {
         $company=Company::findOrFail($this->companyId);

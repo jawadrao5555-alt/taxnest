@@ -6805,6 +6805,7 @@ function restaurantPos() {
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
         async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false) {
+            if (payload.ims_fee_revision && payload.fbr_service_charge === 0) return false;
             if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
             if ((payload.items || []).some(item => item.type === 'deal')) return false;
             const bridge = window.nestposDesktop;

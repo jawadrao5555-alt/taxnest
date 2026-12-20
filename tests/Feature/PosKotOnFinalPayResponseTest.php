@@ -669,6 +669,13 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->assertDatabaseCount('pos_ims_checkout_decisions', 2);
         $this->assertSame(117.0, (float) $original->fresh()->total_amount);
         $this->assertSame(116.0, (float) $sales->first()->fresh()->total_amount);
+        try {
+            \App\Services\PosImsOnlineFee::assertOriginalRoute(\App\Models\Company::findOrFail($id),
+                $sales->first()->id, \App\Models\PosImsProfile::sole());
+            $this->fail('A new POS registration cannot replace the original.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $error) {
+            $this->assertSame(409, $error->getStatusCode());
+        }
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
@@ -692,6 +699,32 @@ class PosKotOnFinalPayResponseTest extends TestCase
         DB::table('pos_ims_registration_facts')->update(['effective_until_utc' => now()->utc()->subMinute()]);
         $this->pay($held, $user, ['fbr_service_charge' => 1])->assertOk();
         $this->assertDatabaseHas('pos_ims_checkout_decisions', ['finding' => 'unknown', 'fee_rupees' => 1]);
+    }
+
+    public function test_one_real_branch_requires_its_own_review_and_never_inherits_the_company_default(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        config(['pra_di_sandbox.reviewed_online_fee' => true]);
+        $company = \App\Models\Company::findOrFail($id);
+        $branch = DB::table('branches')->insertGetId(['company_id' => $id, 'name' => 'One', 'is_head_office' => true]);
+        $this->assertSame(1, \App\Services\PosImsOnlineFee::preview($company)['fee']);
+        // A distinct registration with separately reviewed evidence.
+        DB::table('pos_ims_profiles')->update(['production_pos_id' => '54323']);
+        $binding = DB::table('pos_ims_registration_bindings')->insertGetId([
+            'company_id' => $id, 'branch_id' => $branch, 'reviewed_by' => 103,
+            'scope_hash' => \App\Services\PosImsRegistrationEvidence::productionScopeHash($id, $branch, 'NTN:1112223', '54323'),
+            'evidence_reference' => 'vault:fictional-new-route', 'reviewed_at_utc' => now()->utc()->subDays(3),
+        ]);
+        $fact = (array) DB::table('pos_ims_registration_facts')->first();
+        unset($fact['id']);
+        DB::table('pos_ims_registration_facts')->insert(array_replace($fact, [
+            'binding_id' => $binding, 'evidence_reference' => 'vault:fictional-new-fact',
+        ]));
+        $this->assertSame(0, \App\Services\PosImsOnlineFee::preview($company)['fee']);
+        $held = $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
+        $this->pay($held, $user, ['fbr_service_charge' => 0])->assertOk();
+        $this->assertDatabaseHas('pos_ims_checkout_decisions', ['company_id' => $id, 'branch_id' => $branch,
+            'binding_id' => $binding, 'outlet_kind' => 'branch', 'fee_rupees' => 0]);
     }
 
     public function test_reviewed_fee_on_and_all_branches_do_not_turn_a_default_finding_into_a_branch_waiver(): void

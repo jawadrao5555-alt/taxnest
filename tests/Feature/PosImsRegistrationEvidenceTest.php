@@ -37,6 +37,66 @@ class PosImsRegistrationEvidenceTest extends TestCase
         $this->migration()->up();
     }
 
+    public function test_fee_setup_status_needs_a_single_exact_reviewed_production_registration(): void
+    {
+        $this->enableRevocations();
+        $this->travelTo(CarbonImmutable::parse('2026-12-04T00:00:00Z'));
+        $binding = $this->binding();
+        $this->record($binding, Evidence::TIER1_POS_FEE, false, ['effective_until_utc' => '2026-12-05 00:00:00']);
+        $company = (new \App\Models\Company)->forceFill(['id' => 1, 'fbr_sales_tax_registration_number' => '123456789']);
+        $profile = (new \App\Models\PosImsProfile)->forceFill([
+            'company_id' => 1, 'enabled' => true, 'environment' => 'production',
+            'production_confirmed_at' => now(), 'production_pos_id' => '203986',
+        ]);
+        $status = app(\App\Services\PosImsFeeSetupStatus::class);
+
+        $this->assertSame('not_verified', $status->forCompany($company, $profile), 'An ambiguous outlet must not display a waiver.');
+        DB::table('branches')->where('id', 2)->update(['is_active' => false]);
+        $this->assertSame('off', $status->forCompany($company, $profile));
+        $this->assertSame('not_verified', $status->forCompany($company, (clone $profile)->forceFill(['company_id' => 2])));
+        $this->assertSame('not_verified', $status->forCompany($company, (clone $profile)->forceFill(['production_pos_id' => '203987'])));
+        $this->assertSame('not_verified', $status->forCompany($company, (clone $profile)->forceFill(['environment' => 'sandbox'])));
+        $this->record($binding, Evidence::TIER1_POS_FEE, true, [
+            'effective_from_utc' => '2026-12-05 00:00:00', 'effective_until_utc' => '2026-12-06 00:00:00',
+        ]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-05T00:00:00Z'));
+        $this->assertSame('on', $status->forCompany($company, $profile));
+        $this->travelTo(CarbonImmutable::parse('2026-12-06T00:00:00Z'));
+        $this->assertSame('not_verified', $status->forCompany($company, $profile));
+    }
+
+    public function test_setup_and_checkout_preview_reject_impossible_fee_review_order(): void
+    {
+        $this->enableRevocations();
+        $this->travelTo(CarbonImmutable::parse('2026-12-04T00:00:00Z'));
+        DB::table('branches')->where('id', 2)->update(['is_active' => false]);
+        $binding = $this->binding();
+        $this->record($binding, Evidence::TIER1_POS_FEE, false, [
+            'reviewed_at_utc' => '2026-12-01 08:59:59',
+            'effective_until_utc' => '2026-12-05 00:00:00',
+        ]);
+        $company = (new \App\Models\Company)->forceFill(['id' => 1, 'fbr_sales_tax_registration_number' => '123456789']);
+        $profile = (new \App\Models\PosImsProfile)->forceFill([
+            'company_id' => 1, 'enabled' => true, 'environment' => 'production',
+            'production_confirmed_at' => now(), 'production_pos_id' => '203986',
+        ]);
+        $status = app(\App\Services\PosImsFeeSetupStatus::class);
+
+        $this->assertSame('not_verified', $status->forCompany($company, $profile));
+        $this->assertNull($this->feePreview());
+        $this->assertFalse($this->read()['tier1_pos_fee']);
+
+        $facts = DB::table('pos_ims_registration_facts')->where('binding_id', $binding);
+        $facts->update(['reviewed_at_utc' => '2026-12-03 01:00:00']);
+        $this->assertSame('not_verified', $status->forCompany($company, $profile));
+        $this->assertNull($this->feePreview());
+        $this->assertFalse($this->read()['tier1_pos_fee']);
+
+        $facts->update(['effective_from_utc' => '2026-12-03 01:00:00']);
+        $this->assertSame('off', $status->forCompany($company, $profile));
+        $this->assertSame(0, $this->feePreview()?->proposedRupees);
+    }
+
     private function migration(): object
     {
         return require database_path('migrations/2027_01_02_140000_create_pos_ims_registration_evidence.php');

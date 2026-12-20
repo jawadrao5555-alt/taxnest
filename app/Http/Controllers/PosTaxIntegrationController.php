@@ -37,7 +37,8 @@ class PosTaxIntegrationController extends Controller
         $savedCounter=$profile?->device_uid ? $devices->firstWhere('device_uid',$profile->device_uid) : null;
         $bindingProof=$profile && $this->hasStoredImsBinding($profile) && !$this->isImsBindingReadOnly($request)
             ? $this->imsBindingProof($request,$profile) : null;
-        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof'))->header('Cache-Control','no-store, private');
+        $feeReviewStatus = app(\App\Services\PosImsFeeSetupStatus::class)->forCompany($company, $profile);
+        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof','feeReviewStatus'))->header('Cache-Control','no-store, private');
     }
     private function hasStoredImsBinding(PosImsProfile $p): bool
     {

@@ -65,18 +65,50 @@ final class PosImsRegistrationEvidence
         string $finalizedSaleHash,
         DateTimeInterface $finalizedAt,
     ): ?PosImsFeeDecisionPreview {
-        if (! preg_match('/\A[a-f0-9]{64}\z/', $finalizedSaleHash)
-            || $finalizedAt > now()
-            || ! Schema::hasTable('pos_ims_registration_fact_revocations')) {
+        if (! preg_match('/\A[a-f0-9]{64}\z/', $finalizedSaleHash)) {
             return null;
         }
 
+        $fee = $this->currentFeeFinding($companyId, $branchId, $taxpayerIdentity, $posId, $invoiceScope, $finalizedAt);
+        if ($fee === null) {
+            return null;
+        }
+
+        $scope = self::productionScopeHash($companyId, $branchId, $taxpayerIdentity, $posId);
+        return new PosImsFeeDecisionPreview(
+            companyId: $companyId,
+            branchId: $branchId,
+            registrationScopeHash: $scope,
+            invoiceScope: $invoiceScope,
+            finalizedSaleHash: $finalizedSaleHash,
+            finalizedAtUtc: DateTimeImmutable::createFromInterface($finalizedAt)
+                ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
+            bindingRevisionId: $fee['binding_id'],
+            factRevisionId: $fee['fact_id'],
+            proposedRupees: $fee['applicable'] ? 1 : 0,
+        );
+    }
+
+    /** Read-only finding; not a fee quote and never an authorization to charge.
+     * @return array{binding_id: int, fact_id: int, applicable: bool}|null
+     */
+    public function currentFeeFinding(
+        int $companyId,
+        int $branchId,
+        string $taxpayerIdentity,
+        string $posId,
+        string $invoiceScope,
+        DateTimeInterface $asOf,
+    ): ?array {
+        if ($asOf > now() || ! Schema::hasTable('pos_ims_registration_fact_revocations')) {
+            return null;
+        }
         $scope = self::productionScopeHash($companyId, $branchId, $taxpayerIdentity, $posId);
         if ($scope === null) {
             return null;
         }
 
-        $fee = $this->reviewedRevisions($companyId, $branchId, $taxpayerIdentity, $posId, $invoiceScope, $finalizedAt, feeOnly: true)[self::TIER1_POS_FEE] ?? null;
+        $fee = $this->reviewedRevisions($companyId, $branchId, $taxpayerIdentity, $posId, $invoiceScope, $asOf, feeOnly: true)[self::TIER1_POS_FEE] ?? null;
         if ($fee === null) {
             return null;
         }
@@ -93,18 +125,7 @@ final class PosImsRegistrationEvidence
             }
         }
 
-        return new PosImsFeeDecisionPreview(
-            companyId: $companyId,
-            branchId: $branchId,
-            registrationScopeHash: $scope,
-            invoiceScope: $invoiceScope,
-            finalizedSaleHash: $finalizedSaleHash,
-            finalizedAtUtc: DateTimeImmutable::createFromInterface($finalizedAt)
-                ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
-            bindingRevisionId: $fee['binding_id'],
-            factRevisionId: $fee['fact_id'],
-            proposedRupees: $fee['applicable'] ? 1 : 0,
-        );
+        return $fee;
     }
 
     /** @return array<string, array{binding_id: int, fact_id: int, applicable: bool}> */
@@ -150,9 +171,8 @@ final class PosImsRegistrationEvidence
             // No precedence on overlap. Avoid case-insensitive cross-scope
             // matches on MariaDB and fallback to Unknown on malformed rows.
             if ($matches->count() !== 1 || $row->fact !== $fact || $row->invoice_scope !== $invoiceScope
-                // The writer only permits a prospective finding on an existing
-                // binding. Retain historical reads of imported rows, but never
-                // propose a new fee or exemption from impossible review order.
+                // Historical reads may include imported rows; a current fee
+                // finding must follow the prospective writer's review order.
                 || ($feeOnly && ($row->effective_until_utc === null
                     || $row->reviewed_at_utc < $binding->reviewed_at_utc
                     || $row->effective_from_utc < $row->reviewed_at_utc))

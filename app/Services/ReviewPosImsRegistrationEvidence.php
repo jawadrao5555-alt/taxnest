@@ -10,12 +10,33 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 /**
- * Append-only staff evidence ingestion. No HTTP/CLI, installer or checkout
- * entry point. This records a human review, never fetches or infers legal
+ * Append-only staff evidence ingestion for direct Super Admin review. No
+ * installer or checkout entry point. This records a human review, never fetches or infers legal
  * applicability and never publishes or changes a charge.
  */
 final class ReviewPosImsRegistrationEvidence
 {
+    /** Record the first binding and the retail fee finding atomically. */
+    public function recordRetailFee(int $companyId, int $branchId, array $evidence): int
+    {
+        $actorId = $this->requireDirectSuperAdmin();
+        $input = $this->validatedEvidence($evidence);
+        $evidence = array_replace($evidence, ['fact' => PosImsRegistrationEvidence::TIER1_POS_FEE, 'invoice_scope' => 'retail_bill']);
+
+        return DB::transaction(function () use ($companyId, $branchId, $input, $evidence, $actorId): int {
+            $this->lockReviewer($actorId);
+            $scope = $this->lockProductionScope($companyId, $branchId);
+            abort_unless(hash_equals($scope, $input['expected_scope_hash']), 409, 'The production registration changed after review.');
+            $bindingId = DB::table('pos_ims_registration_bindings')->where('company_id', $companyId)
+                ->where('branch_id', $branchId)->where('scope_hash', $scope)->lockForUpdate()->value('id');
+            if ($bindingId === null) {
+                $bindingId = $this->recordBinding($companyId, $branchId, $evidence);
+            }
+
+            return $this->recordFact($companyId, $branchId, (int) $bindingId, $evidence);
+        });
+    }
+
     public function recordBinding(int $companyId, int $branchId, array $evidence): int
     {
         $actorId = $this->requireDirectSuperAdmin();

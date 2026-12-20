@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "7a2d27a07a6c403db81100331a659a1251fdaa62",
-  "reason": "Pre-V3 follow-up. Customer announcements are reviewed separately after deployment. No APK publication, billing change or device activation."
+  "base": "bcbe6ef57a53a54c04c050d86ffab43358e39472",
+  "reason": "Defer public announcements pending separate review. Keep IMS reporting and outlet fee review separate. No checkout fee change, APK publication or device activation."
 }

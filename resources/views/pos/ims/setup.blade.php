@@ -4,6 +4,15 @@
 <h2>{{ $company->name }}</h2>
 <p><a class="button" href="{{ route('pos.tax-integrations.ims.report') }}">Match FBR Live report</a> Check multiple local acknowledgements without sending invoices again.</p>
 <p>IMS reporting: <strong>{{ $profile?->enabled ? 'Enabled' : 'Disabled' }}</strong> · Selected environment: <strong>{{ strtoupper($profile?->environment ?? 'sandbox') }}</strong></p>
+<section class="card" aria-labelledby="ims-fee-review-heading">
+    <h2 id="ims-fee-review-heading">FBR POS fee (Rs 1)</h2>
+    <p>Retail invoice fee review: <strong>{{ match($feeReviewStatus ?? 'not_verified') {
+        'on' => 'On · verified applicable',
+        'off' => 'Off · verified not applicable',
+        default => 'Not verified',
+    } }}</strong></p>
+    <p class="muted">This shows the reviewed registration status, not the current checkout charge. It does not change IMS reporting or any saved invoice.</p>
+</section>
 <section class="card"><form method="post" action="{{ route('pos.tax-integrations.ims.save') }}">@csrf
     @if($bindingProof)
     <input type="hidden" name="expected_ims_binding" value="{{ $bindingProof }}">

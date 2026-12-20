@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "d58f693069024e02100ec250db96b4ae9e474fe9",
-  "reason": "Scope local DI 0079 to electricity; defer public announcement until provider verification."
+  "base": "7a2d27a07a6c403db81100331a659a1251fdaa62",
+  "reason": "Keep FBR POS outlet fee review separate from IMS reporting. Checkout unchanged; defer public announcement."
 }

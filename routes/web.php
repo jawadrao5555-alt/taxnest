@@ -1726,6 +1726,14 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
             Route::post('/terms/{subscriptionId}/payments/{paymentId}/attest', 'attest')->whereNumber(['subscriptionId', 'paymentId'])->name('saas.admin.companies.package-receipts.attest');
             Route::post('/terms/{subscriptionId}/proofs/{proofId}', 'recover')->whereNumber(['subscriptionId', 'proofId'])->name('saas.admin.companies.package-receipts.recover');
         });
+    Route::prefix('companies/{companyId}/ims-fee-review')->where(['companyId' => '[0-9]+'])
+        ->controller(\App\Http\Controllers\SaasAdmin\AdminImsFeeReviewController::class)
+        ->group(function () {
+            Route::get('/', 'show')->name('saas.admin.companies.ims-fee-review');
+            Route::post('/outlets/{branchId}', 'record')->whereNumber('branchId')->name('saas.admin.companies.ims-fee-review.record');
+            Route::post('/outlets/{branchId}/bindings/{bindingId}/facts/{factId}/withdraw', 'withdraw')
+                ->whereNumber(['branchId', 'bindingId', 'factId'])->name('saas.admin.companies.ims-fee-review.withdraw');
+        });
     Route::prefix('companies/{companyId}/historical-federal-addon')
         ->where(['companyId' => '[0-9]+'])
         ->controller(\App\Http\Controllers\SaasAdmin\HistoricalPosFederalAddonController::class)

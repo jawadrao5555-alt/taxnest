@@ -1,5 +1,6 @@
 <x-admin-layout>
 @if($isSuperAdmin && $company->product_type === 'pos')
+<div class="px-6 pt-4"><a class="text-teal-500 underline" href="{{ route('saas.admin.companies.ims-fee-review', $company->id) }}">FBR POS fee review</a></div>
 <div class="px-6 pt-4"><a class="text-teal-500 underline" href="{{ route('saas.admin.local-bill-records', $company->id) }}">SaaS local bill records &amp; retention</a></div>
 @endif
 

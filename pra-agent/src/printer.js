@@ -133,6 +133,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
   return new Promise((resolve) => {
     let settled = false;
     let dispatched = false;
+    let driverAnswered = false;
     let win;
     let tmpFile = null;
     let timer;
@@ -155,7 +156,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
       // failure so a late load/driver callback cannot reuse the next job's DOM.
       if (win && (customPaper || !success)) { try { win.destroy(); } catch (e) {} }
       resolve({ success, error: error || null, ...(preSpool ? { preSpool: true } : {}),
-        ...(!success && dispatched && jobType === 'kot' ? { uncertain: true } : {}) });
+        ...(!success && dispatched && !driverAnswered && jobType === 'kot' ? { uncertain: true } : {}) });
     };
 
     try {
@@ -236,6 +237,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
               ...(pageSize ? { pageSize } : { usePrinterDefaultPageSize: true }),
             },
             (ok, failureReason) => {
+              driverAnswered = true;
               clearTimeout(timer);
               done(!!ok, ok ? null : (failureReason || 'print failed'));
             }

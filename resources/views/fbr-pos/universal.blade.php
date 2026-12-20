@@ -1824,7 +1824,7 @@ window.addEventListener('popstate', function() {
          Provisional save is now a SEPARATE button + F9 shortcut
          in the right sidebar (no modal, no checkbox, no key conflict).
          ═══════════════════════════════════════════════════════════════ -->
-    <div x-show="showPayModal" x-cloak x-transition.opacity x-effect="if (showPayModal) { submitting = false; saveAsProvisional = false; payMethodIndex = 0; cashReceived = ''; payPrintReceipt = billPrintDefault(); } else if (!submitting) { payPrintReceipt = billPrintDefault(); }" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showPayModal = false">
+    <div x-show="showPayModal" x-cloak x-transition.opacity x-effect="if (showPayModal) { saveAsProvisional = false; payMethodIndex = 0; cashReceived = ''; payPrintReceipt = billPrintDefault(); } else if (!submitting) { payPrintReceipt = billPrintDefault(); }" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showPayModal = false">
         <div role="dialog" aria-labelledby="tn-payment-title" class="tn-checkout-panel bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" x-transition.scale.90>
             <div class="tn-checkout-summary p-5 text-center border-b border-gray-100 dark:border-gray-800">
                 <div class="tn-checkout-heading">
@@ -7138,7 +7138,11 @@ function restaurantPos() {
             if (e.key === 'F6') { e.preventDefault(); if (this.cart.length > 0) { this.enterCartMode('last'); this.mobileView = 'cart'; } return; }
             // F7 → Quick Type (was customer-phone-focus, moved to Alt+P)
             if (e.key === 'F7') { e.preventDefault(); this.openQuickType(); return; }
-            if (e.key === 'F8') { e.preventDefault(); if (this.cart.length) { this.submitting = false; this.showPayModal = true; } return; }
+            if (e.key === 'F8') {
+                e.preventDefault();
+                if (!e.repeat && !this.submitting && !this.showPayModal && this.cart.length) this.showPayModal = true;
+                return;
+            }
             // F9 → Save Provisional (was Quick Type, moved to F7)
             if (e.key === 'F9') { e.preventDefault(); this.saveProvisionalDirect(); return; }
             // Alt+P → focus customer phone (was F7)
@@ -7310,6 +7314,19 @@ function restaurantPos() {
             // swallowed by the qty-input block below.
             // ═══════════════════════════════════════════════════════════════
             if (this.showPayModal) {
+                // The modal can open with focus still in the background search field.
+                // Only controls inside this checkout take precedence over its shortcuts.
+                if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+                const panel = e.target?.closest?.('.tn-checkout-panel');
+                if (this.submitting) {
+                    if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                    return;
+                }
+                if (panel && e.key === 'Enter' && e.target.closest('button, a[href], [role="button"]')) {
+                    // Let the browser activate the focused control exactly once.
+                    if (e.repeat) e.preventDefault();
+                    return;
+                }
                 // Cash-received input guard: digits must TYPE (not fire 1/2 payments).
                 // Enter = confirm CASH payment; Esc = blur.
                 if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-cash-input')) {
@@ -7317,9 +7334,24 @@ function restaurantPos() {
                     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
                     return;
                 }
-                // Arrow keys move the payment-method highlight (Cash <-> Card); Enter confirms it.
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')   { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 0; return; }
-                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 1; return; }
+                if (panel && (e.target.matches('input, textarea, select') || e.target.isContentEditable)) {
+                    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
+                    return;
+                }
+                if (e.repeat && ['Enter', '1', '2', '3', 'p', 'P'].includes(e.key)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
+                // Move focus with the highlight so ArrowRight then Enter always pays by card.
+                if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(e.key)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const card = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+                    this.payMethodIndex = card ? 1 : 0;
+                    panel?.querySelector(card ? '.tn-tender-card' : '.tn-tender-cash')?.focus();
+                    return;
+                }
                 // Number keys jump straight to that method AND fire it (fast path for power cashiers).
                 if (e.key === '1') { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 0; this.processPayment('cash'); return; }
                 if (e.key === '2') { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 1; this.processPayment('card'); return; }
@@ -7328,7 +7360,13 @@ function restaurantPos() {
                 // GUIDED FLOW (opt-in): P = save as Provisional (local).
                 if (this.guidedFlow && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); e.stopPropagation(); this.saveProvisionalDirect(); return; }
                 // Enter confirms the CURRENTLY-HIGHLIGHTED method (Cash by default).
-                if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); e.stopPropagation(); this.processPayment(this.payMethodIndex === 1 ? 'card' : 'cash'); return; }
+                if (e.key === 'Enter' && !e.repeat) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (this.payMethodIndex === 2) this.payUdhaar();
+                    else this.processPayment(this.payMethodIndex === 1 ? 'card' : 'cash');
+                    return;
+                }
                 if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.showPayModal = false; return; }
                 return;
             }
@@ -7378,7 +7416,7 @@ function restaurantPos() {
                     e.target.blur();
                     // GUIDED FLOW (opt-in): Enter from the qty input advances Cart → Bill.
                     // Without this, Enter only blurs and the guided chain stalls at the cart.
-                    if (this.guidedFlow && !e.repeat && this.cart.length) { this.flowStep = 'finish'; this.showPayModal = true; }
+                    if (this.guidedFlow && !this.submitting && !e.repeat && this.cart.length) { this.flowStep = 'finish'; this.showPayModal = true; }
                     return;
                 }
                 // Cart shortcuts still work while a qty input has focus.
@@ -7492,7 +7530,7 @@ function restaurantPos() {
             if (e.key === '-' && ci >= 0) { this.updateQty(ci, -1); this.animateQty(ci); return; }
             if (e.key === 'Delete' && ci >= 0) { this.removeFromCart(ci); this.fixCartIndex(); return; }
             if ((e.key === 't' || e.key === 'T') && ci >= 0) { this.toggleItemTax(ci); return; }
-            if (e.key === 'Enter' && this.cart.length) { if (this.guidedFlow) this.flowStep = 'finish'; this.showPayModal = true; return; }
+            if (e.key === 'Enter' && !this.submitting && !e.repeat && this.cart.length) { if (this.guidedFlow) this.flowStep = 'finish'; this.showPayModal = true; return; }
             if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
                 this.cartMode = false; this.activeCartIndex = -1;
                 this.searchQuery += e.key; this.$refs.searchInput?.focus();

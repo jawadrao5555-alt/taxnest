@@ -30,7 +30,7 @@
         [
             'name' => \App\Support\NestErps::LABEL, 'shortName' => 'ERP', 'url' => route('erps.landing'),
             'summary' => 'Hospital, laboratory, pharmacy and school management workflows within ERP.',
-            'audience' => 'Clinics, hospitals, laboratories, pharmacies and schools.',
+            'audience' => 'Clinics, hospitals, laboratories and pharmacies; schools through the School ERP workspace.',
             'workflow' => 'Explore Healthcare and School workspaces, including patient, pharmacy and accounts workflows or student records, attendance and fees. Registration and modules depend on package and availability.',
             'pricing' => route('erps.landing'),
         ],

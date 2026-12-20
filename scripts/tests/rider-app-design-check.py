@@ -66,6 +66,8 @@ class RiderDeliveryDesign(unittest.TestCase):
                    for folder in ("values", "values-en")]
         for name in ("phone_prefix", "address_prefix", "delivered_btn", "navigate_btn", "delivery_cash_due",
                      "delivery_collection", "delivery_no_cash", "delivery_amount_unavailable", "delivery_cash_received",
+                     "delivery_retry_gps", "delivery_waiting_sync", "delivery_gps_rejected",
+                     "delivery_saved_amount", "delivery_gps_review",
                      "delivery_cash_hint", "delivery_cash_invalid", "amount_fmt", "delivered_confirm_msg"):
             urdu, english = [locale[name] for locale in strings]
             self.assertRegex(urdu, r"[\u0600-\u06ff]")

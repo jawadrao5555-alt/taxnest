@@ -26,7 +26,8 @@ import org.json.JSONObject
  *   }
  *
  * Duplicate success is a normal 2xx response. Permanent assignment/validation
- * errors are removed; gps_not_synced and network/server errors stay for retry.
+ * errors are removed. A rejected GPS fix stays for explicit rider review.
+ * gps_not_synced and network/server errors stay eligible for automatic retry.
  */
 object DeliveryOutbox {
 
@@ -53,6 +54,19 @@ object DeliveryOutbox {
     fun peek(c: Context, token: String? = Prefs.token(c)): JSONArray = synchronized(Prefs.sessionLock) {
         if (token == null || token != Prefs.token(c)) JSONArray()
         else load(c)?.pending(owner(token)) ?: JSONArray()
+    }
+
+    fun rejectGps(c: Context, token: String, entry: JSONObject, reason: String) =
+        update(c, token) { it.rejectGps(owner(token), entry, reason) }
+
+    fun recapture(c: Context, token: String, rejected: JSONObject, replacement: JSONObject) =
+        update(c, token) { it.recapture(owner(token), rejected, replacement, System.currentTimeMillis()) }
+
+    // Keep paused events visible to /me reconciliation and the rider, but
+    // exclude them from both network retries and WorkManager back-off.
+    fun retryable(c: Context, token: String): JSONArray = synchronized(Prefs.sessionLock) {
+        if (token != Prefs.token(c)) JSONArray()
+        else load(c)?.retryable(owner(token)) ?: JSONArray()
     }
 
     fun remove(c: Context, token: String, entry: JSONObject) =

@@ -90,11 +90,13 @@ class MainActivity : AppCompatActivity() {
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             // Ignore fixes with terrible accuracy (same threshold as TrackingService).
-            if (location.hasAccuracy() && location.accuracy > 150f) return
+            if (!location.hasAccuracy() || location.accuracy !in 0f..150f ||
+                System.currentTimeMillis() - location.time !in 0L..120_000L ||
+                location.time <= (lastRiderCapturedAtMs ?: 0L)) return
             lastRiderLat = location.latitude
             lastRiderLng = location.longitude
-            lastRiderAccM = if (location.hasAccuracy()) location.accuracy else null
-            lastRiderCapturedAtMs = location.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+            lastRiderAccM = location.accuracy
+            lastRiderCapturedAtMs = location.time
             // Refresh card proximity chips on the main thread.
             ui.post { refreshProximityChips() }
         }
@@ -336,12 +338,7 @@ class MainActivity : AppCompatActivity() {
             // Seed from last known fix so chips are populated immediately on open.
             val seed = try { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) } catch (e: Exception) { null }
                 ?: try { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) } catch (e: Exception) { null }
-            if (seed != null && (!seed.hasAccuracy() || seed.accuracy <= 150f)) {
-                lastRiderLat = seed.latitude
-                lastRiderLng = seed.longitude
-                lastRiderAccM = if (seed.hasAccuracy()) seed.accuracy else null
-                refreshProximityChips()
-            }
+            if (seed != null) gpsListener.onLocationChanged(seed)
         } catch (e: Exception) {}
     }
 
@@ -547,10 +544,13 @@ class MainActivity : AppCompatActivity() {
     // ── UI state ───────────────────────────────────────────────────────────
 
     private fun renderState() {
+        refreshDeliveryActions()
         // Reuse the duty service's fix for foreground proximity UI rather than
         // registering a second location listener while tracking is active.
         TrackingService.latestFix()?.let { fix ->
-            if (fix.capturedAtMs > (lastRiderCapturedAtMs ?: 0L)) {
+            if (fix.capturedAtMs > (lastRiderCapturedAtMs ?: 0L) &&
+                System.currentTimeMillis() - fix.capturedAtMs in 0L..120_000L &&
+                fix.accuracyM != null && fix.accuracyM in 0f..150f) {
                 lastRiderLat = fix.lat
                 lastRiderLng = fix.lng
                 lastRiderAccM = fix.accuracyM
@@ -668,7 +668,7 @@ class MainActivity : AppCompatActivity() {
             summaryText.text = getString(R.string.open_deliveries, deliveries) + "\n" +
                 getString(R.string.khata_owed, String.format(Locale.US, "%,.0f", khata))
             renderState()
-            updateDeliveriesList(deliveriesArr)
+            updateDeliveriesList(deliveriesArr, expectedToken)
         }
     }
 
@@ -725,7 +725,77 @@ class MainActivity : AppCompatActivity() {
      * Rebuilds the deliveries list from the JSONArray returned by /me.
      * Must be called on the main thread.
      */
-    private fun updateDeliveriesList(arr: JSONArray) {
+    private var cardsToken: String? = null
+    private val deliveryCards = mutableMapOf<String, Pair<JSONObject, Button>>()
+
+    private fun deliveryKey(item: JSONObject) = DeliveryAssignmentSafety.identity(
+        item.optInt("id").toString(), item.optString("assignment_revision")
+    )
+
+    // A background drain can pause a collection while its card is on screen.
+    // Until /me refreshes the card, never reopen a payment form on a queued tap.
+    private fun refreshDeliveryActions() {
+        val token = cardsToken ?: return
+        if (deliveryCards.isEmpty() || Prefs.token(this) != token) return
+        val pending = DeliveryOutbox.peek(this, token)
+        for (i in 0 until pending.length()) {
+            val saved = pending.getJSONObject(i)
+            val key = DeliveryAssignmentSafety.identity(
+                saved.optInt("txn_id").toString(), saved.optString("assignment_revision")
+            )
+            val (item, btn) = deliveryCards[key] ?: continue
+            val paused = saved.has("gps_rejection")
+            btn.isEnabled = paused
+            btn.setText(if (paused) R.string.delivery_retry_gps else R.string.delivery_waiting_sync)
+            btn.setOnClickListener {
+                if (paused && Prefs.token(this) == token) reviewRejectedGps(item, btn, saved, token)
+            }
+        }
+    }
+
+    private fun reviewRejectedGps(item: JSONObject, btn: Button, saved: JSONObject, token: String) {
+        val bill = previewValue(item, "invoice_number").orEmpty().ifBlank { "#" + item.optInt("id") }
+        val amount = saved.optString("received_amount").takeIf { it.isNotBlank() }
+        val message = buildList {
+            add(bill)
+            if (saved.optString("gps_rejection") == "too_far") add(getString(R.string.delivery_too_far))
+            if (amount != null) add(getString(R.string.delivery_saved_amount, amount))
+            add(getString(R.string.delivery_gps_review))
+        }.joinToString("\n\n")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.delivery_gps_rejected)
+            .setMessage(message)
+            .setNegativeButton(R.string.delivered_no, null)
+            .setPositiveButton(R.string.delivery_retry_gps) { _, _ ->
+                submitDelivery(item, btn, saved.optString("place_type"), saved.optString("place_label"),
+                    DestinationMeta.from(item), amount, token, saved)
+            }.show()
+
+        // A stationary rider may not trigger the normal distance-based listener.
+        // This one-shot only refreshes the fix. It cannot confirm a delivery.
+        val signal = androidx.core.os.CancellationSignal()
+        dialog.setOnDismissListener { signal.cancel() }
+        try {
+            val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return
+            val provider = if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER))
+                LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
+            androidx.core.location.LocationManagerCompat.getCurrentLocation(
+                lm, provider, signal, ContextCompat.getMainExecutor(this)
+            ) { location ->
+                if (dialog.isShowing && location != null && Prefs.token(this) == token) {
+                    gpsListener.onLocationChanged(location)
+                }
+            }
+        } catch (_: SecurityException) {
+            showMsg(getString(R.string.delivery_gps_waiting))
+        } catch (_: IllegalArgumentException) {
+            showMsg(getString(R.string.delivery_gps_waiting))
+        }
+    }
+
+    private fun updateDeliveriesList(arr: JSONArray, expectedToken: String) {
+        cardsToken = expectedToken
+        deliveryCards.clear()
         // This increment invalidates any response started by the old cards,
         // even when an id/revision pair happens to appear in both payloads.
         billPreviewSafety.replaceCards(currentPreviewAssignments(arr))
@@ -808,7 +878,10 @@ class MainActivity : AppCompatActivity() {
             val previewBtn = row.findViewById<Button>(R.id.billPreviewBtn)
             if (status == "assigned" || status == "dispatched") {
                 deliveredBtn.visibility = View.VISIBLE
-                deliveredBtn.setOnClickListener { showDeliveryConfirmDialog(item, deliveredBtn) }
+                deliveryCards[deliveryKey(item)] = item to deliveredBtn
+                deliveredBtn.setOnClickListener {
+                    if (Prefs.token(this) == expectedToken) showDeliveryConfirmDialog(item, deliveredBtn, expectedToken)
+                }
                 previewBtn.visibility = View.VISIBLE
                 previewBtn.setOnClickListener { loadBillPreview(item, previewBtn) }
             } else {
@@ -818,6 +891,7 @@ class MainActivity : AppCompatActivity() {
 
             deliveriesContainer.addView(row)
         }
+        refreshDeliveryActions()
         // Off duty there is no TrackingService fix source, so keep the
         // foreground-only low-rate listener only while cards need it.
         if (!Prefs.duty(this)) startProximityGps() else stopProximityGps()
@@ -1102,7 +1176,7 @@ class MainActivity : AppCompatActivity() {
      * — captures current GPS position as evidence
      * Replaces the old simple confirm dialog.
      */
-    private fun showDeliveryConfirmDialog(item: JSONObject, btn: Button) {
+    private fun showDeliveryConfirmDialog(item: JSONObject, btn: Button, token: String) {
         val billNo = previewValue(item, "invoice_number").orEmpty().ifBlank { "#${item.optInt("id")}" }
         val customer = previewValue(item, "customer_name").orEmpty().ifBlank { getString(R.string.unknown_customer) }
         val meta = DestinationMeta.from(item)
@@ -1160,7 +1234,7 @@ class MainActivity : AppCompatActivity() {
                     showMsg(getString(R.string.delivery_cash_invalid))
                     return@setPositiveButton
                 }
-                submitDelivery(item, btn, placeType, label, meta, cash?.toPlainString())
+                submitDelivery(item, btn, placeType, label, meta, cash?.toPlainString(), token)
             }
             .setNegativeButton(R.string.delivered_no, null)
             .show()
@@ -1179,8 +1253,16 @@ class MainActivity : AppCompatActivity() {
         placeType: String,
         placeLabel: String,
         meta: DestinationMeta,
-        receivedAmount: String?
+        receivedAmount: String?,
+        token: String,
+        rejected: JSONObject? = null
     ) {
+        if (Prefs.token(this) != token || cardsToken != token) return
+        if (deliveryKey(item) !in DeliveryAssignmentSafety.currentAssignments(currentDeliveries)) {
+            showMsg(getString(R.string.delivered_gone))
+            refreshMe()
+            return
+        }
         val txnId = item.optInt("id")
         val clientEventId = UUID.randomUUID().toString()
 
@@ -1189,8 +1271,11 @@ class MainActivity : AppCompatActivity() {
         val capLng = lastRiderLng
         val capAcc = lastRiderAccM
         val capAt = lastRiderCapturedAtMs
-        val gpsIsFresh = capAt != null && System.currentTimeMillis() - capAt in 0..120_000
-        if (capLat == null || capLng == null || capAcc == null || capAcc > 150f || !gpsIsFresh) {
+        val now = System.currentTimeMillis()
+        val previous = rejected?.optLong("captured_at") ?: 0L
+        if (capLat == null || capLat !in 22.8..37.5 || capLng == null || capLng !in 60.4..77.6 ||
+            capAcc == null || capAcc !in 0f..150f || capAt == null || now - capAt !in 0L..120_000L ||
+            (previous <= now && capAt <= previous)) {
             btn.isEnabled = true
             showMsg(getString(R.string.delivery_gps_waiting))
             return
@@ -1210,8 +1295,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Persist to outbox BEFORE network call.
-        val token = Prefs.token(this) ?: return
-        if (!DeliveryOutbox.enqueue(this, token, entry)) {
+        val saved = if (rejected == null) DeliveryOutbox.enqueue(this, token, entry)
+            else DeliveryOutbox.recapture(this, token, rejected, entry)
+        if (!saved) {
             // A second confirmation cannot replace an unresolved collection.
             OutboxWorker.schedule(this)
             btn.isEnabled = true
@@ -1219,6 +1305,12 @@ class MainActivity : AppCompatActivity() {
             refreshMe()
             return
         }
+        // The same on-duty fix must also reach the normal tracking batch.
+        if (rejected != null && Prefs.duty(this) && Prefs.token(this) == token &&
+            TrackingService.latestFix()?.capturedAtMs != capAt) {
+            PointQueue.add(this, capLat, capLng, capAcc.toInt(), capturedAtMs = capAt)
+        }
+        refreshDeliveryActions()
         // Schedule WorkManager retry in case this attempt fails.
         OutboxWorker.schedule(this)
 
@@ -1227,7 +1319,18 @@ class MainActivity : AppCompatActivity() {
             val payload = OutboxDrain.buildDeliveryPayload(entry)
             val (code, body) = ApiClient.post("/deliveries/$txnId/delivered", payload, token)
             if (Prefs.token(this) != token) return@thread
+            val gpsError = DeliveryEvents.gpsRejection(code, body)
             when {
+                gpsError != null -> {
+                    val paused = DeliveryOutbox.rejectGps(this, token, entry, gpsError)
+                    runOnUiThread {
+                        if (Prefs.token(this) != token) return@runOnUiThread
+                        refreshDeliveryActions()
+                        if (paused) showMsg(getString(if (gpsError == "too_far")
+                            R.string.delivery_too_far else R.string.delivery_gps_rejected))
+                    }
+                    refreshMe()
+                }
                 code in 200..299 -> {
                     // Remove from outbox — delivered successfully.
                     if (!DeliveryOutbox.remove(this, token, entry)) {
@@ -1243,7 +1346,7 @@ class MainActivity : AppCompatActivity() {
                     // Completion GPS is valid but its location batch has not
                     // reached the server yet. Keep the exact event for retry.
                     runOnUiThread {
-                        btn.isEnabled = true
+                        refreshDeliveryActions()
                         showMsg(getString(R.string.delivered_queued))
                     }
                 }
@@ -1274,35 +1377,22 @@ class MainActivity : AppCompatActivity() {
                         refreshMe()
                         return@thread
                     }
+                    refreshMe()
                     runOnUiThread {
-                        btn.isEnabled = true
                         showMsg(body?.optString("message")?.ifBlank { null } ?: getString(R.string.plan_locked))
                     }
                 }
                 code == 422 -> {
-                    // This captured event cannot become valid later. Remove it
-                    // so the rider can try again with a fresh fix/place.
-                    if (!DeliveryOutbox.remove(this, token, entry)) {
-                        refreshMe()
-                        return@thread
+                    // Non-location validation failed. Reload the authoritative bill.
+                    if (DeliveryOutbox.remove(this, token, entry)) {
+                        runOnUiThread { showMsg(getString(R.string.delivered_failed)) }
                     }
-                    val error = body?.optString("error")
-                    runOnUiThread {
-                        btn.isEnabled = true
-                        showMsg(
-                            when (error) {
-                                "too_far" -> getString(R.string.delivery_too_far)
-                                "stale_gps", "gps_mismatch", "bad_gps_time" ->
-                                    getString(R.string.delivery_gps_waiting)
-                                else -> getString(R.string.delivered_failed)
-                            }
-                        )
-                    }
+                    refreshMe()
                 }
                 else -> {
                     // Offline / transient failure — entry stays in outbox, WorkManager retries.
                     runOnUiThread {
-                        btn.isEnabled = true
+                        refreshDeliveryActions()
                         showMsg(getString(R.string.delivered_queued))
                     }
                 }

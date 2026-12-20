@@ -15,7 +15,8 @@ import org.json.JSONObject
  *  - 2xx → confirmed, remove from outbox.
  *  - 404/410 → bill is gone or no longer assigned, remove.
  *  - 409 gps_not_synced → location upload has not reached the server yet, retry.
- *  - Other 409 and all 422 → permanent revision/evidence rejection, remove.
+ *  - 422 GPS rejection → pause for explicit recapture with the original collection.
+ *  - Other 409 and 422 → permanent revision/validation failure, remove.
  *  - 401 → token gone, do not retry.
  *  - Everything else (network error, 5xx) → leave in outbox for retry.
  */
@@ -24,7 +25,7 @@ object OutboxDrain {
     fun drainBlocking(context: Context) {
         val c = context.applicationContext
         val token = Prefs.token(c) ?: return
-        val pending = DeliveryOutbox.peek(c, token)
+        val pending = DeliveryOutbox.retryable(c, token)
         for (i in 0 until pending.length()) {
             val entry = pending.optJSONObject(i) ?: continue
             val txnId = entry.optInt("txn_id", -1)
@@ -40,7 +41,9 @@ object OutboxDrain {
                 payload,
                 token
             )
+            val gpsError = DeliveryEvents.gpsRejection(code, body)
             when {
+                gpsError != null -> DeliveryOutbox.rejectGps(c, token, entry, gpsError)
                 code in 200..299 -> {
                     // Success — remove from outbox.
                     DeliveryOutbox.remove(c, token, entry)

@@ -63,6 +63,46 @@ test('DI HTML 503 releases busy state and prompts status check without a second 
     assert.match(message,/503.*Check the invoice status/);
 });
 
+const invoice = read('resources/views/invoice/show.blade.php');
+function invoiceFunction(name) {
+    const start = invoice.indexOf('function ' + name + '(');
+    assert.notEqual(start, -1);
+    return invoice.slice(start, invoice.indexOf('\n}', start) + 2);
+}
+
+test('DI demo and pending responses reset the same dialog without leaking verification actions',()=>{
+    const markup = invoice.slice(invoice.indexOf('id="fbrPendingModal"'), invoice.indexOf('id="fbrErrorToast"'));
+    const nodes = Object.fromEntries([...markup.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,{style:{}}]));
+    const document = {getElementById:id=>nodes[id], body:{style:{}}};
+    const respond = runInNewContext(invoiceFunction('showFbrPending') + '\n' + invoiceFunction('handleFbrResponse') +
+        '\nhandleFbrResponse', {document,window:{},requestAnimationFrame:cb=>cb()});
+    assert.match(markup, /id="fbrDemoHeading"[^>]*hidden[^>]*>[\s\S]*?Demo only/);
+    assert.match(markup, /<a id="pendingPortal" href="https:\/\/e\.fbr\.gov\.pk"/);
+    for (const demo of [true, false, true]) {
+        respond({status:demo?'simulated':'pending_verification'});
+        assert.equal(nodes.fbrPendingModal.style.display,'flex');
+        assert.equal(nodes.fbrDemoHeading.hidden,!demo);
+        for (const id of ['fbrPendingHeading','pendingGuidance','pendingPortal']) assert.equal(nodes[id].hidden,demo);
+        assert.match(nodes.pendingMessage.textContent, demo ? /No regulator acceptance/ : /verify on FBR portal/);
+    }
+});
+
+test('DI status refresh only shows submission success for a numbered production acceptance',async()=>{
+    for (const [state,environment,number,expected] of [
+        ['simulated','production',null,0], ['verification_required','production','old',0],
+        ['accepted','sandbox','test',0], ['accepted','production',null,0], ['accepted','production','original',1],
+    ]) {
+        let notifications=0;
+        const refresh = runInNewContext('async ' + invoiceFunction('smartRefreshInvoiceStatus') + '\nsmartRefreshInvoiceStatus',{
+            fetch:async()=>({ok:true,json:async()=>({fiscal_submission_state:state,
+                fiscal_submission_environment:environment,fbr_invoice_number:number})}),
+            patchStatusBadge(){},patchActionButtons(){},showSuccessToast(){notifications++;},
+        });
+        await refresh();
+        assert.equal(notifications,expected,state + ' ' + environment);
+    }
+});
+
 test('PRA numeric zero remains visible on both cash and card labels',()=>{
     const view=read('resources/views/pos/universal.blade.php');
     const labels=[...view.matchAll(/x-text="([^"]*tax_colon[^"]*taxRules\[[^"]+)"/g)];

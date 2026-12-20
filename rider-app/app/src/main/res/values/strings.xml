@@ -136,6 +136,11 @@
     <string name="confirm_label_hint">جگہ کا نام (اختیاری، مثلاً: گیٹ نمبر ۲)</string>
     <string name="confirm_label_too_long">نام زیادہ سے زیادہ ۸۰ حروف کا ہونا چاہیے</string>
     <string name="delivered_queued">انٹرنیٹ نہیں — ڈیلیوری محفوظ کر لی گئی، بھیجی جائے گی</string>
+    <string name="delivery_retry_gps">تازہ لوکیشن سے تصدیق کریں</string>
+    <string name="delivery_waiting_sync">سنک کا انتظار ہے</string>
+    <string name="delivery_gps_rejected">لوکیشن قبول نہیں ہوئی</string>
+    <string name="delivery_saved_amount">محفوظ شدہ وصولی: %1$s روپے</string>
+    <string name="delivery_gps_review">ڈیلیوری کی اصل تفصیل محفوظ ہے۔ دوبارہ رقم وصول نہ کریں۔ سامان حوالے کرنے کے بعد اسی پتے پر تازہ لوکیشن سے تصدیق کریں۔</string>
     <string name="delivery_gps_waiting">تازہ اور درست جی پی ایس لوکیشن کا انتظار ہے۔ یہ اسکرین کھلی رکھیں اور دوبارہ کوشش کریں۔</string>
     <string name="delivery_too_far">آپ ابھی محفوظ ڈیلیوری جگہ کے کافی قریب نہیں ہیں۔</string>
     <string name="delivery_cash_received">وصول شدہ رقم (روپے)</string>

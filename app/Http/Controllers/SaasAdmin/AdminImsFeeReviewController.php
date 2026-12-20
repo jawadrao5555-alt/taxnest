@@ -3,7 +3,8 @@
 namespace App\Http\Controllers\SaasAdmin;
 
 use App\Http\Controllers\Controller;
-use App\Models\{AdminUser, Company, PosImsProfile};
+use App\Models\{AdminUser, Company};
+use App\Services\PosImsFeePreference;
 use App\Services\{PosImsRegistrationEvidence as Evidence, ReviewPosImsRegistrationEvidence as Reviews};
 use Illuminate\Http\{RedirectResponse, Request, Response};
 use Illuminate\Support\Facades\{DB, Schema};
@@ -19,24 +20,21 @@ final class AdminImsFeeReviewController extends Controller
         }
     }
 
-    public function show(int $companyId, Evidence $evidence): Response
+    public function selectCompany(Request $request): RedirectResponse
+    {
+        $this->authorizeReview();
+        $selection = $request->validate(['company_id' => ['required', 'integer', 'min:1']]);
+
+        return redirect()->route('saas.admin.companies.ims-fee-review', $selection['company_id']);
+    }
+
+    public function show(int $companyId): Response
     {
         $this->authorizeReview();
         $company = Company::where('product_type', 'pos')->findOrFail($companyId);
-        $profiles = PosImsProfile::where('company_id', $companyId)->limit(2)->get();
-        $profile = $profiles->count() === 1 ? $profiles->first() : null;
-        $outlet = \App\Services\PosImsOutlet::inventory($companyId);
-        $posId = (string) ($profile?->production_pos_id ?? '');
-        $strn = (string) ($company->fbr_sales_tax_registration_number ?? '');
-        $taxpayer = $strn !== '' ? 'STRN:'.$strn : 'NTN:'.($company->ntn ?? '');
-        $scope = $outlet['key'] !== null && $profile?->enabled && $profile->environment === 'production'
-            && $profile->production_confirmed_at && $company->status === 'approved' && $company->company_status === 'active'
-            ? Evidence::productionScopeHash($companyId, $outlet['key'], $taxpayer, $posId) : null;
-        $finding = $scope === null ? null
-            : $evidence->currentFeeFinding($companyId, $outlet['key'], $taxpayer, $posId, 'retail_bill', now());
-
-        $activationAvailable = Schema::hasTable('pos_ims_fee_activations') && Schema::hasTable('pos_ims_checkout_decisions');
-        $activation = $activationAvailable ? DB::table('pos_ims_fee_activations')->where('company_id', $companyId)->first() : null;
+        $companies = Company::where('product_type', 'pos')->orderBy('id')->get(
+            Schema::hasColumn('companies', 'name') ? ['id', 'name'] : ['id']);
+        $preference = PosImsFeePreference::describe($company);
 
         // Active status still comes from the current route. Withdrawal must
         // also survive a future start or a change of the production route.
@@ -57,7 +55,7 @@ final class AdminImsFeeReviewController extends Controller
                 'fact.effective_until_utc', 'fact.authority_reference', 'fact.evidence_reference',
             ], 'finding_page');
 
-        return response()->view('saas-admin.ims-fee-review', compact('company', 'outlet', 'posId', 'scope', 'finding', 'withdrawable', 'utcNow', 'activationAvailable', 'activation'))
+        return response()->view('saas-admin.ims-fee-review', compact('company', 'companies', 'withdrawable', 'utcNow') + $preference)
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -74,18 +72,10 @@ final class AdminImsFeeReviewController extends Controller
             ->with('success', 'Fee finding recorded. Only eligible future online sales can use this finding. IMS reporting stays independent.');
     }
 
-    public function activation(Request $request, int $companyId, int $branchId, int $factId, Reviews $reviews): RedirectResponse
+    public function activation(Request $request, int $companyId, int $branchId, int $factId): RedirectResponse
     {
         $this->authorizeReview();
-        abort_unless(Schema::hasTable('pos_ims_fee_activations') && Schema::hasTable('pos_ims_checkout_decisions'), 503);
-        $input = $request->validate([
-            'expected_scope_hash' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
-            'action' => ['required', 'in:activate,stop'],
-            'confirm_outlet' => ['accepted'],
-            'production_pos_id' => ['required', 'string', 'max:64'],
-        ]);
-        $reviews->setOnlineActivation($companyId, $branchId, $factId, $input['expected_scope_hash'],
-            $input['production_pos_id'], $input['action'] === 'activate');
+        PosImsFeePreference::change($request, AdminUser::requireSuperAdministrator(), $companyId, $branchId, $factId);
 
         return redirect()->route('saas.admin.companies.ims-fee-review', $companyId)
             ->with('success', 'Outlet activation updated for future cloud checkout. Existing receipts and reporting are unchanged.');

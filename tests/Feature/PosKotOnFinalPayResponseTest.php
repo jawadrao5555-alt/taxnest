@@ -638,6 +638,69 @@ class PosKotOnFinalPayResponseTest extends TestCase
         return [$companyId, $user];
     }
 
+    public function test_company_and_super_admin_share_one_preference_and_cannot_override_mandatory_fees(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        $this->withoutVite();
+        config(['pra_di_sandbox.enabled' => true, 'pra_di_sandbox.reviewed_online_fee' => false]);
+        (require database_path('migrations/2027_01_06_120000_create_pos_ims_fee_activations.php'))->up();
+        Schema::create('admin_users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('role');
+        });
+        DB::table('admin_users')->insert([['id' => 1, 'role' => 'super_admin'], ['id' => 2, 'role' => 'admin']]);
+        Schema::create('admin_audit_logs', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('admin_id');
+            $table->string('action');
+            $table->string('target_type');
+            $table->unsignedBigInteger('target_id');
+            $table->text('metadata');
+            $table->timestamps();
+        });
+        Schema::create('audit_logs', function (Blueprint $t) {
+            $t->id();
+            foreach (['company_id','user_id','entity_id'] as $field) $t->unsignedBigInteger($field);
+            foreach (['action','entity_type','sha256_hash','ip_address','new_values','created_at'] as $field) $t->text($field)->nullable();
+        });
+        if (!Schema::hasTable('pos_ims_submissions')) {
+            Schema::create('pos_ims_submissions', function (Blueprint $t) {
+                $t->id();
+                $t->unsignedBigInteger('company_id');
+                $t->timestamps();
+            });
+        }
+        $binding = DB::table('pos_ims_registration_bindings')->get()->sole();
+        $factId = DB::table('pos_ims_registration_facts')->value('id');
+        $screen = route('pos.tax-integrations.ims');
+        $companyUrl = route('pos.tax-integrations.ims.fee', [0, $factId]);
+        $adminUrl = route('saas.admin.companies.ims-fee-review.activation', [$id, 0, $factId]);
+        $super = \App\Models\AdminUser::findOrFail(1);
+        $input = ['expected_scope_hash' => $binding->scope_hash, 'confirm_outlet' => 'yes',
+            'production_pos_id' => '54321', 'action' => 'activate', 'company_id' => $id];
+        $owner = fn ($fields) => $this->actingAs($user, 'pos')->withSession(['_token' => 'synthetic-token'])
+            ->post($companyUrl, $fields + ['_token' => 'synthetic-token']);
+        $this->get($screen)->assertOk()->assertSee('Activate reviewed Rs 0');
+        $owner(['company_id' => $id + 1] + $input)->assertForbidden();
+        $owner(['production_pos_id' => '65432'] + $input)->assertConflict();
+        $owner($input)->assertRedirect($screen);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $user->id, 'company_id' => $id, 'action' => 'ims_fee_outlet_activated']);
+        $this->assertDatabaseHas('pos_ims_fee_activations', ['company_id' => $id, 'actor_type' => 'pos']);
+        $this->get($screen)->assertOk()->assertSee('restore standard fee policy');
+        $this->actingAs($super, 'admin')->post($adminUrl, ['action' => 'stop'] + $input)->assertRedirect();
+        $this->post($adminUrl, $input)->assertRedirect();
+        $this->assertDatabaseHas('pos_ims_fee_activations', ['company_id' => $id, 'actor_type' => 'admin']);
+        $owner(['action' => 'stop'] + $input)->assertRedirect($screen);
+        DB::table('pos_ims_registration_facts')->update(['applicable' => true]);
+        $this->get($screen)->assertOk()->assertSee('On · required')->assertDontSee('Activate reviewed Rs 0');
+        $owner($input)->assertConflict();
+        $this->actingAs($super, 'admin')->post($adminUrl, $input)->assertConflict();
+        $this->assertDatabaseCount('pos_ims_fee_activations', 0);
+        $this->assertSame(1.0, \App\Services\PosImsFee::quote($id));
+        $this->assertDatabaseCount('pos_transactions', 0);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_one_company_grant_cannot_discount_another_company_or_a_mixed_registration(): void
     {
         [$id, $user] = $this->reviewedShop();
@@ -648,7 +711,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
         DB::table('pos_ims_fee_activations')->insert(['company_id' => $id, 'branch_id' => 0,
             'production_pos_id' => '54321', 'scope_hash' => $binding->scope_hash,
             'binding_id' => $binding->id, 'fact_id' => $fact->id,
-            'activated_by' => 111, 'activated_at_utc' => now()->utc()]);
+            'actor_type' => 'admin', 'activated_by' => 111, 'activated_at_utc' => now()->utc()]);
         $first = \App\Models\Company::findOrFail($id);
         $this->assertSame(0, \App\Services\PosImsOnlineFee::preview($first)['fee']);
         $other = $this->makeShop(['name' => 'Second Company', 'status' => 'approved',
@@ -689,7 +752,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $fact = DB::table('pos_ims_registration_facts')->get()->sole();
         $grant = ['company_id' => $id, 'branch_id' => 0, 'scope_hash' => $binding->scope_hash,
             'production_pos_id' => '54321', 'binding_id' => $binding->id, 'fact_id' => $fact->id,
-            'activated_by' => 111, 'activated_at_utc' => now()->utc()];
+            'actor_type' => 'admin', 'activated_by' => 111, 'activated_at_utc' => now()->utc()];
         $table = fn () => DB::table('pos_ims_fee_activations');
         $table()->insert($grant);
         foreach (['company_id' => $id + 1, 'branch_id' => 42, 'scope_hash' => str_repeat('0', 64),

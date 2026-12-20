@@ -38,8 +38,19 @@ class PosTaxIntegrationController extends Controller
         $bindingProof=$profile && $this->hasStoredImsBinding($profile) && !$this->isImsBindingReadOnly($request)
             ? $this->imsBindingProof($request,$profile) : null;
         $feeReviewStatus = app(\App\Services\PosImsFeeSetupStatus::class)->forCompany($company, $profile);
-        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof','feeReviewStatus'))->header('Cache-Control','no-store, private');
+        $preference = \App\Services\PosImsFeePreference::describe($company);
+        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof','feeReviewStatus') + $preference)->header('Cache-Control','no-store, private');
     }
+    public function feePreference(Request $request, int $branchId, int $factId)
+    {
+        $company = $this->company($request);
+        abort_unless(PraDiSandboxGate::setupAvailable(), 404);
+        abort_unless(PosFederalAddonAccess::allows($company, 'federal_ims'), 403);
+        \App\Services\PosImsFeePreference::change($request, auth('pos')->user(), (int) $company->id, $branchId, $factId);
+
+        return redirect()->route('pos.tax-integrations.ims')->with('success', 'Online fee preference updated.');
+    }
+
     private function hasStoredImsBinding(PosImsProfile $p): bool
     {
         return filled($p->device_uid) || filled($p->local_ims_url);

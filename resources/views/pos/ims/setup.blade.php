@@ -13,6 +13,7 @@
     } }}</strong></p>
     <p class="muted">This shows the reviewed registration status, not the current checkout charge. It does not change IMS reporting or any saved invoice.</p>
 </section>
+@include('pos.ims.fee-preference', ['superAdmin' => false])
 <section class="card"><form method="post" action="{{ route('pos.tax-integrations.ims.save') }}">@csrf
     @if($bindingProof)
     <input type="hidden" name="expected_ims_binding" value="{{ $bindingProof }}">

@@ -159,7 +159,9 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         $input = ['expected_scope_hash' => $scope, 'production_pos_id' => self::POS, 'confirm_outlet' => 'yes', 'action' => 'activate'];
         $this->actingAs(AdminUser::findOrFail(2), 'admin')->post($url(1), $input)->assertForbidden();
         $this->actingAs(AdminUser::findOrFail(1), 'admin')->post($url(1), $input)->assertConflict();
-        $this->get($page)->assertOk()->assertDontSee('Activate reviewed Rs 0');
+        $this->get(route('saas.admin.companies.ims-fee-review.select', ['company_id' => self::COMPANY]))
+            ->assertRedirect($page);
+        $this->get($page)->assertOk()->assertSee('Select company')->assertDontSee('Activate reviewed Rs 0');
         $this->post(route('saas.admin.companies.ims-fee-review.record', [self::COMPANY, 0]),
             $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', ['expected_scope_hash' => $scope]))->assertRedirect($page);
         $id = (int) DB::table('pos_ims_registration_facts')->value('id');

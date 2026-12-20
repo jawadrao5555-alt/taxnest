@@ -15,6 +15,7 @@ return new class extends Migration
             $table->string('production_pos_id', 64);
             $table->char('scope_hash', 64);
             $table->unsignedBigInteger('binding_id');
+            $table->string('actor_type', 12);
             $table->unsignedBigInteger('activated_by');
             $table->dateTime('activated_at_utc');
         });

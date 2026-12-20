@@ -9,39 +9,16 @@
     @if($outlet['operating'] !== null)
         <p>Operating outlets: {{ $outlet['operating'] }} · Additional branches: {{ $outlet['additional'] }}</p>
     @endif
-    @if($activationAvailable)
-        <section class="rounded border p-4 space-y-2">
-            <h2 class="font-semibold">Single-outlet checkout activation</h2>
-            <p>Applies to future cloud-finalized online retail sales only. Offline settlement, IMS reporting, PRA tax and existing invoices remain unchanged.</p>
-            @if(config('pra_di_sandbox.reviewed_online_fee') === true)
-                <p>Global review is enabled independently. Removing an outlet activation cannot override it.</p>
-            @endif
-            @if($activation)
-                <p>Saved for production POS {{ $activation->production_pos_id }} · finding #{{ $activation->fact_id }}.</p>
-                @if(!$finding || $finding['applicable'] || $finding['fact_id'] !== (int) $activation->fact_id || $scope !== $activation->scope_hash)
-                    <p>Inactive for this route. Remove the previous activation before choosing a new finding.</p>
-                @endif
-                <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.activation', [$company->id, $activation->branch_id, $activation->fact_id]) }}">
-                    @csrf
-                    <input type="hidden" name="expected_scope_hash" value="{{ $activation->scope_hash }}">
-                    <input type="hidden" name="production_pos_id" value="{{ $activation->production_pos_id }}">
-                    <label><input type="checkbox" name="confirm_outlet" required> Confirm removal of this outlet activation</label>
-                    <button class="block underline" name="action" value="stop">Remove activation</button>
-                </form>
-            @elseif($finding && !$finding['applicable'] && config('pra_di_sandbox.reviewed_online_fee') !== true)
-                <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.activation', [$company->id, $outlet['key'], $finding['fact_id']]) }}">
-                    @csrf
-                    <input type="hidden" name="expected_scope_hash" value="{{ $scope }}">
-                    <label class="block"><input type="radio" name="production_pos_id" value="{{ $posId }}" required>
-                        {{ $company->name }} · {{ $outlet['label'] }} · Production POS {{ $posId }}</label>
-                    <label class="block"><input type="checkbox" name="confirm_outlet" required> Confirm authorized activation of reviewed finding #{{ $finding['fact_id'] }} for this registration only</label>
-                    <button class="block underline" name="action" value="activate">Activate reviewed Rs 0 fee at this outlet</button>
-                </form>
-            @else
-                <p>No single-outlet activation. A current verified fee non-applicability finding is required.</p>
-            @endif
-        </section>
-    @endif
+    <form method="GET" action="{{ route('saas.admin.companies.ims-fee-review.select') }}">
+        <label for="fee-company">Select company</label>
+        <select id="fee-company" name="company_id" required>
+            @foreach($companies as $option)
+                <option value="{{ $option->id }}" @selected($option->id === $company->id)>{{ $option->name }} (#{{ $option->id }})</option>
+            @endforeach
+        </select>
+        <button class="underline">Review company</button>
+    </form>
+    @include('pos.ims.fee-preference', ['superAdmin' => true])
     @if(!$scope)
         <p>Not verified. A confirmed production IMS registration and one unambiguous active outlet are required for this review. Mixed outlets require independent outlet-level routing.</p>
     @else

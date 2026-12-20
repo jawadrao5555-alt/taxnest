@@ -2,7 +2,7 @@
 
 ## Single-outlet authorization
 
-A direct Super Admin can activate one current, independently reviewed retail fee non-applicability finding from the company fee review page. First verify the exact taxpayer, outlet, confirmed production POS and authority evidence. Obtain authorization for the prospective change. Recording the finding alone does not opt a company in. An empty activation table changes no fees.
+A company admin can select the verified production POS under Tax Integrations → FBR POS · IMS. A direct Super Admin can use the company selector on the fee review page. Both controls share the same authorization checks, registration review and preference. Super Admin evidence review stays separate. First verify the exact taxpayer, outlet, confirmed production POS and authority evidence. Obtain authorization for the prospective change. Recording the finding alone does not opt a company in. An empty activation table changes no fees.
 
 Activation is bound to the finding, binding, company, outlet and production POS. Removal is audited and remains available after a route change. Revocation, expiry or replacement makes the old grant ineffective. A replacement requires a fresh explicit activation. Keep the deployment-wide flag off for a scoped rollout. If independently enabled, the global flag still applies after removal of a scoped grant.
 

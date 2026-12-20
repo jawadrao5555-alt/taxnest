@@ -664,8 +664,20 @@ class PosKotOnFinalPayResponseTest extends TestCase
             $this->assertDatabaseHas('pos_federal_outbox', ['source_transaction_id' => $sale->id,
                 'company_id' => $id, 'channel' => 'ims', 'environment' => 'production']);
         }
+        // The first response never reached the cashier. Retry the exact held sale
+        // and then retry after a registration change using a different order URL.
+        $stored = \App\Models\PosTransaction::where('offline_uuid', 'reviewed-sale')->sole();
+        $outbox = fn () => DB::table('pos_federal_outbox')->where('source_transaction_id', $stored->id)
+            ->where('channel', 'ims')->get()->sole();
+        $capture = $outbox();
+        $receipt = ['replayed' => true, 'transaction_id' => $stored->id,
+            'invoice_number' => $stored->invoice_number, 'total_amount' => 116];
+        $this->pay($held, $user, ['pay_uuid' => 'reviewed-sale', 'fbr_service_charge' => 0])
+            ->assertOk()->assertJson($receipt);
         DB::table('pos_ims_profiles')->update(['production_pos_id' => '54322']);
-        $this->pay($order(), $user, ['pay_uuid' => 'reviewed-sale'])->assertOk();
+        $this->pay($order(), $user, ['pay_uuid' => 'reviewed-sale'])->assertOk()->assertJson($receipt);
+        $this->assertDatabaseCount('pos_transactions', 3);
+        $this->assertEquals($capture, $outbox());
         $this->assertDatabaseCount('pos_ims_checkout_decisions', 2);
         $this->assertSame(117.0, (float) $original->fresh()->total_amount);
         $this->assertSame(116.0, (float) $sales->first()->fresh()->total_amount);

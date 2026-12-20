@@ -2,6 +2,10 @@
 
 ## Prospective online checkout
 
+This applies only to new sales finalized in the cloud. A local IMS transport can forward a fiscal request for a cloud sale. Its presence cannot establish whether an outlet settles online or offline. Confirm the settlement path separately before any rollout.
+
+If a reviewed zero payment loses its response, keep the same payment key and retry online. The open checkout must not convert that attempt into an offline sale when connectivity changes. The server returns the stored invoice on replay without another IMS capture.
+
 POS_IMS_REVIEWED_ONLINE_FEE defaults to false. Only a new, eligible online final sale can consume a reviewed retail fee finding. Unknown keeps the existing amount. A default outlet requires zero saved branch rows including inactive and archived rows. Its registration hash includes the explicit company_default discriminator. Evidence key 0 is reserved for this scope only. No Branch row is created and the invoice branch remains null. All branches is a reporting context and cannot authorize a waiver.
 
 The sale transaction records reviewed fact and binding IDs, registration and connection hashes, production POS ID, UTC decision instant, invoice identity, original total and fee. Both thermal receipts use the saved amount. A changed registration requires reconciliation before IMS capture. Existing offline packets, existing invoices, promotion and refund amounts retain their previous paths. An unconfirmed online payment with a reviewed zero needs an online retry with its original key.

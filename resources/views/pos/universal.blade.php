@@ -5736,6 +5736,9 @@ function restaurantPos() {
         // uuid per order id — a retry after a lost response replays the original
         // success (receipt data included) instead of a dead-end "already paid".
         _payUuidByOrder: {},
+        // A cloud sale can commit before connectivity drops. Its retry must
+        // remain online even when the current fee preview has gone offline.
+        _reviewedCloudKeys: {},
         cartAnimating: false,
         stockError: '',
         mobileView: 'menu',
@@ -6726,7 +6729,7 @@ function restaurantPos() {
         // client-rendered interim receipt, cart cleared so billing continues.
         async queueOfflineBill(payload, method, savedTotal, skipReceipt = false) {
             // A lost online response is not authority to replay a new waiver offline.
-            if (payload.ims_fee_revision && payload.fbr_service_charge === 0) {
+            if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) {
                 this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
                 return false;
             }
@@ -6805,7 +6808,7 @@ function restaurantPos() {
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
         async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false) {
-            if (payload.ims_fee_revision && payload.fbr_service_charge === 0) return false;
+            if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) return false;
             if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
             if ((payload.items || []).some(item => item.type === 'deal')) return false;
             const bridge = window.nestposDesktop;
@@ -12106,6 +12109,14 @@ function restaurantPos() {
                         payload.staff_discount_revision = this.staffDiscountRequest.revision;
                     } else payload.staff_discount = {...this.staffDiscount, employee_id:Number(this.staffDiscount.employee_id)};
                 }
+                if (this._reviewedCloudKeys?.[payload.offline_uuid] && !payload.ims_fee_revision) {
+                    this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                    this.submitting = false;
+                    return;
+                }
+                if (payload.ims_fee_revision && payload.fbr_service_charge === 0) {
+                    this._reviewedCloudKeys[payload.offline_uuid] = true;
+                }
                 // OFFLINE-FIRST (Jul 2026): no internet → queue the bill on this
                 // device (IndexedDB) and keep billing. Sync engine replays it.
                 // Task 117: NEW offline queueing is plan-gated (Business+). Cart
@@ -12222,6 +12233,7 @@ function restaurantPos() {
                     this.showToast(data.message, 'success');
                     return;
                 }
+                delete this._reviewedCloudKeys?.[payload.offline_uuid];
                 // Mirror payHeldOrderDirect success path so receipt modal works.
                 console.log('[storeInvoice] OK response:', data);
                 this.staffDiscount = null; this.staffDiscountRequest = null;
@@ -14491,6 +14503,11 @@ function restaurantPos() {
             // the original bill (with receipt data) instead of dead-ending on 409.
             const onlineReview = !provisional && !heldOrd?.local ? this.onlineFeeReview : null;
             const effPayUuid = payUuid || (this._payUuidByOrder[orderId] = this._payUuidByOrder[orderId] || this._newOfflineUuid());
+            if (this._reviewedCloudKeys?.[effPayUuid] && !onlineReview) {
+                this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                return false;
+            }
+            if (onlineReview?.fee === 0) this._reviewedCloudKeys[effPayUuid] = true;
             try {
                 // A shop-PC (Local Core) order has no cloud id yet → settle it where it
                 // lives; once the cloud copy arrives the poll swaps it for the cloud row.
@@ -14550,7 +14567,7 @@ function restaurantPos() {
                 } else { if (data.stock_error) { this.stockError = data.message; this.showPayModal = true; } this.showToast(data.message || window.TXT.payment_failed, 'error'); if (res.status === 409 && this.tableBoardEnabled) this.loadTableStatus(); return false; }
             } catch (e) {
                 console.error('[payHeldOrderDirect] FAIL', e);
-                if (onlineReview?.fee === 0) {
+                if (this._reviewedCloudKeys?.[effPayUuid]) {
                     this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
                     return false;
                 }
@@ -14575,6 +14592,7 @@ function restaurantPos() {
                 );
                 if (local && local.success) {
                     this.heldOrders = this.heldOrders.filter(o => o.id !== orderId);
+                    delete this._reviewedCloudKeys?.[effPayUuid];
                     delete this._payUuidByOrder[orderId];
                     delete this._onlineOkByOrder[orderId];
                     this.showToast(window.TXT.payment_saved_pending, 'success');

@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "c6a55c69e81d3684fc81113ecfc9be75ebe0fe05",
-  "reason": "Show verified FBR POS fee review status separately from IMS reporting. Checkout unchanged; no automatic announcement."
+  "base": "7a2d27a07a6c403db81100331a659a1251fdaa62",
+  "reason": "Keep FBR POS outlet fee review separate from IMS reporting. Checkout unchanged; defer public announcement."
 }

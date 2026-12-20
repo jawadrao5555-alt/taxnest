@@ -16,9 +16,8 @@
         <!-- Language picker (Task 1382) — login se PEHLE zubaan badli ja sake -->
         <include
             layout="@layout/view_lang_switch"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
             android:layout_marginBottom="12dp" />
 
         <LinearLayout
@@ -74,6 +73,9 @@
                 android:imeOptions="actionNext"
                 android:inputType="textEmailAddress"
                 android:background="@drawable/login_field"
+                android:textSize="16sp"
+                android:textColor="@color/tn_text"
+                android:textColorHint="@color/tn_muted"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
 
@@ -92,11 +94,15 @@
                     android:autofillHints="password"
                     android:inputType="textPassword"
                     android:background="@drawable/login_field"
+                    android:textSize="16sp"
+                    android:textColor="@color/tn_text"
+                    android:textColorHint="@color/tn_muted"
                     android:paddingStart="14dp"
                     android:paddingEnd="56dp" />
 
                 <ImageView
                     android:id="@+id/togglePassword"
+                    android:focusable="true"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
                     android:layout_gravity="end|center_vertical"
@@ -115,7 +121,7 @@
                 android:layout_marginTop="10dp"
                 android:gravity="center"
                 android:textColor="#B42318"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:visibility="gone" />
 
             <Button

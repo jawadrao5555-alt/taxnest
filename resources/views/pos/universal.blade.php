@@ -2123,15 +2123,17 @@ window.addEventListener('popstate', function() {
          stale id behind and the NEXT normal cart sale silently routed to payHeldOrderDirect
          for that old held order (processPayment checks payingHeldOrderId first). --}}
     <div x-show="showPayModal" x-cloak x-transition.opacity x-effect="if (showPayModal) { submitting = false; saveAsProvisional = false; payMethodIndex = (payPreselect === 1 ? 1 : 0); payPreselect = null; cashReceived = ''; payPrintReceipt = billPrintDefault(payModalOrderType()); } else if (!submitting) { payingHeldOrderId = null; payPrintReceipt = billPrintDefault(orderType); }" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showPayModal = false">
-        <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" x-transition.scale.90>
-            <div class="p-5 text-center border-b border-gray-100 dark:border-gray-800">
-                <h3 class="text-lg font-bold text-gray-900 dark:text-white">{{ __('pos.payment') }}</h3>
-                <span hidden x-effect="loadCheckoutOnlineQuote(showPayModal && payingOrderAwaitingOnline() ? checkoutOnlineOrderId() : null)"></span>
-                {{-- Item #8 (owner, Jul 2026): held/dine-in orders pay with an EMPTY cart, so
-                     the cart-based roundedTotal showed Rs. 0 here. payModalTotal switches to a
-                     method-aware estimate computed from the held order itself (server total
-                     from payOrder stays authoritative on the receipt). --}}
-                <p x-show="!payingOrderAwaitingOnline()" class="text-3xl font-extrabold mt-2 text-purple-600 dark:text-purple-400" x-text="'Rs. ' + Number(payModalTotal).toLocaleString()"></p>
+        <div role="dialog" aria-labelledby="tn-payment-title" class="tn-checkout-panel bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" x-transition.scale.90>
+            <div class="tn-checkout-summary p-5 text-center border-b border-gray-100 dark:border-gray-800">
+                <div class="tn-checkout-heading">
+                    <h3 id="tn-payment-title" class="text-lg font-bold text-gray-900 dark:text-white">{{ __('pos.payment') }}</h3>
+                    <span hidden x-effect="loadCheckoutOnlineQuote(showPayModal && payingOrderAwaitingOnline() ? checkoutOnlineOrderId() : null)"></span>
+                    {{-- Item #8 (owner, Jul 2026): held/dine-in orders pay with an EMPTY cart, so
+                         the cart-based roundedTotal showed Rs. 0 here. payModalTotal switches to a
+                         method-aware estimate computed from the held order itself (server total
+                         from payOrder stays authoritative on the receipt). --}}
+                    <p x-show="!payingOrderAwaitingOnline()" dir="ltr" class="tn-checkout-total text-3xl font-extrabold mt-2 text-purple-600 dark:text-purple-400" x-text="'Rs. ' + Number(payModalTotal).toLocaleString()"></p>
+                </div>
                 <label x-show="payModalHasDelivery && historicalMixedPayment()" class="block text-sm font-semibold mt-2">{{ __('pos.fulfill_collection') }}<select data-pay-delivery-collection :value="deliveryCollectionMode || (payModalOrderType() === 'delivery' ? 'rider' : 'counter')" @change="deliveryCollectionMode = $event.target.value; cashReceived = ''" class="mt-1 w-full rounded text-sm text-gray-900"><option value="counter">{{ __('pos.fulfill_paid_counter') }}</option><option value="rider">{{ __('pos.fulfill_rider_cash') }}</option></select></label>
                 <div x-show="payModalRiderCash > 0" class="text-sm mt-2 space-y-1" data-payment-collection-summary><p><span>{{ __('pos.fulfill_counter_amount') }}</span> <strong x-text="'Rs. ' + payModalCounterCash.toLocaleString()"></strong></p><p><span>{{ __('pos.fulfill_rider_amount') }}</span> <strong x-text="'Rs. ' + payModalRiderCash.toLocaleString()"></strong></p></div>
                 <p x-show="!payingOrderAwaitingOnline() && !payingHeldOrderId && Math.abs(roundOff) > 0.001" class="text-[10px] text-gray-400 mt-0.5" x-text="(roundOff >= 0 ? window.TXT.rounded_up_by : window.TXT.rounded_down_by) + 'Rs. ' + Math.abs(roundOff).toFixed(2)"></p>
@@ -2143,7 +2145,7 @@ window.addEventListener('popstate', function() {
             {{-- Delivery Riders: rider picker REMOVED from the pay modal (owner, 20 Jul 2026)
                  — rider assignment now happens ONLY on the /pos/deliveries board after
                  payment; cash bills enter the rider khata the moment a rider is assigned. --}}
-            <div x-show="!payingOrderAwaitingOnline()" class="p-4 grid grid-cols-2 gap-3">
+            <div x-show="!payingOrderAwaitingOnline()" class="tn-tenders p-4 grid grid-cols-2 gap-3">
                 <div class="col-span-2 border rounded p-2 space-y-2" data-staff-discount-panel>
                     <a href="{{ route('pos.staff-discounts') }}" target="_blank" rel="noopener" class="underline text-xs">{{ __('pos.sale_staff_requests_settings') }}</a>
                     <button type="button" x-show="!staffDiscount" @click="openStaffDiscount()" :disabled="!cart.length || submitting" class="border rounded p-2 text-sm">{{ __('pos.sale_staff_request_discount') }}</button>
@@ -2159,20 +2161,22 @@ window.addEventListener('popstate', function() {
                         <button type="button" x-show="!staffDiscountRequest" @click="staffDiscount=null; discountValue=0" class="border rounded p-2">{{ __('pos.sale_staff_cancel_proposal') }}</button>
                     </div></template>
                 </div>
-                <button data-video="cash-payment" @click="payMethodIndex = 0; processPayment('cash')" :disabled="submitting" :class="payMethodIndex === 0 ? 'ring-2 ring-green-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-green-400' : ''" class="py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 hover:bg-green-100 hover:border-green-400">
+                <button data-video="cash-payment" @click="payMethodIndex = 0; processPayment('cash')" :disabled="submitting" :class="payMethodIndex === 0 ? 'ring-2 ring-green-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-green-400' : ''" class="tn-tender tn-tender-cash py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 hover:bg-green-100 hover:border-green-400">
                     <svg x-show="submitting" class="w-8 h-8 mx-auto mb-1 animate-spin text-green-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
                     <svg x-show="!submitting" class="w-8 h-8 mx-auto mb-1 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-                    <span class="text-sm font-bold text-green-700 dark:text-green-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.cash_title"></span>
-                    <span class="block text-lg font-black tabular-nums text-green-700 dark:text-green-300" x-text="'Rs. ' + paymentAmountFor('cash').toLocaleString()"></span>
-                    <span class="block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['cash'] || 16) + '%'"></span>
+                    <span class="tn-tender-standard text-sm font-bold text-green-700 dark:text-green-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.cash_title"></span>
+                    <span class="tn-tender-action hidden">{{ __('pos.pay_by_cash_action') }}</span>
+                    <span dir="ltr" class="tn-tender-total block text-lg font-black tabular-nums text-green-700 dark:text-green-300" x-text="'Rs. ' + paymentAmountFor('cash').toLocaleString()"></span>
+                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['cash'] || 16) + '%'"></span>
                     <kbd x-show="!submitting" class="block mt-0.5 text-[9px] font-mono text-green-500/60">{{ __('pos.press_1') }}</kbd>
                 </button>
-                <button @click="payMethodIndex = 1; processPayment('card')" :disabled="submitting" :class="payMethodIndex === 1 ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-blue-400' : ''" class="py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 hover:bg-blue-100 hover:border-blue-400">
+                <button @click="payMethodIndex = 1; processPayment('card')" :disabled="submitting" :class="payMethodIndex === 1 ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-blue-400' : ''" class="tn-tender tn-tender-card py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 hover:bg-blue-100 hover:border-blue-400">
                     <svg x-show="submitting" class="w-8 h-8 mx-auto mb-1 animate-spin text-blue-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
                     <svg x-show="!submitting" class="w-8 h-8 mx-auto mb-1 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                    <span class="text-sm font-bold text-blue-700 dark:text-blue-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.card_title"></span>
-                    <span class="block text-lg font-black tabular-nums text-blue-700 dark:text-blue-300" x-text="'Rs. ' + paymentAmountFor('card').toLocaleString()"></span>
-                    <span class="block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['debit_card'] || taxRules['card'] || 8) + '%' + (modalCardSaving > 0 ? ' • Save Rs. ' + Number(modalCardSaving).toLocaleString() : '')"></span>
+                    <span class="tn-tender-standard text-sm font-bold text-blue-700 dark:text-blue-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.card_title"></span>
+                    <span class="tn-tender-action hidden">{{ __('pos.pay_by_card_action') }}</span>
+                    <span dir="ltr" class="tn-tender-total block text-lg font-black tabular-nums text-blue-700 dark:text-blue-300" x-text="'Rs. ' + paymentAmountFor('card').toLocaleString()"></span>
+                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['debit_card'] || taxRules['card'] || 8) + '%' + (modalCardSaving > 0 ? ' • Save Rs. ' + Number(modalCardSaving).toLocaleString() : '')"></span>
                     <kbd x-show="!submitting" class="block mt-0.5 text-[9px] font-mono text-blue-500/60">{{ __('pos.press_2') }}</kbd>
                 </button>
             </div>
@@ -2194,8 +2198,8 @@ window.addEventListener('popstate', function() {
                  cached offline screens refresh when a company flips it. --}}
             @if(!empty($company->pos_cash_received_enabled))
             <div x-show="payMethodIndex === 0 && !payingOrderAwaitingOnline()" class="px-4 pb-2" @click.stop>
-                <div class="flex items-center gap-2">
-                    <input type="text" inputmode="decimal" x-model="cashReceived" data-cash-input
+                <div class="tn-cash-entry flex items-center gap-2">
+                    <input type="text" inputmode="decimal" x-model="cashReceived" data-cash-input aria-label="{{ __('pos.ph_cash_received') }}"
                         autocomplete="off" name="pos_cash_received_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore
                         placeholder="{{ __('pos.ph_cash_received') }}"
                         class="flex-1 min-w-0 text-sm font-bold bg-green-50/60 dark:bg-green-900/10 border border-green-200 dark:border-green-900/40 rounded-lg px-2.5 py-2 text-gray-800 dark:text-gray-200 focus:ring-green-400 placeholder-gray-400">
@@ -2212,7 +2216,7 @@ window.addEventListener('popstate', function() {
                  which already rides every payload (sale/hold/update/offline). data-pay-note
                  keyboard guard in the modal handler stops 1/2/Enter shortcuts while typing. --}}
             <div class="px-4 pb-2" @click.stop>
-                <textarea x-model="kitchenNotes" data-pay-note rows="2"
+                <textarea x-model="kitchenNotes" data-pay-note rows="2" aria-label="{{ __('pos.ph_bill_note_multi') }}"
                     autocomplete="off" name="pos_bill_note_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore
                     placeholder="{{ __('pos.ph_bill_note_multi') }}"
                     class="w-full text-xs bg-amber-50/60 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-900/30 rounded-lg px-2.5 py-1.5 text-gray-700 dark:text-gray-300 focus:ring-amber-400 placeholder-gray-400 resize-y"></textarea>
@@ -2221,7 +2225,7 @@ window.addEventListener('popstate', function() {
             {{-- Task 514: per-bill receipt auto-print choice (default = company setting;
                  unticked = SIRF is bill ki receipt auto-print skip — KOT/PRA/popup untouched). --}}
             <div class="px-4 pb-1" @click.stop>
-                <label class="flex items-center gap-2 text-[11px] text-gray-600 dark:text-gray-300 cursor-pointer select-none">
+                <label class="tn-bill-print flex items-center gap-2 text-[11px] text-gray-600 dark:text-gray-300 cursor-pointer select-none">
                     <input type="checkbox" x-model="payPrintReceipt" class="w-4 h-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500">
                     <span>{{ __('pos.final_print_receipt') }}</span>
                 </label>
@@ -4309,7 +4313,7 @@ window.addEventListener('popstate', function() {
     {{-- per-company pos_receipt_autoclose_seconds, default 10s, 0 = persistent old behavior).      --}}
     {{-- Hover pauses the countdown; any click/keypress inside cancels it.                          --}}
     <div x-show="showReceipt" x-cloak x-transition.opacity x-effect="if (!showReceipt) { cancelReceiptAutoClose(); stopPraPoll(); }" class="fixed inset-0 bg-gradient-to-br from-green-900/80 via-black/70 to-emerald-900/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-        <div class="receipt-modal-enter relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col" style="max-height:92vh;" x-transition.scale.90
+        <div role="dialog" aria-labelledby="tn-receipt-title" class="receipt-modal-enter relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col" style="max-height:92vh;" x-transition.scale.90
              @mouseenter="receiptClosePaused = true" @mouseleave="receiptClosePaused = false" @click="cancelReceiptAutoClose()">
             {{-- Auto-close countdown pill (visible only while the timer runs) --}}
             <button type="button" x-show="receiptCloseLeft > 0" x-cloak @click.stop="cancelReceiptAutoClose()"
@@ -4320,7 +4324,7 @@ window.addEventListener('popstate', function() {
                 <span class="opacity-75 font-semibold">{{ __('pos.stop_word') }}</span>
             </button>
             {{-- Top-right cross (primary close action) --}}
-            <button @click="closeReceiptPopup()" class="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/80 dark:bg-gray-800/80 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center justify-center transition shadow-sm" title="{{ __('pos.ti_close_popup') }}">
+            <button @click="closeReceiptPopup()" class="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/80 dark:bg-gray-800/80 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center justify-center transition shadow-sm" aria-label="{{ __('pos.ti_close_popup') }}" title="{{ __('pos.ti_close_popup') }}">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
 
@@ -4333,7 +4337,7 @@ window.addEventListener('popstate', function() {
                         <svg class="w-10 h-10 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-dasharray="24" stroke-dashoffset="0" style="animation: checkDraw 0.5s ease 0.3s both;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
                     </div>
                 </div>
-                <h3 class="relative text-2xl font-black text-gray-900 dark:text-white tracking-tight">{{ __('pos.payment_complete') }}</h3>
+                <h3 id="tn-receipt-title" class="relative text-2xl font-black text-gray-900 dark:text-white tracking-tight">{{ __('pos.payment_complete') }}</h3>
                 {{-- PRA fiscal status — the "production" proof the cashier needs to see at a glance --}}
                 <div class="relative mt-2.5 flex items-center justify-center">
                     <span class="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full shadow-sm"
@@ -4344,7 +4348,7 @@ window.addEventListener('popstate', function() {
                     </span>
                 </div>
                 {{-- Big total --}}
-                <p class="relative mt-3 text-4xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight" x-text="'Rs. ' + Number(lastTotal).toLocaleString()" style="font-variant-numeric: tabular-nums;"></p>
+                <p dir="ltr" class="tn-receipt-total relative mt-3 text-4xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight" x-text="'Rs. ' + Number(lastTotal).toLocaleString()" style="font-variant-numeric: tabular-nums;"></p>
                 {{-- Cash Received / Wapsi — big green change-due line for the cashier. --}}
                 <div x-show="lastCashReceived > 0" x-cloak class="relative mt-2 mx-auto max-w-xs py-2 px-3 rounded-xl bg-green-600/10 border border-green-500/30">
                     <p class="text-[11px] font-bold text-gray-600 dark:text-gray-300" x-text="window.TXT.cash_received_rs + Number(lastCashReceived).toLocaleString()"></p>
@@ -4390,7 +4394,7 @@ window.addEventListener('popstate', function() {
                 </div>
             </div>
             <div class="flex-1 overflow-hidden bg-gray-50 dark:bg-gray-800/50 min-h-0" style="max-height: 45vh;">
-                <iframe x-show="!lastIsOffline" x-ref="receiptIframe" class="w-full h-full border-0" :src="lastTransactionId ? (isRestaurantMode ? '/pos/restaurant/receipt/' + lastTransactionId : '/pos/transaction/' + lastTransactionId + '/receipt') : ''" style="min-height:300px;"></iframe>
+                <iframe x-show="!lastIsOffline" x-ref="receiptIframe" title="{{ __('pos.receipt_preview') }}" class="w-full h-full border-0" :src="lastTransactionId ? (isRestaurantMode ? '/pos/restaurant/receipt/' + lastTransactionId : '/pos/transaction/' + lastTransactionId + '/receipt') : ''" style="min-height:300px;"></iframe>
                 {{-- OFFLINE bill (Jul 2026): no server receipt exists yet — render a client-side summary. --}}
                 <div x-show="lastIsOffline" x-cloak class="h-full overflow-y-auto p-4" style="min-height:300px;">
                     <div class="max-w-xs mx-auto text-xs font-mono text-gray-800 dark:text-gray-200">

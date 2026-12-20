@@ -731,3 +731,169 @@ body[data-theme="midnight"] .tn-premium-sale .bg-gray-50 {
         font-variant-numeric: tabular-nums;
     }
 }
+
+/* Immediate payment actions share one mobile layout. The active keyboard
+   method keeps the existing ring. The other method is still a direct sale. */
+@media screen and (max-width: 767px) {
+    .tn-premium-sale {
+        --tn-checkout-accent: #096553;
+    }
+    .tn-premium-sale[data-tn-sale-document="fbr"] {
+        --tn-checkout-accent: #254f89;
+    }
+    .tn-premium-sale .tn-save-provisional > span {
+        min-inline-size: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 1.2;
+    }
+    .tn-premium-sale .tn-save-provisional > kbd { display: none; }
+
+    .tn-premium-sale .tn-checkout-panel {
+        border-radius: 20px;
+        overflow-wrap: anywhere;
+    }
+    .tn-premium-sale .tn-checkout-summary {
+        padding: 12px;
+        border-color: var(--tn-premium-line);
+    }
+    .tn-premium-sale .tn-checkout-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        padding: 14px 16px;
+        border-radius: 14px;
+        background: radial-gradient(circle at 92% 0, transparent 4rem, #ffffff25 4.05rem, transparent 4.12rem),
+                    var(--tn-checkout-accent);
+    }
+    .tn-premium-sale .tn-checkout-heading #tn-payment-title,
+    .tn-premium-sale .tn-checkout-heading .tn-checkout-total {
+        margin: 0;
+        color: white !important;
+        line-height: 1.3;
+    }
+    .tn-premium-sale #tn-payment-title { font-size: 1rem; }
+    .tn-premium-sale .tn-checkout-heading .tn-checkout-total {
+        font-size: clamp(1.4rem, 7vw, 1.75rem);
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -.025em;
+    }
+    .tn-premium-sale .tn-checkout-summary > p { font-size: .8125rem; }
+    .tn-premium-sale .tn-checkout-summary label[for="tn-buyer-ntn"],
+    .tn-premium-sale .tn-checkout-summary label[for="tn-buyer-ntn"] span,
+    .tn-premium-sale .tn-bill-print {
+        font-size: .8125rem;
+        line-height: 1.45;
+        color: var(--tn-premium-ink) !important;
+        letter-spacing: normal;
+    }
+    .tn-premium-sale [data-staff-discount-panel] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        border-radius: 12px;
+        border-color: var(--tn-premium-line);
+    }
+    .tn-premium-sale [data-staff-discount-panel] > a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+    .tn-premium-sale .tn-checkout-panel .tn-tenders { padding: 14px; }
+    .tn-premium-sale .tn-tenders button.tn-tender {
+        min-width: 0;
+        padding-inline: 5px;
+        border-radius: 14px;
+        border-color: var(--tn-tender-color);
+        line-height: 1.3;
+    }
+    .tn-premium-sale .tn-tender-cash { --tn-tender-color: #096553; }
+    .tn-premium-sale .tn-tender-card { --tn-tender-color: #254f89; }
+    .tn-premium-sale .tn-tenders button.tn-tender.ring-2 {
+        --tw-ring-color: var(--tn-tender-color);
+        background: var(--tn-tender-color) !important;
+        color: white !important;
+    }
+    .tn-premium-sale .tn-tender > svg {
+        width: 24px;
+        height: 24px;
+    }
+    .tn-premium-sale .tn-tender > kbd,
+    .tn-premium-sale .tn-tender:enabled > .tn-tender-standard { display: none; }
+    .tn-premium-sale .tn-tender:enabled > .tn-tender-action {
+        display: block;
+        font-size: .9375rem;
+        font-weight: 750;
+    }
+    .tn-premium-sale .tn-tender > .tn-tender-total {
+        display: block;
+        margin-block: 3px;
+        font-size: clamp(1rem, 4.8vw, 1.25rem);
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+    }
+    .tn-premium-sale .tn-tender > .tn-tender-tax { font-size: .75rem; }
+    .tn-premium-sale .tn-cash-entry button { min-inline-size: 44px; }
+    .tn-premium-sale .tn-bill-print {
+        min-height: 48px;
+        gap: 10px;
+        font-weight: 600;
+    }
+    .tn-premium-sale .tn-bill-print > input {
+        width: 20px;
+        height: 20px;
+        flex-shrink: 0;
+        color: var(--tn-checkout-accent);
+    }
+    .tn-premium-sale .receipt-modal-enter #tn-receipt-title {
+        font-size: 1.25rem;
+        line-height: 1.3;
+        color: var(--tn-premium-ink) !important;
+    }
+    .tn-premium-sale .receipt-modal-enter > #confettiContainer {
+        background: var(--tn-premium-surface) !important;
+        border-bottom: 1px solid var(--tn-premium-line);
+    }
+    .tn-premium-sale #confettiContainer .tn-receipt-total {
+        font-size: clamp(1.5rem, 7.5vw, 2rem);
+        line-height: 1.2;
+        margin-top: 8px;
+        color: var(--tn-premium-ink) !important;
+    }
+    .tn-premium-sale #confettiContainer .animate-ping { animation: none; }
+    .tn-premium-sale #confettiContainer .success-icon-animate svg {
+        stroke-dashoffset: 0;
+        animation: none !important;
+    }
+    .tn-premium-sale #confettiContainer button { min-inline-size: 44px; }
+    .tn-premium-sale #confettiContainer .flex.justify-center { flex-wrap: wrap; }
+    .tn-premium-sale .receipt-modal-enter iframe { background: white; }
+    .tn-premium-sale .receipt-modal-enter [x-show="lastIsOffline"] {
+        overflow-wrap: anywhere;
+    }
+}
+
+@media screen and (max-width: 359px) {
+    .tn-premium-sale .tn-cash-entry {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .tn-premium-sale .tn-cash-entry [data-cash-input] { grid-column: 1 / -1; }
+}
+
+/* Jameel Noori Nastaleeq extends above the Latin line box, particularly
+   in the translated card action and receipt title below the checkmark. */
+@media screen and (max-width: 767px) {
+    .tn-premium-sale:lang(ur) .tn-tender > .tn-tender-action,
+    .tn-premium-sale:lang(ur) .tn-tender > .tn-tender-tax,
+    .tn-premium-sale:lang(ur) .tn-bill-print,
+    .tn-premium-sale:lang(ur) .receipt-modal-enter #tn-receipt-title {
+        line-height: 1.85;
+        letter-spacing: normal;
+    }
+    .tn-premium-sale:lang(ur) .tn-tender > .tn-tender-action { margin-top: 12px; }
+    .tn-premium-sale:lang(ur) .tn-tender > .tn-tender-tax { margin-top: 8px; }
+    .tn-premium-sale:lang(ur) .receipt-modal-enter #tn-receipt-title { margin-top: 28px; }
+    .tn-premium-sale:lang(ur) .tn-checkout-panel [data-pay-note] { padding-top: 1.125rem; }
+}

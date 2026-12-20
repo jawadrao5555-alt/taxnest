@@ -762,6 +762,8 @@ return [
     'cash_sales' => 'Cash Sales',
     'cash_sales_today' => 'Aaj ki cash sales:',
     'cash_sales_today_line' => 'Aaj ki cash sales: <b class="text-gray-900 dark:text-white">PKR :amount</b>',
+    'pay_by_cash_action' => 'Cash se ada karein',
+    'pay_by_card_action' => 'Card se ada karein',
     'cash_title' => 'Cash',
     'cash_to_hand_over' => 'Cash jo jama karwana hai',
     'cash_word' => 'Cash',

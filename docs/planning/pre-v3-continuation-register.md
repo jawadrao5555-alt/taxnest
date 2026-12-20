@@ -36,6 +36,18 @@ This snapshot covers 120 open source PRs and 44 open issues before this draft. T
 | V3 only | #636 | #640, #639 | Keep the new handover, design and approval proposals with #629. Follow the recorded School and Hospital deferrals. |
 | Private support cases | — | #332, #326, #285, #282, #233, #204, #157, #104, #95, #77, #60 | Support owner to check authorized originals privately and record a redacted disposition per case. Do not infer customer outcomes from synthetic tests. |
 
+## Mobile review on the continuation branch
+
+| Screens | Recheck on a phone |
+|---|---|
+| PRA POS and FBR POS | Check the active total and both immediate payment actions in English, Roman Urdu and Urdu. Test the optional cash field, bill print preference and FBR buyer NTN with the keyboard open. Confirm that an offline receipt never implies fiscal acceptance. |
+| Digital Invoices | Check the separate validation and submission buttons. Scroll long results and return to the invoice without submitting. |
+| Waiter | Select a table, review quantities and verify that printer messages leave controls reachable. Confirm that reconnect produces one order and one intended paper KOT. |
+| Rider | Compare the assignment with its confirmation screen. Check paise, missing contact data, the destination and the no-cash instruction for non-cash and credit orders. |
+| Caller and Caller+ | Check the launcher icons, language switch, permissions and pairing with enlarged text. Verify both app variants on actual forwarded calls. |
+
+Local checks used synthetic orders and offline UI fragments. The Node suite covered POS and Waiter behavior. Run `node --test scripts/tests/mobile-app-presentation.test.mjs` for presentation contracts. Run `python3 scripts/tests/android-launchers.py`, `python3 scripts/tests/caller-app-design-check.py` and `python3 scripts/tests/rider-app-design-check.py` for Android resource checks. Device evidence remains open below.
+
 ## Android device record
 
 Each row requires its own approved signer, baseline and candidate hashes, API level, retained setting and in-place installation result on a device. Check the minimum API and a current phone. Keep the two Caller installations in separate slots. Source version changes alone establish none of these results.

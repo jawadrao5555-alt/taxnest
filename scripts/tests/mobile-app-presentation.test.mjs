@@ -64,3 +64,53 @@ test('the waiter surface still exposes order, quantity, table and reconnect acti
         assert.ok(view.includes(hook), hook);
     }
 });
+
+test('mobile pay labels name the action in each language and leave the processing state visible', () => {
+    const styles = read('public/css/premium-pos.css');
+    assert.match(styles, /\.tn-tender:enabled > \.tn-tender-standard\s*\{\s*display:\s*none/);
+    assert.match(styles, /\.tn-tender:enabled > \.tn-tender-action\s*\{\s*display:\s*block/);
+    for (const locale of ['en', 'rur', 'ur']) {
+        const language = read('lang/' + locale + '/pos.php');
+        for (const key of ['pay_by_cash_action', 'pay_by_card_action']) {
+            const definitions = language.match(new RegExp("'" + key + "'\\s*=>\\s*'[^']+'", 'g'));
+            assert.equal(definitions?.length, 1, locale + ' translation of ' + key);
+        }
+    }
+});
+
+for (const folder of ['pos', 'fbr-pos']) {
+    test(folder + ' keeps each immediate payment bound to its own total and keeps print optional', () => {
+        const view = read('resources/views/' + folder + '/universal.blade.php');
+        const checkout = view.split('<div x-show="showPayModal"')[1].split('\n    </div>')[0];
+        assert.ok(checkout.includes('aria-labelledby="tn-payment-title"'));
+        assert.ok(checkout.includes('x-model="payPrintReceipt"'));
+        assert.ok(checkout.includes('billPrintDefault('));
+        assert.ok(checkout.includes('x-model="cashReceived" data-cash-input'));
+        for (const [index, method] of ['cash', 'card'].entries()) {
+            const buttons = [...checkout.matchAll(/<button\b[\s\S]*?<\/button>/g)].map(match => match[0])
+                .filter(button => button.includes("processPayment('" + method + "')"));
+            assert.equal(buttons.length, 1, method);
+            const button = buttons[0];
+            assert.ok(button.includes('@click="payMethodIndex = ' + index + '; processPayment(\'' + method + '\')"'));
+            assert.ok(button.includes(':disabled="submitting"'));
+            assert.ok(button.includes('window.TXT.processing_ellipsis'));
+            assert.ok(button.includes("__('pos.pay_by_" + method + "_action')"));
+            assert.ok(button.includes(folder === 'pos' ? "paymentAmountFor('" + method + "')" : 'Number(roundedTotal)'));
+        }
+        if (folder === 'pos') {
+            assert.ok(checkout.includes('x-show="!payingOrderAwaitingOnline()"'));
+            assert.ok(checkout.includes(':disabled="submitting || checkoutOnlineAmount === null"'));
+            assert.ok(checkout.includes('x-model="kitchenNotes" data-pay-note'));
+        } else {
+            assert.match(checkout, /for="tn-buyer-ntn"[\s\S]*?x-model="customerNtn"[^>]*id="tn-buyer-ntn"[^>]*@keydown\.stop/);
+            assert.ok(checkout.includes("'khata_enabled'"));
+            assert.ok(checkout.includes('@click="payUdhaar()"'));
+        }
+        const receipt = view.split('<div x-show="showReceipt"')[1].split('\n    </div>')[0];
+        assert.ok(receipt.includes('aria-labelledby="tn-receipt-title"'));
+        assert.ok(receipt.includes(folder === 'pos' ? 'lastPraStatus' : 'lastFbrStatus'));
+        assert.ok(receipt.includes('x-show="lastIsOffline"'));
+        assert.ok(receipt.includes('x-show="!lastIsOffline" x-ref="receiptIframe"'));
+        assert.ok(receipt.includes('printOfflineReceipt() : printReceipt()'));
+    });
+}

@@ -693,6 +693,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // /me uses is_prepaid to suppress rider collection for all non-cash
+    // methods, including credit. It is not proof that the bill was paid.
+    private fun bindCollectionSummary(root: View, item: JSONObject) {
+        val method = previewValue(item, "payment_method").orEmpty()
+        val amount = previewValue(item, "amount")?.toBigDecimalOrNull()
+        val noCollection = item.optBoolean("is_prepaid")
+        val methodLabel = localizePaymentMethod(method)
+        root.findViewById<TextView>(R.id.paymentMethod).text = when {
+            noCollection -> {
+                val total = previewValue(item, "bill_total_amount")?.toBigDecimalOrNull()
+                if (total == null) methodLabel else {
+                    val bill = getString(R.string.bill_preview_grand_total, String.format(Locale.US, "%,.2f", total))
+                    "$methodLabel · $bill"
+                }
+            }
+            method == "cash" && amount != null && amount.signum() > 0 -> getString(R.string.delivery_cash_due)
+            else -> methodLabel
+        }
+        root.findViewById<TextView>(R.id.amount).text = when {
+            noCollection -> getString(R.string.delivery_no_cash)
+            amount == null -> getString(R.string.delivery_amount_unavailable)
+            else -> {
+                val format = if (amount.stripTrailingZeros().scale() <= 0) "%,.0f" else "%,.2f"
+                getString(R.string.amount_fmt, String.format(Locale.US, format, amount))
+            }
+        }
+    }
+
     /**
      * Rebuilds the deliveries list from the JSONArray returned by /me.
      * Must be called on the main thread.
@@ -717,20 +745,15 @@ class MainActivity : AppCompatActivity() {
             val row = inflater.inflate(R.layout.item_delivery, deliveriesContainer, false)
 
             row.findViewById<TextView>(R.id.invoiceNumber).text =
-                item.optString("invoice_number").ifBlank { "#${item.optInt("id")}" }
+                previewValue(item, "invoice_number").orEmpty().ifBlank { "#${item.optInt("id")}" }
 
-            val amountVal = item.optDouble("amount", 0.0)
-            row.findViewById<TextView>(R.id.amount).text =
-                getString(R.string.amount_fmt, String.format(Locale.US, "%,.0f", amountVal))
+            bindCollectionSummary(row, item)
 
             row.findViewById<TextView>(R.id.customerName).text =
-                item.optString("customer_name").ifBlank { getString(R.string.unknown_customer) }
-
-            val pm = item.optString("payment_method")
-            row.findViewById<TextView>(R.id.paymentMethod).text = localizePaymentMethod(pm)
+                previewValue(item, "customer_name").orEmpty().ifBlank { getString(R.string.unknown_customer) }
 
             // Phone — tap to dial
-            val phone = item.optString("customer_phone")
+            val phone = previewValue(item, "customer_phone").orEmpty()
             val phoneView = row.findViewById<TextView>(R.id.phone)
             if (phone.isNotBlank()) {
                 phoneView.text = getString(R.string.phone_prefix, phone)
@@ -745,8 +768,8 @@ class MainActivity : AppCompatActivity() {
 
             // ── Navigation (Task #1508) ─────────────────────────────────────
             val meta = DestinationMeta.from(item)
-            val mapsUrl = item.optString("maps_url")
-            val address = item.optString("address")
+            val mapsUrl = previewValue(item, "maps_url").orEmpty()
+            val address = previewValue(item, "address").orEmpty()
             val addrView = row.findViewById<TextView>(R.id.address)
             if (address.isNotBlank()) {
                 addrView.text = getString(R.string.address_prefix, address)
@@ -1080,13 +1103,21 @@ class MainActivity : AppCompatActivity() {
      * Replaces the old simple confirm dialog.
      */
     private fun showDeliveryConfirmDialog(item: JSONObject, btn: Button) {
-        val billNo = item.optString("invoice_number").ifBlank { "#${item.optInt("id")}" }
-        val customer = item.optString("customer_name").ifBlank { getString(R.string.unknown_customer) }
+        val billNo = previewValue(item, "invoice_number").orEmpty().ifBlank { "#${item.optInt("id")}" }
+        val customer = previewValue(item, "customer_name").orEmpty().ifBlank { getString(R.string.unknown_customer) }
         val meta = DestinationMeta.from(item)
 
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_delivery_confirm, null)
         dialogView.findViewById<TextView>(R.id.dialogBillInfo).text =
             getString(R.string.delivered_confirm_msg, "$billNo · $customer")
+        bindCollectionSummary(dialogView, item)
+        val address = previewValue(item, "address").orEmpty()
+        if (address.isNotBlank()) {
+            dialogView.findViewById<TextView>(R.id.dialogAddress).apply {
+                text = getString(R.string.address_prefix, address)
+                visibility = View.VISIBLE
+            }
+        }
         val placeGroup = dialogView.findViewById<RadioGroup>(R.id.placeTypeGroup)
         val labelEdit = dialogView.findViewById<EditText>(R.id.placeLabel)
 
@@ -1094,6 +1125,7 @@ class MainActivity : AppCompatActivity() {
         val cashDue = item.optString("amount").toBigDecimalOrNull()
         val canEnterCash = item.optBoolean("delivery_cash_entry") && cashDue != null
         if (canEnterCash) {
+            dialogView.findViewById<TextView>(R.id.cashEntryLabel).visibility = View.VISIBLE
             cashEdit.visibility = View.VISIBLE
             cashEdit.setText(cashDue?.stripTrailingZeros()?.toPlainString())
         }
@@ -1132,6 +1164,7 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.delivered_no, null)
             .show()
+            .window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     /**
@@ -1260,7 +1293,7 @@ class MainActivity : AppCompatActivity() {
         "cash"       -> getString(R.string.pm_cash)
         "debit_card", "card", "credit_card" -> getString(R.string.pm_card)
         "online"     -> getString(R.string.pm_online)
-        else         -> pm.ifBlank { getString(R.string.pm_cash) }
+        else         -> pm.ifBlank { getString(R.string.delivery_collection) }
     }
 
     private fun checkUpdate() {

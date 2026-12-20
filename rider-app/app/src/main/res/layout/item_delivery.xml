@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Single delivery row — inflated programmatically into deliveriesContainer -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:layout_marginBottom="8dp"
+    android:layout_marginBottom="12dp"
     android:background="@drawable/surface_card"
-    android:padding="16dp">
+    android:padding="12dp">
 
-    <!-- Row 1: Bill no + Amount -->
+    <include layout="@layout/delivery_collection" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
         android:orientation="horizontal">
 
         <TextView
@@ -20,73 +23,51 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:textSize="14sp"
-            android:textStyle="bold"
-            android:textColor="@color/tn_text" />
-
-        <TextView
-            android:id="@+id/amount"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:textColor="@color/tn_primary" />
-    </LinearLayout>
-
-    <!-- Row 2: Customer name + Payment method -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:orientation="horizontal">
+            android:textColor="@color/tn_muted" />
 
         <TextView
             android:id="@+id/customerName"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textSize="13sp"
+            android:layout_weight="1.5"
+            android:layout_marginStart="8dp"
+            android:gravity="end"
+            android:textSize="16sp"
+            android:textStyle="bold"
             android:textColor="@color/tn_text" />
-
-        <TextView
-            android:id="@+id/paymentMethod"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textSize="12sp"
-            android:textColor="@color/tn_muted" />
     </LinearLayout>
 
-    <!-- Row 3: Phone (tap-to-call) -->
-    <TextView
-        android:id="@+id/phone"
-        android:minHeight="48dp"
-        android:gravity="center_vertical"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:textSize="13sp"
-        android:textColor="@color/tn_accent"
-        android:drawablePadding="4dp"
-        android:paddingTop="2dp"
-        android:paddingBottom="2dp" />
-
-    <!-- Row 4: Address (tap to open maps) -->
+    <!-- Keep the full destination visible, including apartment and gate details. -->
     <TextView
         android:id="@+id/address"
-        android:minHeight="48dp"
-        android:gravity="center_vertical"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
-        android:textSize="12sp"
-        android:textColor="@color/tn_accent"
-        android:maxLines="2"
-        android:ellipsize="end" />
+        android:minHeight="48dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        android:drawableStart="@drawable/ic_delivery_pin"
+        android:drawablePadding="10dp"
+        android:gravity="center_vertical"
+        android:background="?attr/selectableItemBackground"
+        android:textSize="16sp"
+        android:textColor="@color/tn_text" />
 
-    <!-- Row 5: Assigned X min ago + GPS proximity -->
+    <TextView
+        android:id="@+id/phone"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:gravity="center_vertical"
+        android:background="?attr/selectableItemBackground"
+        android:drawableStart="@drawable/ic_delivery_phone"
+        android:drawablePadding="10dp"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:textColor="@color/tn_accent" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
@@ -95,10 +76,9 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:textSize="12sp"
-            android:textColor="#596A6E" />
+            android:textSize="13sp"
+            android:textColor="@color/tn_muted" />
 
-        <!-- GPS proximity chip — shows distance to destination when known -->
         <TextView
             android:id="@+id/proximityChip"
             android:layout_width="wrap_content"
@@ -107,15 +87,13 @@
             android:paddingEnd="8dp"
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
-            android:textSize="11sp"
+            android:textSize="13sp"
             android:textStyle="bold"
             android:textColor="@color/tn_text"
-            android:background="#F2F4F7"
+            android:background="@color/tn_accent_surface"
             android:visibility="gone" />
-
     </LinearLayout>
 
-    <!-- Row 6: Arrival banner — prominent green strip when near destination -->
     <TextView
         android:id="@+id/arrivalBanner"
         android:layout_width="match_parent"
@@ -125,47 +103,65 @@
         android:gravity="center"
         android:textSize="14sp"
         android:textStyle="bold"
-        android:textColor="#FFFFFF"
-        android:background="#059669"
+        android:textColor="@color/tn_primary"
+        android:background="@color/tn_accent_surface"
         android:visibility="gone" />
 
-    <!-- Row 7: Navigate button (Task #1508) — tap to open Google Maps nav -->
-    <Button
-        android:id="@+id/navigateBtn"
+    <!-- Either secondary action can stand alone when its sibling is hidden. -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:layout_marginTop="8dp"
-        android:backgroundTint="@color/tn_accent"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:text="@string/navigate_btn"
-        android:visibility="gone" />
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
 
-    <!-- Row 8: Bill preview — visible only for current assigned/dispatched bills. -->
-    <Button
-        android:id="@+id/billPreviewBtn"
-        android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:layout_marginTop="8dp"
-        android:backgroundTint="@color/tn_muted"
-        android:contentDescription="@string/bill_preview_content_description"
-        android:text="@string/bill_preview_btn"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
+        <Button
+            android:id="@+id/navigateBtn"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            app:backgroundTint="@color/tn_accent_surface"
+            android:textColor="@color/tn_primary"
+            android:textSize="14sp"
+            android:textAllCaps="false"
+            android:textStyle="bold"
+            android:text="@string/navigate_btn"
+            android:visibility="gone" />
 
-    <!-- Row 9: Delivered button (v1.6.0, Task #1160) — visible only while the
-         bill is assigned/dispatched; MainActivity toggles visibility. -->
+        <Button
+            android:id="@+id/billPreviewBtn"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            app:backgroundTint="@color/tn_accent_surface"
+            android:contentDescription="@string/bill_preview_content_description"
+            android:text="@string/bill_preview_btn"
+            android:textColor="@color/tn_primary"
+            android:textSize="14sp"
+            android:textAllCaps="false"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Opens review only. The dialog keeps the final handover decision. -->
     <Button
         android:id="@+id/deliveredBtn"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:layout_marginTop="8dp"
-        android:backgroundTint="#059669"
+        android:layout_height="wrap_content"
+        android:minHeight="52dp"
+        android:layout_marginTop="4dp"
+        app:backgroundTint="@color/tn_accent"
         android:textColor="#FFFFFF"
-        android:textSize="14sp"
+        android:textSize="15sp"
+        android:textAllCaps="false"
         android:textStyle="bold"
         android:text="@string/delivered_btn"
         android:visibility="gone" />

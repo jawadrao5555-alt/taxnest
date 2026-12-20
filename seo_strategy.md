@@ -1,30 +1,22 @@
-# SEO Strategy — TaxNest
+# TaxNest nationwide SEO
 
-## Project summary
-TaxNest is a multi-product SaaS platform for Pakistan tax and invoice compliance:
-- **Digital Invoice (DI)** – FBR-compliant invoicing at `/digital-invoice` (redirects also at `/di`)
-- **NestPOS (PRA POS)** – PRA-integrated point-of-sale at `/pos`
-- **FBR POS** – FBR-integrated POS (owner says currently frozen; do not scan separately)
+TaxNest is a Pakistan-based SaaS business. Scope: public marketing pages only; never alter tenant, payment, FBR/PRA submission, application login behavior or production deployment to improve ranking.
 
-Tech stack: Laravel 12 / PHP 8.4, Blade templates (SSR), Tailwind CSS, Alpine.js.
-All public marketing pages are server-rendered — full HTML is returned to crawlers.
+| Search intent | Canonical landing page | Primary topics |
+| --- | --- | --- |
+| Platform overview | https://taxnest.pk/ | FBR digital invoicing, POS and ERP software Pakistan |
+| Sales tax invoicing | /digital-invoice | FBR digital invoicing software Pakistan, PRAL invoice workflows, sales tax invoice software |
+| Punjab business billing | /pos | PRA POS software, restaurant POS Punjab, KOT and counter billing |
+| Retail billing | /fbr-pos-landing | FBR POS software Pakistan, retailer stock and fiscal acknowledgement |
+| Industry ERP | /nest-erps | hospital management software, lab ERP, pharmacy and school ERP Pakistan |
+| Evaluate software | /compare and /product-guide | compare products, pricing scope and demo workflows |
 
-## In scope
-- Public marketing pages: `/`, `/pos`, `/digital-invoice`, `/tutorials`, `/contact`, `/download`
-- `robots.txt`, sitemap, structured data, meta tags, OG/Twitter, canonical, favicon
+The existing public landing pages remain canonical. A sitemap lists public routes on taxnest.pk, including ERP, guide and client directory. Login URLs remain reachable, but the PRA and FBR POS login screens are excluded from the index so search discovery prioritizes product pages. Do not deindex app dashboards via robots.txt as a substitute for authentication. Keep unrelated legacy/app paths and rollout gates unchanged.
 
-## Out of scope
-- Authenticated app pages (`/dashboard`, `/invoice/**`, `/pos/dashboard/**`, `/admin/**`, etc.)
-- FBR POS (owner has frozen work there — do not flag FBR-POS-specific authenticated pages)
-- Public invoice share URLs (`/share/invoice/{uuid}`) — intentionally noindex is expected for single-invoice public share links; the `public/company-profile.blade.php` already has `noindex, nofollow` which appears intentional
+## Search quality and measurement
 
-## Target audience
-Pakistani businesses and tax consultants needing FBR/PRA-compliant invoicing and POS solutions.
-Primary market: Pakistan (Urdu/Roman Urdu users; English business language preferred per owner rules).
-
-## Primary keywords (inferred)
-- "FBR invoicing Pakistan", "PRA POS Pakistan", "NestPOS", "TaxNest"
-- "PRA compliant POS", "FBR digital invoice software Pakistan"
-
-## Dismissed categories
-- (None yet)
+- Use unique, useful titles, descriptions, headings and accurate structured data. Do not add fake offices, city doorway pages, fabricated reviews or unsupported certification, pricing or availability.
+- PRA reporting targets applicable Punjab-registered businesses; other products are available subject to their configured integration and package.
+- The canonical website URL-prefix property has been prepared in the owner's Google Search Console account; verify the public home-page tag after an owner-approved deploy, submit https://taxnest.pk/sitemap.xml, and inspect main product URLs.
+- Compare Search Console impressions, clicks, CTR and average position by non-brand and branded query groups in Pakistan; review 28-day windows after enough data accumulates. Check the Pages report for indexed canonical landing URLs.
+- Use genuine industry-specific guides, real customer-authorized case studies, documented demos, and internally linked product content for subsequent improvements. No ranking or crawl timing is guaranteed.

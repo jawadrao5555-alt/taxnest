@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "276b17b0247f957249507c584dbde47f42583673",
-  "reason": "Keep the scoped online fee exception inactive until independent review and explicit outlet authorization. Defer public announcements."
+  "base": "d0326b1be9a4713d3161f3a005c942b3dfae72b7",
+  "reason": "Keep the existing Digital Invoice draft for separate owner review. Defer reporting and fee announcements until rollout. Do not change customer read state or activate any outlet."
 }

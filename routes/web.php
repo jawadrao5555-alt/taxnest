@@ -220,19 +220,25 @@ Route::get('/privacy', fn () => view('privacy'))->name('privacy');
 Route::get('/data-deletion', fn () => view('data-deletion'))->name('data-deletion');
 
 Route::get('/sitemap.xml', function () {
+    // Public marketing URLs always use the primary search domain, including
+    // when the sitemap is requested via a legacy host.
+    $base = 'https://taxnest.pk';
     $urls = [
-        ['loc' => url('/'),                'priority' => '1.0', 'changefreq' => 'weekly'],
-        ['loc' => route('connect.public.index'), 'priority' => '0.7', 'changefreq' => 'monthly'],
-        ['loc' => route('public.compare'), 'priority' => '0.8', 'changefreq' => 'monthly'],
-        ['loc' => route('upcoming-products.index'), 'priority' => '0.7', 'changefreq' => 'weekly'],
-        ['loc' => url('/pos'),             'priority' => '0.9', 'changefreq' => 'monthly'],
-        ['loc' => url('/fbr-pos-landing'), 'priority' => '0.9', 'changefreq' => 'monthly'],
-        ['loc' => url('/digital-invoice'), 'priority' => '0.9', 'changefreq' => 'monthly'],
-        ['loc' => url('/tutorials'),       'priority' => '0.8', 'changefreq' => 'weekly'],
-        ['loc' => url('/download'),        'priority' => '0.7', 'changefreq' => 'monthly'],
-        ['loc' => url('/contact'),         'priority' => '0.6', 'changefreq' => 'yearly'],
-        ['loc' => url('/privacy'),         'priority' => '0.5', 'changefreq' => 'yearly'],
-        ['loc' => url('/data-deletion'),   'priority' => '0.4', 'changefreq' => 'yearly'],
+        ['loc' => $base.'/', 'priority' => '1.0', 'changefreq' => 'weekly'],
+        ['loc' => $base.route('connect.public.index', [], false), 'priority' => '0.7', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('public.compare', [], false), 'priority' => '0.8', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('upcoming-products.index', [], false), 'priority' => '0.7', 'changefreq' => 'weekly'],
+        ['loc' => $base.'/pos', 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/fbr-pos-landing', 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/digital-invoice', 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('erps.landing', [], false), 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('product-guide', [], false), 'priority' => '0.8', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('website-clients.index', [], false), 'priority' => '0.7', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/tutorials', 'priority' => '0.8', 'changefreq' => 'weekly'],
+        ['loc' => $base.'/download', 'priority' => '0.7', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/contact', 'priority' => '0.6', 'changefreq' => 'yearly'],
+        ['loc' => $base.'/privacy', 'priority' => '0.5', 'changefreq' => 'yearly'],
+        ['loc' => $base.'/data-deletion', 'priority' => '0.4', 'changefreq' => 'yearly'],
     ];
     return response()->view('sitemap', compact('urls'))
         ->header('Content-Type', 'application/xml');

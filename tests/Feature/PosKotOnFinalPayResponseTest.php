@@ -797,7 +797,13 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->assertTrue($state('ims')['enabled']);
         $this->assertDatabaseCount('pos_ims_fee_activations', 1);
         $this->pay($order(), $user)->assertOk();
-        $this->assertSame('local', DB::table('pos_transactions')->latest('id')->value('pra_status'));
+        // Reporting Off still creates a final bill. 'local' would be a provisional.
+        $final = DB::table('pos_transactions')->latest('id')->first();
+        $this->assertSame('completed', $final->status);
+        $this->assertSame('pra', $final->invoice_mode);
+        $this->assertNull($final->pra_status);
+        $this->assertDatabaseHas('pos_federal_outbox', ['company_id' => $id,
+            'source_transaction_id' => $final->id, 'channel' => 'ims', 'state' => 'queued']);
         $enable('pra')->assertRedirect(route('pos.pra-settings'));
         $this->assertStringContainsString('Turn Off PRA reporting', $details());
         $this->assertTrue($user->praReportingEnabled($company->fresh()));

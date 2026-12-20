@@ -6,11 +6,11 @@
     <meta name="theme-color" content="#052730">
     <link rel="icon" type="image/svg+xml" href="/images/brand/taxnest-mark.svg">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <title>TaxNest PRA POS — Keyboard-Fast POS with PRA Compliance</title>
-    <meta name="description" content="TaxNest PRA POS is a keyboard-fast PRA-compliant POS system for Pakistani restaurants and service businesses — offline billing, automatic fiscal sync, and real-time sales reporting.">
+    <title>PRA POS Software for Restaurants &amp; Punjab Businesses | TaxNest</title>
+    <meta name="description" content="PRA POS software for Punjab restaurants and service businesses. Manage counter billing, kitchen orders, stock, sales reports and fiscal sync.">
     @include('partials.meta-og', [
-        'ogTitle'       => 'TaxNest PRA POS — Keyboard-Fast POS with PRA Compliance',
-        'ogDescription' => 'A lightning-fast point-of-sale system built for Pakistani restaurants and service businesses. PRA-integrated billing, inventory, and daily reports — all in one keyboard-driven screen.',
+        'ogTitle'       => 'PRA POS Software for Restaurants & Punjab Businesses | TaxNest',
+        'ogDescription' => 'PRA POS software for Punjab restaurants and service businesses with counter billing, kitchen orders, inventory and fiscal reporting.',
         'ogUrl'         => 'https://taxnest.pk/pos',
     ])
     <link rel="canonical" href="https://taxnest.pk/pos">
@@ -103,7 +103,6 @@
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Web",
         "description": "TaxNest PRA POS is a keyboard-fast, PRA-compliant point-of-sale system for Pakistani retail and restaurant businesses, with automatic fiscal integration and offline billing support.",
-        "offers": { "@@type": "Offer", "price": "0", "priceCurrency": "PKR" },
         "url": "https://taxnest.pk/pos",
         "publisher": {
             "@@type": "Organization",
@@ -217,7 +216,7 @@
                     </div>
                     
                     <h1 class="text-5xl sm:text-6xl lg:text-7xl font-serif text-white leading-tight mb-8">
-                        The rush hour register.
+                        PRA POS for Punjab businesses.
                     </h1>
                     <p class="text-lg lg:text-xl text-gray-300 leading-relaxed mb-12 font-light max-w-lg">
                         A point of sale built for Punjab's busiest shop counters. Clear the evening queue using only the keyboard. PRA fiscal reporting happens automatically in the background.

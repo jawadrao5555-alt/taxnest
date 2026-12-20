@@ -22,16 +22,15 @@ final class PosImsFeeSetupStatus
 
         // The current company-wide IMS profile cannot safely identify an
         // outlet registration when multiple active locations are present.
-        $outlets = DB::table('branches')->where('company_id', $company->getKey())
-            ->where('is_active', true)->limit(2)->pluck('id');
-        if ($outlets->count() !== 1) {
+        $outlet = PosImsOutlet::inventory((int) $company->getKey())['key'];
+        if ($outlet === null) {
             return 'not_verified';
         }
 
         $strn = (string) ($company->fbr_sales_tax_registration_number ?? '');
         $identity = $strn !== '' ? 'STRN:'.$strn : 'NTN:'.($company->ntn ?? '');
         $finding = $this->evidence->currentFeeFinding(
-            (int) $company->getKey(), (int) $outlets->first(), $identity,
+            (int) $company->getKey(), $outlet, $identity,
             (string) $profile->production_pos_id, 'retail_bill', now(),
         );
 

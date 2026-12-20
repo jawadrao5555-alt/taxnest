@@ -37,7 +37,7 @@ final class PosImsFee
         catch(\Illuminate\Contracts\Encryption\DecryptException) { return 0.0; }
     }
 
-    public static function forCheckout(Request $request,int $companyId,bool $fiscal,?array $coreTotals=null): float
+    public static function forCheckout(Request $request,int $companyId,bool $fiscal,?array $coreTotals=null, ?array $onlineDecision=null): float
     {
         if (!Schema::hasColumn('pos_transactions','fbr_service_charge')) return 0;
         // Preserve already-collected offline money, including older clients
@@ -51,7 +51,7 @@ final class PosImsFee
             $request->validate(['fbr_service_charge'=>'nullable|numeric|in:0,1']);
             return (float)$request->input('fbr_service_charge',0);
         }
-        $fee=$fiscal ? self::quote($companyId) : 0.0;
+        $fee=$fiscal ? (float) ($onlineDecision['fee_rupees'] ?? self::quote($companyId)) : 0.0;
         if ($request->has('fbr_service_charge')) {
             $request->validate(['fbr_service_charge'=>'required|numeric|in:0,1']);
             if ((float)$request->input('fbr_service_charge')!==$fee) {

@@ -183,15 +183,13 @@ final class ReviewPosImsRegistrationEvidence
         // The legacy profile has no outlet identity. Never reuse it to
         // create new evidence when two active outlets could own the route.
         // This write-side guard leaves historical reads and withdrawals intact.
-        $activeOutlets = DB::table('branches')->where('company_id', $companyId)->where('is_active', true)
-            ->orderBy('id')->limit(2)->lockForUpdate()->get();
-        abort_unless($activeOutlets->count() === 1 && (int) $activeOutlets->first()->id === $branchId,
-            409, 'Review requires an unambiguous outlet. Multi-outlet companies need independently verified registration routing.');
-        $branch = $activeOutlets->first();
-        $profile = DB::table('pos_ims_profiles')->where('company_id', $companyId)->lockForUpdate()->first();
+        $inventory = PosImsOutlet::inventory($companyId, true);
+        abort_unless($inventory['key'] === $branchId, 409, 'Review requires an unambiguous outlet.');
+        $profiles = DB::table('pos_ims_profiles')->where('company_id', $companyId)->lockForUpdate()->limit(2)->get();
+        $profile = $profiles->count() === 1 ? $profiles->first() : null;
         abort_unless($company && ! ($company->deleted_at ?? null) && $company->status === 'approved'
             && $company->company_status === 'active' && $company->product_type === 'pos'
-            && $branch && $branch->is_active && $profile && $profile->enabled
+            && $profile && $profile->enabled
             && $profile->environment === 'production' && $profile->production_confirmed_at,
             409, 'Review requires an active outlet and an already confirmed production IMS setup.');
         $strn = (string) ($company->fbr_sales_tax_registration_number ?? '');

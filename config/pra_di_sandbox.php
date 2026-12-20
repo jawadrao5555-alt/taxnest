@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'reviewed_online_fee' => env('POS_IMS_REVIEWED_ONLINE_FEE', false),
     // Per-company/environment reviewed rules remain OFF until explicitly saved.
     'automatic_enabled' => (bool) env('POS_FEDERAL_AUTOMATION_ENABLED', true),
     // Legacy local disposable-data rehearsal.

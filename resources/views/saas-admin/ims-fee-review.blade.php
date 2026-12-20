@@ -3,15 +3,18 @@
     <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="underline">Back to company</a>
     <h1 class="text-2xl font-bold">FBR POS fee review</h1>
     <p>{{ $company->name }} · Retail invoices</p>
-    <p>This is a fee evidence review. IMS reporting, checkout and existing invoices are not changed by this form.</p>
+    <p>This is a fee evidence review. An approved finding can affect future online fees only when checkout activation is enabled. IMS reporting and existing invoices stay unchanged.</p>
     @if(session('success'))<p role="status">{{ session('success') }}</p>@endif
     @if($errors->any())<ul role="alert">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>@endif
+    @if($outlet['operating'] !== null)
+        <p>Operating outlets: {{ $outlet['operating'] }} · Additional branches: {{ $outlet['additional'] }}</p>
+    @endif
     @if(!$scope)
         <p>Not verified. A confirmed production IMS registration and one unambiguous active outlet are required for this review. Mixed outlets require independent outlet-level routing.</p>
     @else
-        <p>Outlet: {{ $outlet->name ?? ('#'.$outlet->id) }} · Production POS ID {{ $posId }}</p>
+        <p>Outlet: {{ $outlet['label'] }} · Production POS ID {{ $posId }}</p>
         <p>Review state: <strong>{{ $finding === null ? 'Not verified' : ($finding['applicable'] ? 'On · verified applicable' : 'Off · verified not applicable') }}</strong></p>
-        <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.record', [$company->id, $outlet->id]) }}" class="space-y-3 rounded border p-4">
+        <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.record', [$company->id, $outlet['key']]) }}" class="space-y-3 rounded border p-4">
             <h2 class="font-semibold">Record an On/Off decision</h2>
             @csrf
 <input type="hidden" name="expected_scope_hash" value="{{ $scope }}">
@@ -35,7 +38,7 @@
     @foreach($withdrawable as $review)
         <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.withdraw', [$company->id, $review->branch_id, $review->binding_id, $review->fact_id]) }}" class="space-y-3 rounded border p-4">
             <h2 class="font-semibold">Withdraw {{ $review->effective_from_utc > $utcNow ? 'scheduled' : 'effective' }} finding</h2>
-            <p>Outlet #{{ $review->branch_id }} · Registration binding #{{ $review->binding_id }} · Finding #{{ $review->fact_id }}</p>
+            <p>{{ (int) $review->branch_id === 0 ? 'Company default (head office)' : 'Outlet #'.$review->branch_id }} · Registration binding #{{ $review->binding_id }} · Finding #{{ $review->fact_id }}</p>
             @if($review->scope_hash !== $scope)
                 <p>Retained registration. This is not the current review scope.</p>
             @endif

@@ -3801,10 +3801,6 @@ class PosController extends Controller
             $initialPraStatus = null;
         }
 
-        $fbrServiceCharge = \App\Services\PosImsFee::forCheckout($request, (int)$companyId, $praEnabled,
-            $agentCoreInventorySale ? (array)($agentCoreInventorySale['totals'] ?? []) : null);
-        if (!$agentCoreInventorySale) $totalAmount = round($totalAmount + $fbrServiceCharge, 2);
-        $taxInclusiveFields += \App\Services\PosImsFee::fields($fbrServiceCharge);
 
         // ── Billing Scope (owner request 07 Aug 2026) ─────────────────────────
         // Stream lock per staff account. Stream definition MIRRORS the report
@@ -3962,6 +3958,14 @@ class PosController extends Controller
             $linkedOrder = $settleOrderIdIn > 0
                 ? RestaurantOrder::where('company_id', $companyId)->whereKey($settleOrderIdIn)->first()
                 : null;
+            $imsDecision = !$transaction && !$agentCoreInventorySale
+                ? \App\Services\PosImsOnlineFee::finalize($lockedPromotionCompany, $request, $praEnabled, $linkedOrder->branch_id ?? null)
+                : null;
+            $fbrServiceCharge = \App\Services\PosImsFee::forCheckout($request, (int)$companyId, $praEnabled,
+                $agentCoreInventorySale ? (array)($agentCoreInventorySale['totals'] ?? []) : null, $imsDecision);
+            if (!$agentCoreInventorySale) $totalAmount = round($totalAmount + $fbrServiceCharge, 2);
+            $taxInclusiveFields += \App\Services\PosImsFee::fields($fbrServiceCharge);
+
             // Older clients may omit the ID when settling a parked or waiter order.
             // Keep its link when the same contact is being paid.
             $customerId = $request->input('customer_id');
@@ -4074,6 +4078,7 @@ class PosController extends Controller
                     'created_by' => $offlineQueuedBy ?: auth('pos')->id(),
                     'notes' => RestaurantWaiterController::stripIdentityNote($request->input('kitchen_notes'), auth('pos')->user()),
                 ] + $riderFields + $taxInclusiveFields + $billTokenFields);
+                \App\Services\PosImsOnlineFee::freeze($imsDecision, $transaction);
             }
 
             // Offline sync: stamp the bill with the ORIGINAL (clamped) sale moment.

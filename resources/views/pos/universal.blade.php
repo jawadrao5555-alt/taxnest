@@ -5886,9 +5886,14 @@ function restaurantPos() {
             return this.r2(this.taxableSubtotal * this.taxRate / 100);
         },
         imsFeeConfigured: {{ \App\Services\PosImsFee::quote((int)$company->id) }},
+        imsOnlineReview: @json(\App\Services\PosImsOnlineFee::preview($company)),
+        get onlineFeeReview() {
+            return navigator.onLine && this.syncStatus !== 'offline' && this.praEnabled && !this.editingBillId && !this.saveAsProvisional
+                ? this.imsOnlineReview : null;
+        },
         get imsFee() {
             if (this.editingBillId) return Number(this.editingBillData?.fbr_service_charge || 0);
-            return this.praEnabled && !this.saveAsProvisional && (this.cart.length || this.payingHeldOrderId) ? this.imsFeeConfigured : 0;
+            return this.praEnabled && !this.saveAsProvisional && (this.cart.length || this.payingHeldOrderId) ? (this.onlineFeeReview?.fee ?? this.imsFeeConfigured) : 0;
         },
         get totalAmount() {
             return this.totalBeforeImsFee + this.imsFee;
@@ -6720,6 +6725,11 @@ function restaurantPos() {
         // success UX: receipt popup (offline variant) + optional auto-print of a
         // client-rendered interim receipt, cart cleared so billing continues.
         async queueOfflineBill(payload, method, savedTotal, skipReceipt = false) {
+            // A lost online response is not authority to replay a new waiver offline.
+            if (payload.ims_fee_revision && payload.fbr_service_charge === 0) {
+                this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                return false;
+            }
             if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
             if ((payload.items || []).some(item => item.type === 'deal')) { this.showToast(window.TXT.deal_offline_block, 'error'); return false; }
             if (this.hasMixedService()) { this.showToast(window.TXT.fulfill_online_required, 'error'); return false; }
@@ -12036,6 +12046,7 @@ function restaurantPos() {
                     })),
                     payment_method: method,
                     fbr_service_charge: this.imsFee,
+                    ...(this.onlineFeeReview ? { ims_fee_revision: this.onlineFeeReview.revision } : {}),
                     // Cash Received / Wapsi — server stores cash_received + change_due
                     // so the printed receipt (agent silent print incl.) carries them.
                     cash_received: (method === 'cash' && parseFloat(this.cashReceived) > 0) ? parseFloat(this.cashReceived) : null,
@@ -14477,6 +14488,7 @@ function restaurantPos() {
             // uuid in; DIRECT held-order pays (held modal / table board) mint one
             // per order id and REUSE it on retry, so a lost-response retry replays
             // the original bill (with receipt data) instead of dead-ending on 409.
+            const onlineReview = !provisional && !heldOrd?.local ? this.onlineFeeReview : null;
             const effPayUuid = payUuid || (this._payUuidByOrder[orderId] = this._payUuidByOrder[orderId] || this._newOfflineUuid());
             try {
                 // A shop-PC (Local Core) order has no cloud id yet → settle it where it
@@ -14486,7 +14498,7 @@ function restaurantPos() {
                 // forces pra_status='local' and skips PRA submission. Bill remains
                 // editable / deletable until promoted via "Submit to PRA — Make Final".
                 // Pay uses the snapshot already stored on this order. The open cart may be unrelated.
-                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
+                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, ...(onlineReview ? { ims_fee_revision: onlineReview.revision, fbr_service_charge: onlineReview.fee } : {}), cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
                 if (!res.ok) {
                     const bodyText = await res.text().catch(() => '');
                     console.error('[payOrder] HTTP', res.status, res.statusText, bodyText.slice(0, 500));
@@ -14537,6 +14549,10 @@ function restaurantPos() {
                 } else { if (data.stock_error) { this.stockError = data.message; this.showPayModal = true; } this.showToast(data.message || window.TXT.payment_failed, 'error'); if (res.status === 409 && this.tableBoardEnabled) this.loadTableStatus(); return false; }
             } catch (e) {
                 console.error('[payHeldOrderDirect] FAIL', e);
+                if (onlineReview?.fee === 0) {
+                    this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                    return false;
+                }
                 const snapshot = this.localHeldSaleSnapshot(orderId, heldOrd, method, savedTotal, effPayUuid, payOrderType, boardCash?.tender);
                 const totalCents = Math.round(Number(snapshot ? snapshot.totals.total_amount : (savedTotal || (heldOrd && heldOrd.total_amount) || 0)) * 100);
                 const local = window.NestPosLocal && snapshot && await window.NestPosLocal.heldOrder.settleWithSale(

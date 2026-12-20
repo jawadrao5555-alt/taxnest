@@ -38,6 +38,7 @@ class PosImsReportingService
             self::preventOtherFederalRecord($company->id,$sourceId,$environment,'ims');
             $sale=PosTransaction::where('company_id',$company->id)->lockForUpdate()->findOrFail($sourceId);
             if ($old=PosImsSubmission::where('company_id',$company->id)->where('source_transaction_id',$sourceId)->where('environment',$environment)->first()) return $old;
+            PosImsOnlineFee::assertOriginalRoute($company, $sourceId, $p);
             $s=PosFiscalSnapshot::capture($company,$sale,true);
             $s=PosImsOriginalAmounts::snapshot($company,$sale,$s);
             $s['pos_id']=(int)$p->{$environment.'_pos_id'};
@@ -150,6 +151,7 @@ class PosImsReportingService
             abort_unless(in_array($r->state,['draft','rejected','queued_agent'],true) && !$r->fiscal_number,409,
                 'A dispatched, accepted or uncertain invoice cannot change connection or be replayed.');
             self::preventOtherFederalRecord($companyId,$r->source_transaction_id,$r->environment,'ims');
+            PosImsOnlineFee::assertOriginalRoute(Company::findOrFail($companyId), (int) $r->source_transaction_id, $p);
             $s=$r->snapshot;$a=$r->attempts ?? [];
             $a[]=['actor_id'=>$actor,'at'=>now()->toIso8601String(),'state'=>'connection_refreshed',
                 'previous_state'=>$r->state,'previous_mode'=>$r->connection_mode,'previous_pos_id'=>$s['pos_id'],

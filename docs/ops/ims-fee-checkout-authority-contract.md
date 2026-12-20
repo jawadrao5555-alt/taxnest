@@ -1,8 +1,14 @@
 # #668 checkout authority and activation gate
 
-This is an implementation contract, not a fee waiver. The read-only evidence service and direct Super Admin review/withdrawal UI do not modify checkout. An On/Off review records evidence for the prospective validity window; it is not a charge toggle. Continue #667 fallback and preserve all finalized receipts and Agent packets until these gates pass.
+## Prospective online checkout
 
-## What exists now
+POS_IMS_REVIEWED_ONLINE_FEE defaults to false. Only a new, eligible online final sale can consume a reviewed retail fee finding. Unknown keeps the existing amount. A default outlet requires zero saved branch rows including inactive and archived rows. Its registration hash includes the explicit company_default discriminator. Evidence key 0 is reserved for this scope only. No Branch row is created and the invoice branch remains null. All branches is a reporting context and cannot authorize a waiver.
+
+The sale transaction records reviewed fact and binding IDs, registration and connection hashes, production POS ID, UTC decision instant, invoice identity, original total and fee. Both thermal receipts use the saved amount. A changed registration requires reconciliation before IMS capture. Existing offline packets, existing invoices, promotion and refund amounts retain their previous paths. An unconfirmed online payment with a reviewed zero needs an online retry with its original key.
+
+Keep activation off until authorized review. No entitlement, pricing plan or branch allowance changes.
+
+## Previous baseline
 
 - Online PRA/restaurant checkout can stamp a server-resolved outlet with `BranchContextService::stampBranchId()`. This is not an independently reviewed production POS registration. The ordinary `PosTerminal` has no such binding; the standalone `FbrPosTerminal` outlet is a different path and does not prove PRA-to-IMS registration.
 - `AgentCoreScopeLeaseService` verifies signed user, device, tenant, branch and event-chain identity. `AgentCoreSaleProjector` uses that trusted branch through `agent_core_sale_branch_id`. Neither signs the verified production POS registration, fee evidence version, effective window or original fee decision. Never substitute `offline_branch_id` or current profile for a missing signed fact.

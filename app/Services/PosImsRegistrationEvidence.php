@@ -9,8 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Read-only, registration-scoped facts. No checkout, installer, or public
- * entry point. A future caller must supply server-verified route identity,
+ * Read-only, registration-scoped facts. Callers supply verified route identity,
  * not lookup keys taken from a request, receipt, or Agent payload.
  */
 final class PosImsRegistrationEvidence
@@ -22,13 +21,14 @@ final class PosImsRegistrationEvidence
     {
         // Canonical evidence keys; avoid permissive normalization that could
         // silently turn different registration identifiers into the same key.
-        if ($companyId < 1 || $branchId < 1
+        if ($companyId < 1 || $branchId < PosImsOutlet::COMPANY_DEFAULT
             || ! preg_match('/\A(?:NTN|STRN):[0-9]{1,20}\z/', $taxpayerIdentity)
             || ! preg_match('/\A[1-9][0-9]{0,19}\z/', $posId)) {
             return null;
         }
 
-        return hash('sha256', json_encode(['ims_registration_v1', 'production', $companyId, $branchId, $taxpayerIdentity, $posId], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode(['ims_registration_v1', 'production', $companyId,
+            $branchId === PosImsOutlet::COMPANY_DEFAULT ? 'company_default' : $branchId, $taxpayerIdentity, $posId], JSON_THROW_ON_ERROR));
     }
 
     /** @return array{income_tax_reporting: ?bool, tier1_pos_fee: ?bool} */
@@ -144,7 +144,9 @@ final class PosImsRegistrationEvidence
             || ! Schema::hasTable('pos_ims_registration_bindings')
             || ! Schema::hasTable('pos_ims_registration_facts')
             || ! Schema::hasTable('branches')
-            || ! DB::table('branches')->where('id', $branchId)->where('company_id', $companyId)->where('is_active', true)->exists()) {
+            || ($branchId === PosImsOutlet::COMPANY_DEFAULT
+                ? DB::table('branches')->where('company_id', $companyId)->exists()
+                : ! DB::table('branches')->where('id', $branchId)->where('company_id', $companyId)->where('is_active', true)->exists())) {
             return $revisions;
         }
 

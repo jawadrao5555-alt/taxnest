@@ -76,7 +76,7 @@ class RestaurantOrderPaymentCalculator
         }
 
         $fee = $proofFee ?? ((auth('pos')->user()?->praReportingEnabled($company) ?? false)
-            ? PosImsFee::quote((int)$company->id) : 0);
+            ? (PosImsOnlineFee::preview($company)['fee'] ?? PosImsFee::quote((int)$company->id)) : 0);
         $totalAmount = round($totalAmount + $fee, 2);
         return [
             'payment_method' => $paymentMethod,

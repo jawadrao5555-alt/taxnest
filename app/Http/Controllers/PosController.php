@@ -3801,10 +3801,6 @@ class PosController extends Controller
             $initialPraStatus = null;
         }
 
-        $fbrServiceCharge = \App\Services\PosImsFee::forCheckout($request, (int)$companyId, $praEnabled,
-            $agentCoreInventorySale ? (array)($agentCoreInventorySale['totals'] ?? []) : null);
-        if (!$agentCoreInventorySale) $totalAmount = round($totalAmount + $fbrServiceCharge, 2);
-        $taxInclusiveFields += \App\Services\PosImsFee::fields($fbrServiceCharge);
 
         // ── Billing Scope (owner request 07 Aug 2026) ─────────────────────────
         // Stream lock per staff account. Stream definition MIRRORS the report
@@ -3962,6 +3958,14 @@ class PosController extends Controller
             $linkedOrder = $settleOrderIdIn > 0
                 ? RestaurantOrder::where('company_id', $companyId)->whereKey($settleOrderIdIn)->first()
                 : null;
+            $imsDecision = !$transaction && !$agentCoreInventorySale
+                ? \App\Services\PosImsOnlineFee::finalize($lockedPromotionCompany, $request, $praEnabled, $linkedOrder->branch_id ?? null)
+                : null;
+            $fbrServiceCharge = \App\Services\PosImsFee::forCheckout($request, (int)$companyId, $praEnabled,
+                $agentCoreInventorySale ? (array)($agentCoreInventorySale['totals'] ?? []) : null, $imsDecision);
+            if (!$agentCoreInventorySale) $totalAmount = round($totalAmount + $fbrServiceCharge, 2);
+            $taxInclusiveFields += \App\Services\PosImsFee::fields($fbrServiceCharge);
+
             // Older clients may omit the ID when settling a parked or waiter order.
             // Keep its link when the same contact is being paid.
             $customerId = $request->input('customer_id');
@@ -4074,6 +4078,7 @@ class PosController extends Controller
                     'created_by' => $offlineQueuedBy ?: auth('pos')->id(),
                     'notes' => RestaurantWaiterController::stripIdentityNote($request->input('kitchen_notes'), auth('pos')->user()),
                 ] + $riderFields + $taxInclusiveFields + $billTokenFields);
+                \App\Services\PosImsOnlineFee::freeze($imsDecision, $transaction);
             }
 
             // Offline sync: stamp the bill with the ORIGINAL (clamped) sale moment.
@@ -5906,6 +5911,25 @@ class PosController extends Controller
     public function apiTodaysBills(Request $request)
     {
         $companyId = app('currentCompanyId');
+        // Read-only recovery for a counter that lost its cloud response.
+        // Deliberately independent of current fee policy and business date.
+        if ($request->hasHeader('X-Reviewed-Attempt')) {
+            $key = (string) $request->header('X-Reviewed-Attempt');
+            $terminal = (string) $request->header('X-Reviewed-Counter', '');
+            $context = app(\App\Services\BranchContextService::class);
+            abort_unless(preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $key)
+                && preg_match('/\A(?:0|[1-9][0-9]{0,17})\z/', $terminal)
+                && !$context->isAllBranches(), 404);
+            $sale = PosTransaction::where('company_id', $companyId)
+                ->where('branch_id', $context->getActiveBranchId())
+                ->where('terminal_id', $terminal === '0' ? null : (int) $terminal)
+                ->where('status', 'completed')->where('offline_uuid', $key)->first();
+            abort_unless($sale && $this->billingScopeAllowsRow($sale)
+                && DB::table('pos_ims_checkout_decisions')->where('company_id', $companyId)
+                    ->where('transaction_id', $sale->id)->where('fee_rupees', 0)->exists(), 404);
+            return response()->json(['id' => $sale->id, 'invoice_number' => $sale->invoice_number,
+                'total_amount' => (float) $sale->total_amount])->header('Cache-Control', 'private, no-store');
+        }
         $validated = $request->validate(['date' => ['nullable', 'date_format:Y-m-d'], 'search'=>['nullable','string','max:100'], 'order_type'=>['nullable','in:dine_in,takeaway,delivery'], 'payment_method'=>['nullable','in:cash,card,debit_card,credit_card,qr_payment,bank_transfer']]);
         $businessDate = $validated['date'] ?? \App\Services\PosBusinessDay::current($companyId);
         $hasDeliveryAddress = \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'delivery_address');

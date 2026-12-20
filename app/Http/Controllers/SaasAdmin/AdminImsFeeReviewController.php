@@ -23,17 +23,17 @@ final class AdminImsFeeReviewController extends Controller
     {
         $this->authorizeReview();
         $company = Company::where('product_type', 'pos')->findOrFail($companyId);
-        $profile = PosImsProfile::where('company_id', $companyId)->first();
-        $outlets = DB::table('branches')->where('company_id', $companyId)->where('is_active', true)->limit(2)->get();
-        $outlet = $outlets->count() === 1 ? $outlets->first() : null;
+        $profiles = PosImsProfile::where('company_id', $companyId)->limit(2)->get();
+        $profile = $profiles->count() === 1 ? $profiles->first() : null;
+        $outlet = \App\Services\PosImsOutlet::inventory($companyId);
         $posId = (string) ($profile?->production_pos_id ?? '');
         $strn = (string) ($company->fbr_sales_tax_registration_number ?? '');
         $taxpayer = $strn !== '' ? 'STRN:'.$strn : 'NTN:'.($company->ntn ?? '');
-        $scope = $outlet && $profile?->enabled && $profile->environment === 'production'
+        $scope = $outlet['key'] !== null && $profile?->enabled && $profile->environment === 'production'
             && $profile->production_confirmed_at && $company->status === 'approved' && $company->company_status === 'active'
-            ? Evidence::productionScopeHash($companyId, (int) $outlet->id, $taxpayer, $posId) : null;
+            ? Evidence::productionScopeHash($companyId, $outlet['key'], $taxpayer, $posId) : null;
         $finding = $scope === null ? null
-            : $evidence->currentFeeFinding($companyId, (int) $outlet->id, $taxpayer, $posId, 'retail_bill', now());
+            : $evidence->currentFeeFinding($companyId, $outlet['key'], $taxpayer, $posId, 'retail_bill', now());
 
         // Active status still comes from the current route. Withdrawal must
         // also survive a future start or a change of the production route.
@@ -68,7 +68,7 @@ final class AdminImsFeeReviewController extends Controller
         $reviews->recordRetailFee($companyId, $branchId, $input);
 
         return redirect()->route('saas.admin.companies.ims-fee-review', $companyId)
-            ->with('success', 'Fee finding recorded. Checkout and IMS reporting were not changed.');
+            ->with('success', 'Fee finding recorded. Only eligible future online sales can use this finding. IMS reporting stays independent.');
     }
 
     public function withdraw(Request $request, int $companyId, int $branchId, int $bindingId, int $factId, Reviews $reviews): RedirectResponse

@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "7a2d27a07a6c403db81100331a659a1251fdaa62",
-  "reason": "Keep FBR POS outlet fee review separate from IMS reporting. Checkout unchanged; defer public announcement."
+  "base": "bcbe6ef57a53a54c04c050d86ffab43358e39472",
+  "reason": "Nationwide public website SEO requires no shop-facing announcement. Preserve the existing marked Digital Invoice draft for separate owner review; do not publish or change customer read state."
 }

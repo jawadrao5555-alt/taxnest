@@ -1238,6 +1238,7 @@ class RestaurantPosController extends Controller
             'discount_amount' => $quote['discount_amount'],
             'tax_amount' => $quote['tax_amount'],
             'total_amount' => $quote['total_amount'],
+            'fbr_service_charge' => $quote['fbr_service_charge'],
             ...$cash,
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     }
@@ -1521,6 +1522,15 @@ class RestaurantPosController extends Controller
             }
             \App\Services\PosPromotions::assertHeldCurrent($freshOrder, $lockedPromotionCompany);
             $order = $freshOrder;
+            $imsDecision = \App\Services\PosImsOnlineFee::finalize($lockedPromotionCompany, $request, $praEnabled, $order->branch_id ?? null);
+            if ($praEnabled && \App\Services\PosImsOnlineFee::enabled()) {
+                // This endpoint settles cloud orders only. Never interpret client
+                // offline fields as previously collected money on a fresh pay.
+                $fee = (float) ($imsDecision['fee_rupees'] ?? \App\Services\PosImsFee::quote((int) $companyId));
+                \App\Services\PosImsFee::assertQuotedAmount($request, $fee);
+                $totalAmount = round($totalAmount - $fbrServiceCharge + $fee, 2);
+                $fbrServiceCharge = $fee;
+            }
 
             $stockErrors = $this->validateStockForOrder($companyId, $order, true);
             if (!empty($stockErrors)) {
@@ -1652,6 +1662,7 @@ class RestaurantPosController extends Controller
                 }
             }
             $transaction = PosTransaction::create($transactionData);
+            \App\Services\PosImsOnlineFee::freeze($imsDecision, $transaction);
 
             // Task 778: KOT qty-carry may have SPLIT an increased line into
             // stamped + delta rows (kitchen bookkeeping only). The customer bill

@@ -555,29 +555,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
 
     public function test_production_ims_fee_is_collected_once_and_never_added_to_pra_tax(): void
     {
-        Schema::table('pos_transactions',fn(Blueprint $t)=>$t->decimal('fbr_service_charge',12,2)->default(0));
-        Schema::create('pos_di_sandbox_profiles',function(Blueprint $t){$t->id();$t->unsignedBigInteger('company_id');$t->boolean('enabled')->default(false);});
-        Schema::create('pos_ims_profiles',function(Blueprint $t){
-            $t->id();$t->unsignedBigInteger('company_id');$t->boolean('enabled')->default(true);
-            $t->string('environment');$t->string('connection_mode');$t->string('production_pos_id');
-            $t->string('device_uid');$t->string('local_ims_url');$t->timestamp('production_confirmed_at')->nullable();$t->timestamps();
-        });
-        (require database_path('migrations/2026_11_04_160000_create_pos_federal_automation.php'))->up();
-        config([
-            'pra_di_sandbox.production_enabled' => true,
-            'pra_di_sandbox.automatic_enabled' => true,
-            'pra_di_sandbox.paid_addon_policy_starts_at' => null,
-        ]);
-        $companyId=$this->makeShop(['status'=>'approved','pra_reporting_enabled'=>true,'agent_enabled'=>true,'pra_connection_mode'=>'fiscal_device','pra_pos_id'=>'12345']);
-        $user=$this->makeCashier($companyId);
-        \App\Models\PosImsProfile::create(['company_id'=>$companyId,'environment'=>'production','connection_mode'=>'fiscal_device',
-            'production_pos_id'=>'54321','device_uid'=>'fictional-device','local_ims_url'=>'http://127.0.0.1:8524/TcpService/IMSHttp','production_confirmed_at'=>now()]);
-        $this->assertSame(0.0, \App\Services\PosImsFee::quote($companyId), 'A connected device is not an active federal reporting route');
-        \App\Models\PosFederalRule::create([
-            'company_id' => $companyId, 'channel' => 'ims', 'environment' => 'production',
-            'enabled' => true, 'version' => 1, 'mapping' => [],
-            'reviewed_by' => $user->id, 'reviewed_at' => now(),
-        ]);
+        [$companyId, $user] = $this->imsShop();
         $orderId=$this->makeOrder($companyId,[false,false],['table_id'=>$this->makeTable($companyId)]);
         $this->pay($orderId,$user,['pay_uuid'=>'synthetic-ims-fee-once'])->assertOk()->assertJson(['success'=>true]);
         $bill=\App\Models\PosTransaction::where('company_id',$companyId)->sole();
@@ -603,6 +581,208 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->assertSame(0.0,\App\Services\PosImsFee::quote($companyId+1000));
         \App\Models\PosImsProfile::where('company_id',$companyId)->update(['environment'=>'sandbox']);
         $this->assertSame(0.0,\App\Services\PosImsFee::quote($companyId));
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    private function imsShop(): array
+    {
+        Schema::table('pos_transactions',fn(Blueprint $t)=>$t->decimal('fbr_service_charge',12,2)->default(0));
+        Schema::create('pos_di_sandbox_profiles',function(Blueprint $t){$t->id();$t->unsignedBigInteger('company_id');$t->boolean('enabled')->default(false);});
+        Schema::create('pos_ims_profiles',function(Blueprint $t){
+            $t->id();$t->unsignedBigInteger('company_id');$t->boolean('enabled')->default(true);
+            $t->string('environment');$t->string('connection_mode');$t->string('production_pos_id');
+            $t->string('device_uid');$t->string('local_ims_url');$t->timestamp('production_confirmed_at')->nullable();$t->timestamps();
+        });
+        (require database_path('migrations/2026_11_04_160000_create_pos_federal_automation.php'))->up();
+        config([
+            'pra_di_sandbox.production_enabled' => true,
+            'pra_di_sandbox.automatic_enabled' => true,
+            'pra_di_sandbox.paid_addon_policy_starts_at' => null,
+        ]);
+        $companyId=$this->makeShop(['status'=>'approved','pra_reporting_enabled'=>true,'agent_enabled'=>true,'pra_connection_mode'=>'fiscal_device','pra_pos_id'=>'12345']);
+        $user=$this->makeCashier($companyId);
+        \App\Models\PosImsProfile::create(['company_id'=>$companyId,'environment'=>'production','connection_mode'=>'fiscal_device',
+            'production_pos_id'=>'54321','device_uid'=>'fictional-device','local_ims_url'=>'http://127.0.0.1:8524/TcpService/IMSHttp','production_confirmed_at'=>now()]);
+        $this->assertSame(0.0, \App\Services\PosImsFee::quote($companyId), 'A connected device is not an active federal reporting route');
+        \App\Models\PosFederalRule::create([
+            'company_id' => $companyId, 'channel' => 'ims', 'environment' => 'production',
+            'enabled' => true, 'version' => 1, 'mapping' => [],
+            'reviewed_by' => $user->id, 'reviewed_at' => now(),
+        ]);
+        return [$companyId, $user];
+    }
+
+    private function reviewedShop(bool $on = false): array
+    {
+        [$companyId, $user] = $this->imsShop();
+        $this->actingAs($user, 'pos');
+        Schema::table('companies', fn (Blueprint $t) => $t->string('ntn')->nullable());
+        DB::table('companies')->where('id', $companyId)->update(['ntn' => '1112223']);
+        foreach (['2027_01_02_140000_create_pos_ims_registration_evidence',
+            '2027_01_02_140100_create_pos_ims_registration_fact_revocations',
+            '2027_01_05_120000_create_pos_ims_checkout_decisions'] as $file) {
+            (require database_path("migrations/{$file}.php"))->up();
+        }
+        $at = now()->utc();
+        $binding = DB::table('pos_ims_registration_bindings')->insertGetId([
+            'company_id' => $companyId, 'branch_id' => 0, 'reviewed_by' => 101,
+            'scope_hash' => \App\Services\PosImsRegistrationEvidence::productionScopeHash($companyId, 0, 'NTN:1112223', '54321'),
+            'evidence_reference' => 'vault:fictional-binding', 'reviewed_at_utc' => $at->copy()->subDays(3),
+        ]);
+        DB::table('pos_ims_registration_facts')->insert([
+            'binding_id' => $binding, 'invoice_scope' => 'retail_bill', 'fact' => 'tier1_pos_fee',
+            'reviewed_by' => 102, 'applicable' => $on, 'evidence_reference' => 'vault:fictional-finding',
+            'authority_reference' => 'fictional:authority', 'reviewed_at_utc' => $at->copy()->subDays(2),
+            'effective_from_utc' => $at->copy()->subDay(), 'effective_until_utc' => $at->copy()->addDay(),
+        ]);
+        return [$companyId, $user];
+    }
+
+    public function test_ordinary_counter_can_recover_a_committed_reviewed_payment_without_a_second_post(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        config(['pra_di_sandbox.reviewed_online_fee' => true]);
+        DB::table('companies')->where('id', $id)->update(['restaurant_mode' => false]);
+        $revision = \App\Services\PosImsOnlineFee::preview(\App\Models\Company::findOrFail($id))['revision'];
+        // Ignore the first response body entirely. No table, waiter or held order.
+        $this->actingAs($user, 'pos')->postJson('/pos/invoice/store', [
+            'items' => [['type' => 'product', '_manual' => true, 'item_id' => null,
+                'name' => 'Counter item', 'quantity' => 1, 'unit_price' => 100, 'is_tax_exempt' => false]],
+            'payment_method' => 'cash', 'discount_type' => 'amount', 'discount_value' => 0,
+            'offline_uuid' => 'counter-lost', 'ims_fee_revision' => $revision, 'fbr_service_charge' => 0,
+        ])->assertOk();
+        $sale = \App\Models\PosTransaction::sole();
+        $this->assertSame(0.0, (float) $sale->fbr_service_charge);
+        $capture = DB::table('pos_federal_outbox')->where('channel', 'ims')->get()->sole();
+        $this->assertEquals($sale->id, $capture->source_transaction_id);
+        $get = fn ($key, $counter) => $this->getJson('/pos/api/todays-bills',
+            ['X-Reviewed-Attempt' => $key, 'X-Reviewed-Counter' => $counter]);
+        $get('counter-lost', '7')->assertNotFound();
+        $get('unknown', '0')->assertNotFound();
+        config(['pra_di_sandbox.reviewed_online_fee' => false]);
+        $get('counter-lost', '0')->assertOk()->assertExactJson(['id' => $sale->id,
+            'invoice_number' => $sale->invoice_number, 'total_amount' => 116]);
+        $this->assertDatabaseCount('pos_transactions', 1);
+        $this->assertDatabaseCount('pos_ims_checkout_decisions', 1);
+        $this->assertEquals($capture, DB::table('pos_federal_outbox')->where('channel', 'ims')->get()->sole());
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_default_outlet_fee_off_is_prospective_and_does_not_disable_reporting_or_change_replay(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        $order = fn () => $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
+        $this->pay($order(), $user)->assertOk();
+        $original = \App\Models\PosTransaction::sole();
+        $this->assertSame(117.0, (float) $original->total_amount);
+        $this->assertDatabaseCount('pos_ims_checkout_decisions', 0);
+        config(['pra_di_sandbox.reviewed_online_fee' => true]);
+        $held = $order();
+        $this->getJson("/pos/restaurant/orders/{$held}/payment-quote?payment_method=cash")
+            ->assertOk()->assertJson(['total_amount' => 116, 'fbr_service_charge' => 0]);
+        $this->pay($held, $user, ['pay_uuid' => 'reviewed-sale', 'fbr_service_charge' => 0])->assertOk();
+        $this->settleWaiterOrderAtCounter($this->makeOrder($id, [false], ['source' => 'waiter']), $user)->assertOk();
+        $sales = \App\Models\PosTransaction::where('id', '!=', $original->id)->get();
+        $this->assertCount(2, $sales);
+        foreach ($sales as $sale) {
+            $this->assertSame(116.0, (float) $sale->total_amount);
+            $this->assertSame(0.0, (float) $sale->fbr_service_charge);
+            $this->assertSame(16.0, (float) $sale->tax_amount);
+            $this->assertDatabaseHas('pos_ims_checkout_decisions', ['transaction_id' => $sale->id,
+                'company_id' => $id, 'branch_id' => null, 'outlet_kind' => 'company_default',
+                'production_pos_id' => '54321', 'finding' => 'not_applicable', 'fee_rupees' => 0, 'original_total' => 116]);
+            $this->assertDatabaseHas('pos_federal_outbox', ['source_transaction_id' => $sale->id,
+                'company_id' => $id, 'channel' => 'ims', 'environment' => 'production']);
+        }
+        // The first response never reached the cashier. Retry the exact held sale
+        // and then retry after a registration change using a different order URL.
+        $stored = \App\Models\PosTransaction::where('offline_uuid', 'reviewed-sale')->sole();
+        $outbox = fn () => DB::table('pos_federal_outbox')->where('source_transaction_id', $stored->id)
+            ->where('channel', 'ims')->get()->sole();
+        $capture = $outbox();
+        $receipt = ['replayed' => true, 'transaction_id' => $stored->id,
+            'invoice_number' => $stored->invoice_number, 'total_amount' => 116];
+        $this->pay($held, $user, ['pay_uuid' => 'reviewed-sale', 'fbr_service_charge' => 0])
+            ->assertOk()->assertJson($receipt);
+        DB::table('pos_ims_profiles')->update(['production_pos_id' => '54322']);
+        $this->pay($order(), $user, ['pay_uuid' => 'reviewed-sale'])->assertOk()->assertJson($receipt);
+        $this->assertDatabaseCount('pos_transactions', 3);
+        $this->assertEquals($capture, $outbox());
+        $this->assertDatabaseCount('pos_ims_checkout_decisions', 2);
+        $this->assertSame(117.0, (float) $original->fresh()->total_amount);
+        $this->assertSame(116.0, (float) $sales->first()->fresh()->total_amount);
+        try {
+            \App\Services\PosImsOnlineFee::assertOriginalRoute(\App\Models\Company::findOrFail($id),
+                $sales->first()->id, \App\Models\PosImsProfile::sole());
+            $this->fail('A new POS registration cannot replace the original.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $error) {
+            $this->assertSame(409, $error->getStatusCode());
+        }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_stale_or_missing_authority_and_changed_registration_never_waive_a_fee(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        config(['pra_di_sandbox.reviewed_online_fee' => true]);
+        $company = \App\Models\Company::findOrFail($id);
+        $preview = fn () => \App\Services\PosImsOnlineFee::preview($company->fresh());
+        $revision = $preview()['revision'];
+        DB::table('pos_ims_profiles')->update(['production_pos_id' => '54322']);
+        $held = $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
+        $this->pay($held, $user, ['ims_fee_revision' => $revision, 'fbr_service_charge' => 0])
+            ->assertUnprocessable()->assertJsonValidationErrors('fbr_service_charge');
+        $this->assertDatabaseCount('pos_transactions', 0);
+        $this->assertSame(1, $preview()['fee']);
+        DB::table('pos_ims_profiles')->update(['production_pos_id' => '54321']);
+        DB::table('companies')->where('id', $id)->update(['ntn' => '1112224']);
+        $this->assertSame(1, $preview()['fee']);
+        DB::table('companies')->where('id', $id)->update(['ntn' => '1112223']);
+        DB::table('pos_ims_registration_facts')->update(['effective_until_utc' => now()->utc()->subMinute()]);
+        $this->pay($held, $user, ['fbr_service_charge' => 1])->assertOk();
+        $this->assertDatabaseHas('pos_ims_checkout_decisions', ['finding' => 'unknown', 'fee_rupees' => 1]);
+    }
+
+    public function test_one_real_branch_requires_its_own_review_and_never_inherits_the_company_default(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        config(['pra_di_sandbox.reviewed_online_fee' => true]);
+        $company = \App\Models\Company::findOrFail($id);
+        $branch = DB::table('branches')->insertGetId(['company_id' => $id, 'name' => 'One', 'is_head_office' => true]);
+        $this->assertSame(1, \App\Services\PosImsOnlineFee::preview($company)['fee']);
+        // A distinct registration with separately reviewed evidence.
+        DB::table('pos_ims_profiles')->update(['production_pos_id' => '54323']);
+        $binding = DB::table('pos_ims_registration_bindings')->insertGetId([
+            'company_id' => $id, 'branch_id' => $branch, 'reviewed_by' => 103,
+            'scope_hash' => \App\Services\PosImsRegistrationEvidence::productionScopeHash($id, $branch, 'NTN:1112223', '54323'),
+            'evidence_reference' => 'vault:fictional-new-route', 'reviewed_at_utc' => now()->utc()->subDays(3),
+        ]);
+        $fact = (array) DB::table('pos_ims_registration_facts')->first();
+        unset($fact['id']);
+        DB::table('pos_ims_registration_facts')->insert(array_replace($fact, [
+            'binding_id' => $binding, 'evidence_reference' => 'vault:fictional-new-fact',
+        ]));
+        $this->assertSame(0, \App\Services\PosImsOnlineFee::preview($company)['fee']);
+        $held = $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
+        $this->pay($held, $user, ['fbr_service_charge' => 0])->assertOk();
+        $this->assertDatabaseHas('pos_ims_checkout_decisions', ['company_id' => $id, 'branch_id' => $branch,
+            'binding_id' => $binding, 'outlet_kind' => 'branch', 'fee_rupees' => 0]);
+    }
+
+    public function test_reviewed_fee_on_and_all_branches_do_not_turn_a_default_finding_into_a_branch_waiver(): void
+    {
+        [$id, $user] = $this->reviewedShop(true);
+        config(['pra_di_sandbox.reviewed_online_fee' => true]);
+        $this->pay($this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]), $user, ['fbr_service_charge' => 1])->assertOk();
+        $this->assertDatabaseHas('pos_ims_checkout_decisions', ['finding' => 'applicable', 'fee_rupees' => 1]);
+        $company = \App\Models\Company::findOrFail($id);
+        $preview = fn () => \App\Services\PosImsOnlineFee::preview($company);
+        DB::table('branches')->insert(['company_id' => $id, 'name' => 'One', 'is_head_office' => true]);
+        session([\App\Services\BranchContextService::SESSION_KEY => \App\Services\BranchContextService::ALL]);
+        $this->assertNull($preview());
+        DB::table('branches')->insert(['company_id' => $id, 'name' => 'Two']);
+        session()->forget(\App\Services\BranchContextService::SESSION_KEY);
+        $this->assertNull($preview());
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 

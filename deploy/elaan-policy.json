@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "bcbe6ef57a53a54c04c050d86ffab43358e39472",
-  "reason": "Defer public announcements pending separate review. Keep IMS reporting and outlet fee review separate. No checkout fee change, APK publication or device activation."
+  "base": "276b17b0247f957249507c584dbde47f42583673",
+  "reason": "Defer mobile and counter announcements for separate review. Preserve the deployed IMS fee gate without activation, device publication or changes to existing receipts."
 }

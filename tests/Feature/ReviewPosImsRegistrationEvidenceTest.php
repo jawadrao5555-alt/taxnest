@@ -111,6 +111,41 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_company_default_review_needs_zero_saved_rows_and_cannot_follow_a_new_branch(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(AdminUser::findOrFail(1), 'admin');
+        $page = route('saas.admin.companies.ims-fee-review', self::COMPANY);
+        $record = route('saas.admin.companies.ims-fee-review.record', [self::COMPANY, 0]);
+        $scope = Evidence::productionScopeHash(self::COMPANY, 0, self::TAXPAYER, self::POS);
+        $packet = $this->fact(Evidence::TIER1_POS_FEE, 'not_applicable', ['expected_scope_hash' => $scope]);
+        $this->assertNotSame($scope, $this->packet()['expected_scope_hash']);
+        $this->post($record, $packet)->assertConflict();
+        DB::table('branches')->where('id', self::BRANCH)->update(['is_active' => false]);
+        $this->post($record, $packet)->assertConflict();
+        Schema::table('branches', fn (Blueprint $t) => $t->softDeletes());
+        DB::table('branches')->where('id', self::BRANCH)->update(['is_active' => true, 'deleted_at' => now()]);
+        $this->post($record, $packet)->assertConflict();
+        DB::table('branches')->where('id', self::BRANCH)->delete();
+        $this->get($page)->assertOk()->assertSee('Company default (head office)')
+            ->assertSee('Operating outlets: 1')->assertSee('Additional branches: 0');
+        $this->post($record, array_replace($packet, ['independent_evidence_reviewed' => false]))
+            ->assertSessionHasErrors('independent_evidence_reviewed');
+        $this->post($record, $packet)->assertRedirect($page);
+        $this->assertDatabaseMissing('branches', ['company_id' => self::COMPANY]);
+        $this->travelTo(Carbon::parse('2026-12-04T01:00:00Z'));
+        $read = fn (int $branch) => (new Evidence)->currentFeeFinding(self::COMPANY, $branch,
+            self::TAXPAYER, self::POS, 'retail_bill', now());
+        $this->assertFalse($read(0)['applicable']);
+        DB::table('branches')->insert(['id' => 24, 'company_id' => self::COMPANY]);
+        $this->assertNull($read(0));
+        $this->assertNull($read(24));
+        $this->post(route('saas.admin.companies.ims-fee-review.record', [self::COMPANY, 24]),
+            array_replace($packet, ['expected_scope_hash' => Evidence::productionScopeHash(self::COMPANY, 24, self::TAXPAYER, self::POS)]))
+            ->assertConflict();
+        Http::assertNothingSent();
+    }
+
     private function packet(array $overrides = []): array
     {
         return array_replace([

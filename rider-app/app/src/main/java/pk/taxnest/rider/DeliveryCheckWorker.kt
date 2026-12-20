@@ -8,7 +8,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.WorkManager
-import org.json.JSONArray
 import java.util.concurrent.TimeUnit
 
 /**
@@ -23,14 +22,20 @@ class DeliveryCheckWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, 
     override fun doWork(): Result {
         val c = applicationContext
         val token = Prefs.token(c) ?: return Result.success()
+        val observed = DeliveryOutbox.observed(c, token)
         val (code, body) = ApiClient.get("/me", token)
+        if (Prefs.token(c) != token) return Result.success()
         if (code == 401) {
             // Token rotated by a login on another device — stop checking.
-            Prefs.clearToken(c)
+            synchronized(Prefs.sessionLock) {
+                if (Prefs.token(c) == token) Prefs.clearToken(c)
+            }
             return Result.success()
         }
         if (code in 200..299 && body?.optBoolean("ok") == true) {
-            DeliveryNotifier.process(c, body.optJSONArray("deliveries") ?: JSONArray())
+            val deliveries = body.optJSONArray("deliveries") ?: return Result.success()
+            DeliveryOutbox.retainAssignments(c, token, DeliveryAssignmentSafety.currentAssignments(deliveries), observed)
+            if (Prefs.token(c) == token) DeliveryNotifier.process(c, deliveries)
         }
         return Result.success()
     }

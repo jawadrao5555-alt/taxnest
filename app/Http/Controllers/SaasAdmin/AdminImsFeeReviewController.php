@@ -77,7 +77,7 @@ final class AdminImsFeeReviewController extends Controller
         $this->authorizeReview();
         PosImsFeePreference::change($request, AdminUser::requireSuperAdministrator(), $companyId, $branchId, $factId);
 
-        return redirect()->route('saas.admin.companies.ims-fee-review', $companyId)
+        return redirect()->route($request->boolean('from_details') ? 'saas.admin.companies.show' : 'saas.admin.companies.ims-fee-review', $companyId)
             ->with('success', 'Outlet activation updated for future cloud checkout. Existing receipts and reporting are unchanged.');
     }
 

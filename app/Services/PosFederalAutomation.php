@@ -64,6 +64,11 @@ class PosFederalAutomation
         $row=DB::transaction(function() use($id) {
             $row=PosFederalOutbox::whereKey($id)->lockForUpdate()->first();
             if (!$row || $row->state!=='queued') return null;
+            // A paused connection is not a failed submission. Keep the
+            // original queued intent for its original route. Never reclaim
+            // an attempted or uncertain provider response here.
+            if ($row->channel === 'ims' && PosImsProfile::where('company_id', $row->company_id)
+                ->where('environment', $row->environment)->where('enabled', false)->exists()) return null;
             $row->update(['state'=>'processing','started_at'=>now()]);
             return $row;
         });

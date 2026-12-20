@@ -638,7 +638,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
         return [$companyId, $user];
     }
 
-    public function test_company_and_super_admin_share_one_preference_and_cannot_override_mandatory_fees(): void
+    private function reportingShop(): array
     {
         [$id, $user] = $this->reviewedShop();
         $this->withoutVite();
@@ -670,6 +670,105 @@ class PosKotOnFinalPayResponseTest extends TestCase
                 $t->timestamps();
             });
         }
+        return [$id, $user];
+    }
+
+    public function test_manage_company_switches_round_trip_and_preserve_federal_work(): void
+    {
+        [$id, $user] = $this->reportingShop();
+        $other = $this->makeShop(['status' => 'approved', 'pra_reporting_enabled' => true]);
+        $company = \App\Models\Company::findOrFail($id);
+        $super = \App\Models\AdminUser::findOrFail(1);
+        $state = fn ($channel) => \App\Services\PosReportingPreference::state($company->fresh(), $channel);
+        $details = fn () => view('saas-admin.companies.reporting-controls', ['company' => $company->fresh()])->render();
+        $fields = fn ($channel, $enabled) => ['company_id' => $id, 'enabled' => $enabled, 'confirm_reporting' => 'yes',
+            'revision' => $state($channel)['revision'], '_token' => 'synthetic-token'];
+        $disable = fn ($channel, $override = []) => $this->actingAs($super, 'admin')
+            ->post(route('saas.admin.companies.reporting', [$id, $channel]), $override + $fields($channel, 0));
+        $enable = fn ($channel, $override = []) => $this->actingAs($user, 'pos')->withSession(['_token' => 'synthetic-token'])
+            ->post(route('pos.reporting.preference', $channel), $override + $fields($channel, 1));
+        $ims = route('pos.tax-integrations.ims');
+        $binding = DB::table('pos_ims_registration_bindings')->first();
+        $fact = (array) DB::table('pos_ims_registration_facts')->first();
+        $input = ['expected_scope_hash' => $binding->scope_hash, 'confirm_outlet' => 'yes',
+            'production_pos_id' => '54321', 'company_id' => $id, '_token' => 'synthetic-token'];
+        $this->assertStringContainsString('Activate reviewed Rs 0', $details());
+        $this->actingAs($super, 'admin')->post(route('saas.admin.companies.ims-fee-review.activation', [$id, 0, $fact['id']]),
+            ['action' => 'activate', 'from_details' => '1'] + $input)->assertRedirect(route('saas.admin.companies.show', $id));
+        $this->actingAs($user, 'pos')->get($ims)->assertOk()->assertSee('restore standard fee policy');
+        $order = fn () => $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
+        $preview = fn () => \App\Services\PosImsOnlineFee::preview($company->fresh());
+        foreach (['queue', 'uncertain'] as $key) {
+            $this->pay($order(), $user, ['pay_uuid' => $key, 'ims_fee_revision' => $preview()['revision'],
+                'fbr_service_charge' => 0])->assertOk()->assertJson(['total_amount' => 116]);
+        }
+        $rows = fn () => DB::table('pos_federal_outbox')->orderBy('id')->get();
+        $this->assertCount(2, $rows());
+        [$queued, $uncertain] = $rows()->all();
+        DB::table('pos_federal_outbox')->where('id', $uncertain->id)->update(['state' => 'verification_required']);
+        $before = $rows();
+        $history = DB::table('pos_transactions')->orderBy('id')->get();
+        $worker = app(\App\Services\PosFederalAutomation::class);
+        $disable('ims')->assertConflict();
+        $disable('ims', ['company_id' => $other])->assertForbidden();
+        $this->actingAs(\App\Models\AdminUser::findOrFail(2), 'admin')
+            ->post(route('saas.admin.companies.reporting', [$id, 'pra']), $fields('pra', 0))->assertForbidden();
+        $negative = $fact;
+        unset($negative['id']);
+        $negative['fact'] = 'income_tax_reporting';
+        DB::table('pos_ims_registration_facts')->insert($negative);
+        $profile = fn () => (array) DB::table('pos_ims_profiles')->first();
+        $original = $profile();
+        $disable('ims')->assertRedirect(route('saas.admin.companies.show', $id));
+        $this->actingAs($user, 'pos')->get($ims)->assertOk()->assertSee('Turn On FBR POS / IMS reporting');
+        $this->assertTrue($user->praReportingEnabled($company->fresh()));
+        $this->assertDatabaseCount('pos_ims_fee_activations', 1);
+        $this->assertNull($worker->selected($id));
+        $this->artisan('pos:federal-outbox', ['--limit' => 1])->assertExitCode(0);
+        $worker->process($queued->id);
+        $worker->process($uncertain->id);
+        $this->assertEquals($before, $rows());
+        $this->pay($order(), $user)->assertOk()->assertJson(['total_amount' => 116]);
+        $this->assertEquals($before, $rows());
+        DB::table('pos_di_sandbox_profiles')->insert(['company_id' => $id, 'enabled' => true]);
+        $enable('ims')->assertConflict();
+        $this->assertSame('di', $worker->selected($id)[0]);
+        $this->assertFalse($state('ims')['enabled']);
+        $this->assertStringContainsString('cannot replace DI', $details());
+        DB::table('pos_di_sandbox_profiles')->where('company_id', $id)->delete();
+        $enable('ims', ['company_id' => $other])->assertForbidden();
+        $enable('ims')->assertRedirect($ims);
+        $this->assertStringContainsString('Turn Off FBR POS / IMS reporting', $details());
+        $this->assertSame('ims', $worker->selected($id)[0]);
+        $this->assertSame($original, array_replace($profile(), ['updated_at' => $original['updated_at']]));
+        $worker->process($uncertain->id);
+        $this->assertEquals($before, $rows());
+        $this->assertEquals($history, DB::table('pos_transactions')->orderBy('id')->limit(2)->get());
+        $disable('pra')->assertRedirect();
+        $this->assertStringContainsString('Turn On PRA reporting', view('pos.partials.reporting-preference',
+            ['company' => $company->fresh(), 'channel' => 'pra', 'superAdmin' => false])->render());
+        $this->assertFalse($user->praReportingEnabled($company->fresh()));
+        $this->assertTrue($state('ims')['enabled']);
+        $this->assertDatabaseCount('pos_ims_fee_activations', 1);
+        $this->pay($order(), $user)->assertOk();
+        $this->assertSame('local', DB::table('pos_transactions')->latest('id')->value('pra_status'));
+        $enable('pra')->assertRedirect(route('pos.pra-settings'));
+        $this->assertStringContainsString('Turn Off PRA reporting', $details());
+        $this->assertTrue($user->praReportingEnabled($company->fresh()));
+        $this->assertNotNull($preview());
+        $this->actingAs($user, 'pos')->withSession(['_token' => 'synthetic-token'])
+            ->post(route('pos.tax-integrations.ims.fee', [0, $fact['id']]), ['action' => 'stop'] + $input)->assertRedirect($ims);
+        $this->assertStringContainsString('On · standard fee policy', $details());
+        $this->pay($order(), $user)->assertOk()->assertJson(['total_amount' => 117]);
+        $this->assertDatabaseHas('companies', ['id' => $other, 'pra_reporting_enabled' => true]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'pos_reporting_changed', 'company_id' => $id]);
+        $this->assertDatabaseHas('admin_audit_logs', ['action' => 'pos_reporting_changed', 'target_id' => $id]);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_company_and_super_admin_share_one_preference_and_cannot_override_mandatory_fees(): void
+    {
+        [$id, $user] = $this->reportingShop();
         $binding = DB::table('pos_ims_registration_bindings')->get()->sole();
         $factId = DB::table('pos_ims_registration_facts')->value('id');
         $screen = route('pos.tax-integrations.ims');

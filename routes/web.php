@@ -912,6 +912,8 @@ Route::middleware(['fbrpos.auth'])->prefix('fbr-pos/grid-prefs')->group(function
 
 Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(function () {
     Route::get('/browser-print-check', \App\Http\Controllers\BrowserPrintCheckController::class)->name('pos.browser-print-check');
+    Route::post('/tax-integrations/reporting/{channel}', [\App\Http\Controllers\PosReportingPreferenceController::class, 'company'])
+        ->whereIn('channel', ['pra','ims'])->middleware('throttle:10,1')->name('pos.reporting.preference');
     Route::get('/tax-integrations', [\App\Http\Controllers\PosTaxIntegrationController::class,'index'])->name('pos.tax-integrations');
     Route::get('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'index'])->name('pos.federal-auto');
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
@@ -1728,6 +1730,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
             Route::post('/terms/{subscriptionId}/payments/{paymentId}/attest', 'attest')->whereNumber(['subscriptionId', 'paymentId'])->name('saas.admin.companies.package-receipts.attest');
             Route::post('/terms/{subscriptionId}/proofs/{proofId}', 'recover')->whereNumber(['subscriptionId', 'proofId'])->name('saas.admin.companies.package-receipts.recover');
         });
+    Route::post('companies/{companyId}/reporting/{channel}', [\App\Http\Controllers\PosReportingPreferenceController::class, 'admin'])
+        ->whereNumber('companyId')->whereIn('channel', ['pra','ims'])->middleware('throttle:10,1')->name('saas.admin.companies.reporting');
     Route::get('ims-fee-company', [\App\Http\Controllers\SaasAdmin\AdminImsFeeReviewController::class, 'selectCompany'])
         ->name('saas.admin.companies.ims-fee-review.select');
     Route::prefix('companies/{companyId}/ims-fee-review')->where(['companyId' => '[0-9]+'])

@@ -1,5 +1,5 @@
 <section class="card rounded border p-4 space-y-2" aria-labelledby="fee-preference-heading">
-    <h2 id="fee-preference-heading" class="font-semibold">Rs 1 fee preference · new online bills</h2>
+    <h2 id="fee-preference-heading" class="font-semibold">FBR POS Rs 1 fee · new online bills</h2>
     <p>Only cloud-finalized retail sales use this preference. It leaves offline settlement, PRA tax, IMS reporting and existing invoices unchanged.</p>
     @if(!$activationAvailable)
         <p>Fee settings are unavailable. Contact support.</p>
@@ -16,6 +16,7 @@
             <p>On · required. The current authority review requires the fee for this registration.</p>
         @endif
         @if($activation)
+            <p>Saved preference · Off for production POS {{ $activation->production_pos_id }}</p>
             @if(!$finding || $finding['applicable'] || $finding['fact_id'] !== (int) $activation->fact_id || $scope !== $activation->scope_hash)
                 <p>Inactive for this route. Remove the previous preference before choosing another registration.</p>
             @else
@@ -23,6 +24,7 @@
             @endif
             <form method="POST" action="{{ $superAdmin ? route('saas.admin.companies.ims-fee-review.activation', [$company->id, $activation->branch_id, $activation->fact_id]) : route('pos.tax-integrations.ims.fee', [$activation->branch_id, $activation->fact_id]) }}">
                 @csrf
+                @if($fromCompanyDetails ?? false)<input type="hidden" name="from_details" value="1">@endif
                 <input type="hidden" name="company_id" value="{{ $company->id }}">
                 <input type="hidden" name="expected_scope_hash" value="{{ $activation->scope_hash }}">
                 <input type="hidden" name="production_pos_id" value="{{ $activation->production_pos_id }}">
@@ -33,6 +35,7 @@
             <p>On · standard fee policy</p>
             <form method="POST" action="{{ $superAdmin ? route('saas.admin.companies.ims-fee-review.activation', [$company->id, $outlet['key'], $finding['fact_id']]) : route('pos.tax-integrations.ims.fee', [$outlet['key'], $finding['fact_id']]) }}">
                 @csrf
+                @if($fromCompanyDetails ?? false)<input type="hidden" name="from_details" value="1">@endif
                 <input type="hidden" name="company_id" value="{{ $company->id }}">
                 <input type="hidden" name="expected_scope_hash" value="{{ $scope }}">
                 <label class="block"><input type="radio" name="production_pos_id" value="{{ $posId }}" required>

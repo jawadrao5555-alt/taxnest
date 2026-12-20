@@ -182,7 +182,8 @@ class PosTaxIntegrationController extends Controller
                 }
                 PosDiSandboxProfile::where('company_id',$c->id)->update(['enabled'=>false]);
             }
-            $p->fill(['enabled'=>(bool)$data['enabled'],'environment'=>$data['environment'],'connection_mode'=>$data['connection_mode'],'updated_by'=>$actor->id])->save();
+            $p->fill(['environment'=>$data['environment'],'connection_mode'=>$data['connection_mode'],'updated_by'=>$actor->id]);
+            \App\Services\PosReportingPreference::saveIms($p, (bool) $data['enabled']);
             if ($replaced) AuditLog::create([
                 'company_id'=>$c->id,'user_id'=>$actor->id,'action'=>'pra_fbr_ims_counter_replaced',
                 'entity_type'=>'pos_ims_profile','entity_id'=>$p->getKey(),

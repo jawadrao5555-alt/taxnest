@@ -808,6 +808,9 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->assertStringContainsString('Turn Off PRA reporting', $details());
         $this->assertTrue($user->praReportingEnabled($company->fresh()));
         $this->assertNotNull($preview());
+        // The denial probes and both admin panels share the one-minute
+        // write throttle in this fixture. Restore in the next window.
+        $this->travel(61)->seconds();
         $this->actingAs($user, 'pos')->withSession(['_token' => 'synthetic-token'])
             ->post(route('pos.tax-integrations.ims.fee', [0, $fact['id']]), ['action' => 'stop'] + $input)->assertRedirect($ims);
         $this->assertStringContainsString('On · standard fee policy', $details());

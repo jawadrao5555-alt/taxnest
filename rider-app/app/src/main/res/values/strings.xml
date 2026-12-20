@@ -145,4 +145,5 @@
     <string name="delivery_no_cash">نقد رقم نہ لیں</string>
     <string name="delivery_amount_unavailable">رقم دستیاب نہیں</string>
     <string name="delivery_cash_hint">وصول شدہ رقم (روپے)\nپوری رقم درج کریں یا مکمل ادھار کے لیے 0 لکھیں۔</string>
+    <string name="delivery_collection_pending">نئی تصدیق محفوظ نہیں ہوئی۔ زیر التوا وصولی چیک کریں اور دوبارہ کوشش سے پہلے انٹرنیٹ سے جڑیں۔</string>
 </resources>

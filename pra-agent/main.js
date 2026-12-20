@@ -631,6 +631,11 @@ function scheduleLocalKotDrain(delayMs) {
       if (domain) {
         const drained = await drainLocalKotQueue(domain, {
           printHtml: printHtmlSilent,
+          onUncertain: (orderId) => {
+            if (!coreRuntime || coreRuntime.domain !== domain || !orderId) return;
+            coreRuntime.interruptedKotOrders = [...new Set([String(orderId), ...(coreRuntime.interruptedKotOrders || [])])].slice(0, 50);
+            wakeAgent('local-kot-interrupted');
+          },
           deviceId: coreRuntime.deviceUid,
           scope: currentCoreLanScope(),
           log: (line) => console.log(line),

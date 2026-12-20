@@ -455,7 +455,7 @@
                 </div>
             </template>
 
-            <button data-video="waiter-send-order" @click="send()" :disabled="sending || !cart.length"
+            <button data-video="waiter-send-order" @click="send()" :disabled="sending || (!cart.length && !pendingSend)"
                     class="w-full py-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-base font-black transition"
                     :aria-busy="sending ? 'true' : 'false'">
                 <svg class="hidden tn-waiter-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16h18M5 16a7 7 0 1 1 14 0M10 5h4m-2 0v4M6 20h12"/></svg>
@@ -796,6 +796,8 @@ function waiterApp() {
         priority: false,
         cashierId: '',
         sending: false,
+        pendingSend: null,
+        reviewSentEdits: false,
         // Task 1010: one UUID per new punch. It stays set after a timeout or
         // network error so the next tap replays the same server-side attempt
         // instead of creating a twin held order/KOT.
@@ -952,13 +954,17 @@ function waiterApp() {
                 if (data.v && this.appVersion !== 'unknown' && data.v !== this.appVersion) {
                     // Cart mein items hain => sirf banner (order zaya na ho);
                     // khali app => khud hi refresh.
-                    if (this.cart.length === 0 && !this.sending) { this.hardRefresh(); }
+                    if (this.cart.length === 0 && !this.sending && !this.pendingSend) { this.hardRefresh(); }
                     else { this.updateAvailable = true; }
                 }
             } catch (e) { /* offline / network blip — agli dafa sahi */ }
         },
 
         hardRefresh() {
+            if (this.pendingSend || this.sending) {
+                this.showToast('Resolve the pending order before refreshing.', 'error');
+                return;
+            }
             // Cache-buster query — SW skip-list + fresh URL = guaranteed new code.
             const u = new URL(window.location.href);
             u.searchParams.set('_r', Date.now());
@@ -1449,86 +1455,129 @@ function waiterApp() {
         },
 
         async send() {
-            if (this.sending || !this.cart.length) return;
-            // Table-required guard (owner, 9 Aug 2026): a dine-in punch without a
-            // table printed a KOT at a live shop. Server enforces the same rule;
-            // this guard just opens the table picker instead of wasting a round-trip.
-            if (!this.appendOrderId && this.orderType === 'dine_in' && !this.selectedTable && {{ ($tablesOn ?? false) ? 'true' : 'false' }}) {
-                this.showToast(@js(__('pos.dine_in_table_required')), 'error');
-                this.openTables();
-                return;
+            if (this.sending || (!this.cart.length && !this.pendingSend)) return;
+            if (this.reviewSentEdits) {
+                if (!window.confirm('The original order was accepted. Check My Orders before sending changed lines as NEW items. Continue?')) return;
+                this.reviewSentEdits = false;
             }
+            // A retry resolves the previous punch, never a new body under its UUID.
+            if (this.pendingSend) {
+                if (!window.confirm('The last order is unconfirmed. Retry that original order only? Later changes will stay in the cart.')) return;
+            } else {
+                // Table-required guard (owner, 9 Aug 2026): a dine-in punch without a
+                // table printed a KOT at a live shop. Server enforces the same rule;
+                // this guard just opens the table picker instead of wasting a round-trip.
+                if (!this.appendOrderId && this.orderType === 'dine_in' && !this.selectedTable && {{ ($tablesOn ?? false) ? 'true' : 'false' }}) {
+                    this.showToast(@js(__('pos.dine_in_table_required')), 'error');
+                    this.openTables();
+                    return;
+                }
+                if (!this.appendOrderId && !this.holdAttemptUuid) {
+                    this.holdAttemptUuid = this._newHoldUuid();
+                }
+                if (this.appendOrderId && !this.appendAttemptUuid) {
+                    this.appendAttemptUuid = this._newHoldUuid();
+                }
+                const items = this.cart.map(l => ({
+                    name: l.name, quantity: l.quantity, unit_price: l.unit_price,
+                    item_id: l.item_id, special_notes: l.special_notes || null,
+                    is_tax_exempt: !!l.is_tax_exempt,
+                }));
+                const url = this.appendOrderId
+                    ? '/pos/waiter/orders/' + this.appendOrderId + '/items'
+                    : '/pos/waiter/orders';
+                const body = this.appendOrderId ? { items, append_uuid: this.appendAttemptUuid } : {
+                    items,
+                    cashier_id: this.cashierId || null,
+                    order_type: this.orderType,
+                    table_id: this.orderType === 'dine_in' ? (this.selectedTable?.id || null) : null,
+                    customer_name: this.customerName || null,
+                    customer_phone: this.customerPhone || null,
+                    kitchen_notes: this.kitchenNotes || null,
+                    priority: this.priority,
+                    tax_rate_basis_points: Math.round(Number(this.cashTaxRate || 0) * 100),
+                    tax_inclusive: {{ ($taxInclusive ?? false) ? 'true' : 'false' }},
+                    tax_menu_rate_basis_points: {{ isset($taxMenuRate) && $taxMenuRate !== null ? (int) round((float) $taxMenuRate * 100) : 'null' }},
+                    hold_uuid: this.holdAttemptUuid,
+                };
+                this.pendingSend = {
+                    url, body, append: this.appendOrderId,
+                    tableLabel: this.selectedTable?.table_number ?? null,
+                    lines: this.cart.slice(), state: this._sendState(),
+                };
+            }
+            const attempt = this.pendingSend;
             this.sending = true;
-            if (!this.appendOrderId && !this.holdAttemptUuid) {
-                this.holdAttemptUuid = this._newHoldUuid();
-            }
-            if (this.appendOrderId && !this.appendAttemptUuid) {
-                this.appendAttemptUuid = this._newHoldUuid();
-            }
-            const items = this.cart.map(l => ({
-                name: l.name, quantity: l.quantity, unit_price: l.unit_price,
-                item_id: l.item_id, special_notes: l.special_notes || null,
-                is_tax_exempt: !!l.is_tax_exempt,
-            }));
-            const url = this.appendOrderId
-                ? '/pos/waiter/orders/' + this.appendOrderId + '/items'
-                : '/pos/waiter/orders';
-            const body = this.appendOrderId ? { items, append_uuid: this.appendAttemptUuid } : {
-                items,
-                cashier_id: this.cashierId || null,
-                order_type: this.orderType,
-                table_id: this.orderType === 'dine_in' ? (this.selectedTable?.id || null) : null,
-                customer_name: this.customerName || null,
-                customer_phone: this.customerPhone || null,
-                kitchen_notes: this.kitchenNotes || null,
-                priority: this.priority,
-                tax_rate_basis_points: Math.round(Number(this.cashTaxRate || 0) * 100),
-                tax_inclusive: {{ ($taxInclusive ?? false) ? 'true' : 'false' }},
-                tax_menu_rate_basis_points: {{ isset($taxMenuRate) && $taxMenuRate !== null ? (int) round((float) $taxMenuRate * 100) : 'null' }},
-                hold_uuid: this.holdAttemptUuid,
-            };
             try {
-                const res = await this._fetchWithTimeout(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                    body: JSON.stringify(body),
-                });
-                const data = await res.json().catch(() => null);
-                if (!res.ok || !data || !data.success) {
-                    this.showToast((data && data.message) || (@js(__('pos.failed_http_prefix')) + res.status + ')'), 'error');
-                } else {
-                    this.showToast(data.message || @js(__('pos.sent_excl')), 'success');
-                    this._afterOrderSent();
-                }
-            } catch (e) {
+                let res;
                 try {
-                    // Cloud remains first. Only a real network failure reaches
-                    // this native, pinned-TLS Local Core fallback.
+                    res = await this._fetchWithTimeout(attempt.url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                        body: JSON.stringify(attempt.body),
+                    });
+                } catch (networkError) {
                     const local = window.TaxNestWaiterLocalCore &&
-                        window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {
-                            // Offline KOT rides inside the hold (shop PC prints it and
-                            // acks; cloud holds its slip back). Baked flag = silent KOT configured.
-                            kot: this._offlineKot,
-                            waiterName: this._waiterName,
-                            tableLabel: this.selectedTable ? this.selectedTable.table_number : null,
+                        await window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {
+                            kot: this._offlineKot, waiterName: this._waiterName, tableLabel: attempt.tableLabel,
                         });
-                    if (!local || !local.ok) throw e;
-                    this.showToast(local.kot_queued ? @js(__('pos.waiter_local_order_kot')) : @js(__('pos.waiter_local_order_saved')), 'success');
-                    // Same reset as the cloud path: a shop-PC order must not leak
-                    // its customer/note/priority into the next order.
+                    if (!local?.ok) throw networkError;
                     this._afterOrderSent();
+                    this.showToast(local.kot_queued ? @js(__('pos.waiter_local_order_kot')) : @js(__('pos.waiter_local_order_saved')), 'success');
                     this.reloadTablesQuiet();
-                } catch (localError) {
-                    this.showToast(@js(__('pos.network_error_try_again')), 'error');
+                    return;
                 }
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data?.success) {
+                    if (data && [403, 422].includes(res.status)) {
+                        this.pendingSend = null;
+                        this.holdAttemptUuid = this.appendAttemptUuid = null;
+                    }
+                    this.showToast((data && data.message) || (@js(__('pos.failed_http_prefix')) + res.status + ')'), 'error');
+                    return;
+                }
+                this._afterOrderSent();
+                this.showToast(data.message || @js(__('pos.sent_excl')), 'success');
+            } catch (e) {
+                this.showToast(@js(__('pos.network_error_try_again')), 'error');
+            } finally {
+                this.sending = false;
             }
-            this.sending = false;
+        },
+        _sendState() {
+            return JSON.stringify([this.cart, this.selectedTable?.id, this.appendOrderId, this.orderType,
+                this.customerName, this.customerPhone, this.kitchenNotes, this.priority, this.cashierId]);
         },
 
         // ONE post-send reset for BOTH acceptance paths (cloud and shop-PC
         // Local Core fallback). Every order-scoped field the send body reads
         // is cleared here; the cashier choice stays for the whole day on purpose.
         _afterOrderSent() {
+            const sent = this.pendingSend;
+            this.pendingSend = null;
+            if (sent && (sent.state !== this._sendState() || sent.lines.some((line, i) => line !== this.cart[i]))) {
+                // Retire only quantities actually accepted on the original rows.
+                // A replaced cart or a new table/append selection belongs to the waiter.
+                this.cart = this.cart.filter(line => {
+                    const index = sent.lines.indexOf(line);
+                    if (index < 0) return true;
+                    const original = sent.body.items[index];
+                    if (line.quantity < original.quantity || (line.special_notes || null) !== original.special_notes ||
+                        line.item_id !== original.item_id || line.unit_price !== original.unit_price) {
+                        this.reviewSentEdits = true;
+                        return true;
+                    }
+                    const qty = line.quantity - original.quantity;
+                    if (qty <= 0) return false;
+                    line.quantity = qty;
+                    return true;
+                });
+                this.holdAttemptUuid = this.appendAttemptUuid = null;
+                this.loadMyOrders();
+                this.loadKotAttention();
+                this.reloadTablesQuiet();
+                return;
+            }
             this.cart = [];
             this.customerName = ''; this.customerPhone = ''; this.kitchenNotes = '';
             this.selectedTable = null;

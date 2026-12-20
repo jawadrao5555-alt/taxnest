@@ -612,12 +612,13 @@ class MainActivity : AppCompatActivity() {
                     reconcilePendingDutyOff()
                     if (Prefs.token(this) != token) return@thread
 
+                    val observed = DeliveryOutbox.observed(this, token)
                     val (code, body) = ApiClient.get("/me", token)
                     if (Prefs.token(this) != token) return@thread
                     if (code == 401) {
                         ui.post { if (Prefs.token(this) == token) sessionExpired() }
                     } else if (code in 200..299 && body?.optBoolean("ok") == true) {
-                        applyMePayload(body, token)
+                        applyMePayload(body, token, observed)
                     }
                 } finally {
                     ui.post {
@@ -634,21 +635,20 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Renders a /me-shaped payload (duty flag, summary counts, deliveries
-     * list). The delivered endpoint (v1.6.0) returns the same shape, so both
-     * paths share this. Call from a BACKGROUND thread — the DeliveryNotifier
+     * list). The delivered endpoint returns the same shape. Only fresh /me
+     * results reconcile outstanding events. The DeliveryNotifier
      * pass runs here, then UI work hops to the main thread itself.
      */
-    private fun applyMePayload(body: JSONObject, expectedToken: String? = null) {
-        if (expectedToken != null && Prefs.token(this) != expectedToken) return
+    private fun applyMePayload(body: JSONObject, expectedToken: String, observed: Set<String>) {
+        if (Prefs.token(this) != expectedToken) return
         val serverDuty = body.optBoolean("duty", false)
         val deliveries = body.optInt("open_deliveries", 0)
         val khata = body.optDouble("khata_owed", 0.0)
         val deliveriesArr = body.optJSONArray("deliveries") ?: JSONArray()
         // /me is authoritative: reassignment invalidates a queued completion
         // immediately instead of leaving WorkManager to send a stale request.
-        DeliveryOutbox.retainAssignments(
-            this,
-            DeliveryAssignmentSafety.currentAssignments(deliveriesArr)
+        if (body.optJSONArray("deliveries") != null) DeliveryOutbox.retainAssignments(
+            this, expectedToken, DeliveryAssignmentSafety.currentAssignments(deliveriesArr), observed
         )
         // Nayi assigned delivery → phone par awaz ke saath ittila
         // (background thread — notifications are thread-safe).
@@ -658,7 +658,7 @@ class MainActivity : AppCompatActivity() {
         DeliveryArrivalCache.set(this, deliveriesArr)
         runOnUiThread {
             // The account may change after the worker queued this render.
-            if (expectedToken != null && Prefs.token(this) != expectedToken) return@runOnUiThread
+            if (Prefs.token(this) != expectedToken) return@runOnUiThread
             // Server is the boss for duty state.
             if (Prefs.duty(this) != serverDuty) {
                 Prefs.setDuty(this, serverDuty)
@@ -1210,23 +1210,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Persist to outbox BEFORE network call.
-        DeliveryOutbox.enqueue(this, entry)
+        val token = Prefs.token(this) ?: return
+        if (!DeliveryOutbox.enqueue(this, token, entry)) {
+            // A second confirmation cannot replace an unresolved collection.
+            OutboxWorker.schedule(this)
+            btn.isEnabled = true
+            showMsg(getString(R.string.delivery_collection_pending))
+            refreshMe()
+            return
+        }
         // Schedule WorkManager retry in case this attempt fails.
         OutboxWorker.schedule(this)
 
         btn.isEnabled = false
         thread {
             val payload = OutboxDrain.buildDeliveryPayload(entry)
-            val (code, body) = ApiClient.post("/deliveries/$txnId/delivered", payload, Prefs.token(this))
+            val (code, body) = ApiClient.post("/deliveries/$txnId/delivered", payload, token)
+            if (Prefs.token(this) != token) return@thread
             when {
                 code in 200..299 -> {
                     // Remove from outbox — delivered successfully.
-                    DeliveryOutbox.remove(this, txnId)
-                    // Current servers return the refreshed /me payload. Keep
-                    // 2xx itself as the protocol success signal so harmless
-                    // response-shape changes cannot leave a delivered event
-                    // stuck in the retry queue.
-                    if (body != null && body.has("deliveries")) applyMePayload(body) else refreshMe()
+                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                        refreshMe()
+                        return@thread
+                    }
+                    // Never prune a newer event using a previous POST response.
+                    // A fresh /me captures its own outstanding event identities.
+                    refreshMe()
                     runOnUiThread { showMsg(getString(R.string.delivered_done)) }
                 }
                 code == 409 && body?.optString("error") == "gps_not_synced" -> {
@@ -1240,21 +1250,30 @@ class MainActivity : AppCompatActivity() {
                 code == 409 || code == 410 -> {
                     // Assignment changed / bill gone. Never report this as a
                     // successful delivery; remove the stale event and resync.
-                    DeliveryOutbox.remove(this, txnId)
-                    if (body != null && body.has("deliveries")) applyMePayload(body) else refreshMe()
+                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                        refreshMe()
+                        return@thread
+                    }
+                    refreshMe()
                     runOnUiThread { showMsg(getString(R.string.delivered_gone)) }
                 }
                 code == 404 && body != null -> {
                     // Bill no longer ours (reassigned / delivered elsewhere) —
                     // payload rides on the 404 too, so resync instead of erroring.
-                    DeliveryOutbox.remove(this, txnId)
-                    applyMePayload(body)
+                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                        refreshMe()
+                        return@thread
+                    }
+                    refreshMe()
                     runOnUiThread { showMsg(getString(R.string.delivered_gone)) }
                 }
-                code == 401 -> runOnUiThread { sessionExpired() }
+                code == 401 -> runOnUiThread { if (Prefs.token(this) == token) sessionExpired() }
                 code == 403 -> {
                     // Permanent plan error — remove from outbox, show message.
-                    DeliveryOutbox.remove(this, txnId)
+                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                        refreshMe()
+                        return@thread
+                    }
                     runOnUiThread {
                         btn.isEnabled = true
                         showMsg(body?.optString("message")?.ifBlank { null } ?: getString(R.string.plan_locked))
@@ -1263,7 +1282,10 @@ class MainActivity : AppCompatActivity() {
                 code == 422 -> {
                     // This captured event cannot become valid later. Remove it
                     // so the rider can try again with a fresh fix/place.
-                    DeliveryOutbox.remove(this, txnId)
+                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                        refreshMe()
+                        return@thread
+                    }
                     val error = body?.optString("error")
                     runOnUiThread {
                         btn.isEnabled = true

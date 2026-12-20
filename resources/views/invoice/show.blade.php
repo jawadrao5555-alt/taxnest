@@ -1514,7 +1514,7 @@ function fbrSubmitEngine() {
                         window.location.reload();
                         return;
                     }
-                    showFbrError('Server returned unexpected response (HTTP ' + res.status + '). Please refresh and try again.');
+                    showFbrError('Submission outcome unknown (HTTP ' + res.status + '). Check the invoice status before submitting again.');
                     return;
                 }
 
@@ -1524,9 +1524,10 @@ function fbrSubmitEngine() {
             } catch (e) {
                 this.showSubmitModal = false;
                 console.error('FBR Submit Error:', e);
-                showFbrError('Network error: ' + (e.message || 'Please check your connection and try again.'));
+                showFbrError('Submission outcome unknown. Check the invoice status before submitting again.');
+            } finally {
+                this.submitting = false;
             }
-            this.submitting = false;
         }
     };
 }

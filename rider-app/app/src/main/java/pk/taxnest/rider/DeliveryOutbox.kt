@@ -32,81 +32,43 @@ object DeliveryOutbox {
 
     private const val FILE = "delivery_outbox"
     private const val KEY = "pending"
-    private val lock = Any()
-
     private fun sp(c: Context): SharedPreferences =
         c.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    private fun load(c: Context): JSONArray = synchronized(lock) {
-        try { JSONArray(sp(c).getString(KEY, "[]") ?: "[]") } catch (e: Exception) { JSONArray() }
-    }
+    private fun load(c: Context) = try {
+        DeliveryEvents(JSONArray(sp(c).getString(KEY, "[]") ?: "[]"))
+    } catch (_: Exception) { null } // Never overwrite unreadable collection evidence.
 
-    private fun save(c: Context, arr: JSONArray) {
-        sp(c).edit().putString(KEY, arr.toString()).apply()
-    }
-
-    /** Adds an entry. Silently replaces any existing entry with the same txn_id. */
-    fun enqueue(c: Context, entry: JSONObject) {
-        synchronized(lock) {
-            val arr = load(c)
-            val txnId = entry.optInt("txn_id", -1)
-            // Remove any stale entry for the same txnId (idempotent re-try).
-            val cleaned = JSONArray()
-            for (i in 0 until arr.length()) {
-                val e = arr.optJSONObject(i) ?: continue
-                if (e.optInt("txn_id", -1) != txnId) cleaned.put(e)
-            }
-            cleaned.put(entry)
-            save(c, cleaned)
+    private fun owner(token: String) = token.substringBefore('|')
+    private fun update(c: Context, token: String, change: (DeliveryEvents) -> Boolean): Boolean =
+        synchronized(Prefs.sessionLock) {
+            if (token.isBlank() || token != Prefs.token(c)) return@synchronized false
+            val events = load(c) ?: return@synchronized false
+            change(events) && sp(c).edit().putString(KEY, events.rows.toString()).commit()
         }
+
+    fun enqueue(c: Context, token: String, entry: JSONObject) =
+        update(c, token) { it.insert(owner(token), entry) }
+
+    fun peek(c: Context, token: String? = Prefs.token(c)): JSONArray = synchronized(Prefs.sessionLock) {
+        if (token == null || token != Prefs.token(c)) JSONArray()
+        else load(c)?.pending(owner(token)) ?: JSONArray()
     }
 
-    /** Returns all pending entries. */
-    fun peek(c: Context): JSONArray = load(c)
+    fun remove(c: Context, token: String, entry: JSONObject) =
+        update(c, token) { it.acknowledge(owner(token), entry) }
 
-    /** Removes the entry whose txn_id matches [txnId]. */
-    fun remove(c: Context, txnId: Int) {
-        synchronized(lock) {
-            val arr = load(c)
-            val out = JSONArray()
-            for (i in 0 until arr.length()) {
-                val e = arr.optJSONObject(i) ?: continue
-                if (e.optInt("txn_id", -1) != txnId) out.put(e)
-            }
-            save(c, out)
+    fun size(c: Context): Int = peek(c).length()
+
+    fun observed(c: Context, token: String): Set<String> {
+        val pending = peek(c, token)
+        return (0 until pending.length()).map { pending.getJSONObject(it).getString("client_event_id") }.toSet()
+    }
+
+    fun retainAssignments(c: Context, token: String, assignments: Set<String>, observed: Set<String>) =
+        update(c, token) {
+            val before = it.rows.toString()
+            it.reconcile(owner(token), assignments, observed)
+            before != it.rows.toString()
         }
-    }
-
-    /** Returns the number of pending entries. */
-    fun size(c: Context): Int = load(c).length()
-
-    /** Drop confirmations that no longer match the rider's fresh /me assignments. */
-    fun retainAssignments(c: Context, assignments: Set<String>) {
-        synchronized(lock) {
-            val arr = load(c)
-            val out = JSONArray()
-            for (i in 0 until arr.length()) {
-                val e = arr.optJSONObject(i) ?: continue
-                val identity = DeliveryAssignmentSafety.identity(
-                    e.optInt("txn_id", 0).toString(),
-                    e.optString("assignment_revision")
-                )
-                if (assignments.contains(identity)) out.put(e)
-            }
-            save(c, out)
-        }
-    }
-
-    /** Removes an entry by client_event_id (for duplicate detection). */
-    fun removeByEventId(c: Context, clientEventId: String) {
-        synchronized(lock) {
-            val arr = load(c)
-            val out = JSONArray()
-            for (i in 0 until arr.length()) {
-                val e = arr.optJSONObject(i) ?: continue
-                if (e.optString("client_event_id") != clientEventId) out.put(e)
-            }
-            save(c, out)
-        }
-    }
 }

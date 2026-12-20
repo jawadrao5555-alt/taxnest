@@ -2167,7 +2167,7 @@ window.addEventListener('popstate', function() {
                     <span class="tn-tender-standard text-sm font-bold text-green-700 dark:text-green-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.cash_title"></span>
                     <span class="tn-tender-action hidden">{{ __('pos.pay_by_cash_action') }}</span>
                     <span dir="ltr" class="tn-tender-total block text-lg font-black tabular-nums text-green-700 dark:text-green-300" x-text="'Rs. ' + paymentAmountFor('cash').toLocaleString()"></span>
-                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['cash'] || 16) + '%'"></span>
+                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['cash'] ?? 16) + '%'"></span>
                     <kbd x-show="!submitting" class="block mt-0.5 text-[9px] font-mono text-green-500/60">{{ __('pos.press_1') }}</kbd>
                 </button>
                 <button @click="payMethodIndex = 1; processPayment('card')" :disabled="submitting" :class="payMethodIndex === 1 ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-blue-400' : ''" class="tn-tender tn-tender-card py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 hover:bg-blue-100 hover:border-blue-400">
@@ -2176,7 +2176,7 @@ window.addEventListener('popstate', function() {
                     <span class="tn-tender-standard text-sm font-bold text-blue-700 dark:text-blue-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.card_title"></span>
                     <span class="tn-tender-action hidden">{{ __('pos.pay_by_card_action') }}</span>
                     <span dir="ltr" class="tn-tender-total block text-lg font-black tabular-nums text-blue-700 dark:text-blue-300" x-text="'Rs. ' + paymentAmountFor('card').toLocaleString()"></span>
-                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['debit_card'] || taxRules['card'] || 8) + '%' + (modalCardSaving > 0 ? ' • Save Rs. ' + Number(modalCardSaving).toLocaleString() : '')"></span>
+                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['debit_card'] ?? taxRules['card'] ?? 8) + '%' + (modalCardSaving > 0 ? ' • Save Rs. ' + Number(modalCardSaving).toLocaleString() : '')"></span>
                     <kbd x-show="!submitting" class="block mt-0.5 text-[9px] font-mono text-blue-500/60">{{ __('pos.press_2') }}</kbd>
                 </button>
             </div>
@@ -3768,11 +3768,11 @@ window.addEventListener('popstate', function() {
             <div class="p-5 grid grid-cols-2 gap-3">
                 <button @click="promoteMethodIndex = 0; promoteProvisional(promoteTarget, 'cash')" :disabled="promoteSubmitting" :class="promoteMethodIndex === 0 ? 'ring-2 ring-green-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 border-green-400' : ''" class="py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 hover:bg-green-100 hover:border-green-400">
                     <span class="block text-sm font-black text-green-700 dark:text-green-400">{{ __('pos.cash_title') }}</span>
-                    <span class="block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['cash'] || 16) + '%'"></span>
+                    <span class="block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['cash'] ?? 16) + '%'"></span>
                 </button>
                 <button @click="promoteMethodIndex = 1; promoteProvisional(promoteTarget, 'card')" :disabled="promoteSubmitting" :class="promoteMethodIndex === 1 ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 border-blue-400' : ''" class="py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 hover:bg-blue-100 hover:border-blue-400">
                     <span class="block text-sm font-black text-blue-700 dark:text-blue-400">{{ __('pos.card_title') }}</span>
-                    <span class="block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['debit_card'] || taxRules['card'] || 8) + '%'"></span>
+                    <span class="block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="(taxInclusive ? window.TXT.incl_tax_prefix : window.TXT.tax_colon) + (taxRules['debit_card'] ?? taxRules['card'] ?? 8) + '%'"></span>
                 </button>
             </div>
             <div class="px-5 pb-3">
@@ -5142,7 +5142,7 @@ function restaurantPos() {
         },
         get modalCardSaving() {
             if (!this.cardSaveMode()) return 0;
-            const cardRate = this.taxRules['debit_card'] || this.taxRules['card'] || 8;
+            const cardRate = this.taxRules['debit_card'] ?? this.taxRules['card'] ?? 8;
             const cashT = this.payingHeldOrderId ? this.heldOrderEstimate('cash') : this.cardSaveTotalForRate(this.taxMenuRate);
             const cardT = this.payingHeldOrderId ? this.heldOrderEstimate('card') : this.cardSaveTotalForRate(cardRate);
             return Math.max(0, cashT - cardT);
@@ -5941,7 +5941,7 @@ function restaurantPos() {
         get cartMethodHint() {
             if (!this.cart.length) return '';
             const cashRate = this.taxRules['cash'] ?? this.taxRate;
-            const cardRate = this.taxRules['debit_card'] || this.taxRules['card'] || cashRate;
+            const cardRate = this.taxRules['debit_card'] ?? this.taxRules['card'] ?? cashRate;
             if (Math.abs(cashRate - cardRate) < 0.005) return '';
             if (this.taxInclusive && !this.cardSaveMode()) return ''; // menu-rate-final: sab same
             return 'Card pe: Rs. ' + Number(this.cartTotalForMethod('card')).toLocaleString() + (this.taxInclusive ? '' : ' (tax ' + cardRate + '%)');

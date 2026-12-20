@@ -142,4 +142,5 @@
     <string name="delivery_cash_received">Cash received (Rs)</string>
     <string name="delivery_cash_hint">Cash received (Rs)\nEnter the full amount or 0 for full credit.</string>
     <string name="delivery_cash_invalid">Enter the full delivery amount received, or 0 for full credit. Partial delivery payments are not supported.</string>
+    <string name="delivery_collection_pending">New confirmation not saved. Check the pending collection and reconnect before trying again.</string>
 </resources>

@@ -24,15 +24,16 @@ object OutboxDrain {
     fun drainBlocking(context: Context) {
         val c = context.applicationContext
         val token = Prefs.token(c) ?: return
-        val pending = DeliveryOutbox.peek(c)
+        val pending = DeliveryOutbox.peek(c, token)
         for (i in 0 until pending.length()) {
             val entry = pending.optJSONObject(i) ?: continue
             val txnId = entry.optInt("txn_id", -1)
             if (txnId <= 0) {
                 // Malformed entry — discard.
-                DeliveryOutbox.remove(c, txnId)
+                DeliveryOutbox.remove(c, token, entry)
                 continue
             }
+            if (Prefs.token(c) != token) return
             val payload = buildPayload(entry)
             val (code, body) = ApiClient.post(
                 "/deliveries/$txnId/delivered",
@@ -42,7 +43,7 @@ object OutboxDrain {
             when {
                 code in 200..299 -> {
                     // Success — remove from outbox.
-                    DeliveryOutbox.remove(c, txnId)
+                    DeliveryOutbox.remove(c, token, entry)
                 }
                 code == 409 && body?.optString("error") == "gps_not_synced" -> {
                     // The GPS batch may still be queued. Leave evidence intact
@@ -51,15 +52,17 @@ object OutboxDrain {
                 code == 409 || code == 410 || code == 422 || code == 403 -> {
                     // Assignment changed, evidence is permanently invalid, the
                     // bill is gone, or the package is locked.
-                    DeliveryOutbox.remove(c, txnId)
+                    DeliveryOutbox.remove(c, token, entry)
                 }
                 code == 404 -> {
                     // Bill no longer assigned to this rider — permanent, remove.
-                    DeliveryOutbox.remove(c, txnId)
+                    DeliveryOutbox.remove(c, token, entry)
                 }
                 code == 401 -> {
                     // Token rotated — stop draining entirely.
-                    Prefs.clearToken(c)
+                    synchronized(Prefs.sessionLock) {
+                        if (Prefs.token(c) == token) Prefs.clearToken(c)
+                    }
                     return
                 }
                 // 5xx, -1 (network): leave in outbox, WorkManager will retry.

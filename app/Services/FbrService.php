@@ -327,7 +327,11 @@ class FbrService
             $taxRate = $money['taxRate'];
             $quantity = $money['quantity'];
             $valueSalesExcludingST = $money['valueSalesExcludingST'];
-            $retailPrice = $money['retailPrice'];
+            // Ordinary DI services have sale consideration, not a notified retail price.
+            // Keep the separate sale value, tax, and saved reference selections unchanged.
+            $ordinaryService = $special === null
+                && in_array(strtolower(trim($saleType)), ['services', 'services at standard rate'], true);
+            $retailPrice = $ordinaryService ? 0.0 : $money['retailPrice'];
             $salesTaxApplicable = $money['salesTaxApplicable'];
             $extraTaxVal = $money['extraTaxVal'];
             $furtherTax = $money['furtherTax'];
@@ -397,6 +401,13 @@ class FbrService
             'Credit Note' => 3,
         ];
 
+        $buyerProvince = $this->normalizeProvince($invoice->destination_province ?? 'Punjab');
+        // Only the production DI wire name changes; saved/UI province and seller
+        // origination (including rate and SRO lookups) keep their existing names.
+        if (!$localOnly && $env === 'production' && $buyerProvince === 'Islamabad Capital Territory') {
+            $buyerProvince = app(DiFbrReferences::class)->buyerDestinationLabel($company, $buyerProvince) ?? '';
+        }
+
         $payload = [
             "items" => $items,
             "invoiceDate" => $invoice->invoice_date ?? ($invoice->created_at ? $invoice->created_at->toDateString() : now()->toDateString()),
@@ -404,7 +415,7 @@ class FbrService
             "documentTypeId" => $docTypeMap[$invoiceType] ?? 1,
             "buyerAddress" => $this->sanitizeForFbr($invoice->buyer_address ?? 'CUSTOMER ADDRESS'),
             "invoiceRefNo" => $this->resolveInvoiceRefNo($invoice),
-            "buyerProvince" => $this->normalizeProvince($invoice->destination_province ?? "Punjab"),
+            "buyerProvince" => $buyerProvince,
             "sellerAddress" => $this->sanitizeForFbr($company->address ?? ""),
             "sellerNTNCNIC" => $this->formatNtnCnic($company->fbr_registration_no ?: ($company->ntn ?? "")),
             "sellerProvince" => $this->normalizeProvince($invoice->supplier_province ?? $company->province ?? "Punjab"),
@@ -653,7 +664,9 @@ class FbrService
 
             $rate = str_replace('%', '', $item['rate'] ?? '0');
             $valueExclST = floatval($item['valueSalesExcludingST'] ?? 0);
-            if (is_numeric($rate) && floatval($rate) == 5 && $valueExclST > 20000) {
+            // PRAL's 0079 check concerns electricity supply to retailers only.
+            if (strtolower(trim((string) ($item['saleType'] ?? ''))) === 'electricity supply to retailers'
+                && is_numeric($rate) && floatval($rate) == 5 && $valueExclST > 20000) {
                 $errors[] = ['code' => '0079', 'message' => "Item #{$sn}: Value exceeds PKR 20,000 - 5% rate is not allowed for values above this threshold."];
             }
 
@@ -1798,6 +1811,10 @@ class FbrService
 
     private function referenceSelectionErrors($invoice, array $payload): array
     {
+        if (($payload['buyerProvince'] ?? null) === '') {
+            return ['FBR could not confirm the Islamabad destination from its province list. Keep the draft and retry the reference lookup.'];
+        }
+
         $errors = [];
         foreach ($invoice->items->values() as $index => $item) {
             $special = DiSpecialTax::rule($item->schedule_type);

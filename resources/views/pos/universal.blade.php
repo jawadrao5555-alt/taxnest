@@ -5736,6 +5736,57 @@ function restaurantPos() {
         // uuid per order id — a retry after a lost response replays the original
         // success (receipt data included) instead of a dead-end "already paid".
         _payUuidByOrder: {},
+        // A cloud sale can commit before connectivity drops. Its retry must
+        // remain online even when the current fee preview has gone offline.
+        _reviewedCloudKeys: {},
+        reviewedOutlet: {{ (int) app(\App\Services\BranchContextService::class)->getActiveBranchId() }},
+        reconcilingReviewed: false,
+        reviewedCounterKey() {
+            return ['tn-reviewed-payment', this._offlineCompanyId, this.reviewedOutlet, this.terminalId || 0].join(':');
+        },
+        rememberReviewedAttempt(key, uuid) {
+            try {
+                const pending = localStorage.getItem(key);
+                if (pending && pending !== uuid) return false;
+                localStorage.setItem(key, uuid);
+                return localStorage.getItem(key) === uuid;
+            } catch (_) { return false; }
+        },
+        forgetReviewedAttempt(key, uuid) {
+            try {
+                if (key && localStorage.getItem(key) === uuid) localStorage.removeItem(key);
+            } catch (_) {}
+        },
+        stopForReviewedAttempt() {
+            const key = this.reviewedCounterKey();
+            let uuid;
+            try { uuid = localStorage.getItem(key); } catch (_) { return false; }
+            if (!uuid || (this.payAttemptUuid === uuid && this._reviewedCloudKeys?.[uuid])) return false;
+            if (!this.reconcilingReviewed) this.reconcileReviewedAttempt(key, uuid);
+            return true;
+        },
+        async reconcileReviewedAttempt(key, uuid) {
+            this.reconcilingReviewed = true;
+            try {
+                const res = await this.fetchWithTimeout('/pos/api/todays-bills', {
+                    cache: 'no-store', headers: {Accept: 'application/json', 'X-Reviewed-Attempt': uuid,
+                        'X-Reviewed-Counter': String(this.terminalId || 0)}
+                });
+                if (!res.ok) throw new Error('No matching receipt');
+                const bill = await res.json();
+                if (!bill?.id || !bill.invoice_number || typeof bill.total_amount !== 'number') throw new Error('Missing receipt');
+                if (key !== this.reviewedCounterKey() || localStorage.getItem(key) !== uuid) return;
+                this.showPayModal = false;
+                this.openReprintPreview(bill);
+                if (window.confirm('Payment already recorded on invoice ' + bill.invoice_number + ' for Rs ' + bill.total_amount +
+                    '. Do not charge again. Confirm you have reconciled this payment to clear the open cart and unlock checkout.')) {
+                    this.forgetReviewedAttempt(key, uuid);
+                    this.clearCart();
+                }
+            } catch (_) {
+                this.showToast('Payment unconfirmed. Stop and reconcile with your supervisor before charging again. Reconnect on this counter and retry receipt lookup. Reference ' + uuid, 'error');
+            } finally { this.reconcilingReviewed = false; }
+        },
         cartAnimating: false,
         stockError: '',
         mobileView: 'menu',
@@ -5886,9 +5937,14 @@ function restaurantPos() {
             return this.r2(this.taxableSubtotal * this.taxRate / 100);
         },
         imsFeeConfigured: {{ \App\Services\PosImsFee::quote((int)$company->id) }},
+        imsOnlineReview: @json(\App\Services\PosImsOnlineFee::preview($company)),
+        get onlineFeeReview() {
+            return navigator.onLine && this.syncStatus !== 'offline' && this.praEnabled && !this.editingBillId && !this.saveAsProvisional
+                ? this.imsOnlineReview : null;
+        },
         get imsFee() {
             if (this.editingBillId) return Number(this.editingBillData?.fbr_service_charge || 0);
-            return this.praEnabled && !this.saveAsProvisional && (this.cart.length || this.payingHeldOrderId) ? this.imsFeeConfigured : 0;
+            return this.praEnabled && !this.saveAsProvisional && (this.cart.length || this.payingHeldOrderId) ? (this.onlineFeeReview?.fee ?? this.imsFeeConfigured) : 0;
         },
         get totalAmount() {
             return this.totalBeforeImsFee + this.imsFee;
@@ -6132,6 +6188,7 @@ function restaurantPos() {
             try { if (localStorage.getItem('pos_show_products') === '0') this.showProducts = false; } catch (e) {}
             // Task 1349: device counter pref (validated against the baked list).
             this.loadTerminalPref();
+            this.$nextTick(() => this.stopForReviewedAttempt());
             this.syncAutoWidecart(); // all items hidden => auto split layout
             this.filterProducts();
             // Task 753 (Pizza Master): "products ghayab" dead-end guards — baked
@@ -6720,6 +6777,11 @@ function restaurantPos() {
         // success UX: receipt popup (offline variant) + optional auto-print of a
         // client-rendered interim receipt, cart cleared so billing continues.
         async queueOfflineBill(payload, method, savedTotal, skipReceipt = false) {
+            // A lost online response is not authority to replay a new waiver offline.
+            if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) {
+                this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                return false;
+            }
             if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
             if ((payload.items || []).some(item => item.type === 'deal')) { this.showToast(window.TXT.deal_offline_block, 'error'); return false; }
             if (this.hasMixedService()) { this.showToast(window.TXT.fulfill_online_required, 'error'); return false; }
@@ -6795,6 +6857,7 @@ function restaurantPos() {
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
         async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false) {
+            if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) return false;
             if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
             if ((payload.items || []).some(item => item.type === 'deal')) return false;
             const bridge = window.nestposDesktop;
@@ -11796,6 +11859,7 @@ function restaurantPos() {
         },
 
         async processPayment(method) {
+            if (this.stopForReviewedAttempt?.()) return false;
             if (this.submitting) return;
             if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
             if (this.submitting || !this.confirmDeliveryWithoutContact()) return;
@@ -11986,6 +12050,7 @@ function restaurantPos() {
         // wantsJson() — same shape used by payHeldOrderDirect for receipt
         // modal rendering.
         async processPaymentManual(method, provisional = false, skipReceipt = false) {
+            if (this.stopForReviewedAttempt?.()) return false;
             const wasStaffDiscount = !!this.staffDiscount;
             const staffNeedsTransactionKot = wasStaffDiscount && this.isRestaurantMode && !this.incomingOrderId && !this.recalledOrderId && !this.payingHeldOrderId && this.cart.some(item => item.item_id && !item.skip_kitchen);
             if (!window.PosDealAllocation && this.cart.some(i => i.item_type === 'deal')) { this.showToast(window.TXT.deal_calculation_unavailable, 'error'); return; }
@@ -12036,6 +12101,7 @@ function restaurantPos() {
                     })),
                     payment_method: method,
                     fbr_service_charge: this.imsFee,
+                    ...(this.onlineFeeReview ? { ims_fee_revision: this.onlineFeeReview.revision } : {}),
                     // Cash Received / Wapsi — server stores cash_received + change_due
                     // so the printed receipt (agent silent print incl.) carries them.
                     cash_received: (method === 'cash' && parseFloat(this.cashReceived) > 0) ? parseFloat(this.cashReceived) : null,
@@ -12093,6 +12159,23 @@ function restaurantPos() {
                         payload.staff_discount_request_id = this.staffDiscountRequest.id;
                         payload.staff_discount_revision = this.staffDiscountRequest.revision;
                     } else payload.staff_discount = {...this.staffDiscount, employee_id:Number(this.staffDiscount.employee_id)};
+                }
+                if (this._reviewedCloudKeys?.[payload.offline_uuid] && !payload.ims_fee_revision) {
+                    this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                    this.submitting = false;
+                    return;
+                }
+                let recoveryKey = null;
+                if (payload.ims_fee_revision && payload.fbr_service_charge === 0) {
+                    if (!this.staffDiscount && !payload.incoming_order_id && !payload.recalled_order_id) {
+                        recoveryKey = this.reviewedCounterKey();
+                        if (!this.rememberReviewedAttempt(recoveryKey, payload.offline_uuid)) {
+                            this.showToast('Cannot protect this payment. Check browser storage and reconcile any pending receipt.', 'error');
+                            this.submitting = false;
+                            return;
+                        }
+                    }
+                    this._reviewedCloudKeys[payload.offline_uuid] = true;
                 }
                 // OFFLINE-FIRST (Jul 2026): no internet → queue the bill on this
                 // device (IndexedDB) and keep billing. Sync engine replays it.
@@ -12159,6 +12242,10 @@ function restaurantPos() {
                 let data = null;
                 let rawBody = '';
                 try { rawBody = await res.text(); data = JSON.parse(rawBody); } catch(_) {}
+                if (recoveryKey && ((res.ok && data?.success && data.transaction_id) ||
+                    ([403, 422].includes(res.status) && data?.message))) {
+                    this.forgetReviewedAttempt(recoveryKey, payload.offline_uuid);
+                }
                 if (res.ok && data?.approval_pending) {
                     this.staffDiscountRequest = {id:data.request_id,revision:data.revision,status:'pending'};
                     this.showToast(data.message, 'success'); this.submitting = false; return;
@@ -12210,6 +12297,7 @@ function restaurantPos() {
                     this.showToast(data.message, 'success');
                     return;
                 }
+                delete this._reviewedCloudKeys?.[payload.offline_uuid];
                 // Mirror payHeldOrderDirect success path so receipt modal works.
                 console.log('[storeInvoice] OK response:', data);
                 this.staffDiscount = null; this.staffDiscountRequest = null;
@@ -14459,6 +14547,7 @@ function restaurantPos() {
         },
 
         async payHeldOrderDirect(orderId, method, savedTotal, provisional = false, orderTypeOverride = null, skipReceipt = false, payUuid = null, boardCash = null) {
+            if (this.stopForReviewedAttempt?.()) return false;
             // Order type captured NOW (owner, Jul 2026): held-modal pays read it from
             // the heldOrders entry (removed from the list on success below); billing
             // pass-through orders are never in heldOrders → falls back to the current
@@ -14477,7 +14566,13 @@ function restaurantPos() {
             // uuid in; DIRECT held-order pays (held modal / table board) mint one
             // per order id and REUSE it on retry, so a lost-response retry replays
             // the original bill (with receipt data) instead of dead-ending on 409.
+            const onlineReview = !provisional && !heldOrd?.local ? this.onlineFeeReview : null;
             const effPayUuid = payUuid || (this._payUuidByOrder[orderId] = this._payUuidByOrder[orderId] || this._newOfflineUuid());
+            if (this._reviewedCloudKeys?.[effPayUuid] && !onlineReview) {
+                this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                return false;
+            }
+            if (onlineReview?.fee === 0) this._reviewedCloudKeys[effPayUuid] = true;
             try {
                 // A shop-PC (Local Core) order has no cloud id yet → settle it where it
                 // lives; once the cloud copy arrives the poll swaps it for the cloud row.
@@ -14486,7 +14581,7 @@ function restaurantPos() {
                 // forces pra_status='local' and skips PRA submission. Bill remains
                 // editable / deletable until promoted via "Submit to PRA — Make Final".
                 // Pay uses the snapshot already stored on this order. The open cart may be unrelated.
-                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
+                const res = await this.fetchWithTimeout(`/pos/restaurant/orders/${orderId}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' }, body: JSON.stringify({ payment_method: method, save_as_provisional: !!provisional, pay_uuid: effPayUuid, ...(onlineReview ? { ims_fee_revision: onlineReview.revision, fbr_service_charge: onlineReview.fee } : {}), cash_received: method === 'cash' && cashTender > 0 ? cashTender : null, delivery_collection_mode: deliveryMode, terminal_id: this.terminalId || null, online_payment_confirmed: !!this._onlineOkByOrder[orderId] }) });
                 if (!res.ok) {
                     const bodyText = await res.text().catch(() => '');
                     console.error('[payOrder] HTTP', res.status, res.statusText, bodyText.slice(0, 500));
@@ -14537,6 +14632,10 @@ function restaurantPos() {
                 } else { if (data.stock_error) { this.stockError = data.message; this.showPayModal = true; } this.showToast(data.message || window.TXT.payment_failed, 'error'); if (res.status === 409 && this.tableBoardEnabled) this.loadTableStatus(); return false; }
             } catch (e) {
                 console.error('[payHeldOrderDirect] FAIL', e);
+                if (this._reviewedCloudKeys?.[effPayUuid]) {
+                    this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
+                    return false;
+                }
                 const snapshot = this.localHeldSaleSnapshot(orderId, heldOrd, method, savedTotal, effPayUuid, payOrderType, boardCash?.tender);
                 const totalCents = Math.round(Number(snapshot ? snapshot.totals.total_amount : (savedTotal || (heldOrd && heldOrd.total_amount) || 0)) * 100);
                 const local = window.NestPosLocal && snapshot && await window.NestPosLocal.heldOrder.settleWithSale(
@@ -14558,6 +14657,7 @@ function restaurantPos() {
                 );
                 if (local && local.success) {
                     this.heldOrders = this.heldOrders.filter(o => o.id !== orderId);
+                    delete this._reviewedCloudKeys?.[effPayUuid];
                     delete this._payUuidByOrder[orderId];
                     delete this._onlineOkByOrder[orderId];
                     this.showToast(window.TXT.payment_saved_pending, 'success');

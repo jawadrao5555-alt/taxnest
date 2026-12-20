@@ -156,7 +156,7 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         $scope = Evidence::productionScopeHash(self::COMPANY, 0, self::TAXPAYER, self::POS);
         $page = route('saas.admin.companies.ims-fee-review', self::COMPANY);
         $url = fn (int $id) => route('saas.admin.companies.ims-fee-review.activation', [self::COMPANY, 0, $id]);
-        $input = ['expected_scope_hash' => $scope, 'confirm_outlet' => 'yes', 'action' => 'activate'];
+        $input = ['expected_scope_hash' => $scope, 'production_pos_id' => self::POS, 'confirm_outlet' => 'yes', 'action' => 'activate'];
         $this->actingAs(AdminUser::findOrFail(2), 'admin')->post($url(1), $input)->assertForbidden();
         $this->actingAs(AdminUser::findOrFail(1), 'admin')->post($url(1), $input)->assertConflict();
         $this->get($page)->assertOk()->assertDontSee('Activate reviewed Rs 0');
@@ -167,6 +167,11 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         $this->travelTo(Carbon::parse('2026-12-04T01:00:00Z'));
         $this->get($page)->assertOk()->assertSee('Activate reviewed Rs 0');
         $this->post($url($id + 1), $input)->assertConflict();
+        $this->post($url($id), array_replace($input, ['production_pos_id' => '99999']))->assertConflict();
+        $this->post($url($id), array_diff_key($input, ['production_pos_id' => true]))->assertSessionHasErrors('production_pos_id');
+        DB::table('branches')->insert(['company_id' => self::COMPANY]);
+        $this->post($url($id), $input)->assertConflict();
+        DB::table('branches')->where('company_id', self::COMPANY)->delete();
         $this->post($url($id), array_replace($input, ['expected_scope_hash' => str_repeat('a', 64)]))->assertConflict();
         $this->post($url($id), array_replace($input, ['confirm_outlet' => false]))->assertSessionHasErrors('confirm_outlet');
         $this->assertDatabaseCount('pos_ims_fee_activations', 0);

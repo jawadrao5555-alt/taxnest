@@ -24,6 +24,7 @@
                 <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.activation', [$company->id, $activation->branch_id, $activation->fact_id]) }}">
                     @csrf
                     <input type="hidden" name="expected_scope_hash" value="{{ $activation->scope_hash }}">
+                    <input type="hidden" name="production_pos_id" value="{{ $activation->production_pos_id }}">
                     <label><input type="checkbox" name="confirm_outlet" required> Confirm removal of this outlet activation</label>
                     <button class="block underline" name="action" value="stop">Remove activation</button>
                 </form>
@@ -31,7 +32,9 @@
                 <form method="POST" action="{{ route('saas.admin.companies.ims-fee-review.activation', [$company->id, $outlet['key'], $finding['fact_id']]) }}">
                     @csrf
                     <input type="hidden" name="expected_scope_hash" value="{{ $scope }}">
-                    <label><input type="checkbox" name="confirm_outlet" required> Confirm authorized activation of reviewed finding #{{ $finding['fact_id'] }} for {{ $outlet['label'] }} · Production POS {{ $posId }}</label>
+                    <label class="block"><input type="radio" name="production_pos_id" value="{{ $posId }}" required>
+                        {{ $company->name }} · {{ $outlet['label'] }} · Production POS {{ $posId }}</label>
+                    <label class="block"><input type="checkbox" name="confirm_outlet" required> Confirm authorized activation of reviewed finding #{{ $finding['fact_id'] }} for this registration only</label>
                     <button class="block underline" name="action" value="activate">Activate reviewed Rs 0 fee at this outlet</button>
                 </form>
             @else

@@ -82,8 +82,10 @@ final class AdminImsFeeReviewController extends Controller
             'expected_scope_hash' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
             'action' => ['required', 'in:activate,stop'],
             'confirm_outlet' => ['accepted'],
+            'production_pos_id' => ['required', 'string', 'max:64'],
         ]);
-        $reviews->setOnlineActivation($companyId, $branchId, $factId, $input['expected_scope_hash'], $input['action'] === 'activate');
+        $reviews->setOnlineActivation($companyId, $branchId, $factId, $input['expected_scope_hash'],
+            $input['production_pos_id'], $input['action'] === 'activate');
 
         return redirect()->route('saas.admin.companies.ims-fee-review', $companyId)
             ->with('success', 'Outlet activation updated for future cloud checkout. Existing receipts and reporting are unchanged.');

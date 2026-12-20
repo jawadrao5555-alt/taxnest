@@ -638,6 +638,44 @@ class PosKotOnFinalPayResponseTest extends TestCase
         return [$companyId, $user];
     }
 
+    public function test_one_company_grant_cannot_discount_another_company_or_a_mixed_registration(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        config(['pra_di_sandbox.reviewed_online_fee' => false]);
+        (require database_path('migrations/2027_01_06_120000_create_pos_ims_fee_activations.php'))->up();
+        $binding = DB::table('pos_ims_registration_bindings')->get()->sole();
+        $fact = DB::table('pos_ims_registration_facts')->get()->sole();
+        DB::table('pos_ims_fee_activations')->insert(['company_id' => $id, 'branch_id' => 0,
+            'production_pos_id' => '54321', 'scope_hash' => $binding->scope_hash,
+            'binding_id' => $binding->id, 'fact_id' => $fact->id,
+            'activated_by' => 111, 'activated_at_utc' => now()->utc()]);
+        $first = \App\Models\Company::findOrFail($id);
+        $this->assertSame(0, \App\Services\PosImsOnlineFee::preview($first)['fee']);
+        $other = $this->makeShop(['name' => 'Second Company', 'status' => 'approved',
+            'pra_reporting_enabled' => true, 'agent_enabled' => true, 'pra_connection_mode' => 'fiscal_device',
+            'pra_pos_id' => '12346', 'ntn' => '2223334']);
+        $cashier = $this->makeCashier($other);
+        $profile = (array) DB::table('pos_ims_profiles')->where('company_id', $id)->first();
+        $rule = (array) DB::table('pos_federal_rules')->where('company_id', $id)->first();
+        unset($profile['id'], $rule['id']);
+        DB::table('pos_ims_profiles')->insert(array_replace($profile, ['company_id' => $other, 'production_pos_id' => '65432']));
+        DB::table('pos_federal_rules')->insert(array_replace($rule, ['company_id' => $other, 'reviewed_by' => $cashier->id]));
+        $this->actingAs($cashier, 'pos');
+        $this->assertSame(1.0, \App\Services\PosImsFee::quote($other));
+        $this->assertNull(\App\Services\PosImsOnlineFee::preview(\App\Models\Company::findOrFail($other)));
+        $this->pay($this->makeOrder($other, [false], ['table_id' => $this->makeTable($other)]), $cashier)
+            ->assertOk()->assertJson(['total_amount' => 117]);
+        $this->assertDatabaseHas('pos_transactions', ['company_id' => $other, 'fbr_service_charge' => 1]);
+        $this->actingAs($user, 'pos');
+        // An extra production profile makes the company-wide route ambiguous.
+        DB::table('pos_ims_profiles')->insert(array_replace($profile, ['production_pos_id' => '54322']));
+        $this->assertSame(1.0, \App\Services\PosImsFee::quote($id));
+        $this->assertNull(\App\Services\PosImsOnlineFee::preview($first));
+        $this->assertDatabaseCount('pos_ims_checkout_decisions', 0);
+        $this->assertDatabaseCount('pos_ims_fee_activations', 1);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_scoped_activation_applies_only_to_the_exact_online_registration_and_review(): void
     {
         [$id, $user] = $this->reviewedShop();

@@ -164,19 +164,21 @@ final class ReviewPosImsRegistrationEvidence
     }
 
     /** A grant is separate from the append-only evidence and can be removed after route changes. */
-    public function setOnlineActivation(int $companyId, int $branchId, int $factId, string $expectedScope, bool $enable): void
+    public function setOnlineActivation(int $companyId, int $branchId, int $factId, string $expectedScope, string $selectedPos, bool $enable): void
     {
         $actor = $this->requireDirectSuperAdmin();
-        DB::transaction(function () use ($actor, $companyId, $branchId, $factId, $expectedScope, $enable) {
+        DB::transaction(function () use ($actor, $companyId, $branchId, $factId, $expectedScope, $selectedPos, $enable) {
             $this->lockReviewer($actor);
             $company = DB::table('companies')->where('id', $companyId)->lockForUpdate()->first();
             abort_unless($company, 404);
-            $key = ['company_id' => $companyId, 'branch_id' => $branchId, 'fact_id' => $factId, 'scope_hash' => $expectedScope];
+            $key = ['company_id' => $companyId, 'branch_id' => $branchId, 'fact_id' => $factId,
+                'scope_hash' => $expectedScope, 'production_pos_id' => $selectedPos];
             if ($enable) {
                 abort_if(config('pra_di_sandbox.reviewed_online_fee') === true, 409, 'Global checkout review is already enabled.');
                 $scope = $this->lockProductionScope($companyId, $branchId);
                 abort_unless(hash_equals($scope, $expectedScope), 409, 'Registration changed. Review again.');
                 $pos = (string) DB::table('pos_ims_profiles')->where('company_id', $companyId)->value('production_pos_id');
+                abort_unless(hash_equals($pos, $selectedPos), 409, 'Select the current production POS.');
                 $finding = app(PosImsRegistrationEvidence::class)->currentFeeFinding($companyId, $branchId,
                     PosImsOutlet::taxpayer($company), $pos, 'retail_bill', now()->utc());
                 abort_unless($finding && $finding['fact_id'] === $factId && $finding['applicable'] === false,
@@ -184,7 +186,7 @@ final class ReviewPosImsRegistrationEvidence
                 abort_if(DB::table('pos_ims_fee_activations')->where('company_id', $companyId)->exists(),
                     409, 'Remove the prior outlet activation first.');
                 DB::table('pos_ims_fee_activations')->insert($key + [
-                    'production_pos_id' => $pos, 'binding_id' => $finding['binding_id'],
+                    'binding_id' => $finding['binding_id'],
                     'activated_by' => $actor, 'activated_at_utc' => $this->utcNow(),
                 ]);
             } else {

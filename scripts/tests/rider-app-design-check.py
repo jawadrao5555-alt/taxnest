@@ -61,13 +61,27 @@ class RiderDeliveryDesign(unittest.TestCase):
         self.assertIn('noCollection -> getString(R.string.delivery_no_cash)', source)
         self.assertIn('item.optBoolean("delivery_cash_entry") && cashDue != null', source)
 
+    def test_stationary_delivery_and_gps_retry(self):
+        source = (APP / "java/pk/taxnest/rider/MainActivity.kt").read_text()
+        for name in ("reviewRejectedGps", "showDeliveryConfirmDialog"):
+            dialog = source.split(f"private fun {name}(", 1)[1].split("private fun ", 1)[0]
+            self.assertIn("prepareDeliveryDialog(dialog, token)", dialog)
+        prepare = source.split("private fun prepareDeliveryDialog(", 1)[1].split("private fun ", 1)[0]
+        self.assertIn("getCurrentLocation(", prepare)
+        self.assertIn("signal.cancel()", prepare)
+        self.assertNotIn("submitDelivery(", prepare)
+        submit = source.split("private fun submitDelivery(", 1)[1].split("private fun ", 1)[0]
+        self.assertLess(submit.index("rejected != null && !Prefs.duty(this)"), submit.index("DeliveryOutbox.recapture"))
+        self.assertIn("Prefs.duty(this) && Prefs.token(this) == token", submit)
+        self.assertIn("capturedAtMs = capAt", submit)
+
     def test_localized_actions_and_amounts(self):
         strings = [{s.get("name"): s.text for s in ET.parse(RES / folder / "strings.xml").findall("string")}
                    for folder in ("values", "values-en")]
         for name in ("phone_prefix", "address_prefix", "delivered_btn", "navigate_btn", "delivery_cash_due",
                      "delivery_collection", "delivery_no_cash", "delivery_amount_unavailable", "delivery_cash_received",
                      "delivery_retry_gps", "delivery_waiting_sync", "delivery_gps_rejected",
-                     "delivery_saved_amount", "delivery_gps_review",
+                     "delivery_saved_amount", "delivery_gps_review", "delivery_retry_duty",
                      "delivery_cash_hint", "delivery_cash_invalid", "amount_fmt", "delivered_confirm_msg"):
             urdu, english = [locale[name] for locale in strings]
             self.assertRegex(urdu, r"[\u0600-\u06ff]")

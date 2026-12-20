@@ -138,6 +138,7 @@
     <string name="delivery_gps_rejected">Location not accepted</string>
     <string name="delivery_saved_amount">Saved amount received: Rs %1$s</string>
     <string name="delivery_gps_review">Your original delivery details are saved. Do not collect again. Confirm at the delivery address after handover, using a fresh location.</string>
+    <string name="delivery_retry_duty">Start duty before retrying GPS. Your delivery details are saved.</string>
     <string name="delivery_gps_waiting">Waiting for a fresh, accurate GPS fix. Keep this screen open and try again.</string>
     <string name="delivery_too_far">You are not close enough to the saved delivery point yet.</string>
     <string name="delivery_cash_due">Cash due</string>

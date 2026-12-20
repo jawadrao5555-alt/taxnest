@@ -721,10 +721,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Rebuilds the deliveries list from the JSONArray returned by /me.
-     * Must be called on the main thread.
-     */
     private var cardsToken: String? = null
     private val deliveryCards = mutableMapOf<String, Pair<JSONObject, Button>>()
 
@@ -754,6 +750,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun reviewRejectedGps(item: JSONObject, btn: Button, saved: JSONObject, token: String) {
+        // A replacement must travel with a matching on-duty location batch.
+        if (!Prefs.duty(this)) {
+            showMsg(getString(R.string.delivery_retry_duty))
+            return
+        }
         val bill = previewValue(item, "invoice_number").orEmpty().ifBlank { "#" + item.optInt("id") }
         val amount = saved.optString("received_amount").takeIf { it.isNotBlank() }
         val message = buildList {
@@ -766,11 +767,17 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.delivery_gps_rejected)
             .setMessage(message)
             .setNegativeButton(R.string.delivered_no, null)
-            .setPositiveButton(R.string.delivery_retry_gps) { _, _ ->
-                submitDelivery(item, btn, saved.optString("place_type"), saved.optString("place_label"),
-                    DestinationMeta.from(item), amount, token, saved)
-            }.show()
+            .setPositiveButton(R.string.delivery_retry_gps, null)
+            .show()
+        prepareDeliveryDialog(dialog, token) {
+            submitDelivery(item, btn, saved.optString("place_type"), saved.optString("place_label"),
+                DestinationMeta.from(item), amount, token, dialog, saved)
+        }
+    }
 
+    private fun prepareDeliveryDialog(dialog: AlertDialog, token: String, confirm: () -> Unit) {
+        // Keep cash and place inputs open while waiting for GPS or correcting an entry.
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener { confirm() }
         // A stationary rider may not trigger the normal distance-based listener.
         // This one-shot only refreshes the fix. It cannot confirm a delivery.
         val signal = androidx.core.os.CancellationSignal()
@@ -793,6 +800,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Rebuilds the deliveries list from the JSONArray returned by /me.
+     * Must be called on the main thread.
+     */
     private fun updateDeliveriesList(arr: JSONArray, expectedToken: String) {
         cardsToken = expectedToken
         deliveryCards.clear()
@@ -1215,30 +1226,31 @@ class MainActivity : AppCompatActivity() {
             labelEdit.setText(meta.placeLabel)
         }
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.delivered_confirm_title)
             .setView(dialogView)
-            .setPositiveButton(R.string.delivered_yes) { _, _ ->
-                val label = labelEdit.text.toString().trim()
-                if (label.length > 80) {
-                    showMsg(getString(R.string.confirm_label_too_long))
-                    return@setPositiveButton
-                }
-                val placeType = when (placeGroup.checkedRadioButtonId) {
-                    R.id.placeHome -> "home"
-                    R.id.placeBusiness -> "business"
-                    else -> "other"
-                }
-                val cash = if (canEnterCash) cashEdit.text.toString().trim().toBigDecimalOrNull() else null
-                if (canEnterCash && (cash == null || cashDue == null || cash.signum() < 0 || cash.scale() !in 0..2 || (cash.signum() != 0 && cash.compareTo(cashDue) != 0))) {
-                    showMsg(getString(R.string.delivery_cash_invalid))
-                    return@setPositiveButton
-                }
-                submitDelivery(item, btn, placeType, label, meta, cash?.toPlainString(), token)
-            }
+            .setPositiveButton(R.string.delivered_yes, null)
             .setNegativeButton(R.string.delivered_no, null)
             .show()
-            .window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        prepareDeliveryDialog(dialog, token) {
+            val label = labelEdit.text.toString().trim()
+            if (label.length > 80) {
+                showMsg(getString(R.string.confirm_label_too_long))
+                return@prepareDeliveryDialog
+            }
+            val placeType = when (placeGroup.checkedRadioButtonId) {
+                R.id.placeHome -> "home"
+                R.id.placeBusiness -> "business"
+                else -> "other"
+            }
+            val cash = if (canEnterCash) cashEdit.text.toString().trim().toBigDecimalOrNull() else null
+            if (canEnterCash && (cash == null || cashDue == null || cash.signum() < 0 || cash.scale() !in 0..2 || (cash.signum() != 0 && cash.compareTo(cashDue) != 0))) {
+                showMsg(getString(R.string.delivery_cash_invalid))
+                return@prepareDeliveryDialog
+            }
+            submitDelivery(item, btn, placeType, label, meta, cash?.toPlainString(), token, dialog)
+        }
     }
 
     /**
@@ -1255,10 +1267,21 @@ class MainActivity : AppCompatActivity() {
         meta: DestinationMeta,
         receivedAmount: String?,
         token: String,
+        dialog: AlertDialog,
         rejected: JSONObject? = null
     ) {
-        if (Prefs.token(this) != token || cardsToken != token) return
+        if (!dialog.isShowing) return
+        if (Prefs.token(this) != token || cardsToken != token) {
+            dialog.dismiss()
+            return
+        }
+        if (rejected != null && !Prefs.duty(this)) {
+            dialog.dismiss()
+            showMsg(getString(R.string.delivery_retry_duty))
+            return
+        }
         if (deliveryKey(item) !in DeliveryAssignmentSafety.currentAssignments(currentDeliveries)) {
+            dialog.dismiss()
             showMsg(getString(R.string.delivered_gone))
             refreshMe()
             return
@@ -1297,6 +1320,7 @@ class MainActivity : AppCompatActivity() {
         // Persist to outbox BEFORE network call.
         val saved = if (rejected == null) DeliveryOutbox.enqueue(this, token, entry)
             else DeliveryOutbox.recapture(this, token, rejected, entry)
+        dialog.dismiss()
         if (!saved) {
             // A second confirmation cannot replace an unresolved collection.
             OutboxWorker.schedule(this)
@@ -1306,9 +1330,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // The same on-duty fix must also reach the normal tracking batch.
-        if (rejected != null && Prefs.duty(this) && Prefs.token(this) == token &&
-            TrackingService.latestFix()?.capturedAtMs != capAt) {
-            PointQueue.add(this, capLat, capLng, capAcc.toInt(), capturedAtMs = capAt)
+        synchronized(Prefs.sessionLock) {
+            if (Prefs.duty(this) && Prefs.token(this) == token &&
+                TrackingService.latestFix()?.capturedAtMs != capAt) {
+                PointQueue.add(this, capLat, capLng, capAcc.toInt(), capturedAtMs = capAt)
+            }
         }
         refreshDeliveryActions()
         // Schedule WorkManager retry in case this attempt fails.

@@ -6,11 +6,11 @@
     <meta name="theme-color" content="#FDFBF7">
     <link rel="icon" type="image/svg+xml" href="/images/brand/taxnest-mark.svg">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <title>TaxNest Digital Invoice — FBR Invoicing by TaxNest</title>
-    <meta name="description" content="Send FBR-compliant digital invoices in seconds. TaxNest Digital Invoice integrates with PRAL's API for automatic submission, real-time validation, and audit-ready records.">
+    <title>FBR Digital Invoicing Software Pakistan | TaxNest</title>
+    <meta name="description" content="Prepare, import, validate and track FBR digital sales tax invoices in Pakistan. Review FBR references, test with Sandbox and submit through your configured integration.">
     @include('partials.meta-og', [
-        'ogTitle'       => 'Digital Invoice — FBR Invoicing by TaxNest',
-        'ogDescription' => 'Issue FBR-compliant Digital Invoices in seconds. TaxNest Digital Invoice automates your FBR reporting so you stay compliant without the paperwork.',
+        'ogTitle'       => 'FBR Digital Invoicing Software Pakistan | TaxNest',
+        'ogDescription' => 'Prepare, import and validate FBR digital invoices, test with Sandbox and track acknowledgements through your configured integration.',
         'ogUrl'         => 'https://taxnest.pk/digital-invoice',
     ])
     <link rel="canonical" href="https://taxnest.pk/digital-invoice">
@@ -180,7 +180,6 @@
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Web",
         "description": "FBR-compliant digital invoicing platform for Pakistani businesses — submit, track, and manage sales tax invoices with automated HS code assistance and sandbox testing.",
-        "offers": { "@@type": "Offer", "price": "0", "priceCurrency": "PKR" },
         "url": "https://taxnest.pk/digital-invoice",
         "publisher": {
             "@@type": "Organization",
@@ -361,7 +360,7 @@
             <div class="reveal-on-scroll max-w-3xl mx-auto">
                 <p class="text-[#0A4D5C] font-semibold text-sm uppercase tracking-widest mb-6">TaxNest FBR Digital Invoice</p>
                 <h1 class="text-4xl sm:text-6xl lg:text-7xl font-serif font-bold text-[#052730] leading-[1.1] mb-8">
-                    An accountant’s ledger, <br>built for the PRAL API.
+                    FBR digital invoicing <br>for Pakistani businesses.
                 </h1>
                 <p class="text-lg text-gray-600 mb-10 leading-relaxed max-w-2xl mx-auto">
                     Create a draft, search FBR tax references and review each line before submission. Test buyer scenarios in Sandbox and follow the saved status of your invoice.

@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "276b17b0247f957249507c584dbde47f42583673",
-  "reason": "Defer mobile and counter announcements for separate review. Preserve the deployed IMS fee gate without activation, device publication or changes to existing receipts."
+  "base": "d0326b1be9a4713d3161f3a005c942b3dfae72b7",
+  "reason": "Defer mobile and counter announcements. Preserve the SEO update and the Digital Invoice draft without publication or read-state changes. Keep IMS fee activation, device publication and changes to existing receipts out of scope."
 }

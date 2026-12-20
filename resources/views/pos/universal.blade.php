@@ -5739,6 +5739,54 @@ function restaurantPos() {
         // A cloud sale can commit before connectivity drops. Its retry must
         // remain online even when the current fee preview has gone offline.
         _reviewedCloudKeys: {},
+        reviewedOutlet: {{ (int) app(\App\Services\BranchContextService::class)->getActiveBranchId() }},
+        reconcilingReviewed: false,
+        reviewedCounterKey() {
+            return ['tn-reviewed-payment', this._offlineCompanyId, this.reviewedOutlet, this.terminalId || 0].join(':');
+        },
+        rememberReviewedAttempt(key, uuid) {
+            try {
+                const pending = localStorage.getItem(key);
+                if (pending && pending !== uuid) return false;
+                localStorage.setItem(key, uuid);
+                return localStorage.getItem(key) === uuid;
+            } catch (_) { return false; }
+        },
+        forgetReviewedAttempt(key, uuid) {
+            try {
+                if (key && localStorage.getItem(key) === uuid) localStorage.removeItem(key);
+            } catch (_) {}
+        },
+        stopForReviewedAttempt() {
+            const key = this.reviewedCounterKey();
+            let uuid;
+            try { uuid = localStorage.getItem(key); } catch (_) { return false; }
+            if (!uuid || (this.payAttemptUuid === uuid && this._reviewedCloudKeys?.[uuid])) return false;
+            if (!this.reconcilingReviewed) this.reconcileReviewedAttempt(key, uuid);
+            return true;
+        },
+        async reconcileReviewedAttempt(key, uuid) {
+            this.reconcilingReviewed = true;
+            try {
+                const res = await this.fetchWithTimeout('/pos/api/todays-bills', {
+                    cache: 'no-store', headers: {Accept: 'application/json', 'X-Reviewed-Attempt': uuid,
+                        'X-Reviewed-Counter': String(this.terminalId || 0)}
+                });
+                if (!res.ok) throw new Error('No matching receipt');
+                const bill = await res.json();
+                if (!bill?.id || !bill.invoice_number || typeof bill.total_amount !== 'number') throw new Error('Missing receipt');
+                if (key !== this.reviewedCounterKey() || localStorage.getItem(key) !== uuid) return;
+                this.showPayModal = false;
+                this.openReprintPreview(bill);
+                if (window.confirm('Payment already recorded on invoice ' + bill.invoice_number + ' for Rs ' + bill.total_amount +
+                    '. Do not charge again. Confirm you have reconciled this payment to clear the open cart and unlock checkout.')) {
+                    this.forgetReviewedAttempt(key, uuid);
+                    this.clearCart();
+                }
+            } catch (_) {
+                this.showToast('Payment unconfirmed. Stop and reconcile with your supervisor before charging again. Reconnect on this counter and retry receipt lookup. Reference ' + uuid, 'error');
+            } finally { this.reconcilingReviewed = false; }
+        },
         cartAnimating: false,
         stockError: '',
         mobileView: 'menu',
@@ -6140,6 +6188,7 @@ function restaurantPos() {
             try { if (localStorage.getItem('pos_show_products') === '0') this.showProducts = false; } catch (e) {}
             // Task 1349: device counter pref (validated against the baked list).
             this.loadTerminalPref();
+            this.$nextTick(() => this.stopForReviewedAttempt());
             this.syncAutoWidecart(); // all items hidden => auto split layout
             this.filterProducts();
             // Task 753 (Pizza Master): "products ghayab" dead-end guards — baked
@@ -11810,6 +11859,7 @@ function restaurantPos() {
         },
 
         async processPayment(method) {
+            if (this.stopForReviewedAttempt?.()) return false;
             if (this.submitting) return;
             if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
             if (this.submitting || !this.confirmDeliveryWithoutContact()) return;
@@ -12000,6 +12050,7 @@ function restaurantPos() {
         // wantsJson() — same shape used by payHeldOrderDirect for receipt
         // modal rendering.
         async processPaymentManual(method, provisional = false, skipReceipt = false) {
+            if (this.stopForReviewedAttempt?.()) return false;
             const wasStaffDiscount = !!this.staffDiscount;
             const staffNeedsTransactionKot = wasStaffDiscount && this.isRestaurantMode && !this.incomingOrderId && !this.recalledOrderId && !this.payingHeldOrderId && this.cart.some(item => item.item_id && !item.skip_kitchen);
             if (!window.PosDealAllocation && this.cart.some(i => i.item_type === 'deal')) { this.showToast(window.TXT.deal_calculation_unavailable, 'error'); return; }
@@ -12114,7 +12165,16 @@ function restaurantPos() {
                     this.submitting = false;
                     return;
                 }
+                let recoveryKey = null;
                 if (payload.ims_fee_revision && payload.fbr_service_charge === 0) {
+                    if (!this.staffDiscount && !payload.incoming_order_id && !payload.recalled_order_id) {
+                        recoveryKey = this.reviewedCounterKey();
+                        if (!this.rememberReviewedAttempt(recoveryKey, payload.offline_uuid)) {
+                            this.showToast('Cannot protect this payment. Check browser storage and reconcile any pending receipt.', 'error');
+                            this.submitting = false;
+                            return;
+                        }
+                    }
                     this._reviewedCloudKeys[payload.offline_uuid] = true;
                 }
                 // OFFLINE-FIRST (Jul 2026): no internet → queue the bill on this
@@ -12182,6 +12242,10 @@ function restaurantPos() {
                 let data = null;
                 let rawBody = '';
                 try { rawBody = await res.text(); data = JSON.parse(rawBody); } catch(_) {}
+                if (recoveryKey && ((res.ok && data?.success && data.transaction_id) ||
+                    ([403, 422].includes(res.status) && data?.message))) {
+                    this.forgetReviewedAttempt(recoveryKey, payload.offline_uuid);
+                }
                 if (res.ok && data?.approval_pending) {
                     this.staffDiscountRequest = {id:data.request_id,revision:data.revision,status:'pending'};
                     this.showToast(data.message, 'success'); this.submitting = false; return;
@@ -14483,6 +14547,7 @@ function restaurantPos() {
         },
 
         async payHeldOrderDirect(orderId, method, savedTotal, provisional = false, orderTypeOverride = null, skipReceipt = false, payUuid = null, boardCash = null) {
+            if (this.stopForReviewedAttempt?.()) return false;
             // Order type captured NOW (owner, Jul 2026): held-modal pays read it from
             // the heldOrders entry (removed from the list on success below); billing
             // pass-through orders are never in heldOrders → falls back to the current

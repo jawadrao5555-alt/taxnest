@@ -638,6 +638,36 @@ class PosKotOnFinalPayResponseTest extends TestCase
         return [$companyId, $user];
     }
 
+    public function test_ordinary_counter_can_recover_a_committed_reviewed_payment_without_a_second_post(): void
+    {
+        [$id, $user] = $this->reviewedShop();
+        config(['pra_di_sandbox.reviewed_online_fee' => true]);
+        DB::table('companies')->where('id', $id)->update(['restaurant_mode' => false]);
+        $revision = \App\Services\PosImsOnlineFee::preview(\App\Models\Company::findOrFail($id))['revision'];
+        // Ignore the first response body entirely. No table, waiter or held order.
+        $this->actingAs($user, 'pos')->postJson('/pos/invoice/store', [
+            'items' => [['type' => 'product', '_manual' => true, 'item_id' => null,
+                'name' => 'Counter item', 'quantity' => 1, 'unit_price' => 100, 'is_tax_exempt' => false]],
+            'payment_method' => 'cash', 'discount_type' => 'amount', 'discount_value' => 0,
+            'offline_uuid' => 'counter-lost', 'ims_fee_revision' => $revision, 'fbr_service_charge' => 0,
+        ])->assertOk();
+        $sale = \App\Models\PosTransaction::sole();
+        $this->assertSame(0.0, (float) $sale->fbr_service_charge);
+        $capture = DB::table('pos_federal_outbox')->where('channel', 'ims')->get()->sole();
+        $this->assertEquals($sale->id, $capture->source_transaction_id);
+        $get = fn ($key, $counter) => $this->getJson('/pos/api/todays-bills',
+            ['X-Reviewed-Attempt' => $key, 'X-Reviewed-Counter' => $counter]);
+        $get('counter-lost', '7')->assertNotFound();
+        $get('unknown', '0')->assertNotFound();
+        config(['pra_di_sandbox.reviewed_online_fee' => false]);
+        $get('counter-lost', '0')->assertOk()->assertExactJson(['id' => $sale->id,
+            'invoice_number' => $sale->invoice_number, 'total_amount' => 116]);
+        $this->assertDatabaseCount('pos_transactions', 1);
+        $this->assertDatabaseCount('pos_ims_checkout_decisions', 1);
+        $this->assertEquals($capture, DB::table('pos_federal_outbox')->where('channel', 'ims')->get()->sole());
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_default_outlet_fee_off_is_prospective_and_does_not_disable_reporting_or_change_replay(): void
     {
         [$id, $user] = $this->reviewedShop();

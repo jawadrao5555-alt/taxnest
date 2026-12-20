@@ -1236,6 +1236,12 @@ class PraDiSandboxTest extends TestCase
 
     public function test_ims_setup_encrypts_tokens_selects_one_federal_channel_and_preserves_pra_settings(): void
     {
+        Schema::create('audit_logs', function (Blueprint $table) {
+            $table->id(); $table->unsignedBigInteger('company_id'); $table->unsignedBigInteger('user_id');
+            $table->string('action'); $table->string('entity_type'); $table->unsignedBigInteger('entity_id');
+            $table->json('new_values'); $table->string('sha256_hash'); $table->string('ip_address')->nullable();
+            $table->timestamp('created_at');
+        });
         PosDiSandboxProfile::create(['company_id'=>$this->company->id,'enabled'=>true,'sandbox_token'=>'preserved-di','updated_by'=>$this->owner->id]);
         $original=$this->company->getAttributes();
         $url='/pos/tax-integrations/fbr-pos/setup';
@@ -1255,6 +1261,8 @@ class PraDiSandboxTest extends TestCase
         $data['confirm_production']=1;
         $this->withSession(['_token'=>'csrf'])->post($url,$data)->assertRedirect('/pos/tax-integrations/fbr-pos');
         $this->assertSame('production',$p->fresh()->environment);
+        $this->assertDatabaseHas('audit_logs', ['company_id' => $this->company->id, 'action' => 'pos_reporting_changed']);
+        $this->assertStringNotContainsString('private-production', DB::table('audit_logs')->value('new_values'));
         $this->withSession(['_token'=>'csrf'])->post('/pos/di-sandbox/setup',['_token'=>'csrf','enabled'=>1,'environment'=>'sandbox','confirm_sandbox_setup'=>1])->assertRedirect('/pos/di-sandbox/setup');
         $this->assertFalse($p->fresh()->enabled);$this->assertSame('private-production',$p->fresh()->production_token);
     }

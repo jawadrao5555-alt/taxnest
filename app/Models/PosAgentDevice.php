@@ -28,7 +28,7 @@ class PosAgentDevice extends Model
         'counter_observations',
     ];
 
-    protected $hidden = ['counter_observations', 'pra_ack_at', 'ims_local_ack_at', 'ims_central_ack_at'];
+    protected $hidden = ['core_snapshot_revision', 'core_snapshot_hash', 'counter_observations', 'pra_ack_at', 'ims_local_ack_at', 'ims_central_ack_at'];
 
     protected $casts = [
         'counter_observations' => 'array',

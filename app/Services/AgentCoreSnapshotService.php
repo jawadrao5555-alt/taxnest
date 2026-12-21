@@ -19,9 +19,13 @@ class AgentCoreSnapshotService
 {
     public function build(Company $company, int $branchId, string $deviceUid, int $leaseId, string $token): array
     {
-        $lease = $this->authorize($company, $branchId, $deviceUid, $leaseId, $token);
-
-        return DB::transaction(function () use ($company, $branchId, $deviceUid, $lease): array {
+        return DB::transaction(function () use ($company, $branchId, $deviceUid, $leaseId, $token): array {
+            // Serialize reads per enrolled PC before loading any mutable settings.
+            // A branch/login change shares that PC's monotonic revision floor.
+            $device = PosAgentDevice::query()->where('company_id', $company->id)
+                ->where('device_uid', $deviceUid)->lockForUpdate()->first();
+            $lease = $this->authorize($company, $branchId, $deviceUid, $leaseId, $token);
+            $company = $company->fresh();
             $tables = [
                 'products', 'pos_products', 'pos_tax_rules', 'inventory_stocks',
                 'ingredients', 'ingredient_stocks', 'product_recipes',
@@ -67,6 +71,7 @@ class AgentCoreSnapshotService
             //   • direct product consumption       → plain '<product_id>' (inventory_stocks)
             //   • catalog.tables = restaurant_tables rows (findEntity target);
             //     top-level tables = CLAIMS only (table_id → open order), never rows.
+            $revision = max($revision, ($user->updated_at?->getTimestamp() ?? 0) * 1000);
             $payload = [
                 'catalog' => [
                     // POS products first: Local Core holds come from POS clients,
@@ -87,6 +92,8 @@ class AgentCoreSnapshotService
                 'settings' => [
                     'allowed_actions' => array_values($lease->allowed_actions ?: []),
                     'permission_version' => $lease->permission_version,
+                    'pra_reporting_enabled' => $user->praReportingEnabled($company),
+                    'billing_scope' => $user->posBillingScopeExplicit(),
                     'session_identity' => [
                         'user_id' => (string) $user->id,
                         'name' => (string) $user->name,
@@ -99,6 +106,21 @@ class AgentCoreSnapshotService
             ];
             $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branchId,
                 'device_id' => $deviceUid, 'user_id' => (string) $lease->user_id];
+            // Optional empty maps must be absent. PHP serializes [] as a list,
+            // which installed v1 readers correctly reject for keyed projections.
+            $payload = array_filter($payload, static fn ($value) => $value !== []);
+            $contentHash = hash('sha256', self::canonicalJson(['scope' => $scope, 'payload' => $payload]));
+            $prior = (int) $device->core_snapshot_revision;
+            if ($prior > 0 && hash_equals((string) $device->core_snapshot_hash, $contentHash)) {
+                $revision = $prior;
+            } else {
+                // Include the legacy timestamp floor, even when a setting is
+                // saved twice within one second or only today's cash day changed.
+                $revision = max($prior + 1, $revision + 1, now()->getTimestamp() * 1000);
+                DB::table('pos_agent_devices')->where('id', $device->id)
+                    ->where('company_id', $company->id)->where('device_uid', $deviceUid)
+                    ->update(['core_snapshot_revision' => $revision, 'core_snapshot_hash' => $contentHash]);
+            }
             $canonical = ['schema' => 'local-core.snapshot.v1', 'revision' => $revision, 'scope' => $scope, 'payload' => $payload];
 
             return $canonical + [

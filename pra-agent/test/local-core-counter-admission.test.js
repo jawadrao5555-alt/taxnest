@@ -1,0 +1,175 @@
+'use strict';
+const test = require('node:test');
+const { counterAdmission } = require('../src/local-core/counter-admission');
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+const { LocalCoreDomain } = require('../src/local-core/domain');
+// Values cross vm realms (Array/Object prototypes differ) — compare by JSON.
+const same = (a, b, msg) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b), msg);
+
+const root = path.join(__dirname, '..', '..');
+const KEY = crypto.createHash('sha256').update('local-core-counter-settle').digest();
+const scope = { company_id:'12', branch_id:'31', device_id:'desktop-a', user_id:'42' };
+const allowed_actions = ['order.hold','order.settle'];
+const lease = { scope, allowed_actions, expires_at:new Date(Date.now()+3600000).toISOString() };
+const settings = { session_identity:{user_id:scope.user_id,role:'pos_cashier'}, billing_scope:'both',permission_version:'1',
+    allowed_actions, pra_reporting_enabled:true };
+test('No second writer on mismatched scope, missing enrollment, revoked action, closed day or stale snapshot', () => {
+    const request = {...scope, action:'order.settle', pra_reporting_enabled:true, business_date:'2026-09-01'};
+    const initial = {scope,bootstrap:{revision:1},catalog:{},settings};
+    assert.ok(counterAdmission(scope,lease,initial,request).ready);
+    for (const [credential,state,req] of [
+        [null], [{...lease,expires_at:new Date(0).toISOString()}], [{...lease,allowed_actions:[]}],
+        [{...lease,scope:{...scope,device_id:'other'}}], [lease,{...initial,bootstrap:null}],
+        [lease,{...initial,settings:{...settings,billing_scope:'local'}}],
+        [lease,{...initial,settings:{...settings,permission_version:null}}],
+        [lease,{...initial,cash_days:{[request.business_date]:{closed:true}}}],
+        ...['branch_id','user_id','company_id','pra_reporting_enabled','action'].map(k=>[lease,initial,{...request,[k]:'wrong'}]),
+    ]) assert.deepStrictEqual(counterAdmission(scope,credential,state||initial,req||request),{selected:true,ready:false});
+});
+
+const blade = fs.readFileSync(path.join(root,'resources/views/pos/universal.blade.php'),'utf8');
+function method(name) {
+    const start = blade.search(new RegExp('^        (?:async )?'+name+'\\(','m'));
+    assert.ok(start>=0,name);
+    const end = blade.indexOf('\n        },', start);
+    assert.ok(end>start);
+    return blade.slice(start,end+11).replace(/\{\{.*?\}\}/g,'fixture').replace(/\{!!.*?!!\}/g,"''")
+        .replace(/@json\(\$company->name.*?\)/g,"'Fixture'");
+}
+for (const reporting of [false,true]) test('WAN blackhole, restart, edit, hold, cash and print '+(reporting?'PRA':'Local'),{timeout:4000},async t=>{
+const authority = { lease_id: 17, token: 'opaque-owner-token', signing_secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    next_sequence: 1, prev_hash: '0'.repeat(64), scope, owner: true, allowed_actions };
+
+// ── Shop PC domain with a recipe-backed product and a plain one ──────────
+const products = [
+    { id: 5, revision: 3, name: 'Tea', is_tax_exempt: false },
+    { id: 6, revision: 1, name: 'Water', is_tax_exempt: true },
+];
+const tables = [{ id: 4, revision: 6, table_number: 'T4' }];
+const recipes = { '5': [{ stock_id: 'ingredient-9', ingredient_revision: 2, quantity: 1 }] };
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-counter-settle-'));
+let engine = new LocalCoreDomain({ dataDir, encryptionKey: KEY, authorityScope: scope, authority });
+    t.after(()=>{engine.close();fs.rmSync(dataDir,{recursive:true,force:true});});
+engine.importSnapshot({
+    schema: 'local-core.snapshot.v1', revision: 1, scope,
+    hash: crypto.createHash('sha256').update('counter-settle-baseline').digest('hex'),
+    payload: { catalog: { revision: 1, products, ingredients: [{ id: 'ingredient-9', revision: 2, name: 'Tea leaves' }], tables },
+        orders: {}, sales: {}, tables: {}, stock: { 'ingredient-9': 40 }, recipes, customers: {}, cash_days: {}, staff_sessions: {}, settings: {...settings,pra_reporting_enabled:reporting} },
+});
+let serial = 0;
+function run(wire) {
+    serial += 1;
+    return engine.execute(Object.assign({ v: 1, at_ms: 1757145600000 + serial, scope }, wire, {
+        id: wire.id || ('command-' + serial), expected_revision: Number(wire.expected_revision || 0),
+    }));
+}
+    function restart(){engine.close();engine = new LocalCoreDomain({ dataDir,encryptionKey:KEY,authorityScope:scope,authority });}
+    restart();
+    let attempts=0;
+    const blackhole=()=>{attempts++;return new Promise(()=>{});};
+const desktopCalls = [];
+let lost = reporting;
+const counterWindow = {
+    nestposDesktop: { localCore: {
+        version: 1,
+        admission:async request=>counterAdmission(scope,lease,engine.snapshot(),request),
+        // Electron IPC structured-clones the wire; the vm realm boundary here
+        // needs the same round-trip or plain-object checks see a foreign realm.
+        command(wire) { wire = JSON.parse(JSON.stringify(wire)); desktopCalls.push(wire); try {
+                const result=run(wire);
+                if (lost) { lost=false; throw Error('lost local IPC response'); }
+                return Promise.resolve(Object.assign({ ok:true,success:true,state:'pending' }, result));
+            }
+            catch (e) { return Promise.resolve({ ok: false, success: false, state: 'rejected', error:e.code,message:e.message }); } },
+        query(q) {
+            const snap = engine.snapshot();
+            if (q.id != null) return Promise.resolve({ok:true,success:true,state:'local',data:snap[q.projection][q.id]});
+            return Promise.resolve({ ok: true, success:true, state: 'local', data: snap[q.projection] });
+        },
+    } },
+    addEventListener() {}, dispatchEvent() {},
+};
+const counterCtx = {
+    window: counterWindow,
+    document: { documentElement: { setAttribute() {} }, body: { appendChild() {} }, createElement() { return { style: {}, setAttribute() {} }; }, addEventListener() {} },
+    CustomEvent: function (name, init) { this.type = name; this.detail = init.detail; },
+    AbortController, setTimeout, clearTimeout,
+    fetch:blackhole,
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core.js'), 'utf8'), counterCtx);
+    const frames=[];
+    counterCtx.document.body.appendChild=frame=>frames.push(frame);
+    counterWindow.TXT={offline_local_pending:'SYNC PENDING',payment_saved_pending:'Payment pending'};
+    counterCtx.console=console;
+    counterCtx.navigator={onLine:true};
+    const names=['_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
+        'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders'];
+    const pos=vm.runInNewContext('({'+names.map(method).join('\n')+'})',counterCtx);
+    const notes=[];
+    const no=()=>false, noop=()=>{};
+    let seq=0;
+    Object.assign(pos,{_offlineCompanyId:scope.company_id,_localCoreBranchId:scope.branch_id,
+        _localCoreUserId:scope.user_id,praEnabled:reporting,offlineAllowed:true,bizToday:'2026-09-01',
+        taxRules:{cash:16},cart:[],orderType:'takeaway',heldOrders:[],silentKotPrint:true,
+        hasMixedService:no,hasDeliveryPortion:no,holdBlockedByManual:no,hasDealItems:no,
+        showToast:m=>notes.push(m),_newOfflineUuid:()=> 'offline-test-attempt-'+(++seq),
+        getItemDiscount:()=>0,loadKotAttention:()=>new Promise(()=>{}),clearCart(){this.cart=[];this.holdAttemptUuid=null;},
+        _counterClock:{},_onlineOkByOrder:{},_payUuidByOrder:{},_reviewedCloudKeys:{},setWaBill:noop,scheduleReceiptAutoClose:noop,
+        _clampHeldCursor:noop,autoPrintEnabled:true,r2:x=>Math.round(x*100)/100,fetchWithTimeout:blackhole,queueOfflineBill:blackhole});
+    pos.cart.push({item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:1,is_tax_exempt:true});
+    pos.cart[0].quantity=2;
+    pos.subtotal=pos.totalAmount=100;
+    if(reporting){
+        assert.equal(await pos.holdOrder(),null);
+        assert.equal(pos.cart.length,1);
+        assert.equal(pos.submitting,false);
+        restart();
+        pos.lastHoldTime=0;
+    }
+    const held=await pos.holdOrder();
+    assert.ok(held?.success,JSON.stringify(notes));
+    assert.equal(pos.submitting,false);
+    assert.equal(held.order.total_amount,100);
+    const id=held.order.id;
+    assert.equal(Object.keys(engine.snapshot().print_queue).length,1);
+    restart();
+    // The real outbox has already handed a batch to a cloud transport that
+    // never resolves during checkout. It must not own the local writer lock.
+    let cut, transmitted;
+    const sync=new (require('../src/local-core/cloud-sync').CloudSyncClient)({
+        store:engine.eventStore,deviceUid:scope.device_id,
+        request:wire=>new Promise((resolve,reject)=>{transmitted=wire;cut=reject;}),
+    });
+    const pending=sync.sync();
+    assert.equal(transmitted.events.length,1);
+    assert.equal(sync.status().in_flight,true);
+    pos.heldOrders=[];
+    pos.bizToday='2026-09-02';
+    await pos.loadHeldOrders();
+    assert.equal(pos.heldOrders[0].id,id);
+    assert.equal(await pos.payHeldOrderDirect(id,'card',100),false);
+    assert.equal(await pos.payHeldOrderDirect(id,'cash',100),true,JSON.stringify(notes));
+    assert.equal(pos.lastPraNumber,'');
+    assert.equal(pos.lastPraStatus,'local_core_pending');
+    assert.equal(frames.length,1);
+    assert.match(frames[0].srcdoc,/SYNC PENDING/);
+    assert.match(frames[0].srcdoc,/Water/);
+    assert.equal(attempts,0);
+    assert.equal(sync.status().in_flight,true);
+    assert.equal(engine.eventStore.pending(10).length,2);
+    cut(Error('original acknowledgement lost'));
+    assert.equal((await pending).ok,false);
+    restart();
+    assert.equal(engine.eventStore.pending(10)[0].id,transmitted.events[0].event_id);
+    assert.equal(engine.snapshot().orders[id].business_date,'2026-09-01');
+    assert.equal(Object.keys(engine.snapshot().sales).length,1);
+    assert.equal(Object.keys(engine.snapshot().print_queue).length,1);
+    if(reporting) assert.deepEqual(desktopCalls.shift().payload,desktopCalls[0].payload);
+    assert.deepEqual(desktopCalls.map(x=>x.type),['order.hold','order.settle']);
+    assert.strictEqual(desktopCalls[1].payload.sale_snapshot.counter_reporting,reporting);
+});

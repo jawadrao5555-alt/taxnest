@@ -27,7 +27,7 @@
     <form method="POST" action="{{ route('pos.restaurant.kitchen-settings.update') }}" class="space-y-6">
         @csrf
         {{-- Flow inputs include explicit zeros. Never submit the whole-form style marker when editing flow alone. --}}
-        @php($editPrintHere = !auth('pos')->user()?->isPosAdmin() || auth('pos')->user()?->posCashierBlocked())
+        @php($editPrintHere = !auth('pos')->user() || auth('pos')->user()->posCashierBlocked() || (\App\Services\HotelSettingsProfile::isAccommodation($company) && !auth('pos')->user()->isPosAdmin()))
         @if($editPrintHere)
             <input type="hidden" name="ks_present" value="1">
         @endif
@@ -253,7 +253,21 @@
             </div>
         </div>
         @else
-            <a class="block p-4 rounded-xl border font-semibold underline" href="{{ url('/pos/receipt-settings#kot') }}">Edit KOT design, spacing and barcode →</a>
+            <a class="block p-4 rounded-xl border font-semibold underline" href="{{ url('/pos/receipt-settings#kot') }}">Edit KOT design and spacing →</a>
+            @unless(\App\Services\PosFeatureService::moduleRelevant($company, 'barcode'))
+                {{-- This category has no barcode control on Receipt Settings. Keep its kitchen-only choice here. --}}
+                <div class="p-5 flex items-center justify-between">
+                    <div>
+                        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ __('pos.show_barcode') }}</h3>
+                        <p class="text-xs text-gray-500 mt-0.5">{{ __('pos.show_barcode_hint') }}</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="hidden" name="ks_barcode_only" value="0">
+                        <input type="checkbox" name="ks_barcode_only" value="1" {{ ($company->kot_show_barcode ?? true) ? 'checked' : '' }} class="sr-only peer">
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-purple-300 dark:peer-focus:ring-purple-800 rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-500 peer-checked:bg-purple-600"></div>
+                    </label>
+                </div>
+            @endunless
         @endif
 
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700 p-5">

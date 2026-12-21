@@ -2688,6 +2688,13 @@ class RestaurantPosController extends Controller
         if ($stylePresent && \Illuminate\Support\Facades\Schema::hasColumn('companies', 'kot_left_margin_mm')) {
             $updates['kot_left_margin_mm'] = max(0, min(30, (int) $request->input('kot_left_margin_mm', 0)));
         }
+        // A kitchen-only barcode control must never trigger the legacy full style panel rewrite.
+        if (!$stylePresent && $request->has('ks_barcode_only')
+            && !\App\Services\PosFeatureService::moduleRelevant($company, 'barcode')
+            && \Illuminate\Support\Facades\Schema::hasColumn('companies', 'kot_show_barcode')) {
+            $request->validate(['ks_barcode_only' => 'required|boolean']);
+            $updates['kot_show_barcode'] = $request->boolean('ks_barcode_only');
+        }
         // Task 767: a kitchen-settings save is an explicit verify — clear the
         // one-time "centering still ON" layout banner stamp (belt & braces:
         // the GET already clears it when the page is opened).

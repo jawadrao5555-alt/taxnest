@@ -12,8 +12,13 @@ export async function kotNoteVisibilityWorkflow(originalPage,t,v,{baseUrl,waitFo
   // Use the real settings form so each viewport independently reproduces OFF.
   await page.goto(baseUrl+'/pos/restaurant/kitchen-settings',{waitUntil:'domcontentloaded'});
   await waitForOperationalSurface(page); await dismiss(page);
-  const form=page.locator('form[action$="/pos/restaurant/kitchen-settings"]');
-  const toggle=form.locator('input[type="checkbox"][name="kot_show_kitchen_notes"]');
+  await page.locator('a[href$="/pos/receipt-settings#kot"]').click();
+  await waitForOperationalSurface(page); await dismiss(page);
+  const form=page.locator('#rcptSettingsForm');
+  await form.locator('[data-gallery="pra-kot"]').waitFor({state:'visible'});
+  await form.locator('[data-receipt-advanced] > summary').click();
+  await form.locator('details[data-for-kind="kot"] > summary').click();
+  const toggle=form.locator('input[type="checkbox"][name="rp_kot_show_kitchen_notes"]');
   if(await toggle.isChecked())await toggle.locator('..').click();
   if(await toggle.isChecked())throw Error('Could not disable KOT order notes through the visible switch');
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),form.locator('button[type="submit"]').click()]);

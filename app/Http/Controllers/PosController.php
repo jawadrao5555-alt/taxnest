@@ -7555,7 +7555,7 @@ class PosController extends Controller
                 // (Task 647): exempt_internal is excluded regardless of mode.
                 ->tap(fn ($q) => PosTransaction::applyStreamTab($q, 'local'))
                 ->when($cashierFilter && $cashierFilter !== 'all', fn ($q) => $q->where('created_by', $cashierFilter))
-                ->with('creator')
+                ->with(['creator' => static fn ($creator) => $creator->select('id', 'name')->where('company_id', $companyId)])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->paginate(50)
@@ -7754,7 +7754,7 @@ class PosController extends Controller
             ->when($to !== null, fn ($q) => $q->where('business_date', '<=', $to))
             ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
             ->when($cashier !== 'all', fn ($q) => $q->where('created_by', $cashier))
-            ->with('creator');
+            ->with(['creator' => static fn ($creator) => $creator->select('id', 'name')->where('company_id', $companyId)]);
 
         $upper = (clone $query)->max('id');
         return $query->where('id', '<=', $upper ?? 0)

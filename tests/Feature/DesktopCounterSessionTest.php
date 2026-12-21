@@ -22,24 +22,25 @@ class DesktopCounterSessionTest extends TestCase
             $start = app(StartSession::class);
             $encrypt = app(EncryptCookies::class);
             $previous = $jar[config('session.cookie')] ?? null;
+            // Bind by reference outside the arrow callbacks. Each arrow would
+            // otherwise give the inner closure its own copy of $binding.
+            $handle = function ($request) use ($action, &$binding, $guard) {
+                $session = $request->session();
+                if ($action === 'enroll') {
+                    $session->put($guard, 3);
+                    $session->put(BranchContextService::SESSION_KEY, 2);
+                    $binding = DesktopCounterSession::enroll($request, [
+                        'company_id' => '1', 'branch_id' => '2', 'user_id' => '3', 'device_id' => 'fixture-pc',
+                    ]);
+                }
+                if ($action === 'switch') $session->put($guard, 4);
+                if ($action === 'branch') $session->put(BranchContextService::SESSION_KEY, 5);
+                if ($action === 'rotate-login') $session->regenerate();
+                if ($action === 'logout') $session->invalidate();
+                return response('fixture', $action === 'revoked' ? 403 : 200);
+            };
             $response = (new DesktopCounterSession)->handle($request, fn ($request) =>
-                $encrypt->handle($request, fn ($request) =>
-                    $start->handle($request, function ($request) use ($action, &$binding, $guard) {
-                        $session = $request->session();
-                        if ($action === 'enroll') {
-                            $session->put($guard, 3);
-                            $session->put(BranchContextService::SESSION_KEY, 2);
-                            $binding = DesktopCounterSession::enroll($request, [
-                                'company_id' => '1', 'branch_id' => '2', 'user_id' => '3', 'device_id' => 'fixture-pc',
-                            ]);
-                        }
-                        if ($action === 'switch') $session->put($guard, 4);
-                        if ($action === 'branch') $session->put(BranchContextService::SESSION_KEY, 5);
-                        if ($action === 'rotate-login') $session->regenerate();
-                        if ($action === 'logout') $session->invalidate();
-                        return response('fixture', $action === 'revoked' ? 403 : 200);
-                    })
-                )
+                $encrypt->handle($request, fn ($request) => $start->handle($request, $handle))
             );
             foreach ($response->headers->getCookies() as $cookie) {
                 if ($cookie->getName() === 'tn_counter_proof') {
@@ -47,6 +48,7 @@ class DesktopCounterSessionTest extends TestCase
                 }
                 $jar[$cookie->getName()] = $cookie->getValue();
             }
+            $this->assertTrue(is_array($binding), 'The original HTTPS enrollment must supply the proof binding.');
             $encrypted = $jar[config('session.cookie')];
             $this->assertTrue($previous !== $encrypted, 'A fresh Laravel response rotates the ciphertext.');
             return $binding && isset($jar['tn_counter_proof']) &&
@@ -54,8 +56,8 @@ class DesktopCounterSessionTest extends TestCase
         };
 
         foreach (['rotate-login', 'switch', 'branch', 'revoked', 'logout'] as $case) {
-            $this->assertTrue($round('enroll'));
-            $this->assertTrue($round('ordinary'));
+            $this->assertTrue($round('enroll'), 'Original login');
+            $this->assertTrue($round('ordinary'), 'Same login with fresh ciphertext');
             $this->assertFalse($round($case), $case);
         }
     }

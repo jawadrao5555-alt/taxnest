@@ -10,9 +10,12 @@ export async function kotNoteVisibilityWorkflow(originalPage,t,v,{baseUrl,waitFo
   await login(page,t);
   const ticket=baseUrl+'/pos/restaurant/orders/'+t.kotNoteVisibility.orderId+'/kitchen-ticket';
   // Use the real settings form so each viewport independently reproduces OFF.
-  await page.goto(baseUrl+'/pos/restaurant/kitchen-settings',{waitUntil:'domcontentloaded'});
+  const kitchen=await page.goto(baseUrl+'/pos/restaurant/kitchen-settings',{waitUntil:'domcontentloaded'});
+  if(!kitchen?.ok())throw Error('Kitchen settings failed HTTP '+kitchen?.status());
   await waitForOperationalSurface(page); await dismiss(page);
-  await page.locator('a[href$="/pos/receipt-settings#kot"]').click();
+  const shortcut=page.locator('a[href$="/pos/receipt-settings#kot"]');
+  if(await shortcut.count()!==1)throw Error('Missing KOT designer shortcut, kitchen editor count '+await page.locator('input[type=checkbox][name=kot_show_kitchen_notes]').count());
+  await Promise.all([page.waitForURL('**/pos/receipt-settings#kot'),shortcut.click()]);
   await waitForOperationalSurface(page); await dismiss(page);
   const form=page.locator('#rcptSettingsForm');
   await form.locator('[data-gallery="pra-kot"]').waitFor({state:'visible'});

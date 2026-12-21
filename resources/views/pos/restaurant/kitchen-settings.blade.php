@@ -27,7 +27,11 @@
     <form method="POST" action="{{ route('pos.restaurant.kitchen-settings.update') }}" class="space-y-6">
         @csrf
         {{-- Flow inputs include explicit zeros. Never submit the whole-form style marker when editing flow alone. --}}
-        @php($editPrintHere = !auth('pos')->user() || auth('pos')->user()->posCashierBlocked() || (\App\Services\HotelSettingsProfile::isAccommodation($company) && !auth('pos')->user()->isPosAdmin()))
+        @php
+            $operator = auth('pos')->user();
+            $editPrintHere = !$operator || $operator->posCashierBlocked()
+                || (\App\Services\HotelSettingsProfile::isAccommodation($company) && !$operator->isPosAdmin());
+        @endphp
         @if($editPrintHere)
             <input type="hidden" name="ks_present" value="1">
         @endif
@@ -253,7 +257,7 @@
             </div>
         </div>
         @else
-            <a class="block p-4 rounded-xl border font-semibold underline" href="{{ url('/pos/receipt-settings#kot') }}">Edit KOT design and spacing →</a>
+            <a class="block p-4 rounded-xl border font-semibold underline" href="{{ route('pos.receipt-settings') }}#kot">Edit KOT design and spacing →</a>
             @unless(\App\Services\PosFeatureService::moduleRelevant($company, 'barcode'))
                 {{-- This category has no barcode control on Receipt Settings. Keep its kitchen-only choice here. --}}
                 <div class="p-5 flex items-center justify-between">

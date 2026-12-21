@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CsvImportController extends Controller
 {
+    private const NUMBERED_IMPORT_MESSAGE = 'Use Bulk Import for company invoice numbers. Upload the CSV there to keep each bill number.';
     private const DISCOUNT_IMPORT_MESSAGE = 'Use Bulk Invoice Import to create discounted invoices. The legacy CSV importer accepts undiscounted rows only.';
 
     private const TEMPLATE_COLUMNS = [
@@ -87,13 +88,18 @@ class CsvImportController extends Controller
             return response()->json(['error' => 'Unable to read CSV file.'], 422);
         }
 
-        $header = fgetcsv($handle);
+        InvoiceImportService::rewindCsvToHeader($handle);
+        $header = fgetcsv($handle, 0, ',', '"', '\\');
         if (!$header) {
             fclose($handle);
             return response()->json(['error' => 'CSV file is empty.'], 422);
         }
 
         $header = array_map(fn($h) => strtolower(trim($h)), $header);
+        if (count(array_keys($header, 'company_invoice_number', true)) > 1) {
+            fclose($handle);
+            return response()->json(['error' => self::NUMBERED_IMPORT_MESSAGE], 422);
+        }
         $missingCols = array_diff(
             array_diff(self::TEMPLATE_COLUMNS, self::OPTIONAL_TEMPLATE_COLUMNS),
             $header
@@ -107,7 +113,7 @@ class CsvImportController extends Controller
 
         $parsed = [];
         $rowNum = 1;
-        while (($data = fgetcsv($handle)) !== false) {
+        while (($data = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
             $rowNum++;
             if (count($data) !== count($header)) {
                 $parsed[] = [
@@ -119,6 +125,11 @@ class CsvImportController extends Controller
             }
 
             $mapped = array_combine($header, array_map('trim', $data));
+
+            if (($mapped['company_invoice_number'] ?? '') !== '') {
+                fclose($handle);
+                return response()->json(['error' => self::NUMBERED_IMPORT_MESSAGE], 422);
+            }
 
             $discount = $mapped['discount'] ?? '';
             if ($discount !== '' && (!is_numeric($discount) || (float) $discount !== 0.0)) {
@@ -170,11 +181,13 @@ class CsvImportController extends Controller
             'rows.*.price' => 'required|numeric|min:0',
             'rows.*.tax' => 'required|numeric|min:0',
             'rows.*.discount' => 'nullable|numeric|min:0|max:0',
+            'rows.*.company_invoice_number' => 'prohibited',
             'rows.*.schedule_type' => 'nullable|string|in:standard,reduced,3rd_schedule,exempt,zero_rated,fed_services,services',
             'rows.*.tax_rate' => 'nullable|numeric|min:0|max:100',
             'rows.*.invoice_date' => 'nullable|string|max:32',
         ], [
             'rows.*.discount.numeric' => self::DISCOUNT_IMPORT_MESSAGE,
+            'rows.*.company_invoice_number.prohibited' => self::NUMBERED_IMPORT_MESSAGE,
             'rows.*.discount.min' => self::DISCOUNT_IMPORT_MESSAGE,
             'rows.*.discount.max' => self::DISCOUNT_IMPORT_MESSAGE,
         ]);

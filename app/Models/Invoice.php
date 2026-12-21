@@ -12,6 +12,7 @@ class Invoice extends Model
         'company_id',
         'invoice_number',
         'internal_invoice_number',
+        'uses_company_invoice_number',
         'fbr_invoice_number',
         'fbr_submission_date',
         'status',
@@ -60,6 +61,7 @@ class Invoice extends Model
     ];
 
     protected $casts = [
+        'uses_company_invoice_number' => 'boolean',
         'inventory_enabled_snapshot' => 'boolean',
         'fbr_submission_date' => 'datetime',
         'is_fbr_processing' => 'boolean',
@@ -85,6 +87,11 @@ class Invoice extends Model
      */
     public function getDisplayInvoiceNumberAttribute()
     {
+        // Never infer an override from mismatched historical identifiers.
+        if ($this->uses_company_invoice_number && (string) $this->invoice_number !== '') {
+            return $this->invoice_number;
+        }
+
         $own = \App\Services\InvoiceNumberingService::shortNumber(
             $this->internal_invoice_number ?? $this->invoice_number
         );

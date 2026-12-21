@@ -216,7 +216,7 @@
                 <div class="doc-title">{{ $invoice->document_type ?? 'Sale Invoice' }}</div>
             </td>
             <td style="width: 45%;" class="doc-meta">
-                <div class="big">{{ $invoice->display_invoice_number }}</div>
+                <div class="big" style="overflow-wrap: anywhere; word-wrap: break-word;">{{ $invoice->display_invoice_number }}</div>
                 <div>{{ \Illuminate\Support\Carbon::parse($invoice->invoice_date ?: $invoice->created_at)->format('d M Y') }}</div>
             </td>
         </tr>
@@ -343,7 +343,7 @@
                 <table class="detail-table">
                     <tr>
                         <td class="dt-label">Invoice No.</td>
-                        <td class="dt-value">{{ $invoice->display_invoice_number }}</td>
+                        <td class="dt-value" style="overflow-wrap: anywhere; word-wrap: break-word;">{{ $invoice->display_invoice_number }}</td>
                     </tr>
                     <tr>
                         <td class="dt-label">Date</td>

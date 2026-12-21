@@ -66,6 +66,7 @@ class InvoiceBulkImportTest extends TestCase
             $t->unsignedBigInteger('company_id');
             $t->string('invoice_number')->nullable();
             $t->string('internal_invoice_number')->nullable();
+            $t->boolean('uses_company_invoice_number')->default(false);
             $t->string('fbr_invoice_number')->nullable();
             $t->string('buyer_name')->nullable();
             $t->string('buyer_ntn')->nullable();
@@ -493,6 +494,7 @@ class InvoiceBulkImportTest extends TestCase
         $row[$byName['destination_province']] = 'Punjab';
         $row[$byName['document_type']] = 'Sale Invoice';
         $row[$byName['hs_code']] = ['explicit_string', '02023000']; // leading zero must survive
+        $row[$byName['company_invoice_number']] = ['explicit_string', '00012.0'];
         $row[$byName['description']] = 'Frozen beef';
         $row[$byName['quantity']] = 5;
         $row[$byName['price']] = 100;
@@ -511,6 +513,24 @@ class InvoiceBulkImportTest extends TestCase
         $this->assertSame('8901234567890', $data['buyer_ntn'], 'float NTN must come back as digit string');
         $this->assertSame('4220112345670', $data['buyer_cnic'], 'scientific notation must be restored to digits');
         $this->assertSame('02023000', $data['hs_code'], 'leading zero HS code must survive');
+        $this->assertSame('00012.0', $data['company_invoice_number']);
+    }
+
+    public function test_company_invoice_number_requires_deliberate_text_input(): void
+    {
+        $key = 'company_invoice_number';
+        $this->assertArrayNotHasKey($key, $this->service->suggestMapping(['Company Invoice Number 2']));
+        $this->assertSame('Bill Number', $this->service->suggestMapping(['Bill Number'])['source_invoice_number']);
+        $data = $this->row([$key => 12]);
+        $path = $this->writeXlsx(array_keys($data), [array_values($data)]);
+        try {
+            $this->assertStringContainsString('Text', $this->service->parseFile($path, 'xlsx')['error']);
+            $this->assertStringContainsString('fixed number', $this->service->parseFileWithMapping(
+                $path, 'xlsx', [], [$key => '00012']
+            )['error']);
+        } finally {
+            @unlink($path);
+        }
     }
 
     public function test_template_headers_complete_and_samples_skipped(): void
@@ -848,6 +868,97 @@ class InvoiceBulkImportTest extends TestCase
 
         $this->assertSame(2, DB::table('invoice_activity_logs')->count());
         $this->assertSame(2, DB::table('audit_logs')->where('action', 'invoice_created')->count());
+    }
+
+    public function test_company_invoice_numbers_keep_same_day_sales_distinct_and_duplicates_never_fall_back_to_auto(): void
+    {
+        $header = implode(',', [...InvoiceImportService::REQUIRED_COLUMNS, 'invoice_date', 'company_invoice_number']);
+        $line = 'Buyer X,,,Addr 9,Punjab,Sale Invoice,15179090,Item,1,100,18,standard,18,2025-11-14,';
+        $path = tempnam(sys_get_temp_dir(), 'bill-csv');
+        try {
+            file_put_contents($path, implode("\n", [$header, $line . '00012', $line . '00012', $line . 'INV/00013-A']));
+            $parsed = $this->service->parseFile($path, 'csv');
+        } finally {
+            @unlink($path);
+        }
+        $result = $this->service->validateRows($parsed['rows'], $this->company);
+        $this->assertSame(3, $result['valid_count'], json_encode($result['rows']));
+        $outcome = $this->service->createDraftsFromRows($result['rows'], $this->company, null);
+        $this->assertSame(2, $outcome['created_count'], json_encode($outcome['row_errors']));
+        $invoices = Invoice::withoutGlobalScopes()->orderBy('id')->get();
+        $this->assertSame(['00012', 'INV/00013-A'], $invoices->pluck('display_invoice_number')->all());
+        $this->assertSame('00012', $invoices[0]->invoice_number);
+        $this->assertSame('2025-11-14', $invoices[0]->getRawOriginal('invoice_date'));
+        $this->assertNull($invoices[0]->reference_invoice_number);
+        $this->assertNull($invoices[0]->fbr_invoice_number);
+        $this->assertSame(2, $invoices[0]->items()->count());
+        $again = $this->service->createDraftsFromRows($result['rows'], $this->company, null);
+        $this->assertSame(0, $again['created_count']);
+        $this->assertSame(3, $again['failed_rows']);
+        $this->assertSame(2, Invoice::withoutGlobalScopes()->count());
+    }
+
+    public function test_excel_csv_bom_does_not_hide_the_first_number_column_or_merge_two_sales(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'numbered-csv');
+        try {
+            foreach ([',', ';', "\t"] as $sep) {
+                $header = "\xEF\xBB\xBF" . '"company_invoice_number"' . $sep
+                    . implode($sep, InvoiceImportService::REQUIRED_COLUMNS);
+                $line = str_replace(',', $sep, ',Buyer X,,,Addr 9,Punjab,Sale Invoice,15179090,Item,1,100,18,standard,18');
+                file_put_contents($path, implode("\r\n", [$header, '00012' . $line, '00013' . $line]));
+                $rows = $this->service->parseFile($path, 'csv')['rows'];
+                $this->assertSame(['00012', '00013'], array_column(array_column($rows, 'data'), 'company_invoice_number'));
+                $this->assertNotSame($this->service->groupKey($rows[0]['data']), $this->service->groupKey($rows[1]['data']));
+            }
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_note_references_to_company_numbers_are_not_converted_to_numeric_codes(): void
+    {
+        foreach (['00012.0', '001E3'] as $index => $number) {
+            Invoice::withoutGlobalScopes()->create([
+                'company_id' => $this->company->id,
+                'invoice_number' => $number,
+                'internal_invoice_number' => 'D000' . ($index + 1),
+                'uses_company_invoice_number' => true,
+                'buyer_name' => 'Original Buyer',
+                'status' => 'submitted',
+            ]);
+            $result = $this->service->validateRows($this->parsedRows([
+                $this->row(['document_type' => 'Credit Note', 'reference_invoice_number' => $number]),
+            ]), $this->company);
+            $this->assertSame($number, $result['rows'][0]['data']['reference_invoice_number']);
+            $this->assertSame(1, $result['valid_count'], json_encode($result['rows']));
+        }
+    }
+
+    public function test_earlier_draft_cannot_consume_a_later_bills_company_number(): void
+    {
+        $result = $this->service->validateRows($this->parsedRows([
+            $this->row(['company_invoice_number' => 'D0002']),
+            $this->row(['company_invoice_number' => 'D0001']),
+        ]), $this->company);
+        $outcome = $this->service->createDraftsFromRows($result['rows'], $this->company, null);
+        $this->assertSame(['D0002', 'D0001'], array_column($outcome['created'], 'invoice_number'));
+        $this->assertSame(['D0002', 'D0003'], Invoice::withoutGlobalScopes()
+            ->orderBy('id')->pluck('internal_invoice_number')->all());
+    }
+
+    public function test_invalid_lines_and_conflicting_headers_block_the_entire_numbered_bill(): void
+    {
+        $result = $this->service->validateRows($this->parsedRows([
+            $this->row(['company_invoice_number' => '00001']),
+            $this->row(['company_invoice_number' => '00001', 'quantity' => '0']),
+            $this->row(['company_invoice_number' => '00002', 'invoice_date' => '2025-11-01']),
+            $this->row(['company_invoice_number' => '00002', 'invoice_date' => '2025-11-02']),
+            $this->row(['source_invoice_number' => 'SOURCE-ONLY']),
+        ]), $this->company);
+        $this->assertSame([false, false, false, false, true], array_column($result['rows'], 'valid'));
+        $outcome = $this->service->createDraftsFromRows([$result['rows'][4]], $this->company, null);
+        $this->assertSame('D0001', $outcome['created'][0]['invoice_number']);
     }
 
     public function test_csv_line_discount_is_applied_once_to_draft_and_fiscal_preview(): void

@@ -161,6 +161,8 @@ try {
   await page.goto(base+'/invoice/create');
   await page.waitForFunction(() => window.Alpine && document.querySelector('form[x-data]')?._x_dataStack);
   await page.locator('input[name="invoice_date"]').fill('2026-08-01');
+  const sellerNumber = 'INV/0007-A';
+  await page.getByLabel('Company invoice # (optional)', {exact: true}).fill(sellerNumber);
   await page.locator('input[name=buyer_name]').fill('Synthetic cement buyer');
   await page.locator('[name=buyer_address]').fill('Synthetic local address');
   await page.locator('[name=buyer_ntn]').fill('1234567');
@@ -176,11 +178,14 @@ try {
   await page.getByRole('button', {name: /Create Invoice/i}).first().click();
   await page.waitForURL(url => url.pathname === '/invoices');
   const cementRow = page.getByRole('row').filter({hasText: 'Synthetic cement buyer'});
+  await cementRow.getByText(sellerNumber, {exact: true}).waitFor();
   await cementRow.getByText('PKR 1,235.00', {exact: true}).waitFor();
   const cementEdit = cementRow.locator('a[href^="/invoice/"][href$="/edit"]');
   const editPath = await cementEdit.getAttribute('href');
   await page.goto(base + editPath);
   await page.waitForFunction(() => window.Alpine && document.querySelector('form[x-data]')?._x_dataStack);
+  assert.equal(await page.locator('input[name="invoice_date"]').inputValue(), '2026-08-01');
+  assert.equal(await page.getByRole('heading', {name: 'Edit Invoice ' + sellerNumber, exact: true}).count(), 1);
   assert.equal(await item('schedule_type').inputValue(), 'di_cement_retail_kg');
   await item('mrp').fill('600');
   await page.waitForFunction(() => Alpine.$data(document.querySelector('form[x-data]')).grandTotal() === '1280.00');

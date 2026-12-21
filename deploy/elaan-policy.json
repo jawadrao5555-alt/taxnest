@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
   "base": "dc5806e89252d37f075e7c11643367561d7d461a",
-  "reason": "Defer the report export isolation announcement. Keep the Digital Invoice draft for owner review and preserve customer read state. No archive activation or historical changes."
+  "reason": "Defer report export and existing mobile, counter, reporting and fee notices. Keep the Digital Invoice draft for owner review and preserve customer read state. No archive activation or package publication."
 }

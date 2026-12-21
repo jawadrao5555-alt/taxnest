@@ -1,5 +1,7 @@
 export async function b03DesignsWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass}) {
   const option=(stream,key)=>page.locator('[name="receipt_options_'+stream+'['+key+']"]:checked');
+  const kitchen=page.locator('[name="rp_kot_paper"]');
+  const savedKitchen=await kitchen.inputValue();
   const savedPaper=await page.locator('[name="rp_printer_size"]').inputValue();
   const writes=[];
   const attempted=[];
@@ -55,6 +57,18 @@ export async function b03DesignsWorkflow(page,t,v,{baseUrl,waitForOperationalSur
             const available=await frame.evaluate(el=>el.clientWidth);
             if(Math.abs(width-Math.min(available,parseInt(paper)*96/25.4))>2)throw Error('Incorrect KOT sample width '+width);
             if(design==='table_first'&&!body.includes('T-07'))throw Error('Missing dine-in table');
+            await page.emulateMedia({media:'print'});
+            try {
+              const fit=await preview.locator('body').evaluate(el=>{
+                const rect=el.getBoundingClientRect();
+                return {width:rect.width,overflow:el.scrollWidth-el.clientWidth,
+                  bars:[...el.querySelectorAll('svg[data-sample-barcode]')].every(svg=>{
+                    const box=svg.getBoundingClientRect();
+                    return box.width>90&&box.height>=32&&box.right<=rect.right+1&&box.left>=rect.left-1;
+                  })};
+              });
+              if(fit.overflow>2||!fit.bars||Math.abs(fit.width-(paper==='58mm'?48:72)*96/25.4)>2)throw Error('Kitchen print bounds '+paper+' '+design+' '+JSON.stringify(fit));
+            } finally { await page.emulateMedia({media:'screen'}); }
           } else {
             const total=await preview.locator('.grand-total td').first().evaluate(el=>{
               const css=getComputedStyle(el);return {size:parseFloat(css.fontSize),line:css.borderTopStyle,border:parseFloat(css.borderTopWidth)};
@@ -73,6 +87,14 @@ export async function b03DesignsWorkflow(page,t,v,{baseUrl,waitForOperationalSur
     await waitForOperationalSurface(page);await dismiss(page);
     for(const stream of ['local','pra'])for(const key of ['design','kot_design'])if(await option(stream,key).inputValue()!=='inherit')throw Error('Preview/cancel changed saved design');
     if(await page.locator('[name="rp_printer_size"]').inputValue()!==savedPaper)throw Error('Preview changed the saved paper width');
+    if(await kitchen.inputValue()!==savedKitchen)throw Error('Discard changed kitchen width');
+    for(const width of [savedKitchen==='58mm'?'80mm':'58mm',savedKitchen]){
+      await pick('local','kot');
+      await page.locator('[data-width="'+width+'"]').click();
+      await save();
+      const keys=[...new URLSearchParams(writes.at(-1)).keys()].filter(k=>!['_token','print_section'].includes(k));
+      if(keys.join()!=='rp_kot_paper'||await kitchen.inputValue()!==width||await page.locator('[name="rp_printer_size"]').inputValue()!==savedPaper)throw Error('Kitchen roll did not save independently');
+    }
     for(const value of ['compact','inherit']){
       const gallery=await pick('local','receipt');
       await gallery.locator('[value="'+value+'"]').check();

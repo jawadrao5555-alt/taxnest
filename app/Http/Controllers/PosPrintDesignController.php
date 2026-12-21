@@ -39,6 +39,9 @@ final class PosPrintDesignController extends Controller
         if ($data['kind']==='receipt') {
             $html=view('pos.receipts.receipt_'.$paper,['company'=>$company,'transaction'=>$bill,'designSample'=>true])->render();
         } else {
+            if (isset($data['paper'])) {
+                $company->invoice_display_prefs = array_replace($company->invoice_display_prefs ?? [], ['kot_paper' => $data['paper']]);
+            }
             $sample = $data['sample'] ?? ($data['stream'] === 'local' ? 'takeaway' : 'delivery');
             if (($request->input('receipt_options_'.$data['stream'].'.kot_design') ?? '') === 'table_first') {
                 $sample = 'dine_in';
@@ -57,13 +60,7 @@ final class PosPrintDesignController extends Controller
         // Sandboxed by the settings UI; no auto_print flag and no print queue writes.
         $html=str_replace('<body>','<body data-sample-order="'.($sample ?? 'delivery').'"><p style="border:2px solid #000;padding:4px;font-weight:bold;text-align:center">DESIGN PREVIEW — NOT A SALE / TAX INVOICE</p>',$html);
         $html=preg_replace('#<script\b[^>]*>.*?</script>#is','',$html);
-        // KOT paper here is only a sample viewport. No change to a printer, queue, or kitchen template.
-        $narrow = $data['kind'] === 'kot' && ($data['paper'] ?? null) === '58mm';
         $css = '@media screen{html body{margin-inline:auto!important;max-width:100%!important;box-sizing:border-box}}';
-        if ($narrow) {
-            $css .= '@page{size:58mm auto;margin:0}html body{width:58mm!important;max-width:58mm!important}'
-                .'@media print{html body{width:50mm!important;max-width:50mm!important}}';
-        }
         $html = str_replace('</head>', '<style>'.$css.'</style></head>', $html);
         return response($html)->header('Cache-Control','no-store, private')
             ->header('Content-Security-Policy', "sandbox; default-src 'self' data:; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");

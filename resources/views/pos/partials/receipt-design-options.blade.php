@@ -13,6 +13,7 @@
             <button type="button" data-width="80mm">80 mm</button>
         </div>
     </div>
+    <input type="hidden" name="rp_kot_paper" value="{{ \App\Support\PosPrintDesigns::kotPaper($company) }}">
     <select hidden aria-label="Receipt roll" name="rp_printer_size">
         @foreach(['58mm', '80mm'] as $paper)
             <option value="{{ $paper }}" @selected(($company->receipt_printer_size ?? '80mm') === $paper)>{{ $paper }}</option>

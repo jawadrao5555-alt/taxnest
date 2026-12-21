@@ -11,6 +11,7 @@
         // BOTH render paths (kitchen-ticket route + Agent print-job content)
         // honor them. Null-coalesced defaults = prod schema-drift safe.
         $b03KotMixed = \App\Support\PosFulfillment::isMixed($order->relationLoaded('items') ? $order->items : ($ticketItems ?? collect()), $order->order_type);
+        $kotPaper = \App\Support\PosPrintDesigns::kotPaper($company);
         $kotCompact           = (bool) ($company->kot_compact ?? false);
         $kotShowCustomer      = (bool) ($company->kot_show_customer ?? true);
         $kotShowOrderby       = (bool) ($company->kot_show_orderby ?? true);
@@ -30,16 +31,19 @@
         $kotAlignCenter       = (bool) ($company->kot_align_center ?? false);
         $kotMarginMm          = max(0, min(30, (int) ($company->kot_left_margin_mm ?? 0)));
     @endphp
+    @if(in_array($company->invoice_display_prefs['kot_paper'] ?? null, ['58mm', '80mm'], true))
+        <meta name="taxnest-print-paper" content="{{ $kotPaper }}">
+    @endif
     <style>
-        @page { size: 80mm auto; margin: 0; }
+        @page { size: auto; margin: 0; }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             /* Owner (31 Jul 2026): KOT gets the same clean font as the proof
                bill / receipt_80mm — typewriter font retired here too. */
             font-family: Arial, 'Helvetica Neue', Helvetica, 'Segoe UI', sans-serif;
             font-size: 13px;
-            width: 80mm;
-            max-width: 80mm;
+            width: {{ $kotPaper }};
+            max-width: {{ $kotPaper }};
             margin: 0 auto;
             padding: 3mm;
             background: #fff;
@@ -236,6 +240,25 @@
     @endif
     @php $b03KotOptions = \App\Support\PosPrintDesigns::kotOptions($company, $order, $designBill ?? null); @endphp
     <style>{!! \App\Support\PosPrintDesigns::kotCss($b03KotOptions) !!}
+        /* Keep the printable area within the roll. Electron can still impose a
+           different explicit queue width. The driver supplies continuous length. */
+        html body { overflow-wrap: anywhere; }
+        .items-table { table-layout: fixed; }
+        @media print and (max-width: 60mm) {
+            .kot-table-line, .kot-when { white-space: normal; }
+        }
+        .kot-barcode-box svg { display: block; margin: auto; }
+        @if($kotPaper === '58mm')
+        .kot-table-line, .kot-when { white-space: normal; }
+        .items-table .qty { width: 22%; }
+        .items-table .name { width: 78%; }
+        @media print {
+            html body { width: 48mm; max-width: 48mm; padding-inline: 1mm; }
+            @if(!$kotAlignCenter && $kotMarginMm > 0)
+            html body { margin-left: {{ min($kotMarginMm, 10) }}mm; }
+            @endif
+        }
+        @endif
     </style>
 </head>
 <body>
@@ -662,6 +685,14 @@
                         background: '#ffffff',
                         lineColor: '#000000'
                     });
+                    // Scale the complete symbol, including its quiet zones, on narrow heads.
+                    const code = document.getElementById('kotBarcode');
+                    const w = parseFloat(code.getAttribute('width'));
+                    const h = parseFloat(code.getAttribute('height'));
+                    if (w && h) {
+                        code.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+                        code.setAttribute('preserveAspectRatio', 'none');
+                    }
                 }
             } catch (e) { console.warn('Barcode render failed', e); }
             // QR removed per owner (20 Jul 2026) — CODE128 barcode is the ONLY code

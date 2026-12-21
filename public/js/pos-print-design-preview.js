@@ -7,7 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const roll = find('[name=rp_printer_size]');
   let kind = location.hash === '#kot' ? 'kot' : 'receipt';
   let stream = 'pra';
-  let kotPaper = '80mm';
+  const kotPaper = find('[name=rp_kot_paper]');
   let revision = 0;
   let last = '';
   const state = () => {
@@ -38,7 +38,7 @@ document.addEventListener('DOMContentLoaded', () => {
     find('[data-dirty]').textContent = dirty ? 'Unsaved changes' : '';
     find('[data-discard]').disabled = !dirty;
     const kot = kind === 'kot';
-    const paper = kot ? kotPaper : roll.value;
+    const paper = kot ? kotPaper.value : roll.value;
     const active = stream + '-' + kind;
     for (const grid of all('[data-gallery]')) grid.hidden = grid.dataset.gallery !== active;
     for (const panel of all('[data-for-kind]')) panel.hidden = panel.dataset.forKind !== kind;
@@ -48,7 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     }
     find('[data-scope-note]').textContent = kot
-      ? 'Width is for this sample only. KOT printing stays at 80 mm. Unlinked orders use Local.'
+      ? 'Both KOT streams. Match the printer roll. Fixed queue settings take priority. Offline Local Core uses its PC settings.'
       : 'Paper width applies to both receipt streams. Settings below apply when you save.';
     const params = new URLSearchParams({kind, stream, paper});
     const prefix = 'receipt_options_' + stream + '[';
@@ -98,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (d.kind) kind = d.kind;
     if (d.receiptTab) stream = d.receiptTab;
     if (d.width) {
-      if (kind === 'kot') kotPaper = d.width;
+      if (kind === 'kot') kotPaper.value = d.width;
       else roll.value = d.width;
     }
     if (button.type !== 'submit') queueMicrotask(show);

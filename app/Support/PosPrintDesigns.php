@@ -6,6 +6,11 @@ use App\Models\{Company, PosTransaction};
 /** Optional presentation only; no routing, money, serial or stored-layout migration. */
 final class PosPrintDesigns
 {
+    public static function kotPaper(Company $company): string
+    {
+        return ($company->invoice_display_prefs['kot_paper'] ?? null) === '58mm' ? '58mm' : '80mm';
+    }
+
     public const RECEIPTS = ['inherit'=>'Existing / current','classic'=>'Classic','compact'=>'Compact','bold_total'=>'Bold Total','clean'=>'Clean','large_text'=>'Large Text','grid'=>'Grid','minimal_ink'=>'Minimal Ink','boxed'=>'Boxed'];
     public const KOTS = ['inherit'=>'Existing / current','simple'=>'Simple','bold_items'=>'Bold Items','space_saver'=>'Space Saver','order_first'=>'Order First','table_first'=>'Table First','quantity_first'=>'Quantity First','checklist'=>'Checklist','large_text'=>'Large Text'];
 

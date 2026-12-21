@@ -361,6 +361,7 @@ class PosController extends Controller
                 'rp_footer_text' => 'nullable|string|max:150',
                 'lp_footer_text' => 'nullable|string|max:150',
                 'rp_printer_size' => 'nullable|in:80mm,58mm',
+                'rp_kot_paper' => 'sometimes|required|in:58mm,80mm',
                 'rp_logo_style' => 'nullable|in:side,center',
                 'rp_receipt_theme' => 'nullable|in:' . implode(',', \App\Support\PosReceiptThemes::keys()),
                 'rp_kot_theme' => 'nullable|in:' . implode(',', \App\Support\PosKotThemes::keys()),
@@ -689,7 +690,6 @@ class PosController extends Controller
             }
             // One locked UPDATE: fresh-row prefs merge + the scalar columns above.
             if ($section === 'designer') {
-                if (!$request->has('rp_printer_size')) unset($companyUpdates['receipt_printer_size']);
                 // Preserve absent defaults and unknown preferences. Only submitted groups are dirty.
                 $mutatePrefs = static function (array $prefs) use ($request, $mutatePrefs): array {
                     $updated = $mutatePrefs($prefs);
@@ -713,6 +713,15 @@ class PosController extends Controller
                     return $updated;
                 };
             }
+            if ($request->has('rp_kot_paper')) {
+                $applyPreferences = $mutatePrefs;
+                $mutatePrefs = static function ($prefs) use ($applyPreferences, $request) {
+                    $updated = $applyPreferences($prefs);
+                    $updated['kot_paper'] = $request->input('rp_kot_paper');
+                    return $updated;
+                };
+            }
+            if (!$request->filled('rp_printer_size')) unset($companyUpdates['receipt_printer_size']);
             $company->mergeJsonColumn('invoice_display_prefs', $mutatePrefs, $companyUpdates);
             return redirect()->route('pos.receipt-settings')->with('success', __('pos.receipt_display_settings_saved'));
         }

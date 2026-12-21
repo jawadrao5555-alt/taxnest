@@ -430,7 +430,9 @@ class FbrPosReportsBranchScopeTest extends TestCase
 
             $actor = $this->makeUser();
             DB::table('fbr_pos_transactions')->delete();
-            $stamp = now()->toDateString().' 12:00:00';
+            $foreign = $this->makeUser();
+            DB::table('users')->where('id', $foreign->id)->update(['company_id' => $this->companyId + 1]);
+            $stamp = '2024-02-29 12:00:00';
             $fixture = fn ($name, $tenant, $branch) => [
                 'company_id' => $tenant, 'branch_id' => $branch, 'invoice_number' => $name, 'created_at' => $stamp,
                 'status' => 'completed', 'payment_method' => 'cash', 'total_amount' => 1.25, 'tax_amount' => 0.25,
@@ -445,6 +447,16 @@ class FbrPosReportsBranchScopeTest extends TestCase
             DB::table('fbr_pos_transactions')->insert([
                 $fixture('DENIED-BRANCH', $this->companyId, $this->cityBranchId),
                 $fixture('DENIED-TENANT', $this->companyId + 1, $this->mainBranchId),
+            ]);
+            DB::table('fbr_pos_transactions')->where('invoice_number', 'QUEUE-00001')->update([
+                'created_by' => $actor->id, 'created_at' => '2024-01-01 00:00:00',
+            ]);
+            DB::table('fbr_pos_transactions')->where('invoice_number', 'QUEUE-20501')->update([
+                'created_by' => $foreign->id, 'created_at' => '2024-12-31 23:59:59',
+            ]);
+            DB::table('fbr_pos_transactions')->insert([
+                ['created_at' => '2023-12-31 23:59:59'] + $fixture('DENIED-BEFORE', $this->companyId, $this->mainBranchId),
+                ['created_at' => '2025-01-01 00:00:00'] + $fixture('DENIED-AFTER', $this->companyId, $this->mainBranchId),
             ]);
             // The existing fixture uses in-memory SQLite. Copy the committed
             // synthetic DB to the only file that the child worker can open.
@@ -466,10 +478,15 @@ class FbrPosReportsBranchScopeTest extends TestCase
             // Route, validation and controller are real; synthetic series bypass
             // company onboarding and heartbeat middleware (tested separately).
             $this->withoutMiddleware();
-            $this->post(route('fbrpos.sales-archive.create'), [
-                'source' => 'fbr-sales', 'branch_id' => $this->mainBranchId,
-                'from' => now()->toDateString(), 'to' => now()->toDateString(),
-            ])->assertRedirect();
+            $rangeFilters = ['branch_id' => $this->mainBranchId, 'from' => '2024-01-01', 'to' => '2024-12-31'];
+            $direct = $this->get(route('fbrpos.reports.export-csv', $rangeFilters))->assertOk()->streamedContent();
+            $this->assertStringContainsString($actor->name, $direct);
+            $this->assertStringContainsString('QUEUE-20501', $direct);
+            $this->assertStringNotContainsString($foreign->name, $direct);
+            $this->assertStringNotContainsString('DENIED-', $direct);
+            unset($direct);
+
+            $this->post(route('fbrpos.sales-archive.create'), ['source' => 'fbr-sales'] + $rangeFilters)->assertRedirect();
 
             $archive = \App\Services\PosReconciliationArchive::class;
             $report = DB::table($archive::TABLE)->sole();
@@ -509,6 +526,8 @@ class FbrPosReportsBranchScopeTest extends TestCase
             preg_match_all('/\bQUEUE-[0-9]{5}\b/', $whole, $matches);
             $this->assertSame(array_map(fn ($n) => sprintf('QUEUE-%05d', $n), range(1, 20501)), $matches[0]);
             $this->assertStringNotContainsString('DENIED-', $whole);
+            $this->assertStringContainsString($actor->name, $whole);
+            $this->assertStringNotContainsString($foreign->name, $whole);
             // Sum the actual exported columns, not the synthetic input list.
             $csv = fopen($archive::file($id), 'rb');
             try {
@@ -533,6 +552,11 @@ class FbrPosReportsBranchScopeTest extends TestCase
             } finally {
                 ob_end_clean();
             }
+            $this->actAs($actor, $this->cityBranchId);
+            $this->getJson($url)->assertNotFound();
+            $this->getJson(route('fbrpos.sales-archive.manifest', $id))->assertNotFound();
+            $this->actAs($foreign, $this->mainBranchId);
+            $this->getJson($url)->assertForbidden();
         } finally {
             \Illuminate\Support\Facades\Storage::forgetDisk('local');
             DB::setDefaultConnection($original);

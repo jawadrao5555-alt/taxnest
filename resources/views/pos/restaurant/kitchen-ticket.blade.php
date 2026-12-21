@@ -611,6 +611,7 @@
     <p class="text-center bold text-sm">{{ $company->name ?? 'Restaurant' }}</p>
     @endif
 
+    @empty($designSample)
     <div class="no-print print-btn-row">
         <button class="print-btn" onclick="printAll()">{{ __('pos.kot_print_full') }}</button>
         <button class="btn-reprint" onclick="printAll()">{{ __('pos.kot_reprint_btn') }}</button>
@@ -627,6 +628,7 @@
     </div>
     @endif
 
+    @endempty
     <script>
         let hasPrinted = false;
 

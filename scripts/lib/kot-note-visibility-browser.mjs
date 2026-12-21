@@ -3,10 +3,14 @@ export async function kotNoteVisibilityWorkflow(originalPage,t,v,{baseUrl,waitFo
   // This journey proves a persisted server setting with an ordinary reload.
   // Isolate it from the cache-first page's separate fingerprint-refresh reload;
   // the general PWA/service-worker journeys remain enabled and unchanged.
-  const context=await originalPage.context().browser().newContext({viewport:v,serviceWorkers:'block'});
+  const context=await originalPage.context().browser().newContext({viewport:v});
   await context.route('**/*',route=>loopback(new URL(route.request().url()).hostname)?route.continue():route.abort('blockedbyclient'));
   const page=await context.newPage(), diagnostics=attachDiagnostics(page);
   try {
+  // Playwright's serviceWorkers:block init script reads Navigator.serviceWorker
+  // inside sandboxed frames. Bypass the cache at the Chromium network layer.
+  const session=await context.newCDPSession(page);
+  await session.send('Network.setBypassServiceWorker',{bypass:true});
   await login(page,t);
   const ticket=baseUrl+'/pos/restaurant/orders/'+t.kotNoteVisibility.orderId+'/kitchen-ticket';
   // Use the real settings form so each viewport independently reproduces OFF.

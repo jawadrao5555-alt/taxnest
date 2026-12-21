@@ -217,10 +217,12 @@ html body { width: auto; max-width: 180mm; margin: 0 auto; padding: 0; }
 @endif
 </head>
 <body>
+    @empty($designSample)
     <div class="no-print" id="receiptActions">
         <button onclick="window.print()" style="padding: 10px 30px; background: #059669; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; margin-right: 10px;">{{ __('pos.receipt_print') }}</button>
         <a href="{{ route('pos.transactions') }}" target="_top" style="padding: 10px 30px; background: #6b7280; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block;">{{ __('pos.receipt_back') }}</a>
     </div>
+    @endempty
     <script>
         var isInIframe = (window.self !== window.top);
         if (isInIframe) {

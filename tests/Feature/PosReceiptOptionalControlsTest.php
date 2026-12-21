@@ -542,6 +542,7 @@ class PosReceiptOptionalControlsTest extends TestCase
                 $this->assertStringNotContainsString('<script',$response->getContent());
                 if ($kind === 'receipt') $response->assertSee('data-item-table-separator="top"', false)->assertSee('data-item-table-separator="bottom"', false);
                 else $response->assertDontSee('data-item-table-separator', false);
+                $response->assertDontSee('<button', false)->assertDontSee('onclick=', false)->assertDontSee('<script', false);
                 if ($design!=='inherit') $response->assertSee('b03-'.$kind.'-design:'.$design,false);
                 $this->assertSame($before,$company->fresh()->invoice_display_prefs);
             }

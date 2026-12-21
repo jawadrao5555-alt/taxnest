@@ -50,7 +50,7 @@ final class PosPrintDesignController extends Controller
             $order->id=0;$order->created_at=now();$order->setRelation('table',$sample === 'dine_in' ? (object)['table_number'=>'T-07'] : null);$order->setRelation('creator',(object)['name'=>'Sample cashier']);
             $item=new RestaurantOrderItem(['item_name'=>'Sample meal with complete long name','item_type'=>'product','quantity'=>2,'special_notes'=>'Sample item instruction']);
             $item->id=1;$order->setRelation('items',collect([$item]));
-            $html=view('pos.restaurant.kitchen-ticket',['company'=>$company,'order'=>$order,'ticketItems'=>collect([$item]),'designBill'=>$bill,'grouped'=>collect(['ALL'=>collect([$item])]),'stationLabel'=>null,'delta'=>false,'newItemIds'=>collect()])->render();
+            $html=view('pos.restaurant.kitchen-ticket',['designSample'=>true,'company'=>$company,'order'=>$order,'ticketItems'=>collect([$item]),'designBill'=>$bill,'grouped'=>collect(['ALL'=>collect([$item])]),'stationLabel'=>null,'delta'=>false,'newItemIds'=>collect()])->render();
         }
         // The real barcode is produced by a print script. A preview must never encode a kitchen job ID.
         if ($data['kind'] === 'kot') {

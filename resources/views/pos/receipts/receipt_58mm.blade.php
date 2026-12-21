@@ -177,10 +177,12 @@
 <style>{!! \App\Support\PosReceiptOptions::css($receiptOptions, '58mm') !!}</style>
 </head>
 <body>
+    @empty($designSample)
     <div class="no-print" id="receiptActions">
         <button onclick="window.print()" style="padding: 8px 24px; background: #059669; color: white; border: none; border-radius: 8px; font-size: 13px; cursor: pointer; margin-right: 8px;">{{ __('pos.receipt_print') }}</button>
         <a href="{{ route('pos.transactions') }}" target="_top" style="padding: 8px 24px; background: #6b7280; color: white; border: none; border-radius: 8px; font-size: 13px; cursor: pointer; text-decoration: none; display: inline-block;">{{ __('pos.receipt_back') }}</a>
     </div>
+    @endempty
     <script>
         var isInIframe = (window.self !== window.top);
         if (isInIframe) {

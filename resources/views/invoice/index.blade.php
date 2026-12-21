@@ -61,7 +61,8 @@
                                         <p class="text-xs text-gray-600">Smart imports require verified SKU/outlet mappings, original bill ID/date and source financial totals. Every invoice is reviewed before draft creation.</p>
                                         @endif
                                         <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-                                            <p class="text-sm text-blue-700 dark:text-blue-300 mb-2">Download the Excel template, fill in your invoice data, then upload it here. Each row is one invoice line item — rows with the same buyer name + NTN + document type are grouped into a single draft invoice. Every row is checked against FBR rules (HS code, schedule, SRO, buyer fields) <span class="font-semibold">before</span> anything is created.</p>
+                                            <p class="text-sm text-blue-700 dark:text-blue-300 mb-2">Enter one item per row. Repeat the buyer, date, branch and invoice details on every line of the same bill. Review the preview before creating drafts.</p>
+                                            <p class="text-sm text-blue-700 dark:text-blue-300 mb-2">To print your own sale invoice number, enter it as Text in <strong>company_invoice_number</strong> on each line. Leave it blank for automatic numbering. FBR assigns a separate number.</p>
                                             <div class="flex flex-wrap items-center gap-4">
                                                 <a href="/invoices/import-template" class="inline-flex items-center text-sm font-semibold text-blue-600 hover:text-blue-800">
                                                     <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -176,9 +177,10 @@
                                                                     </template>
                                                                 </select>
                                                             </template>
-                                                            <template x-if="!mappingSel[f.key] && !f.options">
+                                                            <template x-if="!mappingSel[f.key] && !f.options && f.key !== 'company_invoice_number'">
                                                                 <input type="text" x-model="defaultsSel[f.key]" @input="aiPicked[f.key] = false" placeholder="Fixed value for every row" class="w-full text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 py-1.5">
                                                             </template>
+                                                            <p x-show="!mappingSel[f.key] && f.key === 'company_invoice_number'" class="text-xs text-gray-500 dark:text-gray-400">Automatic numbering</p>
                                                             <p x-show="mappingSel[f.key]" class="text-xs text-gray-400 dark:text-gray-500">Using column &ldquo;<span x-text="mappingSel[f.key]"></span>&rdquo;</p>
                                                         </div>
                                                     </div>
@@ -293,6 +295,8 @@
                                                     <tr>
                                                         <th class="px-3 py-2 text-left font-medium text-gray-500 dark:text-gray-400">Row</th>
                                                         <th class="px-3 py-2 text-left font-medium text-gray-500 dark:text-gray-400">Status</th>
+                                                        <th class="px-3 py-2 text-left font-medium text-gray-500 dark:text-gray-400">Company Invoice #</th>
+                                                        <th class="px-3 py-2 text-left font-medium text-gray-500 dark:text-gray-400">Invoice Date</th>
                                                         <th class="px-3 py-2 text-left font-medium text-gray-500 dark:text-gray-400">Buyer</th>
                                                         <th class="px-3 py-2 text-left font-medium text-gray-500 dark:text-gray-400">NTN</th>
                                                         <th class="px-3 py-2 text-left font-medium text-gray-500 dark:text-gray-400">Province</th>
@@ -313,6 +317,8 @@
                                                                 <span x-show="row.valid" class="inline-flex px-1.5 py-0.5 rounded text-xs font-bold bg-green-100 text-green-700">OK</span>
                                                                 <span x-show="!row.valid" class="inline-flex px-1.5 py-0.5 rounded text-xs font-bold bg-red-100 text-red-700" :title="row.errors.join('; ')">Error</span>
                                                             </td>
+                                                            <td class="px-3 py-2 font-mono whitespace-nowrap" x-text="row.data.company_invoice_number || 'Automatic'"></td>
+                                                            <td class="px-3 py-2 whitespace-nowrap" x-text="row.data.invoice_date || 'Today'"></td>
                                                             <td class="px-3 py-2" x-text="row.data.buyer_name || '—'"></td>
                                                             <td class="px-3 py-2" x-text="row.data.buyer_ntn || '—'"></td>
                                                             <td class="px-3 py-2" x-text="row.data.destination_province || '—'"></td>
@@ -1716,6 +1722,7 @@ function bulkImport() {
                     const sugMap = data.mapping || {}, sugDefs = data.defaults || {};
                     for (const f of this.mappingFields) {
                         const k = f.key;
+                        if (k === 'company_invoice_number') continue; // Only use an explicit selection or saved mapping.
                         if (this.mappingSel[k] || (this.defaultsSel[k] || '').trim()) continue; // never overwrite the user
                         if (sugMap[k] && this.fileHeaders.includes(sugMap[k])) {
                             this.mappingSel[k] = sugMap[k];

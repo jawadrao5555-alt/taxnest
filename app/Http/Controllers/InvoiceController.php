@@ -67,7 +67,8 @@ class InvoiceController extends Controller
 
         $query = $baseQuery;
 
-        if ($search = $request->get('search')) {
+        if ($request->filled('search')) {
+            $search = $request->get('search');
             $like = \App\Helpers\DbCompat::like();
             $term = trim((string) $search);
 
@@ -321,6 +322,7 @@ class InvoiceController extends Controller
         }
 
         $request->validate([
+            'company_invoice_number' => 'nullable|string|max:64',
             'buyer_name' => 'required|string|max:255',
             'buyer_ntn' => 'nullable|string|max:50',
             'buyer_cnic' => 'nullable|string|max:15',
@@ -407,7 +409,9 @@ class InvoiceController extends Controller
             $whtAmount = 0;
             $netReceivable = $totalAmount;
 
-            $invoiceNumber = InvoiceNumberingService::generateNextNumber($companyId);
+            $numbers = InvoiceNumberingService::allocate(
+                (int) $companyId, $request->input('company_invoice_number'), $documentType
+            );
 
             $supplierProvince = $selectedBranch?->province ?? $company->province ?? null;
             $buyerNtn = $request->buyer_ntn;
@@ -417,8 +421,7 @@ class InvoiceController extends Controller
                 ...\App\Services\DiInvoiceInventory::eligibility($company),
                 'sandbox_buyer_role' => ($company->fbr_environment ?? 'sandbox') === 'sandbox' && $documentType === 'Sale Invoice'
                     ? $request->input('sandbox_buyer_role') : null,
-                'invoice_number' => $invoiceNumber,
-                'internal_invoice_number' => $invoiceNumber,
+                ...$numbers,
                 'buyer_name' => $request->buyer_name,
                 'buyer_ntn' => $buyerNtn,
                 'buyer_cnic' => $request->buyer_cnic,
@@ -505,7 +508,8 @@ class InvoiceController extends Controller
             ]);
 
             AuditLogService::log('invoice_created', 'Invoice', $invoice->id, null, [
-                'invoice_number' => $invoiceNumber,
+                'invoice_number' => $numbers['invoice_number'],
+                'internal_invoice_number' => $numbers['internal_invoice_number'],
                 'buyer_name' => $request->buyer_name,
                 'total_amount' => $totalAmount,
                 'document_type' => $documentType,
@@ -718,6 +722,11 @@ class InvoiceController extends Controller
                 throw new \RuntimeException('Invoice is no longer editable because fiscal submission has started.');
             }
             $invoice = $lockedInvoice;
+            if ($invoice->uses_company_invoice_number && $documentType !== 'Sale Invoice') {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'document_type' => 'A company-numbered sale cannot be converted into a credit or debit note.',
+                ]);
+            }
             \App\Services\DiInvoiceInventory::releaseForEdit($invoice);
 
             \App\Services\DiSellingPacking::validateReturns($request->items, (int) $companyId, isset($invoice) ? (int) $invoice->id : null);

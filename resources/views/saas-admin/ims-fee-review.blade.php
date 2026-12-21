@@ -18,6 +18,32 @@
         </select>
         <button class="underline">Review company</button>
     </form>
+    <section class="rounded border p-4 space-y-2" aria-labelledby="scope-heading" data-fee-scope>
+        <h2 id="scope-heading" class="font-semibold">Registration checks</h2>
+        <p>Read only. Passing these checks lets you review evidence. It does not establish fee eligibility.</p>
+        <p>Selected taxpayer field · {{ $identityType }}</p>
+        <dl>
+            @foreach([
+                'company_key' => 'Valid company key',
+                'approved' => 'Company approved',
+                'active' => 'Company active',
+                'outlet' => 'One resolved outlet',
+                'unique_profile' => 'Exactly one IMS profile',
+                'enabled' => 'IMS enabled',
+                'production' => 'Production selected',
+                'confirmed' => 'Production confirmation present',
+                'pos_format' => 'Production POS format',
+                'taxpayer_format' => 'Taxpayer format',
+            ] as $key => $label)
+                <div class="flex justify-between gap-3 py-1">
+                    <dt>{{ $label }}</dt>
+                    <dd class="font-semibold" data-check="{{ $key }}">{{ match ($scopeChecks[$key] ?? null) {
+                        true => 'Pass', false => 'Fail', default => 'Unknown',
+                    } }}</dd>
+                </div>
+            @endforeach
+        </dl>
+    </section>
     @include('pos.ims.fee-preference', ['superAdmin' => true])
     @if(!$scope)
         <p>Not verified. A confirmed production IMS registration and one unambiguous active outlet are required for this review. Mixed outlets require independent outlet-level routing.</p>

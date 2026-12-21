@@ -40,6 +40,11 @@ class PosInventoryMasterExcelTest extends TestCase
         Schema::dropAllTables();
         PosFeatureService::flushGateCaches();
         PosFeatureService::assumeExtrasColumn(false);
+        // This minimal inventory schema is the only reason to force legacy mode.
+        // flushGateCaches() deliberately retains the explicit schema override.
+        $this->beforeApplicationDestroyed(static function (): void {
+            PosFeatureService::assumeExtrasColumn(null);
+        });
 
         Schema::create('companies', function (Blueprint $table) {
             $table->id();

@@ -1503,6 +1503,56 @@ async function liveOpsProductDiagnostics(page, t, v) {
   pass(t.name+'/'+v.width+': product and company selection, seven diagnostic contexts, branch scope and foreign branch denial');
 }
 
+async function verifyCompanyFiscalToolbar(admin, companyId, width) {
+  // Same authenticated synthetic Super Admin, separate page for an intentional 409.
+  const page = await admin.context().newPage();
+  const writes = [];
+  const path = '/admin/companies/' + companyId;
+  try {
+    await page.setViewportSize(admin.viewportSize());
+    await page.route('**/*', route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (['GET', 'HEAD'].includes(request.method()) || !url.pathname.startsWith(path + '/')) return route.fallback();
+      writes.push(url.pathname);
+      return route.fulfill({status:409, contentType:'application/json', body:'{"message":"Synthetic conflict"}'});
+    });
+    const result = await page.goto(baseUrl + path, {waitUntil:'domcontentloaded'});
+    if (!result.ok() || new URL(page.url()).pathname !== path) throw Error('Manage Company unavailable');
+    await waitForOperationalSurface(page);
+    await dismiss(page);
+    const group = page.getByRole('group', {name:'Company reporting and fee preferences'});
+    await group.waitFor({state:'visible'});
+    const boxes = await group.locator('.tn-toggle').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return {x:rect.x, y:rect.y, right:rect.right, width:rect.width, label:node.getAttribute('aria-label')};
+    }));
+    if (boxes.length !== 3 || boxes.some((b,i) => !b.width || b.x < 0 || b.right > width + 1
+        || !b.label.startsWith(['PRA Reporting','FBR Reporting','IMS Fee Rs. 1'][i]))) throw Error('Missing or clipped fiscal preference');
+    if (width >= 1024 && boxes.some(b => Math.abs(b.y - boxes[0].y) > 2)) throw Error('Desktop fiscal switches wrapped');
+    const fee = group.locator('[data-setting=fee] .tn-toggle');
+    if (!await fee.isDisabled() || await fee.innerText() !== 'Unknown') throw Error('Unverified fee must remain blocked');
+    await group.getByRole('button',{name:'IMS Fee Rs. 1 details'}).press('Enter');
+    const dialog = group.getByRole('dialog');
+    await dialog.waitFor({state:'visible'});
+    await page.keyboard.press('Escape');
+    const pra = group.getByRole('switch',{name:'PRA Reporting',exact:true});
+    if (await pra.getAttribute('aria-checked') !== 'true') throw Error('PRA fixture should be on');
+    await pra.press('Space');
+    await dialog.getByRole('button',{name:'Cancel'}).click();
+    if (writes.length || await pra.getAttribute('aria-checked') !== 'true') throw Error('Cancelled change wrote a preference');
+    await pra.press('Enter');
+    await dialog.getByRole('button',{name:'Turn Off PRA Reporting'}).click();
+    await dialog.getByRole('alert').waitFor({state:'visible'});
+    await dialog.getByRole('button',{name:'Close'}).click();
+    if (writes.length !== 1 || writes[0] !== path + '/reporting/pra'
+        || await pra.getAttribute('aria-checked') !== 'true') throw Error('Failed save changed state or retried');
+    pass('Super Admin Manage Company / '+width+': three fiscal controls, unverified fee, keyboard cancel and failed save');
+  } finally {
+    await page.close();
+  }
+}
+
 async function companyDirectoryContrast(page,t,v) {
   await page.goto(baseUrl+'/admin/companies?search=Synthetic%20Contrast',{waitUntil:'domcontentloaded'});
   await page.locator('.tn-directory-alert').waitFor({state:'visible'});
@@ -1696,6 +1746,7 @@ async function workflow(page,t,v,diagnostics) {
   if (t.companyDirectoryContrast) {
     await companyDirectoryContrast(page, t, v);
     await verifyAdminControlContrast(page, baseUrl, t.contrastProofCompanyId);
+    await verifyCompanyFiscalToolbar(page, t.fiscalToolbarCompanies[v.width], v.width);
     await verifyStandaloneAdminReporting(page, baseUrl);
     return pass(t.name+'/'+v.width+': Plans, Settings and pending payment actions contrast verified in six palettes, light/dark, keyboard and hover');
   }

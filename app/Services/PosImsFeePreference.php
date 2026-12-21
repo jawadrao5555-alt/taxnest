@@ -17,8 +17,17 @@ final class PosImsFeePreference
         $profile = $profiles->count() === 1 ? $profiles->first() : null;
         $posId = (string) ($profile?->production_pos_id ?? '');
         $taxpayer = PosImsOutlet::taxpayer($company);
-        $scope = $outlet['key'] !== null && $profile?->enabled && $profile->environment === 'production'
-            && $profile->production_confirmed_at && $company->status === 'approved' && $company->company_status === 'active'
+        $identityType = str_starts_with($taxpayer, 'STRN:') ? 'STRN' : 'NTN';
+        $scopeChecks = [
+            'approved' => $company->status === 'approved',
+            'active' => $company->company_status === 'active',
+            'unique_profile' => $profile !== null,
+            'enabled' => $profile ? (bool) $profile->enabled : null,
+            'production' => $profile ? $profile->environment === 'production' : null,
+            'confirmed' => $profile ? (bool) $profile->production_confirmed_at : null,
+        ] + PosImsRegistrationEvidence::productionScopeChecks(
+            $id, $outlet['key'], $taxpayer, $profile ? $posId : null);
+        $scope = !in_array(false, $scopeChecks, true) && !in_array(null, $scopeChecks, true)
             ? PosImsRegistrationEvidence::productionScopeHash($id, $outlet['key'], $taxpayer, $posId) : null;
         $finding = $scope === null ? null : app(PosImsRegistrationEvidence::class)->currentFeeFinding(
             $id, $outlet['key'], $taxpayer, $posId, 'retail_bill', now()->utc());
@@ -26,7 +35,7 @@ final class PosImsFeePreference
         $activation = $activationAvailable ? DB::table('pos_ims_fee_activations')->where('company_id', $id)
             ->when($lock, fn ($q) => $q->lockForUpdate())->first() : null;
 
-        return compact('outlet', 'scope', 'posId', 'finding', 'activationAvailable', 'activation');
+        return compact('outlet', 'scope', 'posId', 'finding', 'activationAvailable', 'activation', 'scopeChecks', 'identityType');
     }
 
     public static function change(Request $request, AdminUser|User $actor, int $companyId, int $branchId, int $factId): void

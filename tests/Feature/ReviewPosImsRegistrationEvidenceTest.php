@@ -59,13 +59,93 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
             $table->boolean('enabled')->default(true);
             $table->string('environment');
             $table->string('production_pos_id');
-            $table->dateTime('production_confirmed_at');
+            $table->dateTime('production_confirmed_at')->nullable();
         });
         DB::table('pos_ims_profiles')->insert(['company_id' => self::COMPANY, 'environment' => 'production',
             'production_pos_id' => self::POS, 'production_confirmed_at' => '2026-12-02 00:00:00']);
         (require database_path('migrations/2027_01_02_140000_create_pos_ims_registration_evidence.php'))->up();
         (require database_path('migrations/2027_01_02_140100_create_pos_ims_registration_fact_revocations.php'))->up();
         $this->travelTo(Carbon::parse('2026-12-03T00:00:00Z'));
+    }
+
+    public function test_review_scope_diagnostics_are_direct_super_admin_only_and_company_scoped(): void
+    {
+        $this->withoutVite();
+        $page = route('saas.admin.companies.ims-fee-review', self::COMPANY);
+        $this->actingAs(AdminUser::findOrFail(2), 'admin')->get($page)->assertForbidden()->assertDontSee('data-fee-scope');
+        // The middleware drops orphaned impersonation flags. Supply a real session pair.
+        Schema::create('users', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->boolean('is_active');
+            $t->softDeletes();
+        });
+        DB::table('users')->insert(['id' => 1, 'company_id' => self::COMPANY, 'is_active' => true]);
+        $this->actingAs(\App\Models\User::findOrFail(1), 'pos')
+            ->actingAs(AdminUser::findOrFail(1), 'admin')->withSession(['impersonation' => [
+                'readonly' => true, 'mode' => 'view', 'guard' => 'pos', 'admin_id' => 1, 'company_id' => self::COMPANY,
+            ]])->get($page)->assertForbidden()->assertDontSee('data-fee-scope');
+        session()->forget('impersonation');
+        DB::table('companies')->insert(['id' => 11, 'product_type' => 'pos', 'status' => 'pending',
+            'company_status' => 'inactive', 'fbr_sales_tax_registration_number' => 'foreign-secret']);
+        $this->get(route('saas.admin.companies.ims-fee-review', 11))->assertOk()
+            ->assertSee('data-check="approved">Fail', false)->assertSee('data-check="active">Fail', false)
+            ->assertSee('data-check="unique_profile">Fail', false)->assertSee('data-check="enabled">Unknown', false)
+            ->assertSee('data-check="confirmed">Unknown', false)->assertSee('data-check="pos_format">Unknown', false)
+            ->assertDontSee('foreign-secret')->assertDontSee('expected_scope_hash');
+        $this->get($page)->assertOk()->assertSee('data-check="approved">Pass', false)
+            ->assertSee('data-check="active">Pass', false)->assertSee('data-check="unique_profile">Pass', false)
+            ->assertSee('expected_scope_hash')->assertDontSee('foreign-secret');
+        DB::table('companies')->where('id', 11)->update(['product_type' => 'other']);
+        $foreignProduct = route('saas.admin.companies.ims-fee-review', 11);
+        $this->get($foreignProduct)->assertRedirect('/admin/dashboard')->assertDontSee('data-fee-scope');
+        $this->getJson($foreignProduct)->assertNotFound()->assertDontSee('data-fee-scope');
+        Http::assertNothingSent();
+    }
+
+    public function test_review_scope_distinguishes_confirmation_and_identifier_failures_without_disclosing_inputs(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(AdminUser::findOrFail(1), 'admin');
+        $page = route('saas.admin.companies.ims-fee-review', self::COMPANY);
+        Schema::table('companies', fn (Blueprint $t) => $t->string('ntn')->nullable());
+        Schema::table('pos_ims_profiles', fn (Blueprint $t) => $t->text('production_token')->nullable());
+        DB::table('branches')->where('company_id', self::COMPANY)->delete();
+        $company = fn () => DB::table('companies')->where('id', self::COMPANY);
+        $profile = fn () => DB::table('pos_ims_profiles')->where('company_id', self::COMPANY);
+        $company()->update(['ntn' => '765432198', 'fbr_sales_tax_registration_number' => 'bad-strn']);
+        $profile()->update(['production_token' => 'fixture-private-token', 'production_pos_id' => '987654321']);
+        $this->get($page)->assertOk()->assertSee('Selected taxpayer field · STRN')
+            ->assertSee('data-check="outlet">Pass', false)->assertSee('data-check="confirmed">Pass', false)
+            ->assertSee('data-check="taxpayer_format">Fail', false)->assertSee('data-check="pos_format">Pass', false)
+            ->assertDontSee('expected_scope_hash')->assertDontSee('bad-strn')->assertDontSee('765432198')
+            ->assertDontSee('987654321')->assertDontSee('fixture-private-token');
+        $company()->update(['fbr_sales_tax_registration_number' => '']);
+        $profile()->update(['production_confirmed_at' => null]);
+        $this->get($page)->assertOk()->assertSee('Selected taxpayer field · NTN')
+            ->assertSee('data-check="taxpayer_format">Pass', false)->assertSee('data-check="confirmed">Fail', false)
+            ->assertDontSee('expected_scope_hash')->assertDontSee('765432198')->assertDontSee('987654321');
+        $profile()->update(['production_confirmed_at' => '2026-12-02 00:00:00', 'production_pos_id' => 'bad-pos']);
+        $this->get($page)->assertOk()->assertSee('data-check="pos_format">Fail', false)
+            ->assertDontSee('bad-pos')->assertDontSee('expected_scope_hash');
+        $profile()->update(['production_pos_id' => '987654321', 'enabled' => false, 'environment' => 'sandbox']);
+        $this->get($page)->assertOk()->assertSee('data-check="enabled">Fail', false)
+            ->assertSee('data-check="production">Fail', false)->assertDontSee('expected_scope_hash');
+        $profile()->update(['enabled' => true, 'environment' => 'production']);
+        $before = $profile()->first();
+        $response = $this->get($page)->assertOk()->assertSee('expected_scope_hash')
+            ->assertSee('Record an On/Off decision')->assertDontSee('Activate reviewed Rs 0')
+            ->assertDontSee('765432198')->assertDontSee('fixture-private-token');
+        $this->assertSame(1, preg_match('/data-fee-scope>(.*?)<\/section>/s', $response->getContent(), $panel));
+        $this->assertStringNotContainsString('987654321', $panel[1]);
+        $this->assertStringNotContainsString('<input', $panel[1]);
+        $this->assertEquals($before, $profile()->first());
+        DB::table('branches')->insert(['company_id' => self::COMPANY, 'is_active' => false]);
+        $this->get($page)->assertOk()->assertSee('data-check="outlet">Fail', false)->assertDontSee('expected_scope_hash');
+        $this->assertDatabaseCount('pos_ims_registration_bindings', 0);
+        $this->assertDatabaseCount('pos_ims_registration_facts', 0);
+        $this->assertDatabaseCount('admin_audit_logs', 0);
+        Http::assertNothingSent();
     }
 
     public function test_admin_review_http_rejects_an_unverified_or_foreign_outlet_and_records_only_a_fee_fact(): void

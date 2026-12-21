@@ -132,6 +132,8 @@ function printHtml(html, deviceName, jobType = 'bill', beforeSpool = null, docum
 function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printerLaneKey(deviceName), paperMode = null, beforeSpool = null, documentName = null) {
   return new Promise((resolve) => {
     let settled = false;
+    let dispatched = false;
+    let driverAnswered = false;
     let win;
     let tmpFile = null;
     let timer;
@@ -153,7 +155,8 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
       // later default-mode job inherits those overrides. Also destroy on
       // failure so a late load/driver callback cannot reuse the next job's DOM.
       if (win && (customPaper || !success)) { try { win.destroy(); } catch (e) {} }
-      resolve({ success, error: error || null, ...(preSpool ? { preSpool: true } : {}) });
+      resolve({ success, error: error || null, ...(preSpool ? { preSpool: true } : {}),
+        ...(!success && dispatched && !driverAnswered && jobType === 'kot' ? { uncertain: true } : {}) });
     };
 
     try {
@@ -220,6 +223,8 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
           // Recheck its original and the exact requested queue at the driver boundary.
           if (beforeSpool && (!target || !(await beforeSpool(target)))) return done(false, 'Receipt authorization changed', true);
           if (settled) return;
+          if (dispatched) return;
+          dispatched = true;
           win.webContents.print(
             {
               silent: true,
@@ -232,6 +237,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
               ...(pageSize ? { pageSize } : { usePrinterDefaultPageSize: true }),
             },
             (ok, failureReason) => {
+              driverAnswered = true;
               clearTimeout(timer);
               done(!!ok, ok ? null : (failureReason || 'print failed'));
             }

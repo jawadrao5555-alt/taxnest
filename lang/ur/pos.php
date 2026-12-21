@@ -762,6 +762,8 @@ return [
     'cash_sales' => 'کیش سیلز',
     'cash_sales_today' => 'آج کی کیش سیلز:',
     'cash_sales_today_line' => 'آج کی کیش سیلز: <b class="text-gray-900 dark:text-white">PKR :amount</b>',
+    'pay_by_cash_action' => 'نقد ادائیگی کریں',
+    'pay_by_card_action' => 'کارڈ سے ادائیگی کریں',
     'cash_title' => 'کیش',
     'cash_to_hand_over' => 'کیش جو حوالے کرنا ہے',
     'cash_word' => 'کیش',

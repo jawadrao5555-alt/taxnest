@@ -15,7 +15,8 @@ import org.json.JSONObject
  *  - 2xx → confirmed, remove from outbox.
  *  - 404/410 → bill is gone or no longer assigned, remove.
  *  - 409 gps_not_synced → location upload has not reached the server yet, retry.
- *  - Other 409 and all 422 → permanent revision/evidence rejection, remove.
+ *  - 422 GPS rejection → pause for explicit recapture with the original collection.
+ *  - Other 409 and 422 → permanent revision/validation failure, remove.
  *  - 401 → token gone, do not retry.
  *  - Everything else (network error, 5xx) → leave in outbox for retry.
  */
@@ -24,25 +25,28 @@ object OutboxDrain {
     fun drainBlocking(context: Context) {
         val c = context.applicationContext
         val token = Prefs.token(c) ?: return
-        val pending = DeliveryOutbox.peek(c)
+        val pending = DeliveryOutbox.retryable(c, token)
         for (i in 0 until pending.length()) {
             val entry = pending.optJSONObject(i) ?: continue
             val txnId = entry.optInt("txn_id", -1)
             if (txnId <= 0) {
                 // Malformed entry — discard.
-                DeliveryOutbox.remove(c, txnId)
+                DeliveryOutbox.remove(c, token, entry)
                 continue
             }
+            if (Prefs.token(c) != token) return
             val payload = buildPayload(entry)
             val (code, body) = ApiClient.post(
                 "/deliveries/$txnId/delivered",
                 payload,
                 token
             )
+            val gpsError = DeliveryEvents.gpsRejection(code, body)
             when {
+                gpsError != null -> DeliveryOutbox.rejectGps(c, token, entry, gpsError)
                 code in 200..299 -> {
                     // Success — remove from outbox.
-                    DeliveryOutbox.remove(c, txnId)
+                    DeliveryOutbox.remove(c, token, entry)
                 }
                 code == 409 && body?.optString("error") == "gps_not_synced" -> {
                     // The GPS batch may still be queued. Leave evidence intact
@@ -51,15 +55,17 @@ object OutboxDrain {
                 code == 409 || code == 410 || code == 422 || code == 403 -> {
                     // Assignment changed, evidence is permanently invalid, the
                     // bill is gone, or the package is locked.
-                    DeliveryOutbox.remove(c, txnId)
+                    DeliveryOutbox.remove(c, token, entry)
                 }
                 code == 404 -> {
                     // Bill no longer assigned to this rider — permanent, remove.
-                    DeliveryOutbox.remove(c, txnId)
+                    DeliveryOutbox.remove(c, token, entry)
                 }
                 code == 401 -> {
                     // Token rotated — stop draining entirely.
-                    Prefs.clearToken(c)
+                    synchronized(Prefs.sessionLock) {
+                        if (Prefs.token(c) == token) Prefs.clearToken(c)
+                    }
                     return
                 }
                 // 5xx, -1 (network): leave in outbox, WorkManager will retry.

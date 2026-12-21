@@ -24,6 +24,20 @@
                     <p>Linked company <a class="underline" href="{{ route('saas.admin.companies.show', ['id' => $workspace->linkedCompany->id]) }}">{{ $workspace->linkedCompany->name }}</a></p>
                 @endif
                 <p><a class="underline" href="{{ route('admin.hr.members.index', ['organization' => $workspace->id]) }}">Manage memberships</a></p>
+                @if (in_array($workspace->status, ['active', 'suspended'], true))
+                    <details>
+                        <summary class="cursor-pointer underline">{{ $workspace->status === 'active' ? 'Suspend workspace' : 'Reactivate workspace' }}</summary>
+                        <form method="POST" action="{{ route('admin.hr.status.update', ['organization' => $workspace->id]) }}">
+                            @csrf
+                            @method('PATCH')
+                            <input type="hidden" name="status" value="{{ $workspace->status === 'active' ? 'suspended' : 'active' }}">
+                            <p class="my-2">{{ $workspace->status === 'active' ? 'Members will lose access to this HR workspace.' : 'Active members will regain access to this HR workspace.' }} Company billing and memberships will stay unchanged.</p>
+                            <button type="submit" class="rounded bg-emerald-800 px-3 py-2 text-sm font-bold text-white">
+                                {{ $workspace->status === 'active' ? 'Confirm suspension' : 'Confirm reactivation' }}
+                            </button>
+                        </form>
+                    </details>
+                @endif
                 @if ($workspace->status === 'active')
                     <a class="underline" href="{{ route('hr.login', ['workspace' => $workspace->id]) }}">Workspace sign-in</a>
                     <form method="POST" action="{{ route('admin.hr.members.store', ['organization' => $workspace->id]) }}" class="flex flex-wrap items-end gap-3">

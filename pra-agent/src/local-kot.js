@@ -179,7 +179,7 @@ function ackLocalPrint(domain, job, ok, error, deps, nowMs) {
   const scope = deps && deps.scope;
   if (!scope || typeof domain.execute !== 'function' || typeof domain.localPrintAckInput !== 'function') return false;
   const ack = domain.localPrintAckInput(job.id);
-  if (!ack) return false;
+  if (!ack || ack.claim_token !== job.claim_token) return false;
   const payload = { kind: 'kot', order_id: ack.order_id, claim_token: ack.claim_token,
     printed_at_ms: ok ? nowMs : undefined, terminal: ok ? undefined : true,
     error: ok ? undefined : String(error || 'print_failed').slice(0, 240) };
@@ -201,14 +201,16 @@ async function drainLocalKotQueue(domain, deps) {
   let jobs;
   try { jobs = domain.localPrintJobs(now()); } catch (e) { return out; }
   if (!jobs.length) return out;
-  let printSettings = {};
-  try { printSettings = ((domain.snapshot() || {}).settings || {}).print || {}; } catch (e) {}
-  for (const job of jobs) {
-    if (job.kind !== 'kot') { out.skipped += 1; continue; }
-    const plan = planKotPrints(job, printSettings, deps && deps.deviceId);
+  for (const listed of jobs) {
+    if (listed.kind !== 'kot') { out.skipped += 1; continue; }
     let claimed;
-    try { claimed = domain.claimLocalPrint(job.id, deps && deps.deviceId); }
-    catch (e) { out.skipped += 1; continue; } // another drain tick already owns it
+    try { claimed = domain.claimLocalPrint(listed.id, deps && deps.deviceId, listed.attempts || 0); }
+    catch (e) { out.skipped += 1; continue; } // stale listing or another drain tick owns it
+    // Earlier slips may have awaited a slow printer across a reconnect.
+    // Only the claim has the current outbox time and assigned printer.
+    const printSettings = claimed.print_settings;
+    const job = { ...claimed, attempts: listed.attempts }; // preserve the existing acknowledgement key
+    const plan = planKotPrints(job, printSettings, deps && deps.deviceId);
     // Handoff window over (cloud accepted the hold ≥ LOCAL_KOT_HANDOFF_MS ago):
     // do NOT print — the cloud is about to (or already may) own this slip.
     // Give it back explicitly so the cloud prints right away instead of
@@ -247,14 +249,15 @@ async function drainLocalKotQueue(domain, deps) {
       out.failed += 1;
       continue;
     }
-    let kitchenOk = false; let lastError = null;
+    let kitchenOk = false; let lastError = null; let uncertain = false;
     for (let i = 0; i < plan.length; i++) {
       const target = plan[i];
       let result;
       try {
         const html = renderKotHtml(job.document, { copyLabel: target.copyLabel, settings: printSettings, printedAtMs: now() });
         result = await deps.printHtml(html, target.printer, 'kot');
-      } catch (e) { result = { success: false, error: (e && e.message) || 'print_failed' }; }
+      } catch (e) { result = { success: false, uncertain: true, error: (e && e.message) || 'print_failed' }; }
+      if (i === 0) uncertain = !result || result.uncertain === true;
       if (i === 0) kitchenOk = !!(result && result.success);
       if (!(result && result.success)) lastError = (result && result.error) || 'print_failed';
       log(`[local-kot] ${job.id} → "${target.printer}"${target.copyLabel ? ' (' + target.copyLabel + ')' : ''}: ${result && result.success ? 'ok' : 'FAILED ' + lastError}`);
@@ -264,6 +267,14 @@ async function drainLocalKotQueue(domain, deps) {
     }
     // The kitchen slip decides the job. A failed counter copy is logged but
     // never re-prints the kitchen's ticket.
+    if (uncertain) {
+      // The persisted transport_started claim bars a second dispatch. Report
+      // the original order for reconciliation now and again after restart.
+      log('[local-kot] uncertain printer outcome for ' + job.id);
+      if (deps.onUncertain) deps.onUncertain(job.order_id);
+      out.failed += 1;
+      continue;
+    }
     if (kitchenOk) {
       // Durable ack: the cloud stamps these lines printed only from this
       // event. If the ack cannot be issued (no trusted scope yet) the job is

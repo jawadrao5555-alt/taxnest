@@ -18,8 +18,8 @@
 -->
 <resources>
     <!-- ── Language-neutral: har zubaan mein bilkul yehi ──────────────────── -->
-    <string name="app_name" translatable="false">TaxNest Caller ID</string>
-    <string name="login_title" translatable="false">TaxNest Caller ID</string>
+    <string name="app_name" translatable="false">@string/launcher_label</string>
+    <string name="login_title" translatable="false">@string/launcher_label</string>
     <string name="welcome_fmt" translatable="false">%1$s · %2$s</string>
 
     <!-- Language picker ke labels: har zubaan apne hi naam se (autonym), is

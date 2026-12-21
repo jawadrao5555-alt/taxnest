@@ -16,7 +16,11 @@
                         <tr>
                             <td><a href="{{ route('hr.terminal-evidence.index', ['organization' => $organization, 'terminal' => $row['terminal_id']]) }}">Terminal #{{ $row['terminal_id'] }}</a></td>
                             <td>#{{ $row['employee_id'] }}</td>
-                            <td>{{ $row['action'] === 'check_in' ? 'Check-in' : 'Check-out' }}</td>
+                            <td>{{ match ($row['action']) {
+                                'check_in' => 'Check-in',
+                                'check_out' => 'Check-out',
+                                default => 'Unknown action',
+                            } }}</td>
                             <td>{{ $row['occurred_at_utc'] }}</td>
                             <td>{{ $row['recorded_at_utc'] }}</td>
                         </tr>

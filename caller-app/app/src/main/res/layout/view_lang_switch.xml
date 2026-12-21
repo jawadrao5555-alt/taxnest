@@ -1,17 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Compact teen-tarfa language picker (Task 1382) — login aur main, dono screens
+  Compact teen-tarfa language picker (Task 1382) — login, main aur LAN screens
   par include hota hai.
 
   Labels jaan-boojh kar tarjuma NAHI hote: har zubaan apne hi naam se likhi hai
   (English / Roman / اردو), is liye user ko apni zubaan hamesha nazar aati hai
-  chahe app abhi kisi bhi zubaan mein ho. Pills wrap_content hain (chhoti screen
-  par bhi teenon ek line mein aa jate hain) aur `paddingStart/End` ki wajah se
-  Urdu (RTL) mein bhi theek baithte hain.
+  chahe app abhi kisi bhi zubaan mein ho. Teenon ko barabar jagah milti hai aur text
+  bara hone par height barh sakti hai.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/langSwitch"
-    android:layout_width="wrap_content"
+    android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:background="@drawable/lang_switch_bg"

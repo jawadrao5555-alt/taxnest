@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TaxNest Rider</string>
-    <string name="login_title">Rider Login</string>
     <string name="login_hint">Same email and password your shop admin created</string>
     <string name="email">Email</string>
     <string name="password">Password</string>
@@ -40,8 +38,8 @@
     <string name="assigned_mins_ago">Assigned %1$d min ago</string>
     <string name="assigned_just_now">Just assigned</string>
     <string name="amount_fmt">Rs %1$s</string>
-    <string name="phone_prefix">📞 %1$s</string>
-    <string name="address_prefix">📍 %1$s</string>
+    <string name="phone_prefix">Call · \u2066%1$s\u2069</string>
+    <string name="address_prefix">Address · %1$s</string>
     <string name="unknown_customer">Unknown customer</string>
     <string name="no_dialer">No phone app found</string>
     <string name="no_maps">No maps app found</string>
@@ -50,7 +48,7 @@
     <string name="pm_online">Online</string>
 
     <!-- Delivered button (v1.6.0, Task #1160) -->
-    <string name="delivered_btn">✓ Delivered</string>
+    <string name="delivered_btn">Review delivery</string>
     <string name="delivered_confirm_title">Confirm delivery</string>
     <string name="delivered_confirm_msg">Has this order been handed to the customer?\n\n%1$s</string>
     <string name="delivered_yes">Yes, delivered</string>
@@ -111,7 +109,7 @@
     <string name="autostart_btn">Autostart</string>
 
     <!-- Navigation + destination (Task #1508) -->
-    <string name="navigate_btn">🗺 Start navigation</string>
+    <string name="navigate_btn">Directions</string>
     <string name="navigate_no_maps">Google Maps not found — please install a maps app</string>
 
     <!-- Proximity chip (Task #1508) -->
@@ -129,12 +127,26 @@
 
     <!-- Delivery confirmation dialog (Task #1508) — extended with place type -->
     <string name="confirm_place_title">Choose place type</string>
-    <string name="confirm_place_home">🏠 Home</string>
-    <string name="confirm_place_business">🏢 Business / Office</string>
-    <string name="confirm_place_other">📦 Other</string>
+    <string name="confirm_place_home">Home</string>
+    <string name="confirm_place_business">Business / Office</string>
+    <string name="confirm_place_other">Other</string>
     <string name="confirm_label_hint">Place name (optional, e.g. Gate 2)</string>
     <string name="confirm_label_too_long">Label must be 80 characters or fewer</string>
     <string name="delivered_queued">No internet — delivery saved, will be sent when connected</string>
+    <string name="delivery_retry_gps">Retry with GPS</string>
+    <string name="delivery_waiting_sync">Waiting for sync</string>
+    <string name="delivery_gps_rejected">Location not accepted</string>
+    <string name="delivery_saved_amount">Saved amount received: Rs %1$s</string>
+    <string name="delivery_gps_review">Your original delivery details are saved. Do not collect again. Confirm at the delivery address after handover, using a fresh location.</string>
+    <string name="delivery_retry_duty">Start duty before retrying GPS. Your delivery details are saved.</string>
     <string name="delivery_gps_waiting">Waiting for a fresh, accurate GPS fix. Keep this screen open and try again.</string>
     <string name="delivery_too_far">You are not close enough to the saved delivery point yet.</string>
+    <string name="delivery_cash_due">Cash due</string>
+    <string name="delivery_collection">Delivery amount</string>
+    <string name="delivery_no_cash">No cash due</string>
+    <string name="delivery_amount_unavailable">Amount unavailable</string>
+    <string name="delivery_cash_received">Cash received (Rs)</string>
+    <string name="delivery_cash_hint">Cash received (Rs)\nEnter the full amount or 0 for full credit.</string>
+    <string name="delivery_cash_invalid">Enter the full delivery amount received, or 0 for full credit. Partial delivery payments are not supported.</string>
+    <string name="delivery_collection_pending">New confirmation not saved. Check the pending collection and reconnect before trying again.</string>
 </resources>

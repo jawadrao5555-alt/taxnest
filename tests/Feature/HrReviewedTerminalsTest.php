@@ -210,6 +210,56 @@ final class HrReviewedTerminalsTest extends TestCase
         $this->assertDatabaseCount('hr_payroll_lines', 0);
     }
 
+    public function test_retained_terminal_review_checks_mapping_and_workspace_before_paging(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-02-01 12:00:00', 'UTC'));
+        $site = HrOrganization::create(['name' => 'Fictional site', 'timezone' => 'UTC', 'status' => 'active']);
+        $other = HrOrganization::create(['name' => 'Fictional other site', 'timezone' => 'UTC', 'status' => 'active']);
+        $this->actingAs($this->member($site, 'owner'), 'hr');
+        $member = fn ($org, $number) => $org->employees()->create([
+            'employee_number' => $number, 'full_name' => 'Synthetic staff', 'status' => 'active',
+        ]);
+        $first = $member($site, 'E01');
+        $second = $member($site, 'E02');
+        $foreign = $member($other, 'E01');
+        $service = app(HrReviewedTerminals::class);
+        $terminal = $service->register($site->id, 'fixture-1');
+        $secondTerminal = $service->register($site->id, 'fixture-2');
+        $binding = $service->bind($site->id, $terminal, $first->id);
+        $record = fn (string $id): int => $service->import($site->id, $terminal, [
+            'event_id' => $id, 'binding_id' => $binding, 'action' => 'check_in',
+            'occurred_at_utc' => '2027-02-01T11:00:00Z',
+        ]);
+        $oldest = $record('valid-1');
+        $wrongPerson = $record('wrong-person');
+        $wrongTerminal = $record('wrong-terminal');
+        $unknown = $record('unrecognized-action');
+        $misbound = $record('foreign-person');
+        $good = $record('valid-2');
+        $service->revoke($site->id, $terminal, $binding);
+        $service->revoke($site->id, $terminal);
+
+        // Simulate retained inconsistent references without changing the trusted importer.
+        $row = fn (int $id) => \Illuminate\Support\Facades\DB::table('hr_terminal_attendance_evidence')->where('id', $id);
+        $row($wrongPerson)->update(['employee_id' => $second->id]);
+        $row($wrongTerminal)->update(['terminal_id' => $secondTerminal]);
+        $row($unknown)->update(['action' => 'invalid']);
+        $row($misbound)->update(['employee_id' => $foreign->id]);
+        $page = $service->evidenceForReview($site->id, limit: 2);
+        $this->assertSame([$good, $unknown], array_column($page['rows'], 'id'));
+        $this->assertSame($unknown, $page['next_before_id']);
+        $older = $service->evidenceForReview($site->id, $terminal, $page['next_before_id'], 2);
+        $this->assertSame([$oldest], array_column($older['rows'], 'id'));
+        $this->assertNull($older['next_before_id']);
+        $this->assertSame([], $service->evidenceForReview($site->id, $secondTerminal)['rows']);
+        $this->get(route('hr.terminal-evidence.index', ['organization' => $site->id]))
+            ->assertOk()->assertSee('Unknown action')->assertSee('Check-in')->assertDontSee('Check-out')
+            ->assertViewHas('rows', fn (array $rows) => array_column($rows, 'id') === [$good, $unknown, $oldest]);
+        $this->assertDatabaseCount('hr_terminal_attendance_evidence', 6);
+        $this->assertDatabaseCount('hr_attendance_punches', 0);
+        $this->assertDatabaseCount('hr_payroll_lines', 0);
+    }
+
     private function member(HrOrganization $workspace, string $role): User
     {
         $user = User::factory()->create(['is_active'=>true]);

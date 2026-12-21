@@ -38,8 +38,19 @@ class PosTaxIntegrationController extends Controller
         $bindingProof=$profile && $this->hasStoredImsBinding($profile) && !$this->isImsBindingReadOnly($request)
             ? $this->imsBindingProof($request,$profile) : null;
         $feeReviewStatus = app(\App\Services\PosImsFeeSetupStatus::class)->forCompany($company, $profile);
-        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof','feeReviewStatus'))->header('Cache-Control','no-store, private');
+        $preference = \App\Services\PosImsFeePreference::describe($company);
+        return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof','feeReviewStatus') + $preference)->header('Cache-Control','no-store, private');
     }
+    public function feePreference(Request $request, int $branchId, int $factId)
+    {
+        $company = $this->company($request);
+        abort_unless(PraDiSandboxGate::setupAvailable(), 404);
+        abort_unless(PosFederalAddonAccess::allows($company, 'federal_ims'), 403);
+        \App\Services\PosImsFeePreference::change($request, auth('pos')->user(), (int) $company->id, $branchId, $factId);
+
+        return redirect()->route('pos.tax-integrations.ims')->with('success', 'Online fee preference updated.');
+    }
+
     private function hasStoredImsBinding(PosImsProfile $p): bool
     {
         return filled($p->device_uid) || filled($p->local_ims_url);
@@ -171,7 +182,16 @@ class PosTaxIntegrationController extends Controller
                 }
                 PosDiSandboxProfile::where('company_id',$c->id)->update(['enabled'=>false]);
             }
-            $p->fill(['enabled'=>(bool)$data['enabled'],'environment'=>$data['environment'],'connection_mode'=>$data['connection_mode'],'updated_by'=>$actor->id])->save();
+            $p->fill(['environment'=>$data['environment'],'connection_mode'=>$data['connection_mode'],'updated_by'=>$actor->id]);
+            $beforeEnabled = (bool) $p->getRawOriginal('enabled');
+            $previousEnvironment = $p->getRawOriginal('environment');
+            \App\Services\PosReportingPreference::saveIms($c, $p, (bool) $data['enabled']);
+            if ($beforeEnabled && (!$p->enabled || $previousEnvironment !== $p->environment)) {
+                AuditLog::create(['company_id'=>$c->id,'user_id'=>$actor->id,'action'=>'pos_reporting_changed',
+                    'entity_type'=>'Company','entity_id'=>$c->id,'ip_address'=>$request->ip(),
+                    'new_values'=>['channel'=>'ims','before'=>$beforeEnabled,'enabled'=>$p->enabled,
+                        'previous_environment'=>$previousEnvironment,'environment'=>$p->environment]]);
+            }
             if ($replaced) AuditLog::create([
                 'company_id'=>$c->id,'user_id'=>$actor->id,'action'=>'pra_fbr_ims_counter_replaced',
                 'entity_type'=>'pos_ims_profile','entity_id'=>$p->getKey(),

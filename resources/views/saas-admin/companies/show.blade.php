@@ -8,6 +8,7 @@
         <span>Operating outlets: {{ $imsOutlets['operating'] }} · Additional branches: {{ $imsOutlets['additional'] }}</span>
     @endif
 </div>
+@include('saas-admin.companies.reporting-controls')
 <div class="px-6 pt-4"><a class="text-teal-500 underline" href="{{ route('saas.admin.local-bill-records', $company->id) }}">SaaS local bill records &amp; retention</a></div>
 @endif
 

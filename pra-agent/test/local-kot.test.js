@@ -21,6 +21,45 @@ test('a local KOT never uses the same queue name on another assigned computer', 
     assert.deepEqual(planKotPrints(order, splitCopy, 'counter'), []);
 });
 
+test('KOT driver callback cannot race timeout or spool twice', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/printer.js'), 'utf8');
+  const fn = src.match(/^function printHtmlUnlocked\([\s\S]*?^\}/m)[0];
+  for (const order of ['timeout-first', 'driver-first', 'before-spool']) {
+    let load, timeout, callback, calls = 0;
+    const ticks = [];
+    const webContents = {
+      once(name, cb) { load = cb; }, removeAllListeners() {},
+      executeJavaScript: async () => true,
+      getPrintersAsync: async () => order === 'before-spool' ? [] : [{name:'Kitchen'}],
+      print(opts, cb) { calls++; callback = cb; },
+    };
+    const win = {webContents, once(){}, removeListener(){}, isDestroyed:()=>false,
+      destroy(){}, loadFile: async () => {}};
+    const print = require('node:vm').runInNewContext('(' + fn + ')', {
+      getPrintWindow:()=>win, receiptPaperWidth:async()=>null, os, path,
+      fs:{writeFileSync(){},unlinkSync(){}}, clearTimeout(){},
+      setTimeout(cb,ms){ if (ms===30000) timeout=cb; else ticks.push(cb); },
+    });
+    const pending = print('synthetic', 'Kitchen', 'kot', 'lane');
+    load(); load();
+    await new Promise(resolve=>setImmediate(resolve));
+    await Promise.all(ticks.map(cb=>cb()));
+    if (order === 'before-spool') {
+      assert.equal(calls, 0);
+      assert.equal((await pending).preSpool, true);
+      continue;
+    }
+    assert.equal(calls, 1);
+    if (order === 'timeout-first') timeout();
+    callback(true);
+    callback(false);
+    timeout();
+    const result = await pending;
+    assert.equal(result.success, order === 'driver-first');
+    assert.equal(!!result.uncertain, order === 'timeout-first');
+  }
+});
+
 const KEY = crypto.createHash('sha256').update('local-kot-tests').digest();
 const scope = { company_id: 'co-1', branch_id: 'br-1', device_id: 'dev-1', user_id: 'waiter-7' };
 let serial = 0;
@@ -140,6 +179,91 @@ function hold(engine, orderId, orderType, withKot) {
     const kotEvents = (eng) => eng.eventStore.pending(100).filter((e) => String(e.payload.aggregate_id).startsWith('kot:'));
     const heldEvent = (eng, orderId) => eng.eventStore.pending(100).find((e) => e.type === 'order.held' && String(e.payload.aggregate_id) === orderId);
     const printSettings = { print: { kot_printer: 'Kitchen-80', silent_print_enabled: true } };
+
+    // This batch saw both holds offline. While the first slip was blocked,
+    // the second hold reached the cloud and its local handoff window ended.
+    const wake = engineWith(printSettings);
+    wake.eventStore.now = () => clock;
+    hold(wake, 'blocked-slip', 'takeaway', true);
+    hold(wake, 'synced-later', 'takeaway', true);
+    let releaseFirst;
+    const printed = [];
+    const wakeDrain = drainLocalKotQueue(wake, { scope, deviceId: 'dev-1', now: () => clock,
+        printHtml: async html => {
+            printed.push(html.includes('L-blocked-slip') ? 'first' : 'second');
+            if (printed.length === 1) await new Promise(resolve => { releaseFirst = resolve; });
+            return { success: true };
+        },
+    });
+    wake.eventStore.markSent([heldEvent(wake, 'synced-later').id], {});
+    clock += 6 * 60 * 1000;
+    releaseFirst();
+    const finished = await wakeDrain;
+    assert.deepStrictEqual(printed, ['first'], 'a stale batch cannot print after cloud handoff');
+    assert.deepStrictEqual([finished.printed, finished.handed_back], [1, 1]);
+    const handoff = kotEvents(wake).filter(e => e.payload.data.order_id === 'synced-later');
+    assert.strictEqual(handoff.length, 1);
+    assert.strictEqual(handoff[0].payload.command_type, 'print.fail');
+    assert.strictEqual(handoff[0].payload.data.error, 'local_kot_handoff_timeout');
+    assert.strictEqual(handoff[0].payload.data.terminal, true);
+    wake.close();
+
+    // An overlapping drain failed the second slip and scheduled a retry.
+    // The original batch must not immediately bypass that new backoff.
+    const retries = engineWith(printSettings);
+    hold(retries, 'slow', 'takeaway', true);
+    hold(retries, 'retry', 'takeaway', true);
+    let releaseSlow;
+    let retryCount = 0;
+    const retryDeps = { scope, deviceId: 'dev-1', now: () => clock,
+        printHtml: async html => {
+            if (html.includes('L-slow')) {
+                await new Promise(resolve => { releaseSlow = resolve; });
+                return { success: true };
+            }
+            retryCount++;
+            return { success: retryCount > 1, error: 'offline' };
+        },
+    };
+    const slowDrain = drainLocalKotQueue(retries, retryDeps);
+    const secondDrain = await drainLocalKotQueue(retries, retryDeps);
+    assert.strictEqual(secondDrain.failed, 1);
+    releaseSlow();
+    await slowDrain;
+    assert.strictEqual(retryCount, 1, 'a stale batch cannot skip a newer retry timer');
+    assert.strictEqual(retries.snapshot().print_queue['kot:retry'].attempts, 1);
+    clock += 5000;
+    assert.strictEqual((await drainLocalKotQueue(retries, retryDeps)).printed, 1);
+    assert.strictEqual(retryCount, 2);
+    assert.strictEqual(kotEvents(retries).length, 2);
+    retries.close();
+
+    // A fresh settings snapshot can reassign a queue while a previous print
+    // is in progress. The next slip must respect the new machine assignment.
+    const routed = engineWith(printSettings);
+    hold(routed, 'pause-routing', 'takeaway', true);
+    hold(routed, 'changed-routing', 'takeaway', true);
+    const destinations = [];
+    const routeDeps = { scope, deviceId: 'dev-1', now: () => clock,
+        printHtml: async (_, printer) => {
+            destinations.push(printer);
+            if (destinations.length === 1) {
+                const payload = { settings: { print: { kot_printer: 'Kitchen-80', kot_printer_device: 'dev-2' } } };
+                routed.importSnapshot({ schema: 'local-core.snapshot.v1', revision: 2, scope,
+                    hash: crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'), payload });
+            }
+            return { success: true };
+        },
+    };
+    const rerouted = await drainLocalKotQueue(routed, routeDeps);
+    assert.deepStrictEqual(destinations, ['Kitchen-80'], 'do not print another machine’s slip');
+    assert.deepStrictEqual([rerouted.printed, rerouted.failed], [1, 1]);
+    assert.strictEqual(routed.snapshot().print_queue['kot:changed-routing'].status, 'queued');
+    routed.eventStore.markSent([heldEvent(routed, 'changed-routing').id], {});
+    clock += 5000;
+    assert.strictEqual((await drainLocalKotQueue(routed, routeDeps)).handed_back, 1);
+    assert.deepStrictEqual(destinations, ['Kitchen-80']);
+    routed.close();
 
     // 1) Successful print → ONE print.complete (kind kot, order_id, printed_at_ms) rides the outbox; never twice.
     const ackEng = engineWith(printSettings);
@@ -292,7 +416,28 @@ function hold(engine, orderId, orderType, withKot) {
         'interrupted claim remains visible on repeated heartbeat inspection');
     recovered.close();
 
-    // Two overlapping timer/wake drains share the durable queue. A burst larger
+    const late = engineWith(printSettings);
+  hold(late, 'o-late', 'takeaway', true);
+  let settle, dispatches = 0;
+  const uncertainOrders = [];
+  const delayed = { ...restartDeps, onUncertain: id => uncertainOrders.push(id),
+    printHtml: () => new Promise(resolve => { dispatches++; settle = resolve; }) };
+  const waiting = drainLocalKotQueue(late, delayed);
+  await drainLocalKotQueue(late, delayed);
+  late.eventStore.now = () => clock;
+  late.eventStore.markSent([heldEvent(late, 'o-late').id], {});
+  settle({ success: false, error: 'driver timeout', uncertain: true });
+  settle({ success: true });
+  await waiting;
+  clock += 60000;
+  await drainLocalKotQueue(late, delayed);
+  assert.deepStrictEqual(uncertainOrders, ['o-late']);
+  assert.strictEqual(dispatches, 1);
+  assert.strictEqual(kotEvents(late).length, 0, 'neither a false completion nor a hand-back');
+  assert.strictEqual(late.snapshot().print_queue['kot:o-late'].print_phase, 'transport_started');
+  late.close();
+
+  // Two overlapping timer/wake drains share the durable queue. A burst larger
     // than the cloud claim batch must still print every kitchen intent once.
     const burst = engineWith({ print: { kot_printer: 'Kitchen-80', silent_print_enabled: true } });
     for (let n = 0; n < 16; n++) hold(burst, 'overlap-' + n, 'takeaway', true);

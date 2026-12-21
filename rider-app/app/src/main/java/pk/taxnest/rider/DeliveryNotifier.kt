@@ -23,10 +23,9 @@ object DeliveryNotifier {
 
     /** Safe to call from any thread. */
     fun process(c: Context, arr: JSONArray) {
-        // Every /me/push list is an authoritative assignment snapshot, not
-        // merely notification input. Invalidate stale background work first.
+        // Push messages may arrive late. Only authenticated /me requests
+        // with a pre-request event snapshot can reconcile the delivery queue.
         DeliveryArrivalCache.set(c, arr)
-        DeliveryOutbox.retainAssignments(c, DeliveryAssignmentSafety.currentAssignments(arr))
         val current = LinkedHashSet<String>()
         val fresh = mutableListOf<String>()
         val seen = Prefs.seenDeliveryIds(c)

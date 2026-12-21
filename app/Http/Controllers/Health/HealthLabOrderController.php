@@ -228,7 +228,16 @@ class HealthLabOrderController extends HealthPanelController
             'item' => $item,
             'result' => $item->results->first(fn ($result) => $result->verified_at !== null),
         ]);
-        abort_if($lines->isEmpty() || $lines->contains(fn (array $line) => !$line['result']), 404);
+        // A stored verification timestamp cannot establish specimen identity.
+        // Mirror the existing verification constraints before auditing an export.
+        // A newer draft on the same specimen leaves the last verified result printable.
+        abort_if($lines->isEmpty() || $lines->contains(function (array $line): bool {
+            $specimen = $line['item']->specimens->first();
+
+            return !$line['result'] || !$specimen
+                || (int) $line['result']->health_lab_specimen_id !== (int) $specimen->id
+                || $specimen->status !== HealthLabSpecimen::COLLECTED || $specimen->inTransit();
+        }), 404);
         abort_if($lines->contains(fn (array $line): bool => !$workflow->formulaResultIsCurrent(
             $record, $line['item'], $line['result']
         )), 409, __('lab_workflow.formula_stale'));
@@ -271,7 +280,8 @@ class HealthLabOrderController extends HealthPanelController
         $user = $this->user();
         $results = $this->can('lab.result') || $this->can('lab.verify');
         $relations = [
-            'patient:id,company_id,name,mrn',
+            'patient' => fn ($patients) => $patients->where('company_id', $user->company_id)
+                ->select(['id', 'company_id', 'name', 'mrn']),
             'items' => fn ($items) => $items->where('company_id', $user->company_id)->withExists('results'),
             'items.specimens' => fn ($specimens) => $specimens->where('company_id', $user->company_id),
         ];
@@ -280,9 +290,12 @@ class HealthLabOrderController extends HealthPanelController
                 ->when(!$results, fn ($results) => $results->whereNotNull('verified_at'));
         }
 
-        return HealthLabOrder::visibleTo($user)->with($relations)
+        $record = HealthLabOrder::visibleTo($user)->with($relations)
             ->withCount(['items', 'items as verified_items_count' => fn ($items) => $items->whereHas(
                 'results', fn ($results) => $results->whereNotNull('verified_at')
             )])->findOrFail($order);
+        abort_unless($record->patient, 404);
+
+        return $record;
     }
 }

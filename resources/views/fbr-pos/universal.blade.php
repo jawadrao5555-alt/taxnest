@@ -1799,7 +1799,7 @@ window.addEventListener('popstate', function() {
                     </div>
                     <!-- ─── SAVE PROVISIONAL + PAY on ONE line (PRA redesign port) ─── -->
                     <div class="grid grid-cols-5 gap-2">
-                        <button @click="saveProvisionalDirect()" :disabled="cart.length === 0 || submitting" class="col-span-2 py-3 rounded-xl text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 disabled:opacity-30 shadow-sm transition flex items-center justify-center gap-1.5">
+                        <button @click="saveProvisionalDirect()" :disabled="cart.length === 0 || submitting" class="tn-save-provisional col-span-2 py-3 rounded-xl text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 disabled:opacity-30 shadow-sm transition flex items-center justify-center gap-1.5">
                             <svg x-show="!submitting" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
                             <svg x-show="submitting" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
                             <span>{{ __('pos.save_provisional') }}</span>
@@ -1824,37 +1824,43 @@ window.addEventListener('popstate', function() {
          Provisional save is now a SEPARATE button + F9 shortcut
          in the right sidebar (no modal, no checkbox, no key conflict).
          ═══════════════════════════════════════════════════════════════ -->
-    <div x-show="showPayModal" x-cloak x-transition.opacity x-effect="if (showPayModal) { submitting = false; saveAsProvisional = false; payMethodIndex = 0; cashReceived = ''; payPrintReceipt = billPrintDefault(); } else if (!submitting) { payPrintReceipt = billPrintDefault(); }" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showPayModal = false">
-        <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" x-transition.scale.90>
-            <div class="p-5 text-center border-b border-gray-100 dark:border-gray-800">
-                <h3 class="text-lg font-bold text-gray-900 dark:text-white">{{ __('pos.payment') }}</h3>
-                <p class="text-3xl font-extrabold mt-2 text-purple-600 dark:text-purple-400" x-text="'Rs. ' + Number(roundedTotal).toLocaleString()"></p>
+    <div x-show="showPayModal" x-cloak x-transition.opacity x-effect="if (showPayModal) { saveAsProvisional = false; payMethodIndex = 0; cashReceived = ''; payPrintReceipt = billPrintDefault(); } else if (!submitting) { payPrintReceipt = billPrintDefault(); }" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showPayModal = false">
+        <div role="dialog" aria-labelledby="tn-payment-title" class="tn-checkout-panel bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" x-transition.scale.90>
+            <div class="tn-checkout-summary p-5 text-center border-b border-gray-100 dark:border-gray-800">
+                <div class="tn-checkout-heading">
+                    <h3 id="tn-payment-title" class="text-lg font-bold text-gray-900 dark:text-white">{{ __('pos.payment') }}</h3>
+                    <p dir="ltr" class="tn-checkout-total text-3xl font-extrabold mt-2 text-purple-600 dark:text-purple-400" x-text="'Rs. ' + Number(roundedTotal).toLocaleString()"></p>
+                </div>
                 <p x-show="Math.abs(roundOff) > 0.001" class="text-[10px] text-gray-400 mt-0.5" x-text="(roundOff >= 0 ? window.TXT.rounded_up_by : window.TXT.rounded_down_by) + 'Rs. ' + Math.abs(roundOff).toFixed(2)"></p>
                 <p x-show="stockError" class="text-xs text-red-500 mt-2 bg-red-50 dark:bg-red-900/20 p-2 rounded-lg" x-text="stockError"></p>
                 <p x-show="submitting" class="text-xs text-purple-500 mt-2">{{ __('pos.processing_payment') }}</p>
                 {{-- 🧾 Buyer NTN (optional — FBR B2B compliance). @keydown.stop keeps digits
                      from triggering the modal's 1/2 payment hotkeys while typing. --}}
                 <div class="mt-3 text-left" @click.stop>
-                    <label class="block text-[9px] font-black uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-0.5">{{ __('pos.buyer_ntn') }} <span class="font-medium normal-case text-gray-300 dark:text-gray-600">{{ __('pos.optional_b2b') }}</span></label>
-                    <input type="text" x-model="customerNtn" maxlength="30" placeholder="{{ __('pos.ph_ntn_eg') }}"
+                    <label for="tn-buyer-ntn" class="block text-[9px] font-black uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-0.5">{{ __('pos.buyer_ntn') }} <span class="font-medium normal-case text-gray-300 dark:text-gray-600">{{ __('pos.optional_b2b') }}</span></label>
+                    <input type="text" x-model="customerNtn" maxlength="30" id="tn-buyer-ntn" placeholder="{{ __('pos.ph_ntn_eg') }}"
                         autocomplete="one-time-code" name="pos_buyer_ntn_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore
                         @keydown.stop @keydown.enter.prevent.stop="$event.target.blur()" @keydown.escape.prevent.stop="$event.target.blur()"
                         class="w-full text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-2.5 py-1.5 text-gray-800 dark:text-gray-200 focus:ring-purple-500 focus:border-purple-400 font-mono">
                 </div>
             </div>
-            <div class="p-4 grid grid-cols-2 gap-3">
-                <button @click="payMethodIndex = 0; processPayment('cash')" :disabled="submitting" :class="payMethodIndex === 0 ? 'ring-2 ring-green-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-green-400' : ''" class="py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 hover:bg-green-100 hover:border-green-400">
+            <div class="tn-tenders p-4 grid grid-cols-2 gap-3">
+                <button @click="payMethodIndex = 0; processPayment('cash')" :disabled="submitting" :class="payMethodIndex === 0 ? 'ring-2 ring-green-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-green-400' : ''" class="tn-tender tn-tender-cash py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 hover:bg-green-100 hover:border-green-400">
                     <svg x-show="submitting" class="w-8 h-8 mx-auto mb-1 animate-spin text-green-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
                     <svg x-show="!submitting" class="w-8 h-8 mx-auto mb-1 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-                    <span class="text-sm font-bold text-green-700 dark:text-green-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.cash_title"></span>
-                    <span class="block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="window.TXT.tax_rs_prefix + taxAmount.toFixed(2) + window.TXT.per_item_sfx"></span>
+                    <span class="tn-tender-standard text-sm font-bold text-green-700 dark:text-green-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.cash_title"></span>
+                    <span class="tn-tender-action hidden">{{ __('pos.pay_by_cash_action') }}</span>
+                    <span dir="ltr" class="tn-tender-total hidden" x-text="'Rs. ' + Number(roundedTotal).toLocaleString()"></span>
+                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-green-600/60" x-text="window.TXT.tax_rs_prefix + taxAmount.toFixed(2) + window.TXT.per_item_sfx"></span>
                     <kbd x-show="!submitting" class="block mt-0.5 text-[9px] font-mono text-green-500/60">{{ __('pos.press_1') }}</kbd>
                 </button>
-                <button @click="payMethodIndex = 1; processPayment('card')" :disabled="submitting" :class="payMethodIndex === 1 ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-blue-400' : ''" class="py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 hover:bg-blue-100 hover:border-blue-400">
+                <button @click="payMethodIndex = 1; processPayment('card')" :disabled="submitting" :class="payMethodIndex === 1 ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-gray-900 scale-105 shadow-sm border-blue-400' : ''" class="tn-tender tn-tender-card py-4 rounded-xl text-center border-2 transition disabled:opacity-50 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 hover:bg-blue-100 hover:border-blue-400">
                     <svg x-show="submitting" class="w-8 h-8 mx-auto mb-1 animate-spin text-blue-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
                     <svg x-show="!submitting" class="w-8 h-8 mx-auto mb-1 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                    <span class="text-sm font-bold text-blue-700 dark:text-blue-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.card_title"></span>
-                    <span class="block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="window.TXT.tax_rs_prefix + taxAmount.toFixed(2) + window.TXT.per_item_sfx"></span>
+                    <span class="tn-tender-standard text-sm font-bold text-blue-700 dark:text-blue-400" x-text="submitting ? window.TXT.processing_ellipsis : window.TXT.card_title"></span>
+                    <span class="tn-tender-action hidden">{{ __('pos.pay_by_card_action') }}</span>
+                    <span dir="ltr" class="tn-tender-total hidden" x-text="'Rs. ' + Number(roundedTotal).toLocaleString()"></span>
+                    <span class="tn-tender-tax block text-[10px] font-semibold mt-0.5 text-blue-600/60" x-text="window.TXT.tax_rs_prefix + taxAmount.toFixed(2) + window.TXT.per_item_sfx"></span>
                     <kbd x-show="!submitting" class="block mt-0.5 text-[9px] font-mono text-blue-500/60">{{ __('pos.press_2') }}</kbd>
                 </button>
                 {{-- UDHAAR / KHATA (Aug 2026 — Retail Core): credit sale — needs a saved
@@ -1885,8 +1891,8 @@ window.addEventListener('popstate', function() {
                  switch as the PRA screen (default OFF; flipped from POS Customize / admin). --}}
             @if(!empty($company->pos_cash_received_enabled))
             <div x-show="payMethodIndex === 0" class="px-4 pb-2" @click.stop>
-                <div class="flex items-center gap-2">
-                    <input type="text" inputmode="decimal" x-model="cashReceived" data-cash-input
+                <div class="tn-cash-entry flex items-center gap-2">
+                    <input type="text" inputmode="decimal" x-model="cashReceived" data-cash-input aria-label="{{ __('pos.ph_cash_received') }}"
                         autocomplete="off" name="pos_cash_received_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore
                         placeholder="{{ __('pos.ph_cash_received') }}"
                         class="flex-1 min-w-0 text-sm font-bold bg-green-50/60 dark:bg-green-900/10 border border-green-200 dark:border-green-900/40 rounded-lg px-2.5 py-2 text-gray-800 dark:text-gray-200 focus:ring-green-400 placeholder-gray-400">
@@ -1902,7 +1908,7 @@ window.addEventListener('popstate', function() {
                  company auto-print setting; unticked = SIRF is bill ki receipt auto-print
                  skip — KOT/FBR submission/receipt popup untouched). --}}
             <div class="px-4 pb-1" @click.stop>
-                <label class="flex items-center gap-2 text-[11px] text-gray-600 dark:text-gray-300 cursor-pointer select-none">
+                <label class="tn-bill-print flex items-center gap-2 text-[11px] text-gray-600 dark:text-gray-300 cursor-pointer select-none">
                     <input type="checkbox" x-model="payPrintReceipt" class="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
                     <span>{{ __('pos.final_print_receipt') }}</span>
                 </label>
@@ -3161,9 +3167,9 @@ window.addEventListener('popstate', function() {
     {{-- Esc on this popup belongs to the browser print dialog (closes that, not our popup).        --}}
     {{-- Popup closes ONLY via: X (top-right cross), Close button, or "New Sale" button.            --}}
     <div x-show="showReceipt" x-cloak x-transition.opacity x-effect="if (!showReceipt) { cancelPendingPrints(); stopFbrPoll(); }" class="fixed inset-0 bg-gradient-to-br from-green-900/80 via-black/70 to-emerald-900/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-        <div class="receipt-modal-enter relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col" style="max-height:92vh;" x-transition.scale.90>
+        <div role="dialog" aria-labelledby="tn-receipt-title" class="receipt-modal-enter relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col" style="max-height:92vh;" x-transition.scale.90>
             {{-- Top-right cross (primary close action) --}}
-            <button @click="showReceipt = false" class="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/80 dark:bg-gray-800/80 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center justify-center transition shadow-sm" title="{{ __('pos.ti_close_popup') }}">
+            <button @click="showReceipt = false" class="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/80 dark:bg-gray-800/80 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center justify-center transition shadow-sm" aria-label="{{ __('pos.ti_close_popup') }}" title="{{ __('pos.ti_close_popup') }}">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
 
@@ -3176,7 +3182,7 @@ window.addEventListener('popstate', function() {
                         <svg class="w-10 h-10 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-dasharray="24" stroke-dashoffset="0" style="animation: checkDraw 0.5s ease 0.3s both;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
                     </div>
                 </div>
-                <h3 class="relative text-2xl font-black text-gray-900 dark:text-white tracking-tight">{{ __('pos.payment_complete') }}</h3>
+                <h3 id="tn-receipt-title" class="relative text-2xl font-black text-gray-900 dark:text-white tracking-tight">{{ __('pos.payment_complete') }}</h3>
                 {{-- FBR fiscal status — the "production" proof the cashier needs to see at a glance --}}
                 <div class="relative mt-2.5 flex items-center justify-center">
                     <span class="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full shadow-sm"
@@ -3191,7 +3197,7 @@ window.addEventListener('popstate', function() {
                     {{ __('pos.fbr_central_verification_unknown') }}
                 </p>
                 {{-- Big total --}}
-                <p class="relative mt-3 text-4xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight" x-text="'Rs. ' + Number(lastTotal).toLocaleString()" style="font-variant-numeric: tabular-nums;"></p>
+                <p dir="ltr" class="tn-receipt-total relative mt-3 text-4xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight" x-text="'Rs. ' + Number(lastTotal).toLocaleString()" style="font-variant-numeric: tabular-nums;"></p>
                 {{-- Cash Received / Wapsi — big green change-due line for the cashier. --}}
                 <div x-show="lastCashReceived > 0" x-cloak class="relative mt-2 mx-auto max-w-xs py-2 px-3 rounded-xl bg-green-600/10 border border-green-500/30">
                     <p class="text-[11px] font-bold text-gray-600 dark:text-gray-300" x-text="window.TXT.cash_received_rs + Number(lastCashReceived).toLocaleString()"></p>
@@ -3232,7 +3238,7 @@ window.addEventListener('popstate', function() {
                 </div>
             </div>
             <div class="flex-1 overflow-hidden bg-gray-50 dark:bg-gray-800/50 min-h-0" style="max-height: 45vh;">
-                <iframe x-show="!lastIsOffline" x-ref="receiptIframe" class="w-full h-full border-0" :src="lastTransactionId ? ('/fbr-pos/transaction/' + lastTransactionId + '/receipt') : ''" style="min-height:300px;"></iframe>
+                <iframe x-show="!lastIsOffline" x-ref="receiptIframe" title="{{ __('pos.receipt_preview') }}" class="w-full h-full border-0" :src="lastTransactionId ? ('/fbr-pos/transaction/' + lastTransactionId + '/receipt') : ''" style="min-height:300px;"></iframe>
                 {{-- OFFLINE bill (Aug 2026): no server receipt exists yet — render a client-side summary. --}}
                 <div x-show="lastIsOffline" x-cloak class="h-full overflow-y-auto p-4" style="min-height:300px;">
                     <div class="max-w-xs mx-auto text-xs font-mono text-gray-800 dark:text-gray-200">
@@ -7132,7 +7138,11 @@ function restaurantPos() {
             if (e.key === 'F6') { e.preventDefault(); if (this.cart.length > 0) { this.enterCartMode('last'); this.mobileView = 'cart'; } return; }
             // F7 → Quick Type (was customer-phone-focus, moved to Alt+P)
             if (e.key === 'F7') { e.preventDefault(); this.openQuickType(); return; }
-            if (e.key === 'F8') { e.preventDefault(); if (this.cart.length) { this.submitting = false; this.showPayModal = true; } return; }
+            if (e.key === 'F8') {
+                e.preventDefault();
+                if (!e.repeat && !this.submitting && !this.showPayModal && this.cart.length) this.showPayModal = true;
+                return;
+            }
             // F9 → Save Provisional (was Quick Type, moved to F7)
             if (e.key === 'F9') { e.preventDefault(); this.saveProvisionalDirect(); return; }
             // Alt+P → focus customer phone (was F7)
@@ -7304,6 +7314,19 @@ function restaurantPos() {
             // swallowed by the qty-input block below.
             // ═══════════════════════════════════════════════════════════════
             if (this.showPayModal) {
+                // The modal can open with focus still in the background search field.
+                // Only controls inside this checkout take precedence over its shortcuts.
+                if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+                const panel = e.target?.closest?.('.tn-checkout-panel');
+                if (this.submitting) {
+                    if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+                    return;
+                }
+                if (panel && e.key === 'Enter' && e.target.closest('button, a[href], [role="button"]')) {
+                    // Let the browser activate the focused control exactly once.
+                    if (e.repeat) e.preventDefault();
+                    return;
+                }
                 // Cash-received input guard: digits must TYPE (not fire 1/2 payments).
                 // Enter = confirm CASH payment; Esc = blur.
                 if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-cash-input')) {
@@ -7311,9 +7334,24 @@ function restaurantPos() {
                     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
                     return;
                 }
-                // Arrow keys move the payment-method highlight (Cash <-> Card); Enter confirms it.
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')   { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 0; return; }
-                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 1; return; }
+                if (panel && (e.target.matches('input, textarea, select') || e.target.isContentEditable)) {
+                    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
+                    return;
+                }
+                if (e.repeat && ['Enter', '1', '2', '3', 'p', 'P'].includes(e.key)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
+                // Move focus with the highlight so ArrowRight then Enter always pays by card.
+                if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(e.key)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const card = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+                    this.payMethodIndex = card ? 1 : 0;
+                    panel?.querySelector(card ? '.tn-tender-card' : '.tn-tender-cash')?.focus();
+                    return;
+                }
                 // Number keys jump straight to that method AND fire it (fast path for power cashiers).
                 if (e.key === '1') { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 0; this.processPayment('cash'); return; }
                 if (e.key === '2') { e.preventDefault(); e.stopPropagation(); this.payMethodIndex = 1; this.processPayment('card'); return; }
@@ -7322,7 +7360,13 @@ function restaurantPos() {
                 // GUIDED FLOW (opt-in): P = save as Provisional (local).
                 if (this.guidedFlow && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); e.stopPropagation(); this.saveProvisionalDirect(); return; }
                 // Enter confirms the CURRENTLY-HIGHLIGHTED method (Cash by default).
-                if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); e.stopPropagation(); this.processPayment(this.payMethodIndex === 1 ? 'card' : 'cash'); return; }
+                if (e.key === 'Enter' && !e.repeat) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (this.payMethodIndex === 2) this.payUdhaar();
+                    else this.processPayment(this.payMethodIndex === 1 ? 'card' : 'cash');
+                    return;
+                }
                 if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.showPayModal = false; return; }
                 return;
             }
@@ -7372,7 +7416,7 @@ function restaurantPos() {
                     e.target.blur();
                     // GUIDED FLOW (opt-in): Enter from the qty input advances Cart → Bill.
                     // Without this, Enter only blurs and the guided chain stalls at the cart.
-                    if (this.guidedFlow && !e.repeat && this.cart.length) { this.flowStep = 'finish'; this.showPayModal = true; }
+                    if (this.guidedFlow && !this.submitting && !e.repeat && this.cart.length) { this.flowStep = 'finish'; this.showPayModal = true; }
                     return;
                 }
                 // Cart shortcuts still work while a qty input has focus.
@@ -7486,7 +7530,7 @@ function restaurantPos() {
             if (e.key === '-' && ci >= 0) { this.updateQty(ci, -1); this.animateQty(ci); return; }
             if (e.key === 'Delete' && ci >= 0) { this.removeFromCart(ci); this.fixCartIndex(); return; }
             if ((e.key === 't' || e.key === 'T') && ci >= 0) { this.toggleItemTax(ci); return; }
-            if (e.key === 'Enter' && this.cart.length) { if (this.guidedFlow) this.flowStep = 'finish'; this.showPayModal = true; return; }
+            if (e.key === 'Enter' && !this.submitting && !e.repeat && this.cart.length) { if (this.guidedFlow) this.flowStep = 'finish'; this.showPayModal = true; return; }
             if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
                 this.cartMode = false; this.activeCartIndex = -1;
                 this.searchQuery += e.key; this.$refs.searchInput?.focus();

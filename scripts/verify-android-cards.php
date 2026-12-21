@@ -35,13 +35,29 @@ function verifyAndroidCards(string $html, array $manifest): void
     }
     $xpath = new DOMXPath($doc);
     $errors = [];
+    // A page can be entirely legacy or pinned to one #676 generation.
+    // Never accept a mixture, extra parameters or duplicate canonical links.
+    $suffix = null;
+    if (array_key_exists('batch', $manifest)) {
+        if (!is_string($manifest['batch']) || !preg_match('/^[a-f0-9]{64}$/D', $manifest['batch'])) {
+            throw new InvalidArgumentException('Invalid expected Android batch');
+        }
+        $suffix = '?batch='.$manifest['batch'];
+    }
     foreach ($labels as $name => $label) {
         $url = 'https://taxnest.pk/downloads/'.$name;
-        $links = $xpath->query("//a[@href='$url']");
+        $links = $xpath->query("//a[starts-with(@href, '$url')]");
         if ($links->length !== 1) {
             $errors[] = "$name missing or duplicate canonical link";
             continue;
         }
+        $actual = substr($links->item(0)->getAttribute('href'), strlen($url));
+        if (($actual !== '' && !preg_match('/^\?batch=[a-f0-9]{64}$/D', $actual))
+            || ($suffix !== null && $suffix !== $actual)) {
+            $errors[] = "$name invalid or mixed download generation";
+            continue;
+        }
+        $suffix = $actual;
         // The first six links have a wrapper. Caller+ is directly in its card.
         $card = $xpath->query('ancestor::div[h3 or h4][1]', $links->item(0))->item(0);
         if (!$card || $xpath->query('./h3 | ./h4', $card)->length !== 1) {

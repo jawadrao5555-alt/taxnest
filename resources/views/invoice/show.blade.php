@@ -1,7 +1,8 @@
 <x-app-layout>
+    @include('partials.mobile-invoice-waiter-style')
     @php $discountSubmissionHold = \App\Services\DiInvoiceMath::discountSubmissionError($invoice); @endphp
     <x-slot name="header">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0" aria-labelledby="invoice-heading">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0 tn-di-mobile-heading" aria-labelledby="invoice-heading">
             <div class="min-w-0">
                 <nav class="flex flex-wrap items-center text-xs text-gray-500 dark:text-gray-400 mb-1.5 min-w-0">
                     <a href="{{ route('dashboard') }}" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition font-medium">Dashboard</a>
@@ -21,7 +22,7 @@
                     @endif
                 </div>
             </div>
-            <div class="flex items-center flex-wrap gap-2 min-w-0" id="actionButtonsBlock" aria-label="Invoice actions">
+            <div class="flex items-center flex-wrap gap-2 min-w-0 tn-di-mobile-actions" id="actionButtonsBlock" aria-label="Invoice actions">
                 @if($invoice->status === 'draft')
                 {{-- DRAFT: Edit, Verify Integrity, Submit to FBR, Duplicate, Delete, WHT --}}
                 <a href="/invoice/{{ $invoice->id }}/edit" class="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition">Edit</a>
@@ -574,7 +575,7 @@
     @endif
 
 
-    <div class="py-8">
+    <div class="py-8 tn-di-mobile">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             @if($invoice->status === 'locked')
             @php $proofStatus = \App\Services\IntegrityHashService::verificationStatus($invoice); @endphp
@@ -703,7 +704,7 @@
                 </div>
             </div>
             @endif
-            <div class="premium-card overflow-hidden mb-8">
+            <div class="premium-card overflow-hidden mb-8 tn-di-mobile-paper">
                 <div class="p-6 border-b border-gray-100 dark:border-gray-800">
                     <div class="flex items-center justify-between mb-6">
                         <div>
@@ -1436,7 +1437,11 @@
 <div id="fbrPendingModal" style="display:none; opacity:0; transition: opacity 400ms ease;" class="fixed inset-0 z-[60] flex items-center justify-center">
     <div class="absolute inset-0 bg-black/40" style="transition: opacity 400ms ease;" onclick="closeFbrPendingModal()"></div>
     <div id="fbrPendingCard" class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl max-w-md w-full mx-4 overflow-hidden" style="transform: scale(0.85) translateY(30px); opacity: 0; transition: transform 400ms cubic-bezier(0.34,1.56,0.64,1), opacity 400ms ease;">
-        <div class="px-6 py-5 border-b border-amber-100 bg-amber-50">
+        <div id="fbrDemoHeading" hidden class="px-6 py-5 border-b border-blue-100 bg-blue-50">
+            <h3 class="text-base font-bold text-blue-900">Demo only</h3>
+            <p class="text-xs text-blue-700">This invoice was not submitted to FBR.</p>
+        </div>
+        <div id="fbrPendingHeading" class="px-6 py-5 border-b border-amber-100 bg-amber-50">
             <div class="flex items-center gap-3">
                 <div class="flex items-center justify-center w-10 h-10 rounded-full bg-amber-100">
                     <svg class="w-6 h-6 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
@@ -1449,10 +1454,10 @@
         </div>
         <div class="px-6 py-4">
             <p class="text-sm text-gray-700 dark:text-gray-300" id="pendingMessage"></p>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-3">FBR returned an ambiguous response. The invoice has been marked as pending verification. Please check FBR portal to confirm submission status.</p>
+            <p id="pendingGuidance" class="text-xs text-gray-500 dark:text-gray-400 mt-3">FBR returned an ambiguous response. The invoice has been marked as pending verification. Please check FBR portal to confirm submission status.</p>
         </div>
         <div class="px-6 py-4 border-t border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 flex flex-col gap-2">
-            <a href="https://e.fbr.gov.pk" target="_blank" rel="noopener" class="w-full text-center px-4 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition">
+            <a id="pendingPortal" href="https://e.fbr.gov.pk" target="_blank" rel="noopener" class="w-full text-center px-4 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition">
                 Verify on FBR Portal
             </a>
             <button onclick="closeFbrPendingModal()" class="w-full text-center px-4 py-2.5 bg-gray-200 text-gray-700 dark:text-gray-300 rounded-lg text-sm font-semibold hover:bg-gray-300 transition">
@@ -1513,7 +1518,7 @@ function fbrSubmitEngine() {
                         window.location.reload();
                         return;
                     }
-                    showFbrError('Server returned unexpected response (HTTP ' + res.status + '). Please refresh and try again.');
+                    showFbrError('Submission outcome unknown (HTTP ' + res.status + '). Check the invoice status before submitting again.');
                     return;
                 }
 
@@ -1523,9 +1528,10 @@ function fbrSubmitEngine() {
             } catch (e) {
                 this.showSubmitModal = false;
                 console.error('FBR Submit Error:', e);
-                showFbrError('Network error: ' + (e.message || 'Please check your connection and try again.'));
+                showFbrError('Submission outcome unknown. Check the invoice status before submitting again.');
+            } finally {
+                this.submitting = false;
             }
-            this.submitting = false;
         }
     };
 }
@@ -1585,7 +1591,7 @@ function handleFbrResponse(data) {
         openFbrSuccessModal(data);
         if (window.tnNotify) window.tnNotify('FBR Submission Successful', 'Invoice ' + (data.fbr_invoice_number || '') + ' submitted to FBR.', { tag: 'fbr-success', icon: '/icons/tax-di/icon-192.png' });
     } else if (data.status === 'simulated') {
-        showFbrPending(data.message || 'Demo response recorded. No regulator acceptance was requested or recorded.');
+        showFbrPending(data.message, true);
         if (window.tnNotify) window.tnNotify('Demo response only', data.message || 'No regulator acceptance was requested.', { tag: 'fbr-simulated', icon: '/icons/tax-di/icon-192.png' });
     } else if (data.status === 'pending_verification') {
         showFbrPending(data.message);
@@ -1769,7 +1775,9 @@ async function smartRefreshInvoiceStatus() {
         const data = await res.json();
         patchStatusBadge(data.status, data.fbr_status, data.fiscal_submission_state, data.fiscal_submission_environment);
         patchActionButtons(data.status, data.fbr_status, data.fbr_invoice_number, data.share_uuid, data.display_invoice_number, data.wht_rate, data.wht_locked);
-        showSuccessToast(data.fbr_invoice_number);
+        if (data.fiscal_submission_state === 'accepted' && data.fiscal_submission_environment === 'production' && data.fbr_invoice_number) {
+            showSuccessToast(data.fbr_invoice_number);
+        }
     } catch (e) {
         window.location.reload();
     }
@@ -1918,8 +1926,14 @@ function printInlinePdf() {
     }
 }
 
-function showFbrPending(message) {
-    document.getElementById('pendingMessage').textContent = message || 'FBR returned an ambiguous response. Please verify on FBR portal.';
+function showFbrPending(message, simulated = false) {
+    document.getElementById('fbrDemoHeading').hidden = !simulated;
+    document.getElementById('fbrPendingHeading').hidden = simulated;
+    document.getElementById('pendingGuidance').hidden = simulated;
+    document.getElementById('pendingPortal').hidden = simulated;
+    document.getElementById('pendingMessage').textContent = message || (simulated
+        ? 'Demo response recorded. No regulator acceptance was requested or recorded.'
+        : 'FBR returned an ambiguous response. Please verify on FBR portal.');
     const modal = document.getElementById('fbrPendingModal');
     const card = document.getElementById('fbrPendingCard');
     modal.style.display = 'flex';

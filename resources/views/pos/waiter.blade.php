@@ -1,4 +1,6 @@
 <x-pos-layout>
+@include('partials.mobile-invoice-waiter-style')
+@include('pos.partials.waiter-mobile-style')
 <script src="{{ asset('js/waiter-local-core.js') }}?v=3" defer></script>
 <script>
 // Offline cold-start (Sep 2026): the service worker keeps a validated copy of
@@ -52,7 +54,7 @@
     {{-- Offline banner (Sep 2026): cloud first, shop PC only when the net is
          gone. Shown only while a list on this screen is actually being served
          from the Local Core — never a standing "LAN mode" claim. --}}
-    <div x-show="tablesLocal || myOrdersLocal" x-cloak
+    <div x-show="tablesLocal || myOrdersLocal" x-cloak role="status"
          class="mb-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-900/30 dark:border-amber-700 px-3 py-2 text-xs font-bold text-amber-800 dark:text-amber-200">
         {{ __('pos.waiter_offline_banner') }}
     </div>
@@ -60,12 +62,13 @@
     @include('pos.partials.kot-status-banner')
 
     {{-- ── Header ─────────────────────────────────────────────────────────── --}}
-    <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+    <div class="flex items-center justify-between mb-4 flex-wrap gap-3 tn-waiter-mobile-heading">
         <div>
+            <p class="hidden tn-waiter-native-brand text-sm font-bold text-amber-900 dark:text-amber-200">TaxNest Waiter</p>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ __('pos.waiter_tablet') }}</h1>
             <p class="text-sm text-gray-500 dark:text-gray-400">{{ __('pos.waiter_tablet_subtitle') }}</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 tn-waiter-mobile-actions">
             {{-- Per-waiter style switch (owner, 5 Aug 2026): waiter apni marzi se
                  Saaf/Full chun sake — sirf ISI waiter ki screen badalti hai,
                  dukan ki setting ko haath nahi lagta. Waiter-only (403 on server). --}}
@@ -100,7 +103,7 @@
             @endif
             {{-- ZFC (29 Jul 2026): manual refresh — waiter phones keep this tab
                  open for days; this pulls the LATEST code with a cache-buster. --}}
-            <button @click="hardRefresh()" title="{{ __('pos.ti_refresh_app') }}" class="px-3 py-2 rounded-xl text-sm font-bold bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-teal-500 transition">
+            <button @click="hardRefresh()" title="{{ __('pos.ti_refresh_app') }}" aria-label="{{ __('pos.ti_refresh_app') }}" class="px-3 py-2 rounded-xl text-sm font-bold bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-teal-500 transition">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
             </button>
             <button data-video="waiter-my-orders" @click="openMyOrders()" class="relative px-4 py-2 rounded-xl text-sm font-bold bg-teal-600 hover:bg-teal-700 text-white transition">
@@ -133,7 +136,7 @@
             {{-- ── BUTTONS HOME (Task #340, Aug 2026): big tap targets for each
                  table + a Parcel button. Replaces the product grid on first load.
                  Tables are fetched eagerly on init and polled every 30 s. ──── --}}
-            <div x-show="buttonsView && !appendOrderId" class="space-y-2.5">
+            <div x-show="buttonsView && !appendOrderId" class="tn-waiter-tables space-y-2.5">
 
                 {{-- Loading state --}}
                 <div x-show="tablesLoading && tables.length === 0" class="text-center py-10 text-sm text-gray-400">
@@ -142,11 +145,12 @@
 
                 {{-- Occupied tables (running orders) — red, timer + count badge --}}
                 <template x-for="t in tablesOccupied()" :key="'bocc-' + t.id">
-                    <button @click="selectButtonTable(t)"
+                    <button @click="selectButtonTable(t)" :data-table-status="t.status"
                             class="w-full flex items-center justify-between rounded-2xl bg-red-50 dark:bg-red-900/20 border-2 border-red-300 dark:border-red-700 px-5 py-4 text-left transition active:scale-[.98]">
                         <span class="text-lg font-black text-red-700 dark:text-red-300"
                               x-text="'{{ __('pos.table_t_prefix2') }}' + t.table_number + ' · ' + t.floor"></span>
-                        <span class="flex items-center gap-3">
+                        <span class="flex items-center gap-3 tn-waiter-mobile-table-status">
+                            <span class="sm:hidden text-xs font-bold uppercase text-red-700 dark:text-red-300" x-text="t.status"></span>
                             <span x-show="elapsedSince(t.occupied_since)"
                                   class="text-sm font-bold text-red-400 dark:text-red-400"
                                   x-text="'⏱ ' + elapsedSince(t.occupied_since)"></span>
@@ -159,7 +163,7 @@
 
                 {{-- Free / reserved tables — green --}}
                 <template x-for="t in tablesAvailable()" :key="'bfree-' + t.id">
-                    <button @click="selectButtonTable(t)"
+                    <button @click="selectButtonTable(t)" :data-table-status="t.status"
                             class="w-full flex items-center justify-between rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 border-2 border-emerald-300 dark:border-emerald-700 px-5 py-4 text-left transition active:scale-[.98]">
                         <span class="text-lg font-black text-emerald-700 dark:text-emerald-300"
                               x-text="'{{ __('pos.table_t_prefix2') }}' + t.table_number + ' · ' + t.floor"></span>
@@ -270,7 +274,7 @@
                         <div x-show="suggestions.length === 0" class="px-4 py-3 text-sm text-gray-400">{{ __('pos.no_items_match') }}</div>
                     </div>
                 </div>
-                <div class="flex gap-2 overflow-x-auto pb-2 mb-2" x-show="categories.length > 1">
+                <div class="tn-waiter-categories flex gap-2 overflow-x-auto pb-2 mb-2" x-show="categories.length > 1">
                     <button @click="activeCategory = 'all'; filterProducts()" :class="activeCategory === 'all' ? 'bg-teal-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700'" class="px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition">{{ __('pos.all_word') }}</button>
                     <template x-for="c in categories" :key="c">
                         <button @click="activeCategory = c; filterProducts()" :class="activeCategory === c ? 'bg-teal-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700'" class="px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition" x-text="c"></button>
@@ -306,7 +310,7 @@
         </div>
 
         {{-- ── RIGHT: order panel (mobile = TOP, see issue #11 note above) ── --}}
-        <div class="order-1 lg:order-2 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-4 flex flex-col gap-3 h-fit lg:sticky lg:top-4">
+        <div class="tn-waiter-mobile-order order-1 lg:order-2 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-4 flex flex-col gap-3 h-fit lg:sticky lg:top-4">
             <h2 class="text-sm font-black uppercase tracking-wide text-gray-500 dark:text-gray-400" x-text="appendOrderId ? {{ Js::from(__('pos.new_items')) }} : {{ Js::from(__('pos.order_word')) }}"></h2>
 
             {{-- SADA MODE (owner, 4 Aug 2026): table SAB SE PEHLE — bada button
@@ -315,21 +319,24 @@
             <button data-video="waiter-choose-table" x-show="!appendOrderId && orderType === 'dine_in'" @click="openTables()"
                     class="w-full py-3 rounded-xl text-base font-black border-2 border-dashed transition"
                     :class="selectedTable ? 'border-teal-500 bg-teal-50 dark:bg-teal-900/20 text-teal-700 dark:text-teal-300' : 'border-amber-400 bg-amber-50 dark:bg-amber-900/15 text-amber-700 dark:text-amber-300'"
-                    x-text="selectedTable ? ({{ Js::from(__('pos.table_t_prefix2')) }} + selectedTable.table_number + ' · ' + selectedTable.floor) : {{ Js::from(__('pos.choose_table')) }}"></button>
+                    aria-haspopup="dialog" :aria-expanded="showTables">
+                <svg class="hidden tn-waiter-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l2 7H2l2-7Zm1 7-1 7m15-7 1 7M7 16h10"/></svg>
+                <span x-text="selectedTable ? ({{ Js::from(__('pos.table_t_prefix2')) }} + selectedTable.table_number + ' · ' + selectedTable.floor) : {{ Js::from(__('pos.choose_table')) }}"></span>
+            </button>
 
             {{-- Cart lines --}}
-            <div class="space-y-2 max-h-[32vh] overflow-y-auto" x-show="cart.length">
+            <div class="tn-waiter-lines space-y-2 max-h-[32vh] overflow-y-auto" x-show="cart.length">
                 <template x-for="(line, i) in cart" :key="line.uid">
                     <div class="waiter-cart-line rounded-xl border border-gray-200 dark:border-gray-700 p-2.5">
                         <div class="flex items-center justify-between gap-2">
                             <span class="text-sm font-bold text-gray-800 dark:text-gray-100 flex-1 leading-snug" x-text="line.name"></span>
-                            <button @click="cart.splice(i, 1)" class="w-7 h-7 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 flex items-center justify-center text-sm font-black">×</button>
+                            <button @click="cart.splice(i, 1)" :aria-label="{{ Js::from(__('pos.remove_item')) }} + ' · ' + line.name" class="tn-waiter-mobile-icon-button w-7 h-7 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 flex items-center justify-center text-sm font-black">×</button>
                         </div>
-                        <div class="flex items-center justify-between gap-2 mt-2">
+                        <div class="flex items-center justify-between gap-2 mt-2 tn-waiter-mobile-quantity">
                             <div class="flex items-center gap-1.5">
-                                <button @click="line.quantity = Math.max(1, line.quantity - 1)" class="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-black text-lg">−</button>
+                                <button @click="line.quantity = Math.max(1, line.quantity - 1)" :aria-label="'− ' + {{ Js::from(__('pos.qty')) }} + ' · ' + line.name" class="tn-waiter-mobile-icon-button w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-black text-lg">−</button>
                                 <span class="w-8 text-center text-base font-black text-gray-900 dark:text-white" x-text="line.quantity"></span>
-                                <button @click="line.quantity++" class="w-9 h-9 rounded-lg bg-teal-600 text-white font-black text-lg">+</button>
+                                <button @click="line.quantity++" :aria-label="'+ ' + {{ Js::from(__('pos.qty')) }} + ' · ' + line.name" class="tn-waiter-mobile-icon-button w-9 h-9 rounded-lg bg-teal-600 text-white font-black text-lg">+</button>
                             </div>
                             <div class="flex items-center gap-2">
                                 <button type="button"
@@ -354,7 +361,7 @@
             </div>
             <div x-show="!cart.length" class="text-center py-6 text-sm text-gray-400">{{ __('pos.tap_items_to_add') }}</div>
 
-            <div class="border-t border-gray-100 dark:border-gray-700 pt-3" x-show="cart.length">
+            <div class="tn-waiter-total border-t border-gray-100 dark:border-gray-700 pt-3" x-show="cart.length">
                 <div class="flex items-center justify-between">
                     {{-- ZFC issue #13: tax-inclusive shop => menu price is FINAL — one clean Total. --}}
                     <span class="text-sm font-bold text-gray-500 dark:text-gray-400">{{ ($taxInclusive ?? false) ? __('pos.total_word') : __('pos.total_before_tax') }}</span>
@@ -397,14 +404,14 @@
                          Ab wazeh ON/OFF: ON = solid red + ✓ badge, OFF = gray. Sale
                          screen ke priorityOrder jaisa hi flag → KDS badge + KOT
                          *** URGENT *** block khud chalte hain. --}}
-                    <button type="button" @click="priority = !priority"
+                    <button type="button" @click="priority = !priority" :aria-pressed="priority"
                             class="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-black border-2 transition"
                             :class="priority ? 'bg-red-600 border-red-600 text-white shadow-md' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400'">
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                         <span x-text="priority ? ('✓ ' + {{ Js::from(__('pos.rush_badge')) }}) : {{ Js::from(__('pos.rush_title')) }}"></span>
                     </button>
 
-                    <button type="button" @click="moreOpen = !moreOpen" title="{{ __('pos.ti_more_options') }}"
+                    <button type="button" @click="moreOpen = !moreOpen" :aria-expanded="moreOpen" title="{{ __('pos.ti_more_options') }}"
                             class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:border-teal-400 transition">
                         <span x-text="(moreOpen ? '▾ ' : '▸ ') + {{ Js::from(__('pos.waiter_more_label')) }}"></span>
                         {{-- Fold band ho tab bhi pata rahe ke andar kuch chuna hua hai --}}
@@ -448,23 +455,26 @@
                 </div>
             </template>
 
-            <button data-video="waiter-send-order" @click="send()" :disabled="sending || !cart.length"
+            <button data-video="waiter-send-order" @click="send()" :disabled="sending || (!cart.length && !pendingSend)"
                     class="w-full py-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-base font-black transition"
-                    x-text="sending ? {{ Js::from(__('pos.sending_ellipsis')) }} : (appendOrderId ? {{ Js::from(__('pos.add_items_to_order')) }} : {{ Js::from(__('pos.send_order')) }})"></button>
+                    :aria-busy="sending ? 'true' : 'false'">
+                <svg class="hidden tn-waiter-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16h18M5 16a7 7 0 1 1 14 0M10 5h4m-2 0v4M6 20h12"/></svg>
+                <span x-text="sending ? {{ Js::from(__('pos.sending_ellipsis')) }} : (appendOrderId ? {{ Js::from(__('pos.add_items_to_order')) }} : {{ Js::from(__('pos.send_order')) }})"></span>
+            </button>
         </div>
     </div>
 
     {{-- ── Table picker modal ─────────────────────────────────────────────── --}}
-    <div x-show="showTables" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div x-show="showTables" x-cloak role="dialog" aria-label="{{ __('pos.choose_table') }}" class="fixed inset-0 z-50 flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="showTables = false"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[80vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold">{{ __('pos.choose_table') }}</h3>
-                <button @click="showTables = false" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="showTables = false" class="tn-waiter-mobile-icon-button w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black" aria-label="{{ __('pos.close') }}">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4">
                 <div x-show="tablesLoading" class="text-center py-8 text-sm text-gray-400">{{ __('pos.loading_ellipsis') }}</div>
-                <div class="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                <div class="tn-waiter-table-grid grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                     <template x-for="t in tables" :key="t.id">
                         {{-- Occupied tiles (ZFC, 1 Aug 2026): ab tap-able — tap par us
                              table ka order KHALI table par SHIFT hota hai (cashier ke
@@ -473,11 +483,13 @@
                              order na bhi ho to action modal khul kar table ke maujooda
                              items READ-ONLY dikhata hai (counter/desktop ke orders bhi). --}}
                         <button data-video="waiter-table" @click="t.status === 'occupied' ? (tableActionFor = t) : pickTable(t)"
+                                :data-table-status="t.status"
+                                :aria-current="selectedTable && selectedTable.id === t.id ? 'true' : 'false'"
                                 :class="t.status === 'occupied' ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-500 dark:text-red-300' : (t.status === 'reserved' ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300' : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500')"
                                 class="rounded-xl border-2 p-3 text-center transition">
                             <span class="block text-base font-black" x-text="'T-' + t.table_number"></span>
                             <span class="block text-[10px] font-bold mt-0.5" x-text="t.floor + ' · ' + t.seats + {{ Js::from(__('pos.sfx_seats')) }}"></span>
-                            <span class="block text-[10px] font-bold uppercase mt-0.5" x-text="t.status"></span>
+                            <span class="tn-waiter-status block text-[10px] font-bold uppercase mt-0.5" x-text="t.status"></span>
                             {{-- Occupied timer (owner, 7 Aug 2026) — desktop picker
                                  parity: kitni der se table chal raha hai. --}}
                             <span x-show="t.status === 'occupied' && elapsedSince(t.occupied_since)" class="block text-[10px] font-bold mt-0.5 text-red-500 dark:text-red-300" x-text="'⏱ ' + elapsedSince(t.occupied_since)"></span>
@@ -500,12 +512,12 @@
          ZFC 6 Aug 2026: upar READ-ONLY preview — table ke saare active orders ke
          items (counter/desktop ke lagaye bhi) taake waiter ko pata ho table par
          kya chal raha hai. Add/Shift buttons sirf HELD order par (pehle jaisa). --}}
-    <div x-show="tableActionFor" x-cloak class="fixed inset-0 z-[60] flex items-center justify-center p-4">
+    <div x-show="tableActionFor" x-cloak class="fixed inset-0 z-[60] flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="tableActionFor = null"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm max-h-[80vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold" x-text="tableActionFor ? ('T-' + tableActionFor.table_number + (tableActionFor.order_number ? ' — ' + tableActionFor.order_number : '')) : ''"></h3>
-                <button @click="tableActionFor = null" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="tableActionFor = null" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black" aria-label="{{ __('pos.close') }}">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4 space-y-2.5">
                 <template x-if="tableActionFor && (tableActionFor.orders_preview || []).length > 0">
@@ -544,12 +556,12 @@
     </div>
 
     {{-- ── My Orders modal ────────────────────────────────────────────────── --}}
-    <div x-show="showMyOrders" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div x-show="showMyOrders" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="showMyOrders = false"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-xl max-h-[80vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold">{{ __('pos.my_open_orders') }}</h3>
-                <button @click="showMyOrders = false" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="showMyOrders = false" class="tn-waiter-mobile-icon-button w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black" aria-label="{{ __('pos.close') }}">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4 space-y-3">
                 <div x-show="myOrdersLoading" class="text-center py-8 text-sm text-gray-400">{{ __('pos.loading_ellipsis') }}</div>
@@ -572,7 +584,7 @@
                         <div class="mt-1.5 text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
                             <template x-for="(it, ix) in o.items" :key="ix"><span><span x-text="it.quantity + '× ' + it.name"></span><span x-show="ix < o.items.length - 1"> · </span></span></template>
                         </div>
-                        <div class="mt-2.5 flex items-center gap-2">
+                        <div class="mt-2.5 flex items-center gap-2 tn-waiter-mobile-actions">
                             {{-- Task 626: takeaway OFF = parcel (non-dine-in) orders par
                                  waiter ka Add Items rasta bhi band — order dikh jata hai
                                  (status/settle cashier side), append nahi hota. --}}
@@ -599,7 +611,7 @@
 
     {{-- ── Waiter self-cancel confirm (Task 412): KOT-warning wali cashier-modal
          jaisi tasdeeq — waiter apna un-settled order cancel kare. ───────────── --}}
-    <div x-show="cancelAsk" x-cloak class="fixed inset-0 z-[70] flex items-center justify-center p-4">
+    <div x-show="cancelAsk" x-cloak class="fixed inset-0 z-[70] flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="if (!cancelBusy) cancelAsk = null"></div>
         <template x-if="cancelAsk">
             <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">
@@ -637,12 +649,12 @@
          truth), is liye nayi theme add karte hi yahan khud aa jayegi. Sirf ISI
          waiter ki screen badalti hai (server 403 for non-waiters). ─────────── --}}
     @if($waiterIsWaiterRole)
-    <div x-show="showThemeTab" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div x-show="showThemeTab" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="showThemeTab = false"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold">{{ __('pos.waiter_theme_pick_title') }}</h3>
-                <button @click="showThemeTab = false" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="showThemeTab = false" class="tn-waiter-mobile-icon-button w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black" aria-label="{{ __('pos.close') }}">×</button>
             </div>
             <div class="p-4 space-y-2.5">
                 <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">{{ __('pos.ti_waiter_style') }}</p>
@@ -663,12 +675,12 @@
     {{-- ── Multi-order shift: order-selection step (Task 104, Aug 2026) ──────
          Table par 1 se zyada HELD orders → pehle waiter chune kaunsa order
          shift hoga (order number + items count), phir shift modal. --}}
-    <div x-show="shiftPickFor" x-cloak class="fixed inset-0 z-[60] flex items-center justify-center p-4">
+    <div x-show="shiftPickFor" x-cloak class="fixed inset-0 z-[60] flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="shiftPickFor = null"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-xs max-h-[70vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-amber-500 flex items-center justify-between">
                 <h3 class="text-white font-bold" x-text="shiftPickFor ? ('T-' + shiftPickFor.table_number + ' — ' + {{ Js::from(__('pos.which_order_shift_q')) }}) : ''"></h3>
-                <button @click="shiftPickFor = null" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="shiftPickFor = null" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black" aria-label="{{ __('pos.close') }}">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4 space-y-2.5">
                 <template x-for="o in (shiftPickFor ? shiftPickFor.held_orders : [])" :key="'shiftpick' + o.id">
@@ -684,12 +696,12 @@
     {{-- ── Multi-order Add Items: order-selection step (Task 108, Aug 2026) ──
          Table par 1 se zyada HELD orders → waiter chune items KIS order mein
          jayein (order number + items count), phir wohi append flow. --}}
-    <div x-show="appendPickFor" x-cloak class="fixed inset-0 z-[60] flex items-center justify-center p-4">
+    <div x-show="appendPickFor" x-cloak class="fixed inset-0 z-[60] flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="appendPickFor = null"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-xs max-h-[70vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold" x-text="appendPickFor ? ('T-' + appendPickFor.table_number + ' — ' + {{ Js::from(__('pos.which_order_add_q')) }}) : ''"></h3>
-                <button @click="appendPickFor = null" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="appendPickFor = null" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black" aria-label="{{ __('pos.close') }}">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4 space-y-2.5">
                 <template x-for="o in (appendPickFor ? appendPickFor.held_orders : [])" :key="'appendpick' + o.id">
@@ -705,18 +717,18 @@
     {{-- ── Table Shift modal (owner batch, 26 Jul 2026) ───────────────────────
          Waiter apna held dine-in order KHALI table par shift kare. Timer
          continue, KOT dobara nahi. Race-safe server-side. --}}
-    <div x-show="shiftFor" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div x-show="shiftFor" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 tn-waiter-mobile-dialog">
         <div class="absolute inset-0 bg-black/60" @click="if (!shiftBusy) shiftFor = null"></div>
         <div class="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-xl max-h-[80vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 bg-teal-600 flex items-center justify-between">
                 <h3 class="text-white font-bold" x-text="shiftFor ? (shiftFor.order_number + {{ Js::from(__('pos.pick_new_table_suffix')) }}) : ''"></h3>
-                <button @click="shiftFor = null" :disabled="shiftBusy" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black">×</button>
+                <button @click="shiftFor = null" :disabled="shiftBusy" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 text-white font-black" aria-label="{{ __('pos.close') }}">×</button>
             </div>
             <div class="flex-1 overflow-y-auto p-4">
                 <p class="text-[11px] text-gray-500 dark:text-gray-400 mb-3">{{ __('pos.only_empty_tables_hint') }}</p>
                 <div x-show="shiftTablesLoading" class="text-center py-8 text-sm text-gray-400">{{ __('pos.loading_ellipsis') }}</div>
                 <div x-show="!shiftTablesLoading && shiftFreeTables().length === 0" class="text-center py-8 text-sm text-gray-400">{{ __('pos.no_empty_table_dot') }}</div>
-                <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                <div class="tn-waiter-table-grid grid grid-cols-3 sm:grid-cols-4 gap-2">
                     <template x-for="t in shiftFreeTables()" :key="'shift' + t.id">
                         <button @click="doShift(t)" :disabled="shiftBusy" class="rounded-xl border-2 p-3 text-center transition bg-emerald-50 dark:bg-emerald-900/20 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500 disabled:opacity-40">
                             <span class="block text-base font-black" x-text="'T-' + t.table_number"></span>
@@ -729,7 +741,7 @@
     </div>
 
     {{-- ── Toast ──────────────────────────────────────────────────────────── --}}
-    <div x-show="toast" x-cloak x-transition class="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] px-5 py-3 rounded-xl text-sm font-bold text-white"
+    <div x-show="toast" x-cloak x-transition role="status" aria-live="polite" class="tn-waiter-feedback fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] px-5 py-3 rounded-xl text-sm font-bold text-white"
          :class="toastType === 'error' ? 'bg-red-600' : 'bg-teal-600'" x-text="toast"></div>
 </div>
 
@@ -784,6 +796,8 @@ function waiterApp() {
         priority: false,
         cashierId: '',
         sending: false,
+        pendingSend: null,
+        reviewSentEdits: false,
         // Task 1010: one UUID per new punch. It stays set after a timeout or
         // network error so the next tap replays the same server-side attempt
         // instead of creating a twin held order/KOT.
@@ -940,13 +954,17 @@ function waiterApp() {
                 if (data.v && this.appVersion !== 'unknown' && data.v !== this.appVersion) {
                     // Cart mein items hain => sirf banner (order zaya na ho);
                     // khali app => khud hi refresh.
-                    if (this.cart.length === 0 && !this.sending) { this.hardRefresh(); }
+                    if (this.cart.length === 0 && !this.sending && !this.pendingSend) { this.hardRefresh(); }
                     else { this.updateAvailable = true; }
                 }
             } catch (e) { /* offline / network blip — agli dafa sahi */ }
         },
 
         hardRefresh() {
+            if (this.pendingSend || this.sending) {
+                this.showToast('Resolve the pending order before refreshing.', 'error');
+                return;
+            }
             // Cache-buster query — SW skip-list + fresh URL = guaranteed new code.
             const u = new URL(window.location.href);
             u.searchParams.set('_r', Date.now());
@@ -1437,86 +1455,129 @@ function waiterApp() {
         },
 
         async send() {
-            if (this.sending || !this.cart.length) return;
-            // Table-required guard (owner, 9 Aug 2026): a dine-in punch without a
-            // table printed a KOT at a live shop. Server enforces the same rule;
-            // this guard just opens the table picker instead of wasting a round-trip.
-            if (!this.appendOrderId && this.orderType === 'dine_in' && !this.selectedTable && {{ ($tablesOn ?? false) ? 'true' : 'false' }}) {
-                this.showToast(@js(__('pos.dine_in_table_required')), 'error');
-                this.openTables();
-                return;
+            if (this.sending || (!this.cart.length && !this.pendingSend)) return;
+            if (this.reviewSentEdits) {
+                if (!window.confirm('The original order was accepted. Check My Orders before sending changed lines as NEW items. Continue?')) return;
+                this.reviewSentEdits = false;
             }
+            // A retry resolves the previous punch, never a new body under its UUID.
+            if (this.pendingSend) {
+                if (this.pendingSend.state !== this._sendState() && !window.confirm('The last order is unconfirmed. Retry that original order only? Later changes will stay in the cart.')) return;
+            } else {
+                // Table-required guard (owner, 9 Aug 2026): a dine-in punch without a
+                // table printed a KOT at a live shop. Server enforces the same rule;
+                // this guard just opens the table picker instead of wasting a round-trip.
+                if (!this.appendOrderId && this.orderType === 'dine_in' && !this.selectedTable && {{ ($tablesOn ?? false) ? 'true' : 'false' }}) {
+                    this.showToast(@js(__('pos.dine_in_table_required')), 'error');
+                    this.openTables();
+                    return;
+                }
+                if (!this.appendOrderId && !this.holdAttemptUuid) {
+                    this.holdAttemptUuid = this._newHoldUuid();
+                }
+                if (this.appendOrderId && !this.appendAttemptUuid) {
+                    this.appendAttemptUuid = this._newHoldUuid();
+                }
+                const items = this.cart.map(l => ({
+                    name: l.name, quantity: l.quantity, unit_price: l.unit_price,
+                    item_id: l.item_id, special_notes: l.special_notes || null,
+                    is_tax_exempt: !!l.is_tax_exempt,
+                }));
+                const url = this.appendOrderId
+                    ? '/pos/waiter/orders/' + this.appendOrderId + '/items'
+                    : '/pos/waiter/orders';
+                const body = this.appendOrderId ? { items, append_uuid: this.appendAttemptUuid } : {
+                    items,
+                    cashier_id: this.cashierId || null,
+                    order_type: this.orderType,
+                    table_id: this.orderType === 'dine_in' ? (this.selectedTable?.id || null) : null,
+                    customer_name: this.customerName || null,
+                    customer_phone: this.customerPhone || null,
+                    kitchen_notes: this.kitchenNotes || null,
+                    priority: this.priority,
+                    tax_rate_basis_points: Math.round(Number(this.cashTaxRate || 0) * 100),
+                    tax_inclusive: {{ ($taxInclusive ?? false) ? 'true' : 'false' }},
+                    tax_menu_rate_basis_points: {{ isset($taxMenuRate) && $taxMenuRate !== null ? (int) round((float) $taxMenuRate * 100) : 'null' }},
+                    hold_uuid: this.holdAttemptUuid,
+                };
+                this.pendingSend = {
+                    url, body, append: this.appendOrderId,
+                    tableLabel: this.selectedTable?.table_number ?? null,
+                    lines: this.cart.slice(), state: this._sendState(),
+                };
+            }
+            const attempt = this.pendingSend;
             this.sending = true;
-            if (!this.appendOrderId && !this.holdAttemptUuid) {
-                this.holdAttemptUuid = this._newHoldUuid();
-            }
-            if (this.appendOrderId && !this.appendAttemptUuid) {
-                this.appendAttemptUuid = this._newHoldUuid();
-            }
-            const items = this.cart.map(l => ({
-                name: l.name, quantity: l.quantity, unit_price: l.unit_price,
-                item_id: l.item_id, special_notes: l.special_notes || null,
-                is_tax_exempt: !!l.is_tax_exempt,
-            }));
-            const url = this.appendOrderId
-                ? '/pos/waiter/orders/' + this.appendOrderId + '/items'
-                : '/pos/waiter/orders';
-            const body = this.appendOrderId ? { items, append_uuid: this.appendAttemptUuid } : {
-                items,
-                cashier_id: this.cashierId || null,
-                order_type: this.orderType,
-                table_id: this.orderType === 'dine_in' ? (this.selectedTable?.id || null) : null,
-                customer_name: this.customerName || null,
-                customer_phone: this.customerPhone || null,
-                kitchen_notes: this.kitchenNotes || null,
-                priority: this.priority,
-                tax_rate_basis_points: Math.round(Number(this.cashTaxRate || 0) * 100),
-                tax_inclusive: {{ ($taxInclusive ?? false) ? 'true' : 'false' }},
-                tax_menu_rate_basis_points: {{ isset($taxMenuRate) && $taxMenuRate !== null ? (int) round((float) $taxMenuRate * 100) : 'null' }},
-                hold_uuid: this.holdAttemptUuid,
-            };
             try {
-                const res = await this._fetchWithTimeout(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                    body: JSON.stringify(body),
-                });
-                const data = await res.json().catch(() => null);
-                if (!res.ok || !data || !data.success) {
-                    this.showToast((data && data.message) || (@js(__('pos.failed_http_prefix')) + res.status + ')'), 'error');
-                } else {
-                    this.showToast(data.message || @js(__('pos.sent_excl')), 'success');
-                    this._afterOrderSent();
-                }
-            } catch (e) {
+                let res;
                 try {
-                    // Cloud remains first. Only a real network failure reaches
-                    // this native, pinned-TLS Local Core fallback.
+                    res = await this._fetchWithTimeout(attempt.url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                        body: JSON.stringify(attempt.body),
+                    });
+                } catch (networkError) {
                     const local = window.TaxNestWaiterLocalCore &&
-                        window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {
-                            // Offline KOT rides inside the hold (shop PC prints it and
-                            // acks; cloud holds its slip back). Baked flag = silent KOT configured.
-                            kot: this._offlineKot,
-                            waiterName: this._waiterName,
-                            tableLabel: this.selectedTable ? this.selectedTable.table_number : null,
+                        await window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {
+                            kot: this._offlineKot, waiterName: this._waiterName, tableLabel: attempt.tableLabel,
                         });
-                    if (!local || !local.ok) throw e;
-                    this.showToast(local.kot_queued ? @js(__('pos.waiter_local_order_kot')) : @js(__('pos.waiter_local_order_saved')), 'success');
-                    // Same reset as the cloud path: a shop-PC order must not leak
-                    // its customer/note/priority into the next order.
+                    if (!local?.ok) throw networkError;
                     this._afterOrderSent();
+                    this.showToast(local.kot_queued ? @js(__('pos.waiter_local_order_kot')) : @js(__('pos.waiter_local_order_saved')), 'success');
                     this.reloadTablesQuiet();
-                } catch (localError) {
-                    this.showToast(@js(__('pos.network_error_try_again')), 'error');
+                    return;
                 }
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data?.success) {
+                    if (data && [403, 422].includes(res.status)) {
+                        this.pendingSend = null;
+                        this.holdAttemptUuid = this.appendAttemptUuid = null;
+                    }
+                    this.showToast((data && data.message) || (@js(__('pos.failed_http_prefix')) + res.status + ')'), 'error');
+                    return;
+                }
+                this._afterOrderSent();
+                this.showToast(data.message || @js(__('pos.sent_excl')), 'success');
+            } catch (e) {
+                this.showToast(@js(__('pos.network_error_try_again')), 'error');
+            } finally {
+                this.sending = false;
             }
-            this.sending = false;
+        },
+        _sendState() {
+            return JSON.stringify([this.cart, this.selectedTable?.id, this.appendOrderId, this.orderType,
+                this.customerName, this.customerPhone, this.kitchenNotes, this.priority, this.cashierId]);
         },
 
         // ONE post-send reset for BOTH acceptance paths (cloud and shop-PC
         // Local Core fallback). Every order-scoped field the send body reads
         // is cleared here; the cashier choice stays for the whole day on purpose.
         _afterOrderSent() {
+            const sent = this.pendingSend;
+            this.pendingSend = null;
+            if (sent && (sent.state !== this._sendState() || sent.lines.some((line, i) => line !== this.cart[i]))) {
+                // Retire only quantities actually accepted on the original rows.
+                // A replaced cart or a new table/append selection belongs to the waiter.
+                this.cart = this.cart.filter(line => {
+                    const index = sent.lines.indexOf(line);
+                    if (index < 0) return true;
+                    const original = sent.body.items[index];
+                    if (line.quantity < original.quantity || (line.special_notes || null) !== original.special_notes ||
+                        line.item_id !== original.item_id || line.unit_price !== original.unit_price) {
+                        this.reviewSentEdits = true;
+                        return true;
+                    }
+                    const qty = line.quantity - original.quantity;
+                    if (qty <= 0) return false;
+                    line.quantity = qty;
+                    return true;
+                });
+                this.holdAttemptUuid = this.appendAttemptUuid = null;
+                this.loadMyOrders();
+                this.loadKotAttention();
+                this.reloadTablesQuiet();
+                return;
+            }
             this.cart = [];
             this.customerName = ''; this.customerPhone = ''; this.kitchenNotes = '';
             this.selectedTable = null;

@@ -128,12 +128,23 @@ final class HrReviewedTerminals
                 ->where('id', $terminalId)->exists(), 404);
         }
 
-        $evidence = DB::table('hr_terminal_attendance_evidence')
-            ->where('organization_id', $organizationId)
-            ->when($terminalId !== null, fn ($query) => $query->where('terminal_id', $terminalId))
-            ->when($beforeId !== null, fn ($query) => $query->where('id', '<', $beforeId))
-            ->orderByDesc('id')->limit($limit + 1)
-            ->get(['id', 'terminal_id', 'employee_id', 'action', 'occurred_at_utc', 'recorded_at_utc']);
+        // These retained IDs have no composite foreign keys. Check their original
+        // workspace and mapping before paginating, including on the unfiltered page.
+        // Revoking a terminal or binding must not discard valid historical evidence.
+        $evidence = DB::table('hr_terminal_attendance_evidence as e')
+            ->join('hr_reviewed_terminals as t', 't.id', '=', 'e.terminal_id')
+            ->join('hr_terminal_employee_bindings as b', 'b.id', '=', 'e.binding_id')
+            ->join('hr_employees as h', 'h.id', '=', 'e.employee_id')
+            ->where('e.organization_id', $organizationId)
+            ->whereColumn('t.organization_id', 'e.organization_id')
+            ->whereColumn('b.organization_id', 'e.organization_id')
+            ->whereColumn('h.organization_id', 'e.organization_id')
+            ->whereColumn('b.terminal_id', 'e.terminal_id')
+            ->whereColumn('b.employee_id', 'e.employee_id')
+            ->when($terminalId !== null, fn ($query) => $query->where('e.terminal_id', $terminalId))
+            ->when($beforeId !== null, fn ($query) => $query->where('e.id', '<', $beforeId))
+            ->orderByDesc('e.id')->limit($limit + 1)
+            ->get(['e.id', 'e.terminal_id', 'e.employee_id', 'e.action', 'e.occurred_at_utc', 'e.recorded_at_utc']);
         $rows = $evidence->take($limit)->map(static fn ($row): array => [
             'id' => (int) $row->id,
             'terminal_id' => (int) $row->terminal_id,

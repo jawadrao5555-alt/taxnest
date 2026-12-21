@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Default locale = Urdu (rider audience); values-en carries English. -->
 <resources>
-    <string name="app_name">TaxNest Rider</string>
-    <string name="login_title">رائیڈر لاگ ان</string>
+    <string name="app_name" translatable="false">TaxNest Rider</string>
+    <string name="login_title" translatable="false">@string/app_name</string>
     <string name="login_hint">وہی ای میل اور پاس ورڈ جو دکان کے ایڈمن نے بنایا ہے</string>
     <string name="email">ای میل</string>
     <string name="password">پاس ورڈ</string>
@@ -41,8 +41,8 @@
     <string name="assigned_mins_ago">%1$d منٹ پہلے اسائن ہوا</string>
     <string name="assigned_just_now">ابھی اسائن ہوا</string>
     <string name="amount_fmt">روپے %1$s</string>
-    <string name="phone_prefix">📞 %1$s</string>
-    <string name="address_prefix">📍 %1$s</string>
+    <string name="phone_prefix">کال کریں · \u2066%1$s\u2069</string>
+    <string name="address_prefix">پتہ · %1$s</string>
     <string name="unknown_customer">نامعلوم گاہک</string>
     <string name="no_dialer">فون ایپ نہیں ملی</string>
     <string name="no_maps">نقشہ ایپ نہیں ملی</string>
@@ -51,7 +51,7 @@
     <string name="pm_online">آن لائن</string>
 
     <!-- Delivered button (v1.6.0, Task #1160) -->
-    <string name="delivered_btn">✓ ڈیلیور ہو گیا</string>
+    <string name="delivered_btn">ڈیلیوری کی تفصیل دیکھیں</string>
     <string name="delivered_confirm_title">ڈیلیوری کی تصدیق</string>
     <string name="delivered_confirm_msg">کیا یہ آرڈر گاہک کو دے دیا گیا ہے؟\n\n%1$s</string>
     <string name="delivered_yes">جی ہاں، ڈیلیور ہو گیا</string>
@@ -112,7 +112,7 @@
     <string name="autostart_btn">آٹو اسٹارٹ</string>
 
     <!-- Navigation + destination (Task #1508) -->
-    <string name="navigate_btn">🗺 نیویگیشن شروع کریں</string>
+    <string name="navigate_btn">راستہ دیکھیں</string>
     <string name="navigate_no_maps">گوگل میپس نہیں ملا — میپس ایپ انسٹال کریں</string>
 
     <!-- Proximity chip (Task #1508) -->
@@ -130,14 +130,26 @@
 
     <!-- Delivery confirmation dialog (Task #1508) — extended with place type -->
     <string name="confirm_place_title">جگہ کی قسم چنیں</string>
-    <string name="confirm_place_home">🏠 گھر</string>
-    <string name="confirm_place_business">🏢 دکان / دفتر</string>
-    <string name="confirm_place_other">📦 دوسری جگہ</string>
+    <string name="confirm_place_home">گھر</string>
+    <string name="confirm_place_business">دکان / دفتر</string>
+    <string name="confirm_place_other">دوسری جگہ</string>
     <string name="confirm_label_hint">جگہ کا نام (اختیاری، مثلاً: گیٹ نمبر ۲)</string>
     <string name="confirm_label_too_long">نام زیادہ سے زیادہ ۸۰ حروف کا ہونا چاہیے</string>
     <string name="delivered_queued">انٹرنیٹ نہیں — ڈیلیوری محفوظ کر لی گئی، بھیجی جائے گی</string>
+    <string name="delivery_retry_gps">تازہ لوکیشن سے تصدیق کریں</string>
+    <string name="delivery_waiting_sync">سنک کا انتظار ہے</string>
+    <string name="delivery_gps_rejected">لوکیشن قبول نہیں ہوئی</string>
+    <string name="delivery_saved_amount">محفوظ شدہ وصولی: %1$s روپے</string>
+    <string name="delivery_gps_review">ڈیلیوری کی اصل تفصیل محفوظ ہے۔ دوبارہ رقم وصول نہ کریں۔ سامان حوالے کرنے کے بعد اسی پتے پر تازہ لوکیشن سے تصدیق کریں۔</string>
+    <string name="delivery_retry_duty">تازہ لوکیشن سے تصدیق کے لیے پہلے ڈیوٹی شروع کریں۔ ڈیلیوری کی تفصیل محفوظ ہے۔</string>
     <string name="delivery_gps_waiting">تازہ اور درست جی پی ایس لوکیشن کا انتظار ہے۔ یہ اسکرین کھلی رکھیں اور دوبارہ کوشش کریں۔</string>
     <string name="delivery_too_far">آپ ابھی محفوظ ڈیلیوری جگہ کے کافی قریب نہیں ہیں۔</string>
-    <string name="delivery_cash_received">Full amount received, or 0 for full credit (PKR)</string>
-    <string name="delivery_cash_invalid">Enter the full delivery amount received, or 0 for full credit. Partial delivery payments are not supported.</string>
+    <string name="delivery_cash_received">وصول شدہ رقم (روپے)</string>
+    <string name="delivery_cash_invalid">پوری رقم درج کریں یا مکمل ادھار کے لیے 0 لکھیں۔ جزوی ادائیگی ممکن نہیں۔</string>
+    <string name="delivery_cash_due">وصول کی جانے والی رقم</string>
+    <string name="delivery_collection">ڈیلیوری کی رقم</string>
+    <string name="delivery_no_cash">نقد رقم نہ لیں</string>
+    <string name="delivery_amount_unavailable">رقم دستیاب نہیں</string>
+    <string name="delivery_cash_hint">وصول شدہ رقم (روپے)\nپوری رقم درج کریں یا مکمل ادھار کے لیے 0 لکھیں۔</string>
+    <string name="delivery_collection_pending">نئی تصدیق محفوظ نہیں ہوئی۔ زیر التوا وصولی چیک کریں اور دوبارہ کوشش سے پہلے انٹرنیٹ سے جڑیں۔</string>
 </resources>

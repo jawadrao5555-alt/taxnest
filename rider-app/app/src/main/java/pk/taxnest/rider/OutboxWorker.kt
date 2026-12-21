@@ -23,11 +23,11 @@ class OutboxWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
 
     override fun doWork(): Result {
         val c = applicationContext
-        if (Prefs.token(c) == null) return Result.success() // logged out — quiet no-op
+        val token = Prefs.token(c) ?: return Result.success() // logged out — quiet no-op
         OutboxDrain.drainBlocking(c)
         // If there are still entries left (transient failures), ask WorkManager
         // to retry with back-off.
-        return if (DeliveryOutbox.size(c) > 0) Result.retry()
+        return if (DeliveryOutbox.retryable(c, token).length() > 0) Result.retry()
         else Result.success()
     }
 

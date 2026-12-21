@@ -11,13 +11,15 @@ const layout = fs.readFileSync(path.join(root, 'resources/views/pos/waiter.blade
 assert.ok(asset.includes('TAXNEST_LOCAL_CORE_WAITER_FALLBACK_V2_ATOMIC_HOLD'));
 assert.ok(!/type:\s*['"]order\.(open|line\.add|line\.consume)['"]/.test(asset),
     'production waiter fallback must not retain sequential order mutations');
-assert.ok(layout.includes("window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {"));
-assert.ok(layout.indexOf("this._fetchWithTimeout(url") <
-    layout.indexOf("window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {"),
+assert.ok(layout.includes("window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {"));
+assert.ok(layout.includes("this._fetchWithTimeout(attempt.url"));
+assert.ok(layout.indexOf("this._fetchWithTimeout(attempt.url") <
+    layout.indexOf("window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {"),
     'cloud request remains first');
-const fallbackAt = layout.indexOf('window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {');
-assert.ok(layout.indexOf('if (!local || !local.ok)', fallbackAt) <
-    layout.indexOf('this.cart = [];', fallbackAt), 'cart clears only after durable acceptance');
+const fallbackAt = layout.indexOf('window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {');
+const acceptedAt = layout.indexOf('if (!local?.ok) throw networkError;', fallbackAt);
+assert.ok(acceptedAt > fallbackAt && acceptedAt < layout.indexOf('this._afterOrderSent();', fallbackAt),
+    'cart clears only after durable acceptance');
 
 let commands = [];
 const state = { catalog: {

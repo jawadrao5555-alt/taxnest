@@ -197,14 +197,14 @@ class TrackingService : Service(), LocationListener {
             if (lastLat == null) {
                 val seed = try { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) } catch (e: Exception) { null }
                     ?: try { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) } catch (e: Exception) { null }
-                if (seed != null) {
+                if (seed != null && seed.time > 0L && seed.time <= System.currentTimeMillis()) {
                     lastLat = seed.latitude
                     lastLng = seed.longitude
                     lastAcc = if (seed.hasAccuracy()) seed.accuracy.toInt() else null
                     latestFix = LatestFix(
                         seed.latitude, seed.longitude,
                         if (seed.hasAccuracy()) seed.accuracy else null,
-                        seed.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        seed.time
                     )
                 }
             }
@@ -215,6 +215,8 @@ class TrackingService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        // Never stamp an undated or future fix as fresh delivery evidence.
+        if (location.time <= 0L || location.time > System.currentTimeMillis()) return
         // Network-provider fixes with terrible accuracy are noise — skip.
         if (location.hasAccuracy() && location.accuracy > 150f) return
         lastLat = location.latitude
@@ -224,7 +226,7 @@ class TrackingService : Service(), LocationListener {
         latestFix = LatestFix(
             location.latitude, location.longitude,
             if (location.hasAccuracy()) location.accuracy else null,
-            location.time.takeIf { it > 0L } ?: lastPointAt
+            location.time
         )
         PointQueue.add(
             this, location.latitude, location.longitude, lastAcc, batteryPct(), latestFix!!.capturedAtMs

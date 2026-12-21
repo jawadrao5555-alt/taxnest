@@ -118,6 +118,34 @@ final class HrProvisioningController extends Controller
         return redirect()->route('admin.hr.members.index', compact('organization'))->with('status', 'Workspace membership updated.');
     }
 
+    public function changeStatus(Request $request, int $organization)
+    {
+        $admin = AdminUser::requireSuperAdministrator();
+        $data = $request->validate(['status' => ['required', 'in:active,suspended']]);
+
+        DB::transaction(function () use ($organization, $data, $admin) {
+            $workspace = HrOrganization::query()->lockForUpdate()->findOrFail($organization);
+            if ($workspace->status === $data['status']) {
+                return;
+            }
+
+            if (!in_array($workspace->status, ['active', 'suspended'], true)) {
+                throw ValidationException::withMessages(['status' => 'Only active or suspended workspaces can be changed here.']);
+            }
+            $previous = $workspace->status;
+            $workspace->update(['status' => $data['status']]);
+            AdminAuditLog::log(
+                $admin->id,
+                $data['status'] === 'active' ? 'hr_workspace_reactivated' : 'hr_workspace_suspended',
+                'HrOrganization',
+                $workspace->id,
+                ['previous_status' => $previous, 'status' => $data['status']],
+            );
+        }, 3);
+
+        return redirect()->route('admin.hr.index')->with('success', 'HR workspace status updated.');
+    }
+
     private function activeUser(int $id, string $field = 'user_id'): User
     {
         $user = User::query()->whereKey($id)->where('is_active', true)->lockForUpdate()->first();

@@ -53,7 +53,7 @@ test('Rider push is a private refresh hint; resumed refresh coalesces and guards
   assert.match(push, /Intent\(ACTION_DELIVERIES_CHANGED\).setPackage\(c.packageName\)/);
   assert.match(main, /ContextCompat.RECEIVER_NOT_EXPORTED/);
   assert.match(main, /if \(refreshInFlight\) \{\s*refreshPending = true/);
-  assert.match(main, /applyMePayload\(body, token\)/);
+  assert.match(main, /val observed = DeliveryOutbox\.observed\(this, token\)[\s\S]*ApiClient\.get\("\/me", token\)[\s\S]*applyMePayload\(body, token, observed\)/);
   assert.match(main, /expectedToken\) return@runOnUiThread/);
   assert.match(main, /OutboxDrain.drainBlocking\(this@MainActivity\)\s*refreshMe\(\)/);
 });

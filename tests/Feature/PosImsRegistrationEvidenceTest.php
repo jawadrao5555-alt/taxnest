@@ -341,6 +341,30 @@ class PosImsRegistrationEvidenceTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_fee_preview_requires_the_binding_before_review_and_a_prospective_window(): void
+    {
+        $this->enableRevocations();
+        Http::fake();
+        $window = ['effective_until_utc' => '2026-12-06 00:00:00'];
+        $this->record($this->binding(), Evidence::TIER1_POS_FEE, false,
+            ['reviewed_at_utc' => '2026-12-01 08:59:59'] + $window);
+        $this->record($this->binding(1, '203987'), Evidence::TIER1_POS_FEE, true,
+            ['reviewed_at_utc' => '2026-12-03 00:00:01'] + $window);
+        $this->record($this->binding(1, '203988'), Evidence::TIER1_POS_FEE, false, [
+            'reviewed_at_utc' => '2026-12-01 09:00:00',
+            'effective_from_utc' => '2026-12-01 09:00:00',
+        ] + $window);
+
+        // Imported history remains readable even where a new proposal must be unknown.
+        $this->assertFalse($this->read()[Evidence::TIER1_POS_FEE]);
+        $this->assertTrue($this->read(pos: '203987')[Evidence::TIER1_POS_FEE]);
+        $this->assertNull($this->feePreview());
+        $this->assertNull($this->feePreview(pos: '203987'));
+        $this->assertSame(0, $this->feePreview(pos: '203988', at: '2026-12-01T09:00:00Z')?->proposedRupees);
+        $this->assertSame(3, DB::table('pos_ims_registration_facts')->count());
+        Http::assertNothingSent();
+    }
+
     public function test_rollback_refuses_to_remove_existing_review_evidence(): void
     {
         $this->binding();

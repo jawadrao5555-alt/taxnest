@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "7d04553bc18f46d836ffc5da867434e6dc6ba927",
-  "reason": "Read-only Super Admin review checks only. Defer customer announcements and preserve the existing Digital Invoice draft and read state."
+  "base": "dc5806e89252d37f075e7c11643367561d7d461a",
+  "reason": "Defer mobile, counter, reporting, fee and Super Admin review announcements. Keep the Digital Invoice draft for owner review. Preserve customer read state and existing receipts. No outlet activation or APK publication."
 }

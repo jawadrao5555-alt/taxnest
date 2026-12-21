@@ -898,6 +898,43 @@ class InvoiceBulkImportTest extends TestCase
         $this->assertSame(2, Invoice::withoutGlobalScopes()->count());
     }
 
+    public function test_excel_csv_bom_does_not_hide_the_first_number_column_or_merge_two_sales(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'numbered-csv');
+        try {
+            foreach ([',', ';', "\t"] as $sep) {
+                $header = "\xEF\xBB\xBF" . '"company_invoice_number"' . $sep
+                    . implode($sep, InvoiceImportService::REQUIRED_COLUMNS);
+                $line = str_replace(',', $sep, ',Buyer X,,,Addr 9,Punjab,Sale Invoice,15179090,Item,1,100,18,standard,18');
+                file_put_contents($path, implode("\r\n", [$header, '00012' . $line, '00013' . $line]));
+                $rows = $this->service->parseFile($path, 'csv')['rows'];
+                $this->assertSame(['00012', '00013'], array_column(array_column($rows, 'data'), 'company_invoice_number'));
+                $this->assertNotSame($this->service->groupKey($rows[0]['data']), $this->service->groupKey($rows[1]['data']));
+            }
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_note_references_to_company_numbers_are_not_converted_to_numeric_codes(): void
+    {
+        foreach (['00012.0', '001E3'] as $index => $number) {
+            Invoice::withoutGlobalScopes()->create([
+                'company_id' => $this->company->id,
+                'invoice_number' => $number,
+                'internal_invoice_number' => 'D000' . ($index + 1),
+                'uses_company_invoice_number' => true,
+                'buyer_name' => 'Original Buyer',
+                'status' => 'submitted',
+            ]);
+            $result = $this->service->validateRows($this->parsedRows([
+                $this->row(['document_type' => 'Credit Note', 'reference_invoice_number' => $number]),
+            ]), $this->company);
+            $this->assertSame($number, $result['rows'][0]['data']['reference_invoice_number']);
+            $this->assertSame(1, $result['valid_count'], json_encode($result['rows']));
+        }
+    }
+
     public function test_earlier_draft_cannot_consume_a_later_bills_company_number(): void
     {
         $result = $this->service->validateRows($this->parsedRows([

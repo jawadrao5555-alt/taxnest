@@ -594,7 +594,7 @@ class InvoiceImportService
     private function cleanCell(string $col, $value): string
     {
         // An invoice identifier such as 00012.0 or 001E3 is literal text.
-        if ($col === 'company_invoice_number') {
+        if ($col === 'company_invoice_number' || ($col === 'reference_invoice_number' && is_string($value))) {
             return trim((string) $value);
         }
         if (in_array($col, self::CODE_COLUMNS, true)) {
@@ -641,6 +641,20 @@ class InvoiceImportService
         return $rows;
     }
 
+    /**
+     * Skip Excel's UTF-8 BOM before parsing, including a quoted first header.
+     * A hidden company_invoice_number column would combine unrelated bills.
+     *
+     * @param resource $handle
+     */
+    public static function rewindCsvToHeader($handle): void
+    {
+        rewind($handle);
+        if (fread($handle, 3) !== "\xEF\xBB\xBF") {
+            rewind($handle);
+        }
+    }
+
     private function readGridCsv(string $path, int $maxRows): array
     {
         $handle = fopen($path, 'r');
@@ -657,7 +671,7 @@ class InvoiceImportService
         if ($delims[$delim] === 0) {
             $delim = ',';
         }
-        rewind($handle);
+        self::rewindCsvToHeader($handle);
 
         $rows = [];
         while (($data = fgetcsv($handle, 0, $delim, '"', '\\')) !== false) {

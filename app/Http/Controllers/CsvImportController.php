@@ -88,13 +88,18 @@ class CsvImportController extends Controller
             return response()->json(['error' => 'Unable to read CSV file.'], 422);
         }
 
-        $header = fgetcsv($handle);
+        InvoiceImportService::rewindCsvToHeader($handle);
+        $header = fgetcsv($handle, 0, ',', '"', '\\');
         if (!$header) {
             fclose($handle);
             return response()->json(['error' => 'CSV file is empty.'], 422);
         }
 
         $header = array_map(fn($h) => strtolower(trim($h)), $header);
+        if (count(array_keys($header, 'company_invoice_number', true)) > 1) {
+            fclose($handle);
+            return response()->json(['error' => self::NUMBERED_IMPORT_MESSAGE], 422);
+        }
         $missingCols = array_diff(
             array_diff(self::TEMPLATE_COLUMNS, self::OPTIONAL_TEMPLATE_COLUMNS),
             $header
@@ -108,7 +113,7 @@ class CsvImportController extends Controller
 
         $parsed = [];
         $rowNum = 1;
-        while (($data = fgetcsv($handle)) !== false) {
+        while (($data = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
             $rowNum++;
             if (count($data) !== count($header)) {
                 $parsed[] = [

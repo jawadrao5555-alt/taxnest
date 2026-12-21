@@ -17,13 +17,22 @@ final class PosImsRegistrationEvidence
     public const INCOME_TAX_REPORTING = 'income_tax_reporting';
     public const TIER1_POS_FEE = 'tier1_pos_fee';
 
+    /** The review page exposes only these results, never the registration inputs. */
+    public static function productionScopeChecks(int $companyId, ?int $branchId, string $taxpayerIdentity, ?string $posId): array
+    {
+        return [
+            'company_key' => $companyId > 0,
+            'outlet' => $branchId !== null && $branchId >= PosImsOutlet::COMPANY_DEFAULT,
+            'taxpayer_format' => preg_match('/\A(?:NTN|STRN):[0-9]{1,20}\z/', $taxpayerIdentity) === 1,
+            'pos_format' => $posId === null ? null : preg_match('/\A[1-9][0-9]{0,19}\z/', $posId) === 1,
+        ];
+    }
+
     public static function productionScopeHash(int $companyId, int $branchId, string $taxpayerIdentity, string $posId): ?string
     {
-        // Canonical evidence keys; avoid permissive normalization that could
-        // silently turn different registration identifiers into the same key.
-        if ($companyId < 1 || $branchId < PosImsOutlet::COMPANY_DEFAULT
-            || ! preg_match('/\A(?:NTN|STRN):[0-9]{1,20}\z/', $taxpayerIdentity)
-            || ! preg_match('/\A[1-9][0-9]{0,19}\z/', $posId)) {
+        // Do not normalize registration identifiers into a different evidence key.
+        $checks = self::productionScopeChecks($companyId, $branchId, $taxpayerIdentity, $posId);
+        if (in_array(false, $checks, true) || in_array(null, $checks, true)) {
             return null;
         }
 

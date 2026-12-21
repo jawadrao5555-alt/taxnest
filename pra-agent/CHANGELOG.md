@@ -1,3 +1,8 @@
+## v1.13.61
+
+- New offline kitchen tickets retain the saved 58 or 80 mm roll after the shop PC receives a refreshed settings snapshot. Existing printer profiles still override document sizing. Legacy jobs retain their previous default.
+- Long names and kitchen notes can wrap on narrow tickets. Check the physical roll and driver before use.
+
 ## v1.13.40 (2026-11-27)
 **Windows Agent package for the dual-counter POS update**
 

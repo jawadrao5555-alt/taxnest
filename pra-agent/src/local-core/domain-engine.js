@@ -767,6 +767,9 @@ class LocalCoreDomain {
             if (kot != null) {
                 s.print_queue[KOT_JOB_PREFIX + c.aggregate_id] = {
                     status: 'queued', kind: 'kot', local_only: true, order_id: c.aggregate_id,
+                    // Freeze presentation from the trusted snapshot, never the waiter payload.
+                    // Printer assignment is still resolved at claim under the routing barrier.
+                    kot_paper: ['58mm', '80mm'].includes(s.settings?.print?.kot_paper) ? s.settings.print.kot_paper : null,
                     document: Object.assign(clone(kot), { order_id: c.aggregate_id }),
                     attempts: 0, queued_at_ms: c.at_ms, last_error: null, next_attempt_at_ms: 0,
                 };
@@ -1062,7 +1065,7 @@ class LocalCoreDomain {
             // the claim. They are ephemeral, never frozen into print_queue.
             const context = {
                 hold_synced_at_ms: this._holdSyncedAtMs(job),
-                print_settings: clone((next.settings && next.settings.print) || {}),
+                print_settings: { ...clone((next.settings && next.settings.print) || {}), kot_paper: job.kot_paper || null },
             };
             job.status = 'claimed'; job.claimed_by = deviceId == null ? null : String(deviceId);
             job.claim_token = crypto.randomBytes(16).toString('hex');

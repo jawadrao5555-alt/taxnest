@@ -31,7 +31,8 @@ class AgentCoreSnapshotService
                 'pos_expenses', 'expenses', 'pos_user_sessions',
             ];
             $rows = [];
-            $revision = 1;
+            // A settings-only save must advance the bootstrap even with an idle catalog.
+            $revision = max(1, ($company->updated_at?->getTimestamp() ?? 0) * 1000);
             foreach ($tables as $table) {
                 $rows[$table] = $this->scopedRows($table, (int) $company->id, $branchId);
                 foreach ($rows[$table] as $row) {
@@ -237,6 +238,9 @@ class AgentCoreSnapshotService
             'counter_kot_enabled' => (bool) ($settings['counter_kot_enabled'] ?? false),
             'counter_kot_printer' => ($settings['counter_kot_printer'] ?? null) ?: null,
             'counter_kot_printer_device' => ($settings['counter_kot_printer_device'] ?? null) ?: null,
+            // Media only. A legacy shop has no document-mode override.
+            ...(in_array($company->invoice_display_prefs['kot_paper'] ?? null, ['58mm', '80mm'], true)
+                ? ['kot_paper' => $company->invoice_display_prefs['kot_paper']] : []),
             'kot_compact' => (bool) ($company->kot_compact ?? false),
             'kot_align_center' => (bool) ($company->kot_align_center ?? false),
             'kot_left_margin_mm' => max(0, min(30, (int) ($company->kot_left_margin_mm ?? 0))),

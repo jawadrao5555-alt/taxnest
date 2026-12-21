@@ -11,14 +11,17 @@ export async function kotNoteVisibilityWorkflow(originalPage,t,v,{baseUrl,waitFo
   const ticket=baseUrl+'/pos/restaurant/orders/'+t.kotNoteVisibility.orderId+'/kitchen-ticket';
   // Use the real settings form so each viewport independently reproduces OFF.
   const kitchen=await page.goto(baseUrl+'/pos/restaurant/kitchen-settings',{waitUntil:'domcontentloaded'});
-  if(!kitchen?.ok())throw Error('Kitchen settings failed HTTP '+kitchen?.status());
+  if(!kitchen?.ok()||new URL(page.url()).pathname!=='/pos/restaurant/kitchen-settings')
+    throw Error('Kitchen settings failed HTTP '+kitchen?.status()+' at '+new URL(page.url()).pathname);
   await waitForOperationalSurface(page); await dismiss(page);
   const shortcut=page.locator('a[href$="/pos/receipt-settings#kot"]');
   if(await shortcut.count()!==1)throw Error('Missing KOT designer shortcut, kitchen editor count '+await page.locator('input[type=checkbox][name=kot_show_kitchen_notes]').count());
+  if(await page.locator('[name="kot_show_kitchen_notes"]').count())throw Error('Duplicate inline kitchen editor for admin');
   await Promise.all([page.waitForURL('**/pos/receipt-settings#kot'),shortcut.click()]);
   await waitForOperationalSurface(page); await dismiss(page);
   const form=page.locator('#rcptSettingsForm');
   await form.locator('[data-gallery="pra-kot"]').waitFor({state:'visible'});
+  pass(t.name+'/'+v.width+' authorized kitchen shortcut opened '+new URL(page.url()).pathname+'#kot');
   await form.locator('[data-receipt-advanced] > summary').click();
   await form.locator('details[data-for-kind="kot"] > summary').click();
   const toggle=form.locator('input[type="checkbox"][name="rp_kot_show_kitchen_notes"]');
@@ -62,4 +65,30 @@ export async function kotNoteVisibilityWorkflow(originalPage,t,v,{baseUrl,waitFo
     throw Error('KOT note journey diagnostics failed: '+JSON.stringify({page:diagnostics.pageErrors,console:unexpectedConsole,requests:unexpectedRequests,http:diagnostics.httpErrors}));
   pass(t.name+'/'+v.width+': real OFF reproduction, visible warning, explicit enable, persisted network reload and original kitchen-ticket note rendered; no physical print');
   } finally {await context.close();}
+
+  const limited=await originalPage.context().browser().newContext({viewport:v,serviceWorkers:'block'});
+  await limited.route('**/*',route=>loopback(new URL(route.request().url()).hostname)?route.continue():route.abort('blockedbyclient'));
+  try {
+    const staff=await limited.newPage();
+    await login(staff,{...t,login:t.kotNoteVisibility.limitedLogin});
+    const path='/pos/restaurant/kitchen-settings';
+    const response=await staff.goto(baseUrl+path,{waitUntil:'domcontentloaded'});
+    if(!response?.ok()||new URL(staff.url()).pathname!==path)throw Error('Kitchen-only role lost kitchen settings');
+    await waitForOperationalSurface(staff);await dismiss(staff);
+    if(await staff.locator('a[href$="/pos/receipt-settings#kot"]').count())throw Error('Kitchen editor linked to forbidden designer');
+    const denied=await staff.request.get(baseUrl+'/pos/receipt-settings',{headers:{Accept:'application/json'},maxRedirects:0});
+    if(denied.status()!==403)throw Error('Hotel cashier receipt restriction changed '+denied.status());
+    const form=staff.locator('form[action$="'+path+'"]');
+    const notes=form.locator('input[type=checkbox][name=kot_show_kitchen_notes]');
+    const original=await notes.isChecked();
+    for(const selected of [!original,original]){
+      await notes.locator('..').click();
+      if(await notes.isChecked()!==selected)throw Error('Inline kitchen notes switch failed');
+      await Promise.all([staff.waitForNavigation({waitUntil:'domcontentloaded'}),form.locator('button[type=submit]').click()]);
+      await staff.reload({waitUntil:'domcontentloaded'});
+      await waitForOperationalSurface(staff);await dismiss(staff);
+      if(await notes.isChecked()!==selected)throw Error('Inline kitchen notes did not persist');
+    }
+    pass(t.name+'/'+v.width+' limited hotel role retained inline kitchen notes and receipt denial');
+  } finally {await limited.close();}
 }

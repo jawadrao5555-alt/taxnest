@@ -11480,7 +11480,8 @@ function restaurantPos() {
             const orderId = String(this.recalledOrderId ||
                 (this.holdAttemptUuid = this.holdAttemptUuid || this._newOfflineUuid()));
             const idempotency = String(this.holdAttemptUuid || orderId);
-            const rate = Number(this.taxRules['cash'] ?? 16);
+            const rate = Number(this.taxRules['cash'] ?? this.taxRate);
+            if (!Number.isFinite(rate) || rate < 0) return {success:false, message:'Check the saved cash tax rate.'};
             const lines = this.cart.map((item, index) => {
                 const quantity = Number(item.quantity || item.qty || 1);
                 const unitPrice = Number(item.unit_price || item.price || 0);
@@ -11570,6 +11571,8 @@ function restaurantPos() {
                 },
                 immutable_metadata: {
                     occurred_at_ms: this._counterTime(orderId),
+                    discount_type: this.discountType || 'amount',
+                    discount_value: Number(this.discountValue ?? this.discountAmount ?? 0),
                     kitchen_notes: this.kitchenNotes || null,
                 },
             };
@@ -14576,7 +14579,8 @@ function restaurantPos() {
                 ? window.NestPosLocal.offlineHeld.settlementFromRow(heldOrd, {
                     discount_cents: Math.round(Number(heldOrd.discount_amount || 0) * 100) })
                 : null;
-            if (heldOrd.local === true && !localFrozen) return null;
+            if (heldOrd.local === true && (!localFrozen ||
+                Math.round(localFrozen.totals.total_amount * 100) !== Math.round(Number(heldOrd.total_amount) * 100))) return null;
             const rate = localFrozen ? localFrozen.tax_pricing.rate_basis_points / 100 : (method === 'card'
                 ? (this.taxRules['debit_card'] || this.taxRules['card'] || 8)
                 : (this.taxRules['cash'] || 16));

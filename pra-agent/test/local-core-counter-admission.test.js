@@ -129,7 +129,11 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(pos.selectedTable.id,4);
     pos.cart.push({item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:1,is_tax_exempt:true});
     pos.cart[0].quantity=2;
-    pos.subtotal=pos.totalAmount=100;
+    pos.subtotal=100;
+    pos.discountAmount=reporting?10:0;
+    pos.discountValue=pos.discountAmount;
+    pos.discountType='amount';
+    pos.totalAmount=100-pos.discountAmount;
     if(reporting){
         assert.equal(await pos.holdOrder(),null);
         assert.equal(pos.cart.length,1);
@@ -140,7 +144,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     const held=await pos.holdOrder();
     assert.ok(held?.success,JSON.stringify(notes));
     assert.equal(pos.submitting,false);
-    assert.equal(held.order.total_amount,100);
+    assert.equal(held.order.total_amount,pos.totalAmount);
     await pos.loadTableStatus();
     assert.equal(pos.tablePickerFlat()[0].status,'occupied');
     const id=held.order.id;
@@ -160,11 +164,14 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     pos.bizToday='2026-09-02';
     await pos.loadHeldOrders();
     assert.equal(pos.heldOrders[0].id,id);
+    assert.equal(pos.heldOrders[0].discount_amount,pos.discountAmount);
     assert.equal(await pos.payHeldOrderDirect(id,'card',100),false);
-    assert.equal(await pos.payHeldOrderDirect(id,'cash',100),true,JSON.stringify(notes));
+    assert.equal(await pos.payHeldOrderDirect(id,'cash',pos.totalAmount),true,JSON.stringify(notes));
     await pos.loadTableStatus();
     assert.equal(pos.tablePickerFlat()[0].status,'available');
     assert.equal(pos.lastPraNumber,'');
+    assert.equal(pos.lastOfflineRec.total,reporting?90:100);
+    assert.equal(desktopCalls.at(-1).payload.sale_snapshot.discount_value,reporting?10:0);
     assert.equal(pos.lastPraStatus,'local_core_pending');
     assert.equal(frames.length,1);
     assert.match(frames[0].srcdoc,/SYNC PENDING/);
@@ -182,7 +189,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
         assert.equal(wire.pra_reporting_enabled,reporting);
         return accept(counterWindow,wire,true);
     };
-    Object.assign(pos,{orderType:"takeaway",cart:[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,is_tax_exempt:true}],
+    Object.assign(pos,{orderType:"takeaway",totalAmount:100,cart:[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,is_tax_exempt:true}],
         confirmRecalledAdditions:()=>true,effectiveSubtotal:100,discountAmount:0,taxAmount:0,
         _safeQty:q=>q,$nextTick:noop,showPayModal:true,imsFee:0,hasDeliveryPortion:no});
     await Promise.all([pos.processPaymentManual('cash',false,true),pos.processPaymentManual('cash',false,true)]);

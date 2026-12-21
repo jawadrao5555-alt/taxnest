@@ -555,8 +555,18 @@ class FbrPosReportsBranchScopeTest extends TestCase
             $this->actAs($actor, $this->cityBranchId);
             $this->getJson($url)->assertNotFound();
             $this->getJson(route('fbrpos.sales-archive.manifest', $id))->assertNotFound();
+            // Same tenant, different archive owner. Hide the archive's existence.
+            $this->actAs($this->makeUser(), $this->mainBranchId);
+            $this->getJson($url)->assertNotFound();
+            $this->getJson(route('fbrpos.sales-archive.manifest', $id))->assertNotFound();
+
+            // The fixture reassigned this user via the query builder. Reload the
+            // authenticated model before exercising the company mismatch guard.
+            $foreign->refresh();
+            $this->assertSame($this->companyId + 1, (int) $foreign->company_id);
             $this->actAs($foreign, $this->mainBranchId);
             $this->getJson($url)->assertForbidden();
+            $this->getJson(route('fbrpos.sales-archive.manifest', $id))->assertForbidden();
         } finally {
             \Illuminate\Support\Facades\Storage::forgetDisk('local');
             DB::setDefaultConnection($original);

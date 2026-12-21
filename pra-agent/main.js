@@ -738,12 +738,15 @@ function coreEndpoint(serverUrl) {
 }
 
 function scheduleCoreSync(delay) {
-  if (!coreRuntime) return;
+  if (!coreRuntime || coreRuntime.syncing) return;
+  // A new sale or heartbeat cannot override a failed batch's retry floor.
+  delay = Math.max(delay || 0, (coreRuntime.retryAt || 0) - Date.now());
   if (coreTimer) clearTimeout(coreTimer);
   coreTimer = setTimeout(async () => {
     const runtime = coreRuntime;
     if (!runtime) return;
-    const result = await runtime.client.sync();
+    runtime.syncing = true;
+    const result = await runtime.client.sync().catch(() => ({ok:false}));
     if (runtime !== coreRuntime) return;
     if (result.ok && trustedPosScope && lastPositiveCoreHeartbeat) {
       try {
@@ -772,8 +775,11 @@ function scheduleCoreSync(delay) {
         console.log('[local-core] inbound snapshot refused:', e && e.code, e && e.message);
       }
     }
+    if (runtime !== coreRuntime) return;
+    runtime.syncing = false;
     runtime.failures = result.ok ? 0 : Math.min(runtime.failures + 1, 5);
-    scheduleCoreSync(result.ok ? 30000 : Math.min(30000 * Math.pow(2, runtime.failures), 10 * 60 * 1000));
+    runtime.retryAt = result.ok ? 0 : Date.now() + Math.min(30000 * Math.pow(2, runtime.failures), 10 * 60 * 1000);
+    scheduleCoreSync(result.ok ? 30000 : 0);
   }, delay);
 }
 

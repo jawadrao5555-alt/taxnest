@@ -108,7 +108,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     counterCtx.console=console;
     counterCtx.navigator={onLine:true};
     const names=['_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
-        'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders'];
+        'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable'];
     const pos=vm.runInNewContext('({'+names.map(method).join('\n')+'})',counterCtx);
     const notes=[];
     const no=()=>false, noop=()=>{};
@@ -121,6 +121,12 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
         getItemDiscount:()=>0,loadKotAttention:()=>new Promise(()=>{}),clearCart(){this.cart=[];this.holdAttemptUuid=null;},
         _counterClock:{},_onlineOkByOrder:{},_payUuidByOrder:{},_reviewedCloudKeys:{},setWaBill:noop,scheduleReceiptAutoClose:noop,
         _clampHeldCursor:noop,autoPrintEnabled:true,r2:x=>Math.round(x*100)/100,fetchWithTimeout:blackhole,queueOfflineBill:blackhole});
+    Object.assign(pos,{_tableRequestSerial:0,tableFloors:[],kitchenSettings:{dine_in_auto_kot:false},
+        tablePickerFlat(){return this.tableFloors.flatMap(f=>f.tables);}});
+    await pos.loadTableStatus();
+    assert.equal(pos.tablePickerFlat()[0].status,'available');
+    await pos.selectTable(pos.tablePickerFlat()[0]);
+    assert.equal(pos.selectedTable.id,4);
     pos.cart.push({item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:1,is_tax_exempt:true});
     pos.cart[0].quantity=2;
     pos.subtotal=pos.totalAmount=100;
@@ -135,6 +141,8 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.ok(held?.success,JSON.stringify(notes));
     assert.equal(pos.submitting,false);
     assert.equal(held.order.total_amount,100);
+    await pos.loadTableStatus();
+    assert.equal(pos.tablePickerFlat()[0].status,'occupied');
     const id=held.order.id;
     assert.equal(Object.keys(engine.snapshot().print_queue).length,1);
     restart();
@@ -154,6 +162,8 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(pos.heldOrders[0].id,id);
     assert.equal(await pos.payHeldOrderDirect(id,'card',100),false);
     assert.equal(await pos.payHeldOrderDirect(id,'cash',100),true,JSON.stringify(notes));
+    await pos.loadTableStatus();
+    assert.equal(pos.tablePickerFlat()[0].status,'available');
     assert.equal(pos.lastPraNumber,'');
     assert.equal(pos.lastPraStatus,'local_core_pending');
     assert.equal(frames.length,1);
@@ -162,6 +172,27 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(attempts,0);
     assert.equal(sync.status().in_flight,true);
     assert.equal(engine.eventStore.pending(10).length,2);
+    const accept = require('../src/local-core/sale-acceptance').createSaleAcceptance({
+        isAuthorized:session=>session===counterWindow, storeProvider:()=>engine.eventStore,scopeProvider:()=>scope,
+    });
+    counterWindow.nestposDesktop.acceptImmediateSale=async input=>{
+        const wire=JSON.parse(JSON.stringify(input));
+        wire.scope.device_id=scope.device_id;
+        assert.equal(wire.local_first,true);
+        assert.equal(wire.pra_reporting_enabled,reporting);
+        return accept(counterWindow,wire,true);
+    };
+    Object.assign(pos,{orderType:"takeaway",cart:[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,is_tax_exempt:true}],
+        confirmRecalledAdditions:()=>true,effectiveSubtotal:100,discountAmount:0,taxAmount:0,
+        _safeQty:q=>q,$nextTick:noop,showPayModal:true,imsFee:0,hasDeliveryPortion:no});
+    await Promise.all([pos.processPaymentManual('cash',false,true),pos.processPaymentManual('cash',false,true)]);
+    assert.equal(pos.submitting,false);
+    assert.equal(pos.cart.length,0,JSON.stringify(notes));
+    assert.equal(pos.showPayModal,false);
+    assert.equal(sync.status().in_flight,true);
+    assert.equal(attempts,0);
+    assert.equal(engine.eventStore.pending(10).length,3);
+    assert.equal(engine.eventStore.pending(10)[2].payload.sale.counter_reporting,reporting);
     cut(Error('original acknowledgement lost'));
     assert.equal((await pending).ok,false);
     restart();

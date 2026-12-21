@@ -819,6 +819,8 @@ class LocalCoreDomain {
             if (s.sales[o.id]) fail('already_settled', 'sale projection already exists');
             s.sales[o.id] = { order_id: o.id, business_date: o.business_date,
                 settled_at_ms: c.at_ms, snapshot: clone(sale) };
+            // Only this order's claim is consumed by its atomic cash sale.
+            if (o.table_id && s.tables[o.table_id]?.order_id === o.id) delete s.tables[o.table_id];
             o.status = 'settled'; o.settled_at_ms = c.at_ms; return o;
         }
         case 'table.claim': {

@@ -168,6 +168,7 @@ assert.strictEqual(normalized.items[0].has_recipe, true);
     assert.strictEqual(result.ok, true, 'local cash settlement accepted: ' + JSON.stringify(result));
     const after = engine.snapshot().orders['waiter-hold-1'];
     assert.strictEqual(after.status, 'settled');
+    assert.equal(engine.snapshot().tables['4'], undefined, 'settlement releases only the matching local table');
     assert.strictEqual(engine.snapshot().stock['ingredient-9'], 38, 'recipe consumption applied on the shop PC (2 teas)');
     const pending = engine.eventStore.pending(50).map((e) => Object.assign({ type: e.type }, e.payload));
     const types = pending.filter((p) => p.aggregate_id === 'waiter-hold-1').map((p) => p.type);

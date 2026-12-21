@@ -76,3 +76,32 @@ test('Desktop sale navigation restores only the bound screen without waiting for
     await assert.rejects(handle(new Request(url)),/unreachable/);
     assert.equal(opened,1);
 });
+
+test('new local work cannot cancel an uncertain batch backoff or start a second flight',async()=>{
+    const code=fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8');
+    const fragment=code.slice(code.indexOf('function scheduleCoreSync(delay)'),code.indexOf('function openLocalCoreRuntime'));
+    let timer, clock=1, finish, count=0;
+    const runtime={failures:0,client:{sync(){count++;return new Promise(resolve=>{finish=resolve;});}}};
+    const ctx={coreRuntime:runtime,coreTimer:null,trustedPosScope:null,Date:{now:()=>clock},
+        setTimeout:(fn,delay)=>(timer={fn,delay}),clearTimeout:()=>{}};
+    vm.runInNewContext(fragment,ctx);
+    ctx.scheduleCoreSync(0);
+    const flight=timer.fn();
+    const first=timer;
+    ctx.scheduleCoreSync(0);
+    assert.equal(timer,first);
+    finish({ok:false});
+    await flight;
+    assert.equal(timer.delay,60000);
+    clock+=15000;
+    ctx.scheduleCoreSync(0);
+    assert.equal(timer.delay,45000);
+    assert.equal(count,1);
+    clock+=45000;
+    const next=timer.fn();
+    finish({ok:true});
+    await next;
+    assert.equal(count,2);
+    assert.equal(runtime.failures,0);
+    assert.equal(timer.delay,30000);
+});

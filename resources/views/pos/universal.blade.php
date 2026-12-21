@@ -9444,6 +9444,43 @@ function restaurantPos() {
         // A 304 revalidates the board already on screen without parsing a body.
         async loadTableStatus() {
             const serial = ++this._tableRequestSerial;
+            if (globalThis.window?.nestposDesktop?.localCore?.admission) {
+                const local = await this._counterAdmission('order.hold');
+                if (serial !== this._tableRequestSerial) return;
+                if (local !== null) {
+                    this.tablesLoading = false;
+                    try {
+                        if (!local) throw Error('local_core_unavailable');
+                        const [catalog,claims,orders] = await Promise.all(['catalog','tables','orders'].map(k=>window.NestPosLocal.query(k)));
+                        if (serial !== this._tableRequestSerial) return;
+                        if (!catalog.success || !Array.isArray(catalog.data?.tables) || !claims.success || !claims.data || !orders.success || !orders.data) throw Error('tables_unavailable');
+                        const groups = new Map();
+                        for (const t of catalog.data.tables) {
+                            if (!t.id || t.deleted_at || [false,0,'0'].includes(t.active) || [false,0,'0'].includes(t.is_active)) continue;
+                            const floor = (catalog.data.floors || []).find(f => String(f.id) === String(t.floor_id))?.name || 'Main';
+                            if (!groups.has(floor)) groups.set(floor,[]);
+                            const claim = claims.data[t.id];
+                            const held = claim && orders.data[claim.order_id];
+                            groups.get(floor).push({id:t.id,table_number:t.table_number,seats:t.seats,floor,
+                                revision:t.revision ?? t.version ?? null, local:true,
+                                order:held?.status === 'open' ? {id:held.order_id, source:'shop_pc',
+                                    total_amount:Number(held.totals?.total_cents || 0)/100} : null,
+                                status:claim ? 'occupied' : t.status || 'available'});
+                        }
+                        this.tableFloors = Array.from(groups, ([name,tables])=>({name,tables}));
+                        this._tableEtag = null;
+                        this.tablesError = false;
+                        this.tablesErrorKind = '';
+                        this.tablesCheckedAt = Date.now();
+                    } catch (_) {
+                        if (serial === this._tableRequestSerial) {
+                            this.tablesError = true;
+                            this.tablesErrorKind = 'network';
+                        }
+                    }
+                    return;
+                }
+            }
             // Keep the request deadline active while reading the response body.
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 12000);
@@ -9623,7 +9660,22 @@ function restaurantPos() {
             // actions waiter orders ko pehle se atomic-claim karte hain, is liye
             // single-winner invariant barqarar. Agar table-status mein order abhi
             // nahi aya (poll lag) to purana direct-claim path hi chalta hai.
-            const inc = this.incomingForTable(table);
+            const local = globalThis.window?.nestposDesktop?.localCore?.admission
+                ? await this._counterAdmission('order.hold') : null;
+            if (local === false || !!table.local !== !!local) {
+                this.showToast('Refresh tables on the shop PC before selecting.', 'error');
+                return;
+            }
+            if (local && (table.status !== 'available' || this.recalledOrderId || this.incomingOrderId)) {
+                this.showToast('Check Held Orders on the shop PC before changing this table.', 'error');
+                if (!this.cart.length) {
+                    await this._mergeLocalCoreHeldOrders();
+                    this.showTablePicker = false;
+                    this.showHeldOrders = true;
+                }
+                return;
+            }
+            const inc = local ? null : this.incomingForTable(table);
             // Task 1026: cart mein USI table ka recalled/claimed order khula ho
             // to us table par click = editing RESUME — sirf picker band, koi
             // warning nahi, dobara claim nahi (order pehle se cart mein hai).
@@ -9713,7 +9765,7 @@ function restaurantPos() {
                 this.openTableSwitchPrompt({ kind: 'table', table });
                 return;
             }
-            try {
+            if (!local) try {
                 const res = await fetch('/pos/restaurant/tables/' + table.id + '/reserve', {
                     method: 'POST',
                     headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -9726,11 +9778,13 @@ function restaurantPos() {
                 }
             } catch (e) { this.showToast(window.TXT.could_not_reserve_table_conn, 'error'); return; }
             if (this.selectedTable && this.selectedTable.id !== table.id) this.releaseTable(this.selectedTable.id);
-            this.selectedTable = { id: table.id, table_number: table.table_number, seats: table.seats };
+            this.selectedTable = { id: table.id, table_number: table.table_number, seats: table.seats,
+                ...(local ? {local:true,revision:table.revision} : {}) };
             this.orderType = 'dine_in';
             this._dineTypeRevert = null; // table mil gaya — rollback ka koi sawal nahi
             this.showTablePicker = false;
-            this.showToast(window.TXT.table_t_prefix2 + table.table_number + window.TXT.reserved_suffix, 'success');
+            if (local) this.showToast('Table selected. Holding the order will claim it on this shop PC.', 'info');
+            else this.showToast(window.TXT.table_t_prefix2 + table.table_number + window.TXT.reserved_suffix, 'success');
             // Dine-In Auto KOT (owner, Jul 2026): with the setting ON and a filled
             // cart, table select is the LAST step — the order auto-holds, the KOT
             // auto-fires, and the bill lands in Recall. Skips when the cart is
@@ -9878,7 +9932,7 @@ function restaurantPos() {
         // is harmless after payment (already freed) or on occupied tables (held-order
         // lifecycle owns those).
         releaseTable(id) {
-            if (!id) return;
+            if (!id || (this.selectedTable?.local && String(this.selectedTable.id) === String(id))) return;
             try {
                 fetch('/pos/restaurant/tables/' + id + '/release', {
                     method: 'POST',
@@ -9977,6 +10031,7 @@ function restaurantPos() {
                 + (cashier ? ' • ' + @json(__('pos.cashier_handoff_assigned')) + ': ' + cashier : '');
         },
         boardTileSub(t) {
+            if (t.local && t.status === 'occupied' && !t.order) return 'Occupied';
             if (t.order) return this.tableOrderLine(t);
             if (t.status === 'reserved') return window.TXT.reserved_word;
             return 'Free' + (t.seats ? ' • ' + t.seats + window.TXT.sfx_seats : '');
@@ -10621,6 +10676,7 @@ function restaurantPos() {
         // open; everything else (free/reserved tiles, filled cart, flag OFF)
         // keeps the existing action-menu popup.
         boardTileClick(t) {
+            if (t?.local) return this.selectTable(t);
             if (this.tableClickDirectOpen && t && t.order && this.cart.length === 0) { this.directOpenTable(t); return; }
             this.openBoardMenu(t);
         },
@@ -11600,6 +11656,7 @@ function restaurantPos() {
                     if (held) {
                         this.selectedTable = null;
                         this.clearCart();
+                        if (this.tableBoardEnabled) void this.loadTableStatus();
                         this.showToast(held.kot_queued ? window.TXT.held_local_kot_queued : held.message, 'success');
                     }
                     return held || null;
@@ -12523,6 +12580,7 @@ function restaurantPos() {
         heldOrderEstimate(method) {
             const o = this.heldOrders.find(x => x.id === this.payingHeldOrderId);
             if (!o) return 0;
+            if (o.local && method === 'cash') return Number(o.total_amount);
             const items = o.items || [];
             const sub = items.reduce((s, i) => s + (parseFloat(i.subtotal) || 0), 0);
             const disc = parseFloat(o.discount_amount) || 0;
@@ -12555,7 +12613,7 @@ function restaurantPos() {
         payingOrderAwaitingOnline() {
             if (this.boardConfirm?.table?.order?.online_payment_awaited_at) return true;
             if (this.payingHeldOrderId) {
-                const held = this.heldOrders.find(o => Number(o.id) === Number(this.payingHeldOrderId));
+                const held = this.heldOrders.find(o => String(o.id) === String(this.payingHeldOrderId));
                 return !!(held && held.online_payment_awaited_at);
             }
             return !!(this.recalledOrderMeta && this.recalledOrderMeta.online_payment_awaited_at);
@@ -14800,6 +14858,7 @@ function restaurantPos() {
                         this.lastPaymentMethod = method;
                         this.lastPraNumber = '';
                         this.lastPraStatus = 'local_core_pending';
+                        if (this.tableBoardEnabled) void this.loadTableStatus();
                         this.setWaBill(null);
                         this.showReceipt = true;
                         this.scheduleReceiptAutoClose();

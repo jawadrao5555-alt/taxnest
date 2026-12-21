@@ -49,7 +49,7 @@ class InvoiceNumberingService
      *
      * @return array{invoice_number:string, internal_invoice_number:string, uses_company_invoice_number?:true}
      */
-    public static function allocate(int $companyId, ?string $number, string $documentType): array
+    public static function allocate(int $companyId, ?string $number, string $documentType, array $reserved = []): array
     {
         $number = trim((string) $number);
         if ($error = self::companyNumberError($number, $documentType)) {
@@ -58,7 +58,7 @@ class InvoiceNumberingService
         if ($number !== '' && DB::transactionLevel() === 0) {
             throw new \LogicException('Reserve company invoice numbers inside the draft transaction.');
         }
-        $internal = self::generateNextNumber($companyId);
+        $internal = self::generateNextNumber($companyId, $reserved, self::sequenceOf($number));
         if ($number === '') {
             return ['invoice_number' => $internal, 'internal_invoice_number' => $internal];
         }
@@ -110,53 +110,64 @@ class InvoiceNumberingService
      * What FBR receives is UNCHANGED: FbrService rebuilds the regulator-facing
      * reference as {identifier}DI{NNNNN} from this sequence.
      */
-    public static function generateNextNumber(int $companyId): string
+    public static function generateNextNumber(int $companyId, array $reserved = [], ?int $ownSequence = null): string
     {
-        return DB::transaction(function () use ($companyId) {
+        return DB::transaction(function () use ($companyId, $reserved, $ownSequence) {
             $company = Company::where('id', $companyId)->lockForUpdate()->first();
 
             if (!$company) {
                 throw new \RuntimeException("Company not found: {$companyId}");
             }
 
-            $seq = max(1, (int) ($company->next_invoice_number ?? 1));
-
-            // Company-scoped: the number is unique per company (that is what
-            // the index enforces), so another company's D001 is irrelevant.
-            // Bump past anything an import or a legacy row already occupies.
-            $like = \App\Helpers\DbCompat::like();
-
-            do {
-                $candidate = self::format($seq);
-                // Every spelling of the SAME sequence counts as taken — the
-                // narrower pad we used to issue ("D036") and the legacy
-                // "{identifier}DI00036" one. FbrService rebuilds exactly that
-                // last string as the regulator-facing reference, so reusing the
-                // sequence would send FBR a reference it has already filed.
-                $spellings = self::spellingsOf($seq);
-                $legacy = '%DI' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
-
-                $taken = Invoice::withoutGlobalScopes()
-                    ->where('company_id', $companyId)
-                    ->where(function ($q) use ($spellings, $legacy, $like) {
-                        foreach ($spellings as $spelling) {
-                            $q->orWhere('invoice_number', $spelling)
-                              ->orWhere('internal_invoice_number', $spelling);
-                        }
-                        $q->orWhere('invoice_number', $like, $legacy)
-                          ->orWhere('internal_invoice_number', $like, $legacy);
-                    })
-                    ->exists();
-                if ($taken) {
-                    $seq++;
-                }
-            } while ($taken);
-
+            $seq = self::firstAvailable($company, $reserved, $ownSequence);
             $company->next_invoice_number = $seq + 1;
             $company->save();
 
-            return $candidate;
+            return self::format($seq);
         });
+    }
+
+    /** @param array<int,true> $reserved D-series numbers named by other bills in this upload. */
+    private static function firstAvailable(Company $company, array $reserved = [], ?int $ownSequence = null): int
+    {
+        $companyId = $company->id;
+        $seq = max(1, (int) ($company->next_invoice_number ?? 1));
+
+        // Company-scoped: the number is unique per company (that is what
+        // the index enforces), so another company's D001 is irrelevant.
+        // Bump past anything an import or a legacy row already occupies.
+        $like = \App\Helpers\DbCompat::like();
+
+        do {
+            // An earlier row must not consume another bill's D number.
+            while (isset($reserved[$seq]) && $seq !== $ownSequence) {
+                $seq++;
+            }
+            // Every spelling of the SAME sequence counts as taken — the
+            // narrower pad we used to issue ("D036") and the legacy
+            // "{identifier}DI00036" one. FbrService rebuilds exactly that
+            // last string as the regulator-facing reference, so reusing the
+            // sequence would send FBR a reference it has already filed.
+            $spellings = self::spellingsOf($seq);
+            $legacy = '%DI' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+
+            $taken = Invoice::withoutGlobalScopes()
+                ->where('company_id', $companyId)
+                ->where(function ($q) use ($spellings, $legacy, $like) {
+                    foreach ($spellings as $spelling) {
+                        $q->orWhere('invoice_number', $spelling)
+                          ->orWhere('internal_invoice_number', $spelling);
+                    }
+                    $q->orWhere('invoice_number', $like, $legacy)
+                      ->orWhere('internal_invoice_number', $like, $legacy);
+                })
+                ->exists();
+            if ($taken) {
+                $seq++;
+            }
+        } while ($taken);
+
+        return $seq;
     }
 
     public static function peekNextNumber(int $companyId): string
@@ -166,7 +177,7 @@ class InvoiceNumberingService
             return self::format(1);
         }
 
-        return self::format(max(1, (int) ($company->next_invoice_number ?? 1)));
+        return self::format(self::firstAvailable($company));
     }
 
     /** Render a sequence number in the short format (D0001, D10000). */

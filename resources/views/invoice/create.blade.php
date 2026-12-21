@@ -54,7 +54,7 @@
                             <p class="text-xs text-violet-700 dark:text-violet-300 mt-1">
                                 Extracted from <span class="font-semibold">{{ $aiPrefill['meta']['filename'] ?? 'your file' }}</span>
                                 @if(!empty($aiPrefill['document']['original_invoice_number'])) &middot; Original #: {{ $aiPrefill['document']['original_invoice_number'] }} @endif
-                                @if(!empty($aiPrefill['document']['original_date'])) &middot; Original date: {{ $aiPrefill['document']['original_date'] }} <span class="opacity-75">(draft uses today's date)</span> @endif
+                                @if(!empty($aiPrefill['document']['original_date'])) &middot; Original date: {{ $aiPrefill['document']['original_date'] }} <span class="opacity-75">(check Invoice Date below)</span> @endif
                             </p>
                             @if(!empty($aiPrefill['warnings']))
                             <ul class="mt-2 space-y-1">
@@ -211,6 +211,16 @@
                                 max="{{ now()->toDateString() }}"
                                 class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 shadow-sm focus:ring-emerald-500 focus:border-emerald-500">
                             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Date of the actual sale. Reports and FBR both use this date — change it for an older sale.</p>
+                            @php
+                                $originalDate = $aiPrefill['document']['original_date'] ?? null;
+                                $billDate = is_string($originalDate) && preg_match('~^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/.-]\d{1,2}[/.-]\d{4}$~', trim($originalDate))
+                                    ? \App\Services\InvoiceImportService::normalizeDate($originalDate) : null;
+                            @endphp
+                            @if($billDate && $billDate <= now()->toDateString())
+                                <button type="button" x-show="document_type === 'Sale Invoice'" data-date="{{ $billDate }}"
+                                    @click="invoice_date = $el.dataset.date"
+                                    class="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 underline">Use uploaded bill date ({{ $billDate }})</button>
+                            @endif
                             @error('invoice_date') <p class="text-red-500 text-xs mt-1">{{ $message }}</p> @enderror
                         </div>
                     </div>
@@ -825,7 +835,8 @@
                     if (branchSel && branchSel.value) defaultTaxRates.services = branchServicesRates[branchSel.value] ?? companyServicesRate;
                     this.submitting = false; // safety reset on (re)mount
                     const oldItems = Object.values(@js(old('items', [])));
-                    if (oldItems.some(row => Number(row.discount || 0) !== 0)) {
+                    const numberError = @js($errors->has('company_invoice_number'));
+                    if ((numberError && oldItems.length) || oldItems.some(row => Number(row.discount || 0) !== 0)) {
                         this.items = oldItems.map(row => ({
                             ...newItem(), ...row, discountInput: row.discount ?? '',
                             mrpManual: Number(row.mrp || 0) > 0,

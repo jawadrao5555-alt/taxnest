@@ -660,7 +660,7 @@ class InvoiceImportService
         rewind($handle);
 
         $rows = [];
-        while (($data = fgetcsv($handle, 0, $delim)) !== false) {
+        while (($data = fgetcsv($handle, 0, $delim, '"', '\\')) !== false) {
             $rows[] = $data;
             if (count($rows) > $maxRows + 2) {
                 break;
@@ -1377,7 +1377,12 @@ class InvoiceImportService
         $standardTaxRate = $company->getStandardTaxRateValue() ?? 18.0;
 
         $grouped = [];
+        $reserved = [];
         foreach ($validRows as $entry) {
+            $sequence = InvoiceNumberingService::sequenceOf($entry['data']['company_invoice_number'] ?? null);
+            if ($sequence !== null) {
+                $reserved[$sequence] = true;
+            }
             $grouped[$this->groupKey($entry['data'])][] = $entry;
         }
 
@@ -1406,7 +1411,7 @@ class InvoiceImportService
             }
 
             try {
-                $invoice = DB::transaction(function () use ($entries, $first, $company, $userId, $source, $standardTaxRate, $importBatchId, $stampBatch) {
+                $invoice = DB::transaction(function () use ($entries, $first, $company, $userId, $source, $standardTaxRate, $importBatchId, $stampBatch, $reserved) {
                     $receipt = null;
                     if (!empty($first['_smart_source_system'])) {
                         $batch = InvoiceImportBatch::where('company_id', $company->id)->whereKey($importBatchId)->first();
@@ -1447,7 +1452,7 @@ class InvoiceImportService
                     $totalAmount = $totals['amount'];
 
                     $numbers = InvoiceNumberingService::allocate(
-                        $company->id, $first['company_invoice_number'] ?? null, $first['document_type'] ?: 'Sale Invoice'
+                        $company->id, $first['company_invoice_number'] ?? null, $first['document_type'] ?: 'Sale Invoice', $reserved
                     );
 
                     $invoice = Invoice::create([

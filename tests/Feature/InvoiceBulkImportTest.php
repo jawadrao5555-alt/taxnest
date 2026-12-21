@@ -898,6 +898,18 @@ class InvoiceBulkImportTest extends TestCase
         $this->assertSame(2, Invoice::withoutGlobalScopes()->count());
     }
 
+    public function test_earlier_draft_cannot_consume_a_later_bills_company_number(): void
+    {
+        $result = $this->service->validateRows($this->parsedRows([
+            $this->row(['company_invoice_number' => 'D0002']),
+            $this->row(['company_invoice_number' => 'D0001']),
+        ]), $this->company);
+        $outcome = $this->service->createDraftsFromRows($result['rows'], $this->company, null);
+        $this->assertSame(['D0002', 'D0001'], array_column($outcome['created'], 'invoice_number'));
+        $this->assertSame(['D0002', 'D0003'], Invoice::withoutGlobalScopes()
+            ->orderBy('id')->pluck('internal_invoice_number')->all());
+    }
+
     public function test_invalid_lines_and_conflicting_headers_block_the_entire_numbered_bill(): void
     {
         $result = $this->service->validateRows($this->parsedRows([

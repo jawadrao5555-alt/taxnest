@@ -116,6 +116,7 @@ class DiShortInvoiceNumberTest extends TestCase
     {
         $company = $this->company();
         $this->assertSame('D002', $this->numberedSale($company->id, 'D002')->display_invoice_number);
+        $this->assertSame('D0003', InvoiceNumberingService::peekNextNumber($company->id));
         $this->assertSame('D0003', $this->numberedSale($company->id, '')->display_invoice_number);
         $this->assertSame('D0002', (new Invoice(['internal_invoice_number' => 'D002']))->display_invoice_number);
     }

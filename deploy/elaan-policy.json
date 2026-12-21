@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "dc5806e89252d37f075e7c11643367561d7d461a",
-  "reason": "Defer receipt and KOT design, report export and existing mobile, counter, reporting and fee notices. Keep the Digital Invoice draft for owner review and preserve customer read state. No archive activation or package publication."
+  "base": "2b4c593382fc71fc4e0b2851fa04af8f6fb09aab",
+  "reason": "Defer receipt and KOT design, report export and existing mobile, counter, reporting and fee notices. Keep the Digital Invoice draft for owner review and preserve customer read state. No archive activation or package publication. Defer the optional seller numbering notice until owner verification."
 }

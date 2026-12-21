@@ -54,7 +54,7 @@
                             <p class="text-xs text-violet-700 dark:text-violet-300 mt-1">
                                 Extracted from <span class="font-semibold">{{ $aiPrefill['meta']['filename'] ?? 'your file' }}</span>
                                 @if(!empty($aiPrefill['document']['original_invoice_number'])) &middot; Original #: {{ $aiPrefill['document']['original_invoice_number'] }} @endif
-                                @if(!empty($aiPrefill['document']['original_date'])) &middot; Original date: {{ $aiPrefill['document']['original_date'] }} <span class="opacity-75">(draft uses today's date)</span> @endif
+                                @if(!empty($aiPrefill['document']['original_date'])) &middot; Original date: {{ $aiPrefill['document']['original_date'] }} <span class="opacity-75">(check Invoice Date below)</span> @endif
                             </p>
                             @if(!empty($aiPrefill['warnings']))
                             <ul class="mt-2 space-y-1">
@@ -101,13 +101,27 @@
                                 <option value="Debit Note">Debit Note</option>
                             </select>
                         </div>
+                        <div x-show="document_type === 'Sale Invoice'" x-cloak>
+                            <label for="company-invoice-number" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Company invoice # (optional)</label>
+                            <input id="company-invoice-number" type="text" name="company_invoice_number" maxlength="64"
+                                :disabled="document_type !== 'Sale Invoice'" autocomplete="off" spellcheck="false"
+                                value="{{ old('company_invoice_number') }}" placeholder="e.g. INV/0007-A"
+                                aria-describedby="company-number-help" class="w-full rounded-lg border-gray-300 shadow-sm dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100 focus:ring-emerald-500 focus:border-emerald-500">
+                            <p id="company-number-help" class="text-xs text-gray-600 dark:text-gray-300 mt-1">Enter the number to show on the invoice and PDF. Leave blank for automatic numbering.</p>
+                            @if(!empty($aiPrefill['document']['original_invoice_number']))
+                                <button type="button" class="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 underline"
+                                    data-original="{{ $aiPrefill['document']['original_invoice_number'] }}"
+                                    @click="document.getElementById('company-invoice-number').value = $el.dataset.original">Use number from uploaded bill</button>
+                            @endif
+                            @error('company_invoice_number') <p class="text-red-600 text-xs mt-1">{{ $message }}</p> @enderror
+                        </div>
                         <div x-show="document_type !== 'Sale Invoice'" x-cloak>
                             <label class="block text-sm font-medium text-amber-600 mb-1">Reference Invoice No *</label>
                             <input type="text" name="reference_invoice_number" x-model="reference_invoice_number" placeholder="Original invoice number"
                                 class="w-full rounded-lg border-amber-300 shadow-sm bg-amber-50 dark:bg-amber-900/30 dark:border-amber-600 dark:text-gray-100 focus:ring-amber-500 focus:border-amber-500"><button type="button" x-show="document_type === 'Credit Note'" @click="loadPackingReturn()" class="mt-2 text-sm text-emerald-700 dark:text-emerald-300 underline">Load original packing lines</button>
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Next Invoice #</label>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Next TaxNest #</label>
                             <input type="text" value="{{ $nextInvoiceNumber ?? '' }}" disabled
                                 class="w-full rounded-lg border-gray-200 shadow-sm bg-gray-50 text-gray-500 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-400">
                             <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">Auto-generated on save</p>
@@ -197,6 +211,16 @@
                                 max="{{ now()->toDateString() }}"
                                 class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 shadow-sm focus:ring-emerald-500 focus:border-emerald-500">
                             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Date of the actual sale. Reports and FBR both use this date — change it for an older sale.</p>
+                            @php
+                                $originalDate = $aiPrefill['document']['original_date'] ?? null;
+                                $billDate = is_string($originalDate) && preg_match('~^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/.-]\d{1,2}[/.-]\d{4}$~', trim($originalDate))
+                                    ? \App\Services\InvoiceImportService::normalizeDate($originalDate) : null;
+                            @endphp
+                            @if($billDate && $billDate <= now()->toDateString())
+                                <button type="button" x-show="document_type === 'Sale Invoice'" data-date="{{ $billDate }}"
+                                    @click="invoice_date = $el.dataset.date"
+                                    class="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 underline">Use uploaded bill date ({{ $billDate }})</button>
+                            @endif
                             @error('invoice_date') <p class="text-red-500 text-xs mt-1">{{ $message }}</p> @enderror
                         </div>
                     </div>
@@ -811,7 +835,8 @@
                     if (branchSel && branchSel.value) defaultTaxRates.services = branchServicesRates[branchSel.value] ?? companyServicesRate;
                     this.submitting = false; // safety reset on (re)mount
                     const oldItems = Object.values(@js(old('items', [])));
-                    if (oldItems.some(row => Number(row.discount || 0) !== 0)) {
+                    const numberError = @js($errors->has('company_invoice_number'));
+                    if ((numberError && oldItems.length) || oldItems.some(row => Number(row.discount || 0) !== 0)) {
                         this.items = oldItems.map(row => ({
                             ...newItem(), ...row, discountInput: row.discount ?? '',
                             mrpManual: Number(row.mrp || 0) > 0,

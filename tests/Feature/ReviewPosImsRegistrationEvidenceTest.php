@@ -97,7 +97,9 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
             ->assertSee('data-check="active">Pass', false)->assertSee('data-check="unique_profile">Pass', false)
             ->assertSee('expected_scope_hash')->assertDontSee('foreign-secret');
         DB::table('companies')->where('id', 11)->update(['product_type' => 'other']);
-        $this->get(route('saas.admin.companies.ims-fee-review', 11))->assertNotFound();
+        $foreignProduct = route('saas.admin.companies.ims-fee-review', 11);
+        $this->get($foreignProduct)->assertRedirect('/admin/dashboard')->assertDontSee('data-fee-scope');
+        $this->getJson($foreignProduct)->assertNotFound()->assertDontSee('data-fee-scope');
         Http::assertNothingSent();
     }
 

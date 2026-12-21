@@ -13,6 +13,8 @@
     } }}</strong></p>
     <p class="muted">This shows the reviewed registration status, not the current checkout charge. It does not change IMS reporting or any saved invoice.</p>
 </section>
+@include('pos.partials.reporting-preference', ['channel' => 'ims', 'superAdmin' => false])
+@include('pos.ims.fee-preference', ['superAdmin' => false])
 <section class="card"><form method="post" action="{{ route('pos.tax-integrations.ims.save') }}">@csrf
     @if($bindingProof)
     <input type="hidden" name="expected_ims_binding" value="{{ $bindingProof }}">
@@ -51,7 +53,7 @@
       pc.addEventListener('change',update); update();
     })();
     </script>
-    <label><input name="confirm_setup" type="checkbox" value="1">I reviewed the IMS connection, POS ID and federal tax mapping. When enabled, select IMS for new federal submissions and retain DI history.</label>
+    <label><input name="confirm_setup" type="checkbox" value="1">I reviewed the IMS connection, POS ID and federal tax mapping. When enabled, select IMS for new federal submissions and disable new DI requests. Keep DI credentials and history.</label>
     <label><input name="confirm_production" type="checkbox" value="1">For Production: this company's FBR POS registration and credentials are live; the selected local component (if used) belongs to this POS and environment. Enable live reporting.</label>
     <button>Save FBR POS setup</button>
 </form></section>

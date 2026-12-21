@@ -1523,7 +1523,7 @@ class RestaurantPosController extends Controller
             \App\Services\PosPromotions::assertHeldCurrent($freshOrder, $lockedPromotionCompany);
             $order = $freshOrder;
             $imsDecision = \App\Services\PosImsOnlineFee::finalize($lockedPromotionCompany, $request, $praEnabled, $order->branch_id ?? null);
-            if ($praEnabled && \App\Services\PosImsOnlineFee::enabled()) {
+            if ($praEnabled && ($imsDecision !== null || \App\Services\PosImsOnlineFee::enabled())) {
                 // This endpoint settles cloud orders only. Never interpret client
                 // offline fields as previously collected money on a fresh pay.
                 $fee = (float) ($imsDecision['fee_rupees'] ?? \App\Services\PosImsFee::quote((int) $companyId));

@@ -9,6 +9,16 @@
     @if($outlet['operating'] !== null)
         <p>Operating outlets: {{ $outlet['operating'] }} · Additional branches: {{ $outlet['additional'] }}</p>
     @endif
+    <form method="GET" action="{{ route('saas.admin.companies.ims-fee-review.select') }}">
+        <label for="fee-company">Select company</label>
+        <select id="fee-company" name="company_id" required>
+            @foreach($companies as $option)
+                <option value="{{ $option->id }}" @selected($option->id === $company->id)>{{ $option->name }} (#{{ $option->id }})</option>
+            @endforeach
+        </select>
+        <button class="underline">Review company</button>
+    </form>
+    @include('pos.ims.fee-preference', ['superAdmin' => true])
     @if(!$scope)
         <p>Not verified. A confirmed production IMS registration and one unambiguous active outlet are required for this review. Mixed outlets require independent outlet-level routing.</p>
     @else

@@ -17,9 +17,16 @@ final class PosImsOnlineFee
         return config('pra_di_sandbox.reviewed_online_fee') === true && Schema::hasTable(self::TABLE);
     }
 
+    private static function candidate(Company $company): bool
+    {
+        return self::enabled() || (Schema::hasTable('pos_ims_fee_activations')
+            && Schema::hasTable(self::TABLE)
+            && DB::table('pos_ims_fee_activations')->where('company_id', $company->id)->exists());
+    }
+
     public static function preview(Company $company): ?array
     {
-        if (!self::enabled() || PosImsFee::quote((int) $company->id) !== 1.0) {
+        if (!self::candidate($company) || PosImsFee::quote((int) $company->id) !== 1.0) {
             return null;
         }
         $decision = self::resolve($company, false);
@@ -29,12 +36,12 @@ final class PosImsOnlineFee
     // Called only after the company lock and idempotency check.
     public static function finalize(Company $company, Request $request, bool $fiscal, ?int $orderBranch = null): ?array
     {
-        if (!$fiscal || !self::enabled() || $request->filled('offline_queued_at')
+        if (!$fiscal || $request->filled('offline_queued_at')
             || $request->attributes->has('agent_core_sale_branch_id')) {
             return null;
         }
         $decision = null;
-        if (PosImsFee::quote((int) $company->id) === 1.0) {
+        if (self::candidate($company) && PosImsFee::quote((int) $company->id) === 1.0) {
             $decision = self::resolve($company, true);
             if ($decision && (($orderBranch !== null && $orderBranch !== $decision['branch_id'])
                 || $request->filled('offline_branch_id'))) {
@@ -80,6 +87,22 @@ final class PosImsOnlineFee
         }
         $at = now()->utc();
         $finding = app(PosImsRegistrationEvidence::class)->currentFeeFinding($id, $outlet, $identity, $pos, 'retail_bill', $at);
+        // The global rollout remains independent. An individual exception
+        // cannot follow a replacement finding, registration or outlet.
+        if (!self::enabled()) {
+            if (!$finding || $finding['applicable'] !== false || $company->status !== 'approved'
+                || $company->company_status !== 'active' || $company->product_type !== 'pos') {
+                return null;
+            }
+            $grant = DB::table('pos_ims_fee_activations')
+                ->where('company_id', $id)->where('branch_id', $outlet)
+                ->where('fact_id', $finding['fact_id'])->where('binding_id', $finding['binding_id'])
+                ->when($lock, fn ($q) => $q->lockForUpdate())->first();
+            if (!$grant || !hash_equals($scope, $grant->scope_hash) || $grant->production_pos_id !== $pos
+                || (int) $grant->activated_by < 1 || $grant->activated_at_utc > $at->format('Y-m-d H:i:s')) {
+                return null;
+            }
+        }
         return [
             'company_id' => $id,
             'branch_id' => $outlet === PosImsOutlet::COMPANY_DEFAULT ? null : $outlet,

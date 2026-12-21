@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "7d04553bc18f46d836ffc5da867434e6dc6ba927",
-  "reason": "Defer mobile, counter, reporting and fee announcements. Keep the Digital Invoice draft for owner review. Preserve customer read state and existing receipts. No outlet activation or APK publication."
+  "base": "dc5806e89252d37f075e7c11643367561d7d461a",
+  "reason": "Keep the existing Digital Invoice notice in Admin review. Defer any notice about optional seller numbering until the owner verifies the release. Preserve prior deferred announcements and read state."
 }

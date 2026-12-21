@@ -2626,7 +2626,11 @@ class RestaurantPosController extends Controller
         $styleFields = ['kot_compact', 'kot_show_customer', 'kot_show_orderby', 'kot_show_barcode',
             'kot_show_footer', 'kot_show_kitchen_notes', 'kot_align_center', 'kot_left_margin_mm'];
         $flowPresent  = $ksPresent || $request->hasAny($flowFields);
-        $stylePresent = $ksPresent || $request->hasAny($styleFields);
+        // The short form can contain one style field alongside the flow controls.
+        // Even a category change between render and save must not reset other styles.
+        $barcodeOnly = !$ksPresent && $flowPresent && $request->has('kot_show_barcode')
+            && !$request->hasAny(array_diff($styleFields, ['kot_show_barcode']));
+        $stylePresent = !$barcodeOnly && ($ksPresent || $request->hasAny($styleFields));
 
         $updates = [];
         if ($flowPresent) {
@@ -2689,11 +2693,11 @@ class RestaurantPosController extends Controller
             $updates['kot_left_margin_mm'] = max(0, min(30, (int) $request->input('kot_left_margin_mm', 0)));
         }
         // A kitchen-only barcode control must never trigger the legacy full style panel rewrite.
-        if (!$stylePresent && $request->has('ks_barcode_only')
+        if ($barcodeOnly
             && !\App\Services\PosFeatureService::moduleRelevant($company, 'barcode')
             && \Illuminate\Support\Facades\Schema::hasColumn('companies', 'kot_show_barcode')) {
-            $request->validate(['ks_barcode_only' => 'required|boolean']);
-            $updates['kot_show_barcode'] = $request->boolean('ks_barcode_only');
+            $request->validate(['kot_show_barcode' => 'required|boolean']);
+            $updates['kot_show_barcode'] = $request->boolean('kot_show_barcode');
         }
         // Task 767: a kitchen-settings save is an explicit verify — clear the
         // one-time "centering still ON" layout banner stamp (belt & braces:

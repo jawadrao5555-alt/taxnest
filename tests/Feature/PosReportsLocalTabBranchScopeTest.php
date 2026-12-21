@@ -132,6 +132,14 @@ class PosReportsLocalTabBranchScopeTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('restaurant_orders', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->unsignedBigInteger('created_by');
+            $table->unsignedBigInteger('pos_transaction_id');
+            $table->string('source');
+            $table->string('status');
+        });
         Schema::create('pos_transaction_items', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('transaction_id');

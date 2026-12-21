@@ -643,6 +643,7 @@ async function refreshTrustedPosScope(ses, origin) {
     const response = await ses.fetch(origin + '/pos/desktop/local-core-scope', { headers: {
       Accept: 'application/json',
       'X-NestPOS-Device-Uid': getDeviceUid(),
+      'X-NestPOS-Counter-Resume': '1',
     } });
     if (generation === trustedScopeGeneration && [401,403,419].includes(response.status)) {
       clearTrustedPosScope();
@@ -665,7 +666,7 @@ async function refreshTrustedPosScope(ses, origin) {
          String(leaseScope.device_uid) !== String(leaseScope.device_id))) return null;
     trustedPosScope = { company_id: String(data.company_id), branch_id: String(data.branch_id),
       user_id: String(data.user_id), webContents: contents, configCompanyId: String(config.companyId || ''),
-      device_uid: getDeviceUid(), lease };
+      device_uid: getDeviceUid(), lease, sessionBinding:data.desktop_resume };
     // A lease is tied to the logged-in user/branch. Never retain a domain made
     // under an older login's authority.
     if (coreRuntime && coreRuntime.domain) {
@@ -778,7 +779,7 @@ function scheduleCoreSync(delay) {
     if (runtime !== coreRuntime) return;
     runtime.syncing = false;
     runtime.failures = result.ok ? 0 : Math.min(runtime.failures + 1, 5);
-    runtime.retryAt = result.ok ? 0 : Date.now() + Math.min(30000 * Math.pow(2, runtime.failures), 10 * 60 * 1000);
+    runtime.retryAt = result.ok ? 0 : Date.now() + Math.min(30000 * Math.pow(2, runtime.failures - 1), 10 * 60 * 1000);
     scheduleCoreSync(result.ok ? 30000 : 0);
   }, delay);
 }

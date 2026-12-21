@@ -392,6 +392,7 @@ function launch(origin) {
     assert.deepStrictEqual(projected.map(row => row.event_type), ['order.held', 'order.settled', 'print.requested']);
     assert.strictEqual(mock.state.syncRequests, cutAttempts + mock.state.attempts);
     assert.ok(mock.state.attempts >= 3 && mock.state.attempts <= 4, 'only the lost flight retries');
+    require('./harness/counter-rotated-session')(root);
     console.log('PASS Electron Local Core release-gate harness (incl. offline KOT: local print job + single cloud order.held + single order.settled)');
   } catch (error) {
     const detail = app ? app.output().trim() : '';

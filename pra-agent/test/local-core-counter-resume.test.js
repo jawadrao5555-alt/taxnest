@@ -8,19 +8,30 @@ const {heartbeatAllowsCore}=require('../src/local-core/lifecycle');
 const storage={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()};
 const origin='https://counter.invalid', url=origin+'/pos/invoice/create', now=Date.now();
 const config={companyId:'1',deviceUid:'pc',apiKey:'fixture',serverUrl:origin+'/api'};
-const cookies=[{httpOnly:true,name:'example-session',value:'one',expirationDate:now/1000+7200}];
+const sessionBinding={name:'example-session',key:'b'.repeat(64)};
+function refreshed(value, key=sessionBinding.key){
+    const attrs={httpOnly:true,secure:true,domain:'counter.invalid',path:'/',expirationDate:now/1000+7200};
+    return [{...attrs,name:sessionBinding.name,value:encodeURIComponent(value)},
+        {...attrs,name:'tn_counter_proof',value:require('crypto').createHmac('sha256',key).update(value).digest('hex')}];
+}
+const cookies=refreshed('first+fixture==');
 const context={config,origin,cookies};
 const ids={company_id:'1',branch_id:'2',user_id:'3'};
 const scope={...ids,device_id:'pc'};
 const lease={scope,lease_id:1,token:'fixture',expires_at:new Date(now+3600000).toISOString(),
     allowed_actions:['order.hold'],chain:{signing_secret:'fixture'}};
-const trusted={...ids,device_uid:'pc',lease,configCompanyId:'1'};
+const trusted={...ids,device_uid:'pc',lease,configCompanyId:'1',sessionBinding};
 const heartbeat={positive:true,at_ms:now,local_core:{enabled:true,device_registered:true,company_id:'1',device_uid:'pc'}};
 const html='<html><body>Saved counter</body></html>';
 const page={...ids,origin,savedAt:new Date(now).toISOString(),hash:digest(html),assets:{}};
 test('sealed grant fails closed for mismatched cookie, enrollment, origin, actor, disabled PC, rollback or expiry',()=>{
     const blob=seal(storage,context,trusted,heartbeat,page);
     assert.ok(restore(storage,context,blob));
+    assert.ok(restore(storage,{...context,cookies:refreshed('second+fixture==')},blob));
+    for(const invalid of [refreshed('different session','a'.repeat(64)),[cookies[0],refreshed('rotated')[1]],
+        [...cookies,cookies[0]],[cookies[0]],cookies.map(c=>({...c,expirationDate:now/1000-1}))]){
+        assert.equal(restore(storage,{...context,cookies:invalid},blob),null);
+    }
     for(const other of [{cookies:[]},{cookies:[{...cookies[0],value:'two'}]},{origin:'https://other.invalid'},
         ...['deviceUid','companyId','apiKey','serverUrl'].map(k=>({config:{...config,[k]:'changed'}}))])
         assert.equal(restore(storage,{...context,...other},blob),null);
@@ -49,7 +60,7 @@ test('Desktop sale navigation restores only the bound screen without waiting for
     const code=fs.readFileSync(main,'utf8');
     const fragment=code.slice(code.indexOf('const counterResume ='),code.indexOf('async function refreshTrustedPosScope'));
     let handle,network=0,opened=0;
-    const ses={protocol:{handle:(scheme,h)=>{handle=h;}},cookies:{get:async()=>cookies},
+    const ses={protocol:{handle:(scheme,h)=>{handle=h;}},cookies:{get:async()=>refreshed("second+fixture==")},
         fetch:()=>{network++;return new Promise(()=>{});}};
     const win={webContents:{session:ses}};
     const store=new Map([['config',config],['counterResume',seal(storage,context,trusted,heartbeat,page)]]);
@@ -92,12 +103,12 @@ test('new local work cannot cancel an uncertain batch backoff or start a second 
     assert.equal(timer,first);
     finish({ok:false});
     await flight;
-    assert.equal(timer.delay,60000);
+    assert.equal(timer.delay,30000);
     clock+=15000;
     ctx.scheduleCoreSync(0);
-    assert.equal(timer.delay,45000);
+    assert.equal(timer.delay,15000);
     assert.equal(count,1);
-    clock+=45000;
+    clock+=15000;
     const next=timer.fn();
     finish({ok:true});
     await next;

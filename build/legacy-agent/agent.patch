@@ -106,7 +106,7 @@ index f1cc7bf..9fbb48c 100644
  async function handleAgentUpdate(info, manual = false) {
    let updStage = 'check'; // telemetry: which phase a failure happened in
    try {
-@@ -470,7 +507,7 @@ async function refreshTrustedPosScope(ses, origin) {
+@@ -470,8 +507,8 @@ async function refreshTrustedPosScope(ses, origin) {
    const contents = pw.webContents;
    const configAtStart = store.get('config') || {};
    try {
@@ -114,6 +114,7 @@ index f1cc7bf..9fbb48c 100644
 +    const response = await sessionFetch(ses, origin + '/pos/desktop/local-core-scope', { credentials: 'include', redirect: 'error', headers: {
        Accept: 'application/json',
        'X-NestPOS-Device-Uid': getDeviceUid(),
+       'X-NestPOS-Counter-Resume': '1',
      } });
 @@ -1075,9 +1112,9 @@ const autoConfigureAgent = createCompanyConfigurator({
    onConfigured: config => {

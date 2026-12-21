@@ -277,7 +277,16 @@ $kotLimitedShop=$company('Synthetic Hotel Kitchen','kot-limited-company@rc-brows
     'pos_integration_mode'=>'pra','pos_setup_completed'=>true,'pos_guided_flow_enabled'=>false,
     'kot_show_kitchen_notes'=>false,
 ]);
-$kotLimitedUser=$user($kotLimitedShop,'Synthetic Hotel Kitchen Staff','kot-limited@rc-browser.invalid','staff','pos_cashier',['dashboard','customize']);
+$kotLimitedUser=$user($kotLimitedShop,'Synthetic Hotel Kitchen Staff','kot-limited@rc-browser.invalid','staff','pos_cashier');
+// pos_custom_access intentionally cannot be mass assigned. Persist this
+// synthetic user's explicit grant and check the effective role after reload.
+$kotLimitedUser->pos_custom_access = json_encode(['dashboard','customize'], JSON_THROW_ON_ERROR);
+$kotLimitedUser->saveOrFail();
+$kotLimitedUser->refresh();
+if ($kotLimitedUser->posCustomAllows('customize') !== true || $kotLimitedUser->isPosAdmin()
+    || !\App\Services\HotelSettingsProfile::isAccommodation($kotLimitedShop)) {
+    throw new RuntimeException('Invalid limited kitchen fixture permissions');
+}
 $kotNoteOwner=$user($kotNoteShop,'Synthetic Notes Owner','kot-note-owner@rc-browser.invalid','company_admin','pos_admin');
 $kotNoteOrder=RestaurantOrder::create(['company_id'=>$kotNoteShop->id,'order_number'=>'SYNTHETIC-NOTES',
     'order_type'=>'takeaway','status'=>'held','created_by'=>$kotNoteOwner->id,'kitchen_notes'=>'Pack separately',

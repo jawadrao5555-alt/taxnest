@@ -77,7 +77,7 @@ export async function kotNoteVisibilityWorkflow(originalPage,t,v,{baseUrl,waitFo
     await login(staff,{...t,login:t.kotNoteVisibility.limitedLogin});
     const path='/pos/restaurant/kitchen-settings';
     const response=await staff.goto(baseUrl+path,{waitUntil:'domcontentloaded'});
-    if(!response?.ok()||new URL(staff.url()).pathname!==path)throw Error('Kitchen-only role lost kitchen settings');
+    if(!response?.ok()||new URL(staff.url()).pathname!==path)throw Error('Kitchen-only role lost kitchen settings '+response?.status()+' '+new URL(staff.url()).pathname);
     await waitForOperationalSurface(staff);await dismiss(staff);
     if(await staff.locator('a[href$="/pos/receipt-settings#kot"]').count())throw Error('Kitchen editor linked to forbidden designer');
     const denied=await staff.request.get(baseUrl+'/pos/receipt-settings',{headers:{Accept:'application/json'},maxRedirects:0});

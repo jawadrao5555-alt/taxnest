@@ -228,6 +228,46 @@ class DiFinancialSnapshotTest extends TestCase
             ->assertJsonPath('invoice.id', $created->json('invoice.id'));
     }
 
+    public function test_company_number_and_issue_date_survive_panel_list_edit_and_print_without_replacing_the_fiscal_reference(): void
+    {
+        Http::fake();
+        $this->subscription();
+        $owner = User::create([
+            'name' => 'Synthetic owner', 'email' => 'numbering@di-test.invalid',
+            'password' => 'unused', 'role' => 'company_admin', 'is_active' => true,
+            'company_id' => $this->company->id,
+        ]);
+        $payload = $this->payload('manual');
+        unset($payload['client_reference'], $payload['mode']);
+        $payload['company_invoice_number'] = 'INV/0007-A';
+        $payload['invoice_date'] = '2025-11-14';
+        $this->actingAs($owner)->get('/invoice/create')->assertOk()->assertSee('company_invoice_number');
+        $this->post('/invoice/store', $payload)->assertSessionHasNoErrors()->assertRedirect('/invoices');
+        $invoice = Invoice::withoutGlobalScopes()->with(['items', 'company'])->sole();
+        $this->assertSame('draft', $invoice->status);
+        $this->assertSame('INV/0007-A', $invoice->invoice_number);
+        $this->assertSame('D0001', $invoice->internal_invoice_number);
+        $this->assertSame('2025-11-14', $invoice->invoice_date);
+        $this->assertNull($invoice->fbr_invoice_number);
+        $this->assertNull($invoice->reference_invoice_number);
+        $this->get('/invoices?search=INV%2F0007-A')->assertOk()->assertSee('INV/0007-A');
+        $this->get('/invoice/'.$invoice->id.'/edit')->assertOk()->assertSee('INV/0007-A');
+        $html = view('invoice.pdf-bw', \App\Services\InvoicePdfService::buildData($invoice))->render();
+        $this->assertStringContainsString('INV/0007-A', $html);
+        $this->assertStringContainsString('14 Nov 2025', $html);
+        $fiscal = (new FbrService())->buildPayload($invoice);
+        $this->assertSame('2025-11-14', $fiscal['invoiceDate']);
+        $this->assertStringEndsWith('DI00001', $fiscal['invoiceRefNo']);
+
+        $this->post('/invoice/store', $payload)->assertSessionHasErrors('company_invoice_number');
+        $this->assertSame(1, Invoice::withoutGlobalScopes()->count());
+        $this->post('/invoice/'.$invoice->id.'/duplicate')->assertRedirect();
+        $copy = Invoice::withoutGlobalScopes()->whereKeyNot($invoice->id)->sole();
+        $this->assertSame('D0002', $copy->display_invoice_number);
+        $this->assertFalse($copy->uses_company_invoice_number);
+        Http::assertNothingSent();
+    }
+
     public function test_panel_save_edit_duplicate_and_submit_keep_the_discounted_draft(): void
     {
         Http::fake();

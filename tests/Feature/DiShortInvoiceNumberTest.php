@@ -6,7 +6,9 @@ use App\Models\Company;
 use App\Models\Invoice;
 use App\Services\InvoiceNumberingService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /**
@@ -52,6 +54,7 @@ class DiShortInvoiceNumberTest extends TestCase
             $t->unsignedBigInteger('company_id')->index();
             $t->string('invoice_number')->nullable();
             $t->string('internal_invoice_number')->nullable();
+            $t->boolean('uses_company_invoice_number')->default(false);
             $t->string('fbr_invoice_number')->nullable();
             $t->timestamps();
         });
@@ -75,6 +78,55 @@ class DiShortInvoiceNumberTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+    }
+
+    private function numberedSale(int $companyId, ?string $number): Invoice
+    {
+        return DB::transaction(function () use ($companyId, $number) {
+            $numbers = InvoiceNumberingService::allocate($companyId, $number, 'Sale Invoice');
+            Invoice::withoutGlobalScopes()->insert(['company_id' => $companyId] + $numbers);
+
+            return Invoice::withoutGlobalScopes()->where('company_id', $companyId)
+                ->where('invoice_number', $numbers['invoice_number'])->sole();
+        });
+    }
+
+    public function test_exact_number_is_local_to_the_company_and_does_not_consume_a_second_sequence_on_retry(): void
+    {
+        $a = $this->company();
+        $b = $this->company();
+        foreach ([$a, $b] as $company) {
+            $invoice = $this->numberedSale($company->id, 'Ab/0007-A');
+            $this->assertSame('Ab/0007-A', $invoice->display_invoice_number);
+            $this->assertSame('D0001', $invoice->internal_invoice_number);
+        }
+        foreach (['ab/0007-A', 'D001', 'D0001'] as $duplicate) {
+            try {
+                $this->numberedSale($a->id, $duplicate);
+                $this->fail('A used number or alias must not create another invoice.');
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('company_invoice_number', $e->errors());
+            }
+        }
+        $this->assertSame('D0002', $this->numberedSale($a->id, null)->display_invoice_number);
+        $this->assertSame('00007', $this->numberedSale($a->id, '00007')->display_invoice_number);
+    }
+
+    public function test_explicit_short_spelling_is_printed_as_entered_and_reserved_against_auto_numbering(): void
+    {
+        $company = $this->company();
+        $this->assertSame('D002', $this->numberedSale($company->id, 'D002')->display_invoice_number);
+        $this->assertSame('D0003', $this->numberedSale($company->id, '')->display_invoice_number);
+        $this->assertSame('D0002', (new Invoice(['internal_invoice_number' => 'D002']))->display_invoice_number);
+    }
+
+    public function test_company_number_cannot_be_a_note_reference_or_unsafe_text(): void
+    {
+        $this->assertNotNull(InvoiceNumberingService::companyNumberError('ABC', 'Credit Note'));
+        $this->assertNotNull(InvoiceNumberingService::companyNumberError('ABC', 'Debit Note'));
+        foreach (['=ABC', '<b>3</b>', "a\nb", str_repeat('0', 65), '1234567DI00003'] as $invalid) {
+            $this->assertNotNull(InvoiceNumberingService::companyNumberError($invalid, 'Sale Invoice'));
+        }
     }
 
     public function test_a_new_company_starts_at_d0001(): void

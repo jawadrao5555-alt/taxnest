@@ -101,13 +101,27 @@
                                 <option value="Debit Note">Debit Note</option>
                             </select>
                         </div>
+                        <div x-show="document_type === 'Sale Invoice'" x-cloak>
+                            <label for="company-invoice-number" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Company invoice # (optional)</label>
+                            <input id="company-invoice-number" type="text" name="company_invoice_number" maxlength="64"
+                                :disabled="document_type !== 'Sale Invoice'" autocomplete="off" spellcheck="false"
+                                value="{{ old('company_invoice_number') }}" placeholder="e.g. INV/0007-A"
+                                aria-describedby="company-number-help" class="w-full rounded-lg border-gray-300 shadow-sm dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100 focus:ring-emerald-500 focus:border-emerald-500">
+                            <p id="company-number-help" class="text-xs text-gray-600 dark:text-gray-300 mt-1">Enter the number to show on the invoice and PDF. Leave blank for automatic numbering.</p>
+                            @if(!empty($aiPrefill['document']['original_invoice_number']))
+                                <button type="button" class="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 underline"
+                                    data-original="{{ $aiPrefill['document']['original_invoice_number'] }}"
+                                    @click="document.getElementById('company-invoice-number').value = $el.dataset.original">Use number from uploaded bill</button>
+                            @endif
+                            @error('company_invoice_number') <p class="text-red-600 text-xs mt-1">{{ $message }}</p> @enderror
+                        </div>
                         <div x-show="document_type !== 'Sale Invoice'" x-cloak>
                             <label class="block text-sm font-medium text-amber-600 mb-1">Reference Invoice No *</label>
                             <input type="text" name="reference_invoice_number" x-model="reference_invoice_number" placeholder="Original invoice number"
                                 class="w-full rounded-lg border-amber-300 shadow-sm bg-amber-50 dark:bg-amber-900/30 dark:border-amber-600 dark:text-gray-100 focus:ring-amber-500 focus:border-amber-500"><button type="button" x-show="document_type === 'Credit Note'" @click="loadPackingReturn()" class="mt-2 text-sm text-emerald-700 dark:text-emerald-300 underline">Load original packing lines</button>
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Next Invoice #</label>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Next TaxNest #</label>
                             <input type="text" value="{{ $nextInvoiceNumber ?? '' }}" disabled
                                 class="w-full rounded-lg border-gray-200 shadow-sm bg-gray-50 text-gray-500 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-400">
                             <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">Auto-generated on save</p>

@@ -84,6 +84,7 @@ class InvoiceImportService
         'invoice_date',
         'branch',
         'discount',
+        'company_invoice_number',
     ];
 
     /**
@@ -99,7 +100,7 @@ class InvoiceImportService
     public const SMART_SOURCE_FIELDS = ['source_invoice_number', 'invoice_date', 'source_sku', 'source_outlet', 'description', 'quantity', 'source_gross', 'source_discount', 'source_vat', 'source_net', 'invoice_gross', 'invoice_discount', 'invoice_vat', 'invoice_net'];
 
     /** Columns that must survive as literal digit/code strings. */
-    private const CODE_COLUMNS = ['buyer_ntn', 'buyer_cnic', 'hs_code', 'sro_serial_no', 'reference_invoice_number', 'source_invoice_number'];
+    private const CODE_COLUMNS = ['buyer_ntn', 'buyer_cnic', 'hs_code', 'sro_serial_no', 'reference_invoice_number', 'source_invoice_number', 'company_invoice_number'];
 
     private const NUMERIC_COLUMNS = ['quantity', 'price', 'tax', 'tax_rate', 'mrp'];
 
@@ -187,7 +188,8 @@ class InvoiceImportService
         'sro_schedule_no' => 'SRO / schedule number (auto-filled when known)',
         'sro_serial_no' => 'SRO item serial number (auto-filled when known)',
         'reference_invoice_number' => 'FBR reference invoice — Credit/Debit Notes only',
-        'source_invoice_number' => 'Original DMS sales invoice identifier; prevents merging same-day bills',
+        'source_invoice_number' => 'Original DMS identifier for grouping and reconciliation only',
+        'company_invoice_number' => 'Optional number printed on the sale invoice. Repeat as text on every line of the bill. Blank = automatic.',
         'invoice_date' => 'Actual sale date (YYYY-MM-DD or DD/MM/YYYY). Blank = today',
         'branch' => 'Which branch made the sale — its city or its name. Blank = head office',
     ];
@@ -234,6 +236,9 @@ class InvoiceImportService
         if (count(array_keys($header, 'discount', true)) > 1) {
             return ['error' => 'The discount column appears more than once. Keep one PKR line discount column.'];
         }
+        if (count(array_keys($header, 'company_invoice_number', true)) > 1) {
+            return ['error' => 'Keep only one company_invoice_number column.'];
+        }
         $missing = array_diff(self::REQUIRED_COLUMNS, $header);
         if (!empty($missing)) {
             if ($captureHeadersOnMismatch) {
@@ -267,6 +272,9 @@ class InvoiceImportService
 
             $data = [];
             foreach ($columnIndexes as $col => $idx) {
+                if ($col === 'company_invoice_number' && isset($raw[$idx]) && !is_string($raw[$idx])) {
+                    return ['error' => "Row {$rowNum}: enter the exact company_invoice_number as Text to preserve leading zeros."];
+                }
                 $data[$col] = $this->cleanCell($col, $raw[$idx] ?? null);
             }
 
@@ -388,6 +396,9 @@ class InvoiceImportService
             if ($value === '') {
                 continue;
             }
+            if ($field === 'company_invoice_number') {
+                return ['error' => 'Map company_invoice_number to a column or leave it blank. A fixed number cannot identify individual bills.'];
+            }
             $cleanDefaults[$field] = $this->cleanCell($field, $value);
         }
 
@@ -410,6 +421,9 @@ class InvoiceImportService
             $data = [];
             $hasMappedValue = false;
             foreach ($columnIndexes as $col => $idx) {
+                if ($col === 'company_invoice_number' && isset($raw[$idx]) && !is_string($raw[$idx])) {
+                    return ['error' => "Row {$rowNum}: enter the exact company_invoice_number as Text to preserve leading zeros."];
+                }
                 $data[$col] = $this->cleanCell($col, $raw[$idx] ?? null);
                 if ($data[$col] !== '') {
                     $hasMappedValue = true;
@@ -489,7 +503,7 @@ class InvoiceImportService
 
         // Pass 2: fuzzy match for still-unmapped fields ("Customer Name.", "Qty Sold").
         foreach ($fields as $field) {
-            if (isset($suggestions[$field]) || $field === 'discount') {
+            if (isset($suggestions[$field]) || in_array($field, ['discount', 'company_invoice_number'], true)) {
                 continue;
             }
             $candidates = array_merge([self::normalizeHeaderKey($field)], self::FIELD_ALIASES[$field] ?? []);
@@ -579,6 +593,10 @@ class InvoiceImportService
     /** Per-cell cleaning shared by the template and mapped parse paths. */
     private function cleanCell(string $col, $value): string
     {
+        // An invoice identifier such as 00012.0 or 001E3 is literal text.
+        if ($col === 'company_invoice_number') {
+            return trim((string) $value);
+        }
         if (in_array($col, self::CODE_COLUMNS, true)) {
             return (string) (self::cleanCode($value) ?? '');
         }
@@ -820,6 +838,29 @@ class InvoiceImportService
             }
         }
 
+        // The job creates drafts from valid rows only. Never silently drop an
+        // invalid line or create the first half of a conflicting numbered bill.
+        $bills = [];
+        foreach ($rows as $idx => $row) {
+            $number = trim((string) ($row['data']['company_invoice_number'] ?? ''));
+            if ($number !== '') {
+                $sequence = InvoiceNumberingService::sequenceOf($number);
+                $bills[$sequence === null ? strtoupper($number) : InvoiceNumberingService::format($sequence)][] = $idx;
+            }
+        }
+        foreach ($bills as $indexes) {
+            $key = $this->groupKey($rows[$indexes[0]]['data']);
+            foreach ($indexes as $idx) {
+                if (!$rows[$idx]['valid'] || $this->groupKey($rows[$idx]['data']) !== $key) {
+                    foreach ($indexes as $line) {
+                        $rows[$line]['valid'] = false;
+                        $rows[$line]['errors'][] = 'Check all lines for this company invoice number. Resolve errors and use consistent buyer, date and branch details.';
+                    }
+                    break;
+                }
+            }
+        }
+
         $validCount = count(array_filter($rows, fn ($r) => $r['valid']));
 
         return [
@@ -843,6 +884,14 @@ class InvoiceImportService
         if (!empty($data['_source_fingerprint'])) {
             return 'smart:' . $data['_source_fingerprint'];
         }
+        if (($data['company_invoice_number'] ?? '') !== '') {
+            return 'company:' . json_encode([
+                $data['company_invoice_number'], $data['buyer_name'] ?? '', $data['buyer_ntn'] ?? '',
+                $data['buyer_cnic'] ?? '', $data['buyer_address'] ?? '', $data['destination_province'] ?? '',
+                $data['document_type'] ?? 'Sale Invoice', $data['invoice_date'] ?? '',
+                $data['_branch_id'] ?? '', $data['source_invoice_number'] ?? '',
+            ], JSON_THROW_ON_ERROR);
+        }
         return ($data['buyer_name'] ?? '') . '|' . ($data['buyer_ntn'] ?? '') . '|'
             . ($data['document_type'] ?? 'Sale Invoice') . '|' . ($data['reference_invoice_number'] ?? '')
             . '|' . ($data['invoice_date'] ?? '')
@@ -865,7 +914,7 @@ class InvoiceImportService
         // validating — the legacy CSV path reaches here without parseFile().
         foreach (self::CODE_COLUMNS as $codeCol) {
             if (array_key_exists($codeCol, $data)) {
-                $data[$codeCol] = (string) (self::cleanCode($data[$codeCol]) ?? '');
+                $data[$codeCol] = $this->cleanCell($codeCol, $data[$codeCol]);
             }
         }
 
@@ -991,6 +1040,11 @@ class InvoiceImportService
             } else {
                 $data['document_type'] = $docType;
             }
+        }
+
+        $numberError = InvoiceNumberingService::companyNumberError($data['company_invoice_number'] ?? null, $docType ?? '');
+        if ($numberError !== null) {
+            $errors[] = $numberError;
         }
 
         // --- Description ---
@@ -1392,12 +1446,13 @@ class InvoiceImportService
                     $totalSalesTax = $totals['tax'];
                     $totalAmount = $totals['amount'];
 
-                    $invoiceNumber = InvoiceNumberingService::generateNextNumber($company->id);
+                    $numbers = InvoiceNumberingService::allocate(
+                        $company->id, $first['company_invoice_number'] ?? null, $first['document_type'] ?: 'Sale Invoice'
+                    );
 
                     $invoice = Invoice::create([
                         'company_id' => $company->id,
-                        'invoice_number' => $invoiceNumber,
-                        'internal_invoice_number' => $invoiceNumber,
+                        ...$numbers,
                         'buyer_name' => $first['buyer_name'],
                         'buyer_ntn' => $buyerNtn,
                         'buyer_cnic' => $buyerCnic,
@@ -1473,7 +1528,7 @@ class InvoiceImportService
                     ]);
 
                     AuditLogService::log('invoice_created', 'Invoice', $invoice->id, null, [
-                        'invoice_number' => $invoiceNumber,
+                        'invoice_number' => $numbers['invoice_number'],
                         'buyer_name' => $first['buyer_name'],
                         'total_amount' => $totalAmount,
                         'document_type' => $first['document_type'] ?: 'Sale Invoice',
@@ -1567,10 +1622,15 @@ class InvoiceImportService
 
         $sampleDate = now()->subDays(3)->toDateString();
         $samples = [
-            ['ABC Trading Co', '1234567', '', '123 Main St, Lahore', 'Punjab', 'Sale Invoice', '15179090', 'Cooking Oil 1L', '10', '250', '450', 'standard', '18', '', '', '', '', $sampleDate, 'Lahore'],
-            ['Fresh Foods (Pvt) Ltd', '7654321', '', 'Shop 5, Empress Market, Karachi', 'Sindh', 'Sale Invoice', '02023000', 'Frozen Beef Cuts', '25', '900', '0', 'exempt', '0', '', '', '', '', $sampleDate, 'Karachi'],
-            ['City Electronics', '', '4220112345671', '45 Hall Road, Lahore', 'Punjab', 'Sale Invoice', '85171100', 'Smart Phone X100', '5', '40000', '34000', '3rd_schedule', '17', '42500', '', '', '', '', ''],
+            ['ABC Trading Co', '1234567', '', '123 Main St, Lahore', 'Punjab', 'Sale Invoice', '15179090', 'Cooking Oil 1L', '10', '250', '450', 'standard', '18'],
+            ['Fresh Foods (Pvt) Ltd', '7654321', '', 'Shop 5, Empress Market, Karachi', 'Sindh', 'Sale Invoice', '02023000', 'Frozen Beef Cuts', '25', '900', '0', 'exempt', '0'],
+            ['City Electronics', '', '4220112345671', '45 Hall Road, Lahore', 'Punjab', 'Sale Invoice', '85171100', 'Smart Phone X100', '5', '40000', '34000', '3rd_schedule', '17', '42500'],
         ];
+        // Optional columns can move when new source fields are added.
+        foreach (['Lahore', 'Karachi'] as $r => $city) {
+            $samples[$r][$colIndex('invoice_date') - 1] = $sampleDate;
+            $samples[$r][$colIndex('branch') - 1] = $city;
+        }
         foreach ($samples as $r => $sample) {
             foreach ($sample as $c => $value) {
                 $colName = $columns[$c] ?? null;
@@ -1590,7 +1650,7 @@ class InvoiceImportService
         $helpRows = [
             ['DI Bulk Invoice Import — Help'],
             [''],
-            ['Each row is ONE invoice line item. Rows with the same buyer_name + buyer_ntn + document_type + invoice_date + branch combine into a single draft invoice.'],
+            ['Each row is one line item. Use the same buyer, document type, date, branch and invoice numbers on all lines of one bill.'],
             ['The 3 sample rows on the Invoices sheet are ignored on import — replace them with your data.'],
             ['Limits: max ' . number_format(self::MAX_ROWS) . ' rows and 10 MB per file. Larger imports: split into multiple files.'],
             ['Imported rows become DRAFT invoices. You submit them to FBR from the Invoices screen as usual.'],
@@ -1614,6 +1674,8 @@ class InvoiceImportService
             ['sro_schedule_no', 'Optional. SRO / schedule number for reduced or exempt items (auto-filled when known).'],
             ['sro_serial_no', 'Optional. SRO item serial number (auto-filled when known).'],
             ['reference_invoice_number', 'Required for Credit Note / Debit Note rows: the original invoice number being adjusted.'],
+            ['company_invoice_number', 'Optional for Sale Invoice. Enter your exact number as Text on every line of that bill. Blank = automatic. FBR assigns its own number separately.'],
+            ['source_invoice_number', 'Optional grouping and reconciliation ID. This does not set the printed invoice number.'],
             ['invoice_date', 'Optional but IMPORTANT. The real sale date — this is the date your reports and FBR use. Blank = today. Formats: 2026-08-15 or 15/08/2026. Future dates are rejected.'],
             ['branch', 'Optional. Which of YOUR branches made the sale — write its CITY (e.g. Lahore) or its exact branch name. Set each branch\'s city under Branches first. Blank = your head office. Two branches in the same city cannot be told apart, so give each one its own city.'],
         ];

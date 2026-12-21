@@ -1908,17 +1908,23 @@ async function receiptTypographyPreviewWorkflow(originalPage,t,v) {
   await page.goto(baseUrl+'/pos/receipt-settings',{waitUntil:'domcontentloaded'});
   await waitForOperationalSurface(page); await dismiss(page);
   if(await page.locator('[data-receipt-advanced]').evaluate(el=>el.open))throw new Error('Technical receipt options should start collapsed');
-  if(await page.locator('[data-printer-support]').evaluate(el=>el.open))throw new Error('Printer setup should start collapsed');
+  if(await page.locator('#rcptSettingsForm [name=rp_dinein_autoprint],#rcptSettingsForm [data-rider-preview-settings]').count())throw Error('Printer or rider preferences inside primary form');
   await b03DesignsWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
+  await page.locator('[data-receipt-advanced] > summary').click();
+  await page.locator('[data-type-panel] > summary').click();
   await page.locator('[name="rp_font_family"]').selectOption('sans');
   await page.locator('[name="rp_item_text"]').selectOption('compact');
   await page.locator('[name="rp_wide_names"]').check();
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-tn-typography-preview] .tn-preview-items td');return e&&parseFloat(getComputedStyle(e).fontSize)<=10;});
+  const proof=async()=>{
+    const frame=page.frameLocator('[data-paper-view] iframe[data-ready=true]');
+    await frame.getByText('DESIGN PREVIEW — NOT A SALE / TAX INVOICE',{exact:true}).waitFor();
+    return frame;
+  };
+  const typography=await (await proof()).locator('.items-table td').first().evaluate(el=>getComputedStyle(el).fontSize);
+  if(parseFloat(typography)>10)throw Error('Compact text did not render');
   await saveEvidenceScreenshot(page,'receipt-typography-preview-'+v.width+'.png');
   pass(t.name+'/'+v.width+': actual receipt font/compact/wide-name controls update live preview without saving');
-  // Real optional controls: preview is read-only; explicit Save persists only the selected stream.
   const option = (stream,key) => page.locator('[name="receipt_options_'+stream+'['+key+']"]');
-  const preview = page.locator('[data-tn-typography-preview]');
   const openOptions = async stream => {
     const advanced=page.locator('[data-receipt-advanced]');
     if(!await advanced.evaluate(el=>el.open))await advanced.locator(':scope > summary').click();
@@ -1928,15 +1934,16 @@ async function receiptTypographyPreviewWorkflow(originalPage,t,v) {
   await openOptions('pra');
   await option('pra','show_terminal').selectOption('hide');
   await option('pra','total_size').selectOption('large');
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-optional-preview="terminal"]');return e&&getComputedStyle(e).display==='none';});
-  if(await preview.locator('[data-optional-total] td').first().evaluate(el=>getComputedStyle(el).fontSize)!=='20px')throw new Error('Optional TOTAL size did not update preview');
+  if((await (await proof()).locator('body').innerText()).includes('Sample terminal'))throw Error('Hidden terminal printed');
+  const paper=await page.locator('[name=rp_printer_size]').inputValue();
+  if(await (await proof()).locator('.grand-total td').first().evaluate(el=>getComputedStyle(el).fontSize)!==(paper==='58mm'?'17px':'20px'))throw Error('Optional TOTAL size did not update preview');
   await page.locator('[data-receipt-tab="local"]').click();
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-optional-preview="terminal"]');return e&&getComputedStyle(e).display!=='none';});
+  if(!(await (await proof()).locator('body').innerText()).includes('Sample terminal'))throw Error('Local terminal lost');
   await openOptions('local');
   await option('local','show_waiter').selectOption('hide');
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-optional-preview="waiter"]');return e&&getComputedStyle(e).display==='none';});
+  if((await (await proof()).locator('body').innerText()).includes('Sample waiter'))throw Error('Hidden waiter printed');
   await page.reload({waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
-  if(await option('pra','show_terminal').inputValue()!=='inherit'||await option('local','show_waiter').inputValue()!=='inherit')throw new Error('Preview changed saved settings without Save');
+  if(await option('pra','show_terminal').inputValue()!=='inherit'||await option('local','show_waiter').inputValue()!=='inherit')throw Error('Preview changed saved settings without Save');
   await openOptions('pra');await openOptions('local');
   await option('pra','show_terminal').selectOption('hide');
   await option('local','show_waiter').selectOption('hide');

@@ -26,12 +26,11 @@
     @include('pos.partials.saved-print-summary')
     <form method="POST" action="{{ route('pos.restaurant.kitchen-settings.update') }}" class="space-y-6">
         @csrf
-        {{-- Task 1393 marker: proves this form was FRESHLY rendered, so the handler may
-             safely rebuild both kitchen panels (workflow toggles + KOT print style) from
-             checkbox presence. A stale cached copy of this page lacks the marker and
-             leaves those panels untouched — an outdated form and a form with everything
-             unticked are otherwise identical on the wire. --}}
-        <input type="hidden" name="ks_present" value="1">
+        {{-- Flow inputs include explicit zeros. Never submit the whole-form style marker when editing flow alone. --}}
+        @php($editPrintHere = !auth('pos')->user()?->isPosAdmin() || auth('pos')->user()?->posCashierBlocked())
+        @if($editPrintHere)
+            <input type="hidden" name="ks_present" value="1">
+        @endif
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700 divide-y divide-gray-200 dark:divide-gray-700">
             <div class="p-5 flex items-center justify-between">
                 <div>
@@ -153,6 +152,7 @@
             </div>
         </div>
 
+        @if($editPrintHere)
         {{-- KOT Print Style (customer feedback 27 Jul 2026, Pizza Master): paper-saving
              toggles + print position. Defaults keep the ticket exactly as before. --}}
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700">
@@ -252,6 +252,9 @@
                 </div>
             </div>
         </div>
+        @else
+            <a class="block p-4 rounded-xl border font-semibold underline" href="{{ url('/pos/receipt-settings#kot') }}">Edit KOT design, spacing and barcode →</a>
+        @endif
 
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700 p-5">
             <h3 class="text-sm font-semibold text-gray-900 dark:text-white mb-3">{{ __('pos.order_flow') }}</h3>

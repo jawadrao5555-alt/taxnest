@@ -552,8 +552,8 @@
             // hasColumn guard = PROD schema-drift convention only; any other
             // failure must surface (no blanket catch — a silently missing
             // waiter line is invisible to everyone).
-            $rcptWaiterName = null;
-            if (($transaction->order_type ?? null)
+            $rcptWaiterName = !empty($designSample) ? 'Sample waiter' : null;
+            if (empty($designSample) && ($transaction->order_type ?? null)
                 && \Illuminate\Support\Facades\Schema::hasColumn('restaurant_orders', 'source')) {
                 $rcptWaiterRO = \App\Models\RestaurantOrder::where('company_id', $transaction->company_id)
                     ->where('pos_transaction_id', $transaction->id)

@@ -16,11 +16,11 @@ final class PosPrintDesigns
         $small=$paper==='58mm';
         $css='/* b03-receipt-design:'.$design.' */body,body *{color:#000 !important;background-color:#fff !important;text-shadow:none !important;}.items-table td,.header h1{overflow-wrap:anywhere;}';
         return $css.match ($design) {
-            'classic'=>'.header{border-bottom:3px double #000;padding-bottom:4px;}.items-table th{border-bottom:1px solid #000;}.grand-total td{border-top:3px double #000;}',
+            'classic'=>'.header{border-bottom:3px double #000;padding-bottom:4px;}.items-table th{border-bottom:1px solid #000;}.totals-table .grand-total td{border-top:3px double #000;}',
             'compact'=>'.header{margin-bottom:3px;}.items-table td,.info-table td{padding-top:1px;padding-bottom:1px;}.separator{margin:3px 0;}',
-            'bold_total'=>'.grand-total td{border-top:3px solid #000;border-bottom:3px solid #000;font-size:'.($small?18:22).'px;padding:6px 2px;}',
+            'bold_total'=>'.totals-table .grand-total td{border-top:4px double #000!important;border-bottom:4px double #000!important;font-weight:900;font-size:'.($small?18:22).'px;padding:6px 2px;}',
             'clean'=>'.header{border-bottom:1px solid #000;padding-bottom:5px;}.items-table td{padding-top:4px;padding-bottom:4px;}.info-table td{padding-top:2px;}',
-            'large_text'=>'.items-table td{font-size:'.($small?13:16).'px;line-height:1.35;}.grand-total td{font-size:'.($small?18:22).'px;}',
+            'large_text'=>'.items-table td{font-size:'.($small?13:16).'px;line-height:1.35;}.totals-table .grand-total td{font-size:'.($small?18:22).'px;}',
             'grid'=>'.items-table,.items-table td,.items-table th{border:1px solid #000;}.items-table td,.items-table th{padding:3px 2px;}',
             'minimal_ink'=>'.items-table td,.items-table th{border:0;}.header{border:0;}.totals-table .grand-total td{border-bottom:0;border-top:1px solid #000;}.separator{border-top:1px solid #000;}',
             'boxed'=>'.header,.totals-table{border:1px solid #000;}.header{padding:4px;}.items-table{border-left:1px solid #000;border-right:1px solid #000;}',

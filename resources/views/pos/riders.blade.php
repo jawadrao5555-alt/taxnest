@@ -16,6 +16,9 @@
                 {{ __('pos.back_word') }}
             </button>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ __('pos.delivery_riders') }}</h1>
+        @if(auth('pos')->user()?->isPosAdmin())
+            <a class="text-sm underline" href="{{ url('/pos/receipt-settings?section=delivery') }}">Delivery printing and Rider bill preview</a>
+        @endif
         </div>
         <a href="{{ route('pos.deliveries') }}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-purple-600 text-white text-sm font-semibold shadow-sm hover:bg-purple-700 transition">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a2 2 0 104 0m-4 0a2 2 0 11-4 0m10 0a2 2 0 104 0"/></svg>

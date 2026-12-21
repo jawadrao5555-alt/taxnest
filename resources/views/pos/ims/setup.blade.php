@@ -4,7 +4,22 @@
 <h2>{{ $company->name }}</h2>
 <p><a class="button" href="{{ route('pos.tax-integrations.ims.report') }}">Match FBR Live report</a> Check multiple local acknowledgements without sending invoices again.</p>
 <p>IMS reporting: <strong>{{ $profile?->enabled ? 'Enabled' : 'Disabled' }}</strong> · Selected environment: <strong>{{ strtoupper($profile?->environment ?? 'sandbox') }}</strong></p>
+<section class="card" aria-labelledby="ims-fee-review-heading">
+    <h2 id="ims-fee-review-heading">FBR POS fee (Rs 1)</h2>
+    <p>Retail invoice fee review: <strong>{{ match($feeReviewStatus ?? 'not_verified') {
+        'on' => 'On · verified applicable',
+        'off' => 'Off · verified not applicable',
+        default => 'Not verified',
+    } }}</strong></p>
+    <p class="muted">This shows the reviewed registration status, not the current checkout charge. It does not change IMS reporting or any saved invoice.</p>
+</section>
+@include('pos.partials.reporting-preference', ['channel' => 'ims', 'superAdmin' => false])
+@include('pos.ims.fee-preference', ['superAdmin' => false])
 <section class="card"><form method="post" action="{{ route('pos.tax-integrations.ims.save') }}">@csrf
+    @if($bindingProof)
+    <input type="hidden" name="expected_ims_binding" value="{{ $bindingProof }}">
+    <p class="muted">Saving a different online PC immediately replaces the previous local IMS designation. Existing bills, PRA pairing and printers stay unchanged.</p>
+    @endif
     <label for="enabled">Enable FBR POS alongside PRA</label><select id="enabled" name="enabled"><option value="0" @selected(!old('enabled',$profile?->enabled))>Disabled</option><option value="1" @selected(old('enabled',$profile?->enabled))>Enabled · select IMS as federal reporting channel</option></select>
     <label for="environment">Active environment</label><select id="environment" name="environment">@foreach(['sandbox','production'] as $env)<option value="{{ $env }}" @selected(old('environment',$profile?->environment ?? 'sandbox')===$env)>{{ ucfirst($env) }}</option>@endforeach</select>
     <label for="mode">IMS connection</label><select id="mode" name="connection_mode"><option value="cloud" @selected(old('connection_mode',$profile?->connection_mode ?? 'cloud')==='cloud')>Cloud API · supported older POS registrations</option><option value="fiscal_device" @selected(old('connection_mode',$profile?->connection_mode)==='fiscal_device')>Local FBR IMS · dedicated Desktop Agent device</option></select>
@@ -38,7 +53,7 @@
       pc.addEventListener('change',update); update();
     })();
     </script>
-    <label><input name="confirm_setup" type="checkbox" value="1">I reviewed the IMS connection, POS ID and federal tax mapping. When enabled, select IMS for new federal submissions and retain DI history.</label>
+    <label><input name="confirm_setup" type="checkbox" value="1">I reviewed the IMS connection, POS ID and federal tax mapping. When enabled, select IMS for new federal submissions and disable new DI requests. Keep DI credentials and history.</label>
     <label><input name="confirm_production" type="checkbox" value="1">For Production: this company's FBR POS registration and credentials are live; the selected local component (if used) belongs to this POS and environment. Enable live reporting.</label>
     <button>Save FBR POS setup</button>
 </form></section>

@@ -47,7 +47,9 @@ final class OriginalDiAcceptance
 
             return;
         }
-        if (! SandboxRuntime::permitsNewWork() || $native->fiscal_submission_environment !== 'production' || $native->fbr_status !== 'production') {
+        $production = app()->environment('production') && config('taxnest-connect.di_production_dispatch') === true
+            && ProductionPurchaseAdmission::usageEnabled((int) $native->company_id);
+        if ((! SandboxRuntime::permitsNewWork() && ! $production) || $native->fiscal_submission_environment !== 'production' || $native->fbr_status !== 'production') {
             throw new LogicException('Production Connect DI completion is disabled.');
         }
 
@@ -75,6 +77,10 @@ final class OriginalDiAcceptance
             // Old acceptances, later reads and duplicate callbacks cannot open a financial event.
             return;
         }
+        if ($production && ($prior->fiscal_submission_provenance !== 'connect_production_reserved'
+            || $prior->fiscal_payload_hash !== $native->fiscal_payload_hash)) {
+            throw new DomainException('The original DI reservation does not match.');
+        }
         if (! in_array($prior->fiscal_submission_state, [DiFiscalSubmissionState::SUBMITTING, DiFiscalSubmissionState::VERIFICATION_REQUIRED], true)
             || $prior->fbr_invoice_number !== null || $prior->fbr_invoice_id !== null || $prior->fiscal_acknowledged_at !== null) {
             throw new DomainException('DI completion requires the original outstanding attempt.');
@@ -82,6 +88,9 @@ final class OriginalDiAcceptance
 
         // Copy only the verified acknowledgement fields onto the locked record, preserving all original fiscal inputs.
         DiFiscalSubmissionState::accepted($prior, $native->fbr_invoice_number, 'production', 'fbr_authoritative_acknowledgement');
+        if ($production) {
+            $prior->qr_data = $native->fbr_invoice_number;
+        }
         $prior->integrity_hash = \App\Services\IntegrityHashService::generate($prior);
         if (! DiSandboxDispatch::issuedReference($prior->fbr_invoice_number, [$identity->sourceInvoiceId, $original->reference,
             $prior->client_reference, $prior->invoice_number, $prior->internal_invoice_number, $prior->buyer_ntn, $prior->buyer_cnic])
@@ -89,7 +98,7 @@ final class OriginalDiAcceptance
             throw new DomainException('The regulator acknowledgement does not match the original DI submission.');
         }
         $prior->saveQuietly();
-        if (! CommercialRehearsal::enabled() || config('taxnest-connect-billing.di_metering_enabled') !== true) {
+        if (! $production && (! CommercialRehearsal::enabled() || config('taxnest-connect-billing.di_metering_enabled') !== true)) {
             return;
         }
         $event = self::digest($identity, $inboxId, $prior);

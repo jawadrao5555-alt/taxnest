@@ -1,10 +1,10 @@
 @php
     $comparisonPage = $comparisonPage ?? false;
-    $title = $comparisonPage ? 'Compare TaxNest products' : 'TaxNest | Invoicing, POS and ERP for Pakistan';
+    $title = $comparisonPage ? 'Compare FBR Invoicing, POS & ERP Software | TaxNest' : 'FBR Digital Invoicing, POS & ERP Software Pakistan | TaxNest';
     $description = $comparisonPage
-        ? 'Find the right TaxNest product for FBR Digital Invoicing, PRA POS, FBR POS or Healthcare ERP.'
-        : 'TaxNest provides FBR Digital Invoicing, PRA POS, FBR POS and ERP workspaces for businesses in Pakistan.';
-    $canonical = $comparisonPage ? route('public.compare') : url('/');
+        ? 'Compare TaxNest FBR digital invoicing, FBR POS for retailers, PRA POS for Punjab businesses, and hospital, lab and school ERP packages.'
+        : 'Cloud-based FBR digital invoicing, FBR POS for retailers, PRA POS for Punjab businesses and hospital, lab and school ERP for Pakistan.';
+    $canonical = 'https://taxnest.pk'.($comparisonPage ? '/compare' : '/');
     $products = [
         [
             'name' => 'TaxNest Digital Invoice', 'shortName' => 'Digital Invoice', 'url' => route('di.landing'),
@@ -15,23 +15,23 @@
         ],
         [
             'name' => 'TaxNest PRA POS', 'shortName' => 'PRA POS', 'url' => route('pos.landing'),
-            'summary' => 'Run retail or restaurant counters with PRA reporting.',
+            'summary' => 'PRA POS for Punjab restaurant billing, service counters and fiscal reporting.',
             'audience' => 'Retailers and restaurants using PRA-integrated billing.',
             'workflow' => 'Record counter sales, manage restaurant orders and check fiscal submission and offline sync status.',
             'pricing' => route('pos.landing').'#pricing',
         ],
         [
             'name' => 'TaxNest FBR POS', 'shortName' => 'FBR POS', 'url' => route('fbrpos.landing'),
-            'summary' => 'Track counter sales, stock and FBR submissions.',
+            'summary' => 'FBR POS for retail sales, inventory and fiscal acknowledgements.',
             'audience' => 'Retailers using FBR POS and dedicated collection desks.',
             'workflow' => 'Record sales and returns, track stock and review fiscal acknowledgements through the configured route.',
             'pricing' => route('fbrpos.landing').'#pricing',
         ],
         [
             'name' => \App\Support\NestErps::LABEL, 'shortName' => 'ERP', 'url' => route('erps.landing'),
-            'summary' => 'Explore Healthcare ERP and request an ERP for your industry.',
-            'audience' => 'Clinics, hospitals, laboratories and pharmacies.',
-            'workflow' => 'See the current Healthcare workspace, including patient, pharmacy and accounts workflows. Other sectors are scoped on request.',
+            'summary' => 'Hospital, laboratory, pharmacy and school management workflows within ERP.',
+            'audience' => 'Clinics, hospitals, laboratories and pharmacies; schools through the School ERP workspace.',
+            'workflow' => 'Explore Healthcare and School workspaces, including patient, pharmacy and accounts workflows or student records, attendance and fees. Registration and modules depend on package and availability.',
             'pricing' => route('erps.landing'),
         ],
     ];
@@ -46,6 +46,9 @@
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <title>{{ $title }}</title>
     <meta name="description" content="{{ $description }}">
+    @unless($comparisonPage)
+        <meta name="google-site-verification" content="D7BpGDU0WeTeVI0KyBx_oVEpRNzoTfsj0sx1XoBO-Cg">
+    @endunless
     <link rel="canonical" href="{{ $canonical }}">
     @unless($comparisonPage)<link rel="stylesheet" href="{{ asset('css/client-reel.css') }}?v=2">@endunless
     @include('partials.meta-og', ['ogTitle' => $title, 'ogDescription' => $description, 'ogUrl' => $canonical])
@@ -166,7 +169,7 @@
                     "url": "https://taxnest.pk/images/brand/taxnest-logo.svg"
                 },
                 "description": "Digital invoicing, point of sale and ERP software for businesses in Pakistan.",
-                "areaServed": "PK",
+                "areaServed": { "@@type": "Country", "name": "Pakistan" },
                 "foundingLocation": { "@@type": "Country", "name": "Pakistan" }
             },
             {
@@ -213,6 +216,7 @@
                         <a href="{{ $product['url'] }}">{{ $product['shortName'] }}</a>
                     @endforeach
                     <a href="{{ route('public.compare') }}" @if($comparisonPage) aria-current="page" @endif>Compare</a>
+                    <a href="{{ route('connect.public.index') }}">Developers</a>
                     <a href="{{ route('upcoming-products.index') }}">Upcoming</a>
                     <a href="/tutorials">Tutorials</a>
                     <a href="/download">Downloads</a>
@@ -231,6 +235,7 @@
                     <a href="{{ $product['url'] }}">{{ $product['name'] }}</a>
                 @endforeach
                 <a href="{{ route('public.compare') }}" @if($comparisonPage) aria-current="page" @endif>Compare Products</a>
+                <a href="{{ route('connect.public.index') }}">Developers</a>
                 <a href="{{ route('upcoming-products.index') }}">Upcoming Products</a>
                 <a href="/tutorials">Tutorials</a>
                 <a href="/download">Downloads</a>
@@ -274,7 +279,7 @@
                 <div class="public-width public-hero-inner">
                     <div>
                         <h1 id="home-title">Invoicing, POS and ERP for Pakistan</h1>
-                        <p>Issue FBR digital invoices, run your counters and manage your operations in the TaxNest workspace built for your business.</p>
+                        <p>Cloud software for businesses across Pakistan: FBR digital invoicing, FBR POS for retailers, PRA POS for Punjab restaurants and service businesses, and ERP for hospitals, labs and schools.</p>
                         <a href="#products" class="public-button">Explore products</a>
                     </div>
                     <figure class="public-preview" data-hero-vignette>

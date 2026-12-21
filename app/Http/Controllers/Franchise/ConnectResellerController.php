@@ -14,8 +14,9 @@ final class ConnectResellerController extends Controller
     public function adminIndex(ResellerAccess $access)
     {
         $access->admin(true);
-        abort_unless(ResellerAccess::enabled() || DB::table('connect_reseller_profiles')->exists(), 404);
-        $rows = DB::table('franchises as f')->leftJoin('connect_reseller_profiles as p', 'p.franchise_id', '=', 'f.id')
+        abort_unless(ResellerAccess::enabled() || ResellerAccess::hasProfiles(), 404);
+        $rows = DB::table('franchises as f')->leftJoin('connect_reseller_profiles as p', fn ($join) => $join->on('p.franchise_id', '=', 'f.id')
+            ->where('p.access_environment', ResellerAccess::accessEnvironment()))
             ->when(! ResellerAccess::enabled(), fn ($q) => $q->whereNotNull('p.franchise_id'))
             ->orderBy('f.name')->orderBy('f.id')->paginate(25, ['f.id', 'f.name', 'f.status', 'p.state', 'p.generation']);
 
@@ -30,7 +31,8 @@ final class ConnectResellerController extends Controller
         abort_unless(ResellerAccess::enabled() || $profile, 404);
         $companies = Company::withTrashed()->where('companies.franchise_id', $franchise)
             ->leftJoin('connect_reseller_assignments as a', fn ($j) => $j->on('a.company_id', '=', 'companies.id')
-                ->on('a.franchise_id', '=', 'companies.franchise_id')->whereNull('a.revoked_at'))
+                ->on('a.franchise_id', '=', 'companies.franchise_id')->where('a.profile_generation', $profile?->generation ?? 0)
+                ->whereNull('a.revoked_at'))
             ->where(function ($companies) {
                 $companies->where(function ($eligible) {
                     $eligible->where('companies.product_type', 'fbrpos')->where('companies.fbr_pos_enabled', true)

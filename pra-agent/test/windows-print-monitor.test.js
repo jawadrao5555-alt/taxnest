@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { createWindowsPrintMonitor, readWindowsPrintEvidence, statusFromWindows } = require('../src/windows-print-monitor');
+const { createWindowsPrintMonitor, decodePrinterEvidence, readWindowsPrintEvidence, statusFromWindows } = require('../src/windows-print-monitor');
 
 const session = { companyId: '7', serverUrl: 'https://example.invalid/api/agent', deviceUid: 'test-device' };
 const kitchen = { id: 17, transaction_id: 41, restaurant_order_id: 62, type: 'kot', target_printer: 'Kitchen' };
@@ -136,4 +136,24 @@ test('Windows can read its disposable runner queue and completion channel', { sk
   assert.ok(Array.isArray(result.completed));
   assert.ok(Array.isArray(result.cancelled));
   assert.equal(typeof result.logAvailable, 'boolean');
+});
+
+test('stock legacy inventory can supply a queue name without changing job evidence', async t => {
+  const { monitor, data } = fixture(t);
+  const tag = monitor.begin(kitchen);
+  monitor.submitted(tag, { outcome: 'spool_accepted' });
+  data.jobs = [{ document: tag, printer: 'Kitchen', id: 28, flags: 0x10 }];
+  await monitor.poll();
+  const before = monitor.snapshot().jobs;
+  const enc = value => Buffer.from(value, 'utf8').toString('base64');
+  const row = [enc('Kitchen – 80mm'), enc('Legacy Driver'), enc('USB001'), '1', '0', '3'].join('\t');
+  Object.assign(data, decodePrinterEvidence('TaxNestPrinterInventoryV1\r\n' + row + '\r\n'));
+  await monitor.poll();
+  const snapshot = monitor.snapshot();
+  assert.equal(snapshot.health, 'printer_inventory_only');
+  assert.equal(snapshot.printers[0].name, 'Kitchen – 80mm');
+  assert.equal(snapshot.printers[0].printerStatus, 3);
+  assert.deepEqual(snapshot.jobs, before);
+  assert.throws(() => decodePrinterEvidence('TaxNestPrinterInventoryV1\n' + row.replace(/^.*?\t/, '!\t')));
+  assert.throws(() => decodePrinterEvidence('TaxNestPrinterInventoryV1\n' + row.replace(/\t3$/, '\tunknown')));
 });

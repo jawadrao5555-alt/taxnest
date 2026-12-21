@@ -55,10 +55,27 @@ class InvoicePdfCacheService
         return Storage::disk('local')->path(self::dir($companyId) . '/' . $invoiceId . '.pdf');
     }
 
+    private static function supplyDatePath(int $companyId, int $invoiceId): string
+    {
+        return Storage::disk('local')->path(self::dir($companyId) . '/' . $invoiceId . '-supply-date-v1.pdf');
+    }
+
+    private static function renderPath(Invoice $invoice): string
+    {
+        // Use a separate versioned file for affected invoices. An old worker
+        // can still render up to deployment time, so a clock cutoff is unsafe.
+        $differentDate = $invoice->invoice_date && $invoice->created_at
+            && \Illuminate\Support\Carbon::parse($invoice->invoice_date)->toDateString() !== $invoice->created_at->toDateString();
+
+        return $differentDate
+            ? self::supplyDatePath((int) $invoice->company_id, (int) $invoice->id)
+            : self::path((int) $invoice->company_id, (int) $invoice->id);
+    }
+
     /** The cached PDF for this invoice, or null when it is missing or stale. */
     public static function currentPath(Invoice $invoice): ?string
     {
-        $path = self::path((int) $invoice->company_id, (int) $invoice->id);
+        $path = self::renderPath($invoice);
 
         if (!@filesize($path)) {
             return null;
@@ -95,7 +112,7 @@ class InvoicePdfCacheService
 
         Storage::disk('local')->makeDirectory(self::dir((int) $invoice->company_id));
 
-        $path = self::path((int) $invoice->company_id, (int) $invoice->id);
+        $path = self::renderPath($invoice);
 
         // Stamped with the moment the rendering began, not the moment it
         // finished. An invoice edited while its PDF was being drawn would
@@ -173,6 +190,7 @@ class InvoicePdfCacheService
     public static function forget(int $companyId, int $invoiceId): void
     {
         @unlink(self::path($companyId, $invoiceId));
+        @unlink(self::supplyDatePath($companyId, $invoiceId));
     }
 
     /** @return array{files:int,bytes:int} */

@@ -1,11 +1,15 @@
 # TaxNest
 
-TaxNest is Pakistan's all-in-one FBR and PRA tax compliance platform — digital invoicing, POS billing, and reporting.
+TaxNest is a Pakistan-based SaaS platform for FBR digital invoicing, FBR POS, PRA POS for Punjab businesses, and ERP workspaces for hospitals, labs and schools. Integrations, modules and registration depend on the configured business and package.
 
-## Key pages
+## Public product pages
 
 - https://taxnest.pk/ — Platform overview
-- https://taxnest.pk/digital-invoice — FBR Digital Invoice product
-- https://taxnest.pk/pos — NestPOS PRA-compliant POS
+- https://taxnest.pk/digital-invoice — FBR Digital Invoicing Software
+- https://taxnest.pk/pos — PRA POS for Punjab restaurant and service counters
+- https://taxnest.pk/fbr-pos-landing — FBR POS for Pakistani retailers
+- https://taxnest.pk/nest-erps — Hospital, laboratory and school ERP
+- https://taxnest.pk/compare — Compare products
+- https://taxnest.pk/product-guide — Product workflows, demos and getting started
 - https://taxnest.pk/tutorials — Product video tutorials
 - https://taxnest.pk/contact — Contact and legal information

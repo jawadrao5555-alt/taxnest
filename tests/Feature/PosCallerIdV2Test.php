@@ -215,6 +215,20 @@ class PosCallerIdV2Test extends TestCase
         return app(PosCallerIdController::class)->{$method}($request);
     }
 
+    private function panelGet(string $name, array $query = []): array
+    {
+        $route = app('router')->getRoutes()->getByName($name);
+        $this->assertNotNull($route);
+        $request = Request::create('/'.$route->uri(), 'GET', $query);
+        $request->setLaravelSession(app('session.store'));
+        $request->setRouteResolver(fn () => $route);
+        app()->instance('request', $request);
+        $response = $route->getController()->{$route->getActionMethod()}($request);
+        $this->assertSame(200, $response->getStatusCode());
+
+        return $response->getData(true);
+    }
+
     // ─── 1. Multi-device ─────────────────────────────────────────────────────
 
     public function test_second_login_does_not_kill_first_device(): void
@@ -356,7 +370,109 @@ class PosCallerIdV2Test extends TestCase
             ->keyBy(fn ($call) => \App\Services\PkPhone::normalize($call['phone']));
         $this->assertCount(4, $calls);
         $this->assertNull($calls['923340000111']['match']);
+        $this->assertTrue($calls['923340000111']['ambiguous']);
+        $this->assertFalse($calls['923340000111']['inactive']);
         $this->assertSame($expected['923340000222'], $calls['923340000222']['match']['customer_id']);
+    }
+
+    public function test_delayed_recovery_does_not_move_an_older_call_above_the_current_ring(): void
+    {
+        $company = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $this->makeUser((int) $company->id);
+        $now = now()->startOfSecond();
+        foreach ([0, 480] as $delay) {
+            $ids[] = DB::table('pos_caller_events')->insertGetId([
+                'company_id' => $company->id, 'phone' => '923000000055', 'source' => 'sim',
+                'ring_at' => $now->copy()->subSeconds($delay), 'created_at' => $now,
+            ]);
+        }
+        $calls = $this->posGet('recentCalls')->getData(true)['calls'];
+        $this->assertSame($ids, array_column($calls, 'id'));
+        $this->assertSame($now->getTimestamp() * 1000, $calls[0]['at_ms']);
+        $this->assertSame([$ids[0]], array_column($this->posGet('events')->getData(true)['events'], 'id'));
+    }
+
+    public function test_live_and_recent_calls_share_lan_identity_and_callback_status(): void
+    {
+        Schema::table('pos_caller_events', function (Blueprint $t) {
+            $t->string('offline_uuid', 64)->nullable();
+            $t->timestamp('called_back_at')->nullable();
+        });
+        $company = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $this->makeUser((int) $company->id);
+        $uuid = '65baf410-7af0-4aaf-ad91-a3fe8e01d252';
+        $backAt = now();
+        DB::table('pos_caller_events')->insert([
+            'company_id' => $company->id, 'phone' => '923000000055', 'source' => 'sim',
+            'ring_at' => $backAt->copy()->subSeconds(15), 'created_at' => $backAt,
+            'offline_uuid' => $uuid, 'called_back_at' => $backAt,
+        ]);
+
+        $live = $this->posGet('events')->getData(true)['events'];
+        $recent = $this->posGet('recentCalls')->getData(true)['calls'];
+        $this->assertCount(1, $live);
+        $this->assertSame($live, $recent);
+        $this->assertSame($uuid, $live[0]['uuid']);
+        $this->assertTrue($live[0]['called_back']);
+        $this->assertSame($backAt->format('h:i A'), $live[0]['called_back_at']);
+    }
+
+    public function test_live_and_recent_calls_keep_shared_inactive_and_unknown_numbers_distinct(): void
+    {
+        // The other fixtures also exercise legacy installations without is_active.
+        Schema::table('pos_customers', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
+        $company = $this->makeCompany();
+        $other = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $this->makeUser((int) $company->id);
+
+        foreach ([
+            [$company->id, '0300-0000011', true],
+            [$company->id, '+92 300 0000011', false],
+            [$company->id, '0300 0000022', false],
+            [$other->id, '0300 0000033', false],
+        ] as [$shop, $phone, $active]) {
+            DB::table('pos_customers')->insert([
+                'company_id' => $shop, 'phone' => $phone, 'is_active' => $active,
+                'name' => 'Private profile', 'address' => 'Private address', 'khata_balance' => 111,
+            ]);
+        }
+        $activeId = DB::table('pos_customers')->insertGetId([
+            'company_id' => $company->id, 'phone' => '00923000000033', 'name' => 'Active customer',
+        ]);
+        foreach (['923000000011', '923000000022'] as $phone) {
+            DB::table('pos_transactions')->insert([
+                'company_id' => $company->id, 'customer_phone' => $phone, 'customer_name' => 'Private history',
+                'status' => 'completed', 'total_amount' => 150, 'created_at' => now(),
+            ]);
+        }
+        foreach (['923000000011', '923000000022', '923000000033', '923000000044', null] as $phone) {
+            DB::table('pos_caller_events')->insert([
+                'company_id' => $company->id, 'phone' => $phone, 'caller_name' => 'Incoming caller',
+                'source' => $phone ? 'sim' : 'whatsapp', 'ring_at' => now(), 'created_at' => now(),
+            ]);
+        }
+
+        foreach (['events' => 'events', 'recentCalls' => 'calls'] as $method => $key) {
+            $rows = $this->posGet($method)->getData(true)[$key];
+            $this->assertCount(5, $rows);
+            $this->assertStringNotContainsString('Private', json_encode($rows, JSON_THROW_ON_ERROR));
+            $calls = collect($rows)->keyBy(fn ($call) => $call['phone'] ?? 'name-only');
+            $this->assertSame($activeId, $calls['0300-0000033']['match']['customer_id']);
+            foreach (['0300-0000011', '0300-0000022', '0300-0000033', '0300-0000044', 'name-only'] as $number) {
+                $this->assertNull($calls[$number]['uuid']);
+                $this->assertFalse($calls[$number]['called_back']);
+                $this->assertNull($calls[$number]['called_back_at']);
+                $this->assertSame($number === '0300-0000011', $calls[$number]['ambiguous']);
+                $this->assertSame($number === '0300-0000022', $calls[$number]['inactive']);
+                $this->assertSame('Incoming caller', $calls[$number]['name']);
+                if ($number !== '0300-0000033') {
+                    $this->assertNull($calls[$number]['match']);
+                }
+            }
+        }
     }
 
     public function test_calls_only_match_customers_by_the_full_number_in_the_current_company(): void
@@ -492,6 +608,121 @@ class PosCallerIdV2Test extends TestCase
     }
 
     // ─── 3. Repeat last order + khata ────────────────────────────────────────
+
+    public function test_fbr_caller_uses_only_its_own_final_bills_and_products_within_the_active_branch(): void
+    {
+        Schema::create('fbr_pos_transactions', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->unsignedBigInteger('customer_id')->nullable();
+            $t->string('customer_phone')->nullable();
+            $t->string('invoice_mode')->nullable()->default('fbr');
+            $t->string('status')->default('completed');
+            $t->string('transaction_type')->default('sale');
+            $t->decimal('total_amount', 12, 2);
+            $t->timestamps();
+        });
+        Schema::create('fbr_pos_transaction_items', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('transaction_id');
+            $t->unsignedBigInteger('product_id')->nullable();
+            $t->string('item_name');
+            $t->string('deal_group')->nullable();
+            $t->integer('loose_units')->nullable();
+            $t->decimal('quantity', 12, 3)->default(1);
+        });
+
+        $company = $this->makeCompany();
+        $other = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        app()->instance('currentBranchId', 7);
+        $this->makeUser((int) $company->id);
+        $phone = '923000000055';
+        $customerId = DB::table('pos_customers')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Customer', 'phone' => $phone,
+        ]);
+        DB::table('pos_caller_events')->insert([
+            'company_id' => $company->id, 'phone' => $phone, 'ring_at' => now(), 'created_at' => now(),
+        ]);
+
+        // Same transaction ID in each ledger. Choosing only the correct customer
+        // is insufficient if the item lookup subsequently reads the wrong table.
+        $sale = [
+            'id' => 41, 'company_id' => $company->id, 'customer_id' => $customerId,
+            'status' => 'completed', 'total_amount' => 800, 'created_at' => now()->subHour(),
+        ];
+        DB::table('pos_transactions')->insert($sale);
+        DB::table('pos_transaction_items')->insert([
+            'transaction_id' => 41, 'item_type' => 'service', 'item_id' => 19, 'item_name' => 'PRA service',
+        ]);
+        $fbr = array_replace($sale, ['branch_id' => 7, 'total_amount' => 350]);
+        DB::table('fbr_pos_transactions')->insert($fbr);
+        foreach ([
+            ['id' => 42, 'company_id' => $other->id],
+            ['id' => 43, 'branch_id' => 8],
+            ['id' => 44, 'invoice_mode' => 'local'],
+            ['id' => 45, 'status' => 'held'],
+            ['id' => 46, 'transaction_type' => 'return', 'total_amount' => 25],
+        ] as $override) {
+            DB::table('fbr_pos_transactions')->insert(array_replace($fbr, ['created_at' => now()], $override));
+        }
+        foreach ([
+            ['product_id' => 87, 'item_name' => 'FBR product', 'quantity' => 2],
+            ['product_id' => 88, 'item_name' => 'Deal component', 'deal_group' => 'D1'],
+            ['product_id' => 89, 'item_name' => 'Loose unit', 'loose_units' => 3],
+            ['item_name' => 'Manual'],
+        ] as $line) {
+            DB::table('fbr_pos_transaction_items')->insert($line + ['transaction_id' => 41]);
+        }
+
+        foreach (['caller-events' => 'events', 'caller-recent' => 'calls'] as $endpoint => $key) {
+            $match = $this->panelGet("fbrpos.api.$endpoint", ['branch_id' => 8])[$key][0]['match'];
+            $this->assertSame(1, $match['visits']);
+            $this->assertSame(325, $match['total_spent']);
+            $this->assertSame(350, $match['last_order_amount']);
+            $this->assertSame(800, $this->panelGet("pos.api.$endpoint", ['fbr' => 1])[$key][0]['match']['total_spent']);
+        }
+
+        $query = ['customer_id' => $customerId, 'expected_phone' => '0300-0000055', 'branch_id' => 8];
+        $order = $this->panelGet('fbrpos.api.caller-last-order', $query);
+        $this->assertSame([87], array_column($order['items'], 'item_id'));
+        $this->assertSame('product', $order['items'][0]['item_type']);
+        $this->assertSame('FBR product', $order['items'][0]['name']);
+        $this->assertSame(2.0, (float) $order['items'][0]['quantity']);
+        $this->assertSame(['Deal component', 'Loose unit', 'Manual'], $order['skipped']);
+        $this->assertSame([19], array_column($this->panelGet('pos.api.caller-last-order', $query)['items'], 'item_id'));
+        app()->instance('currentBranchId', -1);
+        $this->assertSame([], $this->panelGet('fbrpos.api.caller-last-order', $query)['items']);
+    }
+
+    public function test_repeat_rechecks_the_saved_identity_without_expanding_id_only_history_to_walk_ins(): void
+    {
+        Schema::table('pos_customers', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
+        $company = $this->makeCompany();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $this->makeUser((int) $company->id);
+        $customer = ['company_id' => $company->id, 'phone' => '0300-0000055', 'name' => 'Customer'];
+        $id = DB::table('pos_customers')->insertGetId($customer);
+        $walkIn = DB::table('pos_transactions')->insertGetId([
+            'company_id' => $company->id, 'customer_phone' => '923000000055',
+            'status' => 'completed', 'total_amount' => 100, 'created_at' => now(),
+        ]);
+        DB::table('pos_transaction_items')->insert([
+            'transaction_id' => $walkIn, 'item_type' => 'product', 'item_id' => 71, 'item_name' => 'Walk-in order',
+        ]);
+        $query = ['customer_id' => $id, 'expected_phone' => '+92 300 0000055'];
+        $this->assertSame([], $this->posGet('lastOrder', $query)->getData(true)['items']);
+        $this->assertSame(71, $this->posGet('lastOrder', ['phone' => $customer['phone']])->getData(true)['items'][0]['item_id']);
+
+        DB::table('pos_customers')->where('id', $id)->update(['phone' => '0300-0000066']);
+        $this->assertSame(409, $this->posGet('lastOrder', $query)->getStatusCode());
+        DB::table('pos_customers')->where('id', $id)->update(['phone' => $customer['phone'], 'is_active' => false]);
+        $this->assertSame(409, $this->posGet('lastOrder', ['customer_id' => $id])->getStatusCode());
+        DB::table('pos_customers')->where('id', $id)->update(['is_active' => true]);
+        DB::table('pos_customers')->insert(array_replace($customer, ['phone' => '00923000000055']));
+        $this->assertSame(409, $this->posGet('lastOrder', $query)->getStatusCode());
+    }
 
     public function test_last_order_returns_latest_completed_bill_lines(): void
     {

@@ -55,7 +55,12 @@ class DayClosePdfDispositionRoutesTest extends TestCase
         $this->assertStringContainsString("bool \$download = true", $pos);
         $this->assertStringContainsString("bool \$download = true", $fbr);
         $this->assertStringContainsString("'pos.reports-analytics-pdf'", $pos);
-        $this->assertStringContainsString("return \$this->renderReportPdf('pos.tax-report-pdf', \$data, \$filename, 'landscape');", $pos);
+        // Both summary and detail select their paper orientation without
+        // supplying the Day Close inline override.
+        $this->assertStringContainsString(
+            "return \$this->renderReportPdf('pos.tax-report-pdf', \$data, \$filename, \$data['summaryOnly'] ? 'portrait' : 'landscape');",
+            $pos
+        );
         $this->assertStringContainsString("'pos.customer-history-pdf'", $pos);
         $this->assertStringContainsString("'pos.reports-hazri-payroll-pdf'", $pos);
         $this->assertStringContainsString("'fbr-pos.reports-analytics-pdf'", $fbr);

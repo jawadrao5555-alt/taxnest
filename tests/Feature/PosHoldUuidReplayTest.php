@@ -123,6 +123,7 @@ class PosHoldUuidReplayTest extends TestCase
             $table->string('hold_uuid', 64)->nullable()->unique();
             $table->string('held_billing_stream', 5)->nullable();
             $table->timestamp('online_payment_awaited_at')->nullable();
+            $table->uuid('online_payment_mark_revision')->nullable();
             $table->timestamps();
         });
 
@@ -300,10 +301,30 @@ class PosHoldUuidReplayTest extends TestCase
         $praCashier->forceFill(['pos_role' => 'pos_cashier', 'pos_billing_scope' => 'pra'])->save();
         $this->assertSame(200, $controller->markOnlinePayment($set, $order)->getStatusCode());
         $this->assertNotNull(RestaurantOrder::findOrFail($order)->online_payment_awaited_at);
+        $this->assertNotNull(RestaurantOrder::findOrFail($order)->online_payment_mark_revision);
 
         Auth::guard('pos')->setUser($cashier);
         $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
         $controller->proofBill($order, Request::create('/pos/proof-bill'));
+    }
+
+    public function test_online_mark_schema_failure_preserves_stream_privacy_and_does_not_write(): void
+    {
+        Schema::table('restaurant_orders', fn (Blueprint $table) => $table->dropColumn('online_payment_mark_revision'));
+        $company = $this->makeCompany();
+        $cashier = $this->makeCashier($company);
+        $cashier->forceFill(['pos_role' => 'pos_cashier', 'pos_billing_scope' => 'local'])->save();
+        $order = DB::table('restaurant_orders')->insertGetId([
+            'company_id' => $company->id, 'order_number' => 'FICTIONAL-PRA-NO-REVISION', 'held_billing_stream' => 'pra',
+        ]);
+
+        $controller = app(RestaurantPosController::class);
+        $set = Request::create('/pos/restaurant/orders/'.$order.'/online-payment', 'POST', ['awaited' => '1']);
+        $this->assertSame(404, $controller->markOnlinePayment($set, $order)->getStatusCode());
+
+        $cashier->forceFill(['pos_billing_scope' => 'pra'])->save();
+        $this->assertSame(503, $controller->markOnlinePayment($set, $order)->getStatusCode());
+        $this->assertNull(RestaurantOrder::findOrFail($order)->online_payment_awaited_at);
     }
 
     // ── 1. SEQUENTIAL REPLAY ─────────────────────────────────────────────

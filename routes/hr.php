@@ -8,6 +8,7 @@ use App\Http\Controllers\Hr\HrLeaveController;
 use App\Http\Controllers\Hr\HrPayrollController;
 use App\Http\Controllers\Hr\HrPolicyController;
 use App\Http\Controllers\Hr\HrProvisioningController;
+use App\Http\Controllers\Hr\HrTerminalEvidenceController;
 use App\Http\Controllers\Hr\HrWorkspaceController;
 use App\Http\Middleware\HrAuthenticate;
 use Illuminate\Support\Facades\Route;
@@ -35,6 +36,7 @@ Route::prefix('hr')->name('hr.')->group(function () {
             });
             Route::post('shifts', 'assignShift')->name('shifts.store');
             Route::post('shifts/{shift}/punch', 'punch')->whereNumber('shift')->middleware('throttle:hr-attendance')->name('attendance.punch');
+            Route::get('terminal-evidence', [HrTerminalEvidenceController::class, 'index'])->name('terminal-evidence.index');
             Route::get('attendance-corrections', [HrAttendanceCorrectionController::class, 'index'])->name('attendance-corrections.index');
             Route::get('shifts/{shift}/correction', [HrAttendanceCorrectionController::class, 'create'])->whereNumber('shift')->name('attendance-corrections.create');
             Route::post('shifts/{shift}/correction', [HrAttendanceCorrectionController::class, 'store'])->whereNumber('shift')->name('attendance-corrections.store');
@@ -70,6 +72,7 @@ Route::prefix('hr')->name('hr.')->group(function () {
 Route::prefix('admin/hr-workspaces')->middleware('admin.auth')->name('admin.hr.')->controller(HrProvisioningController::class)->group(function () {
     Route::get('/', 'index')->name('index');
     Route::post('/', 'create')->name('store');
+    Route::patch('{organization}/status', 'changeStatus')->whereNumber('organization')->name('status.update');
     Route::get('{organization}/members', 'members')->whereNumber('organization')->name('members.index');
     Route::post('{organization}/members', 'addMember')->whereNumber('organization')->name('members.store');
     Route::patch('{organization}/members/{member}', 'changeMembership')->whereNumber(['organization', 'member'])->name('members.update');

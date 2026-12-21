@@ -323,6 +323,34 @@ class PosFederalAutomationTest extends TestCase
         $this->assertSame(0,\App\Models\PosImsSubmission::count());Http::assertNothingSent();
     }
 
+    public function test_pra_checkout_fee_requires_an_active_production_ims_rule(): void
+    {
+        (require database_path('migrations/2026_11_05_080000_add_pra_ims_service_fee.php'))->up();
+        config(['pra_di_sandbox.automatic_enabled' => true, 'pra_di_sandbox.paid_addon_policy_starts_at' => null]);
+        $checkout = \Illuminate\Http\Request::create('/local-test', 'POST');
+        $quote = fn () => \App\Services\PosImsFee::forCheckout($checkout, $this->company->id, true);
+
+        $this->assertSame(0.0, $quote(), 'PRA-only');
+        PosImsProfile::create([
+            'company_id' => $this->company->id, 'enabled' => true, 'environment' => 'production',
+            'connection_mode' => 'cloud', 'production_pos_id' => 209999,
+            'production_token' => 'fictional-fee-test-token', 'production_confirmed_at' => now(),
+        ]);
+        $this->assertSame(0.0, $quote(), 'Connection without a reporting rule');
+
+        $rule = PosFederalRule::create([
+            'company_id' => $this->company->id, 'channel' => 'ims', 'environment' => 'production',
+            'enabled' => true, 'version' => 1, 'mapping' => [],
+            'reviewed_by' => $this->owner->id, 'reviewed_at' => now(),
+        ]);
+        $this->assertSame(1.0, $quote(), 'Active production FBR IMS route');
+        $this->assertSame(0.0, \App\Services\PosImsFee::forCheckout($checkout, $this->company->id, false));
+        $rule->update(['enabled' => false]);
+        $this->assertSame(0.0, $quote(), 'Disabled federal reporting');
+        $this->assertSame(1.0, \App\Services\PosImsFee::forCheckout($checkout, $this->company->id, true, ['fbr_service_charge' => 1]));
+        Http::assertNothingSent();
+    }
+
     public function test_fee_migration_preserves_old_money_and_old_offline_packets(): void
     {
         $id=$this->bill();$before=(array)DB::table('pos_transactions')->find($id);
@@ -449,7 +477,18 @@ class PosFederalAutomationTest extends TestCase
                 'transaction'=>$sale, 'fiscalQrSize'=>80, 'federalFiscal'=>app(PosFiscalReceipt::class)->federal($sale),
             ])->render();
         };
-        $this->assertStringContainsString('IMS accepted · central check pending', $receipt());
+        $this->assertStringContainsString('Fiscalized · IMS accepted', $receipt());
+        $this->assertStringNotContainsString('central check pending', $receipt());
+        // Supply the stored bill and attempt facts that the production audit view renders.
+        $record->update([
+            'snapshot' => [
+                'invoice_number' => 'A', 'payment_method' => 'cash', 'pra_tax' => 16,
+                'total' => 117, 'pra_status' => 'submitted', 'pra_number' => 'TEST-PRA-ONLY',
+            ],
+            'attempts' => [['at' => '2026-01-05T14:00:05+05:00', 'state' => 'local_accepted']],
+        ]);
+        $this->get(route('pos.tax-integrations.ims.show',$record->id))->assertOk()
+            ->assertSee('Central FBR synchronization has not been independently verified.');
         $this->assertStringContainsString('012345TEST101', $receipt());
         $this->assertSame('local_accepted', $record->fresh()->state);
         $this->post($base.'/apply', $csrf + ['ticket'=>$ticket])->assertUnprocessable();
@@ -457,6 +496,7 @@ class PosFederalAutomationTest extends TestCase
         $this->assertSame('local_accepted', $record->fresh()->state);
         $this->post($base.'/apply', $csrf + ['ticket'=>$ticket,'confirm_live'=>1])->assertRedirect($base);
         $this->assertSame('accepted', $record->fresh()->state);
+        $this->assertStringNotContainsString('Fiscalized · IMS accepted', $receipt());
         $this->assertStringNotContainsString('central check pending', $receipt());
         $this->assertStringContainsString('012345TEST101', $receipt());
         $this->assertStringNotContainsString('discard-buyer', json_encode($record->fresh()->attempts));

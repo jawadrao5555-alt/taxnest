@@ -1,5 +1,14 @@
 <x-admin-layout>
 @if($isSuperAdmin && $company->product_type === 'pos')
+<div class="px-6 pt-4"><a class="text-teal-500 underline" href="{{ route('saas.admin.companies.ims-fee-review', $company->id) }}">FBR POS fee review</a>
+    @php
+        $imsOutlets = \App\Services\PosImsOutlet::inventory((int) $company->id);
+    @endphp
+    @if($imsOutlets['operating'] !== null)
+        <span>Operating outlets: {{ $imsOutlets['operating'] }} · Additional branches: {{ $imsOutlets['additional'] }}</span>
+    @endif
+</div>
+@include('saas-admin.companies.reporting-controls')
 <div class="px-6 pt-4"><a class="text-teal-500 underline" href="{{ route('saas.admin.local-bill-records', $company->id) }}">SaaS local bill records &amp; retention</a></div>
 @endif
 
@@ -66,9 +75,14 @@
     <div role="alert" class="mb-4 rounded-lg bg-red-100 text-red-900 p-4">{{ $errors->first() }}</div>
     @endif
     @include('saas-admin.companies.partials.account-overview')
-    @if (\App\Services\TaxNestConnect\ReceiptBrand::available() && auth('admin')->user()?->isSuperAdmin()
-        && !session()->has('impersonation') && \App\Services\TaxNestConnect\ReceiptBrand::entitled($company))
-        <section><h2>Connect sandbox receipt artwork</h2>
+    @php
+        $artworkEnvironment = auth('admin')->user()?->isSuperAdmin()
+            ? \App\Services\TaxNestConnect\ReceiptBrand::workspaceEnvironment()
+            : null;
+    @endphp
+    @if ($artworkEnvironment && !\App\Services\TaxNestConnect\ConnectOwner::delegatedSession()
+        && \App\Services\TaxNestConnect\ReceiptBrand::workspaceEntitled($company, $artworkEnvironment))
+        <section><h2>Connect {{ $artworkEnvironment === 'sandbox' ? 'sandbox ' : '' }}receipt artwork</h2>
             @foreach ($company->branches()->where('is_active', true)->orderBy('name')->get(['id', 'name']) as $brandBranch)
                 <p><a class="underline" href="{{ route('connect.receipt-brand.admin.review', [$company->id, $brandBranch->id]) }}">Review artwork for {{ $brandBranch->name }}</a></p>
             @endforeach

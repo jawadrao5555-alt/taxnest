@@ -17,6 +17,7 @@ final class OriginalDiProviderEvidence
         $logs = FbrLog::where('invoice_id', $native->id)->where('status', 'success')
             ->where('environment_used', 'production')->lockForUpdate()->limit(2)->get();
         if ($logs->count() !== 1 || $logs[0]->failure_type || $logs[0]->failure_category
+            || ($native->qr_data !== null && $native->qr_data !== $native->fbr_invoice_number)
             || ! is_string($native->fiscal_payload_hash) || ! is_string($native->integrity_hash)) {
             return false;
         }
@@ -40,7 +41,8 @@ final class OriginalDiProviderEvidence
                     $payload['buyerNTNCNIC'] ?? null, $payload['invoiceRefNo'] ?? null])
                 && ! Invoice::withoutGlobalScopes()->where('company_id', $native->company_id)->where('id', '!=', $native->id)
                     ->where(fn ($q) => $q->where('fiscal_submission_environment', 'production')->orWhere('fbr_status', 'production'))
-                    ->where(fn ($q) => $q->where('fbr_invoice_number', $native->fbr_invoice_number)->orWhere('fbr_invoice_id', $native->fbr_invoice_number))
+                    ->where(fn ($q) => $q->whereRaw('UPPER(fbr_invoice_number) = ?', [strtoupper($native->fbr_invoice_number)])
+                        ->orWhereRaw('UPPER(fbr_invoice_id) = ?', [strtoupper($native->fbr_invoice_number)]))
                     ->lockForUpdate()->first(['id'])
                 && hash_equals($native->fiscal_payload_hash, hash('sha256', json_encode($payload, $flags | JSON_PRESERVE_ZERO_FRACTION)))
                 && ($request['redacted'] ?? null) === true

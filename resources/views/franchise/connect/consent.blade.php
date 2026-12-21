@@ -3,7 +3,9 @@
         <a class="underline" href="{{ route('fbrpos.settings') }}">Back to settings</a>
         <h1 class="text-2xl font-bold">TaxNest Connect partner consent</h1>
         @if($assignmentKey)
-            <p>You can share selected branch names with your approved sandbox reseller. Your invoices, credentials, addresses and payment details stay private. Revoke consent here at any time.</p>
+            <p>You can share selected branch names with your approved reseller. Your invoices, credentials, addresses and payment details stay private. Revoke consent here at any time.</p>
+        @elseif(app()->isProduction())
+            <p>Branch names become available after an administrator authorizes your reseller for this company and you confirm the individual branches.</p>
         @else
             <p>Record or revoke consent for the assigned partner. No branch names are disclosed until there is an active sandbox reseller assignment and you confirm the individual branches again.</p>
         @endif
@@ -27,7 +29,7 @@
                                 <button class="rounded border px-3 py-1 font-semibold" type="submit">Revoke branch consent</button>
                             </form>
                         @endif
-                        @if(\App\Services\TaxNestConnect\PartnerBranchConsent::enabled() && $branch->is_active && $partner && ($assignmentKey ? !$effective->contains($branch->id) : (int) $shares->get($branch->id) !== (int) $partner->id))
+                        @if(\App\Services\TaxNestConnect\PartnerBranchConsent::disclosureEnabled() && $branch->is_active && $partner && ($assignmentKey ? !$effective->contains($branch->id) : !app()->isProduction() && (int) $shares->get($branch->id) !== (int) $partner->id))
                             <form method="POST" action="{{ route('fbrpos.connect-partner.share', $branch->id) }}">
                                 @csrf
                                 @if($assignmentKey)<input type="hidden" name="assignment_key" value="{{ $assignmentKey }}">@endif

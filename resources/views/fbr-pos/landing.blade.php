@@ -6,7 +6,27 @@
     <meta name="theme-color" content="#052730">
     <link rel="icon" type="image/svg+xml" href="/images/brand/taxnest-mark.svg">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <title>TaxNest FBR POS — Bank-Grade Point of Sale by TaxNest</title>
+    <title>FBR POS Software for Retailers in Pakistan | TaxNest</title>
+    <meta name="description" content="FBR POS software for Pakistani retailers: counter billing, sales returns, inventory and fiscal acknowledgements through your configured FBR integration.">
+    <link rel="canonical" href="https://taxnest.pk/fbr-pos-landing">
+    @include('partials.meta-og', [
+        'ogTitle' => 'FBR POS Software for Retailers in Pakistan | TaxNest',
+        'ogDescription' => 'Manage counter billing, sales returns, stock and FBR fiscal acknowledgements in one retail workspace.',
+        'ogUrl' => 'https://taxnest.pk/fbr-pos-landing',
+    ])
+    <script type="application/ld+json">
+    {
+        "@@context": "https://schema.org",
+        "@@type": "SoftwareApplication",
+        "@@id": "https://taxnest.pk/fbr-pos-landing#software",
+        "name": "TaxNest FBR POS",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web",
+        "description": "FBR POS software for Pakistani retailers with sales, returns, stock and fiscal acknowledgement workflows.",
+        "url": "https://taxnest.pk/fbr-pos-landing",
+        "publisher": { "@@id": "https://taxnest.pk/#organization" }
+    }
+    </script>
     {{-- Fonts: non-blocking loader — never link a font stylesheet directly (see partials/font-css). --}}
     @include('partials.font-css', ['fontFamilies' => 'playfair-display:400,600,700|inter:400,500,600,700,800'])
     @include('partials.fast-first-paint')
@@ -243,7 +263,7 @@
             
             <div class="fade-in-up">
                 <h1 class="text-5xl sm:text-6xl lg:text-7xl font-serif text-white leading-[1.1] mb-8">
-                    A fiscal register that<br>never blinks.
+                    FBR POS software<br>for Pakistani retailers.
                 </h1>
                 
                 <p class="text-xl text-white/80 mb-12 max-w-2xl mx-auto font-light leading-relaxed">

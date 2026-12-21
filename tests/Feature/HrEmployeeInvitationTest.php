@@ -118,6 +118,44 @@ final class HrEmployeeInvitationTest extends TestCase
         ]);
     }
 
+    public function test_pending_employee_invitation_cannot_be_claimed_after_hr_term_expires(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-02-01 11:59:59', 'UTC'));
+        [, $workspace, $owner, $employee, $recipient, $invitationPage] = $this->fixtures();
+        $reviewer = \App\Models\AdminUser::create([
+            'name' => 'Fictional reviewer', 'email' => 'synthetic-hr-term@example.test',
+            'password' => 'SyntheticOnly123!', 'role' => 'super_admin',
+        ]);
+        \Illuminate\Support\Facades\DB::table('hr_organizations')->where('id', $workspace->id)
+            ->update(['paid_access_required' => true]);
+        \Illuminate\Support\Facades\DB::table('hr_paid_access_terms')->insert([
+            'organization_id' => $workspace->id,
+            'product' => 'hr',
+            'starts_at_utc' => '2027-02-01 11:00:00',
+            'ends_at_utc' => '2027-02-01 12:00:00',
+            'enabled' => true,
+            'review_reference_hash' => str_repeat('a', 64),
+            'reviewed_by' => $reviewer->id,
+            'reviewed_at_utc' => '2027-02-01 10:00:00',
+        ]);
+
+        $issued = $this->actingAs($owner, 'hr')->post($invitationPage, ['user_id' => $recipient->id])->assertOk();
+        $url = $this->invitationUrl($issued->getContent());
+        $invitation = HrEmployeeInvitation::query()->sole();
+        auth('hr')->logout();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-02-01 12:00:00', 'UTC'));
+
+        // The invitation is pending in its own right, but the protected write has lost entitlement.
+        $this->get($url)->assertOk();
+        $this->postJson($url, ['email' => $recipient->email, 'password' => 'password'])->assertUnprocessable();
+        $this->assertNull($invitation->fresh()->accepted_at);
+        $this->assertNull($employee->fresh()->user_id);
+        $this->assertDatabaseMissing('hr_organization_memberships', [
+            'organization_id' => $workspace->id,
+            'user_id' => $recipient->id,
+        ]);
+    }
+
     private function fixtures(): array
     {
         $company = Company::create([

@@ -1238,6 +1238,7 @@ class RestaurantPosController extends Controller
             'discount_amount' => $quote['discount_amount'],
             'tax_amount' => $quote['tax_amount'],
             'total_amount' => $quote['total_amount'],
+            'fbr_service_charge' => $quote['fbr_service_charge'],
             ...$cash,
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     }
@@ -1521,6 +1522,15 @@ class RestaurantPosController extends Controller
             }
             \App\Services\PosPromotions::assertHeldCurrent($freshOrder, $lockedPromotionCompany);
             $order = $freshOrder;
+            $imsDecision = \App\Services\PosImsOnlineFee::finalize($lockedPromotionCompany, $request, $praEnabled, $order->branch_id ?? null);
+            if ($praEnabled && ($imsDecision !== null || \App\Services\PosImsOnlineFee::enabled())) {
+                // This endpoint settles cloud orders only. Never interpret client
+                // offline fields as previously collected money on a fresh pay.
+                $fee = (float) ($imsDecision['fee_rupees'] ?? \App\Services\PosImsFee::quote((int) $companyId));
+                \App\Services\PosImsFee::assertQuotedAmount($request, $fee);
+                $totalAmount = round($totalAmount - $fbrServiceCharge + $fee, 2);
+                $fbrServiceCharge = $fee;
+            }
 
             $stockErrors = $this->validateStockForOrder($companyId, $order, true);
             if (!empty($stockErrors)) {
@@ -1652,6 +1662,7 @@ class RestaurantPosController extends Controller
                 }
             }
             $transaction = PosTransaction::create($transactionData);
+            \App\Services\PosImsOnlineFee::freeze($imsDecision, $transaction);
 
             // Task 778: KOT qty-carry may have SPLIT an increased line into
             // stamped + delta rows (kitchen bookkeeping only). The customer bill
@@ -2214,6 +2225,7 @@ class RestaurantPosController extends Controller
                 'priority'        => (bool) ($o->priority ?? false),
                 'staff_name'      => $o->creator?->name,
                 'online_payment_awaited_at' => $o->online_payment_awaited_at ? $o->online_payment_awaited_at->toJSON() : null,
+                'online_payment_mark_revision' => $o->online_payment_awaited_at ? $o->online_payment_mark_revision : null,
                 'created_at'      => $o->created_at ? $o->created_at->toJSON() : null,
                 'customer_id'     => $o->customer_id,
                 'customer_name'   => $o->customer_name,
@@ -2355,34 +2367,58 @@ class RestaurantPosController extends Controller
     {
         $companyId = app('currentCompanyId');
 
-        if (!Schema::hasColumn('restaurant_orders', 'online_payment_awaited_at')) {
-            // Deploy-before-migrate window: fail loudly instead of pretending
-            // the mark was saved (an optimistic switch must never lie).
-            return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 503);
-        }
-
         $stream = auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
-        $order = $this->ordersForBillingStream($companyId, $stream)
-            ->whereIn('status', ['held', 'preparing', 'ready'])
-            ->find($orderId);
-
-        if (!$order) {
-            return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 404);
-        }
-
         $awaited = $request->boolean('awaited');
-        $order->online_payment_awaited_at = $awaited ? now() : null;
-        if (Schema::hasColumn('restaurant_orders', 'online_payment_marked_by')) {
-            $order->online_payment_marked_by = $awaited ? Auth::guard('pos')->id() : null;
-        }
-        $order->save();
 
-        return response()->json([
-            'success' => true,
-            'awaited' => $awaited,
-            'online_payment_awaited_at' => $order->online_payment_awaited_at?->toJSON(),
-            'message' => $awaited ? __('pos.online_mark_saved') : __('pos.online_mark_cleared'),
-        ]);
+        return DB::transaction(function () use ($companyId, $stream, $orderId, $awaited, $request) {
+            $order = $this->ordersForBillingStream($companyId, $stream)
+                ->whereIn('status', ['held', 'preparing', 'ready'])
+                ->lockForUpdate()
+                ->find($orderId);
+
+            if (!$order) {
+                return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 404);
+            }
+
+            if (!Schema::hasColumns('restaurant_orders', ['online_payment_awaited_at', 'online_payment_mark_revision'])) {
+                // Deploy-before-migrate window: fail loudly instead of pretending
+                // the mark was saved (an optimistic switch must never lie).
+                return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 503);
+            }
+
+            $validated = $request->validate([
+                'expected_awaited_at' => 'sometimes|required|string|max:64',
+                'expected_mark_revision' => 'nullable|uuid',
+            ]);
+            $currentStamp = $order->online_payment_awaited_at?->toJSON();
+            $currentRevision = $currentStamp === null ? null : $order->online_payment_mark_revision;
+            $expectedStamp = $validated['expected_awaited_at'] ?? null;
+            $expectedRevision = $validated['expected_mark_revision'] ?? null;
+            if (!$awaited && ($expectedStamp !== $currentStamp || $expectedRevision !== $currentRevision)) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'online_mark_changed',
+                    'online_payment_awaited_at' => $currentStamp,
+                    'online_payment_mark_revision' => $currentRevision,
+                    'message' => __('pos.proof_online_mark_changed'),
+                ], 409);
+            }
+
+            $order->online_payment_awaited_at = $awaited ? now()->startOfSecond() : null;
+            $order->online_payment_mark_revision = $awaited ? (string) \Illuminate\Support\Str::uuid() : null;
+            if (Schema::hasColumn('restaurant_orders', 'online_payment_marked_by')) {
+                $order->online_payment_marked_by = $awaited ? Auth::guard('pos')->id() : null;
+            }
+            $order->save();
+
+            return response()->json([
+                'success' => true,
+                'awaited' => $awaited,
+                'online_payment_awaited_at' => $order->online_payment_awaited_at?->toJSON(),
+                'online_payment_mark_revision' => $order->online_payment_mark_revision,
+                'message' => $awaited ? __('pos.online_mark_saved') : __('pos.online_mark_cleared'),
+            ]);
+        });
     }
 
     /**
@@ -3121,16 +3157,14 @@ class RestaurantPosController extends Controller
         }
 
         $matches = \App\Services\PosCustomerPhoneIdentity::exactMatches((int) $companyId, $phone);
-        if ($matches->count() > 1) {
-            return response()->json(['found' => false, 'ambiguous' => true]);
+        $blocked = \App\Services\PosCustomerPhoneIdentity::automaticMatchBlock($matches);
+        if ($blocked !== null) {
+            return response()->json(['found' => false, $blocked => true]);
         }
         $customer = $matches->first();
 
         if (!$customer) {
-            $partials = PosCustomer::where('company_id', $companyId)
-                ->where(fn ($q) => \App\Services\PosCustomerPhoneIdentity::constrain($q, 'phone', $phone))
-                ->limit(5)
-                ->get(['id', 'name', 'phone', 'address']);
+            $partials = \App\Services\PosCustomerPhoneIdentity::phoneSuggestions((int) $companyId, $phone);
 
             return response()->json(['found' => false, 'suggestions' => $partials]);
         }

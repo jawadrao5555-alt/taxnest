@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "57b40582d73b107ac20bd3c466d3671ef0109dde",
-  "reason": "FBR tax and sales exports and PRA sales CSV changes are still in Draft; do not publish a customer announcement automatically."
+  "base": "dc5806e89252d37f075e7c11643367561d7d461a",
+  "reason": "Defer the report export isolation announcement. Keep the Digital Invoice draft for owner review and preserve customer read state. No archive activation or historical changes."
 }

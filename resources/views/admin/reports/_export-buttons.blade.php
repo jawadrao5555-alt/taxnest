@@ -6,8 +6,8 @@
         'comparison_as_of' => isset($comparison) ? $to : null,
     ]));
 @endphp
-<div class="flex items-center gap-2">
-    <a href="{{ $route }}?{{ $qs }}&export=pdf" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-2 rounded">📄 PDF</a>
-    <a href="{{ $route }}?{{ $qs }}&export=excel" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded">📊 Excel</a>
-    <a href="{{ $route }}?{{ $qs }}&export=json" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded">{ } JSON</a>
+<div class="flex flex-wrap items-center gap-2">
+    <a href="{{ $route }}?{{ $qs }}&export=pdf" class="tn-admin-report-action tn-admin-report-pdf text-xs font-bold px-3 py-2 rounded">📄 PDF</a>
+    <a href="{{ $route }}?{{ $qs }}&export=excel" class="tn-admin-report-action tn-admin-report-apply text-xs font-bold px-3 py-2 rounded">📊 Excel</a>
+    <a href="{{ $route }}?{{ $qs }}&export=json" class="tn-admin-report-action tn-admin-report-json text-xs font-bold px-3 py-2 rounded">{ } JSON</a>
 </div>

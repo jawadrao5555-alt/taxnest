@@ -50,10 +50,13 @@ class LiveOpsDiagnosticsService
             $companyId = $resolved['company_id'];
         }
 
+        $detailPage = isset($input['detail_page']) ? max(1, (int) $input['detail_page']) : null;
         $payload = match ($operation) {
             'COMPANY_HEALTH' => $this->companyHealth($this->requireCompanyId($companyId)),
-            'BILLING_SUMMARY' => $this->billingSummary($dateFrom, $dateTo, $companyId),
-            'BILLING_BY_COMPANY' => $this->billingByCompany($dateFrom, $dateTo),
+            'BILLING_SUMMARY' => $this->billingSummary($dateFrom, $dateTo, $companyId, detailPage: $detailPage),
+            // This diagnostic is deliberately fleet-wide; do not present paged
+            // fleet detail as though it were filtered to a selected company.
+            'BILLING_BY_COMPANY' => $this->billingByCompany($dateFrom, $dateTo, $companyId ? null : $detailPage),
             'PRA_HEALTH' => $companyId
                 ? $this->praHealth($this->requireCompanyId($companyId), $dateFrom, $dateTo)
                 : $this->praHealthFleet($dateFrom, $dateTo),
@@ -236,7 +239,7 @@ class LiveOpsDiagnosticsService
      * Authoritative NestPOS billing: completed rows, stored totals (PosTaxMath at sale time).
      * Excludes cancelled. Reporting-OFF finals (NULL pra_status) counted as local/reporting-off.
      */
-    private function billingSummary(?Carbon $from, ?Carbon $to, ?int $companyId, ?array $ids = null): array
+    private function billingSummary(?Carbon $from, ?Carbon $to, ?int $companyId, ?array $ids = null, ?int $detailPage = null): array
     {
         if (!Schema::hasTable('pos_transactions')) {
             return [
@@ -296,6 +299,14 @@ class LiveOpsDiagnosticsService
             SUM(CASE WHEN t.pra_status = 'failed' THEN 1 ELSE 0 END) as pra_failed
         ")->first();
 
+        $companyCount = (int) ($aggregate->company_count ?? 0);
+        $limit = (int) config('live_ops.limits.max_companies_in_report', 200);
+        // Clamp against the already-authorized company count before deriving
+        // an offset; large requested pages cannot generate unbounded offsets.
+        $pageSize = $detailPage === null ? $limit : max(1, $limit);
+        $lastPage = $detailPage === null ? 1 : max(1, intdiv(max(0, $companyCount - 1), $pageSize) + 1);
+        $page = $detailPage === null ? 1 : min($detailPage, $lastPage);
+
         $rows = (clone $q)->select(
             't.company_id',
             'c.name as company_name',
@@ -313,7 +324,9 @@ class LiveOpsDiagnosticsService
         )
             ->groupBy('t.company_id', 'c.name')
             ->orderByDesc('gross_total')
-            ->limit((int) config('live_ops.limits.max_companies_in_report', 200))
+            ->orderBy('t.company_id')
+            ->offset(($page - 1) * $pageSize)
+            ->limit($pageSize)
             ->get();
 
         $companies = $rows->map(fn ($r) => [
@@ -331,8 +344,6 @@ class LiveOpsDiagnosticsService
             'pra_failed' => (int) $r->pra_failed,
             'reporting_off_or_local' => (int) $r->reporting_off_or_local,
         ])->all();
-
-        $companyCount = (int) ($aggregate->company_count ?? 0);
 
         return [
             'companies' => $companies,
@@ -353,6 +364,12 @@ class LiveOpsDiagnosticsService
                 'returned' => count($companies),
                 'truncated' => count($companies) < $companyCount,
             ],
+            ...($detailPage === null ? [] : ['detail_pagination' => [
+                'page' => $page,
+                'page_count' => $lastPage,
+                'previous_page' => $page > 1 ? $page - 1 : null,
+                'next_page' => $page < $lastPage ? $page + 1 : null,
+            ]]),
             'zero_billing_note' => $companyId ? null : 'Use PROBLEMATIC_COMPANIES for zero-billing list',
         ];
     }
@@ -373,9 +390,9 @@ class LiveOpsDiagnosticsService
         ];
     }
 
-    private function billingByCompany(Carbon $from, Carbon $to): array
+    private function billingByCompany(Carbon $from, Carbon $to, ?int $detailPage = null): array
     {
-        return $this->billingSummary($from, $to, null);
+        return $this->billingSummary($from, $to, null, detailPage: $detailPage);
     }
 
     private function praHealth(int $companyId, Carbon $from, Carbon $to): array

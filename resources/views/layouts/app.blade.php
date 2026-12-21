@@ -1,5 +1,7 @@
 <!DOCTYPE html>
 @php
+    $tnInvoiceEditor = request()->routeIs('invoice.create') || request()->is('invoice/*/edit');
+    $tnInvoiceHeaderInPage = request()->routeIs('invoice.show') || request()->is('invoice/*/edit', 'invoice/*/preview');
     $diUpdateUser = auth('web')->user();
     $diUpdateCompany = $diUpdateUser?->company_id ? \App\Models\Company::find($diUpdateUser->company_id) : null;
     $diUpdateState = null;
@@ -25,7 +27,7 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="{{ $isDarkMode ? 'dark' : '' }}">
     <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover{{ $tnInvoiceEditor ? ', interactive-widget=resizes-content' : '' }}">
         <meta name="csrf-token" content="{{ csrf_token() }}">
         <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
         <meta name="theme-color" content="#059669">
@@ -208,8 +210,11 @@
         {{-- Urdu-script UI font (Task 1287) — renders only when locale is 'ur'. --}}
         @include('partials.urdu-font')
         @include('partials.premium-ui')
-    <script src="/js/native-app-presentation.js?v=1"></script>
-<link rel="stylesheet" href="/css/native-app-presentation.css?v=1">
+        @if($tnInvoiceEditor)
+            @include('partials.mobile-invoice-waiter-style')
+        @endif
+        <script src="/js/native-app-presentation.js?v=2"></script>
+        <link rel="stylesheet" href="/css/native-app-presentation.css?v=2">
 </head>
     <body class="tn-premium-shell h-screen overflow-hidden font-sans antialiased">
         @include('partials.consultant-banner')
@@ -241,7 +246,7 @@
                                 </a>
                             @endif
                             @isset($header)
-                                @if(request()->routeIs('invoice.show'))
+                                @if($tnInvoiceHeaderInPage)
                                     <span class="text-sm font-semibold text-gray-700 dark:text-gray-200 truncate">Invoice</span>
                                 @else
                                     <div class="text-sm flex-1 min-w-0">{{ $header }}</div>
@@ -297,6 +302,7 @@
                         </div>
                     </div>
                     @if($diUpdateCompany?->product_type === 'di')
+                        <p class="hidden tn-di-native-brand px-4 py-1 text-sm font-bold text-gray-900 dark:text-white sm:px-6">TaxNest Digital Invoices</p>
                         <div data-di-fbr-environment class="border-t border-gray-100 dark:border-gray-800 px-4 py-1 text-xs font-semibold text-gray-700 dark:text-gray-200 sm:px-6">
                             FBR {{ match ($diUpdateCompany->fbr_environment ?? 'sandbox') {
                                 'sandbox' => 'Sandbox', 'production' => 'Production', default => 'environment unknown',
@@ -382,8 +388,8 @@
                 <script>if(localStorage.getItem('di-apk-nudge-dismissed')==='1'){var n=document.getElementById('di-apk-nudge');if(n)n.remove();}</script>
                 @endif
 
-                <main class="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 main-scroll bg-gray-50 dark:bg-gray-950 page-fade">
-                    @if(request()->routeIs('invoice.show') && isset($header))
+                <main class="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 main-scroll bg-gray-50 dark:bg-gray-950 page-fade" @if($tnInvoiceEditor) data-tn-invoice-editor @endif>
+                    @if($tnInvoiceHeaderInPage && isset($header))
                         {{-- Render the single invoice toolbar in page flow, never inside the fixed-height app bar. --}}
                         <div class="max-w-7xl mx-auto w-full min-w-0 mb-6">
                             {{ $header }}

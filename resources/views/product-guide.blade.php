@@ -103,7 +103,7 @@
     <meta name="theme-color" content="#052730">
     <title>Product guide, demos &amp; getting started — TaxNest</title>
     <meta name="description" content="Explore TaxNest Digital Invoice, PRA POS, FBR POS and Hospital, Lab and School ERP workflows. See example screens and prepare for a product demo.">
-    <link rel="canonical" href="{{ route('product-guide') }}">
+    <link rel="canonical" href="https://taxnest.pk/product-guide">
     <link rel="icon" type="image/svg+xml" href="/images/brand/taxnest-mark.svg">
     @include('partials.font-css', ['fontFamilies' => 'playfair-display:400,700|inter:400,500,600,700'])
     @vite(['resources/css/app.css', 'resources/js/app.js'])

@@ -30,6 +30,42 @@ class PosPhoneSearchContinuityTest extends TestCase
         $this->assertSame('Other Contact',$foreign->fresh()->name);
     }
 
+    public function test_pra_and_fbr_phone_lookup_and_quick_add_do_not_expose_or_reuse_inactive_profiles(): void
+    {
+        [$company] = $this->shop();
+        [$other] = $this->shop();
+        app()->instance('currentCompanyId', (int) $company->id);
+        $customer = PosCustomer::create([
+            'company_id' => $company->id, 'name' => 'Private contact', 'phone' => '0300-1234567',
+            'address' => 'Private address', 'is_active' => false,
+        ]);
+        PosCustomer::create([
+            'company_id' => $other->id, 'name' => 'Different shop', 'phone' => '03001234567', 'is_active' => true,
+        ]);
+
+        foreach ([
+            [\App\Http\Controllers\RestaurantPosController::class, 'customerLookup', 'customerStore'],
+            [\App\Http\Controllers\FbrPosController::class, 'apiCustomerLookup', 'apiCustomerStore'],
+        ] as [$class, $lookup, $store]) {
+            $controller = app($class);
+            $request = \Illuminate\Http\Request::create('/', 'GET', ['phone' => '+92 300 1234567']);
+            $this->assertSame(['found' => false, 'inactive' => true], $controller->{$lookup}($request)->getData(true));
+            $partial = \Illuminate\Http\Request::create('/', 'GET', ['phone' => '34567']);
+            $this->assertSame(['found' => false, 'suggestions' => []], $controller->{$lookup}($partial)->getData(true));
+
+            $save = \Illuminate\Http\Request::create('/', 'POST', ['name' => 'New name', 'phone' => '00923001234567']);
+            $response = $controller->{$store}($save);
+            $this->assertSame(409, $response->getStatusCode());
+            $this->assertSame([
+                'success' => false, 'inactive' => true,
+                'message' => __('pos.receipt_customer').' · '.__('pos.inactive_word'),
+            ], $response->getData(true));
+        }
+        $this->assertSame(1, PosCustomer::where('company_id', $company->id)->count());
+        $this->assertFalse($customer->fresh()->is_active);
+        $this->assertSame('Private contact', $customer->fresh()->name);
+    }
+
     public function test_checkout_keeps_new_contact_email_without_overwriting_an_existing_profile(): void
     {
         [$company, $owner] = $this->shop();

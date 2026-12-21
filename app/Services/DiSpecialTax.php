@@ -43,9 +43,12 @@ final class DiSpecialTax
 
     public static function matchesHs(array $rule, ?string $hs): bool
     {
-        $digits = preg_replace('/[^0-9]/', '', $hs ?? '');
+        if (!preg_match('/\A[0-9]{4}\.?[0-9]{4}\z/', trim($hs ?? ''))) {
+            return false;
+        }
+        $digits = str_replace('.', '', trim($hs));
 
-        return strlen($digits) === 8 && str_starts_with($digits, $rule['hs_prefix']);
+        return str_starts_with($digits, $rule['hs_prefix']);
     }
 
     public static function isKilogram(?string $unit): bool
@@ -68,11 +71,22 @@ final class DiSpecialTax
                 !self::matchesHs($rule, $item['hs_code'] ?? null) => 'The HS code does not match this tax treatment.',
                 !self::isKilogram($item['default_uom'] ?? null) => 'Choose kilograms as the FBR reporting unit for this treatment.',
                 !empty($rule['retail']) && (float) ($item['mrp'] ?? 0) <= 0 => 'Enter the printed retail price for retail-packed cement.',
-                !empty($item['petroleum_levy']) => 'Petroleum levy does not apply to this treatment.',
+                (float) ($item['petroleum_levy'] ?? 0) !== 0.0 => 'Petroleum levy does not apply to this treatment.',
                 default => null,
             };
             if ($error) {
                 throw ValidationException::withMessages(["items.$index.schedule_type" => $error]);
+            }
+
+            // A regulated selection specifies its own reference. Reject an
+            // explicit conflicting value instead of silently replacing it.
+            foreach (['sro_schedule_no' => 'schedule', 'serial_no' => 'serial'] as $field => $key) {
+                $supplied = trim((string) ($item[$field] ?? ''));
+                if ($supplied !== '' && $supplied !== $rule[$key]) {
+                    throw ValidationException::withMessages([
+                        "items.$index.$field" => 'The entered reference does not match the selected regulated treatment.',
+                    ]);
+                }
             }
 
             $item['tax_rate'] = $rule['percentage'];

@@ -11,13 +11,15 @@ const layout = fs.readFileSync(path.join(root, 'resources/views/pos/waiter.blade
 assert.ok(asset.includes('TAXNEST_LOCAL_CORE_WAITER_FALLBACK_V2_ATOMIC_HOLD'));
 assert.ok(!/type:\s*['"]order\.(open|line\.add|line\.consume)['"]/.test(asset),
     'production waiter fallback must not retain sequential order mutations');
-assert.ok(layout.includes("window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {"));
-assert.ok(layout.indexOf("this._fetchWithTimeout(url") <
-    layout.indexOf("window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {"),
+assert.ok(layout.includes("window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {"));
+assert.ok(layout.includes("this._fetchWithTimeout(attempt.url"));
+assert.ok(layout.indexOf("this._fetchWithTimeout(attempt.url") <
+    layout.indexOf("window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {"),
     'cloud request remains first');
-const fallbackAt = layout.indexOf('window.TaxNestWaiterLocalCore.fallbackOrder(body, this.appendOrderId, {');
-assert.ok(layout.indexOf('if (!local || !local.ok)', fallbackAt) <
-    layout.indexOf('this.cart = [];', fallbackAt), 'cart clears only after durable acceptance');
+const fallbackAt = layout.indexOf('window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {');
+const acceptedAt = layout.indexOf('if (!local?.ok) throw networkError;', fallbackAt);
+assert.ok(acceptedAt > fallbackAt && acceptedAt < layout.indexOf('this._afterOrderSent();', fallbackAt),
+    'cart clears only after durable acceptance');
 
 let commands = [];
 const state = { catalog: {
@@ -226,4 +228,66 @@ test('restoring cloud connectivity reloads the table list after a LAN fallback',
     await reload.call(tablet);
     assert.strictEqual(requests[2]['If-None-Match'], 'cloud-v1');
     assert.deepStrictEqual(tablet.tables, cloudTables);
+});
+
+test('a late pre-reconnect table poll cannot overwrite the recovered cloud list', async () => {
+    const at = layout.indexOf('async reloadTablesQuiet() {');
+    const end = layout.indexOf('        // Buttons-view', at);
+    const reload = new Function('return ({' + layout.slice(at, end) + '}).reloadTablesQuiet;')();
+    const deferred = () => {
+        let resolve, reject;
+        const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+        return { promise, resolve, reject };
+    };
+    const recovered = [{ id: 4, status: 'occupied', order_id: 843 }];
+    const stale = [{ id: 4, status: 'available' }];
+    const jsonResponse = (rows, etag) => ({
+        status: 200, ok: true, headers: new Map([['ETag', etag]]), json: async () => rows,
+    });
+
+    for (const scenario of ['offline-status', 'offline-throw', 'old-headers', 'old-body']) {
+        const late = deferred();
+        const parsing = deferred();
+        let requests = 0;
+        let lanReads = 0;
+        const tablet = {
+            _tableRequestSerial: 0,
+            _tableEtag: null,
+            tablesLocal: true,
+            tablesError: true,
+            tables: stale,
+            _tablesFromLocalCore() {
+                lanReads++;
+                this.tables = stale;
+                this.tablesLocal = true;
+                this._tableEtag = null;
+                return true;
+            },
+            _fetchWithTimeout() {
+                if (++requests === 1) {
+                    if (scenario === 'old-body') return Promise.resolve({
+                        ...jsonResponse(stale, 'stale'),
+                        json() { parsing.resolve(); return late.promise; },
+                    });
+                    return late.promise;
+                }
+                return Promise.resolve(jsonResponse(recovered, 'recovered'));
+            },
+        };
+
+        const offlinePoll = reload.call(tablet);
+        if (scenario === 'old-body') await parsing.promise;
+        await reload.call(tablet);
+        if (scenario === 'offline-throw') late.reject(new Error('network_timeout'));
+        if (scenario === 'offline-status') late.resolve({ status: 503, ok: false });
+        if (scenario === 'old-headers') late.resolve(jsonResponse(stale, 'stale'));
+        if (scenario === 'old-body') late.resolve(stale);
+        await offlinePoll;
+
+        assert.equal(lanReads, 0, scenario);
+        assert.deepStrictEqual(tablet.tables, recovered, scenario);
+        assert.equal(tablet.tablesLocal, false, scenario);
+        assert.equal(tablet.tablesError, false, scenario);
+        assert.equal(tablet._tableEtag, 'recovered', scenario);
+    }
 });

@@ -15,9 +15,25 @@ use App\Jobs\CheckTrialExpiryJob;
 
 Schedule::command('pos:whatsapp-drain --limit=5')->everyMinute()->withoutOverlapping(5);
 
+// This background command never publishes a build or changes tenant settings.
+Artisan::command('agent:refresh-download', function () {
+    \App\Services\AgentReleaseInventory::refresh();
+})->purpose('Refresh an active Windows download cache from verified published assets');
+Schedule::command('agent:refresh-download')->everyMinute()->withoutOverlapping(2)->runInBackground();
+
 // Optional support copies: expiry reads deny immediately; cleanup uses bounded idempotent batches.
 Schedule::command('local-support-copies:cleanup --limit=100')->everyFiveMinutes()->withoutOverlapping(5);
 Schedule::command('audit-packs:prune --limit=100')->everyFiveMinutes()->withoutOverlapping(5);
+Schedule::call(function () {
+    if (\Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE)) {
+        \App\Services\PosReconciliationArchive::prune();
+    }
+})->everyFifteenMinutes()->name('pos-reconciliation-archive-retention')->withoutOverlapping(5);
+Schedule::call(function () {
+    if (\Illuminate\Support\Facades\Schema::hasTable(\App\Services\HotelPaidPrintSnapshot::TABLE)) {
+        \App\Services\HotelPaidPrintSnapshot::prune();
+    }
+})->everyFifteenMinutes()->name('hotel-paid-print-retention')->withoutOverlapping(5);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

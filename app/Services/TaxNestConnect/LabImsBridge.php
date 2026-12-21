@@ -105,9 +105,11 @@ final class LabImsBridge
         $dispatch = DB::table('lab_ims_dispatch_links')->where($scope)->where('id', $link->dispatch_link_id)
             ->whereIn('source', [LabImsTransport::SOURCE_CONNECT, ImsSaleProfile::SOURCE, 'vendor'])
             ->where('source_hash', hash('sha256', $record->reference))
-            ->where('transaction_id', $link->transaction_id)->where('payload_hash', $link->frozen_digest)->first(['pos_id', 'device_uid']);
+            ->where('transaction_id', $link->transaction_id)->where('payload_hash', $link->frozen_digest)->first(['pos_id', 'device_uid', 'source']);
         if (! $dispatch || ! (bool) $record->dispatch_intended
-            || $record->environment !== 'sandbox' || $record->service !== 'fbr_pos') {
+            || !in_array($record->environment, ['production', 'sandbox'], true) || $record->service !== 'fbr_pos'
+            || ($record->environment === 'production' && ($dispatch->source !== LabImsTransport::SOURCE_CONNECT
+                || !$source || ($source['schema_version'] ?? null) !== 'connect-ims-v1'))) {
             return ['status' => 'verification_pending', 'fiscal_number' => null, 'qr_payload' => null,
                 'central_verification' => 'unknown'];
         }
@@ -145,6 +147,7 @@ final class LabImsBridge
         // The existing fiscal-number index covers both reads, including legacy bills.
         return DB::table('fbr_pos_transactions as original')->where('original.id', $link->transaction_id)
             ->where('original.company_id', $record->company_id)->where('original.branch_id', $record->branch_id)
+            ->when($record->environment === 'production', fn ($q) => $q->where('original.fbr_response_code', '100'))
             ->where('original.fbr_invoice_number', $number)->where('original.fbr_pos_id_snapshot', $dispatch->pos_id)
             ->where('original.fbr_requested_environment_snapshot', $record->environment)
             ->where('original.fbr_device_uid_snapshot', $dispatch->device_uid)

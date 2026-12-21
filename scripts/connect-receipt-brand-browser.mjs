@@ -8,11 +8,11 @@ import { launchLocalBrowser } from './lib/local-browser.mjs';
 const dir = mkdtempSync('/tmp/tn-connect-brand-');
 let browser, server;
 try {
-    const result = spawnSync('php', ['vendor/bin/phpunit', 'tests/Feature/ConnectReceiptBrandTest.php', 'tests/Feature/TaxNestConnectSettledSaleTest.php', 'tests/Feature/TaxNestConnectDiSandboxDispatchTest.php', '--filter', 'upload_review_and_replacement|reviewed_external_sale|reviewed_di_logo'],
+    const result = spawnSync('php', ['vendor/bin/phpunit', 'tests/Feature/ConnectReceiptBrandTest.php', 'tests/Feature/TaxNestConnectSettledSaleTest.php', 'tests/Feature/TaxNestConnectDiSandboxDispatchTest.php', '--filter', 'upload_review_and_replacement|reviewed_external_sale|reviewed_di_logo|production_artwork_review'],
         { env: { ...process.env, CONNECT_BRAND_BROWSER_FIXTURES: dir }, stdio: 'inherit' });
     assert.equal(result.status, 0, 'HTTP fixtures must pass');
     server = createServer((req, res) => {
-        if (req.method !== 'GET' || !['/owner', '/review', '/receipt', '/ims', '/di'].includes(req.url)) return res.writeHead(404).end();
+        if (req.method !== 'GET' || !['/owner', '/review', '/receipt', '/ims', '/di', '/production-owner', '/production-review'].includes(req.url)) return res.writeHead(404).end();
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'" });
         res.end(readFileSync(dir + req.url + '.html'));
     });
@@ -30,6 +30,18 @@ try {
         assert.ok(await page.getByRole('button', { name: 'Submit for review' }).isVisible());
         await fits();
         await page.goto(base + '/review');
+        assert.ok(await page.getByRole('button', { name: 'Approve artwork' }).isVisible());
+        assert.equal(await page.locator('img').evaluate(e => e.complete && e.naturalWidth > 0), true);
+        await fits();
+        await page.goto(base + '/production-owner');
+        const title = page.locator('h1');
+        assert.ok(await title.isVisible());
+        assert.equal(await title.textContent(), 'Production receipt artwork');
+        assert.ok(await page.getByRole('button', { name: 'Submit for review' }).isVisible());
+        assert.equal(await page.getByText('Sandbox artwork', { exact: true }).count(), 0);
+        await fits();
+        await page.goto(base + '/production-review');
+        assert.ok(await page.getByText('Production artwork', { exact: true }).isVisible());
         assert.ok(await page.getByRole('button', { name: 'Approve artwork' }).isVisible());
         assert.equal(await page.locator('img').evaluate(e => e.complete && e.naturalWidth > 0), true);
         await fits();

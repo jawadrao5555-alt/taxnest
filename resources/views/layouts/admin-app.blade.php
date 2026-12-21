@@ -155,6 +155,15 @@
                 @endif
 
                 @if(auth('admin')->user()?->isSuperAdmin())
+                @if(!\App\Services\TaxNestConnect\ConnectOwner::delegatedSession())
+                @if(app()->environment('production'))
+                <a href="{{ route('saas.admin.connect-overview') }}" class="block px-3 py-2.5 text-sm text-gray-300">TaxNest Connect</a>
+                @endif
+                <a href="{{ route('connect.public.admin.queue') }}" class="block px-3 py-2.5 text-sm text-gray-300">Connect developer requests</a>
+                @if(\App\Services\TaxNestConnect\ProductionGrant::enabled())
+                <a href="{{ route('connect.developer.production.admin.queue') }}" class="block px-3 py-2.5 text-sm text-gray-300">Connect production key review</a>
+                @endif
+                @endif
                 <a href="{{ route('saas.admin.platform-expenses') }}" class="block px-3 py-2.5 text-sm text-gray-300">Platform expense records</a>
                 <a href="{{ route('saas.admin.upcoming-products.index') }}" class="block px-3 py-2.5 text-sm {{ request()->routeIs('saas.admin.upcoming-products.*') ? 'admin-active-link' : 'text-gray-300' }}">Upcoming Products</a>
                 @endif

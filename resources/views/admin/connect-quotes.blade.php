@@ -2,7 +2,7 @@
     <x-slot name="header"><h2>TaxNest Connect quotes</h2></x-slot>
     <main class="mx-auto max-w-5xl space-y-6 px-4 py-6">
         <h1 class="text-xl font-semibold">Negotiated quotes for {{ $tenant->name }}</h1>
-        <p>This is the sandbox billing workspace. Saving an offer does not collect money, activate a subscription or send an invoice to a fiscal provider.</p>
+        <p>@if(app()->environment('production'))Production purchase review.@else This is the sandbox billing workspace.@endif Saving an offer does not collect money, activate a subscription or send an invoice to a fiscal provider.</p>
         @if ($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
         @if (session('connect_saved_quote'))<p role="status">Quote saved <strong>{{ session('connect_saved_quote') }}</strong></p>@endif
         <form method="post" action="{{ route('admin.connect.billing.quotes.save-form', [$tenant->id]) }}" autocomplete="off" class="grid gap-3">
@@ -12,7 +12,7 @@
             <label>Term in months <select name="term_months">@foreach ([1,3,6,12] as $months)<option value="{{ $months }}" @selected((int)old('term_months') === $months)>{{ $months }}</option>@endforeach</select></label>
             <label>Agreed price (PKR) <input name="subtotal_pkr" required inputmode="decimal" value="{{ old('subtotal_pkr') }}"></label>
             <label>Discount (PKR) <input name="discount_pkr" required inputmode="decimal" value="{{ old('discount_pkr','0.00') }}"></label>
-            <p>For white-label branding, enter zero for included invoices and extra invoice pricing.</p>
+            @if(!app()->environment('production'))<p>For white-label branding, enter zero for included invoices and extra invoice pricing.</p>@endif
             <label>Included invoices <input name="invoice_allowance" type="number" min="0" max="10000000" value="{{ old('invoice_allowance') }}" required></label>
             <label>Price per additional invoice (PKR) <input name="overage_unit_pkr" required inputmode="decimal" value="{{ old('overage_unit_pkr','0.00') }}"></label>
             <label>Offer expiry <input type="date" name="expires_on" required value="{{ old('expires_on') }}"></label>

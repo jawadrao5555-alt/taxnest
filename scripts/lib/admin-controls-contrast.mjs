@@ -25,6 +25,7 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
     }
   };
 
+  let verificationError;
   try {
     assert.equal((await page.goto(baseUrl + '/admin/dashboard')).status(), 200);
     const finance = page.getByRole('region', {name: 'ERP invoicing and collections'});
@@ -82,6 +83,50 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
     await page.getByRole('button', {name: 'Reject', exact: true}).click();
     const reject = page.getByRole('button', {name: 'Confirm Reject', exact: true});
     await check([[reject, 'Confirm Reject']], reject);
+
+    // Fixed empty interval permits checks independent of the seeded sale count.
+    for (const [slug, title, empty] of [
+      ['daily', /Daily Sales Report/, 'No data in selected range.'],
+      ['products', /Product Performance Report/, 'No items sold in selected range.'],
+      ['fbr', /FBR Compliance Report/, 'No data in selected range.'],
+    ]) {
+      const url = '/admin/reports/' + slug + '?date_from=2000-01-01&date_to=2000-01-01';
+      assert.equal((await page.goto(baseUrl + url)).status(), 200);
+      const root = page.locator('.tn-admin-report');
+      const company = root.getByRole('spinbutton', {name: 'Company', exact: true});
+      const branch = root.getByRole('spinbutton', {name: 'Branch', exact: true});
+      const applyFilters = root.getByRole('button', {name: 'Apply Filters', exact: true});
+      const controls = [
+        [page.getByRole('heading', {name: title}), slug + ' heading'],
+        [root.getByLabel('Period', {exact: true}), slug + ' period'],
+        [root.getByLabel('Custom from'), slug + ' start date'],
+        [company, slug + ' company value'],
+        [branch, slug + ' branch placeholder', {placeholder: true}],
+        [branch, slug + ' branch boundary', {minimum: 3, boundary: true}],
+        [applyFilters, slug + ' apply filters'],
+        [root.getByRole('link', {name: /PDF/}), slug + ' PDF'],
+        [root.getByRole('link', {name: /Excel/}), slug + ' Excel'],
+        [root.getByRole('link', {name: /JSON/}), slug + ' JSON'],
+        [root.getByText(empty, {exact: true}), slug + ' empty state'],
+      ];
+      await company.fill('12345');
+      for (const theme of palettes) {
+        for (const dark of [false, true]) {
+          await page.evaluate(apply, {theme, dark});
+          const mode = `${theme}/${dark ? 'dark' : 'light'}`;
+          assert.equal(await company.inputValue(), '12345', 'theme switching must preserve an unsaved filter');
+          for (const [control, label, options] of controls) {
+            await assertControlContrast(control, `${mode} ${label}`, options);
+          }
+          await branch.press('Tab');
+          await page.keyboard.press('Shift+Tab');
+          await assertControlContrast(branch, `${mode} ${slug} branch focus`, {minimum: 3, focus: true});
+          await applyFilters.hover();
+          await assertControlContrast(applyFilters, `${mode} ${slug} apply hover`);
+          await page.mouse.move(1, 1);
+        }
+      }
+    }
 
     // These routes are separate from the generic admin shell smoke check.
     // Navigate only: never submit changes, sync the catalogue, or send mail.
@@ -149,7 +194,17 @@ export async function verifyAdminControlContrast(page, baseUrl, proofCompanyId) 
       }
     }
 
+  } catch (error) {
+    // A navigation failure can leave the page without the admin theme helper.
+    // Report the original assertion instead of hiding it behind cleanup.
+    verificationError = error;
+    throw error;
   } finally {
-    await page.evaluate(apply, saved);
+    try {
+      await page.evaluate(apply, saved);
+    } catch (cleanupError) {
+      if (!verificationError) throw cleanupError;
+      console.warn('Admin theme restore also failed:', cleanupError);
+    }
   }
 }

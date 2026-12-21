@@ -41,8 +41,9 @@ class ReleasePolicy(unittest.TestCase):
                  "commit", "-qm", "fixture", "--allow-empty")
         return self.git("rev-parse", "HEAD")
 
-    def prepare(self, mode):
-        self.policy.write_text(json.dumps(dict(mode=mode, base=self.base, reason="reviewed")))
+    def prepare(self, mode, **policy_fields):
+        self.policy.write_text(json.dumps(dict(mode=mode, base=self.base, reason="reviewed",
+                                               **policy_fields)))
         if mode == "deferred":
             self.spec.write_text("# ADMIN DRAFT ONLY\n" + COPY)
         return self.commit()
@@ -80,6 +81,31 @@ elaan_freshness_check() {{ echo freshness >> calls; }}
         self.gate(target, target, ok=False)
         self.assertFalse(self.calls.exists())
 
+    def test_recovery_requires_exact_live_head_and_marker(self):
+        old_live = self.base
+        self.base = self.commit()  # merged but never deployed
+        target = self.prepare("deferred", live_base=old_live)
+        self.gate(target, target, ok=False)  # cannot mint a receipt after checkout
+        self.gate(target, self.base, ok=False)  # reviewed parent is not live
+        self.marker.write_text("13|" + self.base + "\n")
+        self.gate(target, old_live, ok=False)  # stale marker even when live HEAD matches
+        self.marker.write_text("12|" + old_live + "\n")
+        self.assertIn(f"DECISION_VERIFIED deferred|{old_live}|{target}|",
+                      self.gate(target, old_live))
+        self.gate(target, target)  # only the identical recorded decision may retry
+        self.assertFalse(self.calls.exists())
+
+    def test_recovery_rejects_nonancestor_and_nondeferred_policy(self):
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        unrelated = self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                             "commit-tree", tree, "-m", "unrelated root")
+        self.base = self.commit()
+        self.marker.write_text("12|" + unrelated + "\n")
+        self.gate(self.prepare("deferred", live_base=unrelated), unrelated, ok=False)
+        self.spec.unlink()
+        self.gate(self.prepare("internal", live_base=unrelated), unrelated, ok=False)
+        self.assertFalse(self.calls.exists())
+
     def test_internal_and_marker_failures(self):
         target = self.prepare("internal")
         self.gate(target, ok=False, skip=1)
@@ -108,11 +134,15 @@ elaan_freshness_check() {{ echo freshness >> calls; }}
     def test_retry_reconciles_changed_locked_dependencies_after_partial_checkout(self):
         start = CI.index('if [ "$LIVE_HEAD_BEFORE" = "$TARGET_SHA" ]')
         retry = CI[start:CI.index('\nelse\n  if ! git cat-file', start)] + '\nfi'
-        for changed in (False, True):
+        for changed in (False, True, "skipped-parent"):
             if changed:
-                (self.cwd / 'composer.lock').write_text('changed')
-            target = self.prepare("deferred")
-            decision = self.gate(target).split("DECISION_VERIFIED ")[1].split()[0]
+                (self.cwd / 'composer.lock').write_text(str(changed))
+            old_live = self.base
+            if changed == "skipped-parent":
+                self.base = self.commit()  # Composer changed in the skipped commit
+            recovery = {"live_base": old_live} if changed == "skipped-parent" else {}
+            target = self.prepare("deferred", **recovery)
+            decision = self.gate(target, old_live).split("DECISION_VERIFIED ")[1].split()[0]
             self.gate(target, target)
             script = f"""
 set -uo pipefail
@@ -124,12 +154,11 @@ fail() {{ exit 1; }}
 remote_apply() {{ echo "OPCACHE_RESET_OK $*"; }}
 """ + retry
             output = subprocess.check_output(["bash", "-c", script], cwd=self.cwd, text=True)
-            self.assertIn(f"OPCACHE_RESET_OK 0 {int(changed)} 1", output)
+            self.assertIn(f"OPCACHE_RESET_OK 0 {int(bool(changed))} 1", output)
             self.assertFalse(self.calls.exists())
-            if not changed:
-                # Advance the fixture marker before the next release.
-                self.base = target
-                self.marker.write_text("14|" + target)
+            # Give the next fixture a new dependency delta and marker.
+            self.base = target
+            self.marker.write_text("14|" + target)
 
     def test_invalid_mode(self):
         self.gate(self.prepare("skip"), ok=False)

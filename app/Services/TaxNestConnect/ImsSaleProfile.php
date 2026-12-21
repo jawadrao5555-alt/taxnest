@@ -88,12 +88,17 @@ final class ImsSaleProfile
             return false;
         }
         $plan = UniversalImsPlan::forSettledSale($link->reference, $original, $profile['items']);
+        return self::matchesPlan($bill, $plan, $profile['pos_id']);
+    }
+
+    public static function matchesPlan(FbrPosTransaction $bill, array $plan, string $posId): bool
+    {
         $expected = new FbrPosTransaction();
-        $expected->forceFill(array_replace($plan['transaction'], ['invoice_number' => $link->mirror_invoice_number]));
+        $expected->forceFill(array_replace($plan['transaction'], ['invoice_number' => $bill->invoice_number]));
         $expected->setRelation('items', collect($plan['items'])->map(fn (array $line) => new FbrPosTransactionItem($line)));
         $serializer = app(FbrService::class);
 
-        return $serializer->serializeFbrPosPayload($expected, $profile['pos_id'])
-            === $serializer->serializeFbrPosPayload($bill, $profile['pos_id']);
+        return $serializer->serializeFbrPosPayload($expected, $posId)
+            === $serializer->serializeFbrPosPayload($bill, $posId);
     }
 }

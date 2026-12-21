@@ -237,4 +237,28 @@ class PosInactiveRegularDismissTest extends TestCase
             ->getJson('/pos/customers?group=gone-quiet&rows=1')->assertForbidden();
     }
 
+    public function test_phone_only_history_requires_a_unique_owner_in_the_current_company(): void
+    {
+        $shop = $this->company();
+        $owner = $this->user($shop);
+        $first = $this->quietRegular($shop, 'First Profile', 20);
+        $first->update(['phone' => '0300-1234567']);
+        $this->quietRegular($this->company(), 'Foreign Profile', 20)->update(['phone' => '03001234567']);
+        DB::table('pos_transactions')->where('customer_id', $first->id)
+            ->update(['customer_id' => null, 'customer_phone' => '+92 300 1234567']);
+        $this->actingAs($owner, 'pos');
+        $this->getJson('/pos/customers?rows=1&q=00923001234567')->assertOk()->assertJsonPath('found', 1);
+        $this->get(route('pos.customers.history', $first->id))->assertOk()
+            ->assertViewHas('totalOrders', PosRepeatCustomerAlert::MIN_ORDERS);
+        $this->assertArrayHasKey($first->id, PosRepeatCustomerAlert::mapFor($shop->id));
+        $second = $this->quietRegular($shop, 'Second Profile', 20);
+        $second->update(['phone' => '03001234567']);
+        Cache::flush();
+        $this->get(route('pos.customers.history', $first->id))->assertOk()->assertViewHas('totalOrders', 0);
+        $this->get(route('pos.customers.history', $second->id))->assertOk()
+            ->assertViewHas('totalOrders', PosRepeatCustomerAlert::MIN_ORDERS);
+        $this->assertArrayNotHasKey($first->id, PosRepeatCustomerAlert::mapFor($shop->id));
+        $csv = $this->get(route('pos.customers.export'))->assertOk()->streamedContent();
+        $this->assertMatchesRegularExpression('/"First Profile"[^\\n]*,0,0\\.00\\r?$/m', $csv);
+    }
 }

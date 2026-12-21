@@ -30,6 +30,16 @@ final class DiFbrReferences
             $this->lookup($context, $token, $path, $id, $label, $query);
 
         $options['units'] = $this->unitOptions($context, $token, $line['hs'] ?? '');
+        // Services may have no goods-style HS/UOM mapping. Use the official
+        // general UOM catalogue only when the HS lookup positively returns
+        // an empty list, and only for the explicit non-physical "Others".
+        // This is a candidate, not proof that the fiscal payload is valid.
+        if ($options['units'] === [] && self::isServiceOtherUom($line['hs'] ?? '', $line['sale_type'] ?? '', 'Others')) {
+            $general = $fetch('v1/uom', 'uom_id', 'description');
+            $options['units'] = $general === null ? null : array_values(array_filter(
+                $general, fn ($row) => strcasecmp($row['label'], 'Others') === 0
+            ));
+        }
 
         $provinces = $fetch('v1/provinces', 'stateprovincecode', 'stateprovincedesc');
         $types = $fetch('v1/transtypecode', 'transaction_type_id', 'transaction_desc');
@@ -38,8 +48,12 @@ final class DiFbrReferences
         }
 
         $origin = $this->matchingId($provinces, fn ($label) => $this->fbr->normalizeProvince($label) === $province);
-        $saleType = $this->saleTypeKey($line['sale_type'] ?? '');
-        $type = $this->matchingId($types, fn ($label) => $this->saleTypeKey($label) === $saleType);
+        $sandbox = $company->fbr_environment === 'sandbox';
+        $saleType = $this->saleTypeKey($line['sale_type'] ?? '', $sandbox);
+        $type = $this->matchingId($types, fn ($label) => $this->saleTypeKey($label, $sandbox) === $saleType);
+        if (!$sandbox && !$type) {
+            $options['selected_sale_type_unconfirmed'] = true;
+        }
         if (!$origin || !$type) {
             return $options;
         }
@@ -72,6 +86,31 @@ final class DiFbrReferences
         return $options;
     }
 
+    /** Keep the official description verbatim; never use the numeric code on the wire. */
+    public function buyerDestinationLabel(Company $company, string $destination): ?string
+    {
+        $token = $this->fbr->resolveDiToken($company);
+        if ($token === '') {
+            return null;
+        }
+
+        $context = [$company->id, $company->fbr_environment, hash('sha256', $token)];
+        $provinces = $this->lookup($context, $token, 'v1/provinces',
+            'stateprovincecode', 'stateprovincedesc', []) ?? [];
+        $matches = [];
+        foreach ($provinces as $province) {
+            if ($this->fbr->normalizeProvince($province['label']) === $destination) {
+                $matches[$province['id']][$province['label']] = true;
+            }
+        }
+
+        if (count($matches) !== 1 || count($labels = reset($matches)) !== 1) {
+            return null;
+        }
+
+        return array_key_first($labels);
+    }
+
     public function errors(Company $company, string $date, string $province, array $payload): array
     {
         $rate = (string) ($payload['rate'] ?? '');
@@ -81,6 +120,10 @@ final class DiFbrReferences
             'hs' => $payload['hsCode'] ?? '', 'sale_type' => $payload['saleType'] ?? '',
             'rate' => $rate, 'schedule' => $schedule,
         ]);
+
+        if ($options['selected_sale_type_unconfirmed'] ?? false) {
+            return ['The selected sale type is not uniquely confirmed by FBR. No alternative sale type was selected.'];
+        }
 
         if ($options['rates'] === null || $options['units'] === null
             || ($schedule !== '' && $options['schedules'] === null)
@@ -124,6 +167,13 @@ final class DiFbrReferences
         return count($aliases) === 1 ? $aliases[0] : $normalized;
     }
 
+    public static function isServiceOtherUom(string $hs, string $saleType, string $unit): bool
+    {
+        return preg_match('/^98[0-9]{6}$/D', str_replace('.', '', trim($hs))) === 1
+            && in_array(strtolower(trim($saleType)), ['services', 'services at standard rate', 'services (fed in st mode)'], true)
+            && strcasecmp(trim($unit), 'Others') === 0;
+    }
+
     private function unitOptions(array $context, string $token, string $hs): ?array
     {
         $hs = preg_replace('/\D/', '', $hs);
@@ -139,7 +189,7 @@ final class DiFbrReferences
 
     private function lookup(array $context, string $token, string $path, string $idKey, string $labelKey, array $query): ?array
     {
-        $key = 'di-fbr-ref:'.hash('sha256', json_encode([$context, $path, $query], JSON_THROW_ON_ERROR));
+        $key = 'di-fbr-ref:v2:'.hash('sha256', json_encode([$context, $path, $query], JSON_THROW_ON_ERROR));
         if (is_array($cached = Cache::get($key))) {
             return $cached;
         }
@@ -147,7 +197,9 @@ final class DiFbrReferences
         try {
             $response = Http::withToken($token)->acceptJson()->connectTimeout(2)->timeout(4)
                 ->withoutRedirecting()->get(self::URL.$path, $query);
-            $data = $response->successful() ? $response->json() : null;
+            // Associative decoding alone can turn {} or a numeric-key object into a list.
+            $data = $response->successful() && str_starts_with(ltrim($response->body()), '[')
+                ? $response->json() : null;
         } catch (\Illuminate\Http\Client\ConnectionException) {
             return null;
         }
@@ -186,9 +238,12 @@ final class DiFbrReferences
         return count($ids) === 1 ? array_key_first($ids) : null;
     }
 
-    private function saleTypeKey(string $label): string
+    private function saleTypeKey(string $label, bool $sandbox): string
     {
         $label = strtolower(trim($label));
+        if (!$sandbox) {
+            return $label;
+        }
         return match ($label) {
             'goods at standard rate' => 'goods at standard rate (default)',
             'goods at zero rate', 'zero rated' => 'goods at zero-rate',

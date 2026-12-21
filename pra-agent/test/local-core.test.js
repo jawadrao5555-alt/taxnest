@@ -552,6 +552,160 @@ function fakeSafeStorage() {
         fs.rmSync(root, { recursive: true, force: true });
     });
 
+    function confirmation(wire, reject = () => false) {
+        const ids = wire.events.map(e => e.event_id);
+        return {
+            ok: true, received_count: ids.length, stored_count: ids.length, duplicate_count: 0,
+            acknowledged_ids: ids.filter(id => !reject(id)),
+            results: ids.map(event_id => ({ event_id, status: reject(event_id) ? 'rejected' : 'accepted' })),
+            rejected: ids.filter(reject).map(event_id => ({ event_id, error: 'projection_rejected' })),
+        };
+    }
+
+    await it('invalid confirmations never partially consume or rotate a flight', async function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-invalid-'));
+        try {
+            const store = new EventStore(storeOptions(root));
+            const ids = ['event-1111', 'event-2222', 'event-3333'];
+            ids.forEach(id => store.append(event(id)));
+            for (const corrupt of [
+                r => { r.ok = false; }, r => { delete r.ok; }, r => { r.results.pop(); },
+                r => { r.received_count++; }, r => { r.duplicate_count++; },
+                r => { r.acknowledged_ids.push('event-3333'); },
+                r => { r.acknowledged_ids.push(ids[0]); },
+                r => { r.acknowledged_ids.push(ids[1]); },
+                r => { r.results[0].status = 'retryable'; },
+                r => { r.results[0].event_id = [ids[0]]; },
+                r => { r.results.push(r.results[0]); },
+                r => { r.rejected[0].error = 'unknown'; },
+                r => { r.rejected[0].event_id = ids[2]; },
+                r => { r.rejected = []; }, r => { r.acknowledged_ids = []; },
+            ]) {
+                const client = new CloudSyncClient({ store, deviceUid: 'device-1', batchSize: 2,
+                    request: async wire => {
+                        const reply = confirmation(wire, id => id === ids[1]);
+                        corrupt(reply);
+                        return reply;
+                    } });
+                assert.strictEqual((await client.sync()).ok, false, String(corrupt));
+                assert.deepStrictEqual(store.pending(10).map(e => e.id), ids);
+                assert.strictEqual(store.status().rejected_count, 0);
+                assert.strictEqual(client.afterId, null);
+            }
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    await it('partial confirmation settles only proven sale and rejection, replaying the same KOT after restart', async function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-partial-'));
+        try {
+            let store = new EventStore(storeOptions(root));
+            const sale = event('sale-0001'), rejected = event('sale-0002');
+            const kot = { ...event('print-001'), type: 'print.completed', payload: { job_id: 'kot:order-1' } };
+            [sale, rejected, kot].forEach(e => store.append(e));
+            const flights = [], projected = new Map();
+            const request = async wire => {
+                flights.push(wire);
+                const reply = confirmation(wire, id => id === rejected.id);
+                for (const e of wire.events) {
+                    if (e.event_id !== rejected.id && !projected.has(e.idempotency_key)) {
+                        projected.set(e.idempotency_key, e.event_id);
+                    }
+                }
+                if (flights.length === 1) {
+                    reply.acknowledged_ids.pop();
+                    reply.results.pop();
+                } else if (flights.length === 2) {
+                    reply.duplicate_count = 1;
+                    reply.stored_count = 0;
+                }
+                return reply;
+            };
+            const client = () => new CloudSyncClient({ store, deviceUid: 'device-1', request });
+            const partial = await client().sync();
+            assert.strictEqual(partial.sent, 1);
+            assert.strictEqual(partial.ok, false);
+            assert.strictEqual(store.outboxState(sale.id).state, 'sent');
+            assert.strictEqual(store.outboxState(rejected.id).state, 'rejected');
+            store.append(event('sale-0003'));
+            store = new EventStore(storeOptions(root));
+            assert.strictEqual((await client().sync()).sent, 1);
+            assert.deepStrictEqual(flights[1].events, [flights[0].events[2]]);
+            assert.strictEqual((await client().sync()).sent, 1);
+            assert.deepStrictEqual([...projected.values()], [sale.id, kot.id, 'sale-0003']);
+            assert.strictEqual(store.status().pending_count, 0);
+            assert.strictEqual(store.status().rejected_count, 1);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    await it('two counters with overlapping event IDs independently recover an unconfirmed sale', async function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-counters-'));
+        try {
+            const devices = ['device-1', 'device-2'];
+            const open = id => new EventStore(storeOptions(path.join(root, id)));
+            const stores = devices.map(open);
+            const saved = new Set();
+            const clients = devices.map((deviceUid, i) => {
+                const row = event('sale-0001');
+                row.scope.device_id = deviceUid;
+                stores[i].append(row);
+                return new CloudSyncClient({ store: stores[i], deviceUid, request: async wire => {
+                    const e = wire.events[0];
+                    assert.strictEqual(e.scope.device_id, wire.device_uid);
+                    saved.add(wire.device_uid + '/' + e.idempotency_key);
+                    if (i === 0) throw new Error('timeout');
+                    return confirmation(wire);
+                } });
+            });
+            const results = await Promise.all(clients.map(client => client.sync()));
+            assert.deepStrictEqual(results.map(r => r.ok), [false, true]);
+            assert.deepStrictEqual(devices.map(id => open(id).status().pending_count), [1, 0]);
+            const retry = new CloudSyncClient({ store: open(devices[0]), deviceUid: devices[0],
+                request: async wire => {
+                    saved.add(wire.device_uid + '/' + wire.events[0].idempotency_key);
+                    return { ...confirmation(wire), stored_count: 0, duplicate_count: 1 };
+                } });
+            assert.strictEqual((await retry.sync()).sent, 1);
+            assert.strictEqual(saved.size, 2);
+            assert.deepStrictEqual(devices.map(id => open(id).status().pending_count), [0, 0]);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
+    await it('reopens the exact lost batch before later sales and reuses the original projection', async function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-replay-'));
+        try {
+            let store = new EventStore(storeOptions(root));
+            const sales = new Map(), flights = [];
+            const request = async wire => {
+                flights.push(wire);
+                const reply = confirmation(wire);
+                for (const e of wire.events) {
+                    if (!sales.has(e.idempotency_key)) sales.set(e.idempotency_key, sales.size + 1);
+                }
+                if (flights.length === 1) throw new Error('timeout');
+                if (flights.length === 2) return null;
+                reply.results = wire.events.map(e => ({ event_id: e.event_id, status: 'projected',
+                    transaction_id: sales.get(e.idempotency_key) }));
+                return reply;
+            };
+            const client = () => new CloudSyncClient({ store, deviceUid: 'device-1', request });
+            store.append(event('event-1111'));
+            assert.strictEqual((await client().sync()).ok, false);
+            store.append(event('event-2222'));
+            store.allocateLocalSaleSequence();
+            store.setGeneration(2);
+            store = new EventStore(storeOptions(root));
+            assert.strictEqual((await client().sync()).ok, false);
+            store = new EventStore(storeOptions(root));
+            assert.strictEqual((await client().sync()).sent, 1);
+            assert.deepStrictEqual(flights[1], flights[0]);
+            assert.deepStrictEqual(flights[2], flights[0]);
+            assert.strictEqual(store.syncResult('event-1111').transaction_id, 1);
+            assert.strictEqual((await client().sync()).sent, 1);
+            assert.strictEqual(sales.size, 2);
+            assert.strictEqual(store.status().pending_count, 0);
+        } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+
     await it('coalesces concurrent cloud drains into one request', async function () {
         const syncDir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-core-sync-'));
         const store = new EventStore(storeOptions(syncDir));
@@ -566,12 +720,10 @@ function fakeSafeStorage() {
                 calls++;
                 await new Promise((resolve) => setTimeout(resolve, 15));
                 wire = body;
-                return {
-                    acknowledged_ids: [body.events[0].event_id, 'not-submitted-ever'],
-                    results: [{ event_id: body.events[0].event_id, status: 'projected',
-                        transaction_id: 91, invoice_number: 'P-091', pra_status: 'pending' }],
-                    rejected: [{ event_id: body.events[1].event_id, error: 'projection_rejected' }],
-                };
+                const reply = confirmation(body, id => id === body.events[1].event_id);
+                Object.assign(reply.results[0], { status: 'projected',
+                    transaction_id: 91, invoice_number: 'P-091', pra_status: 'pending' });
+                return reply;
             },
         });
         const [a, b] = await Promise.all([client.sync(), client.sync()]);
@@ -611,7 +763,7 @@ function fakeSafeStorage() {
             store, deviceUid: 'device-1',
             request: async function (wire) {
                 calls++;
-                return { acknowledged_ids: wire.events.map((e) => e.event_id) };
+                return confirmation(wire);
             },
         });
         const config = { companyId: 'company-1', deviceUid: 'device-1' };
@@ -630,11 +782,7 @@ function fakeSafeStorage() {
         for (let i = 0; i < 101; i++) store.append(event('poison-' + String(i).padStart(4, '0')));
         const client = new CloudSyncClient({
             store, deviceUid: 'device-1',
-            request: async (wire) => ({
-                acknowledged_ids: wire.events.filter((e) => e.event_id.endsWith('0100')).map((e) => e.event_id),
-                rejected: wire.events.filter((e) => !e.event_id.endsWith('0100'))
-                    .map((e) => ({ event_id: e.event_id, error: 'projection_rejected', message: 'bad sale' })),
-            }),
+            request: async wire => confirmation(wire, id => !id.endsWith('0100')),
         });
         await client.sync();
         assert.strictEqual(store.status().rejected_count, 100);
@@ -690,11 +838,11 @@ function fakeSafeStorage() {
                         status: projected(e) ? 'projected' :
                             (['pending-domain', 'reconciliation-required', 'blocked-dependency'][e.lease_chain.sequence % 3]) }));
                     if (sequencesSeen.length === 2) results.pop(); // 100th is not proven to the client.
-                    return { ok: true, acknowledged_ids: wire.events.filter(projected).map((e) => e.event_id), results };
+                    return { ...confirmation(wire), acknowledged_ids: wire.events.filter(projected).map((e) => e.event_id), results };
                 },
             });
             assert.strictEqual((await client.sync()).ok, false);
-            assert.strictEqual((await client.sync()).sent, 0);
+            assert.strictEqual((await client.sync()).error, 'partial_cloud_confirmation');
             assert.strictEqual((await client.sync()).sent, 0);
             const head = Array.from({ length: 100 }, (_, i) => i + 1);
             assert.deepStrictEqual(sequencesSeen, [head, head, head],

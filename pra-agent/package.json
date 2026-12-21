@@ -1,6 +1,6 @@
 {
   "name": "taxnest-pra-agent",
-  "version": "1.13.55",
+  "version": "1.13.60",
   "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",
   "main": "main.js",
   "author": "TaxNest (Pvt) Ltd",
@@ -99,6 +99,12 @@
     "minimatch": "$minimatch",
     "glob": "$glob",
     "cross-spawn": "7.1.1",
-    "tar": "$tar"
+    "tar": "$tar",
+    "app-builder-lib": {
+      "semver": "7.8.6"
+    },
+    "tiny-async-pool": {
+      "semver": "5.7.3"
+    }
   }
 }

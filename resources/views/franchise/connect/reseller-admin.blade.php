@@ -1,7 +1,7 @@
 <x-admin-layout>
 <main class="mx-auto max-w-4xl space-y-5 p-6">
-    <h1 class="text-2xl font-semibold">Connect sandbox resellers</h1>
-    <p>Invite an existing franchise to join the sandbox. The franchise must accept its invitation before a super administrator can approve it.</p>
+    <h1 class="text-2xl font-semibold">{{ app()->isProduction() ? 'Connect resellers' : 'Connect sandbox resellers' }}</h1>
+    <p>Invite an existing franchise. The franchise must accept its invitation before a super administrator can approve it.</p>
     @if(\App\Services\TaxNestConnect\ResellerAccess::enabled())
         <section class="space-y-2 rounded border p-4">
             <h2 class="text-lg font-semibold">External reseller without a login</h2>

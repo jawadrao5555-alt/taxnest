@@ -15,7 +15,7 @@ class LabWorkspaceController extends HealthPanelController
 {
     private const LAYOUTS = ['modern', 'classic', 'fast_reception'];
 
-    private const WORKLIST_STAGES = ['collection', 'result', 'verification'];
+    private const WORKLIST_STAGES = ['collection', 'transport', 'result', 'verification'];
 
     public function index(Request $request)
     {
@@ -75,10 +75,14 @@ class LabWorkspaceController extends HealthPanelController
     {
         $specimenStatus = $stage === 'collection' ? HealthLabSpecimen::PENDING : HealthLabSpecimen::COLLECTED;
         $items->whereHas('latestSpecimen', fn (Builder $specimen) => $specimen->where('status', $specimenStatus)
+            ->when($stage === 'transport', fn (Builder $query) => $query
+                ->whereNotNull('transport_sent_at')->whereNull('transport_received_at'))
+            ->when($stage === 'result', fn (Builder $query) => $query
+                ->where(fn (Builder $ready) => $ready->whereNull('transport_sent_at')->orWhereNotNull('transport_received_at')))
             ->when($barcode !== null, fn (Builder $specimen) => $specimen->where('barcode', $barcode)));
 
         return match ($stage) {
-            'collection' => $items,
+            'collection', 'transport' => $items,
             'result' => $items->doesntHave('results'),
             'verification' => $items->whereHas('latestResult', fn (Builder $result) => $result->whereNull('verified_at')),
         };

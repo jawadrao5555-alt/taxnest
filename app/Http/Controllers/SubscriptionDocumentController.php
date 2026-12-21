@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\TaxNestConnect\ProductionPurchaseAdmission;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
 use App\Models\PaymentProof;
@@ -43,7 +44,8 @@ final class SubscriptionDocumentController extends Controller
     /** All five native panels use the same owner-scoped Connect billing PDF renderer. */
     public function companyConnectDocument(string $kind, int $record)
     {
-        if (! BankTransferClaim::enabled() || config('taxnest-connect-billing.activation_enabled') !== true) {
+        if (! ProductionPurchaseAdmission::enrolled((int) app('currentCompanyId'))
+            && (! BankTransferClaim::enabled() || config('taxnest-connect-billing.activation_enabled') !== true)) {
             return $this->notFound();
         }
         $company = (int) app('currentCompanyId');

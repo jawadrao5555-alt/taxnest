@@ -28,7 +28,10 @@
     </div>
     @endif
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    @if(auth('pos')->user()?->isCompanyAdmin())
+    @include('pos.partials.reporting-preference', ['channel' => 'pra', 'superAdmin' => false])
+@endif
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="lg:col-span-2 space-y-6">
             <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5">
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-white mb-4">{{ __('pos.pra_configuration') }}</h3>
@@ -125,7 +128,7 @@
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-white mb-4">{{ __('pos.status_label') }}</h3>
                 <div class="space-y-3 text-sm">
                     <div class="flex justify-between">
-                        <span class="text-gray-500">{{ __('pos.pra_reporting') }}</span>
+                        <span class="text-gray-500">{{ __('pos.pra_reporting') }} · this account</span>
                         @php $praOnPraSettings = (bool) (auth('pos')->user()?->praReportingEnabled($company) ?? false); @endphp
                         <span class="{{ $praOnPraSettings ? 'text-emerald-600 font-semibold' : 'text-red-500' }}">
                             {{ $praOnPraSettings ? __('pos.enabled_word') : __('pos.disabled_word') }}

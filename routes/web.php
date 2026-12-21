@@ -206,6 +206,7 @@ Route::get('/__diag/infrastructure', function () {
 })->middleware('auth:admin');
 
 Route::view('/', 'landing');
+require __DIR__.'/connect-public.php';
 Route::view('/compare', 'landing', ['comparisonPage' => true])->name('public.compare');
 
 Route::get('/contact', fn () => view('contact'))->name('contact');
@@ -219,18 +220,25 @@ Route::get('/privacy', fn () => view('privacy'))->name('privacy');
 Route::get('/data-deletion', fn () => view('data-deletion'))->name('data-deletion');
 
 Route::get('/sitemap.xml', function () {
+    // Public marketing URLs always use the primary search domain, including
+    // when the sitemap is requested via a legacy host.
+    $base = 'https://taxnest.pk';
     $urls = [
-        ['loc' => url('/'),                'priority' => '1.0', 'changefreq' => 'weekly'],
-        ['loc' => route('public.compare'), 'priority' => '0.8', 'changefreq' => 'monthly'],
-        ['loc' => route('upcoming-products.index'), 'priority' => '0.7', 'changefreq' => 'weekly'],
-        ['loc' => url('/pos'),             'priority' => '0.9', 'changefreq' => 'monthly'],
-        ['loc' => url('/fbr-pos-landing'), 'priority' => '0.9', 'changefreq' => 'monthly'],
-        ['loc' => url('/digital-invoice'), 'priority' => '0.9', 'changefreq' => 'monthly'],
-        ['loc' => url('/tutorials'),       'priority' => '0.8', 'changefreq' => 'weekly'],
-        ['loc' => url('/download'),        'priority' => '0.7', 'changefreq' => 'monthly'],
-        ['loc' => url('/contact'),         'priority' => '0.6', 'changefreq' => 'yearly'],
-        ['loc' => url('/privacy'),         'priority' => '0.5', 'changefreq' => 'yearly'],
-        ['loc' => url('/data-deletion'),   'priority' => '0.4', 'changefreq' => 'yearly'],
+        ['loc' => $base.'/', 'priority' => '1.0', 'changefreq' => 'weekly'],
+        ['loc' => $base.route('connect.public.index', [], false), 'priority' => '0.7', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('public.compare', [], false), 'priority' => '0.8', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('upcoming-products.index', [], false), 'priority' => '0.7', 'changefreq' => 'weekly'],
+        ['loc' => $base.'/pos', 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/fbr-pos-landing', 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/digital-invoice', 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('erps.landing', [], false), 'priority' => '0.9', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('product-guide', [], false), 'priority' => '0.8', 'changefreq' => 'monthly'],
+        ['loc' => $base.route('website-clients.index', [], false), 'priority' => '0.7', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/tutorials', 'priority' => '0.8', 'changefreq' => 'weekly'],
+        ['loc' => $base.'/download', 'priority' => '0.7', 'changefreq' => 'monthly'],
+        ['loc' => $base.'/contact', 'priority' => '0.6', 'changefreq' => 'yearly'],
+        ['loc' => $base.'/privacy', 'priority' => '0.5', 'changefreq' => 'yearly'],
+        ['loc' => $base.'/data-deletion', 'priority' => '0.4', 'changefreq' => 'yearly'],
     ];
     return response()->view('sitemap', compact('urls'))
         ->header('Content-Type', 'application/xml');
@@ -268,6 +276,16 @@ Route::get('/api/app-version', function () {
     if (!isset($map[$app])) {
         return response()->json(['ok' => false, 'error' => 'unknown app'], 404);
     }
+    $android = app(\App\Services\AndroidWebsiteRelease::class);
+    $snapshot = $android->snapshot();
+    if ($snapshot !== null) {
+        $release = $android->resolved($app, $snapshot);
+
+        return response()->json([
+            'ok' => true, 'app' => $app, 'latest' => $release['version'],
+            'apk_url' => \App\Support\TaxNestDownloads::apk('downloads/'.$release['filename']).'?batch='.$snapshot['batch'],
+        ])->header('Cache-Control', 'no-store');
+    }
     $latest = trim((string) \App\Models\SystemSetting::get($map[$app]['setting'], ''));
     // Task 1413 — only advertise a version the HOSTED file actually contains,
     // so a setting flipped before the upload never nags phones into installing
@@ -282,6 +300,8 @@ Route::get('/api/app-version', function () {
         'apk_url'=> $apkUrl,
     ]);
 })->name('api.app-version');
+Route::get('/downloads/{apk}', [\App\Http\Controllers\AndroidWebsitePublicationController::class, 'download'])
+    ->whereIn('apk', array_column(\App\Support\TaxNestDownloads::ANDROID, 1))->withoutMiddleware($statelessMachine);
 Route::get('/download/agent', [\App\Http\Controllers\AgentManagementController::class, 'downloadAgent'])->name('public.agent.download');
 
 // Urdu tutorial video library (owner request, 2 Aug 2026) — public page,
@@ -747,6 +767,17 @@ Route::middleware(['auth', 'company', 'rate_limit_company', 'company.approval'])
     Route::get('/compliance/certificate', [ComplianceCertificateController::class, 'generate'])->name('compliance.certificate');
     Route::get('/compliance/risk-report', [RiskReportController::class, 'show'])->name('compliance.risk-report');
 
+    Route::prefix('/reports/archives')->name('reports.archive.')
+        ->controller(\App\Http\Controllers\DiReportArchiveController::class)->group(function () {
+            Route::post('/', 'createReconciliationArchive')->middleware('throttle:3,1')->name('create');
+            Route::get('/{archive}', 'reconciliationArchiveStatus')->whereUuid('archive')->name('status');
+            Route::post('/{archive}/advance', 'advanceReconciliationArchive')->whereUuid('archive')->middleware('throttle:6,1')->name('advance');
+            Route::get('/{archive}/manifest', 'reconciliationArchiveManifest')->whereUuid('archive')->name('manifest');
+            Route::get('/{archive}/download/{part?}', 'downloadReconciliationArchive')->whereUuid('archive')->whereNumber('part')->name('download');
+            Route::post('/{archive}/package', 'prepareReconciliationPackage')->whereUuid('archive')->middleware('throttle:3,1')->name('package.prepare');
+            Route::get('/{archive}/package/{format}', 'downloadReconciliationPackage')->whereUuid('archive')
+                ->whereIn('format', ['xlsx', 'zip'])->name('package.download');
+        });
     Route::get('/reports/wht', [WhtReportController::class, 'index'])->name('reports.wht');
     Route::get('/reports/wht/download', [WhtReportController::class, 'downloadWht'])->name('reports.wht.download');
     Route::get('/reports/wht/pdf', [WhtReportController::class, 'pdfWht'])->name('reports.wht.pdf');
@@ -887,6 +918,8 @@ Route::middleware(['fbrpos.auth'])->prefix('fbr-pos/grid-prefs')->group(function
 
 Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(function () {
     Route::get('/browser-print-check', \App\Http\Controllers\BrowserPrintCheckController::class)->name('pos.browser-print-check');
+    Route::post('/tax-integrations/reporting/{channel}', [\App\Http\Controllers\PosReportingPreferenceController::class, 'company'])
+        ->whereIn('channel', ['pra','ims'])->middleware('throttle:10,1')->name('pos.reporting.preference');
     Route::get('/tax-integrations', [\App\Http\Controllers\PosTaxIntegrationController::class,'index'])->name('pos.tax-integrations');
     Route::get('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'index'])->name('pos.federal-auto');
     Route::post('/tax-integrations/automatic', [\App\Http\Controllers\PosFederalAutomationController::class,'save'])->middleware('throttle:6,1')->name('pos.federal-auto.save');
@@ -896,6 +929,8 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
         Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
+        Route::post('/setup/outlets/{branchId}/facts/{factId}/fee', 'feePreference')
+            ->whereNumber(['branchId', 'factId'])->middleware('throttle:6,1')->name('.fee');
         Route::post('/setup/clear-counter', 'clearImsBinding')->middleware('throttle:6,1')->name('.clear-counter');
         Route::post('/capture', 'capture')->name('.capture');
         Route::get('/{id}', 'show')->whereNumber('id')->name('.show');
@@ -1076,6 +1111,20 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     Route::get('/reports/dashboard-overview', [PosController::class, 'dashboardSalesOverview'])->name('pos.reports.dashboard-overview');
     Route::get('/tax-reports', [PosController::class, 'taxReports'])->name('pos.tax-reports');
     Route::get('/reports/csv', [PosController::class, 'exportReportCsv'])->name('pos.reports.csv');
+    Route::post('/reports/reconciliation-archives', [PosController::class, 'createReconciliationArchive'])
+        ->middleware('throttle:3,1')->name('pos.reconciliation-archive.create');
+    Route::get('/reports/reconciliation-archives/{archive}', [PosController::class, 'reconciliationArchiveStatus'])
+        ->whereUuid('archive')->name('pos.reconciliation-archive.status');
+    Route::post('/reports/reconciliation-archives/{archive}/advance', [PosController::class, 'advanceReconciliationArchive'])
+        ->whereUuid('archive')->middleware('throttle:6,1')->name('pos.reconciliation-archive.advance');
+    Route::get('/reports/reconciliation-archives/{archive}/manifest', [PosController::class, 'reconciliationArchiveManifest'])
+        ->whereUuid('archive')->name('pos.reconciliation-archive.manifest');
+    Route::get('/reports/reconciliation-archives/{archive}/download/{part?}', [PosController::class, 'downloadReconciliationArchive'])
+        ->whereUuid('archive')->whereNumber('part')->name('pos.reconciliation-archive.download');
+    Route::post('/reports/reconciliation-archives/{archive}/package', [PosController::class, 'prepareReconciliationPackage'])
+        ->whereUuid('archive')->middleware('throttle:3,1')->name('pos.reconciliation-archive.package.prepare');
+    Route::get('/reports/reconciliation-archives/{archive}/package/{format}', [PosController::class, 'downloadReconciliationPackage'])
+        ->whereUuid('archive')->whereIn('format', ['xlsx', 'zip'])->name('pos.reconciliation-archive.package.download');
     // Staff Hazri (owner batch, 26 Jul 2026) — ADMIN/MANAGER-ONLY (403 in controller).
     Route::get('/reports/hazri', [PosController::class, 'hazriReport'])->name('pos.reports.hazri');
     // Payroll PDF export (Task #280) — same gates (planGate hazri_enabled + isPosAdmin).
@@ -1206,8 +1255,27 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::patch('/guests/{id}', [HotelController::class, 'updateGuest'])->whereNumber('id')->name('pos.hotel.guests.update');
         Route::delete('/guests/{id}', [HotelController::class, 'deleteGuest'])->whereNumber('id')->name('pos.hotel.guests.delete');
         Route::get('/folios', [HotelController::class, 'folios'])->name('pos.hotel.folios');
+        Route::prefix('/folios/archives')->name('pos.hotel.folio-archive.')
+            ->controller(\App\Http\Controllers\HotelBillingController::class)->group(function () {
+                Route::post('/', 'createReconciliationArchive')->middleware('throttle:3,1')->name('create');
+                Route::get('/{archive}', 'reconciliationArchiveStatus')->whereUuid('archive')->name('status');
+                Route::post('/{archive}/advance', 'advanceReconciliationArchive')->whereUuid('archive')->middleware('throttle:6,1')->name('advance');
+                Route::get('/{archive}/manifest', 'reconciliationArchiveManifest')->whereUuid('archive')->name('manifest');
+                Route::get('/{archive}/download/{part?}', 'downloadReconciliationArchive')->whereUuid('archive')->whereNumber('part')->name('download');
+                Route::post('/{archive}/package', 'prepareReconciliationPackage')->whereUuid('archive')->middleware('throttle:3,1')->name('package.prepare');
+                Route::get('/{archive}/package/{format}', 'downloadReconciliationPackage')->whereUuid('archive')
+                    ->whereIn('format', ['xlsx', 'zip'])->name('package.download');
+            });
         Route::get('/folios/csv', [\App\Http\Controllers\HotelBillingController::class, 'csv'])->name('pos.hotel.folios.csv');
         Route::get('/folios/pdf', [\App\Http\Controllers\HotelBillingController::class, 'pdf'])->name('pos.hotel.folios.pdf');
+        Route::post('/folios/paid-print-snapshots', [\App\Http\Controllers\HotelBillingController::class, 'createPaidPrintSnapshot'])
+            ->middleware('throttle:3,1')->name('pos.hotel.paid-print.create');
+        Route::get('/folios/paid-print-snapshots/{snapshot}', [\App\Http\Controllers\HotelBillingController::class, 'paidPrintStatus'])
+            ->whereUuid('snapshot')->name('pos.hotel.paid-print.status');
+        Route::post('/folios/paid-print-snapshots/{snapshot}/retry', [\App\Http\Controllers\HotelBillingController::class, 'retryPaidPrintSnapshot'])
+            ->whereUuid('snapshot')->middleware('throttle:6,1')->name('pos.hotel.paid-print.retry');
+        Route::get('/folios/paid-print-snapshots/{snapshot}/{part}', [\App\Http\Controllers\HotelBillingController::class, 'paidPrintSnapshot'])
+            ->whereUuid('snapshot')->whereNumber('part')->name('pos.hotel.paid-print.download');
         Route::get('/reports', [HotelController::class, 'reports'])->name('pos.hotel.reports');
         // Separated Restaurant Outlet (saved restaurant_mode ON only).
         Route::get('/restaurant', [HotelController::class, 'restaurantOutlet'])->name('pos.hotel.restaurant-outlet');
@@ -1667,6 +1735,20 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
             Route::post('/terms/{subscriptionId}', 'record')->whereNumber('subscriptionId')->name('saas.admin.companies.package-receipts.record');
             Route::post('/terms/{subscriptionId}/payments/{paymentId}/attest', 'attest')->whereNumber(['subscriptionId', 'paymentId'])->name('saas.admin.companies.package-receipts.attest');
             Route::post('/terms/{subscriptionId}/proofs/{proofId}', 'recover')->whereNumber(['subscriptionId', 'proofId'])->name('saas.admin.companies.package-receipts.recover');
+        });
+    Route::post('companies/{companyId}/reporting/{channel}', [\App\Http\Controllers\PosReportingPreferenceController::class, 'admin'])
+        ->whereNumber('companyId')->whereIn('channel', ['pra','ims'])->middleware('throttle:10,1')->name('saas.admin.companies.reporting');
+    Route::get('ims-fee-company', [\App\Http\Controllers\SaasAdmin\AdminImsFeeReviewController::class, 'selectCompany'])
+        ->name('saas.admin.companies.ims-fee-review.select');
+    Route::prefix('companies/{companyId}/ims-fee-review')->where(['companyId' => '[0-9]+'])
+        ->controller(\App\Http\Controllers\SaasAdmin\AdminImsFeeReviewController::class)
+        ->group(function () {
+            Route::get('/', 'show')->name('saas.admin.companies.ims-fee-review');
+            Route::post('/outlets/{branchId}/facts/{factId}/activation', 'activation')
+                ->whereNumber(['branchId', 'factId'])->name('saas.admin.companies.ims-fee-review.activation');
+            Route::post('/outlets/{branchId}', 'record')->whereNumber('branchId')->name('saas.admin.companies.ims-fee-review.record');
+            Route::post('/outlets/{branchId}/bindings/{bindingId}/facts/{factId}/withdraw', 'withdraw')
+                ->whereNumber(['branchId', 'bindingId', 'factId'])->name('saas.admin.companies.ims-fee-review.withdraw');
         });
     Route::prefix('companies/{companyId}/historical-federal-addon')
         ->where(['companyId' => '[0-9]+'])
@@ -2856,6 +2938,18 @@ Route::prefix('fbr-pos')->middleware(['fbrpos.auth', 'company.approval', \App\Ht
     Route::post('/bio-sync/quick-map', [\App\Http\Controllers\FbrPosBiometricController::class, 'quickMapPin'])->name('fbrpos.bio-sync.quick-map');
     // Unmapped PIN panel-banner dismiss — admin-only, normal fbrpos web middleware (CSRF).
     Route::post('/bio-sync/pin-alert/dismiss', [\App\Http\Controllers\FbrPosBiometricController::class, 'dismissPinAlert'])->name('fbrpos.bio-sync.dismiss-pin-alert');
+    Route::prefix('/reports/sales-archives')->name('fbrpos.sales-archive.')
+        ->controller(\App\Http\Controllers\FbrSalesArchiveController::class)->group(function () {
+            Route::post('/', 'createReconciliationArchive')->middleware('throttle:3,1')->name('create');
+            Route::get('/{archive}', 'reconciliationArchiveStatus')->whereUuid('archive')->name('status');
+            Route::post('/{archive}/advance', 'advanceReconciliationArchive')->whereUuid('archive')
+                ->middleware('throttle:6,1')->name('advance');
+            Route::get('/{archive}/manifest', 'reconciliationArchiveManifest')->whereUuid('archive')->name('manifest');
+            Route::get('/{archive}/download/{part?}', 'downloadReconciliationArchive')->whereUuid('archive')->whereNumber('part')->name('download');
+            Route::post('/{archive}/package', 'prepareReconciliationPackage')->whereUuid('archive')->middleware('throttle:3,1')->name('package.prepare');
+            Route::get('/{archive}/package/{format}', 'downloadReconciliationPackage')->whereUuid('archive')
+                ->whereIn('format', ['xlsx', 'zip'])->name('package.download');
+        });
     Route::get('/reports/export-csv', [FbrPosController::class, 'exportReportCsv'])->name('fbrpos.reports.export-csv');
 
     // 👥 Team management (FBR twin of /pos/team) — admin-only in controller.
@@ -3287,6 +3381,13 @@ Route::prefix('api/deployment-approval/v1')->middleware('throttle:30,1')->withou
     Route::post('/deploy-run', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'deployRun']);
     Route::post('/provenance/verify', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'provenance']);
     Route::post('/status', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'status']);
+});
+
+// Signed Android website releases only; not a native OTA or owner Relay route.
+Route::prefix('api/download-publication/v2/android')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
+    Route::put('/stage/{app}', [\App\Http\Controllers\AndroidWebsitePublicationController::class, 'stage'])
+        ->whereIn('app', array_keys(\App\Support\TaxNestDownloads::ANDROID));
+    Route::post('/activate', [\App\Http\Controllers\AndroidWebsitePublicationController::class, 'activate']);
 });
 
 // Owner-authorized read-only MCP reporting, isolated from Live Ops runner credentials.

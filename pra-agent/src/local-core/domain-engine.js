@@ -1047,19 +1047,29 @@ class LocalCoreDomain {
             this._persist(next); this.state = next;
         });
     }
-    claimLocalPrint(jobId, deviceId) {
+    claimLocalPrint(jobId, deviceId, listedAttempts) {
         if (typeof jobId !== 'string' || !jobId) fail('invalid_print_job', 'print job id is required');
         return this._locked(() => {
             const next = clone(this.state);
             const job = next.print_queue[jobId];
             if (!job || job.local_only !== true) fail('not_found', 'local print job does not exist');
-            if (job.status !== 'queued') fail('claim_conflict', 'local print job is not claimable');
+            // A previous batch may have yielded to another drain. Do not
+            // consume a newly requeued attempt using an old ready-list entry.
+            if (job.status !== 'queued' || (listedAttempts != null && listedAttempts !== (job.attempts || 0))) {
+                fail('claim_conflict', 'local print job is not claimable');
+            }
+            // Capture current routing and handoff under the same barrier as
+            // the claim. They are ephemeral, never frozen into print_queue.
+            const context = {
+                hold_synced_at_ms: this._holdSyncedAtMs(job),
+                print_settings: clone((next.settings && next.settings.print) || {}),
+            };
             job.status = 'claimed'; job.claimed_by = deviceId == null ? null : String(deviceId);
             job.claim_token = crypto.randomBytes(16).toString('hex');
             job.claimed_at_ms = this.now(); job.attempts = (job.attempts || 0) + 1;
             job.print_phase = 'claimed'; job.print_process_id = this.printProcessId;
             this._persist(next); this.state = next;
-            return Object.assign({ id: jobId }, clone(job));
+            return Object.assign({ id: jobId }, clone(job), context);
         });
     }
     finishLocalPrint(jobId, claimToken, ok, error) {

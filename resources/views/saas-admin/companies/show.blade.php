@@ -1,21 +1,11 @@
 <x-admin-layout>
-@if($isSuperAdmin && $company->product_type === 'pos')
-<div class="px-6 pt-4"><a class="text-teal-500 underline" href="{{ route('saas.admin.companies.ims-fee-review', $company->id) }}">FBR POS fee review</a>
-    @php
-        $imsOutlets = \App\Services\PosImsOutlet::inventory((int) $company->id);
-    @endphp
-    @if($imsOutlets['operating'] !== null)
-        <span>Operating outlets: {{ $imsOutlets['operating'] }} · Additional branches: {{ $imsOutlets['additional'] }}</span>
-    @endif
-</div>
-@include('saas-admin.companies.reporting-controls')
-<div class="px-6 pt-4"><a class="text-teal-500 underline" href="{{ route('saas.admin.local-bill-records', $company->id) }}">SaaS local bill records &amp; retention</a></div>
-@endif
-
 <div class="tn-content-rail p-4 sm:p-6" x-data="{ showDeleteModal: false }">
     <div class="flex flex-wrap items-center gap-3 mb-6">
         <a href="{{ route('saas.admin.companies') }}" class="text-gray-500 dark:text-gray-400 hover:text-indigo-400 transition text-sm">&larr; Back</a>
         <h1 class="text-2xl font-bold text-white min-w-0 break-words">{{ $company->name }}</h1>
+        @if($isSuperAdmin && $company->product_type === 'pos')
+            @include('saas-admin.companies.reporting-controls')
+        @endif
         @php
             $sc = ['approved' => 'bg-emerald-100 text-emerald-900', 'active' => 'bg-emerald-100 text-emerald-900', 'pending' => 'bg-amber-100 text-amber-900', 'suspended' => 'bg-red-100 text-red-900', 'rejected' => 'bg-gray-200 text-gray-900'];
             // Product label + colour come from the catalogue: a hand-written
@@ -92,6 +82,17 @@
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-5">
             <h3 class="text-sm font-semibold text-white mb-3">Company Details</h3>
+@if($isSuperAdmin && $company->product_type === 'pos')
+<div class="text-xs flex flex-wrap gap-2"><a class="text-teal-500 underline" href="{{ route('saas.admin.companies.ims-fee-review', $company->id) }}">FBR POS fee review</a>
+    @php
+        $imsOutlets = \App\Services\PosImsOutlet::inventory((int) $company->id);
+    @endphp
+    @if($imsOutlets['operating'] !== null)
+        <span>Operating outlets: {{ $imsOutlets['operating'] }} · Additional branches: {{ $imsOutlets['additional'] }}</span>
+    @endif
+</div>
+<div class="text-xs flex flex-wrap gap-2"><a class="text-teal-500 underline" href="{{ route('saas.admin.local-bill-records', $company->id) }}">SaaS local bill records &amp; retention</a></div>
+@endif
             <div class="space-y-2 text-sm">
                 @unless($company->product_company_id ?? null)
                     <div class="flex justify-between gap-2"><span class="text-gray-400">Company ID</span><span class="text-white tabular-nums">{{ $company->id }}</span></div>

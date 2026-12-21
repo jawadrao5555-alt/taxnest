@@ -713,7 +713,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $save([])->assertRedirect($screen);
         $this->assertFalse($profile()->enabled);
         $this->assertSame('synthetic-rotation', $profile()->production_token);
-        $this->assertStringContainsString('Turn On FBR POS / IMS reporting', $details());
+        $this->assertStringContainsString('Turn On FBR Reporting', $details());
         $this->get($screen)->assertOk()->assertSee('Turn On FBR POS / IMS reporting');
         $this->assertDatabaseHas('audit_logs', ['action' => 'pos_reporting_changed', 'company_id' => $id]);
         \Illuminate\Support\Facades\Http::assertNothingSent();
@@ -738,9 +738,21 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $fact = (array) DB::table('pos_ims_registration_facts')->first();
         $input = ['expected_scope_hash' => $binding->scope_hash, 'confirm_outlet' => 'yes',
             'production_pos_id' => '54321', 'company_id' => $id, '_token' => 'synthetic-token'];
-        $this->assertStringContainsString('Activate reviewed Rs 0', $details());
+        $toolbar = $details();
+        $this->assertSame(3, substr_count($toolbar, 'class="tn-toggle"'));
+        $this->assertSame(3, substr_count($toolbar, 'role="switch"'));
+        $this->assertStringNotContainsString('type="checkbox"', $toolbar);
+        $this->assertStringContainsString('aria-label="PRA Reporting"', $toolbar);
+        $this->assertStringContainsString('aria-label="FBR Reporting"', $toolbar);
+        $this->assertStringContainsString('aria-label="IMS Fee Rs. 1"', $toolbar);
+        $this->assertStringContainsString('Activate reviewed Rs 0', $toolbar);
+        $this->assertStringContainsString('name="expected_scope_hash" value="'.$binding->scope_hash.'"', $toolbar);
+        $this->assertStringContainsString('name="action" value="activate"', $toolbar);
+        $this->assertStringContainsString('Production IMS cannot be switched off', $toolbar);
         $this->actingAs($super, 'admin')->post(route('saas.admin.companies.ims-fee-review.activation', [$id, 0, $fact['id']]),
             ['action' => 'activate', 'from_details' => '1'] + $input)->assertRedirect(route('saas.admin.companies.show', $id));
+        $this->assertStringContainsString('Turn On IMS Fee Rs. 1', $details());
+        $this->assertStringContainsString('name="action" value="stop"', $details());
         $this->actingAs($user, 'pos')->get($ims)->assertOk()->assertSee('restore standard fee policy');
         $order = fn () => $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
         $preview = fn () => \App\Services\PosImsOnlineFee::preview($company->fresh());
@@ -769,6 +781,8 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->actingAs($user, 'pos')->get($ims)->assertOk()->assertSee('Turn On FBR POS / IMS reporting');
         $this->assertTrue($user->praReportingEnabled($company->fresh()));
         $this->assertDatabaseCount('pos_ims_fee_activations', 1);
+        $this->assertStringContainsString('aria-label="IMS Fee Rs. 1 · Unknown"', $details());
+        $this->assertStringContainsString('Saved Off is inactive', $details());
         $this->assertNull($worker->selected($id));
         $this->artisan('pos:federal-outbox', ['--limit' => 1])->assertExitCode(0);
         $worker->process($queued->id);
@@ -784,7 +798,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
         DB::table('pos_di_sandbox_profiles')->where('company_id', $id)->delete();
         $enable('ims', ['company_id' => $other])->assertForbidden();
         $enable('ims')->assertRedirect($ims);
-        $this->assertStringContainsString('Turn Off FBR POS / IMS reporting', $details());
+        $this->assertStringContainsString('Turn Off FBR Reporting', $details());
         $this->assertSame('ims', $worker->selected($id)[0]);
         $this->assertSame($original, array_replace($profile(), ['updated_at' => $original['updated_at']]));
         $worker->process($uncertain->id);
@@ -805,7 +819,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->assertDatabaseHas('pos_federal_outbox', ['company_id' => $id,
             'source_transaction_id' => $final->id, 'channel' => 'ims', 'state' => 'queued']);
         $enable('pra')->assertRedirect(route('pos.pra-settings'));
-        $this->assertStringContainsString('Turn Off PRA reporting', $details());
+        $this->assertStringContainsString('Turn Off PRA Reporting', $details());
         $this->assertTrue($user->praReportingEnabled($company->fresh()));
         $this->assertNotNull($preview());
         // The denial probes and both admin panels share the one-minute
@@ -813,7 +827,7 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->travel(61)->seconds();
         $this->actingAs($user, 'pos')->withSession(['_token' => 'synthetic-token'])
             ->post(route('pos.tax-integrations.ims.fee', [0, $fact['id']]), ['action' => 'stop'] + $input)->assertRedirect($ims);
-        $this->assertStringContainsString('On · standard fee policy', $details());
+        $this->assertStringContainsString('Turn Off IMS Fee Rs. 1', $details());
         $this->pay($order(), $user)->assertOk()->assertJson(['total_amount' => 117]);
         $this->assertDatabaseHas('companies', ['id' => $other, 'pra_reporting_enabled' => true]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'pos_reporting_changed', 'company_id' => $id]);

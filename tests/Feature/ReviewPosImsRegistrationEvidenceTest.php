@@ -73,8 +73,18 @@ class ReviewPosImsRegistrationEvidenceTest extends TestCase
         $this->withoutVite();
         $page = route('saas.admin.companies.ims-fee-review', self::COMPANY);
         $this->actingAs(AdminUser::findOrFail(2), 'admin')->get($page)->assertForbidden()->assertDontSee('data-fee-scope');
-        $this->actingAs(AdminUser::findOrFail(1), 'admin')->withSession(['impersonation' => ['readonly' => true]])
-            ->get($page)->assertForbidden()->assertDontSee('data-fee-scope');
+        // The middleware drops orphaned impersonation flags. Supply a real session pair.
+        Schema::create('users', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->boolean('is_active');
+            $t->softDeletes();
+        });
+        DB::table('users')->insert(['id' => 1, 'company_id' => self::COMPANY, 'is_active' => true]);
+        $this->actingAs(\App\Models\User::findOrFail(1), 'pos')
+            ->actingAs(AdminUser::findOrFail(1), 'admin')->withSession(['impersonation' => [
+                'readonly' => true, 'mode' => 'view', 'guard' => 'pos', 'admin_id' => 1, 'company_id' => self::COMPANY,
+            ]])->get($page)->assertForbidden()->assertDontSee('data-fee-scope');
         session()->forget('impersonation');
         DB::table('companies')->insert(['id' => 11, 'product_type' => 'pos', 'status' => 'pending',
             'company_status' => 'inactive', 'fbr_sales_tax_registration_number' => 'foreign-secret']);

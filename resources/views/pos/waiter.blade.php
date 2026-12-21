@@ -1235,7 +1235,7 @@ function waiterApp() {
         },
 
         async loadMyOrders() {
-            const authority = window.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
+            const authority = globalThis.window?.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
             if (authority && authority !== 'cloud') {
                 this.myOrdersError = authority !== 'local' || !this._myOrdersFromLocalCore();
                 return !this.myOrdersError;
@@ -1422,7 +1422,7 @@ function waiterApp() {
             // Same serial as every other table read: a shift fetch that comes back
             // late must not overwrite a fresher list from the background poll.
             const requestSerial = ++this._tableRequestSerial;
-            const authority = window.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
+            const authority = globalThis.window?.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
             if (authority && authority !== 'cloud') {
                 this.tablesError = authority !== 'local' || !this._tablesFromLocalCore();
                 return;
@@ -1531,29 +1531,26 @@ function waiterApp() {
                     return;
                 }
                 attempt.authority = scope;
-                if (scope === 'local') {
-                    if (attempt.append) {
-                        this.pendingSend = null;
-                        this.showToast('Editing an existing order requires online reconciliation.', 'error');
-                        return;
-                    }
-                    const saved = await core.fallbackOrder(attempt.body, null, {
-                        kot:this._offlineKot, waiterName:this._waiterName, tableLabel:attempt.tableLabel,
-                    });
-                    if (!saved?.ok) throw new Error('local_hold_unconfirmed');
-                    this._afterOrderSent();
-                    this.showToast(saved.kot_queued ? @js(__('pos.waiter_local_order_kot')) : @js(__('pos.waiter_local_order_saved')), 'success');
+                if (scope === 'local' && attempt.append) {
+                    this.pendingSend = null;
+                    this.showToast('Editing an existing order requires online reconciliation.', 'error');
                     return;
                 }
-                let res;
-                try {
-                    res = await this._fetchWithTimeout(attempt.url, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                        body: JSON.stringify(attempt.body),
-                    });
-                } catch (networkError) {
-                    if (attempt.authority) throw networkError;
+                let res, networkError;
+                if (scope !== 'local') {
+                    try {
+                        res = await this._fetchWithTimeout(attempt.url, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                            body: JSON.stringify(attempt.body),
+                        });
+                    } catch (error) {
+                        if (attempt.authority) throw error;
+                        networkError = error;
+                    }
+                }
+                if (scope === 'local' || networkError) {
+                    if (!networkError) networkError = new Error('local_hold_unconfirmed');
                     const local = window.TaxNestWaiterLocalCore &&
                         await window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {
                             kot: this._offlineKot, waiterName: this._waiterName, tableLabel: attempt.tableLabel,

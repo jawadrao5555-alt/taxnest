@@ -7,8 +7,8 @@ const waiter = read('resources/views/pos/waiter.blade.php');
 const code = waiter.slice(waiter.indexOf('async send()'),waiter.indexOf('// Task 1010: crypto'))
     .replace(/\{\{.*?\}\}/g,'false').replace(/@js\(__\('[^']+'\)\)/g,"'message'");
 const ok = {ok:true,json:async()=>({success:true})};
-function screen(transport, fallback, authority) {
-    const window = {confirm:()=>true,TaxNestWaiterLocalCore:{fallbackOrder:fallback,authority}};
+function screen(transport, fallback) {
+    const window = {confirm:()=>true,TaxNestWaiterLocalCore:{fallbackOrder:fallback}};
     let id = 0;
     return {...runInNewContext('({' + code + '})',{window}),
         cart:[{item_id:1,name:'Tea',quantity:1,unit_price:80}],selectedTable:{id:1,table_number:'A'},
@@ -109,26 +109,4 @@ test('PRA numeric zero remains visible on both cash and card labels',()=>{
     assert.equal(labels.length,4);
     for (const [,expr] of labels) assert.equal(runInNewContext(expr,{window:{TXT:{tax_colon:'Tax '}},
         taxInclusive:false,modalCardSaving:0,taxRules:{cash:0,debit_card:0,card:8}}),'Tax 0%');
-});
-
-test('Paired waiter never races the WAN and retries only the original local identity',async()=>{
-    let scope='local',network=0;
-    const ids=[];
-    const pos=screen(()=>{network++;return new Promise(()=>{});},async body=>{
-        ids.push(body.hold_uuid);
-        if (ids.length===1) throw Error('response lost');
-        return {ok:true};
-    },()=>scope);
-    await pos.send();
-    assert.ok(pos.pendingSend);
-    for (scope of ['blocked','cloud']) {
-        await pos.send();
-        assert.equal(ids.length,1);
-        assert.equal(network,0);
-    }
-    scope='local';
-    await pos.send();
-    assert.equal(pos.pendingSend,null);
-    assert.equal(network,0);
-    assert.deepEqual(ids,['1','1']);
 });

@@ -98,10 +98,11 @@ const LOCKS = [
     graph: 'dfa0234ed3ae7af1ff9b9bc71f8dfcf32f84d7f54a219effabcfe96b8442140f',
   },
   {
+    // PRA 1.13.61 changes only the top-level and root package versions.
     lock: 'pra-agent/package-lock.json',
     packages: 286,
     resolved: 285,
-    graph: '53a6ab6b2c27fb9a3a861f7b3de4ba56ea18d79481e16d17dd7b8887f5c5017e',
+    graph: '419d64e8be890389bc7d82a5d408afc89c28723f81bea4492fdd1f43ba89a4db',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

@@ -102,7 +102,7 @@
         "name": "TaxNest PRA POS",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Web",
-        "description": "TaxNest PRA POS is a keyboard-fast, PRA-compliant point-of-sale system for Pakistani retail and restaurant businesses, with automatic fiscal integration and offline billing support.",
+        "description": "TaxNest PRA POS supports counter billing, restaurant orders and PRA reporting for Punjab businesses. Offline billing requires a configured Desktop Agent.",
         "url": "https://taxnest.pk/pos",
         "publisher": {
             "@@type": "Organization",
@@ -112,54 +112,40 @@
         }
     }
     </script>
-    <script type="application/ld+json">
-    {
-        "@@context": "https://schema.org",
-        "@@type": "FAQPage",
-        "mainEntity": [
-            {
-                "@@type": "Question",
-                "name": "How does the PRA connection actually work?",
-                "acceptedAnswer": {
-                    "@@type": "Answer",
-                    "text": "Two modes. Cloud mode submits bills straight from our servers to PRA. Fiscal-device mode runs a small desktop agent on your counter PC for shops whose PRA registration requires the local fiscal service — the system queues bills and the agent fiscalizes them automatically."
-                }
-            },
-            {
-                "@@type": "Question",
-                "name": "Does TaxNest PRA POS work for restaurants?",
-                "acceptedAnswer": {
-                    "@@type": "Answer",
-                    "text": "Yes — a full restaurant module: dine-in / takeaway / delivery order types, table management, kitchen order tickets and held orders, all on the same keyboard-fast sale screen."
-                }
-            },
-            {
-                "@@type": "Question",
-                "name": "What if my internet goes down mid-day?",
-                "acceptedAnswer": {
-                    "@@type": "Answer",
-                    "text": "Keep selling. Bills print offline and sync to PRA automatically when the connection returns — no manual re-entry, no lost sales."
-                }
-            },
-            {
-                "@@type": "Question",
-                "name": "What do the TaxNest PRA POS plans include?",
-                "acceptedAnswer": {
-                    "@@type": "Answer",
-                    "text": "The comparison table reads the current package limits and feature permissions directly from our package settings. Check its Restaurant / Kitchen, Attendance, QR Menu and WhatsApp rows for your chosen plan. Check the selected package for Rider Live Tracking and Caller ID eligibility before adding either to your quote. Extra branches are priced separately. Your business category and enabled settings also determine which screens appear."
-                }
-            },
-            {
-                "@@type": "Question",
-                "name": "Is there a mobile app? Does it work in Urdu?",
-                "acceptedAnswer": {
-                    "@@type": "Answer",
-                    "text": "Yes to both. An Android app (see Downloads for current size) gives your whole team — owner, manager, waiter, cashier — the full POS on their phones, and delivery riders get their own app. The entire panel runs in Urdu, Roman Urdu or English, and each staff member picks their own language."
-                }
-            }
-        ]
-    }
-    </script>
+    @php
+        $praFaqs = [
+            [
+                'question' => 'How does the PRA connection actually work?',
+                'answer' => 'Cloud mode sends bills to PRA through TaxNest. In fiscal-device mode, the Desktop Agent connects your counter PC to the local fiscal service. Check which mode is configured for your counter and review the saved reporting status for each bill.',
+            ],
+            [
+                'question' => 'Does it work for restaurants?',
+                'answer' => 'Yes. Check that Restaurant / Kitchen is available on your plan and enabled for your business. A kitchen order ticket (KOT) tells the kitchen what to prepare. The customer receipt records the sale. Test both printouts on the printers you plan to use.',
+            ],
+            [
+                'question' => 'What if my internet goes down mid-day?',
+                'answer' => 'Offline billing requires a configured Desktop Agent on the counter PC. In a demo, test a sample receipt and a kitchen order ticket (KOT) separately with the internet disconnected. A local printout does not confirm PRA acceptance. After reconnecting, check the saved bill and its PRA status before retrying.',
+            ],
+            [
+                'question' => 'What do the plans include?',
+                'answer' => 'Check the comparison table for Restaurant / Kitchen, Attendance, QR Menu and WhatsApp. Check your selected plan for Rider Live Tracking and Caller ID before adding either to your quote. Extra branches are priced separately. Your business category and settings also determine which screens appear.',
+            ],
+            [
+                'question' => 'Is there a mobile app? Does it work in Urdu?',
+                'answer' => 'Yes. The POS supports Urdu, Roman Urdu and English. See Downloads for the available Android apps for your team.',
+            ],
+        ];
+        $praFaqSchema = [
+            '@context' => 'https://schema.org',
+            '@type' => 'FAQPage',
+            'mainEntity' => array_map(static fn (array $faq): array => [
+                '@type' => 'Question',
+                'name' => $faq['question'],
+                'acceptedAnswer' => ['@type' => 'Answer', 'text' => $faq['answer']],
+            ], $praFaqs),
+        ];
+    @endphp
+    <script type="application/ld+json">@json($praFaqSchema)</script>
     {{-- Urdu-script font (Task 1287) — inert unless the app locale is ever 'ur'. --}}
     @include('partials.urdu-font')
     <link rel="stylesheet" href="{{ asset('css/public-controls.css') }}?v={{ @filemtime(public_path('css/public-controls.css')) }}">
@@ -188,7 +174,7 @@
                 
                 <div class="flex items-center space-x-4">
                     <a href="/pos/login" class="hidden sm:inline text-sm font-medium text-gray-200 hover:text-white transition-colors">Log In</a>
-                    <a href="/pos/register" class="btn-solid bg-white text-[#052730] hover:bg-gray-100">Start Free Trial</a>
+                    <a href="/pos/register" class="btn-solid bg-white text-[#052730] hover:bg-gray-100">Sign up</a>
                     <button @click="mobileMenuOpen = !mobileMenuOpen" class="md:hidden p-2 -mr-2" aria-label="Menu">
                         <svg x-show="!mobileMenuOpen" class="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
                         <svg x-show="mobileMenuOpen" x-cloak class="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -219,12 +205,12 @@
                         PRA POS for Punjab businesses.
                     </h1>
                     <p class="text-lg lg:text-xl text-gray-300 leading-relaxed mb-12 font-light max-w-lg">
-                        A point of sale built for Punjab's busiest shop counters. Clear the evening queue using only the keyboard. PRA fiscal reporting happens automatically in the background.
+                        Bill customers from the keyboard, manage restaurant orders and check the PRA reporting status of each sale.
                     </p>
                     
                     <div class="flex flex-col sm:flex-row items-start gap-6">
                         <a href="/pos/register" class="btn-solid bg-[#E7BF3B] text-[#062A33] hover:bg-[#F2D06B] px-8 py-4 text-base">
-                            Start 3-Day Free Trial
+                            Sign up for PRA POS
                         </a>
                         <div class="flex items-center h-full pt-4 sm:pt-0">
                             <span class="font-mono text-xs text-white/50">No credit card required.</span>
@@ -285,7 +271,7 @@
                         </div>
                         <div class="text-center text-xs space-y-3">
                             <div class="inline-block border border-gray-800 px-3 py-1 text-gray-800 font-bold tracking-widest uppercase">
-                                PRA Verified
+                                Sample PRA receipt
                             </div>
                             <p class="text-gray-500">Invoice: 1004593</p>
                             <p class="text-gray-500">Thank you for shopping!</p>
@@ -343,9 +329,10 @@
 
             <div class="mt-16 text-center">
                 <a href="/pos/register" class="btn-solid bg-[#052730] text-white hover:bg-[#0A4D5C] px-8 py-4 text-base">
-                    Start Your Free Trial
+                    Sign up for PRA POS
                 </a>
-                <p class="mt-4 text-xs font-medium text-gray-500 font-mono">3-day trial. No credit card.</p>
+                <p class="mt-4 text-xs font-medium text-gray-500 font-mono">Eligible new accounts receive a 72-hour trial.</p>
+                <p class="mt-4 text-sm text-gray-700">Planning another branch? <a href="/contact" class="font-medium text-teal-800 underline">Ask about setup and pricing</a> before signing up.</p>
             </div>
         </div>
     </section>
@@ -354,8 +341,8 @@
     <section id="features" class="py-24 bg-[#FDFBF7]">
         <div class="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8">
             <div class="max-w-3xl mb-20">
-                <h2 class="text-4xl sm:text-5xl font-serif text-[#052730] mb-6">Built for speed and compliance.</h2>
-                <p class="text-xl text-gray-600 font-light">Every feature serves one purpose: getting the customer checked out quickly while supporting your billing and regulatory reporting workflow.</p>
+                <h2 class="text-4xl sm:text-5xl font-serif text-[#052730] mb-6">Restaurant billing and PRA reporting in Punjab</h2>
+                <p class="text-xl text-gray-600 font-light">Follow an order from the till to the kitchen, then check the receipt and the saved reporting status.</p>
             </div>
             
             <div class="grid grid-cols-1 md:grid-cols-2 gap-x-16 gap-y-20">
@@ -370,27 +357,27 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">2</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">PRA fiscal integration</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Direct connection to the Punjab Revenue Authority. Choose between cloud submission or desktop fiscal-device mode for immediate, background compliance.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Your reporting setup determines whether bills go through the cloud or a local fiscal device. Check the status of each bill to see whether the Punjab Revenue Authority has accepted it.</p>
                 </div>
 
                 <!-- Feature 3 -->
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">3</div>
-                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Offline resilience</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Internet outages shouldn't stop your register. Bills print offline and synchronize automatically with the PRA the moment your connection returns — and the TaxNest PRA POS Desktop app keeps the whole sale screen working with silent thermal printing even when the connection is down.</p>
+                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Offline billing with the Desktop Agent</h3>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Set up the <a href="/download" class="font-medium text-teal-800 underline">Windows Desktop Agent</a> on the counter PC before you need offline billing. When the internet returns, review queued bills and check their PRA status before retrying.</p>
                 </div>
 
                 <!-- Feature 4 -->
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">4</div>
-                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Restaurant ready</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Kitchen order tickets (KOT), dine-in table board, kitchen display screen and waiter tablets where enabled by your package and business settings, plus a scan-to-order QR menu on eligible packages — with cancel protection that records exactly which items were already made, so kitchen waste never hides.</p>
+                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Restaurant orders and kitchen tickets</h3>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">For a dine-in order at table 4, send a kitchen order ticket (KOT) to the kitchen printer. At payment, print a separate receipt for the customer. Check your <a href="#pricing" class="font-medium text-teal-800 underline">plan features</a> and business settings for table service, kitchen displays and QR menus.</p>
                 </div>
 
                 <!-- Feature 5 -->
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">5</div>
-                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Delivery riders <span class="align-middle ml-2 inline-block px-2 py-0.5 bg-[#0F6171]/10 text-[#0A4D5C] font-mono text-[10px] font-bold uppercase tracking-widest">Business +</span></h3>
+                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Delivery riders <span class="align-middle ml-2 inline-block px-2 py-0.5 bg-[#0F6171]/10 text-[#0A4D5C] font-mono text-[10px] font-bold uppercase tracking-widest">Check plan</span></h3>
                     <p class="text-gray-600 text-lg leading-relaxed relative z-10">Assign every delivery to a rider, track the cash each rider owes, settle bills the moment they return — and a live pending-bills tile on the dashboard so nothing is forgotten at closing time.</p>
                 </div>
 
@@ -404,7 +391,7 @@
                 <!-- Feature 7 -->
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">7</div>
-                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Deals &amp; combo pricing <span class="align-middle ml-2 inline-block px-2 py-0.5 bg-[#0F6171]/10 text-[#0A4D5C] font-mono text-[10px] font-bold uppercase tracking-widest">Business +</span></h3>
+                    <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Deals &amp; combo pricing <span class="align-middle ml-2 inline-block px-2 py-0.5 bg-[#0F6171]/10 text-[#0A4D5C] font-mono text-[10px] font-bold uppercase tracking-widest">Check plan</span></h3>
                     <p class="text-gray-600 text-lg leading-relaxed relative z-10">Build combo deals once and the price is enforced by the server on every bill — cashiers can't fat-finger a discount. Deal stock draws down from the real products behind it, and recipe-based menu items deduct ingredient stock automatically.</p>
                 </div>
 
@@ -412,7 +399,7 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">8</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Receipt &amp; KOT themes</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Pick your own receipt and kitchen-ticket design with a live preview — logo placement, bold headers, 80mm or 58mm paper — so your bill looks like <em>your</em> shop, not a template.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Choose a receipt layout for 80mm or 58mm thermal paper. Check the paper size and printer settings for kitchen tickets separately. In your <a href="/product-guide#pra" class="font-medium text-teal-800 underline">PRA POS demo</a>, ask to print both a receipt and a KOT on your equipment.</p>
                 </div>
 
                 <!-- Feature 9 -->
@@ -426,7 +413,7 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">10</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Mobile apps</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">An Android app (see Downloads for current size) puts the full POS in every team member's pocket — owner, manager, waiter or cashier. Riders get their own app, and with the Rider Live Tracking add-on you watch them move on a live map.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">See the <a href="/download" class="font-medium text-teal-800 underline">Android apps for your team</a>. Check the selected plan and required device permissions for Rider Live Tracking.</p>
                 </div>
 
                 <!-- Feature 11 -->
@@ -440,7 +427,7 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">12</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Counter essentials</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Match receipts and kitchen tickets by order token. Queued kitchen tickets survive restarts; later additions print on separate slips. The counter also supports customer khata and loyalty points, product Excel import/export for bulk catalogs on eligible plans, an optional caller-ID customer lookup add-on, tax-inclusive menu pricing, and an opening-cash record for a clean day-close.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Match receipts and kitchen tickets by order token. Check with the kitchen before resending a ticket if printing was interrupted. The counter also supports customer khata and loyalty points, product Excel import/export for bulk catalogs on eligible plans, an optional caller-ID customer lookup add-on, tax-inclusive menu pricing, and an opening-cash record for a clean day-close.</p>
                 </div>
             </div>
         </div>
@@ -465,41 +452,15 @@
                 <h2 class="text-4xl font-serif text-[#052730]">Common Questions</h2>
             </div>
             <div class="space-y-2" x-data="{ open: null }">
-                <div class="border-b border-gray-200">
-                    <button type="button" @click="open = (open === 1 ? null : 1)" :aria-expanded="open === 1" aria-controls="pra-faq-answer-1" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
-                        <span class="font-serif text-lg text-gray-900">How does the PRA connection actually work?</span>
-                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 1 ? '-' : '+'">+</span>
-                    </button>
-                    <div id="pra-faq-answer-1" x-show="open === 1" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Two modes. Cloud mode submits bills straight from our servers to PRA. Fiscal-device mode runs a small desktop agent on your counter PC for shops whose PRA registration requires the local fiscal service — the system queues bills and the agent fiscalizes them automatically.</div>
-                </div>
-                <div class="border-b border-gray-200">
-                    <button type="button" @click="open = (open === 2 ? null : 2)" :aria-expanded="open === 2" aria-controls="pra-faq-answer-2" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
-                        <span class="font-serif text-lg text-gray-900">Does it work for restaurants?</span>
-                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 2 ? '-' : '+'">+</span>
-                    </button>
-                    <div id="pra-faq-answer-2" x-show="open === 2" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Yes — a full restaurant module: dine-in / takeaway / delivery order types, table management, kitchen order tickets and held orders, all on the same keyboard-fast sale screen.</div>
-                </div>
-                <div class="border-b border-gray-200">
-                    <button type="button" @click="open = (open === 3 ? null : 3)" :aria-expanded="open === 3" aria-controls="pra-faq-answer-3" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
-                        <span class="font-serif text-lg text-gray-900">What if my internet goes down mid-day?</span>
-                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 3 ? '-' : '+'">+</span>
-                    </button>
-                    <div id="pra-faq-answer-3" x-show="open === 3" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Keep selling. Bills print offline and sync to PRA automatically when the connection returns — no manual re-entry, no lost sales.</div>
-                </div>
-                <div class="border-b border-gray-200">
-                    <button type="button" @click="open = (open === 4 ? null : 4)" :aria-expanded="open === 4" aria-controls="pra-faq-answer-4" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
-                        <span class="font-serif text-lg text-gray-900">What do the plans include?</span>
-                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 4 ? '-' : '+'">+</span>
-                    </button>
-                    <div id="pra-faq-answer-4" x-show="open === 4" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">The comparison table reads the current package limits and feature permissions directly from our package settings. Check its Restaurant / Kitchen, Attendance, QR Menu and WhatsApp rows for your chosen plan. Check the selected package for Rider Live Tracking and Caller ID eligibility before adding either to your quote. Extra branches are priced separately. Your business category and enabled settings also determine which screens appear.</div>
-                </div>
-                <div class="border-b border-gray-200">
-                    <button type="button" @click="open = (open === 5 ? null : 5)" :aria-expanded="open === 5" aria-controls="pra-faq-answer-5" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
-                        <span class="font-serif text-lg text-gray-900">Is there a mobile app? Does it work in Urdu?</span>
-                        <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === 5 ? '-' : '+'">+</span>
-                    </button>
-                    <div id="pra-faq-answer-5" x-show="open === 5" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">Yes to both. An Android app (see Downloads for current size) gives your whole team — owner, manager, waiter, cashier — the full POS on their phones, and delivery riders get their own app. The entire panel runs in Urdu, Roman Urdu or English, and each staff member picks their own language.</div>
-                </div>
+                @foreach ($praFaqs as $faq)
+                    <div class="border-b border-gray-200">
+                        <button type="button" @click="open = (open === {{ $loop->iteration }} ? null : {{ $loop->iteration }})" :aria-expanded="open === {{ $loop->iteration }}" aria-controls="pra-faq-answer-{{ $loop->iteration }}" class="tn-public-control w-full flex items-center justify-between py-6 text-left">
+                            <span class="font-serif text-lg text-gray-900">{{ $faq['question'] }}</span>
+                            <span aria-hidden="true" class="tn-disclosure-indicator font-mono text-xl" x-text="open === {{ $loop->iteration }} ? '-' : '+'">+</span>
+                        </button>
+                        <div id="pra-faq-answer-{{ $loop->iteration }}" x-show="open === {{ $loop->iteration }}" x-collapse class="pb-6 text-gray-600 leading-relaxed font-light">{{ $faq['answer'] }}</div>
+                    </div>
+                @endforeach
             </div>
         </div>
     </section>

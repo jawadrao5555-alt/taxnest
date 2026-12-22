@@ -87,6 +87,96 @@ class NationwidePublicSeoTest extends TestCase
         }
     }
 
+    public function test_retail_faq_distinguishes_acceptance_installation_and_signup(): void
+    {
+        $this->withoutVite();
+        $xpath = $this->parseHtml($this->get('/fbr-pos-landing')->assertOk()->getContent());
+
+        $sale = $xpath->evaluate('normalize-space(//*[@id="fbr-pos-faq-answer-1"])');
+        $this->assertStringContainsString('fiscal invoice number', $sale);
+        $this->assertStringContainsString('central confirmation', $sale);
+        $this->assertStringContainsString('before retrying', $sale);
+        $this->assertStringNotContainsString('hospital', strtolower($sale));
+
+        $setup = $xpath->evaluate('normalize-space(//*[@id="fbr-pos-faq-answer-3"])');
+        $this->assertStringContainsString('browser', $setup);
+        $this->assertStringContainsString('Windows Desktop Agent', $setup);
+        $this->assertStringContainsString('local IMS service', $setup);
+
+        $signup = $xpath->evaluate('normalize-space(//*[@id="fbr-pos-faq-answer-4"])');
+        $this->assertStringContainsString('does not start live FBR reporting', $signup);
+        $this->assertStringContainsString('POS ID', $signup);
+        $this->assertGreaterThan(0, $xpath->query('//a[@href="/fbr-pos/register"]')->length);
+        $this->assertStringNotContainsString('compliance immediately', $xpath->evaluate('string(//body)'));
+    }
+
+    public function test_pra_and_di_faq_markup_matches_the_questions_and_answers_on_screen(): void
+    {
+        $this->withoutVite();
+
+        foreach (['/pos' => 'pra', '/digital-invoice' => 'di'] as $path => $prefix) {
+            $xpath = $this->parseHtml($this->get($path)->assertOk()->getContent());
+            $schemas = [];
+            foreach ($xpath->query('//script[@type="application/ld+json"]') as $script) {
+                $data = json_decode($script->textContent, true, 512, JSON_THROW_ON_ERROR);
+                if (($data['@type'] ?? null) === 'FAQPage') {
+                    $schemas[] = $data['mainEntity'];
+                }
+            }
+            $this->assertCount(1, $schemas, $path);
+            $buttons = $xpath->query('//button[starts-with(@aria-controls, "'.$prefix.'-faq-answer-")]');
+            $this->assertSame(5, $buttons->length, $path);
+            $this->assertCount($buttons->length, $schemas[0], $path);
+            foreach ($buttons as $index => $button) {
+                $id = $button->getAttribute('aria-controls');
+                $answers = $xpath->query('//*[@id="'.$id.'"]');
+                $this->assertSame(1, $answers->length, $id);
+                $entry = $schemas[0][$index];
+                $this->assertSame($entry['name'], $xpath->evaluate('normalize-space(./span[1])', $button), $id);
+                $this->assertSame($entry['acceptedAnswer']['text'], trim($answers->item(0)->textContent), $id);
+            }
+        }
+    }
+
+    public function test_pra_offline_guidance_separates_kitchen_printing_from_reporting(): void
+    {
+        $this->withoutVite();
+        $xpath = $this->parseHtml($this->get('/pos')->assertOk()->getContent());
+        $offline = $xpath->evaluate('normalize-space(//*[@id="pra-faq-answer-3"])');
+        foreach (['configured Desktop Agent', 'kitchen order ticket (KOT)', 'does not confirm PRA acceptance', 'before retrying'] as $term) {
+            $this->assertStringContainsString($term, $offline);
+        }
+        $this->assertStringContainsString('on your plan', $xpath->evaluate('string(//*[@id="pra-faq-answer-2"])'));
+    }
+
+    public function test_di_example_and_draft_api_guidance_link_to_current_pricing(): void
+    {
+        $this->withoutVite();
+        $xpath = $this->parseHtml($this->get('/digital-invoice')->assertOk()->getContent());
+        $this->assertSame(1, $xpath->query('//*[@id="pricing"]')->length);
+        foreach (['excel-import', 'invoice-api'] as $section) {
+            $this->assertSame(1, $xpath->query('//*[@id="'.$section.'"]')->length);
+            $this->assertGreaterThan(0, $xpath->query('//a[@href="#'.$section.'"]')->length);
+            $this->assertGreaterThan(0, $xpath->query('//*[@id="'.$section.'"]//a[@href="#pricing"]')->length);
+        }
+
+        $rows = $xpath->query('//*[@id="excel-import"]//tbody/tr');
+        $this->assertSame(2, $rows->length);
+        $total = 0;
+        foreach ($rows as $row) {
+            $total += (int) $xpath->evaluate('string(./td[2])', $row) * (int) $xpath->evaluate('string(./td[3])', $row);
+        }
+        $this->assertGreaterThan(0, $total);
+        $example = $xpath->evaluate('string(//*[@id="excel-import"])');
+        $this->assertStringContainsString('PKR '.number_format($total), $example);
+        $this->assertStringContainsString('source_invoice_number', $example);
+
+        $api = $xpath->evaluate('string(//*[@id="invoice-api"])');
+        foreach (['Public API access', '"mode": "draft"', 'omit the mode', 'client_reference', 'GET /api/di/v1/invoices/status'] as $term) {
+            $this->assertStringContainsString($term, $api);
+        }
+    }
+
     private function parseHtml(string $html): DOMXPath
     {
         $document = new DOMDocument;

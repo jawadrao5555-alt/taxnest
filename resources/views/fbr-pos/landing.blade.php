@@ -205,7 +205,7 @@
                 
                 <div class="text-center pt-3 border-t border-gray-100 mt-5">
                     <span class="text-sm text-gray-500">New retailer?</span>
-                    <a href="/fbr-pos/register" class="text-sm font-bold text-[#0A4D5C] hover:text-[#052730] transition ml-1">Start 3-Day Free Trial</a>
+                    <a href="/fbr-pos/register" class="text-sm font-bold text-[#0A4D5C] hover:text-[#052730] transition ml-1">Create an account</a>
                 </div>
             </form>
         </div>
@@ -232,7 +232,7 @@
                     <div class="w-px h-5" :class="scrolled ? 'bg-gray-300' : 'bg-white/20'"></div>
                     
                     <button @click="showLoginModal = true" class="text-sm font-semibold transition-colors" :class="scrolled ? 'text-[#052730] hover:text-[#0A4D5C]' : 'text-white hover:text-white/80'">Sign In</button>
-                    <a href="/fbr-pos/register" class="btn-solid" :class="scrolled ? 'bg-[#052730] text-white hover:bg-[#0A4D5C]' : 'bg-white text-[#052730] hover:bg-gray-100'">Start Free Trial</a>
+                    <a href="/fbr-pos/register" class="btn-solid" :class="scrolled ? 'bg-[#052730] text-white hover:bg-[#0A4D5C]' : 'bg-white text-[#052730] hover:bg-gray-100'">Sign up</a>
                 </div>
 
                 <div class="flex items-center md:hidden">
@@ -251,7 +251,7 @@
                 <a href="#pricing" class="block px-3 py-2.5 rounded text-sm font-semibold text-gray-700 hover:bg-gray-100" @click="mobileOpen = false">Pricing</a>
                 <div class="border-t border-gray-200 my-2 pt-2"></div>
                 <button @click="showLoginModal = true; mobileOpen = false" class="w-full text-left block px-3 py-2.5 rounded text-sm font-semibold text-gray-700 hover:bg-gray-100">Sign In to POS</button>
-                <a href="/fbr-pos/register" class="block px-3 py-2.5 mt-2 rounded text-sm font-semibold text-white bg-[#052730] text-center" @click="mobileOpen = false">Start Free Trial</a>
+                <a href="/fbr-pos/register" class="block px-3 py-2.5 mt-2 rounded text-sm font-semibold text-white bg-[#052730] text-center" @click="mobileOpen = false">Sign up</a>
             </div>
         </div>
     </nav>
@@ -267,12 +267,12 @@
                 </h1>
                 
                 <p class="text-xl text-white/80 mb-12 max-w-2xl mx-auto font-light leading-relaxed">
-                    Built exclusively for Tier-1 Pakistani retailers navigating the FBR POS regime. Bank-grade reporting, strict PIN controls, and a counter flow that holds up during Friday rush hour.
+                    Scan items, record returns and check the FBR response for each retail sale. Compare monthly bill limits, team accounts and counters before choosing a package.
                 </p>
                 
                 <div class="flex flex-col sm:flex-row justify-center gap-4">
                     <a href="/fbr-pos/register" class="btn-solid btn-gold px-8 py-4 text-base">
-                        Start Your Free Trial
+                        Sign up for FBR POS
                     </a>
                     <button @click="showLoginModal = true" class="btn-solid bg-[#07333E] text-white hover:bg-[#0A4D5C] px-8 py-4 text-base border border-white/10">
                         Sign In
@@ -351,7 +351,7 @@
                 </div>
                 
                 <div class="bg-gray-50 border border-gray-200 p-4 text-center">
-                    <div class="text-[10px] uppercase font-bold tracking-widest text-[#1d4ed8] mb-3">FBR Fiscal Invoice</div>
+                    <div class="text-[10px] uppercase font-bold tracking-widest text-[#1d4ed8] mb-3">Sample FBR fiscal receipt</div>
                     
                     <!-- CSS QR Code Placeholder -->
                     <div class="inline-block p-1 bg-white border border-gray-300 mb-3">
@@ -359,7 +359,7 @@
                     </div>
                     
                     <div class="font-bold text-sm tracking-wider">FBR-INV-2026-0034</div>
-                    <div class="text-[10px] mt-1 text-gray-500">Verify via Tax Asaan App</div>
+                    <div class="text-[10px] mt-1 text-gray-500">Example only</div>
                 </div>
             </div>
             <div class="receipt-edge-bottom"></div>
@@ -372,15 +372,15 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-12 text-center md:text-left divide-y md:divide-y-0 md:divide-x divide-gray-200">
                 <div class="fade-in-up py-4 md:py-0 md:pr-12">
                     <div class="text-5xl font-serif font-bold text-[#052730] mb-2">Submission status</div>
-                    <div class="text-gray-600 font-medium">Track queued, accepted and failed submissions. Review errors and authority responses; software cannot guarantee exemption from fines.</div>
+                    <div class="text-gray-600 font-medium">Track queued, accepted and failed submissions. Review the saved FBR response before taking action.</div>
                 </div>
                 <div class="fade-in-up py-4 md:py-0 md:px-12" style="transition-delay: 100ms;">
-                    <div class="text-5xl font-serif font-bold text-[#052730] mb-2">100%</div>
-                    <div class="text-gray-600 font-medium">Keyboard navigable checkout. Scan, adjust, and tender without reaching for the mouse.</div>
+                    <div class="text-5xl font-serif font-bold text-[#052730] mb-2">Checkout</div>
+                    <div class="text-gray-600 font-medium">Scan an item, adjust the quantity and record payment from the keyboard.</div>
                 </div>
                 <div class="fade-in-up py-4 md:py-0 md:pl-12" style="transition-delay: 200ms;">
-                    <div class="text-5xl font-serif font-bold text-[#052730] mb-2">Multi</div>
-                    <div class="text-gray-600 font-medium">Branch architecture. Manage dozens of locations, cashiers, and tax configurations from a single portal.</div>
+                    <div class="text-5xl font-serif font-bold text-[#052730] mb-2">Branches</div>
+                    <div class="text-gray-600 font-medium">Check the branch and counter limits in your package before setting up another shop.</div>
                 </div>
             </div>
         </div>
@@ -390,8 +390,8 @@
     <section id="pricing" class="py-24 bg-white border-b border-gray-200">
         <div class="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8">
             <div class="text-center max-w-2xl mx-auto mb-16 fade-in-up">
-                <h2 class="text-4xl font-serif text-[#052730] mb-4">Straightforward Licensing</h2>
-                <p class="text-gray-600 text-lg">Compare annual package prices and any available configured billing periods.</p>
+                <h2 class="text-4xl font-serif text-[#052730] mb-4">FBR POS pricing and package limits</h2>
+                <p class="text-gray-600 text-lg">Compare annual prices in PKR. Check the Products row for catalogue size and the Excel row for bulk imports. Choose a package to review the available billing periods at signup.</p>
             </div>
 
             @if(isset($plans) && $plans->count())
@@ -410,28 +410,28 @@
     <section id="architecture" class="py-24 bg-white">
         <div class="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8">
             <div class="mb-16 max-w-3xl fade-in-up">
-                <h2 class="text-4xl font-serif text-[#052730] mb-6">Built for the reality of Pakistani retail.</h2>
+                <h2 class="text-4xl font-serif text-[#052730] mb-6">How FBR POS integration works at the counter</h2>
                 <p class="text-xl text-gray-600 leading-relaxed">
-                    Counter staff don't have time to deal with sync errors when five customers are waiting. We built a terminal that absorbs network drops, enforces permissions, and prints receipts instantly.
+                    Your shop’s setup determines how TaxNest sends a sale to FBR. Before your first live sale, confirm the reporting route for each POS ID and test your receipt printer.
                 </p>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-12">
                 <!-- Main Feature -->
                 <div class="lg:col-span-7 bg-[#FDFBF7] border border-gray-200 p-10 fade-in-up">
-                    <h3 class="text-2xl font-serif font-bold text-[#052730] mb-4">Direct API Transmission</h3>
+                    <h3 class="text-2xl font-serif font-bold text-[#052730] mb-4">Cloud and local fiscal reporting</h3>
                     <p class="text-gray-700 leading-relaxed mb-6">
                         Track fiscal sales through the configured cloud or device route. Check local device acceptance and central confirmation separately before retrying an uncertain submission.
                     </p>
                     <ul class="space-y-3">
                         <li class="flex items-center text-sm font-medium text-gray-800">
-                            <span class="w-1.5 h-1.5 bg-[#0A4D5C] rounded-full mr-3"></span> Background retry logic
+                            <span class="w-1.5 h-1.5 bg-[#0A4D5C] rounded-full mr-3"></span> Review queued sales after a connection problem
                         </li>
                         <li class="flex items-center text-sm font-medium text-gray-800">
-                            <span class="w-1.5 h-1.5 bg-[#0A4D5C] rounded-full mr-3"></span> FBR fail-queue for manual correction
+                            <span class="w-1.5 h-1.5 bg-[#0A4D5C] rounded-full mr-3"></span> Check the reason for a failed submission
                         </li>
                         <li class="flex items-center text-sm font-medium text-gray-800">
-                            <span class="w-1.5 h-1.5 bg-[#0A4D5C] rounded-full mr-3"></span> Uninterrupted thermal printing
+                            <span class="w-1.5 h-1.5 bg-[#0A4D5C] rounded-full mr-3"></span> Test receipt layout on your thermal printer
                         </li>
                     </ul>
                 </div>
@@ -442,7 +442,7 @@
                         <div class="w-10 h-1px bg-gray-300 mb-4"></div>
                         <h4 class="text-lg font-bold text-[#052730] mb-2">Manager PIN Overrides</h4>
                         <p class="text-gray-600 text-sm leading-relaxed">
-                            Cashiers cannot void items, open held carts, or view closing reports without authorization. Secure operations with a 4-digit manager PIN that locks down sensitive actions.
+                            Set staff permissions for each role and check which actions require a manager PIN before handing over a till.
                         </p>
                     </div>
 
@@ -450,7 +450,7 @@
                         <div class="w-10 h-1px bg-gray-300 mb-4"></div>
                         <h4 class="text-lg font-bold text-[#052730] mb-2">Provisional Bills</h4>
                         <p class="text-gray-600 text-sm leading-relaxed">
-                            Print a draft bill for customer review before committing it to FBR. A critical feature for restaurants or large hardware orders where adjustments happen before final payment.
+                            Print a draft for the customer to check quantities and prices before you complete the sale. A draft does not confirm FBR acceptance.
                         </p>
                     </div>
                 </div>
@@ -463,9 +463,9 @@
         <div class="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8">
             <div class="mb-16 max-w-3xl fade-in-up">
                 <span class="text-xs font-bold tracking-widest uppercase text-[#0A4D5C]">Everything at the counter</span>
-                <h2 class="text-4xl font-serif text-[#052730] mt-3 mb-6">A complete retail toolkit, <span class="text-[#B8951F]">not just a fiscal printer.</span></h2>
+                <h2 class="text-4xl font-serif text-[#052730] mt-3 mb-6">Retail billing, inventory and reports</h2>
                 <p class="text-xl text-gray-600 leading-relaxed">
-                    Returns, loyalty, khata, promotions, inventory, restaurant orders, offline billing and day-close — the workflows a real Pakistani shop runs every day, built into the same terminal that talks to FBR.
+                    Choose the features your shop needs. Check the <a href="#pricing" class="font-semibold text-[#0A4D5C] underline">FBR POS package comparison</a> for offline billing, customer credit, kitchen slips and analytics.
                 </p>
             </div>
 
@@ -476,7 +476,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 15v-1a4 4 0 00-4-4H8m0 0l3 3m-3-3l3-3m9 14V5a2 2 0 00-2-2H6a2 2 0 00-2 2v16l4-2 4 2 4-2 4 2z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Returns &amp; Credit Notes</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Pull up any receipt and process a return within the 15-day window. Refunds, stock restore and the FBR credit note are handled in one flow — no manual adjustments.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">Find the original sale, review the items being returned and check the credit note and stock adjustment against that sale.</p>
                 </div>
 
                 <!-- Loyalty -->
@@ -485,7 +485,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.196-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.783-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Loyalty Points</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Set your own earn and redeem rates. Regular customers collect points on every bill and cash them in at the counter — the full points ledger stays auditable per customer. Business plan.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">On eligible plans, set earning and redemption rates and check the points ledger for each customer.</p>
                 </div>
 
                 <!-- Promotions -->
@@ -493,8 +493,8 @@
                     <div class="w-10 h-10 rounded bg-[#0F6171]/10 flex items-center justify-center mb-5">
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
                     </div>
-                    <h4 class="text-lg font-bold text-[#052730] mb-2">Promotions &amp; Discount Codes</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Run time-boxed promotions, deals and discount codes that validate live at billing. Prices are enforced server-side, so cashiers can't hand out discounts you didn't approve. Business plan.</p>
+                    <h4 class="text-lg font-bold text-[#052730] mb-2">Deals &amp; Combos</h4>
+                    <p class="text-gray-600 text-sm leading-relaxed">Use deals and combos on eligible plans to sell a bundle at a set price while tracking stock for its individual items.</p>
                 </div>
 
                 <!-- Khata -->
@@ -503,7 +503,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Customer Khata Ledger</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Sell on credit the way the market actually works. Every udhaar bill and wasooli posts to a per-customer ledger with a running balance — no side registers. Business plan onwards.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">On eligible plans, track credit sales (udhaar), collections (wasooli) and the remaining balance for each customer.</p>
                 </div>
 
                 <!-- Day-close / shifts -->
@@ -512,7 +512,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Z-Reports, Shifts &amp; Terminals</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Open a shift with counted opening cash, run multiple terminals, and close the day with a Z-report — on screen, PDF or thermal — that reconciles cash, card and khata.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">Check your package’s counter allowance and day-close features. Reconcile shift totals against cash, card and credit sales before closing the day.</p>
                 </div>
 
                 <!-- Fiscal Device local mode -->
@@ -521,7 +521,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Fiscal Device Local Mode</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">For POS IDs on FBR's fiscal-device regime, our Windows Desktop Agent fiscalizes bills through the local IMS service on your counter PC — the route FBR now requires for new registrations.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">If your POS ID uses local IMS reporting, the Windows Desktop Agent connects TaxNest to the IMS service on your counter PC. Confirm the setup with support before going live.</p>
                 </div>
 
                 <!-- Delivery riders -->
@@ -539,7 +539,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Receipt Themes</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Pick the receipt style that fits your shop — layout, logo and formatting options for both 80mm and 58mm thermal printers, with the FBR fiscal block always intact.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">Choose a receipt layout for your 80mm or 58mm thermal printer. Test paper width, alignment and the fiscal details on an accepted receipt.</p>
                 </div>
 
                 <!-- Urdu -->
@@ -557,7 +557,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h18v4H3V3zm2 8h14m-9 4h4m-7 4h10a2 2 0 002-2v-6H5v6a2 2 0 002 2z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Restaurant Orders &amp; Kitchen</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Print kitchen order tickets for held orders on eligible packages. Need table service, a kitchen display or a public QR ordering menu? Compare the PRA product and confirm your required workflow with support before purchase.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">Print kitchen order tickets for held orders on eligible packages. For table service or QR menus, review <a href="/pos" class="font-semibold text-[#0A4D5C] underline">PRA POS for restaurants</a> and confirm your reporting requirements with support.</p>
                 </div>
 
                 <!-- Inventory -->
@@ -575,7 +575,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Product Excel Import / Export</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Bring a whole catalog in from Excel in minutes — barcodes, prices and tax rates intact — and export it back out the same way. Available from the Business plan onwards.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">Check that Excel import and export are included in your package. Review barcodes, prices and tax rates on a small batch before importing your catalogue.</p>
                 </div>
 
                 <!-- Offline billing -->
@@ -583,8 +583,8 @@
                     <div class="w-10 h-10 rounded bg-[#0F6171]/10 flex items-center justify-center mb-5">
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                     </div>
-                    <h4 class="text-lg font-bold text-[#052730] mb-2">Offline Billing with Auto-Sync</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Load shedding doesn't close your counter. Bills keep printing when the internet drops and sync to FBR automatically every couple of minutes once you're back online. Business plan onwards.</p>
+                    <h4 class="text-lg font-bold text-[#052730] mb-2">Offline Billing</h4>
+                    <p class="text-gray-600 text-sm leading-relaxed">On eligible packages, save sales offline at a prepared counter. When the connection returns, sync pending bills and check the submission status of each sale before retrying.</p>
                 </div>
 
                 <!-- Analytics -->
@@ -593,7 +593,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V5a2 2 0 00-2-2H6a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Reports &amp; Analytics</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">Sales and tax reports with PDF export, plus a full analytics dashboard — trends, top products, busiest hours — on the Business plan. Know your shop by the numbers.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">Check the sales reports and analytics rows separately when choosing a plan. Use the reports available to your shop to review sales and tax totals.</p>
                 </div>
 
                 <!-- Mobile app -->
@@ -602,7 +602,7 @@
                         <svg class="w-5 h-5 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
                     </div>
                     <h4 class="text-lg font-bold text-[#052730] mb-2">Android Mobile App</h4>
-                    <p class="text-gray-600 text-sm leading-relaxed">A lightweight Android app puts the full FBR POS in your pocket — check sales from home, bill from a phone at an exhibition stall, and get updates automatically.</p>
+                    <p class="text-gray-600 text-sm leading-relaxed">See <a href="/download" class="font-semibold text-[#0A4D5C] underline">TaxNest downloads</a> for the FBR POS Android app. Confirm device and printer support before using a phone as your till.</p>
                 </div>
             </div>
         </div>
@@ -636,7 +636,7 @@
                     </div>
                     <div class="flex items-baseline justify-between mt-3 px-1 gap-4">
                         <div class="text-sm font-bold text-[#052730] whitespace-nowrap">Products &amp; Excel Import</div>
-                        <div class="text-xs text-gray-500 text-right">Tax rate per product, bulk import from Excel in minutes.</div>
+                        <div class="text-xs text-gray-500 text-right">Check product tax rates and review Excel import options for your plan.</div>
                     </div>
                 </div>
 
@@ -673,36 +673,36 @@
     <section class="py-24 bg-[#FDFBF7] border-b border-gray-200">
         <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="text-center mb-16 fade-in-up">
-                <h2 class="text-3xl font-serif text-[#052730]">Frequently Asked Questions</h2>
+                <h2 class="text-3xl font-serif text-[#052730]">FBR POS questions for retailers</h2>
             </div>
             <div class="space-y-4" x-data="{ open: null }">
                 <div class="bg-white border border-gray-200 fade-in-up">
                     <button type="button" @click="open = (open === 1 ? null : 1)" :aria-expanded="open === 1" aria-controls="fbr-pos-faq-answer-1" class="tn-public-control w-full flex items-center justify-between p-6 text-left hover:bg-gray-50 transition-colors">
-                        <span class="font-bold text-[#052730]">Are bills really submitted to FBR in real time?</span>
+                        <span class="font-bold text-[#052730]">How do I know FBR accepted a retail sale?</span>
                         <span aria-hidden="true" class="tn-disclosure-indicator text-xl font-light" x-text="open === 1 ? '−' : '+'"></span>
                     </button>
-                    <div id="fbr-pos-faq-answer-1" x-show="open === 1" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">Check the saved submission status and fiscal number. School and hospital collection desks with IMS reporting configured can reprint an accepted receipt with its recorded fiscal number and QR.</div>
+                    <div id="fbr-pos-faq-answer-1" x-show="open === 1" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">Open the original sale and check its saved FBR response and fiscal invoice number. For local IMS, check central confirmation separately from local acceptance. If the sale is queued or timed out, verify its status before retrying. If FBR rejected it, check the error and correct the affected details. See the <a href="/product-guide#fbr" class="font-semibold text-[#0A4D5C] underline">retail sales guide</a>.</div>
                 </div>
                 <div class="bg-white border border-gray-200 fade-in-up" style="transition-delay: 50ms;">
                     <button type="button" @click="open = (open === 2 ? null : 2)" :aria-expanded="open === 2" aria-controls="fbr-pos-faq-answer-2" class="tn-public-control w-full flex items-center justify-between p-6 text-left hover:bg-gray-50 transition-colors">
                         <span class="font-bold text-[#052730]">Can I run the whole sale from the keyboard?</span>
                         <span aria-hidden="true" class="tn-disclosure-indicator text-xl font-light" x-text="open === 2 ? '−' : '+'"></span>
                     </button>
-                    <div id="fbr-pos-faq-answer-2" x-show="open === 2" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">Yes. Scan or type in one smart input, adjust quantities, take payment and print, all without touching the mouse. Barcode scanners work out of the box.</div>
+                    <div id="fbr-pos-faq-answer-2" x-show="open === 2" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">Yes. Scan or type the item, change the quantity and record payment using the keyboard. Test your barcode scanner and printer with the till before your first shift.</div>
                 </div>
                 <div class="bg-white border border-gray-200 fade-in-up" style="transition-delay: 100ms;">
                     <button type="button" @click="open = (open === 3 ? null : 3)" :aria-expanded="open === 3" aria-controls="fbr-pos-faq-answer-3" class="tn-public-control w-full flex items-center justify-between p-6 text-left hover:bg-gray-50 transition-colors">
-                        <span class="font-bold text-[#052730]">Do I need to install anything?</span>
+                        <span class="font-bold text-[#052730]">Do I need to install anything at the counter?</span>
                         <span aria-hidden="true" class="tn-disclosure-indicator text-xl font-light" x-text="open === 3 ? '−' : '+'"></span>
                     </button>
-                    <div id="fbr-pos-faq-answer-3" x-show="open === 3" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">No complex server setups. It runs in the browser and installs as a PWA for a full-screen, desktop-like terminal on any PC or tablet. Updates are seamless.</div>
+                    <div id="fbr-pos-faq-answer-3" x-show="open === 3" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">The sales screen runs in a browser. Local IMS reporting also needs the Windows Desktop Agent and the local IMS service on your counter PC. For silent printing, <a href="/contact" class="font-semibold text-[#0A4D5C] underline">ask TaxNest support</a> to confirm the installer and printer settings for your till.</div>
                 </div>
                 <div class="bg-white border border-gray-200 fade-in-up" style="transition-delay: 150ms;">
                     <button type="button" @click="open = (open === 4 ? null : 4)" :aria-expanded="open === 4" aria-controls="fbr-pos-faq-answer-4" class="tn-public-control w-full flex items-center justify-between p-6 text-left hover:bg-gray-50 transition-colors">
-                        <span class="font-bold text-[#052730]">Who controls sensitive actions?</span>
+                        <span class="font-bold text-[#052730]">Does signing up start live FBR reporting?</span>
                         <span aria-hidden="true" class="tn-disclosure-indicator text-xl font-light" x-text="open === 4 ? '−' : '+'"></span>
                     </button>
-                    <div id="fbr-pos-faq-answer-4" x-show="open === 4" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">A strict PIN gates sensitive areas. Cashiers ring up sales; only an authorized manager with the PIN can open the provisional-bill list or view day-end reports.</div>
+                    <div id="fbr-pos-faq-answer-4" x-show="open === 4" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">Signing up alone does not start live FBR reporting. Choose a package and billing period, register your business and confirm account approval. Before reporting live sales, verify your POS ID, reporting setup and permissions with support.</div>
                 </div>
             </div>
         </div>
@@ -712,13 +712,13 @@
     <section class="bg-[#052730] py-24 relative overflow-hidden">
         <div class="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiIGZpbGw9IiNmZmZmZmYiIGZpbGwtb3BhY2l0eT0iMC4wNSIvPjwvc3ZnPg==')]"></div>
         <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10 fade-in-up">
-            <h2 class="text-4xl lg:text-5xl font-serif text-white mb-6">Install the terminal today.</h2>
+            <h2 class="text-4xl lg:text-5xl font-serif text-white mb-6">Choose a package for your shop</h2>
             <p class="text-xl text-white/70 mb-10 font-light max-w-2xl mx-auto">
-                No credit card required. Experience strict, secure FBR compliance immediately.
+                Eligible new accounts get a 72-hour trial of the selected package. Feature limits and fiscal permissions still apply. A paid term starts after full payment is verified.
             </p>
             <div class="flex flex-col sm:flex-row justify-center gap-4">
                 <a href="/fbr-pos/register" class="btn-solid btn-gold px-8 py-4 text-base">
-                    Create Free Account
+                    Create an FBR POS account
                 </a>
             </div>
         </div>

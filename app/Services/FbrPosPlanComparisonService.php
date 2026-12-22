@@ -65,7 +65,7 @@ class FbrPosPlanComparisonService
         'products' => [
             'column' => 'max_products',
             'label'  => 'Products',
-            'hint'   => 'Items in the catalogue. FBR POS keeps a product cap on the lower packages.',
+            'hint'   => 'Active items in your catalogue. Excel import and export are listed separately.',
         ],
     ];
 
@@ -88,7 +88,7 @@ class FbrPosPlanComparisonService
         'offline' => [
             'column' => 'offline_enabled',
             'label'  => 'Offline billing',
-            'hint'   => 'Keep billing when the internet drops; bills submit to FBR once it is back.',
+            'hint'   => 'Save sales at a prepared counter and check pending submissions after reconnecting.',
         ],
         'khata' => [
             'column' => 'khata_enabled',
@@ -135,7 +135,7 @@ class FbrPosPlanComparisonService
      * can never quietly become "not included".
      */
     public const INCLUDED_ROWS = [
-        'fbr_live'      => ['label' => 'Live FBR submission — fiscal invoice number and QR on every receipt'],
+        'fbr_live'      => ['label' => 'FBR submission status and fiscal details for accepted sales with reporting configured'],
         'inventory'     => ['column' => 'inventory_enabled', 'label' => 'Inventory, stock and purchase entry'],
         'riders'        => ['column' => 'riders_enabled',    'label' => 'Delivery riders and rider khata'],
         'hazri'         => ['column' => 'hazri_enabled',     'label' => 'Staff Hazri (attendance) tracking'],

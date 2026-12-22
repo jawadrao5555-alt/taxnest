@@ -38,3 +38,14 @@ test('callback and synchronous glob calls preserve legacy cleanup and path match
   await promisify(rimraf)(path.join(root, '*.tmp'));
   assert.deepEqual(fs.readdirSync(root), ['keep.txt']);
 });
+
+test('the locked Electron builder can save and reopen XML with the patched build-only plist', async t => {
+  const { savePlistFile, parsePlistFile } = require('app-builder-lib/out/util/plist');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'taxnest plist '));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'Sample.plist');
+  const metadata = { name: 'Sample & tools', enabled: true, nested: { flags: [1, 2] } };
+  await savePlistFile(file, metadata);
+  assert.match(fs.readFileSync(file, 'utf8'), /<plist /);
+  assert.deepEqual(await parsePlistFile(file), metadata);
+});

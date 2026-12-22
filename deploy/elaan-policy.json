@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "2b4c593382fc71fc4e0b2851fa04af8f6fb09aab",
-  "reason": "Defer mobile, counter, reporting, fee and Super Admin review announcements. Keep the Digital Invoice draft for owner review. Preserve customer read state and existing receipts. No outlet activation or APK publication. Defer the optional seller numbering notice until owner verification."
+  "base": "5ced330a6e72c07f49b23cba4759815ec3cec888",
+  "reason": "Defer mobile, counter, reporting, fee and Super Admin review announcements. Keep the Digital Invoice draft for owner review. Preserve customer read state and existing receipts. No outlet activation or APK publication. Defer the optional seller numbering notice until owner verification. Internal dependency maintenance only. No new customer notice."
 }

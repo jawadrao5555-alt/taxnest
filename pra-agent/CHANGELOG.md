@@ -1,3 +1,7 @@
+## v1.13.62
+
+- Update the Windows packaging dependency for property lists. Existing pairing, printer settings and billing behavior are unchanged.
+
 ## v1.13.40 (2026-11-27)
 **Windows Agent package for the dual-counter POS update**
 

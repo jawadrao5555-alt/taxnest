@@ -77,7 +77,10 @@ final class ConnectProductionImsTest extends TestCase
         $this->assertDatabaseCount('connect_accepted_usage', 0);
         self::assertTrue(ImsCentralReview::reconcile($ref, $hash, $signature));
         self::assertTrue(ImsCentralReview::reconcile($ref, $hash, $signature));
+        // GET must preserve the saved original and billing evidence, including existing rows.
+        $saved = \Tests\Support\ConnectRecoverySnapshot::capture(ims: true);
         $this->getJson(self::URL.'/recovery', $read)->assertJsonPath('reported', true);
+        $this->assertSame($saved, \Tests\Support\ConnectRecoverySnapshot::capture(ims: true));
         $this->assertDatabaseCount('connect_accepted_usage', 1);
         $this->assertDatabaseHas('connect_accepted_usage', ['inbox_id' => $row->id, 'charge_minor' => 0]);
         $this->assertDatabaseCount('connect_ims_central_reviews', 1);

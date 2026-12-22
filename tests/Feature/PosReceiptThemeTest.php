@@ -569,9 +569,17 @@ class PosReceiptThemeTest extends TestCase
         $fbr = file_get_contents(resource_path('views/fbr-pos/receipt-settings.blade.php'));
         foreach ([$pra, $fbr] as $blade) {
             $this->assertStringContainsString('receipt-theme-cards', $blade);
-            $this->assertStringContainsString('receipt-theme-preview', $blade);
-            $this->assertStringContainsString('rcptThemePicker', $blade);
         }
+        $this->assertStringContainsString('receipt-theme-preview', $fbr);
+        $this->assertStringContainsString('rcptThemePicker', $fbr);
+        $this->assertStringContainsString('PosReceiptThemes::resolve', $pra);
+        $this->assertStringContainsString('pos.partials.receipt-design-options', $pra);
+        $this->assertStringContainsString('pos-print-design-preview.js', $pra);
+        $this->assertStringContainsString('data-paper-view',
+            file_get_contents(resource_path('views/pos/partials/receipt-design-options.blade.php')));
+        $preview = file_get_contents(public_path('js/pos-print-design-preview.js'));
+        $this->assertStringContainsString('[name=rp_receipt_theme]', $preview);
+        $this->assertStringContainsString('observer.observe(input', $preview);
         $cards = file_get_contents(resource_path('views/pos/partials/receipt-theme-cards.blade.php'));
         $this->assertStringContainsString('rp_receipt_theme', $cards);
     }

@@ -24,7 +24,10 @@ async function get(url, fetcher) {
   return response;
 }
 
-function checkManifest(manifest) {
+function checkManifest(manifest, expectedBatch) {
+  if (expectedBatch !== undefined && (typeof expectedBatch !== 'string' || !/^[a-f0-9]{64}$/.test(expectedBatch))) {
+    throw new Error('Expected a lowercase 64-character approved batch ID');
+  }
   const rows = manifest?.artifacts;
   if (!Array.isArray(rows) || rows.length !== apps.size) {
     throw new Error('Expected all seven Android artifacts');
@@ -36,6 +39,14 @@ function checkManifest(manifest) {
       || !Number.isSafeInteger(row.size) || row.size <= 0
       || typeof row.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(row.sha256)) {
       throw new Error('Invalid or duplicate Android artifact in manifest');
+    }
+    if (expectedBatch !== undefined) {
+      const app = apps.get(row.name);
+      const packageName = app === 'caller' || app === 'caller_plus' ? 'callerid' : app;
+      if (row.package !== 'pk.taxnest.' + packageName || !Number.isSafeInteger(row.version_code)
+        || row.version_code < 1 || row.version_code > 2100000000 || !/^\d{1,2}\.\d+\.\d+$/.test(row.version)) {
+        throw new Error('Invalid approved Android identity: ' + row.name);
+      }
     }
     names.add(row.name);
   }
@@ -61,9 +72,9 @@ async function checkBytes(url, row, fetcher, batch) {
   }
 }
 
-export async function verifyPublicAndroid(manifest, fetcher = globalThis.fetch) {
+export async function verifyPublicAndroid(manifest, fetcher = globalThis.fetch, expectedBatch) {
   let fleetBatch;
-  for (const row of checkManifest(manifest)) {
+  for (const row of checkManifest(manifest, expectedBatch)) {
     const app = apps.get(row.name);
     const stable = `${origin}/downloads/${row.name}`;
     const metadata = await (await get(`${origin}/api/app-version?app=${app}`, fetcher)).json();
@@ -80,6 +91,10 @@ export async function verifyPublicAndroid(manifest, fetcher = globalThis.fetch) 
     if (batch === undefined) {
       throw new Error(`Unexpected updater download URL: ${app}`);
     }
+    // Identical APK bytes may be present in more than one published generation.
+    if (expectedBatch !== undefined && batch !== expectedBatch) {
+      throw new Error('Updater does not advertise the approved Android batch: ' + app);
+    }
     if (fleetBatch !== undefined && fleetBatch !== batch) {
       throw new Error(`Unexpected mixed Android publication batches: ${app}`);
     }
@@ -88,9 +103,11 @@ export async function verifyPublicAndroid(manifest, fetcher = globalThis.fetch) 
   }
 }
 
-export async function main([manifestPath], fetcher = globalThis.fetch) {
-  if (!manifestPath) throw new Error('Usage: node scripts/verify-public-android.mjs MANIFEST.json');
-  await verifyPublicAndroid(JSON.parse(await readFile(manifestPath, 'utf8')), fetcher);
+export async function main([manifestPath, flag, batch, ...extra], fetcher = globalThis.fetch) {
+  if (!manifestPath || extra.length || (flag !== undefined && (flag !== '--expected-batch' || !batch))) {
+    throw new Error('Usage: node scripts/verify-public-android.mjs MANIFEST.json [--expected-batch BATCH_ID]');
+  }
+  await verifyPublicAndroid(JSON.parse(await readFile(manifestPath, 'utf8')), fetcher, batch);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

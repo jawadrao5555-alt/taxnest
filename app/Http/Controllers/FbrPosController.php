@@ -6474,10 +6474,12 @@ class FbrPosController extends Controller
 
     private function fbrSalesExportScope(Request $request, \Carbon\Carbon $from, \Carbon\Carbon $to, ?FbrReportArchiveScope $archiveScope = null): \Illuminate\Database\Eloquent\Builder
     {
-        $q = FbrPosTransaction::where('company_id', $archiveScope?->companyId ?? app('currentCompanyId'))
+        $companyId = $archiveScope?->companyId ?? app('currentCompanyId');
+        $q = FbrPosTransaction::where('company_id', $companyId)
             ->where('created_at', '>=', $from)
             ->where('created_at', '<', $to->copy()->addDay()->startOfDay())
-            ->with('creator:id,name');
+            // Historical creator IDs may point outside the invoice tenant. Keep the sale and omit that name.
+            ->with(['creator' => static fn ($creator) => $creator->select('id', 'name')->where('company_id', $companyId)]);
         if ($archiveScope !== null) {
             $archiveScope->apply($q);
             return $q;

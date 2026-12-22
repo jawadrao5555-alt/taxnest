@@ -1,13 +1,10 @@
 <x-pos-layout>
 <div class="max-w-3xl lg:max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-    @include('connect-developer.receipt-brand-settings-link', ['panel' => 'pos'])
     <a href="{{ route('pos.customize') }}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-purple-600 dark:hover:text-purple-400 transition mb-3">
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
         {{ __('pos.back_to_customize') }}
     </a>
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-2">{{ __('pos.receipt_display_options') }}</h1>
-    <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">{!! __('pos.receipt_display_sub_html', ['own' => '<span class="font-semibold text-gray-700 dark:text-gray-200">' . e(__('pos.own_word')) . '</span>']) !!}</p>
-
     @if(session('success'))
     <div class="mb-4 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 text-sm border border-emerald-200 dark:border-emerald-800">{{ session('success') }}</div>
     @endif
@@ -21,88 +18,72 @@
         </ul>
     </div>
     @endif
-
-    @include('pos.partials.saved-print-summary')
-
-    {{-- Owner (Jul 2026): PRA and Local receipts each get a FULL independent display
-         set. PRA set = legacy invoice_display_prefs['pos'] + pos_receipt_show_tax
-         column; Local set = invoice_display_prefs['pos_local'] (mirrors PRA until
-         first customized). Both tab panels stay in the DOM (x-show) so ONE save
-         submits BOTH sets. Paper size stays global (it's the printer, not the bill). --}}
+@if(request('section') === 'delivery')
+    <h2 class="text-lg font-bold my-4">Rider and delivery</h2>
+    <form action="{{ route('pos.receipt-settings') }}" method="POST" class="space-y-4 mb-6">
+        @csrf
+        <input type="hidden" name="print_section" value="delivery">
+        {{-- Delivery receipt default is shared by every counter in this shop.
+             The sale screen still lets a cashier change the choice for one bill. --}}
+        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5 flex items-center justify-between gap-4">
+            <div>
+                <h3 class="text-sm font-semibold text-gray-900 dark:text-white">🚚 {{ __('pos.delivery_receipt_default_label') }}</h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.delivery_receipt_default_hint') }}</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                <input type="hidden" name="rp_delivery_receipt_present" value="1">
+                <input type="hidden" name="rp_delivery_receipt_on_assign" value="0">
+                <input type="checkbox" name="rp_delivery_receipt_on_assign" value="1" {{ ($company->delivery_receipt_print_on_assign ?? false) ? 'checked' : '' }} class="sr-only peer">
+                <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-purple-300 dark:peer-focus:ring-purple-800 rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-500 peer-checked:bg-purple-600"></div>
+            </label>
+        </div>
+        <button class="rounded-lg bg-purple-700 text-white p-3" type="submit">Save delivery printing</button>
+    </form>
+        @include('pos.partials.rider-bill-preview-settings', ['company' => $company])
+    <a class="block mt-5 underline" href="{{ route('pos.receipt-settings') }}">Receipt and KOT designs</a>
+@else
+    @include('pos.partials.receipt-studio-style')
     @php
         $rp = $company->posReceiptPrefs('pra');
         $lp = $company->posReceiptPrefs('local');
         $ps = $company->posReceiptStyle();
-        // Receipt Themes + live preview (Task 712): Alpine state shared by the
-        // form (tab switcher + theme cards) AND the sticky preview aside — so
-        // x-data moves from the <form> to the wrapper div below. Config is
-        // UTF-8-safe encoded (footer text is user content; a bad byte must
-        // never kill the whole page's Alpine scope — see replit.md pitfalls).
-        $rcptThemeCfg = json_encode([
-            'typography' => \App\Support\PosReceiptTypography::from($company->invoice_display_prefs['pos_style'] ?? []),
-            'theme'  => \App\Support\PosReceiptThemes::resolve($ps),
-            'themes' => \App\Support\PosReceiptThemes::clientMap(),
-            'mode'   => 'pra',
-            'live'   => true,
-            'formId' => 'rcptSettingsForm',
-            'paper'  => ($company->receipt_printer_size ?? '80mm') === '58mm' ? '58mm' : '80mm',
-            'prefs'  => [
-                'address' => (bool) $rp['show_address'],
-                'ntn' => (bool) $rp['show_ntn'],
-                'email' => (bool) $rp['show_email'],
-                'phone' => (bool) $rp['show_mobile'],
-                'cashier' => (bool) $rp['show_cashier'],
-                'bizname' => (bool) ($rp['show_business_name'] ?? true),
-                'devby' => (bool) ($rp['show_developed_by'] ?? true),
-                'footer' => (bool) $rp['show_footer'],
-                'footerText' => (string) ($rp['footer_text'] ?? ''),
-                'tax' => (bool) $rp['show_tax'],
-                'logo' => (bool) ($ps['show_logo'] ?? true),
-                'logoFinalsOnly' => (bool) ($ps['logo_finals_only'] ?? false),
-                'menuQr' => (bool) ($ps['show_menu_qr'] ?? true),
-                'orderMatch' => in_array($company->order_match_style ?? 'off', ['off', 'token', 'code'], true) ? ($company->order_match_style ?? 'off') : 'off',
-                // show_verify_line (Aug 2026): drives the preview partial's QR caption.
-                'verifyLine' => (bool) ($rp['show_verify_line'] ?? true),
-            ],
-        ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
     @endphp
-    {{-- NOTE: x-data attribute MUST be single-quoted — the config JSON's structural
-         double quotes would terminate a double-quoted attribute (JSON_HEX_APOS
-         escapes any apostrophes inside string values). --}}
-    <div class="lg:grid lg:grid-cols-5 lg:gap-6 lg:items-start" x-data='rcptThemePicker({!! $rcptThemeCfg !!})'>
-    <form method="POST" action="{{ route('pos.receipt-settings') }}" class="space-y-6 lg:col-span-3" id="rcptSettingsForm">
+    <form method="POST" action="{{ route('pos.receipt-settings') }}" id="rcptSettingsForm"
+          x-data="{tab:'pra', theme:'{{ \App\Support\PosReceiptThemes::resolve($ps) }}'}">
         @csrf
-        {{-- Marker: tells the handler this form was freshly rendered, so it may safely
-             write checkbox-based pos_style keys (show_logo, logo_finals_only,
-             show_menu_qr, pdf_paper). A stale cached form that lacks this marker
-             leaves those keys untouched — mirrors rp_verify_present on the FBR page. --}}
+        <input type="hidden" name="print_section" value="designer">
+        @include('pos.partials.receipt-design-options')
+        <details class="rd-more" data-receipt-advanced>
+            <summary>{{ __('pos.receipt_advanced_settings') }}</summary>
+            <details data-for-kind="receipt" data-type-panel>
+                <summary>Font, item spacing and receipt theme</summary>
+        @php $typography = \App\Support\PosReceiptTypography::from($company->invoice_display_prefs['pos_style'] ?? []); @endphp
+        <section class="p-5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 space-y-3">
+            <input type="hidden" name="rp_typography_present" value="1">
+            <label class="block text-sm font-semibold">{{ __('pos.receipt_font_family') }}
+                <select name="rp_font_family" class="w-full rounded-lg dark:bg-gray-800 dark:text-white">
+                    @foreach(['legacy' => __('pos.receipt_text_current'), 'sans' => 'Arial', 'mono' => 'Courier New'] as $key => $label)
+                    <option value="{{ $key }}" @selected($typography['font_family'] === $key)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label class="block text-sm font-semibold">{{ __('pos.receipt_item_text') }}
+                <select name="rp_item_text" class="w-full rounded-lg dark:bg-gray-800 dark:text-white">
+                    @foreach(['legacy' => __('pos.receipt_text_current'), 'compact' => __('pos.receipt_text_compact'), 'large' => __('pos.receipt_text_large')] as $key => $label)
+                    <option value="{{ $key }}" @selected($typography['item_text'] === $key)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="rp_wide_names" value="1" @checked($typography['wide_names'])>{{ __('pos.receipt_wide_names') }}</label>
+        </section>
+        @include('pos.partials.receipt-theme-cards', ['accent' => 'purple'])
+            </details>
+            <details data-for-kind="receipt">
+                <summary>Logo, business details and footer</summary>
         <input type="hidden" name="rp_pos_style_present" value="1">
-        {{-- Task 1377: same idea, one marker per DISPLAY SET. Each block is a
-             wholesale rewrite from checkbox presence, so a stale cached copy of
-             this page (it used to be runtime-cached by the service worker) wiped
-             every toggle it did not carry — that is how a company's whole Local
-             set went false and its local bills stopped printing the tax line.
-             No marker + no fields of that set = leave the stored set untouched. --}}
         <input type="hidden" name="rp_present" value="1">
         <input type="hidden" name="lp_present" value="1">
-
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md overflow-hidden">
-            {{-- Tab switcher --}}
-            <div class="flex border-b border-gray-200 dark:border-gray-700">
-                <button type="button" data-receipt-tab="pra" @click="tab = 'pra'"
-                    :class="tab === 'pra' ? 'bg-purple-600 text-white' : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'"
-                    class="flex-1 px-4 py-3 text-sm font-semibold transition flex items-center justify-center gap-2">
-                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-                    {{ __('pos.pra_receipt') }}
-                </button>
-                <button type="button" data-receipt-tab="local" @click="tab = 'local'"
-                    :class="tab === 'local' ? 'bg-purple-600 text-white' : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'"
-                    class="flex-1 px-4 py-3 text-sm font-semibold transition flex items-center justify-center gap-2">
-                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2a2 2 0 012-2h2a2 2 0 012 2v2m-6 4h6a2 2 0 002-2V7a2 2 0 00-2-2H9a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                    {{ __('pos.local_receipt') }}
-                </button>
-            </div>
-
             {{-- ============ PRA (fiscal) receipt panel ============ --}}
             <div x-show="tab === 'pra'" class="p-6">
                 <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">{!! __('pos.pra_panel_note_html', ['reported' => '<span class="font-semibold">' . e(__('pos.reported_to_pra')) . '</span>', 'series' => '<span class="font-mono">POS-</span>']) !!}</p>
@@ -224,22 +205,62 @@
                 </div>
             </div>
         </div>
+        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-6 space-y-4"
+             x-data="{ showLogo: {{ ($ps['show_logo'] ?? true) ? 'true' : 'false' }} }">
+            <h3 class="text-sm font-bold text-gray-900 dark:text-white">🖼️ {{ __('pos.receipt_content_section') }} <span class="text-xs font-normal text-gray-500 dark:text-gray-400">{{ __('pos.receipt_content_sub') }}</span></h3>
 
-        {{-- Paper size is GLOBAL — it's a printer property, not a bill-type setting. --}}
-        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-6">
-            <label class="block text-sm font-medium text-gray-800 dark:text-gray-200 mb-2">🖨️ {{ __('pos.receipt_paper_size') }} <span class="text-xs font-normal text-gray-500 dark:text-gray-400">{{ __('pos.applies_both_receipt_types') }}</span></label>
-            <select name="rp_printer_size" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 text-sm focus:border-purple-500 focus:ring-purple-500">
-                <option value="80mm" {{ ($company->receipt_printer_size ?? '80mm') === '80mm' ? 'selected' : '' }}>{{ __('pos.paper_80mm') }}</option>
-                <option value="58mm" {{ ($company->receipt_printer_size ?? '80mm') === '58mm' ? 'selected' : '' }}>{{ __('pos.paper_58mm') }}</option>
-            </select>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ __('pos.paper_size_hint') }}</p>
+            {{-- ── Logo ── --}}
+            <div>
+                <label class="flex items-start gap-2.5 cursor-pointer p-3 rounded-lg border {{ ($ps['show_logo'] ?? true) ? 'border-purple-400 bg-purple-50/40 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700' }} transition"
+                       :class="showLogo ? 'border-purple-400 bg-purple-50/40 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700'">
+                    <input type="checkbox" name="rp_show_logo" value="1"
+                           {{ ($ps['show_logo'] ?? true) ? 'checked' : '' }}
+                           x-model="showLogo"
+                           class="mt-0.5 rounded border-gray-300 text-purple-600 focus:ring-purple-500 w-4 h-4">
+                    <span class="flex-1 min-w-0">
+                        <span class="block text-sm font-bold text-gray-900 dark:text-white">{{ __('pos.show_logo_label') }}</span>
+                        <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.show_logo_hint') }}</span>
+                    </span>
+                </label>
+
+                {{-- Sub-option: sirf final bill par (logo_finals_only). Visible + enabled
+                     only when the Logo master tick is ON. Disabled visually when off. --}}
+                <div x-show="showLogo" x-transition class="mt-2 ml-6 pl-3 border-l-2 border-purple-200 dark:border-purple-800">
+                    <label class="flex items-start gap-2.5 cursor-pointer p-2.5 rounded-lg border {{ ($ps['logo_finals_only'] ?? false) ? 'border-purple-300 bg-purple-50/30 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700' }} transition">
+                        <input type="checkbox" name="rp_logo_finals_only" value="1"
+                               {{ ($ps['logo_finals_only'] ?? false) ? 'checked' : '' }}
+                               class="mt-0.5 rounded border-gray-300 text-purple-600 focus:ring-purple-500 w-4 h-4">
+                        <span class="flex-1 min-w-0">
+                            <span class="block text-sm font-semibold text-gray-800 dark:text-gray-200">{{ __('pos.logo_on_final_only') }}</span>
+                            <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.logo_finals_only_hint') }}</span>
+                        </span>
+                    </label>
+                </div>
+            </div>
+
+            {{-- ── Menu QR ── --}}
+            <label class="flex items-start gap-2.5 cursor-pointer p-3 rounded-lg border {{ ($ps['show_menu_qr'] ?? true) ? 'border-purple-400 bg-purple-50/40 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700' }} transition">
+                <input type="checkbox" name="rp_show_menu_qr" value="1"
+                       {{ ($ps['show_menu_qr'] ?? true) ? 'checked' : '' }}
+                       class="mt-0.5 rounded border-gray-300 text-purple-600 focus:ring-purple-500 w-4 h-4">
+                <span class="flex-1 min-w-0">
+                    <span class="block text-sm font-bold text-gray-900 dark:text-white">{{ __('pos.show_menu_qr_label') }}</span>
+                    <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.show_menu_qr_hint') }}</span>
+                </span>
+            </label>
         </div>
-
-        {{-- Print Position + Left Margin (Pizza Master, 11 Aug 2026): ab receipts ke
-             APNE columns hain (receipt_align_center / receipt_left_margin_mm) — KOT
-             se alag, taake ek printer theek karne par doosre ki parchi na kat jaye.
-             NULL = purane shared kot_* par fallback (purani shops jaisi thi waisi).
-             KOT ki apni position neeche "KOT Print Style" card mein hai. --}}
+        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-6">
+            @php $pdfPaperPref = ($company->invoice_display_prefs['pos_style']['pdf_paper'] ?? 'thermal') === 'a4' ? 'a4' : 'thermal'; @endphp
+            <label class="block text-sm font-medium text-gray-800 dark:text-gray-200 mb-2">📄 {{ __('pos.pdf_download_paper') }} <span class="text-xs font-normal text-gray-500 dark:text-gray-400">{{ __('pos.pdf_paper_scope') }}</span></label>
+            <select name="rp_pdf_paper" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 text-sm focus:border-purple-500 focus:ring-purple-500">
+                <option value="thermal" {{ $pdfPaperPref === 'thermal' ? 'selected' : '' }}>{{ __('pos.pdf_paper_thermal') }}</option>
+                <option value="a4" {{ $pdfPaperPref === 'a4' ? 'selected' : '' }}>{{ __('pos.pdf_paper_a4') }}</option>
+            </select>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ __('pos.pdf_paper_hint') }}</p>
+        </div>
+            </details>
+            <details data-for-kind="receipt">
+                <summary>Receipt alignment and margin</summary>
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-6">
             @php
                 $rpAlignVal = (bool) ($company->receipt_align_center ?? $company->kot_align_center ?? false);
@@ -262,49 +283,9 @@
                 </div>
             </div>
         </div>
-
-        {{-- Dine-in FINAL bill auto-print (Pizza Master, 11 Aug 2026 — owner-approved
-             for ALL PRA POS): proof bill table par pehle diya ja chuka hota hai,
-             final ka auto-print kaghaz zaya karta tha. Sirf restaurant-mode shops
-             ko dikhta hai (retail par dine-in hota hi nahi). --}}
-        @if($company->restaurant_mode ?? false)
-        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5 flex items-center justify-between">
-            <div>
-                <h3 class="text-sm font-semibold text-gray-900 dark:text-white">🍽️ {{ __('pos.dinein_autoprint_label') }}</h3>
-                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.dinein_autoprint_hint') }}</p>
-            </div>
-            <label class="relative inline-flex items-center cursor-pointer">
-                <input type="hidden" name="rp_dinein_autoprint" value="0">
-                <input type="checkbox" name="rp_dinein_autoprint" value="1" {{ ($company->print_on_pay_dinein ?? true) ? 'checked' : '' }} class="sr-only peer">
-                <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-purple-300 dark:peer-focus:ring-purple-800 rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-500 peer-checked:bg-purple-600"></div>
-            </label>
-        </div>
-        @endif
-
-        {{-- Delivery receipt default is shared by every counter in this shop.
-             The sale screen still lets a cashier change the choice for one bill. --}}
-        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5 flex items-center justify-between gap-4">
-            <div>
-                <h3 class="text-sm font-semibold text-gray-900 dark:text-white">🚚 {{ __('pos.delivery_receipt_default_label') }}</h3>
-                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.delivery_receipt_default_hint') }}</p>
-            </div>
-            <label class="relative inline-flex items-center cursor-pointer shrink-0">
-                <input type="hidden" name="rp_delivery_receipt_present" value="1">
-                <input type="hidden" name="rp_delivery_receipt_on_assign" value="0">
-                <input type="checkbox" name="rp_delivery_receipt_on_assign" value="1" {{ ($company->delivery_receipt_print_on_assign ?? false) ? 'checked' : '' }} class="sr-only peer">
-                <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-purple-300 dark:peer-focus:ring-purple-800 rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-500 peer-checked:bg-purple-600"></div>
-            </label>
-        </div>
-        @include('pos.partials.rider-bill-preview-settings', ['company' => $company])
-
-        {{-- KOT Print Style (Aug 2026): same toggles as Kitchen Settings — exposed
-             here too so shops without the kitchen module can control their KOT layout.
-             Uses rp_kot_* prefix; PosController saves them to the same company columns. --}}
-        {{-- KOT theme cards (Task 716): the old Compact toggle + align select are
-             replaced by named preset cards mapping onto the SAME kot_compact /
-             kot_align_center columns via App\Support\PosKotThemes (no template
-             fork; kitchen-settings keeps writing the raw columns — last save
-             wins, and resolve() pre-selects the right card either way). --}}
+            </details>
+            <details data-for-kind="kot" hidden>
+                <summary>Kitchen text, spacing, barcode and margin</summary>
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md"
              {{-- Task 757: pass the RAW nullable align — NULL now resolves to 'khula'
                   (left, matching actual print behaviour). Never `?? false` it
@@ -317,7 +298,7 @@
             <div class="p-5 border-b border-gray-200 dark:border-gray-700">
                 <label class="block text-sm font-semibold text-gray-900 dark:text-white mb-0.5">{{ __('pos.kot_theme_pick') }}</label>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">{{ __('pos.kot_theme_pick_hint') }}</p>
-                <input type="hidden" name="rp_kot_theme" :value="kotTheme">
+                <input type="hidden" name="rp_kot_theme" value="{{ \App\Support\PosKotThemes::resolve(['compact' => $company->kot_compact ?? false, 'align' => $company->kot_align_center]) }}" :value="kotTheme">
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     @foreach(\App\Support\PosKotThemes::THEMES as $ktKey => $ktDef)
                     <button type="button" @click="kotTheme = '{{ $ktKey }}'"
@@ -387,19 +368,23 @@
                     </label>
                 </div>
                 @endforeach
-                {{-- KOT ki APNI print position (Pizza Master, 11 Aug 2026): receipts
-                     wale margin se bilkul alag — kitchen-settings wale hi kot_*
-                     columns likhta hai (aakhri save jeet-ti hai). Task 716: left/center
-                     ab upar wale theme cards se aata hai; yahan sirf fine-tune margin. --}}
-
+                <div class="p-5">
+                    <label class="block text-sm font-semibold text-gray-900 dark:text-white mb-0.5">📐 {{ __('pos.kot_print_position') }}</label>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">{{ __('pos.kot_print_position_hint') }}</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1">{{ __('pos.left_margin_mm') }}</label>
+                            <input type="number" name="rp_kot_left_margin_mm" min="0" max="30" step="1" value="{{ (int) ($company->kot_left_margin_mm ?? 0) }}"
+                                   class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 text-sm focus:border-purple-500 focus:ring-purple-500">
+                            <p class="text-[11px] text-gray-400 mt-1">{{ __('pos.left_margin_mm_hint') }}</p>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
-
-        {{-- Order Matching (owner request 06 Aug 2026, customer voice notes): the
-             sale receipt and the kitchen KOT carried DIFFERENT numbers (L-107 vs
-             ORD-…), so counter staff couldn't pair a ready order with a bill.
-             Per-company choice: Daily Token (easy to call out) or Unique Code
-             (random — outsiders can't trace daily order volume). --}}
+            </details>
+            <details data-numbering>
+                <summary>Order matching and bill numbers</summary>
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-6">
             @php $omPref = in_array($company->order_match_style ?? 'off', ['off','token','code'], true) ? ($company->order_match_style ?? 'off') : 'off'; @endphp
             <label class="block text-sm font-medium text-gray-800 dark:text-gray-200 mb-1">🔢 {{ __('pos.order_match_title') }} <span class="text-xs font-normal text-gray-500 dark:text-gray-400">{{ __('pos.order_match_scope') }}</span></label>
@@ -457,161 +442,22 @@
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">{{ __('pos.number_style_hint') }}</p>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ __('pos.number_style_daily_hint') }} <x-new-badge feature="local_daily_number" class="ml-1" /></p>
         </div>
-
-        {{-- PDF Download Paper (customer video Jul 2026): downloaded PDFs printed on
-             regular office printers came out shifted to the right edge and clipped —
-             PDF viewers center the narrow thermal page on the driver's A4 canvas. --}}
-        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-6">
-            @php $pdfPaperPref = ($company->invoice_display_prefs['pos_style']['pdf_paper'] ?? 'thermal') === 'a4' ? 'a4' : 'thermal'; @endphp
-            <label class="block text-sm font-medium text-gray-800 dark:text-gray-200 mb-2">📄 {{ __('pos.pdf_download_paper') }} <span class="text-xs font-normal text-gray-500 dark:text-gray-400">{{ __('pos.pdf_paper_scope') }}</span></label>
-            <select name="rp_pdf_paper" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 text-sm focus:border-purple-500 focus:ring-purple-500">
-                <option value="thermal" {{ $pdfPaperPref === 'thermal' ? 'selected' : '' }}>{{ __('pos.pdf_paper_thermal') }}</option>
-                <option value="a4" {{ $pdfPaperPref === 'a4' ? 'selected' : '' }}>{{ __('pos.pdf_paper_a4') }}</option>
-            </select>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ __('pos.pdf_paper_hint') }}</p>
-        </div>
-
-        {{-- Receipt Content Checklist (Task #292): simple on/off per optional element.
-             Global (like paper size) — applies to both PRA and Local receipts.
-             Tick = prints, untick = NEVER prints on ANY receipt path. --}}
-        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-6 space-y-4"
-             x-data="{ showLogo: {{ ($ps['show_logo'] ?? true) ? 'true' : 'false' }} }">
-            <h3 class="text-sm font-bold text-gray-900 dark:text-white">🖼️ {{ __('pos.receipt_content_section') }} <span class="text-xs font-normal text-gray-500 dark:text-gray-400">{{ __('pos.receipt_content_sub') }}</span></h3>
-
-            {{-- ── Logo ── --}}
-            <div>
-                <label class="flex items-start gap-2.5 cursor-pointer p-3 rounded-lg border {{ ($ps['show_logo'] ?? true) ? 'border-purple-400 bg-purple-50/40 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700' }} transition"
-                       :class="showLogo ? 'border-purple-400 bg-purple-50/40 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700'">
-                    <input type="checkbox" name="rp_show_logo" value="1"
-                           {{ ($ps['show_logo'] ?? true) ? 'checked' : '' }}
-                           x-model="showLogo"
-                           class="mt-0.5 rounded border-gray-300 text-purple-600 focus:ring-purple-500 w-4 h-4">
-                    <span class="flex-1 min-w-0">
-                        <span class="block text-sm font-bold text-gray-900 dark:text-white">{{ __('pos.show_logo_label') }}</span>
-                        <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.show_logo_hint') }}</span>
-                    </span>
-                </label>
-
-                {{-- Sub-option: sirf final bill par (logo_finals_only). Visible + enabled
-                     only when the Logo master tick is ON. Disabled visually when off. --}}
-                <div x-show="showLogo" x-transition class="mt-2 ml-6 pl-3 border-l-2 border-purple-200 dark:border-purple-800">
-                    <label class="flex items-start gap-2.5 cursor-pointer p-2.5 rounded-lg border {{ ($ps['logo_finals_only'] ?? false) ? 'border-purple-300 bg-purple-50/30 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700' }} transition">
-                        <input type="checkbox" name="rp_logo_finals_only" value="1"
-                               {{ ($ps['logo_finals_only'] ?? false) ? 'checked' : '' }}
-                               class="mt-0.5 rounded border-gray-300 text-purple-600 focus:ring-purple-500 w-4 h-4">
-                        <span class="flex-1 min-w-0">
-                            <span class="block text-sm font-semibold text-gray-800 dark:text-gray-200">{{ __('pos.logo_on_final_only') }}</span>
-                            <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.logo_finals_only_hint') }}</span>
-                        </span>
-                    </label>
-                </div>
-            </div>
-
-            {{-- ── Menu QR ── --}}
-            <label class="flex items-start gap-2.5 cursor-pointer p-3 rounded-lg border {{ ($ps['show_menu_qr'] ?? true) ? 'border-purple-400 bg-purple-50/40 dark:bg-purple-900/10' : 'border-gray-200 dark:border-gray-700' }} transition">
-                <input type="checkbox" name="rp_show_menu_qr" value="1"
-                       {{ ($ps['show_menu_qr'] ?? true) ? 'checked' : '' }}
-                       class="mt-0.5 rounded border-gray-300 text-purple-600 focus:ring-purple-500 w-4 h-4">
-                <span class="flex-1 min-w-0">
-                    <span class="block text-sm font-bold text-gray-900 dark:text-white">{{ __('pos.show_menu_qr_label') }}</span>
-                    <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.show_menu_qr_hint') }}</span>
-                </span>
-            </label>
-        </div>
-
-        {{-- Receipt Theme (Task 712): named bundles over the same pos_style
-             bold/logo keys the old bold-toggle + logo-select (rp_style_bold /
-             rp_logo_style) wrote — the save path still accepts those legacy
-             fields from old cached forms. GLOBAL like paper size — applies to
-             both PRA and Local receipts. Cards + live preview aside share the
-             wrapper's rcptThemePicker() Alpine scope. --}}
-        @php $typography = \App\Support\PosReceiptTypography::from($company->invoice_display_prefs['pos_style'] ?? []); @endphp
-        <section class="p-5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 space-y-3">
-            <input type="hidden" name="rp_typography_present" value="1">
-            <label class="block text-sm font-semibold">{{ __('pos.receipt_font_family') }}
-                <select name="rp_font_family" class="w-full rounded-lg dark:bg-gray-800 dark:text-white">
-                    @foreach(['legacy' => __('pos.receipt_text_current'), 'sans' => 'Arial', 'mono' => 'Courier New'] as $key => $label)
-                    <option value="{{ $key }}" @selected($typography['font_family'] === $key)>{{ $label }}</option>
-                    @endforeach
-                </select>
-            </label>
-            <label class="block text-sm font-semibold">{{ __('pos.receipt_item_text') }}
-                <select name="rp_item_text" class="w-full rounded-lg dark:bg-gray-800 dark:text-white">
-                    @foreach(['legacy' => __('pos.receipt_text_current'), 'compact' => __('pos.receipt_text_compact'), 'large' => __('pos.receipt_text_large')] as $key => $label)
-                    <option value="{{ $key }}" @selected($typography['item_text'] === $key)>{{ $label }}</option>
-                    @endforeach
-                </select>
-            </label>
-            <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="rp_wide_names" value="1" @checked($typography['wide_names'])>{{ __('pos.receipt_wide_names') }}</label>
-        </section>
-        @include('pos.partials.receipt-theme-cards', ['accent' => 'purple'])
-        @include('pos.partials.receipt-design-options')
-
-        {{-- Keep all inputs enabled and submitted: opening Advanced is never a
-             prerequisite for preserving an existing company's preferences. --}}
-        <details data-receipt-advanced class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4">
-            <summary class="cursor-pointer text-sm font-semibold text-gray-800 dark:text-gray-200">{{ __('pos.receipt_advanced_settings') }}</summary>
-            <p class="mt-2 mb-4 text-xs text-gray-500 dark:text-gray-400">{{ __('pos.receipt_advanced_hint') }}</p>
+            </details>
+            <div data-for-kind="receipt">
         @include('pos.partials.receipt-optional-controls', ['stream' => 'pra', 'separateDesigns' => true])
         @include('pos.partials.receipt-optional-controls', ['stream' => 'local', 'separateDesigns' => true])
-                <div class="p-5">
-                    <label class="block text-sm font-semibold text-gray-900 dark:text-white mb-0.5">📐 {{ __('pos.kot_print_position') }}</label>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">{{ __('pos.kot_print_position_hint') }}</p>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1">{{ __('pos.left_margin_mm') }}</label>
-                            <input type="number" name="rp_kot_left_margin_mm" min="0" max="30" step="1" value="{{ (int) ($company->kot_left_margin_mm ?? 0) }}"
-                                   class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 text-sm focus:border-purple-500 focus:ring-purple-500">
-                            <p class="text-[11px] text-gray-400 mt-1">{{ __('pos.left_margin_mm_hint') }}</p>
-                        </div>
-                    </div>
-                </div>
+            </div>
         </details>
-
-        {{-- Live preview on small screens (the lg aside is hidden there) --}}
-        <div class="lg:hidden">
-            @include('pos.partials.receipt-theme-preview', ['company' => $company, 'mode' => 'pra'])
-        </div>
-
-        <div class="flex items-center justify-between gap-3">
-            <a href="{{ route('pos.customize') }}" class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
-                {{ __('pos.back_to_customize') }}
-            </a>
-            <button type="submit" class="px-8 py-2.5 bg-purple-600 text-white text-sm font-semibold rounded-lg hover:bg-purple-700 transition shadow-sm">
-                {{ __('pos.save_receipt_settings') }}
-            </button>
-        </div>
     </form>
-
-    {{-- Sticky live preview (desktop) — updates instantly on theme select AND
-         on every print toggle above, before save (Task 712). --}}
-    <div class="hidden lg:block lg:col-span-2 lg:sticky lg:top-4">
-        @include('pos.partials.receipt-theme-preview', ['company' => $company, 'mode' => 'pra'])
-    </div>
-    </div>
-
-    {{-- Direct Print guide (owner request Jul 2026): browsers ALWAYS show a print
-         dialog from JavaScript — the ONLY reliable no-dialog path is the browser's
-         own kiosk-printing mode. This card teaches the one-time shortcut setup;
-         paired with the sale screen's Auto-Print toggle the receipt then prints
-         instantly with zero clicks. Informational only — no server state. --}}
-    <details data-printer-support class="mt-6 bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 p-6 shadow-sm">
-        <summary class="cursor-pointer text-base font-bold text-gray-900 dark:text-white">{{ __('pos.receipt_printer_support') }}</summary>
-        <p class="text-sm text-gray-600 dark:text-gray-300 mt-2">
-            {!! __('pos.direct_print_intro_html', ['instantly' => '<span class="font-semibold">' . e(__('pos.direct_print_instantly')) . '</span>']) !!}
-        </p>
-        <ol class="list-decimal list-inside text-sm text-gray-700 dark:text-gray-200 mt-3 space-y-2">
-            <li>{!! __('pos.direct_print_step1_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step1_bold')) . '</span>']) !!}</li>
-            <li>{!! __('pos.direct_print_step2_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step2_bold')) . '</span>']) !!}
-                <code class="block mt-1.5 mb-1 px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-[12px] text-gray-800 dark:text-gray-100 select-all overflow-x-auto">"C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk-printing</code>
-                {!! __('pos.direct_print_step2_tail_html', ['name' => '<span class="font-semibold">"POS Direct Print"</span>', 'edge' => '<code class="text-[11px]">msedge.exe</code>', 'flag' => '<code class="text-[11px]">--kiosk-printing</code>']) !!}
-            </li>
-            <li>{!! __('pos.direct_print_step3_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step3_bold')) . '</span>']) !!}</li>
-            <li>{!! __('pos.direct_print_step4_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step4_bold')) . '</span>']) !!}</li>
-        </ol>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-3">{{ __('pos.direct_print_note') }}</p>
+    <nav class="flex gap-4 flex-wrap mt-5 text-sm font-semibold underline" aria-label="Related settings">
+        <a href="{{ route('pos.printer-settings') }}">{{ __('pos.printer_settings') }}</a>
+        <a href="{{ route('pos.receipt-settings', ['section' => 'delivery']) }}">Rider and delivery</a>
+        @include('connect-developer.receipt-brand-settings-link', ['panel' => 'pos'])
+    </nav>
+    <details class="mt-4 text-sm"><summary class="cursor-pointer">Saved print settings</summary>
+    @include('pos.partials.saved-print-summary')
     </details>
+    <script src="/js/pos-print-design-preview.js?v=20261031-b03-inline2" defer></script>
+@endif
 </div>
-<script src="/js/pos-print-design-preview.js?v=20261031-b03" defer></script>
 </x-pos-layout>

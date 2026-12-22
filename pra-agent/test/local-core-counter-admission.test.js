@@ -113,8 +113,9 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     counterCtx.console=console;
     counterCtx.navigator={onLine:true};
     const names=['_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
-        'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable'];
-    const pos=vm.runInNewContext('({'+names.map(name => method(name, roll)).join('\n')+'})',counterCtx);
+        'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable','processPayment','setOrderType','openTablePicker','_autoSyncTick','loadFailedBills','tableStatusErrorMessage'];
+    const indicators=blade.match(/        get syncStatus\(\) \{[\s\S]*?get connectionLabel\(\) \{[\s\S]*?\n        \},/)[0];
+    const pos=vm.runInNewContext('({'+indicators+names.map(name => method(name, roll)).join('\n')+'})',counterCtx);
     const notes=[];
     const no=()=>false, noop=()=>{};
     let seq=0;
@@ -128,9 +129,62 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
         _clampHeldCursor:noop,autoPrintEnabled:true,r2:x=>Math.round(x*100)/100,fetchWithTimeout:blackhole,queueOfflineBill:blackhole});
     Object.assign(pos,{_tableRequestSerial:0,tableFloors:[],kitchenSettings:{dine_in_auto_kot:false},
         tablePickerFlat(){return this.tableFloors.flatMap(f=>f.tables);}});
-    await pos.loadTableStatus();
-    assert.equal(pos.tablePickerFlat()[0].status,'available');
+    Object.assign(pos,{removeDeliveryCharge:noop,loadIncoming:blackhole,cloudGeneration:0,queueStatus:'idle',_reportOfflineQueue:noop,_markConnectivity:noop,offlineQueueCount:0,
+        failedBills:[],counterReady:null});
+    Object.assign(counterWindow.TXT,{offline:'Offline',online:'Online',syncing_word:'Syncing'});
+    const cloudOk=async()=>({ok:true,json:async()=>({success:true,bills:[]})});
+    counterCtx.fetch=cloudOk;
+    await pos.loadFailedBills();
+    assert.equal(pos.connectionLabel,'Online');
+    let finish;
+    counterCtx.fetch=()=>new Promise(resolve=>{finish=resolve;});
+    const stale=pos.loadFailedBills();
+    counterCtx.fetch=async()=>{throw new TypeError('EAI_AGAIN');};
+    counterCtx.console={warn:noop};
+    await pos._autoSyncTick();
+    assert.equal(pos.failedBills.length,0);
+    assert.equal(pos.syncStatus,'offline');
+    assert.equal(pos._autoSyncBusy,false);
+    finish(await cloudOk());
+    await stale;
+    assert.equal(counterCtx.navigator.onLine,true);
+    assert.equal(pos.connectionLabel,'Offline');
+    counterCtx.fetch=async()=>({ok:false,status:419});
+    await pos._autoSyncTick();
+    assert.equal(pos.connectionLabel,'Cloud sign-in required');
+    counterCtx.fetch=async()=>({ok:false,status:503});
+    await pos._autoSyncTick();
+    assert.equal(pos.connectionLabel,'Offline');
+    let failedReads=0;
+    pos.failedBills=[{id:999}];
+    counterCtx.fetch=async()=>{failedReads++;throw new TypeError('EAI_AGAIN');};
+    await pos._autoSyncTick();
+    assert.equal(failedReads,1,'no retry POST based on a stale queue');
+    assert.equal(pos.failedBills[0].id,999);
+    counterCtx.fetch=blackhole;
+    // Invoke the Dine In action and wait for its actual picker refresh.
+    const open=pos.openTablePicker.bind(pos);
+    let opened;
+    pos.openTablePicker=()=>opened=open();
+    const admit=counterWindow.nestposDesktop.localCore.admission;
+    counterWindow.nestposDesktop.localCore.admission=async()=>({selected:true,ready:false});
+    pos.tableFloors=[{tables:[{id:4,status:'available'}]}];
+    pos.setOrderType('dine_in');
+    await opened;
+    assert.equal(pos.showTablePicker,true);
+    assert.match(pos.tableStatusErrorMessage(),/POS 1 not ready/);
+    assert.equal(pos.connectionLabel,'Offline · POS 1 not ready');
     await pos.selectTable(pos.tablePickerFlat()[0]);
+    assert.ok(!pos.selectedTable);
+    assert.equal(engine.eventStore.pending(10).length,0);
+    counterWindow.nestposDesktop.localCore.admission=admit;
+    pos.setOrderType('dine_in');
+    await opened;
+    assert.equal(pos.connectionLabel,'Offline · Shop PC');
+    assert.equal(pos.tablePickerFlat()[0].status,'available');
+    const available=pos.tablePickerFlat()[0];
+    await Promise.all([pos.selectTable(available),pos.selectTable(available)]);
+    assert.equal(engine.eventStore.pending(10).length,0);
     assert.equal(pos.selectedTable.id,4);
     pos.cart.push({item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:1,is_tax_exempt:true});
     pos.cart[0].quantity=2;
@@ -152,6 +206,11 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(held.order.total_amount,pos.totalAmount);
     await pos.loadTableStatus();
     assert.equal(pos.tablePickerFlat()[0].status,'occupied');
+    // The old available tile cannot reserve an already-claimed table.
+    pos.selectedTable=null;
+    await pos.selectTable(available);
+    assert.equal(pos.selectedTable,null);
+    assert.equal(engine.eventStore.pending(10).length,1);
     const id=held.order.id;
     assert.equal(Object.keys(engine.snapshot().print_queue).length,1);
     restart();
@@ -214,6 +273,9 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     cut(Error('original acknowledgement lost'));
     assert.equal((await pending).ok,false);
     restart();
+    counterCtx.fetch=cloudOk;
+    await pos._autoSyncTick();
+    assert.equal(pos.connectionLabel,'Online');
     assert.equal(engine.eventStore.pending(10)[0].id,transmitted.events[0].event_id);
     assert.equal(engine.snapshot().orders[id].business_date,'2026-09-01');
     assert.equal(Object.keys(engine.snapshot().sales).length,1);
@@ -221,4 +283,24 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     if(reporting) assert.deepEqual(desktopCalls.shift().payload,desktopCalls[0].payload);
     assert.deepEqual(desktopCalls.map(x=>x.type),['order.hold','order.settle']);
     assert.strictEqual(desktopCalls[1].payload.sale_snapshot.counter_reporting,reporting);
+
+    // New Dine In sale from the payment button (implicit hold + one local KOT).
+    counterCtx.fetch=blackhole;
+    Object.assign(pos,{tableBoardEnabled:true,isRestaurantMode:true,hasManualItems:no,
+        confirmDeliveryWithoutContact:()=>true,confirmRecalledAdditions:()=>true,
+        payingOrderAwaitingOnline:no,reserveWaWindow:noop,selectedTable:null,
+        payAttemptUuid:null,lastPayTime:0,holdAttemptUuid:null,showPayModal:true,payPrintReceipt:true,
+        bizToday:'2026-09-02',cashReceived:100,orderType:'takeaway'});
+    pos.setOrderType('dine_in');
+    await opened;
+    await pos.selectTable(pos.tablePickerFlat()[0]);
+    assert.equal(pos.selectedTable.id,4);
+    pos.cart=[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,is_tax_exempt:true}];
+    await Promise.all([pos.processPayment('cash'),pos.processPayment('cash')]);
+    assert.equal(pos.cart.length,0,JSON.stringify(notes));
+    assert.equal(pos.selectedTable,null);
+    assert.equal(Object.keys(engine.snapshot().sales).length,2);
+    assert.equal(Object.keys(engine.snapshot().print_queue).length,2);
+    assert.deepEqual(desktopCalls.slice(2).map(x=>x.type),['order.hold','order.settle']);
+    assert.equal(attempts,0);
 });

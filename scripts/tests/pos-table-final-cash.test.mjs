@@ -7,7 +7,7 @@ const blade = readFileSync(new URL('../../resources/views/pos/universal.blade.ph
 const methods = [
     'boardAskFinal', 'boardPaymentAwaitingOnline', 'loadBoardCashQuote', 'boardCashDue',
     'boardCashTender', 'boardCashDifference', 'boardCashDifferenceText', 'boardFinalPay',
-    'panelAskFinal', 'panelFinalPay', 'payHeldOrderDirect',
+    'panelAskFinal', 'panelFinalPay', '_counterAdmission', 'payHeldOrderDirect',
 ].map(name => {
     const match = blade.match(new RegExp('^ {8}(?:async )?' + name + '\\([^\\n]*', 'm'));
     assert.ok(match, name);
@@ -107,6 +107,7 @@ test('A stale quote cannot populate another table and opt-out never reuses cart 
     ui.boardAskFinal();
     assert.equal(requests.length, 2);
     const payment = ui.boardFinalPay('cash');
+    await flushQuote(); // The browser now checks Desktop authority before cloud payment.
     assert.equal(JSON.parse(requests[2].options.body).cash_received, null);
     assert.equal(JSON.parse(requests[2].options.body).delivery_collection_mode, null);
     requests[2].respond({ success: true, payment_method: 'cash' });

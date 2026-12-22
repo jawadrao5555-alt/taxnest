@@ -1532,9 +1532,9 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width, eligibleId) {
         || !b.label.startsWith(['PRA Reporting','FBR Reporting','IMS Fee Rs. 1'][i]))) throw Error('Missing or clipped fiscal preference');
     if (width >= 1024 && boxes.some(b => Math.abs(b.y - boxes[0].y) > 2)) throw Error('Desktop fiscal switches wrapped');
     const fee = group.locator('[data-setting=fee] .tn-toggle');
-    if (await fee.innerText() !== 'Unknown' || await group.locator('.tn-help').count()) throw Error('Wrong unverified fee state');
+    if (await fee.innerText() !== 'Unknown' || await group.locator('.tn-help').count()) throw Error('Wrong unconfigured fee state');
     await fee.press('Enter');
-    await group.getByRole('status').getByText('Fee eligibility has not been verified', {exact:false}).waitFor({state:'visible'});
+    await group.getByRole('status').getByText('Select one active, confirmed production POS', {exact:false}).waitFor({state:'visible'});
     if (await fee.innerText() !== 'Unknown' || await group.getByRole('dialog').count()
         || writes.length !== 1 || writes[0] !== path + '/ims-fee-review/toggle') throw Error('Invalid fee check');
     writes.length = 0;
@@ -1573,7 +1573,7 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width, eligibleId) {
       }
     }
     if (actions.join(',') !== 'activate,stop') throw Error('Unexpected fee submission count');
-    pass('Super Admin Manage Company / '+width+': three fiscal controls, one-click fee round trip, unverified fee, keyboard cancel and failed save');
+    pass('Super Admin Manage Company / '+width+': three fiscal controls, one-click fee round trip without classification, unconfigured POS, keyboard cancel and failed save');
   } finally {
     await page.close();
   }

@@ -991,18 +991,6 @@ foreach([1366,390] as $width){
         'company_id' => $feeCompany->id, 'enabled' => true, 'environment' => 'production',
         'production_pos_id' => $posId, 'production_confirmed_at' => $at->copy()->subDays(4),
     ]);
-    $binding = DB::table('pos_ims_registration_bindings')->insertGetId([
-        'company_id' => $feeCompany->id, 'branch_id' => 0, 'reviewed_by' => 101,
-        'scope_hash' => \App\Services\PosImsRegistrationEvidence::productionScopeHash(
-            $feeCompany->id, 0, 'NTN:'.$feeCompany->ntn, $posId),
-        'evidence_reference' => 'vault:fictional-binding', 'reviewed_at_utc' => $at->copy()->subDays(3),
-    ]);
-    DB::table('pos_ims_registration_facts')->insert([
-        'binding_id' => $binding, 'invoice_scope' => 'retail_bill', 'fact' => 'tier1_pos_fee',
-        'reviewed_by' => 102, 'applicable' => false, 'evidence_reference' => 'vault:fictional-finding',
-        'authority_reference' => 'fictional:authority', 'reviewed_at_utc' => $at->copy()->subDays(2),
-        'effective_from_utc' => $at->copy()->subDay(), 'effective_until_utc' => $at->copy()->addDay(),
-    ]);
     $fiscalToolbarCompanies[$width]=$taxCompany->id;
     $taxOwner=$user($taxCompany,'Synthetic integration owner','tax-integration-owner-'.$width.'@rc-browser.invalid','company_admin','pos_admin');
     $taxBill=\App\Models\PosTransaction::forceCreate(['company_id'=>$taxCompany->id,'invoice_number'=>'SYN-TAX-'.$width,'status'=>'completed',

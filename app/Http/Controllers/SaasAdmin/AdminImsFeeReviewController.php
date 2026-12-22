@@ -74,9 +74,9 @@ final class AdminImsFeeReviewController extends Controller
 
     public function toggle(Request $request, int $companyId): \Illuminate\Http\JsonResponse
     {
-        $this->authorizeReview();
+        $actor = AdminUser::requireSuperAdministrator();
         abort_unless(is_string($request->input('_token')) && hash_equals($request->session()->token(), $request->input('_token')), 419);
-        $reason = PosImsFeePreference::toggle($request, AdminUser::requireSuperAdministrator(), $companyId);
+        $reason = PosImsFeePreference::toggle($request, $actor, $companyId);
 
         return $reason === null ? response()->json(['saved' => true]) : response()->json(['reason' => $reason], 409);
     }

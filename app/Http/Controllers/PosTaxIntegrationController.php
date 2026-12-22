@@ -41,6 +41,17 @@ class PosTaxIntegrationController extends Controller
         $preference = \App\Services\PosImsFeePreference::describe($company);
         return response()->view('pos.ims.setup',compact('company','profile','records','sales','devices','deviceOptions','savedCounter','bindingProof','feeReviewStatus') + $preference)->header('Cache-Control','no-store, private');
     }
+    public function toggleFee(Request $request)
+    {
+        $company = $this->company($request);
+        abort_unless(PraDiSandboxGate::setupAvailable(), 404);
+        abort_unless(PosFederalAddonAccess::allows($company, 'federal_ims'), 403);
+        $reason = \App\Services\PosImsFeePreference::toggle($request, auth('pos')->user(), (int) $company->id);
+        abort_if($reason !== null, 409, $reason ?? '');
+
+        return redirect()->route('pos.tax-integrations.ims')->with('success', 'Fee preference saved. Mandatory fees still apply.');
+    }
+
     public function feePreference(Request $request, int $branchId, int $factId)
     {
         $company = $this->company($request);

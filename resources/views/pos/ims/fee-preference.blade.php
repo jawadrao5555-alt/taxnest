@@ -7,6 +7,25 @@
         <p>Global review is already enabled. Individual changes are unavailable.</p>
     @elseif(session()->has('impersonation'))
         <p>Sign in directly to change this preference.</p>
+    @elseif(($available ?? false) && !$activation && !$superAdmin && $scope && (!$preference || $preference->fee_on || $preference->scope_hash === $scope))
+        @php
+            $control = \App\Services\PosImsFeePreference::toolbar($company, compact('activation', 'activationAvailable', 'available', 'scope', 'posId', 'outlet', 'preference'));
+            $override = \App\Services\PosImsFeePreference::billingOverride($company, $posId, $finding);
+        @endphp
+        <p>Saved preference · {{ $control['on'] ? 'On' : 'Off' }} · {{ $outlet['label'] }} · Production POS {{ $posId }}</p>
+        @if($override)<p>{{ ($finding['applicable'] ?? false) ? 'On · required. ' : '' }}{{ $override }}</p>@endif
+        @include('pos.ims.owner-fee-toggle')
+    @elseif(isset($preference) && !$preference->fee_on)
+        <p>Saved preference · Off for production POS {{ $preference->production_pos_id }}. Manage this preference in company settings.</p>
+        @if($preference->scope_hash !== $scope)
+            <p>Inactive for this route.</p>
+            @unless($superAdmin)
+                @php
+                    $control = \App\Services\PosImsFeePreference::toolbar($company, compact('activation', 'activationAvailable', 'available', 'scope', 'posId', 'outlet', 'preference'));
+                @endphp
+                @include('pos.ims.owner-fee-toggle')
+            @endunless
+        @endif
     @else
         @if(!$scope)
             <p>Not verified. Off requires one unambiguous outlet and confirmed production POS registration.</p>

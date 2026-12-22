@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\{DB, Schema};
 /** Both settings screens use the same verified registration and preference. */
 final class PosImsFeePreference
 {
-    public static function describe(Company $company, bool $lock = false): array
+    public static function describe(Company $company, bool $lock = false, bool $review = true): array
     {
         $id = (int) $company->id;
         $outlet = PosImsOutlet::inventory($id, $lock);
@@ -29,47 +29,79 @@ final class PosImsFeePreference
             $id, $outlet['key'], $taxpayer, $profile ? $posId : null);
         $scope = !in_array(false, $scopeChecks, true) && !in_array(null, $scopeChecks, true)
             ? PosImsRegistrationEvidence::productionScopeHash($id, $outlet['key'], $taxpayer, $posId) : null;
-        $finding = $scope === null ? null : app(PosImsRegistrationEvidence::class)->currentFeeFinding(
+        $finding = !$review || $scope === null ? null : app(PosImsRegistrationEvidence::class)->currentFeeFinding(
             $id, $outlet['key'], $taxpayer, $posId, 'retail_bill', now()->utc());
         $activationAvailable = Schema::hasTable('pos_ims_fee_activations') && Schema::hasTable('pos_ims_checkout_decisions');
         $activation = $activationAvailable ? DB::table('pos_ims_fee_activations')->where('company_id', $id)
             ->when($lock, fn ($q) => $q->lockForUpdate())->first() : null;
 
-        return compact('outlet', 'scope', 'posId', 'finding', 'activationAvailable', 'activation', 'scopeChecks', 'identityType');
+        $available = Schema::hasTable('pos_ims_fee_preferences');
+        $preference = $available ? self::saved($id, $lock) : null;
+
+        return compact('outlet', 'scope', 'posId', 'finding', 'activationAvailable', 'activation', 'scopeChecks',
+            'identityType', 'available', 'preference');
     }
 
-    /** One persisted preference. Never infer a decision from the company category. */
+    public static function saved(int $companyId, bool $lock = false): ?object
+    {
+        return DB::table('pos_ims_fee_preferences')->where('company_id', $companyId)
+            ->when($lock, fn ($q) => $q->lockForUpdate())->first();
+    }
+
+    /** Display and checkout only. Saving a preference never calls this method. */
+    public static function billingOverride(Company $company, string $posId, ?array $finding): ?string
+    {
+        if ($finding) {
+            return $finding['applicable'] ? 'Mandatory Rs 1 still applies to new eligible bills.' : null;
+        }
+        // No review is required. If a review exists but cannot be resolved
+        // (conflict, withdrawal, stale evidence), keep the standard charge.
+        if (!Schema::hasTable('pos_ims_registration_bindings') || !Schema::hasTable('pos_ims_registration_facts')
+            || !Schema::hasTable('pos_ims_registration_fact_revocations')) {
+            return 'Fee records unavailable. Standard Rs 1 still applies.';
+        }
+        $bindings = DB::table('pos_ims_registration_bindings as b')
+            ->join('pos_ims_registration_facts as f', 'f.binding_id', '=', 'b.id')
+            ->where('b.company_id', $company->id)->where('f.fact', 'tier1_pos_fee')
+            ->where('f.invoice_scope', 'retail_bill')->select('b.branch_id', 'b.scope_hash')->distinct()->get();
+        foreach ($bindings as $row) {
+            $scope = PosImsRegistrationEvidence::productionScopeHash((int) $company->id, (int) $row->branch_id,
+                PosImsOutlet::taxpayer($company), $posId);
+            if ($scope === $row->scope_hash) {
+                return 'Unresolved fee review. Standard Rs 1 still applies.';
+            }
+        }
+
+        return null;
+    }
+
+    /** The saved switch is distinct from the official finding and the charge on a particular sale. */
     public static function toolbar(Company $company, array $state): array
     {
         $grant = $state['activation'] ?? null;
-        $finding = $state['finding'] ?? null;
-        $on = null;
+        $saved = $state['preference'] ?? null;
+        $off = $grant ?? ($saved && !$saved->fee_on ? $saved : null);
         $reason = null;
-        if (!($state['activationAvailable'] ?? false) || config('pra_di_sandbox.reviewed_online_fee') === true) {
+        $on = !$off;
+        if (!($state['available'] ?? false) || !($state['activationAvailable'] ?? false)
+            || config('pra_di_sandbox.reviewed_online_fee') === true) {
             $reason = 'Individual fee preference unavailable.';
-        } elseif ($grant && (!$finding || $finding['applicable'] || $finding['fact_id'] !== (int) $grant->fact_id
-            || $finding['binding_id'] !== (int) $grant->binding_id || $state['scope'] !== $grant->scope_hash
-            || $state['posId'] !== $grant->production_pos_id || $state['outlet']['key'] !== (int) $grant->branch_id)) {
-            $reason = 'Saved Off is inactive. Review the previous registration.';
-            $on = ($finding['applicable'] ?? false) ? true : null;
-        } elseif (!$finding) {
-            $reason = 'Fee eligibility has not been verified for this production POS.';
-        } elseif ($finding['applicable']) {
-            $on = true;
-            $reason = 'The verified registration requires the fee.';
-        } else {
-            $on = !$grant;
+            $on = null;
+        } elseif (!$state['scope'] || ($off && $off->scope_hash !== $state['scope'])) {
+            $reason = $off ? 'Saved Off is inactive. Review the previous registration.'
+                : 'Select one active, confirmed production POS and outlet first.';
+            $on = null;
         }
 
         $revision = hash_hmac('sha256', json_encode([
             $company->id, $state['scope'] ?? null, $state['posId'] ?? null, $state['outlet']['key'] ?? null,
-            $finding, $grant, $on, $reason,
+            $saved, $grant, $on, $reason,
         ], JSON_THROW_ON_ERROR), config('app.key'));
 
         return compact('on', 'reason', 'revision');
     }
 
-    public static function toggle(Request $request, AdminUser $actor, int $companyId): ?string
+    public static function toggle(Request $request, AdminUser|User $actor, int $companyId): ?string
     {
         abort_if(session()->has('impersonation') || (string) $request->input('company_id') !== (string) $companyId, 403);
         $input = $request->validate([
@@ -80,9 +112,13 @@ final class PosImsFeePreference
         return DB::transaction(function () use ($actor, $companyId, $input) {
             $user = self::lockedActor($actor, $companyId);
             $company = Company::where('product_type', 'pos')->lockForUpdate()->findOrFail($companyId);
-            $state = Schema::hasTable('pos_ims_profiles') ? self::describe($company, true) : [];
+            $state = Schema::hasTable('pos_ims_profiles') ? self::describe($company, true, review: false) : [];
             $control = self::toolbar($company, $state);
-            if ($control['reason'] !== null) {
+            // Only the company screen can explicitly clear a previous, named registration.
+            $clear = $input['action'] === 'stop' && $user instanceof User && empty($state['activation'])
+                && ($state['activationAvailable'] ?? false) && config('pra_di_sandbox.reviewed_online_fee') !== true
+                && isset($state['preference']) && !$state['preference']->fee_on && $control['on'] === null;
+            if ($control['reason'] !== null && !$clear) {
                 return $control['reason'];
             }
             if (!hash_equals($control['revision'], $input['revision'])
@@ -90,9 +126,22 @@ final class PosImsFeePreference
                 return 'Registration or preference changed. Reload before changing the fee.';
             }
 
-            self::persist($user, $companyId, $state['outlet']['key'], $state['finding']['fact_id'], $state, [
-                'action' => $input['action'], 'production_pos_id' => $state['posId'], 'expected_scope_hash' => $state['scope'],
-            ]);
+            $scope = ['company_id' => $companyId, 'branch_id' => $state['outlet']['key'],
+                'production_pos_id' => $state['posId'], 'scope_hash' => $state['scope']];
+            if ($clear) {
+                $scope = array_intersect_key((array) $state['preference'], $scope);
+            }
+            $next = $clear || !$control['on'];
+            if ($state['activation']) {
+                // A pre-existing reviewed Off remains authoritative until explicitly stopped.
+                abort_unless($next && DB::table('pos_ims_fee_activations')->where($scope)
+                    ->where('fact_id', $state['activation']->fact_id)->delete() === 1, 409);
+            }
+            $revision = (int) ($state['preference']->revision ?? 0) + 1;
+            DB::table('pos_ims_fee_preferences')->updateOrInsert(['company_id' => $companyId],
+                $scope + ['fee_on' => $next, 'revision' => $revision]);
+            self::audit($user, $companyId, $next ? 'ims_fee_outlet_stopped' : 'ims_fee_outlet_activated',
+                $scope + ['before' => !$next, 'after' => $next, 'revision' => $revision, 'source' => 'owner_preference']);
 
             return null;
         });
@@ -134,6 +183,7 @@ final class PosImsFeePreference
             'scope_hash' => $input['expected_scope_hash'], 'production_pos_id' => $input['production_pos_id']];
         $enable = $input['action'] === 'activate';
         if ($enable) {
+            abort_if($state['preference'] && !$state['preference']->fee_on, 409, 'Fee preference is already Off.');
             abort_if(config('pra_di_sandbox.reviewed_online_fee') === true, 409, 'Global checkout review is already enabled.');
             $finding = $state['finding'];
             abort_unless($state['outlet']['key'] === $branchId && $state['scope'] === $key['scope_hash']
@@ -150,7 +200,12 @@ final class PosImsFeePreference
             abort_unless(DB::table('pos_ims_fee_activations')->where($key)->delete() === 1, 409);
         }
         $action = $enable ? 'ims_fee_outlet_activated' : 'ims_fee_outlet_stopped';
-        if ($admin) {
+        self::audit($user, $companyId, $action, $key + ['before' => $enable, 'after' => !$enable]);
+    }
+
+    private static function audit(AdminUser|User $user, int $companyId, string $action, array $key): void
+    {
+        if ($user instanceof AdminUser) {
             AdminAuditLog::log($user->id, $action, 'Company', $companyId, $key);
         } else {
             AuditLog::create(['company_id' => $companyId, 'user_id' => $user->id, 'action' => $action,

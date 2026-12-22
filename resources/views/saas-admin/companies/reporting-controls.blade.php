@@ -17,6 +17,8 @@
     $fee = \Illuminate\Support\Facades\Schema::hasTable('pos_ims_profiles')
         ? \App\Services\PosImsFeePreference::describe($company) : [];
     $control = \App\Services\PosImsFeePreference::toolbar($company, $fee);
+    $notice = ($control['on'] === false || ($fee['finding']['applicable'] ?? false))
+        ? \App\Services\PosImsFeePreference::billingOverride($company, $fee['posId'], $fee['finding']) : null;
     $items['fee'] = ['label' => 'IMS Fee Rs. 1', 'on' => $control['on'], 'reason' => $control['reason']];
 @endphp
 <style>
@@ -81,7 +83,7 @@
         </div>
     @endforeach
     <div class="tn-message" role="status" id="tn-status" aria-live="polite">
-        <span></span>
+        <span>{{ $notice }}</span>
         @unless($delegated)<a hidden href="{{ $reviewUrl }}">Fee review</a>@endunless
     </div>
 </div>

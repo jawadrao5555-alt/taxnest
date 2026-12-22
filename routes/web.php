@@ -929,6 +929,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
         Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
+        Route::post('/setup/fee-preference', 'toggleFee')->middleware('throttle:6,1')->name('.toggle-fee');
         Route::post('/setup/outlets/{branchId}/facts/{factId}/fee', 'feePreference')
             ->whereNumber(['branchId', 'factId'])->middleware('throttle:6,1')->name('.fee');
         Route::post('/setup/clear-counter', 'clearImsBinding')->middleware('throttle:6,1')->name('.clear-counter');

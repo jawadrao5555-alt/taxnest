@@ -681,7 +681,7 @@
                         <span class="font-bold text-[#052730]">How do I know FBR accepted a retail sale?</span>
                         <span aria-hidden="true" class="tn-disclosure-indicator text-xl font-light" x-text="open === 1 ? '−' : '+'"></span>
                     </button>
-                    <div id="fbr-pos-faq-answer-1" x-show="open === 1" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">Open the original sale and check its saved FBR response and fiscal invoice number. For local IMS, check central confirmation separately from local acceptance. If the sale is queued or timed out, verify its status before retrying. If FBR rejected it, check the error and correct the affected details. See the <a href="/product-guide#fbr" class="font-semibold text-[#0A4D5C] underline">retail sales guide</a>.</div>
+                    <div id="fbr-pos-faq-answer-1" x-show="open === 1" x-collapse class="px-6 pb-6 text-gray-600 leading-relaxed text-sm">Open the original sale and check its saved FBR response and fiscal invoice number. For local IMS, check central confirmation separately from local acceptance. If the sale is queued or timed out, verify its status before retrying. If FBR rejected it, check the error and correct the affected details.</div>
                 </div>
                 <div class="bg-white border border-gray-200 fade-in-up" style="transition-delay: 50ms;">
                     <button type="button" @click="open = (open === 2 ? null : 2)" :aria-expanded="open === 2" aria-controls="fbr-pos-faq-answer-2" class="tn-public-control w-full flex items-center justify-between p-6 text-left hover:bg-gray-50 transition-colors">

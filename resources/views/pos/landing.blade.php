@@ -399,7 +399,7 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">8</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Receipt &amp; KOT themes</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Choose a receipt layout for 80mm or 58mm thermal paper. Check the paper size and printer settings for kitchen tickets separately. In your <a href="/product-guide#pra" class="font-medium text-teal-800 underline">PRA POS demo</a>, ask to print both a receipt and a KOT on your equipment.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Choose a receipt layout for 80mm or 58mm thermal paper. Check the paper size and printer settings for kitchen tickets separately. During your PRA POS demo, ask to print both a receipt and a KOT on your equipment.</p>
                 </div>
 
                 <!-- Feature 9 -->

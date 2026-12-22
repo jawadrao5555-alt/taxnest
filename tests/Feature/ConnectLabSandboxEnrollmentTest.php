@@ -47,12 +47,23 @@ final class ConnectLabSandboxEnrollmentTest extends TestCase
         $this->reject(409, fn () => $service->begin($uid));
         $this->reject(401, fn () => $service->heartbeat((string) Str::uuid(), $credential));
 
-        $first = now()->timestamp;
-        $this->assertSame(['environment' => 'sandbox', 'status' => 'setup_seen', 'fiscal_dispatch' => 'off'],
-            $service->heartbeat($uid, $credential));
-        $this->travel(5)->seconds();
-        $service->heartbeat($uid, $credential);
-        $this->assertDatabaseHas('connect_lab_pairings', ['first_seen_at' => $first, 'last_seen_at' => now()->timestamp]);
+        $first = now()->toImmutable()->startOfSecond();
+        $last = $first->addSeconds(5);
+        try {
+            $this->travelTo($first);
+            $this->assertSame(['environment' => 'sandbox', 'status' => 'setup_seen', 'fiscal_dispatch' => 'off'],
+                $service->heartbeat($uid, $credential));
+            $this->assertDatabaseHas('connect_lab_pairings', [
+                'device_uid' => $uid, 'first_seen_at' => $first->timestamp, 'last_seen_at' => $first->timestamp,
+            ]);
+            $this->travelTo($last);
+            $service->heartbeat($uid, $credential);
+            $this->assertDatabaseHas('connect_lab_pairings', [
+                'device_uid' => $uid, 'first_seen_at' => $first->timestamp, 'last_seen_at' => $last->timestamp,
+            ]);
+        } finally {
+            $this->travelBack();
+        }
 
         // A setup proof is not accepted by either existing bearer surface.
         $this->getJson('/api/agent/pending-invoices?device_uid='.$uid, ['Authorization' => 'Bearer '.$credential])

@@ -490,3 +490,30 @@ function hold(engine, orderId, orderType, withKot) {
 
     console.log('local-kot tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+test('each held KOT retains only its snapshot roll and uses the current assigned queue', async () => {
+    const engine = engineWith({ print: { kot_printer:'First', kot_paper:'58mm', silent_print_enabled:true } });
+    hold(engine, 'before-refresh', 'takeaway', true);
+    const payload = {catalog:engine.snapshot().catalog,settings:{print:{kot_printer:'Kitchen', kot_paper:'80mm', silent_print_enabled:true}}};
+    engine.importSnapshot({ schema:'local-core.snapshot.v1', revision:2, scope, payload,
+        hash:crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex') });
+    hold(engine, 'after-refresh', 'takeaway', true);
+    const calls = [];
+    const deps = { scope, deviceId:'dev-1', now:()=>clock, printHtml:async (html,printer) => {
+        calls.push({html,printer}); return {success:true};
+    }};
+    await drainLocalKotQueue(engine,deps);
+    await drainLocalKotQueue(engine,deps);
+    assert.strictEqual(calls.length,2);
+    for (const [id,roll,width] of [['before-refresh',58,48],['after-refresh',80,72]]) {
+        const slip = calls.find(c=>c.html.includes('L-'+id));
+        assert.strictEqual(slip.printer,'Kitchen');
+        assert.ok(slip.html.includes('name="taxnest-print-paper" content="'+roll+'mm"'));
+        assert.ok(slip.html.includes('width: '+width+'mm'));
+    }
+    for (const kot_paper of [null,undefined,'70mm','"><script>']) {
+        const slip=renderKotHtml({lines:[]},{settings:{kot_paper}});
+        assert.ok(!slip.includes('taxnest-print-paper') && slip.includes('width: 72mm'));
+    }
+    engine.eventStore.close();
+});

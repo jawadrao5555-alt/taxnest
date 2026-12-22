@@ -32,7 +32,7 @@ function createSaleAcceptance(options) {
     if (typeof opts.storeProvider !== 'function' || typeof opts.scopeProvider !== 'function' ||
         typeof opts.isAuthorized !== 'function') throw new Error('sale acceptance dependencies are required');
 
-    return function accept(context, command) {
+    return function accept(context, command, admittedCash = false) {
         if (!opts.isAuthorized(context)) return { ok: false, error: 'unauthorized' };
         const store = opts.storeProvider();
         if (!store) return { ok: false, error: 'core_disabled' };
@@ -55,7 +55,7 @@ function createSaleAcceptance(options) {
                 fail('invalid_sale', 'offline_uuid is required');
             }
             if (!['cash', 'card'].includes(command.payment_method) || command.provisional ||
-                command.inventory_enabled || !command.pra_reporting_enabled || command.order_type || command.customer_credit ||
+                command.inventory_enabled || (!command.pra_reporting_enabled && !(admittedCash && command.pra_reporting_enabled === false && command.payment_method === 'cash')) || command.order_type || command.customer_credit ||
                 command.incoming_order_id || command.recalled_order_id || command.table_id ||
                 command.online_payment_confirmed) {
                 fail('unsupported_sale', 'sale is outside the Local Core immediate-sale slice');
@@ -95,9 +95,23 @@ function createSaleAcceptance(options) {
             const idHash = crypto.createHash('sha256').update(command.offline_uuid).digest('hex').slice(0, 32);
             const id = 'sale-' + idHash;
             const idempotencyKey = 'sale:' + command.offline_uuid;
+            const sale = {
+                ...(admittedCash ? { counter_reporting: command.pra_reporting_enabled } : {}),
+                offline_uuid: command.offline_uuid, payment_method: command.payment_method,
+                items, totals, discount_type: command.discount_type,
+                discount_value: money(command.discount_value || 0),
+                cash_received: command.payment_method === 'cash' && command.cash_received != null
+                    ? money(command.cash_received) : null,
+                terminal_id: command.terminal_id || null,
+                customer_id: Number.isSafeInteger(command.customer_id) && command.customer_id > 0 ? command.customer_id : null,
+                customer_name: typeof command.customer_name === 'string' ? command.customer_name.slice(0, 255) : null,
+                customer_phone: typeof command.customer_phone === 'string' ? command.customer_phone.slice(0, 40) : null,
+            };
             const existing = store.findByIdempotency(idempotencyKey);
             if (existing) {
-                if (existing.id !== id || !sameScope(existing.scope, scope)) {
+                if (existing.id !== id || !sameScope(existing.scope, scope) ||
+                    ((admittedCash || existing.payload.sale?.counter_reporting !== undefined) &&
+                    !require('util').isDeepStrictEqual(existing.payload.sale, sale))) {
                     fail('idempotency_conflict', 'offline_uuid was reused');
                 }
                 return { ok: true, status: 'duplicate', duplicate: true, event_id: existing.id,
@@ -109,18 +123,7 @@ function createSaleAcceptance(options) {
                 local_bill_number: 'DL-' + deviceFragment + '-' + String(next).padStart(6, '0'),
                 total_amount: totalAmount, payment_method: command.payment_method,
                 accepted_at: new Date(Number(command.occurred_at_ms) || Date.now()).toISOString(),
-                label: 'LOCAL / PRA PENDING',
-            };
-            const sale = {
-                offline_uuid: command.offline_uuid, payment_method: command.payment_method,
-                items, totals, discount_type: command.discount_type,
-                discount_value: money(command.discount_value || 0),
-                cash_received: command.payment_method === 'cash' && command.cash_received != null
-                    ? money(command.cash_received) : null,
-                terminal_id: command.terminal_id || null,
-                customer_id: Number.isSafeInteger(command.customer_id) && command.customer_id > 0 ? command.customer_id : null,
-                customer_name: typeof command.customer_name === 'string' ? command.customer_name.slice(0, 255) : null,
-                customer_phone: typeof command.customer_phone === 'string' ? command.customer_phone.slice(0, 40) : null,
+                label: admittedCash && !command.pra_reporting_enabled ? 'LOCAL / SYNC PENDING' : 'LOCAL / PRA PENDING',
             };
             const result = store.append({
                 v: 1, id, idempotency_key: idempotencyKey, scope: {

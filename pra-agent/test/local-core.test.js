@@ -284,6 +284,13 @@ function fakeSafeStorage() {
         assert.strictEqual(fs.readFileSync(path.join(root, 'events.ndjson')).includes(Buffer.from('Tea')), false);
         assert.strictEqual(accept()({}, sale('offline-uuid-00000003')).error, 'unauthorized');
         assert.strictEqual(accept()(owner, { ...sale('offline-uuid-00000004'), inventory_enabled: true }).error, 'unsupported_sale');
+        const local = {...sale('offline-uuid-00000005'),pra_reporting_enabled:false};
+        assert.strictEqual(accept()(owner,local).error,'unsupported_sale');
+        assert.strictEqual(accept()(owner,{...local,payment_method:'card'},true).error,'unsupported_sale');
+        assert.strictEqual(accept()(owner,local,true).receipt.label,'LOCAL / SYNC PENDING');
+        assert.strictEqual(accept()(owner,local,true).status,'duplicate');
+        assert.strictEqual(accept()(owner,{...local,customer_id:99},true).error,'idempotency_conflict');
+        assert.strictEqual(store.pending().at(-1).payload.sale.counter_reporting,false);
         fs.rmSync(root, { recursive: true, force: true });
     });
 

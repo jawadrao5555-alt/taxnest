@@ -55,6 +55,14 @@ class AgentCoreSaleProjector
         if (!in_array($sale['payment_method'] ?? null, ['cash', 'card'], true) || empty($sale['offline_uuid'])) {
             throw ValidationException::withMessages(['payload.sale' => ['Unsupported payment or missing offline_uuid.']]);
         }
+        // A Local/PRA change while offline requires reconciliation. Replaying
+        // facts can never select or disable the company's reporting channel.
+        if (array_key_exists('counter_reporting', $sale)
+            && ($sale['counter_reporting'] !== $user->praReportingEnabled($company)
+                || ($sale['payment_method'] ?? null) !== 'cash'
+                || !PosFeatureService::planAllows($company, 'offline_enabled'))) {
+            throw ValidationException::withMessages(['payload.sale' => ['Counter reporting or authority changed. Review the original sale.']]);
+        }
         if ($company->inventory_enabled) {
             $this->validateInventorySaleSnapshot($company, $sale);
             // Read-only expansion performs all tenant/id/quantity validation

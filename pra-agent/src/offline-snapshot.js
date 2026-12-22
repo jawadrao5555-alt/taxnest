@@ -232,6 +232,10 @@ function assetFileName(pathname) {
   return hash + extOf(pathname);
 }
 
+const {digest} = require('./local-core/counter-resume');
+let counterHooks;
+function setCounterHooks(hooks) { counterHooks = hooks; }
+
 async function captureSnapshot(ses, origin, pageUrl) {
   if (captureInFlight) return false;
   captureInFlight = true;
@@ -267,6 +271,7 @@ async function captureSnapshot(ses, origin, pageUrl) {
     await fsp.mkdir(aDir, { recursive: true });
 
     const assets = {};
+    const hashes = {};
     let totalBytes = 0;
     const cssQueue = [];
 
@@ -286,6 +291,7 @@ async function captureSnapshot(ses, origin, pageUrl) {
         const file = assetFileName(pathname);
         await fsp.writeFile(path.join(aDir, file), buf);
         assets[pathname] = file;
+        hashes[pathname] = digest(buf);
         if (extOf(pathname) === '.css') cssQueue.push({ pathname, text: buf.toString('utf8') });
       } catch (e) { /* individual asset failure is fine */ }
     }
@@ -307,6 +313,14 @@ async function captureSnapshot(ses, origin, pageUrl) {
     await fsp.writeFile(tmp, JSON.stringify(manifest), 'utf8');
     await fsp.rename(tmp, manifestPath());
     manifestCache = manifest;
+    if (counterHooks && html.includes('_counterAdmission(')) {
+      await counterHooks.saved(ses, origin, {
+        origin, savedAt:manifest.savedAt, hash:digest(html), assets:hashes,
+        company_id:html.match(/^\s*_offlineCompanyId:\s*(\d+),/m)?.[1],
+        branch_id:html.match(/^\s*_localCoreBranchId:\s*(\d+),/m)?.[1],
+        user_id:html.match(/^\s*_localCoreUserId:\s*(\d+),/m)?.[1],
+      });
+    }
     lastCaptureAt = Date.now();
     log('snapshot saved: ' + Object.keys(assets).length + ' assets, ' + Math.round(totalBytes / 1024) + ' KB');
     return true;
@@ -426,14 +440,48 @@ async function serveOffline(request, origin) {
 // Registers the https passthrough on the given session (persist:pos).
 // isEnabled() is re-checked on every failure so turning the setting OFF stops
 // snapshot serving immediately (passthrough itself is behavior-neutral).
+async function trustedResponse(request, origin, page) {
+  const u = new URL(request.url);
+  if (request.method !== 'GET' || u.origin !== origin || page.origin !== origin) return null;
+  if (u.pathname === SALE_PATH && !u.search) {
+    const html = await fsp.readFile(pagePath(), 'utf8');
+    if (digest(html) !== page.hash) return null;
+    return new Response(injectOfflineBanner(html,page.savedAt), {
+      headers:{'content-type':MIME['.html'],'cache-control':'no-store'},
+    });
+  }
+  const expected = page.assets[u.pathname];
+  if (!expected) return null;
+  const buf = await fsp.readFile(path.join(assetsDir(),assetFileName(u.pathname)));
+  if (digest(buf) !== expected) return null;
+  return new Response(buf,{headers:{'content-type':MIME[extOf(u.pathname)] || 'application/octet-stream','cache-control':'no-store'}});
+}
+
 function registerOfflineInterception(ses, origin, isEnabled) {
   try {
     if (!ses || registeredSessions.has(ses)) return false;
     ses.protocol.handle('https', async (request) => {
+      const url = new URL(request.url);
+      const managed = counterHooks && isEnabled() && url.origin === origin;
+      if (managed && request.method === 'GET') {
+        try {
+          if (url.pathname === SALE_PATH && !url.search) {
+            const cached = await counterHooks.resume(ses,origin,page => trustedResponse(request,origin,page));
+            if (cached) return cached;
+          } else {
+            const page = counterHooks.active(ses,origin);
+            if (page && page.assets[url.pathname]) {
+              const cached = await trustedResponse(request,origin,page);
+              if (!cached) return Response.error();
+              return cached;
+            }
+          }
+        } catch (_) { return Response.error(); }
+      }
       try {
         return await sesFetch(ses, request, { bypassCustomProtocolHandlers: true });
       } catch (err) {
-        if (typeof isEnabled === 'function' && !isEnabled()) throw err;
+        if (managed || (typeof isEnabled === 'function' && !isEnabled())) throw err;
         const offline = await serveOffline(request, origin);
         if (offline) return offline;
         throw err;
@@ -449,6 +497,7 @@ function registerOfflineInterception(ses, origin, isEnabled) {
 }
 
 module.exports = {
+  setCounterHooks,
   registerOfflineInterception,
   scheduleCapture,
   captureSnapshot,

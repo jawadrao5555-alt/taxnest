@@ -15,7 +15,7 @@ assert.ok(layout.includes("window.TaxNestWaiterLocalCore.fallbackOrder(attempt.b
 assert.ok(layout.includes("this._fetchWithTimeout(attempt.url"));
 assert.ok(layout.indexOf("this._fetchWithTimeout(attempt.url") <
     layout.indexOf("window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {"),
-    'cloud request remains first');
+    'legacy unpaired flow retains cloud before fallback');
 const fallbackAt = layout.indexOf('window.TaxNestWaiterLocalCore.fallbackOrder(attempt.body, attempt.append, {');
 const acceptedAt = layout.indexOf('if (!local?.ok) throw networkError;', fallbackAt);
 assert.ok(acceptedAt > fallbackAt && acceptedAt < layout.indexOf('this._afterOrderSent();', fallbackAt),
@@ -290,4 +290,38 @@ test('a late pre-reconnect table poll cannot overwrite the recovered cloud list'
         assert.equal(tablet.tablesError, false, scenario);
         assert.equal(tablet._tableEtag, 'recovered', scenario);
     }
+});
+
+test('paired shop PC owns the attempt through lost acknowledgement and scope changes', async () => {
+    const code = layout.slice(sendAt, layout.indexOf('// Task 1010: crypto', sendAt))
+        .replace(/\{\{.*?\}\}/g, 'false').replace(/@js\(__\('[^']+'\)\)/g,"'message'");
+    const ids = [];
+    let route = 'local', network = 0;
+    const window = {confirm:()=>true, TaxNestWaiterLocalCore:{
+        authority:()=>route,
+        fallbackOrder:async body=>{
+            ids.push(body.hold_uuid);
+            if (ids.length===1) throw Error('ack lost');
+            return {ok:true};
+        },
+    }};
+    const pos=vm.runInNewContext('({'+code+'})',{window});
+    Object.assign(pos,{cart:[{item_id:5,name:'Tea',quantity:1,unit_price:80}],
+        selectedTable:{id:4,table_number:'T4'},orderType:'dine_in',_newHoldUuid:()=> 'paired-fixture',
+        _fetchWithTimeout:async()=>{network++;throw Error('unexpected cloud send');},
+        showToast(){},loadMyOrders(){},loadKotAttention(){},reloadTablesQuiet(){}});
+    await pos.send();
+    assert.equal(pos.cart.length,1);
+    assert.equal(pos.sending,false);
+    for(route of ['blocked','cloud']){
+        await pos.send();
+        assert.ok(pos.pendingSend);
+        assert.equal(ids.length,1);
+    }
+    route='local';
+    await pos.send();
+    assert.equal(network,0);
+    assert.deepStrictEqual(ids,['paired-fixture','paired-fixture']);
+    assert.equal(pos.cart.length,0);
+    assert.equal(pos.pendingSend,null);
 });

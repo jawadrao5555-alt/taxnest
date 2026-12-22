@@ -929,6 +929,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
         Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
+        Route::post('/setup/fee-preference', 'toggleFee')->middleware('throttle:6,1')->name('.toggle-fee');
         Route::post('/setup/outlets/{branchId}/facts/{factId}/fee', 'feePreference')
             ->whereNumber(['branchId', 'factId'])->middleware('throttle:6,1')->name('.fee');
         Route::post('/setup/clear-counter', 'clearImsBinding')->middleware('throttle:6,1')->name('.clear-counter');
@@ -1744,6 +1745,7 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
         ->controller(\App\Http\Controllers\SaasAdmin\AdminImsFeeReviewController::class)
         ->group(function () {
             Route::get('/', 'show')->name('saas.admin.companies.ims-fee-review');
+            Route::post('/toggle', 'toggle')->name('saas.admin.companies.ims-fee-review.toggle');
             Route::post('/outlets/{branchId}/facts/{factId}/activation', 'activation')
                 ->whereNumber(['branchId', 'factId'])->name('saas.admin.companies.ims-fee-review.activation');
             Route::post('/outlets/{branchId}', 'record')->whereNumber('branchId')->name('saas.admin.companies.ims-fee-review.record');

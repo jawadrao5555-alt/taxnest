@@ -1503,7 +1503,7 @@ async function liveOpsProductDiagnostics(page, t, v) {
   pass(t.name+'/'+v.width+': product and company selection, seven diagnostic contexts, branch scope and foreign branch denial');
 }
 
-async function verifyCompanyFiscalToolbar(admin, companyId, width) {
+async function verifyCompanyFiscalToolbar(admin, companyId, width, eligibleId) {
   // Same authenticated synthetic Super Admin, separate page for an intentional 409.
   const page = await admin.context().newPage();
   const writes = [];
@@ -1515,6 +1515,7 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width) {
       const url = new URL(request.url());
       if (['GET', 'HEAD'].includes(request.method()) || !url.pathname.startsWith(path + '/')) return route.fallback();
       writes.push(url.pathname);
+      if (url.pathname === path + '/ims-fee-review/toggle' && request.postDataJSON().action === 'check') return route.fallback();
       return route.fulfill({status:409, contentType:'application/json', body:'{"message":"Synthetic conflict"}'});
     });
     const result = await page.goto(baseUrl + path, {waitUntil:'domcontentloaded'});
@@ -1531,11 +1532,13 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width) {
         || !b.label.startsWith(['PRA Reporting','FBR Reporting','IMS Fee Rs. 1'][i]))) throw Error('Missing or clipped fiscal preference');
     if (width >= 1024 && boxes.some(b => Math.abs(b.y - boxes[0].y) > 2)) throw Error('Desktop fiscal switches wrapped');
     const fee = group.locator('[data-setting=fee] .tn-toggle');
-    if (!await fee.isDisabled() || await fee.innerText() !== 'Unknown') throw Error('Unverified fee must remain blocked');
-    await group.getByRole('button',{name:'IMS Fee Rs. 1 details'}).press('Enter');
+    if (await fee.innerText() !== 'Unknown' || await group.locator('.tn-help').count()) throw Error('Wrong unverified fee state');
+    await fee.press('Enter');
+    await group.getByRole('status').getByText('Fee eligibility has not been verified', {exact:false}).waitFor({state:'visible'});
+    if (await fee.innerText() !== 'Unknown' || await group.getByRole('dialog').count()
+        || writes.length !== 1 || writes[0] !== path + '/ims-fee-review/toggle') throw Error('Invalid fee check');
+    writes.length = 0;
     const dialog = group.getByRole('dialog');
-    await dialog.waitFor({state:'visible'});
-    await page.keyboard.press('Escape');
     const pra = group.getByRole('switch',{name:'PRA Reporting',exact:true});
     if (await pra.getAttribute('aria-checked') !== 'true') throw Error('PRA fixture should be on');
     await pra.press('Space');
@@ -1547,7 +1550,30 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width) {
     await dialog.getByRole('button',{name:'Close'}).click();
     if (writes.length !== 1 || writes[0] !== path + '/reporting/pra'
         || await pra.getAttribute('aria-checked') !== 'true') throw Error('Failed save changed state or retried');
-    pass('Super Admin Manage Company / '+width+': three fiscal controls, unverified fee, keyboard cancel and failed save');
+    const eligiblePath = '/admin/companies/' + eligibleId;
+    const togglePath = eligiblePath + '/ims-fee-review/toggle';
+    const actions = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === togglePath && request.method() === 'POST') actions.push(request.postDataJSON().action);
+    });
+    await page.goto(baseUrl + eligiblePath, {waitUntil:'domcontentloaded'});
+    await dismiss(page);
+    for (const [action, before, after] of [['activate','On','Off'], ['stop','Off','On']]) {
+      if (await fee.innerText() !== before) throw Error('Unexpected saved fee');
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === togglePath && r.request().method() === 'POST'),
+        page.waitForEvent('domcontentloaded'),
+        fee.press('Enter'),
+      ]);
+      if (!response.ok() || new URL(page.url()).pathname !== eligiblePath || await fee.innerText() !== after
+          || actions.at(-1) !== action || await group.getByRole('dialog').count()
+          || await pra.getAttribute('aria-checked') !== 'true'
+          || await group.getByRole('switch',{name:'FBR Reporting'}).getAttribute('aria-checked') !== 'true') {
+        throw Error('One-click fee persistence or reporting isolation failed');
+      }
+    }
+    if (actions.join(',') !== 'activate,stop') throw Error('Unexpected fee submission count');
+    pass('Super Admin Manage Company / '+width+': three fiscal controls, one-click fee round trip, unverified fee, keyboard cancel and failed save');
   } finally {
     await page.close();
   }
@@ -1746,7 +1772,7 @@ async function workflow(page,t,v,diagnostics) {
   if (t.companyDirectoryContrast) {
     await companyDirectoryContrast(page, t, v);
     await verifyAdminControlContrast(page, baseUrl, t.contrastProofCompanyId);
-    await verifyCompanyFiscalToolbar(page, t.fiscalToolbarCompanies[v.width], v.width);
+    await verifyCompanyFiscalToolbar(page, t.fiscalToolbarCompanies[v.width], v.width, t.feeToggleCompanies[v.width]);
     await verifyStandaloneAdminReporting(page, baseUrl);
     return pass(t.name+'/'+v.width+': Plans, Settings and pending payment actions contrast verified in six palettes, light/dark, keyboard and hover');
   }

@@ -719,6 +719,60 @@ class PosKotOnFinalPayResponseTest extends TestCase
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
+    public function test_inline_fee_revalidates_evidence_authority_and_intent_before_every_write(): void
+    {
+        [$id] = $this->reportingShop();
+        $company = \App\Models\Company::findOrFail($id);
+        $admin = \App\Models\AdminUser::findOrFail(1);
+        $url = route('saas.admin.companies.ims-fee-review.toggle', $id);
+        $fields = function () use ($company, $id) {
+            $html = view('saas-admin.companies.reporting-controls', ['company' => $company->fresh()])->render();
+            preg_match('/data-revision="([a-f0-9]{64})"/', $html, $revision);
+            preg_match('/data-action="(activate|stop|check)"/', $html, $action);
+            return ['_token' => 'test-session', 'company_id' => $id, 'revision' => $revision[1], 'action' => $action[1]];
+        };
+        $post = fn ($data, $actor = null) => $this->actingAs($actor ?? $admin, 'admin')
+            ->withSession(['_token' => 'test-session'])->postJson($url, $data);
+        $off = $fields();
+        $post($off, \App\Models\AdminUser::findOrFail(2))->assertForbidden();
+        $post(['_token' => 'wrong'] + $off)->assertStatus(419);
+        $post(['company_id' => $id + 1] + $off)->assertForbidden();
+        $post(['revision' => str_repeat('0', 64)] + $off)->assertConflict();
+        $post(['action' => 'stop'] + $off)->assertConflict();
+        $this->travel(61)->seconds();
+        $profile = DB::table('pos_ims_profiles')->where('company_id', $id);
+        $profile->update(['production_pos_id' => '99999']);
+        $post($off)->assertConflict()->assertJsonPath('reason', 'Fee eligibility has not been verified for this production POS.');
+        $blocked = $fields();
+        $this->assertSame('check', $blocked['action']);
+        $profile->update(['production_pos_id' => '54321']);
+        $post($blocked)->assertConflict();
+        $facts = DB::table('pos_ims_registration_facts');
+        $expiry = $facts->value('effective_until_utc');
+        $facts->update(['effective_until_utc' => now()->utc()->subMinute()]);
+        $post($off)->assertConflict()->assertJsonPath('reason', 'Fee eligibility has not been verified for this production POS.');
+        $facts->update(['applicable' => true, 'effective_until_utc' => $expiry]);
+        $post($off)->assertConflict()->assertJsonPath('reason', 'The verified registration requires the fee.');
+        $this->assertDatabaseCount('pos_ims_fee_activations', 0);
+        $facts->update(['applicable' => false]);
+        $this->travel(61)->seconds();
+        $post($off)->assertOk();
+        $post($off)->assertConflict();
+        $on = $fields();
+        $this->assertSame('stop', $on['action']);
+        $this->travel(61)->seconds();
+        $profile->update(['production_pos_id' => '99999']);
+        $post($on)->assertConflict();
+        $this->assertDatabaseCount('pos_ims_fee_activations', 1);
+        $profile->update(['production_pos_id' => '54321']);
+        $post($on)->assertOk();
+        $this->assertDatabaseCount('pos_ims_fee_activations', 0);
+        foreach (['ims_fee_outlet_activated', 'ims_fee_outlet_stopped'] as $event) {
+            $this->assertSame(1, DB::table('admin_audit_logs')->where('action', $event)->where('target_id', $id)->count());
+        }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_manage_company_switches_round_trip_and_preserve_federal_work(): void
     {
         [$id, $user] = $this->reportingShop();
@@ -745,14 +799,20 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->assertStringContainsString('aria-label="PRA Reporting"', $toolbar);
         $this->assertStringContainsString('aria-label="FBR Reporting"', $toolbar);
         $this->assertStringContainsString('aria-label="IMS Fee Rs. 1"', $toolbar);
-        $this->assertStringContainsString('Activate reviewed Rs 0', $toolbar);
-        $this->assertStringContainsString('name="expected_scope_hash" value="'.$binding->scope_hash.'"', $toolbar);
-        $this->assertStringContainsString('name="action" value="activate"', $toolbar);
+        $this->assertStringNotContainsString('tn-help', $toolbar);
+        $this->assertStringNotContainsString('confirm_outlet', $toolbar);
+        $this->assertStringContainsString('data-action="activate"', $toolbar);
         $this->assertStringContainsString('Production IMS cannot be switched off', $toolbar);
-        $this->actingAs($super, 'admin')->post(route('saas.admin.companies.ims-fee-review.activation', [$id, 0, $fact['id']]),
-            ['action' => 'activate', 'from_details' => '1'] + $input)->assertRedirect(route('saas.admin.companies.show', $id));
+        $this->assertSame(1, preg_match('/data-revision="([a-f0-9]{64})"/', $toolbar, $matches));
+        $url = route('saas.admin.companies.ims-fee-review.toggle', $id);
+        $this->assertStringContainsString('data-url="'.$url.'"', $toolbar);
+        $this->actingAs($super, 'admin')->withSession(['_token' => 'synthetic-token'])->postJson($url, [
+            '_token' => 'synthetic-token', 'action' => 'activate', 'company_id' => $id, 'revision' => $matches[1],
+        ])->assertOk()->assertExactJson(['saved' => true]);
+        $this->assertDatabaseHas('pos_ims_fee_activations', ['company_id' => $id, 'production_pos_id' => '54321',
+            'scope_hash' => $binding->scope_hash, 'fact_id' => $fact['id'], 'branch_id' => 0]);
         $this->assertStringContainsString('Turn On IMS Fee Rs. 1', $details());
-        $this->assertStringContainsString('name="action" value="stop"', $details());
+        $this->assertStringContainsString('data-action="stop"', $details());
         $this->actingAs($user, 'pos')->get($ims)->assertOk()->assertSee('restore standard fee policy');
         $order = fn () => $this->makeOrder($id, [false], ['table_id' => $this->makeTable($id)]);
         $preview = fn () => \App\Services\PosImsOnlineFee::preview($company->fresh());
@@ -782,7 +842,9 @@ class PosKotOnFinalPayResponseTest extends TestCase
         $this->assertTrue($user->praReportingEnabled($company->fresh()));
         $this->assertDatabaseCount('pos_ims_fee_activations', 1);
         $this->assertStringContainsString('aria-label="IMS Fee Rs. 1 · Unknown"', $details());
-        $this->assertStringContainsString('Saved Off is inactive', $details());
+        $this->assertStringContainsString('data-action="check"', $details());
+        $this->assertStringContainsString('Saved Off is inactive', \App\Services\PosImsFeePreference::toolbar(
+            $company->fresh(), \App\Services\PosImsFeePreference::describe($company->fresh()))['reason']);
         $this->assertNull($worker->selected($id));
         $this->artisan('pos:federal-outbox', ['--limit' => 1])->assertExitCode(0);
         $worker->process($queued->id);

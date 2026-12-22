@@ -16,36 +16,8 @@
     }
     $fee = \Illuminate\Support\Facades\Schema::hasTable('pos_ims_profiles')
         ? \App\Services\PosImsFeePreference::describe($company) : [];
-    $grant = $fee['activation'] ?? null;
-    $finding = $fee['finding'] ?? null;
-    $reason = null;
-    $on = null;
-    $url = null;
-    $fields = [];
-    $effect = '';
-    if (!($fee['activationAvailable'] ?? false) || config('pra_di_sandbox.reviewed_online_fee') === true) {
-        $reason = 'Individual fee preference unavailable.';
-    } elseif ($grant && (!$finding || $finding['applicable'] || $finding['fact_id'] !== (int) $grant->fact_id
-        || $fee['scope'] !== $grant->scope_hash)) {
-        $reason = 'Saved Off is inactive. Review the previous registration.';
-        $on = ($finding['applicable'] ?? false) ? true : null;
-    } elseif (!$finding) {
-        $reason = 'Fee eligibility has not been verified.';
-    } elseif ($finding['applicable']) {
-        $on = true;
-        $reason = 'The verified registration requires the fee.';
-    } else {
-        $on = !$grant;
-        $pos = $grant?->production_pos_id ?? $fee['posId'];
-        $url = route('saas.admin.companies.ims-fee-review.activation', [
-            $company->id, $grant?->branch_id ?? $fee['outlet']['key'], $grant?->fact_id ?? $finding['fact_id'],
-        ]);
-        $fields = ['from_details' => 1, 'production_pos_id' => $pos,
-            'expected_scope_hash' => $grant?->scope_hash ?? $fee['scope'], 'action' => $on ? 'activate' : 'stop'];
-        $effect = ($on ? 'Activate reviewed Rs 0' : 'Restore standard fee policy').' for '.$fee['outlet']['label']
-            .' · Production POS '.$pos.'. Only eligible new cloud retail bills are affected. Offline, Local Core and existing bills stay unchanged.';
-    }
-    $items['fee'] = ['label' => 'IMS Fee Rs. 1'] + compact('on', 'reason', 'url', 'fields', 'effect');
+    $control = \App\Services\PosImsFeePreference::toolbar($company, $fee);
+    $items['fee'] = ['label' => 'IMS Fee Rs. 1', 'on' => $control['on'], 'reason' => $control['reason']];
 @endphp
 <style>
 .tn-fiscal{display:flex;flex-wrap:wrap;align-items:center;max-width:100%;gap:4px 12px;font-size:13px;font-weight:600}
@@ -57,7 +29,8 @@
 .tn-fiscal button.tn-toggle:disabled{cursor:not-allowed;border-style:dashed}
 .tn-fiscal button[data-state=unknown]{background:#713f12;color:#fef3c7}
 .tn-fiscal button[data-state=unknown]::before{display:none}
-.tn-fiscal .tn-help{width:26px;height:26px;border:1px solid currentColor;border-radius:50%;cursor:pointer}
+.tn-fiscal .tn-message{flex-basis:100%;font-weight:400}
+.tn-fiscal .tn-message a{text-decoration:underline}
 .tn-fiscal :focus-visible{outline:3px solid #38bdf8;outline-offset:3px}
 .tn-fiscal dialog{margin:auto;max-width:min(26rem,90vw);white-space:normal;overflow-wrap:anywhere;background:#fff;color:#0f172a;padding:20px;border-radius:12px}
 .tn-fiscal dialog::backdrop{background:rgba(15,23,42,.65)}
@@ -78,17 +51,19 @@
             <button type="button" class="tn-toggle" data-state="{{ strtolower($state) }}"
                 aria-label="{{ $item['label'] }}{{ $state === 'Unknown' ? ' · Unknown' : '' }}"
                 @if($item['on'] !== null) role="switch" aria-checked="{{ $item['on'] ? 'true' : 'false' }}" @endif
-                @disabled($reason !== null)>{{ $state }}</button>
-            @if($reason)
-                <button type="button" class="tn-help" aria-label="{{ $item['label'] }} details" aria-haspopup="dialog">?</button>
-            @endif
-            <dialog aria-labelledby="tn-title-{{ $key }}">
-                <h2 id="tn-title-{{ $key }}">{{ $item['label'] }} · {{ $company->name }}</h2>
-                @if($reason)
-                    <p>{{ $reason }}</p>
-                    <button type="button" data-close>Close</button>
-                    @if(!$delegated && $key !== 'pra')<a href="{{ $reviewUrl }}">Fee review</a>@endif
-                @else
+                aria-describedby="tn-status"
+                @if($key === 'fee' && !$delegated)
+                    data-url="{{ route('saas.admin.companies.ims-fee-review.toggle', $company->id) }}"
+                    data-company="{{ $company->id }}" data-token="{{ csrf_token() }}" data-revision="{{ $control['revision'] }}"
+                    data-action="{{ $reason ? 'check' : ($item['on'] ? 'activate' : 'stop') }}"
+                    @unless($reason) title="Turn {{ $target }} IMS Fee Rs. 1 for eligible new cloud sales" @endunless
+                @elseif($reason)
+                    data-reason="{{ $reason }}"
+                @endif
+            >{{ $state }}</button>
+            @if(!$reason && $key !== 'fee')
+                <dialog aria-labelledby="tn-title-{{ $key }}">
+                    <h2 id="tn-title-{{ $key }}">{{ $item['label'] }} · {{ $company->name }}</h2>
                     <form method="POST" action="{{ $item['url'] }}">
                         @csrf
                         <input type="hidden" name="company_id" value="{{ $company->id }}">
@@ -99,19 +74,66 @@
                         <p>Confirm this change is authorized and meets the company's reporting obligations. Reload connected counters after saving.</p>
                         <p role="alert" hidden>Save unconfirmed. Reload to check the saved setting before retrying.</p>
                         <button type="button" data-close autofocus>Cancel</button>
-                        <button type="submit" name="{{ $key === 'fee' ? 'confirm_outlet' : 'confirm_reporting' }}" value="yes">Turn {{ $target }} {{ $item['label'] }}</button>
+                        <button type="submit" name="confirm_reporting" value="yes">Turn {{ $target }} {{ $item['label'] }}</button>
                     </form>
-                @endif
-            </dialog>
+                </dialog>
+            @endif
         </div>
     @endforeach
+    <div class="tn-message" role="status" id="tn-status" aria-live="polite">
+        <span></span>
+        @unless($delegated)<a hidden href="{{ $reviewUrl }}">Fee review</a>@endunless
+    </div>
 </div>
 <script>
 (() => {
     const bar = document.currentScript.previousElementSibling;
+    const status = bar.querySelector('[role=status]');
+    const message = (text, review = false) => {
+        status.querySelector('span').textContent = text;
+        const link = status.querySelector('a');
+        if (link) link.hidden = !review;
+    };
     for (const entry of bar.querySelectorAll('.tn-setting')) {
         const dialog = entry.querySelector('dialog');
-        const trigger = entry.querySelector('.tn-help') || entry.querySelector('.tn-toggle');
+        const trigger = entry.querySelector('.tn-toggle');
+        if (trigger.dataset.reason) {
+            trigger.addEventListener('click', () => message(trigger.dataset.reason));
+            continue;
+        }
+        if (trigger.dataset.url) {
+            trigger.addEventListener('click', async () => {
+                if (trigger.disabled) return;
+                const {url, company, token, action, revision} = trigger.dataset;
+                trigger.disabled = true;
+                trigger.setAttribute('aria-busy', 'true');
+                message('Checking fee eligibility…');
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST', credentials: 'same-origin', redirect: 'error',
+                        headers: {Accept: 'application/json'},
+                        body: new URLSearchParams({company_id: company, _token: token, action, revision}),
+                    });
+                    if (response.status === 409) {
+                        const result = await response.json();
+                        message(result.reason || 'Registration changed. Reload before retrying.', true);
+                        trigger.disabled = false;
+                        trigger.focus();
+                    } else if (response.ok && (await response.json()).saved === true) {
+                        location.reload();
+                    } else if ([403, 419, 429].includes(response.status)) {
+                        message('Access or session unavailable. Reload before retrying.');
+                    } else {
+                        throw Error();
+                    }
+                } catch {
+                    message('Save unconfirmed. Reload to check the saved fee before retrying.');
+                } finally {
+                    trigger.removeAttribute('aria-busy');
+                }
+            });
+            continue;
+        }
         trigger.addEventListener('click', () => dialog.showModal());
         dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
         const form = dialog.querySelector('form');

@@ -72,6 +72,15 @@ final class AdminImsFeeReviewController extends Controller
             ->with('success', 'Fee finding recorded. Only eligible future online sales can use this finding. IMS reporting stays independent.');
     }
 
+    public function toggle(Request $request, int $companyId): \Illuminate\Http\JsonResponse
+    {
+        $this->authorizeReview();
+        abort_unless(is_string($request->input('_token')) && hash_equals($request->session()->token(), $request->input('_token')), 419);
+        $reason = PosImsFeePreference::toggle($request, AdminUser::requireSuperAdministrator(), $companyId);
+
+        return $reason === null ? response()->json(['saved' => true]) : response()->json(['reason' => $reason], 409);
+    }
+
     public function activation(Request $request, int $companyId, int $branchId, int $factId): RedirectResponse
     {
         $this->authorizeReview();

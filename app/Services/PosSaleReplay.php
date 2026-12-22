@@ -110,7 +110,7 @@ final class PosSaleReplay
             abort_unless(app(BranchContextService::class)->canAccess($branchId), 403, 'No access to this branch.');
         }
         $explicit = self::requestedBranch($request);
-        abort_if($explicit !== null && $branchId !== $explicit, 409, 'Retry belongs to a different branch.');
+        abort_if(($explicit !== null || $request->attributes->has('agent_core_sale_branch_id')) && $branchId !== $explicit, 409, 'Retry belongs to a different branch.');
     }
 
     public static function assertAgentPayload(Request $request, ?object $marker): void

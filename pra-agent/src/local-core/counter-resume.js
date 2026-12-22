@@ -40,7 +40,8 @@ function valid(data, context, now) {
         String(scope.company_id) === String(config.companyId) && scope.device_uid === config.deviceUid &&
         scope.lease.scope.device_id === config.deviceUid && !!scope.lease.chain?.signing_secret &&
         !!scope.lease.token && !!scope.lease.lease_id &&
-        ['company_id','branch_id','user_id'].every(k=>/^[1-9]\d*$/.test(scope[k]) &&
+        ['company_id','branch_id','user_id'].every(k=>(/^[1-9]\d*$/.test(scope[k]) ||
+            (k === 'branch_id' && scope[k] === '0' && scope.lease.head_office === true)) &&
             String(scope[k]) === String(scope.lease.scope[k]) && String(scope[k]) === String(page[k]));
 }
 

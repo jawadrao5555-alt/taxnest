@@ -36,15 +36,22 @@ class AgentCoreSaleProjector
             throw ValidationException::withMessages(['scope.user_id' => ['Cashier is not authorized.']]);
         }
         $branchId = (int) ($scope['branch_id'] ?? 0);
-        if ($branchId < 1 || !Schema::hasTable('branches') ||
+        if (($scope['branch_id'] ?? null) === '0') {
+            AgentCoreHeadOffice::assertEligible($company, $user);
+            if ((empty($scope['_office_lease_id']) && empty($scope['_lease_id']))
+                || !isset($payload['sale']['counter_reporting'])) {
+                throw ValidationException::withMessages(['scope' => ['Missing counter authority.']]);
+            }
+            $branchId = null;
+        } elseif ($branchId < 1 || !Schema::hasTable('branches') ||
             !DB::table('branches')->where('company_id', $company->id)->where('id', $branchId)->exists()) {
             throw ValidationException::withMessages(['scope.branch_id' => ['Branch scope mismatch.']]);
         }
         $role = app(\App\Services\BranchContextService::class)->effectiveRole($user);
-        if (in_array($role, ['cashier', 'employee'], true) && (int) $user->default_branch_id !== $branchId) {
+        if ($branchId !== null && in_array($role, ['cashier', 'employee'], true) && (int) $user->default_branch_id !== $branchId) {
             throw ValidationException::withMessages(['scope.branch_id' => ['Cashier is not assigned to this branch.']]);
         }
-        if ($role === 'manager') {
+        if ($branchId !== null && $role === 'manager') {
             $assigned = DB::table('branch_user')->where('user_id', $user->id)->where('branch_id', $branchId)->exists();
             if (!$assigned && (int) $user->default_branch_id !== $branchId) {
                 throw ValidationException::withMessages(['scope.branch_id' => ['Manager is not assigned to this branch.']]);

@@ -50,7 +50,8 @@ final class AgentCoreRestaurantProjector
         $aggregate = (string) ($envelope['aggregate_id'] ?? $data['aggregate_id'] ?? '');
         $revision = (int) ($envelope['aggregate_revision'] ?? $data['aggregate_revision'] ?? 0);
 
-        if ((string) ($scope['company_id'] ?? $company->id) !== (string) $company->id || empty($scope['branch_id'])) {
+        if ((string) ($scope['company_id'] ?? $company->id) !== (string) $company->id || (empty($scope['branch_id'])
+            && !(($scope['branch_id'] ?? null) === '0' && !empty($scope['_lease_id'])))) {
             return $this->reject($event, 'scope_mismatch', 'Canonical company and branch scope do not match.');
         }
         if (!Schema::hasTable('restaurant_orders') || !Schema::hasTable('restaurant_order_items')) {

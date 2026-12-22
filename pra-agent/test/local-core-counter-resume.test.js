@@ -116,3 +116,12 @@ test('new local work cannot cancel an uncertain batch backoff or start a second 
     assert.equal(runtime.failures,0);
     assert.equal(timer.delay,30000);
 });
+
+test('head office resume needs explicit grant and matching saved counter',()=>{
+    const office={...trusted,branch_id:'0',lease:{...lease,head_office:true,scope:{...scope,branch_id:'0'}}};
+    const saved={...page,branch_id:'0'};
+    assert.ok(restore(storage,context,seal(storage,context,office,heartbeat,saved)));
+    assert.ok(!seal(storage,context,office,heartbeat,page));
+    office.lease.head_office=false;
+    assert.ok(!seal(storage,context,office,heartbeat,saved));
+});

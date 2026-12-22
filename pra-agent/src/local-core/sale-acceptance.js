@@ -45,8 +45,15 @@ function createSaleAcceptance(options) {
             if (!sameScope(scope, expected)) {
                 fail('scope_mismatch', 'sale scope does not match the authenticated desktop session');
             }
+            const office = scope.branch_id === '0';
+            const lease = office ? opts.leaseProvider?.() : null;
+            if (office && (!admittedCash || command.payment_method !== 'cash' || lease?.head_office !== true ||
+                !sameScope(scope,lease.scope) || !lease.token || !lease.lease_id ||
+                !lease.allowed_actions?.includes('order.settle') || !(Date.parse(lease.expires_at) > Date.now()))) {
+                fail('scope_mismatch', 'head office requires primary counter authorization');
+            }
             if (!/^[1-9]\d*$/.test(String(scope.company_id)) ||
-                !/^[1-9]\d*$/.test(String(scope.branch_id)) ||
+                (!office && !/^[1-9]\d*$/.test(String(scope.branch_id))) ||
                 !/^[1-9]\d*$/.test(String(scope.user_id)) || !String(scope.device_id || '')) {
                 fail('scope_mismatch', 'sale requires positive company, branch, user and device scope');
             }
@@ -126,6 +133,7 @@ function createSaleAcceptance(options) {
                 label: admittedCash && !command.pra_reporting_enabled ? 'LOCAL / SYNC PENDING' : 'LOCAL / PRA PENDING',
             };
             const result = store.append({
+                ...(office ? {scope_lease_id:lease.lease_id, scope_lease:lease.token} : {}),
                 v: 1, id, idempotency_key: idempotencyKey, scope: {
                     company_id: String(scope.company_id), branch_id: String(scope.branch_id),
                     device_id: String(scope.device_id), user_id: String(scope.user_id),

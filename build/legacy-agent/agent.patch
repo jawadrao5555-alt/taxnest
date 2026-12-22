@@ -106,7 +106,7 @@ index f1cc7bf..9fbb48c 100644
  async function handleAgentUpdate(info, manual = false) {
    let updStage = 'check'; // telemetry: which phase a failure happened in
    try {
-@@ -470,8 +507,8 @@ async function refreshTrustedPosScope(ses, origin) {
+@@ -470,9 +507,9 @@ async function refreshTrustedPosScope(ses, origin) {
    const contents = pw.webContents;
    const configAtStart = store.get('config') || {};
    try {
@@ -115,6 +115,7 @@ index f1cc7bf..9fbb48c 100644
        Accept: 'application/json',
        'X-NestPOS-Device-Uid': getDeviceUid(),
        'X-NestPOS-Counter-Resume': '1',
+       'X-NestPOS-Head-Office': '1',
      } });
 @@ -1075,9 +1112,9 @@ const autoConfigureAgent = createCompanyConfigurator({
    onConfigured: config => {
@@ -245,7 +246,7 @@ diff --git a/pra-agent/package-lock.json b/pra-agent/package-lock.json
 @@ -1,37 +1,28 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.63",
+-  "version": "1.13.64",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.2",
    "lockfileVersion": 3,
@@ -253,7 +254,7 @@ diff --git a/pra-agent/package-lock.json b/pra-agent/package-lock.json
    "packages": {
      "": {
 -      "name": "taxnest-pra-agent",
--      "version": "1.13.63",
+-      "version": "1.13.64",
 +      "name": "taxnest-pra-agent-win7-pilot",
 +      "version": "7.1.2",
        "license": "Proprietary",
@@ -1015,7 +1016,7 @@ diff --git a/pra-agent/package.json b/pra-agent/package.json
 @@ -1,6 +1,6 @@
  {
 -  "name": "taxnest-pra-agent",
--  "version": "1.13.63",
+-  "version": "1.13.64",
 +  "name": "taxnest-pra-agent-win7-pilot",
 +  "version": "7.1.2",
    "description": "TaxNest PRA Sync Agent — auto-syncs your POS invoices to PRA from your local Pakistani PC.",

@@ -42,7 +42,11 @@ function method(name, roll) {
         .replace('@json($company->receipt_printer_size ?? null)', JSON.stringify(roll+'mm'))
         .replace(/@json\(\$company->name.*?\)/g,"'Fixture'");
 }
-for (const roll of [58,80]) for (const reporting of [false,true]) test('WAN blackhole, restart, edit, hold, cash and print '+(reporting?'PRA':'Local')+' '+roll+'mm',{timeout:4000},async t=>{
+const leaseTemplate = lease;
+for (const office of [false,true]) for (const roll of [58,80]) for (const reporting of [false,true]) test('WAN blackhole, restart, edit, hold, cash and print '+(reporting?'PRA':'Local')+' '+roll+'mm'+(office?' head office':''),{timeout:4000},async t=>{
+const scope = {...leaseTemplate.scope,branch_id:office?'0':'31'};
+const lease = {...leaseTemplate,scope,head_office:office,lease_id:17,token:"opaque-owner-token"};
+if (office) assert.equal(counterAdmission(scope,{...lease,head_office:false},{bootstrap:{}},{}).ready,false);
 const authority = { lease_id: 17, token: 'opaque-owner-token', signing_secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     next_sequence: 1, prev_hash: '0'.repeat(64), scope, owner: true, allowed_actions };
 
@@ -182,7 +186,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(sync.status().in_flight,true);
     assert.equal(engine.eventStore.pending(10).length,2);
     const accept = require('../src/local-core/sale-acceptance').createSaleAcceptance({
-        isAuthorized:session=>session===counterWindow, storeProvider:()=>engine.eventStore,scopeProvider:()=>scope,
+        isAuthorized:session=>session===counterWindow, storeProvider:()=>engine.eventStore,scopeProvider:()=>scope,leaseProvider:()=>lease,
     });
     counterWindow.nestposDesktop.acceptImmediateSale=async input=>{
         const wire=JSON.parse(JSON.stringify(input));
@@ -202,6 +206,11 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(attempts,0);
     assert.equal(engine.eventStore.pending(10).length,3);
     assert.equal(engine.eventStore.pending(10)[2].payload.sale.counter_reporting,reporting);
+    const direct = engine.eventStore.pending(10)[2];
+    assert.equal(direct.scope.branch_id,scope.branch_id);
+    assert.equal(direct.scope_lease_id,office ? lease.lease_id : undefined);
+    assert.equal(direct.scope_lease,office ? lease.token : undefined);
+    assert.ok(!JSON.stringify(direct.payload).includes(lease.token));
     cut(Error('original acknowledgement lost'));
     assert.equal((await pending).ok,false);
     restart();

@@ -21,7 +21,9 @@ final class PosImsOnlineFee
     {
         return self::enabled() || (Schema::hasTable('pos_ims_fee_activations')
             && Schema::hasTable(self::TABLE)
-            && DB::table('pos_ims_fee_activations')->where('company_id', $company->id)->exists());
+            && (DB::table('pos_ims_fee_activations')->where('company_id', $company->id)->exists()
+                || (Schema::hasTable('pos_ims_fee_preferences') && DB::table('pos_ims_fee_preferences')
+                    ->where('company_id', $company->id)->where('fee_on', false)->exists())));
     }
 
     public static function preview(Company $company): ?array
@@ -87,22 +89,34 @@ final class PosImsOnlineFee
         }
         $at = now()->utc();
         $finding = app(PosImsRegistrationEvidence::class)->currentFeeFinding($id, $outlet, $identity, $pos, 'retail_bill', $at);
-        // The global rollout remains independent. An individual exception
-        // cannot follow a replacement finding, registration or outlet.
+        $owner = false;
         if (!self::enabled()) {
-            if (!$finding || $finding['applicable'] !== false || $company->status !== 'approved'
-                || $company->company_status !== 'active' || $company->product_type !== 'pos') {
+            if ($company->status !== 'approved' || $company->company_status !== 'active' || $company->product_type !== 'pos') {
                 return null;
             }
-            $grant = DB::table('pos_ims_fee_activations')
-                ->where('company_id', $id)->where('branch_id', $outlet)
-                ->where('fact_id', $finding['fact_id'])->where('binding_id', $finding['binding_id'])
-                ->when($lock, fn ($q) => $q->lockForUpdate())->first();
-            if (!$grant || !hash_equals($scope, $grant->scope_hash) || $grant->production_pos_id !== $pos
-                || (int) $grant->activated_by < 1 || $grant->activated_at_utc > $at->format('Y-m-d H:i:s')) {
-                return null;
+            $saved = Schema::hasTable('pos_ims_fee_preferences') ? PosImsFeePreference::saved($id, $lock) : null;
+            if ($saved && !$saved->fee_on) {
+                if ((int) $saved->branch_id !== $outlet || $saved->production_pos_id !== $pos
+                    || !hash_equals($scope, $saved->scope_hash)) {
+                    return null;
+                }
+                $owner = true;
+            } else {
+                // Older reviewed activations remain pinned to their exact finding.
+                if (!$finding || $finding['applicable'] !== false) {
+                    return null;
+                }
+                $grant = DB::table('pos_ims_fee_activations')
+                    ->where('company_id', $id)->where('branch_id', $outlet)
+                    ->where('fact_id', $finding['fact_id'])->where('binding_id', $finding['binding_id'])
+                    ->when($lock, fn ($q) => $q->lockForUpdate())->first();
+                if (!$grant || !hash_equals($scope, $grant->scope_hash) || $grant->production_pos_id !== $pos
+                    || (int) $grant->activated_by < 1 || $grant->activated_at_utc > $at->format('Y-m-d H:i:s')) {
+                    return null;
+                }
             }
         }
+        $charge = $owner ? PosImsFeePreference::billingOverride($company, $pos, $finding) !== null : ($finding['applicable'] ?? true);
         return [
             'company_id' => $id,
             'branch_id' => $outlet === PosImsOutlet::COMPANY_DEFAULT ? null : $outlet,
@@ -110,11 +124,11 @@ final class PosImsOnlineFee
             'production_pos_id' => $pos,
             'connection_hash' => app(PosFederalAutomation::class)->connectionHash('ims', $profile),
             'scope_hash' => $scope,
-            'policy_revision' => PosImsFeeDecisionPreview::POLICY_REVISION,
+            'policy_revision' => $owner ? 'ims_owner_preference_v1' : PosImsFeeDecisionPreview::POLICY_REVISION,
             'binding_id' => $finding['binding_id'] ?? null,
             'fact_id' => $finding['fact_id'] ?? null,
             'finding' => !$finding ? 'unknown' : ($finding['applicable'] ? 'applicable' : 'not_applicable'),
-            'fee_rupees' => ($finding['applicable'] ?? true) ? 1 : 0,
+            'fee_rupees' => $charge ? 1 : 0,
             'decided_at_utc' => $at->format('Y-m-d H:i:s'),
         ];
     }

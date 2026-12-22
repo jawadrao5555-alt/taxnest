@@ -67,6 +67,11 @@ class PosController extends Controller
                     (int) $branch,
                     $deviceUid
                 );
+                if ($request->header('X-NestPOS-Counter-Resume') === '1') {
+                    $response['desktop_resume'] = \App\Http\Middleware\DesktopCounterSession::enroll(
+                        $request, $response['lease']['scope']
+                    );
+                }
             } catch (\Illuminate\Validation\ValidationException $e) {
                 return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
             }

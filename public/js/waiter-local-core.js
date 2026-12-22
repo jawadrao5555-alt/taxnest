@@ -299,6 +299,20 @@
         }).map(function (entry) { return toOrderJson(entry.id, entry.order, tables, floors); });
     }
     window.TaxNestWaiterLocalCore = {
+        // Android installs the bridge even on unpaired phones. A failed LAN
+        // request never elects the cloud as a second writer.
+        authority: function (scope) {
+            if (!bridge()) return 'cloud';
+            try {
+                var reply = JSON.parse(bridge().query(JSON.stringify({
+                    query:'counter-scope', company_id:scope.company_id,
+                    branch_id:scope.branch_id, user_id:scope.user_id
+                })));
+                if (reply.ok && reply.result && reply.result.ready === true) return 'local';
+                if (reply.ok === false && reply.error === 'Local Core is not paired') return 'cloud';
+            } catch (_) {}
+            return 'blocked';
+        },
         available: function () { return !!bridge(); },
         buildOrderSnapshot: buildOrderSnapshot,
         buildKotDocument: buildKotDocument,

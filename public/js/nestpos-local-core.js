@@ -346,6 +346,13 @@
             };
         });
         var meta = order.immutable_metadata || {};
+        // The frozen gross discount includes line discounts. Settlement already
+        // accounts for each line separately, so restore just the bill portion.
+        var totals = order.totals || {};
+        var itemDiscount = (order.lines || []).reduce(function (sum,line) {
+            return sum + Number(line.item_discount && line.item_discount.amount_cents || 0);
+        },0);
+        var billDiscount = Math.max(0, Number(totals.discount_cents || 0) - itemDiscount) / 100;
         var tableId = order.table_id == null ? null : order.table_id;
         return {
             id: id, local: true, local_order_id: id, local_revision: Number(opts.revision || 0),
@@ -360,7 +367,9 @@
             },
             items: items,
             total_amount: Number((order.totals && order.totals.total_cents) || 0) / 100,
-            discount_type: null, discount_value: 0,
+            discount_type: billDiscount ? (meta.discount_type || 'amount') : null,
+            discount_value: billDiscount ? Number(meta.discount_value ?? billDiscount) : 0,
+            discount_amount: billDiscount,
             kitchen_notes: order.kitchen_notes || meta.kitchen_notes || null,
             priority: !!(order.priority || meta.priority),
             customer_id: order.customer_ref ? (order.customer_ref.id || null) : null,

@@ -16,6 +16,7 @@ class AgentCoreSnapshotTest extends TestCase
         Schema::create('companies', function (Blueprint $t) {
             $t->id(); $t->string('name'); $t->string('agent_api_key'); $t->boolean('agent_enabled')->default(true);
             $t->json('pos_printer_settings')->nullable();
+            $t->json('invoice_display_prefs')->nullable();
             $t->boolean('agent_core_enabled')->default(true); $t->softDeletes(); $t->timestamps();
         });
         Schema::create('users', function (Blueprint $t) {
@@ -25,6 +26,7 @@ class AgentCoreSnapshotTest extends TestCase
         Schema::create('pos_agent_devices', function (Blueprint $t) {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->string('device_uid'); $t->timestamp('last_seen_at')->nullable(); $t->timestamps();
         });
+        (require database_path('migrations/2027_01_08_090000_order_agent_core_device_snapshots.php'))->up();
         Schema::create('agent_core_scope_leases', function (Blueprint $t) {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->string('device_uid'); $t->unsignedBigInteger('branch_id');
             $t->unsignedBigInteger('user_id'); $t->string('token_hash', 64); $t->string('nonce')->nullable();
@@ -148,6 +150,7 @@ class AgentCoreSnapshotTest extends TestCase
             'counter_kot_printer' => 'Counter',
         ];
         DB::table('companies')->where('id', 1)->update([
+            'invoice_display_prefs' => json_encode(['kot_paper' => '58mm']),
             'pos_printer_settings' => json_encode($settings + ['counter_kot_printer_device' => 'counter-device-1']),
         ]);
         DB::table('companies')->where('id', 2)->update([
@@ -157,6 +160,7 @@ class AgentCoreSnapshotTest extends TestCase
         $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
             'device_uid' => 'device-1', 'branch_id' => 11, 'lease_id' => 1, 'lease_token' => 'token-1',
         ])->assertOk()
+            ->assertJsonPath('payload.settings.print.kot_paper', '58mm')
             ->assertJsonPath('payload.settings.print.kot_printer_device', 'device-1')
             ->assertJsonPath('payload.settings.print.counter_kot_printer', 'Counter')
             ->assertJsonPath('payload.settings.print.counter_kot_printer_device', 'counter-device-1');
@@ -164,9 +168,39 @@ class AgentCoreSnapshotTest extends TestCase
         $this->withToken('key-two')->postJson('/api/agent/v2/snapshot', [
             'device_uid' => 'device-2', 'branch_id' => 12, 'lease_id' => 2, 'lease_token' => 'token-2',
         ])->assertOk()
+            ->assertJsonPath('payload.settings.print.kot_paper', null)
             ->assertJsonPath('payload.settings.print.kot_printer_device', 'device-2')
             ->assertJsonPath('payload.settings.print.counter_kot_printer', 'Counter')
             ->assertJsonPath('payload.settings.print.counter_kot_printer_device', null);
+    }
+
+    public function test_registered_counter_imports_same_second_settings_and_idle_midnight_in_order(): void
+    {
+        $this->travelTo(now()->setTime(23, 59, 59), function () {
+            DB::table('pos_agent_devices')->where('company_id', 1)->update(['last_seen_at' => now()]);
+            DB::table('agent_core_scope_leases')->where('id', 1)->update(['expires_at' => now()->addHour()]);
+            $company = \App\Models\Company::findOrFail(1);
+            $save = static fn (string $roll) => $company->mergeJsonColumn('invoice_display_prefs',
+                static fn (array $prefs) => array_replace($prefs, ['kot_paper' => $roll]));
+            $fetch = fn () => $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+                'device_uid' => 'device-1', 'branch_id' => 11, 'lease_id' => 1, 'lease_token' => 'token-1',
+            ])->assertOk()->getContent();
+
+            $save('58mm');
+            $first = $fetch();
+            $save('80mm');
+            $second = $fetch();
+            $repeat = $fetch();
+            $this->travel(1)->seconds();
+            $midnight = $fetch();
+            $this->assertNull(DB::table('pos_agent_devices')->where('company_id', 2)->value('core_snapshot_revision'));
+
+            // Use the exact wire bytes to retain JSON object/list distinctions.
+            $import = new \Symfony\Component\Process\Process(['node', base_path('scripts/tests/import-counter-snapshots.cjs')]);
+            $import->setInput('['.implode(',', [$first, $second, $repeat, $midnight]).']');
+            $import->mustRun();
+            $this->assertSame('ordered', trim($import->getOutput()));
+        });
     }
 
     public function test_snapshot_refuses_cross_tenant_lease_and_stale_heartbeat(): void

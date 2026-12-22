@@ -56,7 +56,8 @@ test('Interim browser receipt and installed Local Core exact queue profiles', as
         assert.deepEqual(planKotPrints(job,settings,'pc1'),[{printer:'Kitchen',copyLabel:null}]);
         assert.deepEqual(planKotPrints(job,settings,'pc2'),[]);
         await page.setContent(renderKotHtml(job.document,{settings}));
-        assert.ok(Math.abs((await page.locator('body').boundingBox()).width-mm(72))<1);
+        // A legacy 72mm body is bounded by its available print viewport.
+        assert.ok(Math.abs((await page.locator('body').boundingBox()).width-Math.min(mm(72),Math.ceil(mm(roll))))<1);
         const session = await page.context().newCDPSession(page);
         const contents = {
             debugger:{attach(){},sendCommand:(command,params)=>session.send(command,params)},
@@ -69,9 +70,21 @@ test('Interim browser receipt and installed Local Core exact queue profiles', as
         assert.equal(media.width,roll*1000);
         assert.ok(media.height/1000>=await page.locator('body').evaluate(el=>el.scrollHeight*25.4/96));
         await check();
-        // Released Local Core has no word splitting for a single unbreakable token.
-        // In custom mode its width guard must stop that job before spool.
-        await page.setContent(renderKotHtml({...job.document, lines:[{name:'X'.repeat(100),quantity:1}]},{settings}));
+        const long = {...job.document, lines:[{name:'X'.repeat(100),quantity:1,special_notes:'Y'.repeat(120)}]};
+        await page.setContent(renderKotHtml(long,{settings:{...settings,kot_paper:roll+'mm'}}));
+        assert.equal(await receiptPaperWidth(contents,'Kitchen','receipt'),roll);
+        assert.equal(await receiptPaperWidth(contents,'Kitchen','driver'),null);
+        await check();
+        await prepareThermalPaper(contents,roll);
+        await check();
+        assert.ok((await page.locator('body').innerText()).includes('X'.repeat(100)));
+        // A conflicting explicit PC profile overrides the saved company roll.
+        await page.setContent(renderKotHtml(long,{settings:{...settings,kot_paper:roll===58?'80mm':'58mm'}}));
+        assert.equal(await receiptPaperWidth(contents,'Kitchen',roll),roll);
+        await prepareThermalPaper(contents,roll);
+        await check();
+        // Still reject genuinely overwide content before spool.
+        await page.addStyleTag({content:'table { min-width: 120mm !important; }'});
         await assert.rejects(prepareThermalPaper(contents,width),/wider than this roll/);
         await page.close();
     }

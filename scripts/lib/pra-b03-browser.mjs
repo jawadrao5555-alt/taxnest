@@ -1,29 +1,47 @@
 export async function b03DesignsWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass}) {
-  const option=(stream,key)=>page.locator('[name="receipt_options_'+stream+'['+key+']"]');
-  const open=async stream=>{const advanced=page.locator('[data-receipt-advanced]');if(await advanced.count()&&!await advanced.evaluate(el=>el.open))await advanced.locator(':scope > summary').click();const panel=page.locator('[data-receipt-options="'+stream+'"]');if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();};
+  const option=(stream,key)=>page.locator('[name="receipt_options_'+stream+'['+key+']"]:checked');
+  const kitchen=page.locator('[name="rp_kot_paper"]');
+  const savedKitchen=await kitchen.inputValue();
   const savedPaper=await page.locator('[name="rp_printer_size"]').inputValue();
   const writes=[];
-  const watch=req=>{if(req.method()==='POST')writes.push(new URL(req.url()).pathname);};
+  const attempted=[];
+  const watch=req=>{
+    if(req.method()!=='POST')return;
+    const path=new URL(req.url()).pathname;
+    attempted.push(path);
+    if(path==='/pos/receipt-settings')writes.push(req.postData());
+  };
+  const ready=async key=>{
+    const selector='[data-paper-view] iframe[data-ready="true"][data-selection="'+key+'"]';
+    await page.locator(selector).waitFor();
+    const frame=page.frameLocator(selector);
+    await frame.getByText('DESIGN PREVIEW — NOT A SALE / TAX INVOICE',{exact:true}).waitFor();
+    return frame;
+  };
+  const pick=async(stream,kind)=>{
+    await page.locator('[data-kind="'+kind+'"]').click();
+    await page.locator('[data-receipt-tab="'+stream+'"]').click();
+    return page.locator('[data-gallery="'+stream+'-'+kind+'"]');
+  };
+  const save=async()=>{
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#rcptSettingsForm button[type="submit"]').click()]);
+    await waitForOperationalSurface(page);await dismiss(page);
+  };
   page.on('request',watch);
   try {
-    for(const stream of ['local','pra']) {
-      await open(stream);
-      for(const kind of ['receipt','kot']) {
-        const key=kind==='receipt'?'design':'kot_design';
-        const select=option(stream,key);
-        const values=await select.locator('option').evaluateAll(options=>options.map(o=>o.value));
-        if(values.length!==9||values[0]!=='inherit')throw Error('Nine opt-in styles including Existing required for '+kind);
-        for(const paper of kind==='receipt'?['80mm','58mm']:['80mm']) {
-        if(kind==='receipt')await page.locator('[name="rp_printer_size"]').selectOption(paper);
+    for(const stream of ['local','pra']) for(const kind of ['receipt','kot']) {
+      const gallery=await pick(stream,kind);
+      const values=await gallery.locator('input').evaluateAll(nodes=>nodes.map(node=>node.value));
+      if(values.length!==9||values[0]!=='inherit')throw Error('Nine opt-in styles including Existing required');
+      for(const paper of ['80mm','58mm']) {
+        await page.locator('[data-width="'+paper+'"]').click();
+        let original;
         for(const design of values) {
-          await select.selectOption(design);
-          await page.locator('[data-print-design-preview="'+kind+'"][data-stream="'+stream+'"]').click();
-          const modal=page.getByRole('dialog',{name:'Print design preview'});
-          await modal.waitFor({state:'visible'});
-          const preview=modal.frameLocator('iframe');
-          await preview.getByText('DESIGN PREVIEW — NOT A SALE / TAX INVOICE',{exact:true}).waitFor();
+          const radio=gallery.locator('[value="'+design+'"]');
+          await radio.focus();await radio.press('Space');
+          const preview=await ready([stream,kind,paper,design].join('/'));
           const html=await preview.locator('html').innerHTML();
-          if(design!=='inherit'&&!html.includes('b03-'+kind+'-design:'+design))throw Error('Actual preview renderer lost '+stream+'/'+kind+'/'+design);
+          if(design!=='inherit'&&!html.includes('b03-'+kind+'-design:'+design))throw Error('Wrong renderer '+design);
           const body=await preview.locator('body').innerText();
           if(!body.includes('Sample'))throw Error('Preview lost full item name');
           const quantity=preview.locator(kind==='receipt'?'.items-table td.col-qty':'.items-table tr:not(.items-head) td.qty').first();
@@ -31,40 +49,73 @@ export async function b03DesignsWorkflow(page,t,v,{baseUrl,waitForOperationalSur
           if(kind==='receipt'&&!body.includes('580.00'))throw Error('Design changed payable amount');
           if(kind==='kot'&&body.includes('580.00'))throw Error('KOT exposed money');
           if(await preview.locator('script').count())throw Error('Read-only preview contains executable scripts');
-          if(await preview.locator('body').evaluate(el=>el.scrollWidth)>await modal.locator('iframe').evaluate(el=>el.clientWidth)+2)throw Error('Print preview clips at '+v.width);
-          if(design==='boxed'||design==='checklist')await saveEvidenceScreenshot(page,'b03-'+stream+'-'+kind+'-'+paper+'-'+v.width+'.png');
-          await modal.getByRole('button',{name:'Close preview — nothing saved',exact:true}).click();
-        }
+          const frame=page.locator('[data-paper-view] iframe');
+          if(await frame.getAttribute('sandbox')!=='')throw Error('Sample sandbox missing');
+          if(await preview.locator('body').evaluate(el=>el.scrollWidth)>await frame.evaluate(el=>el.clientWidth)+2)throw Error('Preview overflow '+kind+'/'+paper+'/'+design);
+          if(kind==='kot'){
+            const width=await preview.locator('body').evaluate(el=>parseFloat(getComputedStyle(el).width));
+            const available=await frame.evaluate(el=>el.clientWidth);
+            if(Math.abs(width-Math.min(available,parseInt(paper)*96/25.4))>2)throw Error('Incorrect KOT sample width '+width);
+            if(design==='table_first'&&!body.includes('T-07'))throw Error('Missing dine-in table');
+            await page.emulateMedia({media:'print'});
+            try {
+              const fit=await preview.locator('body').evaluate(el=>{
+                const rect=el.getBoundingClientRect();
+                return {width:rect.width,overflow:el.scrollWidth-el.clientWidth,
+                  bars:[...el.querySelectorAll('svg[data-sample-barcode]')].every(svg=>{
+                    const box=svg.getBoundingClientRect();
+                    return box.width>90&&box.height>=32&&box.right<=rect.right+1&&box.left>=rect.left-1;
+                  })};
+              });
+              if(fit.overflow>2||!fit.bars||Math.abs(fit.width-(paper==='58mm'?48:72)*96/25.4)>2)throw Error('Kitchen print bounds '+paper+' '+design+' '+JSON.stringify(fit));
+            } finally { await page.emulateMedia({media:'screen'}); }
+          } else {
+            const total=await preview.locator('.grand-total td').first().evaluate(el=>{
+              const css=getComputedStyle(el);return {size:parseFloat(css.fontSize),line:css.borderTopStyle,border:parseFloat(css.borderTopWidth)};
+            });
+            if(design==='inherit')original=total;
+            if(['large_text','bold_total'].includes(design)&&total.size<=original.size)throw Error('Total font overridden '+design);
+            if(design==='classic'&&total.line!=='double')throw Error('Classic divider overridden');
+            if(design==='bold_total'&&(total.line!=='double'||total.border<=original.border))throw Error('Bold Total border overridden');
+          }
+          if(design==='bold_total'||design==='table_first')await saveEvidenceScreenshot(page,'b03-'+stream+'-'+kind+'-'+paper+'-'+v.width+'.png');
         }
       }
     }
-    if(writes.length)throw Error('Preview created a POST: '+writes.join(','));
-    await page.reload({waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
+    if(attempted.length)throw Error('Preview created a POST: '+attempted.join(','));
+    await Promise.all([page.waitForNavigation(),page.locator('[data-discard]').click()]);
+    await waitForOperationalSurface(page);await dismiss(page);
     for(const stream of ['local','pra'])for(const key of ['design','kot_design'])if(await option(stream,key).inputValue()!=='inherit')throw Error('Preview/cancel changed saved design');
     if(await page.locator('[name="rp_printer_size"]').inputValue()!==savedPaper)throw Error('Preview changed the saved paper width');
-    // Real scoped Save touches only the design shown in the preview, not the form's other fields.
-    const scoped=async value=>{
-      await open('local');await option('local','design').selectOption(value);
-      await page.locator('[data-print-design-preview="receipt"][data-stream="local"]').click();
-      const modal=page.getByRole('dialog',{name:'Print design preview'});
-      await modal.frameLocator('iframe').getByText('DESIGN PREVIEW — NOT A SALE / TAX INVOICE',{exact:true}).waitFor();
-      const [response]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/pos/receipt-settings'&&r.request().method()==='POST'),modal.getByRole('button',{name:'Save this design only',exact:true}).click()]);
-      if(!response.ok()||(await response.json()).success!==true)throw Error('Scoped design save failed');
-      await modal.getByRole('status').filter({hasText:'Design saved.'}).waitFor({state:'visible'});
-      await modal.getByRole('button',{name:'Close preview',exact:true}).click();
-      await page.reload({waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
-      if(await option('local','design').inputValue()!==value||await option('pra','design').inputValue()!=='inherit'||await option('local','kot_design').inputValue()!=='inherit')throw Error('Scoped design Save changed another stream/ticket');
-    };
-    await scoped('compact');await scoped('inherit');
+    if(await kitchen.inputValue()!==savedKitchen)throw Error('Discard changed kitchen width');
+    for(const width of [savedKitchen==='58mm'?'80mm':'58mm',savedKitchen]){
+      await pick('local','kot');
+      await page.locator('[data-width="'+width+'"]').click();
+      await save();
+      const keys=[...new URLSearchParams(writes.at(-1)).keys()].filter(k=>!['_token','print_section'].includes(k));
+      if(keys.join()!=='rp_kot_paper'||await kitchen.inputValue()!==width||await page.locator('[name="rp_printer_size"]').inputValue()!==savedPaper)throw Error('Kitchen roll did not save independently');
+    }
+    for(const value of ['compact','inherit']){
+      const gallery=await pick('local','receipt');
+      await gallery.locator('[value="'+value+'"]').check();
+      await save();
+      const changed=[...new URLSearchParams(writes.at(-1)).keys()].filter(k=>!['_token','print_section'].includes(k));
+      if(changed.join()!=='receipt_options_local[design]')throw Error('Scoped Save included '+changed.join());
+      if(await option('local','design').inputValue()!==value||await option('pra','design').inputValue()!=='inherit'||await option('local','kot_design').inputValue()!=='inherit')throw Error('Scoped design save failed');
+    }
     const chosen={local:{design:'compact',kot_design:'quantity_first'},pra:{design:'boxed',kot_design:'order_first'}};
-    for(const stream of ['local','pra']){await open(stream);for(const [key,value]of Object.entries(chosen[stream]))await option(stream,key).selectOption(value);}
-    const save=async()=>{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#rcptSettingsForm button[type="submit"]').click()]);await waitForOperationalSurface(page);await dismiss(page);};
-    await save();
-    for(const stream of ['local','pra'])for(const [key,value]of Object.entries(chosen[stream]))if(await option(stream,key).inputValue()!==value)throw Error('Explicit design save lost independent stream');
-    for(const stream of ['local','pra']){await open(stream);for(const key of ['design','kot_design'])await option(stream,key).selectOption('inherit');}
-    await save();
-    for(const stream of ['local','pra'])for(const key of ['design','kot_design'])if(await option(stream,key).inputValue()!=='inherit')throw Error('Existing design restore failed');
-    pass(t.name+'/'+v.width+': 54 real sandboxed Local/Fiscal previews: all nine receipt designs at 58/80mm and KOT at its existing 80mm width, no preview POST/script/print; explicit independent Save and legacy restore');
+    for(const restore of [false,true]){
+      for(const stream of ['local','pra'])for(const [key,value] of Object.entries(chosen[stream])){
+        const grid=await pick(stream,key==='design'?'receipt':'kot');
+        await grid.locator('[value="'+(restore?'inherit':value)+'"]').check();
+      }
+      await save();
+      for(const stream of ['local','pra'])for(const [key,value] of Object.entries(chosen[stream])){
+        if(await option(stream,key).inputValue()!==(restore?'inherit':value))throw Error('Stream save or restore failed');
+      }
+      if(await page.locator('[name="rp_printer_size"]').inputValue()!==savedPaper)throw Error('KOT width changed printer');
+    }
+    pass(t.name+'/'+v.width+': 72 inline Local/PRA receipt and KOT samples, two widths, scoped save, discard and restore');
   } finally {page.off('request',watch);}
 }
 

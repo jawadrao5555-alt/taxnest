@@ -416,7 +416,10 @@ class PosReceiptOptionalControlsTest extends TestCase
     {
         $before = Company::findOrFail($this->companyId)->getAttributes();
         $this->actingAs(\App\Models\User::findOrFail($this->adminUserId), 'pos')->get('/pos/receipt-settings')
-            ->assertSee('/js/pos-print-design-preview.js?v=20261031-b03', false)
+            ->assertSee('/js/pos-print-design-preview.js?v=20261031-b03-inline2', false)
+            ->assertSee('data-gallery="local-receipt"', false)->assertSee('data-gallery="pra-kot"', false)
+            ->assertSee('data-paper-view', false)->assertDontSee('data-print-design-preview', false)
+            ->assertDontSee('name="rp_dinein_autoprint"', false)->assertDontSee('data-rider-preview-settings', false)
             ->assertOk()->assertSee('receipt_options_local[show_terminal]', false)->assertSee('receipt_options_pra[show_waiter]', false)
             ->assertSee('Dotted lines above and below items');
         $this->assertSame($before, Company::findOrFail($this->companyId)->getAttributes());
@@ -464,6 +467,66 @@ class PosReceiptOptionalControlsTest extends TestCase
         }
     }
 
+    public function test_kitchen_sample_width_and_barcode_do_not_change_real_print_controls(): void
+    {
+        $before = Company::findOrFail($this->companyId)->getAttributes();
+        $this->actingAs(\App\Models\User::findOrFail($this->adminUserId), 'pos');
+        foreach (['local' => 'takeaway', 'pra' => 'delivery'] as $stream => $sample) {
+            foreach (['58mm', '80mm'] as $paper) {
+                $url = fn ($style, $barcode) => '/pos/receipt-design-preview?'.http_build_query([
+                    'stream' => $stream, 'kind' => 'kot', 'paper' => $paper, 'rp_kot_show_barcode' => $barcode,
+                    'receipt_options_'.$stream => ['kot_design' => $style],
+                ]);
+                $this->get($url('simple', 0))->assertOk()
+                    ->assertSee('data-sample-order="'.$sample.'"', false)
+                    ->assertDontSee('T-07')->assertDontSee('data-sample-barcode', false);
+                $table = $this->get($url('table_first', 1))->assertOk()
+                    ->assertSee('data-sample-order="dine_in"', false)->assertSee('T-07')
+                    ->assertSee('data-sample-barcode="DEMO"', false)->assertDontSee('<script', false);
+                $this->assertSame($paper === '58mm', str_contains($table->getContent(), 'html body { width: 48mm;'));
+            }
+        }
+        $this->assertSame($before, Company::findOrFail($this->companyId)->getAttributes());
+    }
+
+    public function test_designer_and_operations_save_only_their_own_fields(): void
+    {
+        Schema::table('companies', function (Blueprint $table) {
+            $table->boolean('print_on_pay_dinein')->default(false);
+            $table->boolean('delivery_receipt_print_on_assign')->default(false);
+        });
+        $prefs = ['pos_style' => ['logo' => 'side'], 'receipt_options' => ['pra' => ['design' => 'classic']]];
+        DB::table('companies')->where('id', $this->companyId)->update([
+            'restaurant_mode' => true, 'receipt_printer_size' => '80mm', 'invoice_display_prefs' => json_encode($prefs),
+        ]);
+        $this->actingAs(\App\Models\User::findOrFail($this->adminUserId), 'pos');
+        $save = fn (array $data) => $this->post('/pos/receipt-settings', $data);
+        $save(['print_section' => 'designer', 'receipt_options_local' => ['kot_design' => 'checklist'],
+            'rp_printer_size' => '58mm'])->assertRedirect();
+        $prefs['receipt_options']['local'] = ['kot_design' => 'checklist'];
+        $this->assertEquals($prefs, Company::findOrFail($this->companyId)->invoice_display_prefs);
+        $this->postJson('/pos/receipt-settings', ['print_section' => 'designer', 'rp_dinein_autoprint' => 1])
+            ->assertUnprocessable();
+        $save(['print_section' => 'printer', 'rp_dinein_autoprint' => 1, 'rp_printer_size' => '80mm'])->assertRedirect();
+        $save(['print_section' => 'delivery', 'rp_delivery_receipt_on_assign' => 1])->assertRedirect();
+        $company = Company::findOrFail($this->companyId);
+        $this->assertTrue((bool) $company->print_on_pay_dinein);
+        $this->assertTrue((bool) $company->delivery_receipt_print_on_assign);
+        $this->assertSame('58mm', $company->receipt_printer_size);
+        $this->assertEquals($prefs, $company->invoice_display_prefs);
+        $this->assertSame('80mm', \App\Support\PosPrintDesigns::kotPaper($company));
+        foreach (['58mm', '80mm'] as $paper) {
+            $save(['print_section' => 'designer', 'rp_kot_paper' => $paper])->assertRedirect();
+            $prefs['kot_paper'] = $paper;
+            $this->assertEquals($prefs, $company->fresh()->invoice_display_prefs);
+            $this->assertSame('58mm', $company->fresh()->receipt_printer_size);
+            $this->get('/pos/receipt-design-preview?kind=kot&stream=local')->assertOk()
+                ->assertSee('name="taxnest-print-paper" content="'.$paper.'"', false);
+        }
+        $this->postJson('/pos/receipt-settings', ['print_section'=>'designer', 'rp_kot_paper'=>'99mm'])->assertUnprocessable();
+        $this->assertEquals($prefs, $company->fresh()->invoice_display_prefs);
+    }
+
     public function test_design_previews_use_actual_renderers_without_saving_or_printing_and_reject_invalid_choices(): void
     {
         $company=Company::findOrFail($this->companyId);
@@ -479,6 +542,7 @@ class PosReceiptOptionalControlsTest extends TestCase
                 $this->assertStringNotContainsString('<script',$response->getContent());
                 if ($kind === 'receipt') $response->assertSee('data-item-table-separator="top"', false)->assertSee('data-item-table-separator="bottom"', false);
                 else $response->assertDontSee('data-item-table-separator', false);
+                $response->assertDontSee('<button', false)->assertDontSee('onclick=', false)->assertDontSee('<script', false);
                 if ($design!=='inherit') $response->assertSee('b03-'.$kind.'-design:'.$design,false);
                 $this->assertSame($before,$company->fresh()->invoice_display_prefs);
             }
@@ -497,6 +561,14 @@ class PosReceiptOptionalControlsTest extends TestCase
         $render=function () use ($company,$order,$items) { $order->setRelation('items',$items);return view('pos.restaurant.kitchen-ticket',['company'=>$company,'order'=>$order,'ticketItems'=>$items,'grouped'=>collect(['ALL'=>$items]),'delta'=>false,'newItemIds'=>collect()])->render(); };
         $html=$render();
         $this->assertStringNotContainsString('PACK / TAKEAWAY',$html);
+        $this->assertStringNotContainsString('taxnest-print-paper', $html);
+        foreach (['58mm', '80mm'] as $paper) {
+            $company->invoice_display_prefs = ['kot_paper' => $paper];
+            $ticket = $render();
+            $this->assertStringContainsString('name="taxnest-print-paper" content="'.$paper.'"', $ticket);
+            $this->assertStringContainsString('width: '.$paper.';', $ticket);
+            $this->assertSame($paper === '58mm', str_contains($ticket, 'html body { width: 48mm;'));
+        }
         $this->assertSame(1,substr_count($html,'Only this meal has this note'));
         $order->order_type='dine_in';
         $items->push(new \App\Models\RestaurantOrderItem(['item_name'=>'Synthetic Here Portion','quantity'=>1,'fulfillment'=>'dine_in']));

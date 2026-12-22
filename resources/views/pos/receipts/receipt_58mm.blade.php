@@ -177,10 +177,12 @@
 <style>{!! \App\Support\PosReceiptOptions::css($receiptOptions, '58mm') !!}</style>
 </head>
 <body>
+    @empty($designSample)
     <div class="no-print" id="receiptActions">
         <button onclick="window.print()" style="padding: 8px 24px; background: #059669; color: white; border: none; border-radius: 8px; font-size: 13px; cursor: pointer; margin-right: 8px;">{{ __('pos.receipt_print') }}</button>
         <a href="{{ route('pos.transactions') }}" target="_top" style="padding: 8px 24px; background: #6b7280; color: white; border: none; border-radius: 8px; font-size: 13px; cursor: pointer; text-decoration: none; display: inline-block;">{{ __('pos.receipt_back') }}</a>
     </div>
+    @endempty
     <script>
         var isInIframe = (window.self !== window.top);
         if (isInIframe) {
@@ -552,8 +554,8 @@
             // hasColumn guard = PROD schema-drift convention only; any other
             // failure must surface (no blanket catch — a silently missing
             // waiter line is invisible to everyone).
-            $rcptWaiterName = null;
-            if (($transaction->order_type ?? null)
+            $rcptWaiterName = !empty($designSample) ? 'Sample waiter' : null;
+            if (empty($designSample) && ($transaction->order_type ?? null)
                 && \Illuminate\Support\Facades\Schema::hasColumn('restaurant_orders', 'source')) {
                 $rcptWaiterRO = \App\Models\RestaurantOrder::where('company_id', $transaction->company_id)
                     ->where('pos_transaction_id', $transaction->id)

@@ -1,34 +1,129 @@
-/* Real renderer in a sandbox; only the explicit scoped Save writes one choice. */
-(function () {
-    document.addEventListener('click', function (event) {
-        const button=event.target.closest('[data-print-design-preview]');
-        if(!button) return;
-        event.preventDefault();
-        const stream=button.dataset.stream, kind=button.dataset.printDesignPreview;
-        const query=new URLSearchParams({kind,stream});
-        const form=button.closest('form'), prefix='receipt_options_'+stream;
-        if(form)for(const [key,value] of new FormData(form))if(key.startsWith(prefix+'['))query.set(key,String(value));
-        const paper=form?.querySelector('[name="rp_printer_size"]')?.value;
-        if(kind==='receipt'&&['58mm','80mm'].includes(paper))query.set('paper',paper);
-        const key=kind==='receipt'?'design':'kot_design', value=query.get(prefix+'['+key+']')||'inherit';
-        const dialog=document.createElement('dialog');
-        dialog.setAttribute('aria-label','Print design preview');
-        dialog.style.cssText='width:min(95vw,700px);height:90vh;padding:12px;border:1px solid #333;border-radius:12px;';
-        const close=document.createElement('button');close.type='button';close.textContent='Close preview — nothing saved';close.style.cssText='padding:10px;margin-bottom:8px;';
-        const save=document.createElement('button');save.type='button';save.textContent='Save this design only';save.style.cssText='padding:10px;margin:0 0 8px 8px;border:1px solid #333;border-radius:6px;font-weight:bold;';
-        const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='margin:0 0 6px;';
-        const frame=document.createElement('iframe');frame.title='Synthetic print design preview';frame.setAttribute('sandbox','');frame.style.cssText='width:100%;height:calc(100% - 85px);border:0;background:white;';
-        frame.src='/pos/receipt-design-preview?'+query;
-        close.addEventListener('click',()=>{dialog.close();dialog.remove();});dialog.addEventListener('cancel',()=>dialog.remove());
-        save.addEventListener('click',async()=>{
-            save.disabled=true;status.textContent='Saving design…';
-            try{
-                const response=await fetch('/pos/receipt-settings',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form?.querySelector('[name="_token"]')?.value||''},body:JSON.stringify({[prefix]:{[key]:value}})});
-                const data=await response.json();
-                if(!response.ok||!data.success)throw Error('The design could not be saved. Your other settings have not changed.');
-                status.textContent='Design saved. Other edits have not been saved.';close.textContent='Close preview';
-            }catch(error){status.textContent='Could not save the design. Your other settings have not changed. Try again.';save.disabled=false;}
-        });
-        dialog.append(close,save,status,frame);document.body.append(dialog);dialog.showModal();
+// One explicit native POST. A new, sandboxed frame replaces each old request immediately.
+document.addEventListener('DOMContentLoaded', () => {
+  const form = document.querySelector('#rcptSettingsForm');
+  if (!form?.querySelector('[data-gallery]')) return;
+  const find = q => form.querySelector(q);
+  const all = q => [...form.querySelectorAll(q)];
+  const roll = find('[name=rp_printer_size]');
+  let kind = location.hash === '#kot' ? 'kot' : 'receipt';
+  let stream = 'pra';
+  const kotPaper = find('[name=rp_kot_paper]');
+  let revision = 0;
+  let last = '';
+  const state = () => {
+    const values = new Map();
+    for (const field of form.elements) {
+      if (!field.name || field.disabled || (['radio','checkbox'].includes(field.type) && !field.checked)) continue;
+      values.set(field.name, field.value);
+    }
+    return values;
+  };
+  const group = key => {
+    if (/^rp_(show_logo|logo_finals_only|show_menu_qr|pdf_paper|pos_style_present)$/.test(key)) return 'style';
+    if (/^rp_(typography_present|wide_names)$/.test(key)) return 'wide';
+    if (/^[rl]p_(show_|footer_text|present)/.test(key)) return key.slice(0,2);
+    return key;
+  };
+  const initial = state();
+  const changes = values => {
+    const changed = new Set();
+    for (const key of new Set([...initial.keys(), ...values.keys()])) {
+      if (initial.get(key) !== values.get(key)) changed.add(group(key));
+    }
+    return changed;
+  };
+  const show = () => {
+    const values = state();
+    const dirty = changes(values).size > 0;
+    find('[data-dirty]').textContent = dirty ? 'Unsaved changes' : '';
+    find('[data-discard]').disabled = !dirty;
+    const kot = kind === 'kot';
+    const paper = kot ? kotPaper.value : roll.value;
+    const active = stream + '-' + kind;
+    for (const grid of all('[data-gallery]')) grid.hidden = grid.dataset.gallery !== active;
+    for (const panel of all('[data-for-kind]')) panel.hidden = panel.dataset.forKind !== kind;
+    for (const button of all('[data-kind],[data-width],[data-receipt-tab]')) {
+      const d = button.dataset;
+      button.setAttribute('aria-pressed', String(d.kind === kind || d.width === paper || d.receiptTab === stream));
+
+    }
+    find('[data-scope-note]').textContent = kot
+      ? 'Both KOT streams. Match the printer roll. Fixed queue settings take priority. Offline Local Core uses its PC settings.'
+      : 'Paper width applies to both receipt streams. Settings below apply when you save.';
+    const params = new URLSearchParams({kind, stream, paper});
+    const prefix = 'receipt_options_' + stream + '[';
+    // Never send free text, credentials or unrelated form data in a preview URL.
+    for (const [key,value] of values) {
+      if (key.startsWith(prefix) && !key.endsWith('[extra_note]') &&
+          (value !== 'inherit' || initial.get(key) !== 'inherit' || key.endsWith('[design]') || key.endsWith('[kot_design]'))) params.set(key, value);
+      if (/^rp_(font_family|item_text|receipt_theme|kot_theme|kot_show_[a-z_]+|kot_left_margin_mm|left_margin_mm|align_center)$/.test(key) && value !== '') params.set(key, value);
+    }
+    for (const key of ['wide_names','show_logo','logo_finals_only','show_menu_qr']) {
+      params.set('rp_' + key, values.has('rp_' + key) ? '1' : '0');
+    }
+    const fields = stream === 'pra' ? 'rp_' : 'lp_';
+    for (const input of all('input[type=checkbox]')) {
+      if (input.name.startsWith(fields + 'show_') && !['rp_show_logo','rp_show_menu_qr'].includes(input.name)) {
+        params.set(input.name, input.checked ? '1' : '0');
+      }
+    }
+    const query = params.toString();
+    if (last === query) return;
+    last = query;
+    const current = ++revision;
+    const mount = find('[data-paper-view]');
+    const progress = find('[data-progress]');
+    const selected = find('[data-gallery="'+active+'"] input:checked');
+    const label = selected?.nextElementSibling.lastChild.textContent.trim() || 'Existing / current';
+    find('[data-preview-label]').textContent = (kot ? 'KOT' : 'Receipt') + ' · ' + (stream === 'pra' ? 'PRA' : 'Local') + ' · ' + paper;
+    progress.textContent = 'Loading…';
+    const frame = document.createElement('iframe');
+    frame.dataset.selection = [stream,kind,paper,selected?.value].join('/');
+    frame.title = 'Print sample — ' + label;
+    frame.setAttribute('sandbox', '');
+    frame.referrerPolicy = 'no-referrer';
+    frame.src = '/pos/receipt-design-preview?' + query;
+    frame.addEventListener('load', () => {
+      if (current !== revision) return;
+      progress.textContent = label;
+      frame.dataset.ready = 'true';
     });
-})();
+    mount.replaceChildren(frame);
+  };
+  form.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const d = button.dataset;
+    if (d.discard !== undefined) { location.reload(); return; }
+    if (d.kind) kind = d.kind;
+    if (d.receiptTab) stream = d.receiptTab;
+    if (d.width) {
+      if (kind === 'kot') kotPaper.value = d.width;
+      else roll.value = d.width;
+    }
+    if (button.type !== 'submit') queueMicrotask(show);
+  });
+  form.addEventListener('change', show);
+  form.addEventListener('input', show);
+  // Alpine theme cards write hidden fields, which do not fire input events.
+  const observer = new MutationObserver(show);
+  for (const input of all('[name=rp_receipt_theme],[name=rp_kot_theme]')) observer.observe(input,{attributes:true,attributeFilter:['value']});
+  form.addEventListener('formdata', event => {
+    const dirty = changes(state());
+    for (const key of [...event.formData.keys()]) {
+      if (key !== '_token' && key !== 'print_section' && !dirty.has(group(key))) event.formData.delete(key);
+    }
+  });
+  const deepLink = () => {
+    if (location.hash === '#kot') kind = 'kot';
+    if (location.hash === '#bill-number-style') {
+      find('[data-receipt-advanced]').open = true;
+      find('[data-numbering]').open = true;
+      find('#bill-number-style').scrollIntoView({block:'nearest'});
+    }
+    show();
+  };
+  window.addEventListener('hashchange', deepLink);
+  deepLink();
+  find('.rd-save').disabled = false;
+});

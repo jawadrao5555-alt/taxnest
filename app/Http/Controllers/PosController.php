@@ -362,9 +362,11 @@ class PosController extends Controller
 
         if ($request->isMethod('post')) {
             $request->validate(array_merge(\App\Support\PosReceiptOptions::rules(), [
+                'print_section' => 'sometimes|required|in:designer,printer,delivery',
                 'rp_footer_text' => 'nullable|string|max:150',
                 'lp_footer_text' => 'nullable|string|max:150',
                 'rp_printer_size' => 'nullable|in:80mm,58mm',
+                'rp_kot_paper' => 'sometimes|required|in:58mm,80mm',
                 'rp_logo_style' => 'nullable|in:side,center',
                 'rp_receipt_theme' => 'nullable|in:' . implode(',', \App\Support\PosReceiptThemes::keys()),
                 'rp_kot_theme' => 'nullable|in:' . implode(',', \App\Support\PosKotThemes::keys()),
@@ -394,6 +396,25 @@ class PosController extends Controller
             ]), [
                 'rp_delivery_receipt_on_assign.required' => __('pos.delivery_receipt_default_invalid'),
             ]);
+            // The operational forms are independent of both display streams.
+            $section = $request->input('print_section');
+            if (in_array($section, ['printer', 'delivery'], true)) {
+                $printer = $section === 'printer';
+                $field = $printer ? 'rp_dinein_autoprint' : 'rp_delivery_receipt_on_assign';
+                $column = $printer ? 'print_on_pay_dinein' : 'delivery_receipt_print_on_assign';
+                $request->validate([$field => 'required|boolean']);
+                abort_unless(!$printer || $company->restaurant_mode, 403);
+                abort_unless(\Illuminate\Support\Facades\Schema::hasColumn('companies', $column), 422);
+                $company->setAttribute($column, $request->boolean($field));
+                $company->save();
+                return redirect()->route($printer ? 'pos.printer-settings' : 'pos.receipt-settings',
+                    $printer ? [] : ['section' => 'delivery'])->with('success', __('pos.receipt_display_settings_saved'));
+            }
+            if ($section === 'designer') {
+                abort_if($request->hasAny(['rp_dinein_autoprint', 'rp_delivery_receipt_present',
+                    'rp_delivery_receipt_on_assign', 'rider_bill_preview_present']), 422);
+            }
+
             // Stale-form guard, per display set (Task 1377 — owner 21 Aug 2026).
             // Each block below is a WHOLESALE rewrite driven by checkbox presence,
             // so a POST from an outdated copy of this page (the service worker used
@@ -409,7 +430,7 @@ class PosController extends Controller
             // A scoped optional-layout save must not materialize legacy global defaults.
             // This also makes an empty/stale settings POST a true no-op.
             $scopedKeys=['receipt_options_local','receipt_options_pra'];
-            if (array_diff(array_keys($request->except('_token')), $scopedKeys) === []) {
+            if (array_diff(array_keys($request->except(['_token', 'print_section'])), $scopedKeys) === []) {
                 if ($request->hasAny($scopedKeys)) {
                     $company->mergeJsonColumn('invoice_display_prefs', fn ($prefs) => \App\Support\PosReceiptOptions::merge($prefs, $request));
                 }
@@ -673,6 +694,39 @@ class PosController extends Controller
                 $companyUpdates['local_number_style'] = $request->input('rp_local_number_style');
             }
             // One locked UPDATE: fresh-row prefs merge + the scalar columns above.
+            if ($section === 'designer') {
+                // Preserve absent defaults and unknown preferences. Only submitted groups are dirty.
+                $mutatePrefs = static function (array $prefs) use ($request, $mutatePrefs): array {
+                    $updated = $mutatePrefs($prefs);
+                    $style = $prefs['pos_style'] ?? [];
+                    $keys = [];
+                    if ($request->has('rp_receipt_theme')) $keys = ['bold', 'logo'];
+                    if ($request->has('rp_pos_style_present')) {
+                        $keys = array_merge($keys, ['show_logo', 'logo_finals_only', 'show_menu_qr', 'pdf_paper']);
+                    }
+                    foreach (['item_text', 'font_family'] as $key) {
+                        if ($request->has('rp_'.$key)) $keys[] = $key;
+                    }
+                    if ($request->has('rp_typography_present')) $keys[] = 'wide_names';
+                    if ($keys) {
+                        $updated['pos_style'] = array_replace($style, array_intersect_key($updated['pos_style'], array_flip($keys)));
+                    } elseif (array_key_exists('pos_style', $prefs)) {
+                        $updated['pos_style'] = $prefs['pos_style'];
+                    } else {
+                        unset($updated['pos_style']);
+                    }
+                    return $updated;
+                };
+            }
+            if ($request->has('rp_kot_paper')) {
+                $applyPreferences = $mutatePrefs;
+                $mutatePrefs = static function ($prefs) use ($applyPreferences, $request) {
+                    $updated = $applyPreferences($prefs);
+                    $updated['kot_paper'] = $request->input('rp_kot_paper');
+                    return $updated;
+                };
+            }
+            if (!$request->filled('rp_printer_size')) unset($companyUpdates['receipt_printer_size']);
             $company->mergeJsonColumn('invoice_display_prefs', $mutatePrefs, $companyUpdates);
             return redirect()->route('pos.receipt-settings')->with('success', __('pos.receipt_display_settings_saved'));
         }
@@ -7560,7 +7614,7 @@ class PosController extends Controller
                 // (Task 647): exempt_internal is excluded regardless of mode.
                 ->tap(fn ($q) => PosTransaction::applyStreamTab($q, 'local'))
                 ->when($cashierFilter && $cashierFilter !== 'all', fn ($q) => $q->where('created_by', $cashierFilter))
-                ->with('creator')
+                ->with(['creator' => static fn ($creator) => $creator->select('id', 'name')->where('company_id', $companyId)])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->paginate(50)
@@ -7759,7 +7813,7 @@ class PosController extends Controller
             ->when($to !== null, fn ($q) => $q->where('business_date', '<=', $to))
             ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
             ->when($cashier !== 'all', fn ($q) => $q->where('created_by', $cashier))
-            ->with('creator');
+            ->with(['creator' => static fn ($creator) => $creator->select('id', 'name')->where('company_id', $companyId)]);
 
         $upper = (clone $query)->max('id');
         return $query->where('id', '<=', $upper ?? 0)

@@ -278,6 +278,48 @@
         </div>
         @endif
     </form>
+    <section id="receipt-printing" class="mt-5">
+        <a class="text-sm font-semibold underline" href="{{ route('pos.receipt-settings') }}#kot">Receipt and KOT designs</a>
+        @if($company->restaurant_mode ?? false)
+        <form action="{{ route('pos.receipt-settings') }}" method="POST" class="space-y-3 my-4">
+            @csrf
+            <input type="hidden" name="print_section" value="printer">
+        <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5 flex items-center justify-between">
+            <div>
+                <h3 class="text-sm font-semibold text-gray-900 dark:text-white">🍽️ {{ __('pos.dinein_autoprint_label') }}</h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ __('pos.dinein_autoprint_hint') }}</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+                <input type="hidden" name="rp_dinein_autoprint" value="0">
+                <input type="checkbox" name="rp_dinein_autoprint" value="1" {{ ($company->print_on_pay_dinein ?? true) ? 'checked' : '' }} class="sr-only peer">
+                <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-purple-300 dark:peer-focus:ring-purple-800 rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-500 peer-checked:bg-purple-600"></div>
+            </label>
+        </div>
+            <button type="submit" class="rounded-lg bg-purple-700 text-white p-3">Save auto-print</button>
+        </form>
+        @endif
+    {{-- Direct Print guide (owner request Jul 2026): browsers ALWAYS show a print
+         dialog from JavaScript — the ONLY reliable no-dialog path is the browser's
+         own kiosk-printing mode. This card teaches the one-time shortcut setup;
+         paired with the sale screen's Auto-Print toggle the receipt then prints
+         instantly with zero clicks. Informational only — no server state. --}}
+    <details data-printer-support class="mt-6 bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 p-6 shadow-sm">
+        <summary class="cursor-pointer text-base font-bold text-gray-900 dark:text-white">{{ __('pos.receipt_printer_support') }}</summary>
+        <p class="text-sm text-gray-600 dark:text-gray-300 mt-2">
+            {!! __('pos.direct_print_intro_html', ['instantly' => '<span class="font-semibold">' . e(__('pos.direct_print_instantly')) . '</span>']) !!}
+        </p>
+        <ol class="list-decimal list-inside text-sm text-gray-700 dark:text-gray-200 mt-3 space-y-2">
+            <li>{!! __('pos.direct_print_step1_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step1_bold')) . '</span>']) !!}</li>
+            <li>{!! __('pos.direct_print_step2_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step2_bold')) . '</span>']) !!}
+                <code class="block mt-1.5 mb-1 px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-[12px] text-gray-800 dark:text-gray-100 select-all overflow-x-auto">"C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk-printing</code>
+                {!! __('pos.direct_print_step2_tail_html', ['name' => '<span class="font-semibold">"POS Direct Print"</span>', 'edge' => '<code class="text-[11px]">msedge.exe</code>', 'flag' => '<code class="text-[11px]">--kiosk-printing</code>']) !!}
+            </li>
+            <li>{!! __('pos.direct_print_step3_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step3_bold')) . '</span>']) !!}</li>
+            <li>{!! __('pos.direct_print_step4_html', ['bold' => '<span class="font-semibold">' . e(__('pos.direct_print_step4_bold')) . '</span>']) !!}</li>
+        </ol>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-3">{{ __('pos.direct_print_note') }}</p>
+    </details>
+    </section>
 
     {{-- Test print (Aug 2026, live shop): Windows keeps a separate queue for
          every install of the same printer — "XP-80C", "XP-80C (copy 2)",

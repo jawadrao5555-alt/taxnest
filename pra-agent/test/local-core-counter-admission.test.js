@@ -33,15 +33,16 @@ test('No second writer on mismatched scope, missing enrollment, revoked action, 
 });
 
 const blade = fs.readFileSync(path.join(root,'resources/views/pos/universal.blade.php'),'utf8');
-function method(name) {
+function method(name, roll) {
     const start = blade.search(new RegExp('^        (?:async )?'+name+'\\(','m'));
     assert.ok(start>=0,name);
     const end = blade.indexOf('\n        },', start);
     assert.ok(end>start);
     return blade.slice(start,end+11).replace(/\{\{.*?\}\}/g,'fixture').replace(/\{!!.*?!!\}/g,"''")
+        .replace('@json($company->receipt_printer_size ?? null)', JSON.stringify(roll+'mm'))
         .replace(/@json\(\$company->name.*?\)/g,"'Fixture'");
 }
-for (const reporting of [false,true]) test('WAN blackhole, restart, edit, hold, cash and print '+(reporting?'PRA':'Local'),{timeout:4000},async t=>{
+for (const roll of [58,80]) for (const reporting of [false,true]) test('WAN blackhole, restart, edit, hold, cash and print '+(reporting?'PRA':'Local')+' '+roll+'mm',{timeout:4000},async t=>{
 const authority = { lease_id: 17, token: 'opaque-owner-token', signing_secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     next_sequence: 1, prev_hash: '0'.repeat(64), scope, owner: true, allowed_actions };
 
@@ -109,7 +110,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     counterCtx.navigator={onLine:true};
     const names=['_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
         'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable'];
-    const pos=vm.runInNewContext('({'+names.map(method).join('\n')+'})',counterCtx);
+    const pos=vm.runInNewContext('({'+names.map(name => method(name, roll)).join('\n')+'})',counterCtx);
     const notes=[];
     const no=()=>false, noop=()=>{};
     let seq=0;
@@ -176,6 +177,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(frames.length,1);
     assert.match(frames[0].srcdoc,/SYNC PENDING/);
     assert.match(frames[0].srcdoc,/Water/);
+    assert.ok(frames[0].srcdoc.includes('max-width:'+(roll === 58 ? '48mm' : '72mm')+';'));
     assert.equal(attempts,0);
     assert.equal(sync.status().in_flight,true);
     assert.equal(engine.eventStore.pending(10).length,2);

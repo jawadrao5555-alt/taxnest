@@ -7108,11 +7108,16 @@ function restaurantPos() {
                 '<tr><td>' + esc(i.name) + '<br><span class="m">' + esc(i.qty) + ' x ' + Number(i.price).toLocaleString() + '</span></td>' +
                 '<td class="r">' + Number(this.r2(i.qty * i.price)).toLocaleString() + '</td></tr>'
             ).join('');
+            // The provisional slip is browser-printed, independent of the Agent's
+            // kitchen queue. Keep the last loaded company choice while disconnected.
+            // A narrower driver still wins. Legacy unset widths remain fluid.
+            const roll = @json($company->receipt_printer_size ?? null);
+            const maxPaper = roll === '58mm' ? '48mm' : roll === '80mm' ? '72mm' : '100%';
             const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(window.TXT.offline_provisional_receipt) + '</title><style>' +
-                '@page{margin:2mm;}body{font-family:"Courier New",monospace;font-size:12px;color:#000;margin:0;padding:4px;}' +
+                '@page{margin:2mm;}body{font-family:"Courier New",monospace;font-size:12px;color:#000;margin:0;padding:4px;box-sizing:border-box;width:100%;max-width:' + maxPaper + ';overflow-wrap:anywhere;}' +
                 'h1{font-size:14px;text-align:center;margin:0 0 2px;}p{margin:2px 0;text-align:center;}' +
                 'table{width:100%;border-collapse:collapse;margin-top:4px;}td{padding:2px 0;vertical-align:top;}' +
-                '.r{text-align:right;white-space:nowrap;}.m{color:#000;font-size:11px;}' +
+                '.r{text-align:right;white-space:normal;font-variant-numeric:tabular-nums;min-width:43%;}.m{color:#000;font-size:11px;}' +
                 '.tot{border-top:2px solid #000;border-bottom:2px solid #000;font-weight:bold;font-size:14px;}' +
                 '.note{border:1px dashed #000;padding:3px;margin-top:6px;text-align:center;font-weight:bold;font-size:11px;}' +
                 // Task 1287: Urdu-script users get JNN on the offline interim slip too —

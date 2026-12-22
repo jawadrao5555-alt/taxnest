@@ -462,8 +462,9 @@ class DiWhtReportStreamingTest extends TestCase
                     ->assertStatus(206)->assertHeader('Content-Range', "bytes {$from}-{$to}/{$size}")
                     ->assertHeader('ETag', $etag);
                 $this->assertSame(substr($binary, $from, 64), $body($resumed));
-                $this->get($url, ['Range' => "bytes={$from}-{$to}", 'If-Range' => '"stale"'])
+                $stale = $this->get($url, ['Range' => "bytes={$from}-{$to}", 'If-Range' => '"stale"'])
                     ->assertOk()->assertHeaderMissing('Content-Range')->assertHeader('ETag', $etag);
+                $this->assertSame($binary, $body($stale));
                 $this->get($url, ['Range' => "bytes={$size}-", 'If-Range' => $etag])->assertStatus(416)
                     ->assertHeader('Content-Range', 'bytes */'.$size);
             }
@@ -484,14 +485,42 @@ class DiWhtReportStreamingTest extends TestCase
                 } finally {
                     $zip->close();
                 }
+
+                // Compare the rendered cells with the independently computed groups, not only the ZIP member digest.
+                $workbook = new \ZipArchive();
+                $this->assertTrue($workbook->open(dirname($package).'/reconciliation.xlsx', \ZipArchive::RDONLY));
+                try {
+                    $sheet = new \DOMDocument();
+                    $this->assertTrue($sheet->loadXML($workbook->getFromName('xl/worksheets/sheet1.xml'), LIBXML_NONET));
+                    $groups = [];
+                    foreach ($sheet->getElementsByTagName('row') as $index => $line) {
+                        if ($index === 0) continue;
+                        $cells = [];
+                        foreach ($line->getElementsByTagName('c') as $cell) {
+                            $cells[] = $cell->textContent;
+                        }
+                        $this->assertCount(10, $cells);
+                        $key = implode('|', array_slice($cells, 0, 4));
+                        $this->assertArrayNotHasKey($key, $groups);
+                        $groups[$key] = [(int) $cells[4], ...array_map(
+                            static fn ($value) => (int) round((float) $value * 100), array_slice($cells, 5),
+                        )];
+                    }
+                    ksort($groups);
+                    $this->assertSame($expected, $groups);
+                } finally {
+                    $workbook->close();
+                }
             }
 
             // A once-valid resume URL/ETag cannot outlive actor authority.
             DB::table('users')->where('id', 7)->update(['is_active' => false]);
             $this->actingAs(\App\Models\User::findOrFail(7), 'web');
-            $this->getJson(route('reports.archive.package.download', [$id, 'zip']), [
-                'Range' => 'bytes=0-63', 'If-Range' => '"'.$manifest['package_files']['zip']['sha256'].'"',
-            ])->assertNotFound()->assertHeaderMissing('ETag');
+            foreach (['xlsx', 'zip'] as $format) {
+                $this->getJson(route('reports.archive.package.download', [$id, $format]), [
+                    'Range' => 'bytes=0-63', 'If-Range' => '"'.$manifest['package_files'][$format]['sha256'].'"',
+                ])->assertNotFound()->assertHeaderMissing('ETag');
+            }
         } finally {
             \Illuminate\Support\Facades\Storage::forgetDisk('local');
             DB::setDefaultConnection($original);

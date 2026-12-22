@@ -98,11 +98,11 @@ const LOCKS = [
     graph: 'dfa0234ed3ae7af1ff9b9bc71f8dfcf32f84d7f54a219effabcfe96b8442140f',
   },
   {
-    // PRA 1.13.61 changes only the top-level and root package versions.
     lock: 'pra-agent/package-lock.json',
-    packages: 286,
-    resolved: 285,
-    graph: '419d64e8be890389bc7d82a5d408afc89c28723f81bea4492fdd1f43ba89a4db',
+    // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
+    packages: 285,
+    resolved: 284,
+    graph: '322654cba50ed3ed60f30a728673691f382bb5a7fd8a2bb4f2b0d6c4d9a95a02',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

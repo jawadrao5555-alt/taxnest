@@ -99,9 +99,10 @@ const LOCKS = [
   },
   {
     lock: 'pra-agent/package-lock.json',
-    packages: 286,
-    resolved: 285,
-    graph: '53a6ab6b2c27fb9a3a861f7b3de4ba56ea18d79481e16d17dd7b8887f5c5017e',
+    // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
+    packages: 285,
+    resolved: 284,
+    graph: '6f432ffb149f61a47aca5c612ece1f130f48663bdad43495d3f9a580d823e7ab',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

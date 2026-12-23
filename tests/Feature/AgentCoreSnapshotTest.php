@@ -145,6 +145,29 @@ class AgentCoreSnapshotTest extends TestCase
         \App\Services\PosFeatureService::flushGateCaches();
     }
 
+    public function test_counter_recipe_cannot_reserve_a_sibling_outlets_ingredient_balance(): void
+    {
+        Schema::create('ingredient_stocks', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->unsignedBigInteger('ingredient_id');
+            $t->unsignedBigInteger('branch_id'); $t->decimal('quantity', 15, 4); $t->timestamps();
+        });
+        $read = fn () => $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+            'device_uid' => 'device-1', 'branch_id' => 11, 'lease_id' => 1, 'lease_token' => 'token-1',
+        ])->assertOk()->json();
+        $row = ['ingredient_id' => 3, 'branch_id' => 12, 'quantity' => 12.5];
+        DB::table('ingredient_stocks')->insert(['company_id' => 2] + $row);
+        $original = $read();
+        $this->assertSame(12.5, $original['payload']['stock']['ingredient-3']);
+        DB::table('ingredient_stocks')->insert(['company_id' => 1] + $row);
+        $missing = $read();
+        $this->assertSame(0, $missing['payload']['stock']['ingredient-3']);
+        $this->assertGreaterThan($original['revision'], $missing['revision']);
+        DB::table('ingredient_stocks')->insert(['company_id' => 1, 'branch_id' => 11, 'quantity' => 3.5] + $row);
+        $this->assertSame(3.5, $read()['payload']['stock']['ingredient-3']);
+        DB::table('ingredients')->where('id', 3)->update(['current_stock' => 1.5]);
+        $this->assertSame(1.5, $read()['payload']['stock']['ingredient-3']);
+    }
+
     public function test_snapshot_is_hash_authenticated_and_company_branch_scoped(): void
     {
         $response = $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [

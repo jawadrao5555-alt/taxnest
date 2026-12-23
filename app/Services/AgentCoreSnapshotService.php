@@ -82,7 +82,7 @@ class AgentCoreSnapshotService
                     'tables' => array_values($rows['restaurant_tables']),
                     'floors' => array_values($rows['restaurant_floors']),
                 ],
-                'stock' => $this->quantities($rows['inventory_stocks'], $rows['ingredients'], $rows['ingredient_stocks']),
+                'stock' => $this->quantities((int) $company->id, $rows['inventory_stocks'], $rows['ingredients'], $rows['ingredient_stocks']),
                 'recipes' => $this->recipes($rows['product_recipes']),
                 'customers' => $this->customers($rows['customer_profiles'], $rows['pos_customers'], $rows['customer_ledgers']),
                 'tables' => $this->tableClaims($rows['restaurant_tables'], $rows['restaurant_orders']),
@@ -173,22 +173,35 @@ class AgentCoreSnapshotService
     /**
      * Stock keyed exactly as the clients reference it in frozen consumption
      * parts: 'ingredient-<id>' for ingredients (their live balance lives on
-     * ingredients.current_stock; an optional ingredient_stocks row wins when
+     * ingredients.current_stock; an optional ingredient_stocks row limits it when
      * present) and the bare product id for direct product consumption.
      */
-    private function quantities(array $inventoryStocks, array $ingredients, array $ingredientStocks): array
+    private function quantities(int $companyId, array $inventoryStocks, array $ingredients, array $ingredientStocks): array
     {
         $out = [];
         foreach ($inventoryStocks as $row) {
             if (!isset($row['product_id'])) continue;
             $out[(string) $row['product_id']] = ($out[(string) $row['product_id']] ?? 0) + (float) ($row['quantity'] ?? 0);
         }
-        foreach ($ingredients as $row) {
-            $out['ingredient-'.$row['id']] = (float) ($row['current_stock'] ?? $row['quantity'] ?? 0);
-        }
+        // Once an ingredient has any branch allocation, the company total
+        // cannot serve as an unallocated outlet's supply. Query only the
+        // existence of allocations, never another outlet's quantity.
+        $allocated = Schema::hasTable('ingredient_stocks') && Schema::hasColumn('ingredient_stocks', 'branch_id')
+            ? DB::table('ingredient_stocks')->where('company_id', $companyId)
+                ->distinct()->pluck('ingredient_id')->flip()->all()
+            : [];
+        $local = [];
         foreach ($ingredientStocks as $row) {
             if (!isset($row['ingredient_id'])) continue;
-            $out['ingredient-'.$row['ingredient_id']] = (float) ($row['quantity'] ?? 0);
+            $id = $row['ingredient_id'];
+            // Ambiguous zero/null head-office rows require reconciliation.
+            $local[$id] = isset($local[$id]) ? 0.0 : (float) ($row['quantity'] ?? 0);
+        }
+        foreach ($ingredients as $row) {
+            $id = $row['id'];
+            $total = (float) ($row['current_stock'] ?? $row['quantity'] ?? 0);
+            // Projection consumes both the company and outlet balances.
+            $out['ingredient-'.$id] = isset($allocated[$id]) ? min($total, $local[$id] ?? 0.0) : $total;
         }
         return $out;
     }

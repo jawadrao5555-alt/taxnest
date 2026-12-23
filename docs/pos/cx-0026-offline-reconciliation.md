@@ -17,3 +17,9 @@ This Draft depends on #706, candidate 127c441001f173e5f2c6cc91354feaa1b6c1307d. 
 PosOfflineReplayDayCloseTest exercises two authenticated cashiers on a single branch through the existing invoice POST. Distinct keys arrive out of order. Both are retried before the authorized owner closes the day, then each original is replayed after the next day begins. Verify a single close report, independent invoice numbers, exact payments and unchanged stock, fiscal, print, deletion and replay records.
 
 This tests only the existing server after both original writes have arrived. It grants no offline authority and proves neither a live outage nor a physical upgrade. Keep real devices, driver output at 58 and 80 mm, lost power, regulator acceptance and live owner operations behind separate authorization. Preserve prior journals and avoid any automatic retry of uncertain fiscal or physical outcomes.
+
+## Offline invoice cutoff
+
+PosOfflineCloseCutoff compares a server roster and one frozen original list per writer with actual projected offline invoices. A missing counter, mismatched outlet or attempt, unseen original, or late bill blocks a final decision. The final check must repeat under the close lock. The test supplies synthetic seals and invokes the existing owner endpoint after rechecking. Retry retains one report.
+
+This comparison alone cannot attest disconnection or prevent subsequent writes. Do not accept an HTTP client roster, a heartbeat, an empty cloud queue, elapsed lease or a sequence number alone as a seal. Before activation, bind authenticated journal freeze and membership changes to the same company lock, include pending non-invoice events and all close paths, then release the freeze only after final acknowledgement or audited cancellation.

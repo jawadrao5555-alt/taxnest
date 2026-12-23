@@ -339,4 +339,65 @@ class PosOfflineReplayDayCloseTest extends TestCase
         }
         Http::assertNothingSent();
     }
+
+    public function test_disconnected_writer_and_late_original_require_reconciliation_and_new_preview(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::preventStrayRequests();
+        $company = $this->company();
+        $branch = $this->branch($company, 'Two offline counters');
+        $owner = $this->actor($company, $branch);
+        $a = $this->actor($company, $branch, false);
+        $b = $this->actor($company, $branch, false);
+        $product = $this->product($company, $branch);
+        $day = '2026-11-29';
+        $attempt = (string) Str::uuid();
+        $first = $this->payload($product, $branch);
+        $unseen = $this->payload($product, $branch);
+        $late = $this->payload($product, $branch);
+        $this->sync($a, $first, $branch)->assertOk()->assertJsonPath('success', true);
+
+        // Synthetic trusted writer inputs, never supplied by the close form.
+        $writers = [11 => $a->id, 22 => $b->id];
+        $seal = fn ($id, $ids) => [
+            'scope' => [$company->id, $branch, $day, $attempt, $id, $writers[$id]],
+            'originals' => $ids,
+        ];
+        $seals = [11 => $seal(11, [$first['offline_uuid']])];
+        $cutoff = app(\App\Services\PosOfflineCloseCutoff::class);
+        $read = fn ($entries) => $cutoff->revision($company->id, $branch, $day, $attempt, $writers, $entries);
+        $blocked = function ($operation, $reason) {
+            try {
+                $operation();
+                $this->fail('An incomplete close passed the cutoff.');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                $this->assertStringContainsString($reason, $e->errors()['day_close'][0]);
+            }
+            $this->assertDatabaseCount('pos_day_close_reports', 0);
+        };
+        $blocked(fn () => $read($seals), 'Reconnect');
+        $seals[22] = $seal(22, [$unseen['offline_uuid']]);
+        $blocked(fn () => $read($seals), 'Wait for all original');
+        $this->sync($b, $unseen, $branch)->assertOk()->assertJsonPath('success', true);
+        $preview = $read($seals);
+        $wrongScope = $seals;
+        $wrongScope[22]['scope'][1] = null;
+        $blocked(fn () => $read($wrongScope), 'this outlet');
+        $this->sync($b, $late, $branch)->assertOk()->assertJsonPath('success', true);
+        $blocked(fn () => $read($seals), 'changed invoice list');
+        $seals[22]['originals'][] = $late['offline_uuid'];
+        $blocked(fn () => $cutoff->assertUnchanged($preview, $read($seals)), 'day changed');
+        $fresh = $read($seals);
+        $this->sync($b, $late, $branch)->assertOk()->assertJsonPath('replayed', true);
+        $this->assertDatabaseCount('pos_payments', 3);
+        DB::transaction(function () use ($company, $cutoff, $fresh, $read, $seals, $owner, $day, $branch) {
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            $cutoff->assertUnchanged($fresh, $read($seals));
+            $this->close($owner, $day, $branch);
+        });
+        $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
+            ->from('/pos/day-close')->post('/pos/day-close', ['date' => $day])->assertSessionHas('error');
+        $this->assertDatabaseCount('pos_day_close_reports', 1);
+        Http::assertNothingSent();
+    }
 }

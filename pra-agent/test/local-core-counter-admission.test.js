@@ -268,7 +268,9 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     const accept = require('../src/local-core/sale-acceptance').createSaleAcceptance({
         isAuthorized:session=>session===counterWindow, storeProvider:()=>engine.eventStore,scopeProvider:()=>scope,leaseProvider:()=>lease,
     });
+    let lastImmediate;
     counterWindow.nestposDesktop.acceptImmediateSale=async input=>{
+        lastImmediate=input;
         const wire=JSON.parse(JSON.stringify(input));
         wire.scope.device_id=scope.device_id;
         assert.equal(wire.local_first,true);
@@ -294,6 +296,20 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     cut(Error('original acknowledgement lost'));
     assert.equal((await pending).ok,false);
     restart();
+    const recoveryReq = {...scope,action:'order.settle',pra_reporting_enabled:reporting};
+    const recovered = counterSummary(scope,lease,engine.snapshot(),recoveryReq,engine.eventStore);
+    assert.equal(recovered.summary.pending,3);
+    assert.equal(recovered.summary.recent.length,2);
+    assert.equal(recovered.summary.recent[0].ref,direct.payload.receipt.local_bill_number);
+    assert.equal(recovered.summary.recent[1].amount,reporting?90:100);
+    assert.deepEqual(Object.keys(recovered.summary.recent[1]).sort(),['amount','at','ref','sync']);
+    assert.ok(!JSON.stringify(recovered).includes(lease.token));
+    assert.equal(counterSummary(scope,lease,engine.snapshot(),{...recoveryReq,user_id:'different'},engine.eventStore).summary,undefined);
+    const priorEvents=engine.eventStore.pending(10);
+    const replay=await counterWindow.nestposDesktop.acceptImmediateSale(lastImmediate);
+    assert.ok(replay.ok && replay.duplicate);
+    assert.equal(replay.receipt.local_bill_number,direct.payload.receipt.local_bill_number);
+    assert.deepEqual(engine.eventStore.pending(10),priorEvents);
     counterCtx.fetch=cloudOk;
     await pos._autoSyncTick();
     assert.equal(pos.connectionLabel,'Online');

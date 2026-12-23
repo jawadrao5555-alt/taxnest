@@ -61,6 +61,13 @@
                     <div x-text="'Shop sync · pending ' + counterSummary.pending + ' · rejected ' + counterSummary.rejected"></div>
                     <div x-text="'Kitchen · queued ' + counterSummary.queued + ' · failed ' + counterSummary.failed + ' · unconfirmed ' + counterSummary.uncertain"></div>
                     <div x-show="counterSummary.uncertain">Check the kitchen before reprinting.</div>
+                    <details x-show="counterSummary.recent.length" class="mt-1">
+                        <summary class="cursor-pointer">My recent cash sales on POS 1</summary>
+                        <p>Last five retained local saves. Check the original before taking cash again. Cloud sync is separate from PRA acceptance.</p>
+                        <template x-for="sale in counterSummary.recent">
+                            <div x-text="new Date(sale.at).toLocaleString() + ' · ' + sale.ref + ' · Rs ' + sale.amount.toFixed(2) + ' · ' + sale.sync"></div>
+                        </template>
+                    </details>
                 </div>
             </template>
             <div x-show="praEnabled" x-text="'PRA · ' + (cloudReachable === true ? failedBills.length + ' known failures' : 'status unavailable') + ' · Local save does not confirm submission.'"></div>

@@ -39,6 +39,30 @@ for (const branch of ['0','2']) {
         assert.equal(await renewCounter(f),false);
         assert.equal(f.recorded.length,1);
     });
+    test('renewal keeps queued originals and rotates the real journal signer '+branch,async t=>{
+        const f=fixture(branch);
+        const fs=require('node:fs');
+        const dataDir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'rotation-'));
+        const {LocalCoreDomain}=require('../src/local-core/domain-engine');
+        const old=f.current.lease;
+        // Use an already-permitted synthetic journal action to verify chain rotation.
+        const scope=old.scope;
+        const domain=new LocalCoreDomain({dataDir,encryptionKey:crypto.randomBytes(32),authorityScope:scope,
+            now:f.now,authority:{...old,...old.chain,owner:true,allowed_actions:['print.enqueue']}});
+        t.after(()=>{domain.close();fs.rmSync(dataDir,{recursive:true,force:true});});
+        f.runtime.domain=domain;
+        f.data.lease.allowed_actions=['order.settle','print.enqueue'];
+        const enqueue=id=>domain.execute({v:1,type:'print.enqueue',id,aggregate_id:id,expected_revision:0,
+            at_ms:f.clock,scope,payload:{document:{text:'fixture'}}});
+        enqueue('before-rotation');
+        const prior=domain.eventStore.pending(10)[0];
+        assert.equal(await renewCounter(f),true);
+        enqueue('after-rotation');
+        const events=domain.eventStore.pending(10);
+        assert.deepEqual(events[0],prior);
+        assert.deepEqual(events.map(e=>e.scope_lease_id),[9,10]);
+        assert.equal(events[1].lease_chain.sequence,1);
+    });
     test('WAN hangs, a second heartbeat and logout cannot rotate '+branch,async()=>{
         const f=fixture(branch);
         let release;

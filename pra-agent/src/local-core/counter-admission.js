@@ -40,6 +40,21 @@ function counterSummary(scope, lease, snapshot, request, store, now = Date.now()
         if (!event || !['company_id','branch_id'].every(k=>String(event.scope?.[k])===String(scope[k]))) continue;
         summary[row.state === 'queued' ? 'pending' : 'rejected']++;
     }
+    // Reconcile against originals, including an ACK lost on either side of
+    // restart. Only the original cashier on this enrolled counter sees refs.
+    summary.recent = [];
+    for (const [id, event] of store.events) {
+        if (!['sale.created','order.settled'].includes(event.type) ||
+            !['company_id','branch_id','device_id','user_id'].every(k=>String(event.scope?.[k])===String(scope[k]))) continue;
+        const sale = event.type === 'sale.created' ? event.payload.sale : event.payload.data?.sale_snapshot;
+        if (sale?.payment_method !== 'cash' || typeof sale.counter_reporting !== 'boolean') continue;
+        const ref = event.payload.receipt?.local_bill_number || sale.order_ref?.order_number || sale.order_id;
+        const state = store.outbox.get(id)?.state;
+        if (!ref || !Number.isFinite(sale.totals?.total_amount)) continue;
+        summary.recent.unshift({ref:String(ref).slice(0,64), amount:sale.totals.total_amount, at:event.at_ms,
+            sync:state === 'sent' ? 'acknowledged' : state === 'queued' ? 'pending' : 'check original'});
+        if (summary.recent.length > 5) summary.recent.pop();
+    }
     for (const job of Object.values(snapshot.print_queue || {})) {
         if (!job.local_only || job.kind !== 'kot') continue;
         if (job.status === 'claimed' && job.print_phase === 'transport_started') summary.uncertain++;

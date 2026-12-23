@@ -6,14 +6,15 @@ const assert = require('node:assert/strict');
 const load = file => readFileSync(file, 'utf8');
 const partial = load('resources/views/pos/partials/kot-status-banner.blade.php')
     .replace(/<script .*?<\/script>/, '').replace(/x-data="kotAlerts.*?"/, 'x-data="kotAlerts(1,\'/confirm\',\'test\')"')
-    .replace(/@include.*/, '');
+    .replace("@include('pos.partials.kot-action-required-banner')",
+        load('resources/views/pos/partials/kot-action-required-banner.blade.php'));
 const shell = `<style>[x-cloak]{display:none}aside{display:flex}</style>
     <main @keydown.enter="sales++" x-data="{kotStatusJobs:[],kotActionRequired:[],kotStatusMeta:{},_kotStatusLoading:false,loadKotAttention(page){if(page) this.kotStatusMeta.page=page},sales:0}">
     ${partial}<button id="sell" @click="sales++" x-text="sales"></button></main>`;
 const jobs = Array.from({length:9}, (_,i) => ({
     id:i+1, restaurant_order_id:100+i, state:'action_required', printer:'p1',
-    label:'Storage full', fingerprint:'attempt'+i, can_confirm:true,
-})).concat({id:10,state:'printed',printer:'92',label:'Accepted',fingerprint:'other'});
+    label:i === 0 ? 'Output uncertain. Check the tray.' : 'Storage full', fingerprint:'attempt'+i, can_confirm:true,
+})).concat({id:10,restaurant_order_id:100,state:'printed',printer:'92',label:'Accepted',fingerprint:'other'});
 (async () => {
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
     try {
@@ -63,12 +64,24 @@ const jobs = Array.from({length:9}, (_,i) => ({
             await dismiss.waitFor({state:'hidden',timeout:1000});
             await poll(changed);
             assert.equal(await dismiss.isVisible(),false);
+            await page.evaluate(job => {
+                const main = Alpine.$data(document.querySelector('main'));
+                window.dispatches = [];
+                Object.assign(main, {
+                    kotActionRequired:[job],
+                    trySilentPrint(payload){ window.dispatches.push(payload); return Promise.resolve(false); },
+                    _printViaIframe(frame,url){ window.dispatches.push(url); },
+                });
+            }, changed[0]);
             await badge.press('Enter');
             const dialog = page.getByRole('dialog');
             await dialog.waitFor({timeout:1500});
             assert.equal(await dialog.locator('li').count(),10);
             assert.ok(await dialog.evaluate(el=>el.scrollWidth <= el.clientWidth));
             assert.deepEqual(posts,[]);
+            assert.equal(await dialog.locator('[data-kot-action-required]').isVisible(), true);
+            assert.equal(await dialog.getByRole('button',{name:/reprint/i}).count(), 0);
+            assert.equal(await dialog.getByText(/92.*Order #100/).count(),1);
             await dialog.getByRole('button',{name:/job #1 on p1/}).click();
             await dialog.getByText(/recorded for job/).waitFor({timeout:1500});
             await poll(changed);
@@ -89,6 +102,7 @@ const jobs = Array.from({length:9}, (_,i) => ({
             await dialog.getByRole('button',{name:'Newer'}).click();
             await dialog.getByText(/1 \/ 137/).waitFor({timeout:1500});
             await page.keyboard.press('Escape');
+            assert.deepEqual(await page.evaluate(() => window.dispatches), []);
             assert.deepEqual(errors,[]);
             console.log(width,'passed');
             await page.close();

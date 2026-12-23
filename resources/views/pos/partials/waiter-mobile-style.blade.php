@@ -111,7 +111,7 @@
     [data-tn-waiter-document] [data-kot-status-banner] { position: static; width: 100%; }
     [data-tn-waiter-document] [data-kot-status-banner] li { font-size: .875rem; line-height: 1.4; }
     [data-tn-waiter-document] [data-kot-status-banner] li > div[dir] { font-size: .8125rem; font-weight: 500; }
-    [data-tn-waiter-document] [data-kot-action-required] { margin: 0 0 .625rem; background: #a82230; }
+    [data-tn-waiter-document] [data-kot-action-required] { margin: 0 0 .625rem; }
     [data-tn-waiter-document] [data-kot-action-required] p { font-size: .875rem; line-height: 1.4; }
     .tn-waiter-mobile-dialog h3 + button { min-width: 44px; font-size: 1.25rem; }
     .tn-waiter-mobile-dialog .relative > .bg-teal-600:first-child { padding: .625rem 1rem; gap: .5rem; background: #10463d; }

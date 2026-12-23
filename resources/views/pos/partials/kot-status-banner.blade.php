@@ -40,6 +40,6 @@
                 </li>
             </template>
         </ul>
-        @include('pos.partials.kot-action-required-banner', ['canOfferKotReprint' => $canOfferKotReprint])
+        @include('pos.partials.kot-action-required-banner')
     </dialog>
 </aside>

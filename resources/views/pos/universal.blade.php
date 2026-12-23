@@ -5595,6 +5595,8 @@ function restaurantPos() {
                 : this.syncStatus === 'online' ? window.TXT.online
                 : this.syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline;
             if (this.counterReady === false) return 'Action Required · POS 1 not ready';
+            if (this.draftWarning) return 'Action Required · Check draft';
+            if (this.counterDraftInfo && !this.cart.length) return 'Recover draft';
             if (this.counterSummary?.rejected || this.counterSummary?.uncertain || this.counterSummary?.failed) return 'Action Required';
             return this.counterReady === true && this.syncStatus === 'offline' && !this.cloudSessionBlocked ? 'Offline Ready' : label;
         },
@@ -6232,6 +6234,9 @@ function restaurantPos() {
             // Do NOT call this.restoreCart() here without explicit product approval.
             this.$watch('cart', () => { this.saveCart(); this.recalcDiscount(); }, { deep: true });
             this.$watch('kitchenNotes', () => { this.saveCart(); });
+            for (const field of ['orderType','selectedCustomer','discountValue','staffDiscount','counterReady','bizToday','terminalId','orderCustomerName','orderCustomerPhone']) {
+                this.$watch(field, () => this._saveCounterDraft());
+            }
             this.$watch('selectedCustomer', customer => { if (!customer) this.showCartCustomerDetails = false; });
             const staffResumeId = new URLSearchParams(window.location.search).get('staff_request');
             if (/^[1-9][0-9]*$/.test(staffResumeId || '')) this.$nextTick(() => this.resumeStaffRequest(staffResumeId));
@@ -6897,7 +6902,7 @@ function restaurantPos() {
         async _counterAdmission(action, businessDate, summary = false) {
             const probe = this._counterProbe = (this._counterProbe || 0) + 1;
             const admission = window.nestposDesktop?.localCore?.admission;
-            if (typeof admission !== 'function') return null;
+            if (typeof admission !== 'function') return this._draftId ? false : null;
             try {
                 const result = await admission({
                     action, summary, company_id:String(this._offlineCompanyId), branch_id:String(this._localCoreBranchId),
@@ -6905,9 +6910,21 @@ function restaurantPos() {
                     business_date:businessDate || this.bizToday || new Date().toISOString().slice(0, 10),
                 });
                 if (summary && probe !== this._counterProbe) return;
-                if (result?.selected === false) { this.counterSummary = null; this.counterReady = null; return null; }
+                if (result?.selected === false) {
+                    this.counterSummary = null;
+                    if (this._draftId) {
+                        this.counterReady = false;
+                        if (!summary) this.showToast('Restore POS 1 authority and reconcile the draft before continuing.', 'error');
+                        return false;
+                    }
+                    this.counterReady = null;
+                    this.counterDraftInfo = null;
+                    this.draftWarning = false;
+                    return null;
+                }
                 if (result?.selected === true && result.ready === true && this.offlineAllowed) {
                     if (summary) this.counterSummary = result.summary || null;
+                    if (summary && !this.cart.length && !this._draftId && this._draftRequest) void this._draftRequest('status',null);
                     this.counterReady = true;
                     return true;
                 }
@@ -6928,6 +6945,11 @@ function restaurantPos() {
                 const held = await this._localCoreHold();
                 if (held?.success) {
                     delete this._counterClock[held.order.id];
+                    if (this._draftId===held.order.id) {
+                        this._draftSerial++;
+                        this._draftId=null;
+                        this.counterDraftInfo=null;
+                    }
                     this.heldOrders = [held.order, ...this.heldOrders.filter(o => o.id !== held.order.id)];
                     return held;
                 }
@@ -7219,8 +7241,93 @@ function restaurantPos() {
 
         get storageKey() { return 'rpos_cart_{{ auth("pos")->id() ?? 0 }}_{{ app("currentCompanyId") ?? 0 }}'; },
         get notesKey() { return 'rpos_notes_{{ auth("pos")->id() ?? 0 }}_{{ app("currentCompanyId") ?? 0 }}'; },
+        _draftId: null,
+        _draftSerial: 0,
+        counterDraftInfo: null,
+        draftWarning: false,
+        async _draftRequest(op, id, details = {}) {
+            const send=window.nestposDesktop?.localCore?.draft;
+            if (!this.isRestaurantMode || typeof send !== 'function') return null;
+            const serial=this._draftSerial=(this._draftSerial||0)+1;
+            try {
+                const result=await send({
+                    op,id,company_id:String(this._offlineCompanyId),branch_id:String(this._localCoreBranchId),
+                    user_id:String(this._localCoreUserId),terminal:String(this.terminalId||0),
+                    day:this.bizToday,reporting:!!this.praEnabled,pra_reporting_enabled:!!this.praEnabled,...details,
+                });
+                if (serial!==this._draftSerial) return null;
+                if (!result?.ok) throw Error('draft unavailable');
+                if (op!=='read') this.counterDraftInfo=result.data;
+                this.draftWarning=false;
+                return result;
+            } catch (_) {
+                if (serial===this._draftSerial) this.draftWarning=true;
+                return null;
+            }
+        },
+        async _saveCounterDraft() {
+            if (!this.isRestaurantMode || this.counterReady!==true || !this.offlineAllowed ||
+                !window.nestposDesktop?.localCore?.draft || this.submitting || this.editingBillId || !this.bizToday) return;
+            if (!this.cart.length || this.recalledOrderId || this.incomingOrderId || this.payingHeldOrderId ||
+                this.selectedCustomer || this.orderCustomerPhone || this.orderCustomerName || this.staffDiscount ||
+                this.discountValue || this.managerOverrideActive || !['takeaway','dine_in'].includes(this.orderType) ||
+                this.cart.some(i=>i.item_type!=='product'||!i.item_id||i.promotion_quote||i.item_discount_value||
+                    i.kot_sent_quantity||i.kot_printed_at||i.fulfillment&&i.fulfillment!==this.orderType)) {
+                if (this._draftId) await this._retireCounterDraft();
+                return;
+            }
+            // Allocate the actual Hold identity before the first draft write.
+            this.holdAttemptUuid ||= this._newOfflineUuid();
+            this._draftId=this.holdAttemptUuid;
+            return this._draftRequest('save',this._draftId,{kind:this.orderType,notes:this.kitchenNotes||'',
+                items:this.cart.map(i=>({id:String(i.item_id),qty:Number(i.quantity),
+                    cents:Math.round(Number(i.unit_price)*100),note:i.special_notes||''}))});
+        },
+        async _retireCounterDraft() {
+            const id=this._draftId;
+            if (!id) return true;
+            const result=await this._draftRequest('clear',id);
+            if (result?.ok && this._draftId===id) this._draftId=null;
+            if (!result?.ok) this.showToast('Check the saved counter draft before using another checkout path.', 'error');
+            return !!result?.ok;
+        },
+        async recoverCounterDraft(discard=false) {
+            const id=this.counterDraftInfo?.id;
+            const busy=()=>this.cart.length || this.submitting || this.editingBillId || this.recalledOrderId ||
+                this.incomingOrderId || this.payingHeldOrderId || this.selectedTable || this.selectedCustomer ||
+                this.staffDiscount || this.discountValue || this.payAttemptUuid || this.orderCustomerPhone || this.orderCustomerName;
+            if (!id || busy()) return;
+            if (discard) {
+                if (window.confirm('Discard this unsent draft?')) await this._draftRequest('clear',id);
+                return;
+            }
+            const draft=(await this._draftRequest('read',id))?.data;
+            if (busy() || draft?.id!==id || draft.day!==this.bizToday || draft.reporting!==!!this.praEnabled) {
+                this.showToast('Draft unavailable. Check the original order, business day and menu.', 'error');
+                return;
+            }
+            const rows=draft.items.map(i=>({i,product:this.allProducts.find(p=>String(p.id)===i.id &&
+                (p.type||'product')==='product' && !p.promotion_quote && Math.round(Number(p.price)*100)===i.cents)}));
+            if (rows.some(r=>!r.product)) {
+                this.showToast('Menu changed. Check the original items before continuing.', 'error');
+                return;
+            }
+            this._draftId=this.holdAttemptUuid=id;
+            this.orderType=draft.kind;
+            this.kitchenNotes=draft.notes;
+            this.cart=rows.map(({i,product:p})=>({
+                cart_uid:this._newOfflineUuid(),item_id:p.id,item_name:p.name,item_type:'product',
+                quantity:i.qty,unit_price:i.cents/100,special_notes:i.note,fulfillment:null,
+                is_tax_exempt:!!(p.is_tax_exempt||p.is_third_schedule),is_third_schedule:!!p.is_third_schedule,
+                has_recipe:!!p.hasRecipe,recipe_snapshot:(p.recipe_snapshot||[]).map(part=>({...part})),
+                item_discount_type:'percentage',item_discount_value:0,deal_choices:[],deal_components:[],
+            }));
+            this.showOfflineQueue=false;
+            this.showToast('Draft restored. Check totals and select a table again for Dine In.', 'info');
+        },
         _saveCartTimer: null,
         saveCart() {
+            void this._saveCounterDraft();
             // EDIT MODE: never persist the loaded bill's items over the cashier's own
             // in-progress cart — after the edit (or Cancel) their cart restores intact,
             // and the edited bill's items can never resurrect as a duplicate new sale.
@@ -7241,6 +7348,7 @@ function restaurantPos() {
             } catch(e) {}
         },
         clearCartStorage() {
+            if (this._draftId) void this._retireCounterDraft();
             this.staffDiscount = null; this.staffDiscountRequest = null;
             try { localStorage.removeItem(this.storageKey); localStorage.removeItem(this.notesKey); } catch(e) {}
         },
@@ -12194,6 +12302,7 @@ function restaurantPos() {
                         return;
                     } finally { this.submitting = false; }
                 }
+                if (this._draftId && !await this._retireCounterDraft()) { this.submitting=false; return; }
                 const holdRequest = () => this.fetchWithTimeout('{{ route("pos.restaurant.orders.hold") }}', {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                     // billing_flow — this is the INTERNAL hold-then-pay billing pass-through
@@ -12287,6 +12396,7 @@ function restaurantPos() {
         // wantsJson() — same shape used by payHeldOrderDirect for receipt
         // modal rendering.
         async processPaymentManual(method, provisional = false, skipReceipt = false) {
+            if (this._draftId && !await this._retireCounterDraft()) return;
             if (this.stopForReviewedAttempt?.()) return false;
             const wasStaffDiscount = !!this.staffDiscount;
             const staffNeedsTransactionKot = wasStaffDiscount && this.isRestaurantMode && !this.incomingOrderId && !this.recalledOrderId && !this.payingHeldOrderId && this.cart.some(item => item.item_id && !item.skip_kitchen);

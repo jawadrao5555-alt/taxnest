@@ -787,6 +787,14 @@ class LocalCoreDomain {
                 if (s.print_queue[KOT_JOB_PREFIX + c.aggregate_id]) fail('already_exists', 'kot job already exists');
             }
             Object.entries(reserved).forEach(([id, used]) => setStockQuantity(id, stockQuantity(id) - used));
+            // The same encrypted transaction consumes a saved draft. Lost
+            // acknowledgements and restarts must never offer it again.
+            for (const [key,draft] of Object.entries(s.counterDrafts || {})) {
+                const actor = JSON.parse(key);
+                if (draft.id === c.aggregate_id && actor[2] === c.scope.device_id && actor[3] === c.scope.user_id) {
+                    delete s.counterDrafts[key];
+                }
+            }
             const immutable = clone(snapshot);
             immutable.lines.forEach((line) => { line.consumed = true; });
             s.orders[c.aggregate_id] = Object.assign({}, immutable, {
@@ -1001,7 +1009,60 @@ class LocalCoreDomain {
         }
     }
 
-    snapshot() { return clone(this.state); }
+    // Drafts are private to a counter actor, never part of LAN snapshots,
+    // cloud events, reservations, stock, cash, printed tickets or sales.
+    snapshot() {
+        const {counterDrafts, ...visible} = this.state;
+        return clone(visible);
+    }
+
+    counterDraft(scope, request) {
+        if (!scope || !sameAuthority(this.scope,scope)) fail('scope_mismatch','Different counter outlet');
+        return this._locked(()=>{
+            this._authorize({type:'order.hold',scope});
+            const state = this.state;
+            const key = JSON.stringify([scope.company_id,scope.branch_id,scope.device_id,scope.user_id,request.terminal]);
+            const prior = state.counterDrafts?.[key];
+            if (request.op === 'status') return prior ? {id:prior.id, saved:prior.saved, size:prior.items.length} : null;
+            if (!['read','save','clear'].includes(request.op) ||
+                !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{15,63}$/.test(request.id || '') ||
+                (prior && prior.id !== request.id)) fail('draft_conflict','Check existing counter draft');
+            const next = clone(state);
+            next.counterDrafts ||= {};
+            if (request.op === 'clear') {
+                if (!prior) return null;
+                delete next.counterDrafts[key];
+            } else {
+                const value = request.op === 'read' ? prior : request;
+                if (!value || state.orders[value.id] || state.sales[value.id] ||
+                    state.command_results['order-hold:'+value.id] ||
+                    value.reporting !== state.settings?.pra_reporting_enabled ||
+                    value.day !== request.day || !/^\d{4}-\d\d-\d\d$/.test(value.day) ||
+                    state.cash_days[value.day]?.closed || !['takeaway','dine_in'].includes(value.kind) ||
+                    !Array.isArray(value.items) || !value.items.length || value.items.length > 100 ||
+                    (prior && request.op==='read' && (this.now()<prior.saved || this.now()-prior.saved>43200000))) {
+                    fail('draft_conflict','Draft requires reconciliation');
+                }
+                const items = value.items.map(row=>{
+                    const item=state.catalog?.products?.find(p=>String(p.id)===String(row.id));
+                    if (!item || item.deleted_at || [0,'0',false].includes(item.is_active) ||
+                        [0,'0',false].includes(item.active) || !Number.isInteger(row.qty) || row.qty<1 || row.qty>999 ||
+                        !Number.isSafeInteger(row.cents) || row.cents<0 || item.price == null ||
+                        Math.round(Number(item.price)*100)!==row.cents || typeof row.note!=='string' || row.note.length>500) {
+                        fail('draft_catalog_conflict','Refresh the menu and check the original items');
+                    }
+                    return {id:String(item.id),qty:row.qty,cents:row.cents,note:row.note};
+                });
+                if (typeof value.notes!=='string' || value.notes.length>1000) fail('draft_conflict','Check kitchen notes');
+                if (request.op==='read') return clone(prior);
+                next.counterDrafts[key]={id:value.id,day:value.day,kind:value.kind,reporting:value.reporting,
+                    items,notes:value.notes,saved:this.now()};
+            }
+            next.generation=(next.generation||0)+1;
+            this._commitStateOnly(next,'counter-draft');
+            return request.op==='save' ? {id:request.id,saved:next.counterDrafts[key].saved,size:request.items.length} : null;
+        });
+    }
     events(afterSequence, limit) {
         const after = Number.isInteger(afterSequence) ? afterSequence : 0;
         return clone(this.state.events.filter((e) => e.sequence > after).slice(0, Number.isInteger(limit) ? limit : 100));

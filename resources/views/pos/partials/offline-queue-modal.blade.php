@@ -55,12 +55,30 @@
             <strong x-text="connectionLabel"></strong>
             <div x-text="'Cloud · ' + (cloudSessionBlocked ? 'Sign in required' : syncStatus)"></div>
             <div x-show="counterReady === false">Check POS 1 and its authorization. Keep your cart here.</div>
+            <p x-show="draftWarning">Draft unavailable or changed. Check the original before continuing.</p>
+            <template x-if="counterReady && counterDraftInfo">
+                <div>
+                    <p x-text="'Unsent draft · ' + counterDraftInfo.size + ' lines · ' + new Date(counterDraftInfo.saved).toLocaleString()"></p>
+                    <p>Items and kitchen notes only. No table reservation, order or payment.</p>
+                    <div x-show="!cart.length" class="flex gap-3">
+                        <button type="button" class="underline" @click="recoverCounterDraft()">Restore draft</button>
+                        <button type="button" class="underline" @click="recoverCounterDraft(true)">Discard draft</button>
+                    </div>
+                </div>
+            </template>
             <template x-if="counterSummary">
                 <div>
                     <div x-text="'POS 1 authorized until ' + new Date(counterSummary.expires).toLocaleString()"></div>
                     <div x-text="'Shop sync · pending ' + counterSummary.pending + ' · rejected ' + counterSummary.rejected"></div>
                     <div x-text="'Kitchen · queued ' + counterSummary.queued + ' · failed ' + counterSummary.failed + ' · unconfirmed ' + counterSummary.uncertain"></div>
                     <div x-show="counterSummary.uncertain">Check the kitchen before reprinting.</div>
+                    <template x-if="counterSummary.closeReview">
+                        <div>
+                            <strong>Before Day Close · shop snapshot</strong>
+                            <p x-text="'Open orders ' + counterSummary.closeReview.open + ' · conflicting orders ' + counterSummary.closeReview.conflicts + ' · unresolved sync ' + counterSummary.closeReview.unresolved"></p>
+                            <p>Reconcile all counters and the kitchen online before final Day Close.</p>
+                        </div>
+                    </template>
                     <details x-show="counterSummary.recent.length" class="mt-1">
                         <summary class="cursor-pointer">My recent cash sales on POS 1</summary>
                         <p>Last five retained local saves. Check the original before taking cash again. Cloud sync is separate from PRA acceptance.</p>

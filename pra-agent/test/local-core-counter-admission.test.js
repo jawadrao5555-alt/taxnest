@@ -53,7 +53,7 @@ const authority = { lease_id: 17, token: 'opaque-owner-token', signing_secret: '
 // ── Shop PC domain with a recipe-backed product and a plain one ──────────
 const products = [
     { id: 5, revision: 3, name: 'Tea', is_tax_exempt: false },
-    { id: 6, revision: 1, name: 'Water', is_tax_exempt: true },
+    { id: 6, revision: 1, price: 50, name: 'Water', is_tax_exempt: true },
 ];
 const tables = [{ id: 4, revision: 6, table_number: 'T4' }];
 const recipes = { '5': [{ stock_id: 'ingredient-9', ingredient_revision: 2, quantity: 1 }] };
@@ -112,7 +112,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     counterWindow.TXT={offline_local_pending:'SYNC PENDING',payment_saved_pending:'Payment pending'};
     counterCtx.console=console;
     counterCtx.navigator={onLine:true};
-    const names=['_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
+    const names=['_saveCounterDraft','_retireCounterDraft','_draftRequest','recoverCounterDraft','_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
         'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable','processPayment','setOrderType','openTablePicker','_autoSyncTick','loadFailedBills','tableStatusErrorMessage'];
     const indicators=blade.match(/        get syncStatus\(\) \{[\s\S]*?get connectionLabel\(\) \{[\s\S]*?\n        \},/)[0];
     const pos=vm.runInNewContext('({'+indicators+names.map(name => method(name, roll)).join('\n')+'})',counterCtx);
@@ -183,10 +183,48 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(pos.connectionLabel,'Offline Ready');
     assert.equal(pos.tablePickerFlat()[0].status,'available');
     const available=pos.tablePickerFlat()[0];
+    // Save through the cashier component and reopen the encrypted shop journal.
+    // There is no order, payment, table reservation or kitchen action yet.
+    const bridge=counterWindow.nestposDesktop.localCore;
+    bridge.draft=async req=>{
+        try { return {ok:true,data:engine.counterDraft(scope,JSON.parse(JSON.stringify(req)))}; }
+        catch(e) { return {ok:false,error:e.code}; }
+    };
+    Object.assign(pos,{allProducts:products,isRestaurantMode:true,terminalId:1,kitchenNotes:'No ice',
+        cart:[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,is_tax_exempt:true}]});
+    assert.ok((await pos._saveCounterDraft())?.ok);
+    const draftId=pos._draftId;
+    const originalAdmission=bridge.admission;
+    bridge.admission=async()=>({selected:false});
+    assert.equal(await pos._counterAdmission('order.hold',null,true),false);
+    assert.equal(pos._draftId,draftId);
+    assert.equal(pos.cart.length,1);
+    bridge.admission=originalAdmission;
+    assert.equal(await pos._counterAdmission('order.hold',null,true),true);
+    assert.equal(engine.snapshot().counterDrafts,undefined);
+    assert.equal(engine.eventStore.pending(10).length,0);
+    assert.ok(!engine.snapshot().tables['4']);
+    restart();
+    const check={op:'read',id:draftId,day:pos.bizToday,terminal:'1'};
+    assert.throws(()=>engine.counterDraft(scope,{...check,terminal:'2'}),e=>e.code==='draft_conflict');
+    assert.throws(()=>engine.counterDraft(scope,{...check,day:'2026-09-02'}),e=>e.code==='draft_conflict');
+    assert.throws(()=>engine.counterDraft({...scope,company_id:'other'},check),e=>e.code==='scope_mismatch');
+    assert.throws(()=>engine.counterDraft({...scope,user_id:'other'},check));
+    Object.assign(pos,{cart:[],_draftId:null,holdAttemptUuid:null,counterDraftInfo:null,kitchenNotes:''});
+    await pos._draftRequest('status',null);
+    assert.equal(pos.cart.length,0);
+    assert.equal(pos.counterDraftInfo.id,draftId);
+    await pos.recoverCounterDraft();
+    assert.equal(pos.cart.length,1);
+    assert.equal(pos.cart[0].quantity,2);
+    assert.equal(pos.kitchenNotes,'No ice');
+    assert.equal(pos.holdAttemptUuid,draftId);
+    assert.ok(!pos.selectedTable);
+    assert.equal(engine.eventStore.pending(10).length,0);
     await Promise.all([pos.selectTable(available),pos.selectTable(available)]);
     assert.equal(engine.eventStore.pending(10).length,0);
     assert.equal(pos.selectedTable.id,4);
-    pos.cart.push({item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:1,is_tax_exempt:true});
+    pos.cart[0].quantity=1;
     pos.cart[0].quantity=2;
     pos.subtotal=100;
     pos.discountAmount=reporting?10:0;
@@ -233,6 +271,9 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(pos.selectedTable,null);
     assert.equal(engine.eventStore.pending(10).length,1);
     const id=held.order.id;
+    assert.equal(id,draftId);
+    assert.equal(engine.counterDraft(scope,{op:'status',terminal:'1'}),null);
+    assert.throws(()=>engine.counterDraft(scope,check),e=>e.code==='draft_conflict');
     assert.equal(Object.keys(engine.snapshot().print_queue).length,1);
     restart();
     // The real outbox has already handed a batch to a cloud transport that
@@ -299,6 +340,14 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     const recoveryReq = {...scope,action:'order.settle',pra_reporting_enabled:reporting};
     const recovered = counterSummary(scope,lease,engine.snapshot(),recoveryReq,engine.eventStore);
     assert.equal(recovered.summary.pending,3);
+    assert.equal(recovered.summary.closeReview,undefined);
+    if (!office) {
+        const manager=engine.snapshot();
+        manager.settings.allowed_actions=[...allowed_actions,'cash.close'];
+        manager.orders.other={status:'held',reconciliation_required:'table'};
+        const review=counterSummary(scope,{...lease,allowed_actions:manager.settings.allowed_actions},manager,recoveryReq,engine.eventStore);
+        assert.deepEqual(review.summary.closeReview,{open:1,conflicts:1,unresolved:3});
+    }
     assert.equal(recovered.summary.recent.length,2);
     assert.equal(recovered.summary.recent[0].ref,direct.payload.receipt.local_bill_number);
     assert.equal(recovered.summary.recent[1].amount,reporting?90:100);
@@ -339,5 +388,35 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(Object.keys(engine.snapshot().sales).length,2);
     assert.equal(Object.keys(engine.snapshot().print_queue).length,2);
     assert.deepEqual(desktopCalls.slice(2).map(x=>x.type),['order.hold','order.settle']);
+    if (!office && reporting) {
+        // POS 2 has its own positive-branch cashier grant. Exercise only the
+        // existing immediate cash contract, sharing the same outbox as POS 1.
+        const {EventEmitter}=require('node:events');
+        const second=new EventEmitter();
+        second.isDestroyed=()=>false;
+        second.webContents=new EventEmitter();
+        second.webContents.getURL=()=> 'https://fixture.invalid/pos/invoice/create';
+        const other={...scope,user_id:'99'};
+        const runtime={companyId:scope.company_id,deviceUid:scope.device_id};
+        second.webContents.session={fetch:async()=>({ok:true,json:async()=>({...other,success:true,
+            immediate_sale_allowed:true,lease:{...lease,scope:other,lease_id:74}})})};
+        const session=require('../src/secondary-sale-session').secondarySaleSession(second,'https://fixture.invalid',()=>runtime);
+        await session.refresh();
+        const receive=require('../src/local-core/sale-acceptance').createSaleAcceptance({
+            isAuthorized:w=>w===second,storeProvider:()=>engine.eventStore,scopeProvider:session.scope});
+        const input={...JSON.parse(JSON.stringify(lastImmediate)),scope:other,local_first:false,offline_uuid:'counter-two-cash-001'};
+        const shared=engine.eventStore.pending(20).length;
+        const accepted=receive(second,input);
+        assert.ok(accepted.ok,JSON.stringify(accepted));
+        assert.notEqual(accepted.receipt.local_bill_number,direct.payload.receipt.local_bill_number);
+        assert.equal(receive(second,input).duplicate,true);
+        assert.equal(receive(second,{...input,scope}).ok,false);
+        assert.equal(receive(counterWindow,input).ok,false);
+        second.emit('closed');
+        assert.equal(receive(second,input).ok,false);
+        assert.equal(engine.eventStore.pending(20).length,shared+1);
+        assert.equal(engine.eventStore.pending(20).at(-1).scope.user_id,'99');
+        assert.ok(!counterSummary(scope,lease,engine.snapshot(),recoveryReq,engine.eventStore).summary.recent.some(row=>row.ref===accepted.receipt.local_bill_number));
+    }
     assert.equal(attempts,0);
 });

@@ -1853,9 +1853,23 @@ function primaryAdmission(event, request) {
   } catch (_) { return {selected:true, ready:false}; }
 }
 ipcMain.handle('local-core-admission-v1', primaryAdmission);
+ipcMain.handle('local-core-counter-draft-v1',(event,request)=>{
+  try {
+    const action = {...request,action:'order.hold',summary:false,business_date:request.day};
+    const gate=primaryAdmission(event,action);
+    if (!gate.ready || !/^\d{1,16}$/.test(String(request.terminal)) ||
+        request.reporting!==request.pra_reporting_enabled) return {ok:false};
+    const domain=ownedCoreDomain(event);
+    const data=domain.counterDraft(currentCoreLanScope(),{...request,terminal:String(request.terminal)});
+    return {ok:true,data};
+  } catch (error) { return {ok:false,error:error.code || 'draft_unavailable'}; }
+});
 
 ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
   if (isSecondaryPosPrintSender(event)) {
+    if (input?.payment_method !== 'cash' || input?.local_first === true) {
+      return {ok:false,error:'secondary_requires_online'};
+    }
     const scope = secondaryCashier?.scope();
     if (!scope) return { ok: false, error: 'trusted_scope_unavailable' };
     return acceptSecondarySale(event, { ...input, scope: { ...input?.scope, device_id: scope.device_id } });

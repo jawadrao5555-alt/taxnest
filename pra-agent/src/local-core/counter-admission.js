@@ -60,6 +60,14 @@ function counterSummary(scope, lease, snapshot, request, store, now = Date.now()
         if (job.status === 'claimed' && job.print_phase === 'transport_started') summary.uncertain++;
         else if (job.status === 'queued') summary[job.last_error ? 'failed' : 'queued']++;
     }
+    if (lease.allowed_actions.includes('cash.close') && snapshot.settings.allowed_actions.includes('cash.close')) {
+        const orders=Object.values(snapshot.orders || {});
+        summary.closeReview={
+            open:orders.filter(o=>['open','held','preparing','ready'].includes(o.status)).length,
+            conflicts:orders.filter(o=>o.reconciliation_required).length,
+            unresolved:summary.pending+summary.rejected,
+        };
+    }
     return {...admission, summary};
 }
 module.exports = {counterAdmission, counterSummary};

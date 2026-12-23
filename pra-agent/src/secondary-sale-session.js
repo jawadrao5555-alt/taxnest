@@ -36,7 +36,8 @@ function secondarySaleSession(win, origin, getRuntime) {
       const scope = lease?.scope;
       const expires = Date.parse(lease?.expires_at);
       if (!inPos(contents.getURL()) || data?.success !== true || data.immediate_sale_allowed !== true ||
-          !lease?.lease_id || !lease.token || !(expires > Date.now()) ||
+          !lease?.lease_id || !lease.token || !(expires > Date.now()) || expires > Date.now()+12*3600000 ||
+          !Array.isArray(lease.allowed_actions) || !lease.allowed_actions.includes('order.settle') ||
           String(data.company_id) !== runtime.companyId || scope?.company_id !== runtime.companyId ||
           scope.device_id !== runtime.deviceUid ||
           (!/^[1-9]\d*$/.test(data.branch_id) && !(data.branch_id === '0' && journal && lease.head_office === true)) ||

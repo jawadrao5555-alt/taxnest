@@ -355,6 +355,7 @@
         var billDiscount = Math.max(0, Number(totals.discount_cents || 0) - itemDiscount) / 100;
         var tableId = order.table_id == null ? null : order.table_id;
         return {
+            can_repeat_line: order.can_repeat_line === true,
             id: id, local: true, local_order_id: id, local_revision: Number(opts.revision || 0),
             business_date: order.business_date || null,
             order_number: 'L-' + id.replace(/-/g, '').slice(-4).toUpperCase(),
@@ -470,6 +471,13 @@
         normalizeHeldSaleSnapshot: normalizeHeldSaleSnapshot,
         normalizeSettlementSnapshot: normalizeHeldSaleSnapshot,
         heldOrder: {
+            repeatLine: function (order) {
+                if (!order || !order.local || !order.can_repeat_line || order.local_revision !== 1 ||
+                    !order.items || order.items.length !== 1) return Promise.resolve(reject('repeat_unavailable', 'Refresh this held order.'));
+                return command('order.line.add', String(order.id), {
+                    repeat_line_id: String(order.items[0].id), business_date: order.business_date,
+                }, 1, 'repeat-line:' + order.id + ':2');
+            },
             hold: holdOrder, open: flow('order.open'), addLine: flow('order.line.add'),
             consumeLine: flow('order.line.consume'), claim: flow('order.claim'),
             settle: flow('order.settle'), settleWithSale: settleHeldOrder,

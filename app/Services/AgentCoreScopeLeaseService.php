@@ -23,6 +23,18 @@ class AgentCoreScopeLeaseService
         'staff.end', 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
     ];
 
+    public function assertRenewable(Company $company, User $user, int $branchId, string $deviceUid, string $id): void
+    {
+        $lease = AgentCoreScopeLease::query()->whereKey($id)->where('company_id', $company->id)
+            ->where('user_id', $user->id)->where('branch_id', $branchId)->where('device_uid', $deviceUid)->first();
+        if (!$lease || !$company->agent_enabled || !$company->agent_core_enabled
+            || !$lease->expires_at->isFuture() || $this->needsReconciliation($lease)
+            || !PosFeatureService::planAllows($company, 'offline_enabled')
+            || !PosAccessService::localCoreActionAllowed($user, $company, 'order.settle')) {
+            throw ValidationException::withMessages(['scope' => ['Counter sign-in required.']]);
+        }
+    }
+
     public function issue(Company $company, User $user, int $branchId, string $deviceUid): array
     {
         return DB::transaction(function () use ($company, $user, $branchId, $deviceUid) {

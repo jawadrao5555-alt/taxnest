@@ -4,7 +4,7 @@ const COMMAND_VERSION = 1;
 const EVENT_SCHEMA_VERSION = 1;
 const SCOPE_KEYS = Object.freeze(['company_id', 'branch_id', 'device_id', 'user_id']);
 const COMMAND_TYPES = Object.freeze([
-    'order.hold', 'order.claim', 'order.cancel', 'order.settle',
+    'order.hold', 'order.line.add', 'order.claim', 'order.cancel', 'order.settle',
     'table.claim', 'table.release', 'table.shift',
     'stock.set', 'stock.adjust',
     'customer.upsert', 'khata.debit', 'wasooli.record', 'refund.record',

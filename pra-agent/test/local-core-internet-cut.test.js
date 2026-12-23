@@ -126,7 +126,8 @@ function cloud() {
         },
         stock: { '51': 5, 'ingredient-4': 5 },
         recipes: { '50': [{ stock_id: 'ingredient-4', quantity: 1 }] },
-        customers: {}, tables: {}, orders: {},
+        customers: { [holdFixture.snapshot.customer_ref.id]: holdFixture.snapshot.customer_ref },
+        tables: {}, orders: {},
         cash_days: {}, staff_sessions: {},
         settings: {
           allowed_actions: lease.allowed_actions,
@@ -163,7 +164,7 @@ function cloud() {
         // argument exactly like the sale screen / waiter page do offline.
         res.end('<!doctype html><script src="/nestpos-local-core.js"></script><script>let submitted=false;async function go(){let c=await fetch("/control").then(x=>x.json());if(c.action==="hold"&&!submitted&&window.NestPosLocal){submitted=true;let result=await window.NestPosLocal.heldOrder.hold(' +
           JSON.stringify(holdFixture.aggregate_id) + ',' + JSON.stringify(holdFixture.snapshot) + ',' +
-          JSON.stringify(holdFixture.revision) + ',' + JSON.stringify(kotDocument) + ');let replay=await window.NestPosLocal.heldOrder.hold(' +
+          JSON.stringify(holdFixture.revision) + ',' + JSON.stringify(kotDocument) + ');if(!result.success){await fetch("/renderer-report",{method:"POST",body:JSON.stringify({result})});return;}let replay=await window.NestPosLocal.heldOrder.hold(' +
           JSON.stringify(holdFixture.aggregate_id) + ',' + JSON.stringify(holdFixture.snapshot) + ',' +
           JSON.stringify(holdFixture.revision) + ',' + JSON.stringify(kotDocument) + ');let orders=await window.NestPosLocal.query("orders");let tables=await window.NestPosLocal.query("tables");let printQueue=await window.NestPosLocal.query("print_queue");' +
           // Counter side (same production client): the held-orders poll failed, so
@@ -252,6 +253,7 @@ function cloud() {
           }
           assert.strictEqual(event.payload.aggregate_id, holdFixture.aggregate_id);
           if (event.event_type === 'order.held') {
+            assert.strictEqual(event.payload.data.handoff_policy, 'confirm_before_retry');
             assert.deepStrictEqual(event.payload.data.kot_document && event.payload.data.kot_document.lines.map(l => l.line_id),
               kotDocument.lines.map(l => l.line_id), 'cloud order.held must carry the KOT the shop PC is printing (cloud opens a local handoff, stamps only on the ack)');
           } else {

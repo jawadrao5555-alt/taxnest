@@ -766,14 +766,33 @@ function scheduleCoreSync(delay) {
             leaseProvider: () => trustedPosScope && trustedPosScope.lease,
             heartbeatProvider: () => lastPositiveCoreHeartbeat,
             request: async (query) => {
+              const owner = trustedPosScope;
+              const stillCurrent = () => owner && owner === trustedPosScope && runtime === coreRuntime && domain === runtime.domain;
+              if (!stillCurrent()) throw new Error('snapshot_scope_changed');
               const response = await axios.post(String(config.serverUrl || '').replace(/\/+$/, '') + '/v2/snapshot', query, {
                 headers: { Authorization: 'Bearer ' + config.apiKey }, timeout: 30000,
+              }).catch(error => {
+                if (stillCurrent() && [401,403,419].includes(error.response?.status)) clearTrustedPosScope();
+                throw error;
               });
+              if (!stillCurrent()) throw new Error('snapshot_scope_changed');
               return response.data;
             },
           });
         }
-        if (runtime.snapshotClient) await runtime.snapshotClient.sync();
+        const current = trustedPosScope;
+        const snapshot = await runtime.snapshotClient?.sync();
+        if (snapshot?.ok && current && current === trustedPosScope && runtime === coreRuntime) {
+          const origin = new URL(current.webContents.getURL()).origin;
+          const session = current.webContents.session;
+          void require('./src/local-core/counter-renewal').renewCounter({
+            current, runtime, origin,
+            stillCurrent: () => runtime === coreRuntime && current === trustedPosScope &&
+              !!primarySession(session, origin) && current.webContents === getPosWindowRef()?.webContents,
+            invalidate: clearTrustedPosScope,
+            capture: () => offlineSnapshot.captureSnapshot(session, origin, origin + '/pos/invoice/create').catch(()=>{}),
+          });
+        }
       } catch (e) {
         console.log('[local-core] inbound snapshot refused:', e && e.code, e && e.message);
       }
@@ -1830,15 +1849,31 @@ function primaryAdmission(event, request) {
   }
   try {
     const domain = ownedCoreDomain(event);
-    if (!domain || coreRuntime.store.readOnly) return {selected:true, ready:false};
+    if (!domain || coreRuntime.store.readOnly || coreRuntime.store.storageFull) return {selected:true, ready:false};
+    if (request?.summary === true) return require('./src/local-core/counter-admission').counterSummary(
+      currentCoreLanScope(), trustedPosScope.lease, domain.snapshot(), request, coreRuntime.store);
     return require('./src/local-core/counter-admission').counterAdmission(
       currentCoreLanScope(), trustedPosScope.lease, domain.snapshot(), request);
   } catch (_) { return {selected:true, ready:false}; }
 }
 ipcMain.handle('local-core-admission-v1', primaryAdmission);
+ipcMain.handle('local-core-counter-draft-v1',(event,request)=>{
+  try {
+    const action = {...request,action:'order.hold',summary:false,business_date:request.day};
+    const gate=primaryAdmission(event,action);
+    if (!gate.ready || !/^\d{1,16}$/.test(String(request.terminal)) ||
+        request.reporting!==request.pra_reporting_enabled) return {ok:false};
+    const domain=ownedCoreDomain(event);
+    const data=domain.counterDraft(currentCoreLanScope(),{...request,terminal:String(request.terminal)});
+    return {ok:true,data};
+  } catch (error) { return {ok:false,error:error.code || 'draft_unavailable'}; }
+});
 
 ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
   if (isSecondaryPosPrintSender(event)) {
+    if (input?.payment_method !== 'cash' || input?.local_first === true) {
+      return {ok:false,error:'secondary_requires_online'};
+    }
     const scope = secondaryCashier?.scope();
     if (!scope) return { ok: false, error: 'trusted_scope_unavailable' };
     if (secondaryCashier.selected()) return { ok:false,error:'secondary_requires_hold' };
@@ -1866,7 +1901,7 @@ ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
 });
 
 const POS_CORE_COMMANDS = new Set([
-  'order.hold', 'order.claim', 'order.cancel', 'order.settle',
+  'order.hold', 'order.line.add', 'order.claim', 'order.cancel', 'order.settle',
   'table.claim', 'table.release', 'stock.set', 'stock.adjust', 'customer.upsert', 'khata.debit',
   'wasooli.record', 'refund.record', 'cash.open', 'cash.expense', 'cash.close', 'staff.start',
   'staff.end', 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
@@ -1926,6 +1961,12 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
     }
     const snapshot = domain.snapshot();
     let data = snapshot[projection];
+    if (projection === 'orders' && data) {
+      for (const [id, order] of Object.entries(data)) {
+        if (domain.canRepeatLine?.(id, currentCoreLanScope())) order.can_repeat_line = true;
+        else delete order.can_repeat_line;
+      }
+    }
     if (input.id != null && data && typeof data === 'object') data = data[String(input.id)] || null;
     return { ok: true, success: true, local: true, pending: false, state: 'local',
       sequence: snapshot.sequence, data };

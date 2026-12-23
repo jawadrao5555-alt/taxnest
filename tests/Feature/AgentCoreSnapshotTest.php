@@ -132,6 +132,29 @@ class AgentCoreSnapshotTest extends TestCase
             ->assertJsonPath('lease.head_office',true)->json('lease');
         $this->assertContains('order.settle', $lease['allowed_actions']);
         $this->assertNotContains('stock.adjust', $lease['allowed_actions']);
+
+        // Drive the HTTPS Desktop controller with a real Laravel session. The
+        // initial route call above deliberately disabled session middleware.
+        $desktop = \Illuminate\Http\Request::create('https://counter.invalid'.$url);
+        $desktop->setLaravelSession(app('session.store'));
+        $desktop->session()->put(auth('pos')->getName(), 1);
+        foreach ($headers as $key => $value) $desktop->headers->set($key, $value);
+        $controller = app(\App\Http\Controllers\PosController::class);
+        $issuer = app(\App\Services\AgentCoreScopeLeaseService::class);
+        $original = $controller->desktopLocalCoreScope($desktop, $issuer)->getData(true);
+        $this->assertTrue($original['success']);
+        $id = (string) $original['lease']['lease_id'];
+        $desktop->headers->set('X-NestPOS-Renew', $id);
+        $this->assertSame(403, $controller->desktopLocalCoreScope($desktop, $issuer)->getStatusCode());
+        $desktop->headers->set('X-NestPOS-Renew-Proof', hash_hmac('sha256', 'renew:'.$id, $original['desktop_resume']['key']));
+        $rotated = $controller->desktopLocalCoreScope($desktop, $issuer)->getData(true);
+        $this->assertSame($id, $rotated['renewed_from']);
+        $this->assertGreaterThan((int) $id, $rotated['lease']['lease_id']);
+        $this->assertSame($original['lease']['scope'], $rotated['lease']['scope']);
+        $this->assertSame($original['desktop_resume'], $rotated['desktop_resume']);
+        DB::table('agent_core_scope_leases')->where('id', $id)->update(['expires_at'=>now()->subMinute()]);
+        $this->assertSame(403, $controller->desktopLocalCoreScope($desktop, $issuer)->getStatusCode());
+
         $this->assertSame(0, DB::table('branches')->where('company_id',1)->count());
         $this->withMiddleware();
         $body = ['device_uid'=>'device-1','branch_id'=>'0','lease_id'=>$lease['lease_id'],'lease_token'=>$lease['token']];

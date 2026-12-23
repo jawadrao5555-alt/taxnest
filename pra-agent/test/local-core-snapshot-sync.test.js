@@ -148,16 +148,42 @@ async function refused(client, code) {
                 d.markLocalPrintTransport(job,claimed.claim_token);
             }
             d.eventStore.markRejected([event]);
-            const review = {event,order:'tea-1',day:old,actor:'22',outlet:2,lease:22,sequence:1};
+            const review = {journal,denial:'totals_mismatch',event,order:'tea-1',day:old,actor:'22',outlet:2,lease:22,sequence:1};
             freeze(2, []);
             const proof = () => d.counterJournalRequest(scope, 9).counter_proof;
             assert.equal(proof(), undefined);
-            freeze(3, [{...review,actor:'3'}, {...review,outlet:4}, {...review,event:'different'}]);
+            freeze(3, [{...review,actor:'3'}, {...review,outlet:4}, {...review,event:'different'}, {...review,journal:'different'}, {...review,denial:'unknown'}]);
             assert.equal(proof(), undefined);
             freeze(4, [review]);
             d.close();
             d = domain(dir);
             assert.equal(!!proof(), !attempted);
+            const oldProof = proof();
+            const next = '2026-12-24';
+            const renew = (rev,requests) => d.importSnapshot(envelope(rev,{
+                catalog:{products:[{id:'1',price:1}]},
+                settings:{counter_fence:{day:next,journal,closed:false,requests}},
+            }));
+            renew(5, {});
+            assert.equal(proof(), undefined);
+            renew(6, {[next]:{challenge:'reissued',sealed:false,reviews:[review]}});
+            d.close();
+            d = domain(dir);
+            assert.equal(!!proof(), !attempted);
+            if (!attempted) {
+                assert.notEqual(oldProof.signature,proof().signature);
+                assert.equal(proof().challenge,'reissued');
+                d.state.sales['tea-1'] = {payment_method:'cash'};
+                d._commitStateOnly(d.state, 'synthetic-cash');
+                assert.equal(proof(), undefined);
+                delete d.state.sales['tea-1'];
+                d.state.orders['tea-1'].reserved_consumptions = [{stock_id:'1',quantity:1}];
+                d._commitStateOnly(d.state, 'synthetic-stock');
+                assert.equal(proof(), undefined);
+                d.state.orders['tea-1'].reserved_consumptions = [];
+                d._commitStateOnly(d.state, 'synthetic-reset');
+                assert.ok(proof());
+            }
             assert.equal(d.eventStore.outboxState(event).state,'rejected');
             assert.deepStrictEqual(Object.keys(d.snapshot().print_queue),[job]);
             assert.equal(d.execute(hold).duplicate,true);

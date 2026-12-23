@@ -27,6 +27,17 @@ final class DesktopCounterSession
         return ['name' => $session->getName(), 'key' => self::key($request, $scope)];
     }
 
+    public static function matchesEnrollment(Request $request, array $scope, string $leaseId, string $proof): bool
+    {
+        if (!$request->isSecure() || !$request->hasSession() || !ctype_digit($leaseId)) return false;
+        $session = $request->session();
+        $scope['selection'] = $session->get(BranchContextService::SESSION_KEY);
+
+        return $session->get(self::SCOPE) === $scope
+            && (string) $session->get(auth('pos')->getName()) === $scope['user_id']
+            && hash_equals(hash_hmac('sha256', 'renew:'.$leaseId, self::key($request, $scope)), $proof);
+    }
+
     private static function key(Request $request, array $scope): string
     {
         return hash_hmac('sha256', json_encode([

@@ -1,6 +1,12 @@
 # CX-0026 · PRA offline reconciliation after #706
 
-This Draft depends on #706, candidate 127c441001f173e5f2c6cc91354feaa1b6c1307d. Start from protected main at 58db4fcec5be02d22b1e8086d04526009518c12f to keep the review diff independent. Rebase the follow-up onto the actual protected squash only after the exact deployment, live verification, callback and public 1.13.65 artifact are confirmed. Recheck the active register and final release version then. Do not reuse 1.13.64 or 1.13.65 for another binary.
+Based on protected #709 at e577ad72673b77d37f4e778b3a8d9304f44de4b0. Modern Agent 1.13.67 is a separate candidate. Keep installed 1.13.66 and its per-printer reconciliation intact. No legacy package, notice, production change or field acceptance is included.
+
+## Tested slices
+
+- Held Orders supports adding one extra unit to a single eligible printed, undiscounted, whole-rupee zero-tax product on the original enrolled primary branch counter. A revision race refuses a second addition. The original line and its print acknowledgement stay separate from the extra ticket. A rejected addition requires reconciliation. Other edits and reductions still need a distinct void or amendment contract.
+- An authorized finding for a prior-day unserved rejected Hold survives cancellation and the next trading day for the same device and encrypted journal. Each freeze rechecks the original scope, denial, actor, order and signed chain. Cash, reservations, later revisions and attempted or uncertain paper still block the local proof. The finding cannot acknowledge the rejected original. Each day requires a fresh challenge, proof and preview.
+- Same-PC POS 2 uses the primary journal with its own signed cashier authority. Independent PCs must not create a second writer. Delivery Holds still transfer collection online. Signed offer consumption and broader stock parity remain incomplete.
 
 ## Acceptance still required
 
@@ -24,7 +30,7 @@ PosOfflineCloseCutoff compares a server roster and one frozen original list per 
 
 This comparison alone cannot attest disconnection or prevent subsequent writes. Do not accept an HTTP client roster, a heartbeat, an empty cloud queue, elapsed lease or a sequence number alone as a seal. Before activation, bind authenticated journal freeze and membership changes to the same company lock, include pending non-invoice events and all close paths, then release the freeze only after final acknowledgement or audited cancellation.
 
-## Enrolled writer fence in the 1.13.66 candidate
+## Enrolled writer fence in the 1.13.67 candidate
 
 On the first authenticated writer snapshot the encrypted Local Core journal records a stable UUID. The existing snapshot POST enrolls that journal for the outlet's trading date. On a participating date the cloud also counts eligible devices with overlapping lease windows that have yet to send a journal. An expired lease, a new empty store or an empty inbox cannot sign for a missing enrolled journal.
 

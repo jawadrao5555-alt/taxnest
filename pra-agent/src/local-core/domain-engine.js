@@ -302,9 +302,9 @@ class LocalCoreDomain {
         }
     }
 
-    // Review is scoped to this freeze. Do not mutate or acknowledge the
+    // Recheck the scoped finding for every new freeze. Never acknowledge the
     // rejected outbox entry. Unknown records or any side effects still block.
-    _holdsReviewed(count, date, entry) {
+    _holdsReviewed(count, scope, date, entry) {
         if (!Array.isArray(entry.reviews)) return false;
         const rejected = this.state.events.filter(e => this.eventStore.outboxState(e.id)?.state === 'rejected');
         return rejected.length === count && rejected.every(e => {
@@ -321,7 +321,10 @@ class LocalCoreDomain {
             const job = this.state.print_queue[KOT_JOB_PREFIX + e.aggregate_id];
             if (e.payload.data.kot_document && !job) return false;
             if (job && (job.status !== 'queued' || job.attempts !== 0 || job.print_phase || job.claim_token)) return false;
-            return entry.reviews.some(r => r.event === e.id && r.order === e.aggregate_id &&
+            return entry.reviews.some(r => r.journal === this.state.counter_journal &&
+                ['delivery_conflict', 'inclusive_context', 'totals_mismatch'].includes(r.denial) &&
+                e.scope.company_id === scope.company_id && e.scope.device_id === scope.device_id && e.scope.branch_id === scope.branch_id &&
+                r.event === e.id && r.order === e.aggregate_id &&
                 r.day === hold.business_date && r.actor === e.scope.user_id &&
                 String(r.outlet) === e.scope.branch_id && r.lease === original.lease_chain.lease_id &&
                 r.sequence === original.lease_chain.sequence);
@@ -358,7 +361,7 @@ class LocalCoreDomain {
             // outstanding sale, payment, print, expense or rejection can pass.
             if (status.pending_count && this.eventStore.pending(Number.MAX_SAFE_INTEGER)
                 .some(event => event.payload.command_type !== 'cash.close')) return request;
-            if ((status.rejected_count && !this._holdsReviewed(status.rejected_count, ...pending)) || status.read_only || status.corruption ||
+            if ((status.rejected_count && !this._holdsReviewed(status.rejected_count, lease.scope, ...pending)) || status.read_only || status.corruption ||
                 status.generation !== this.state.generation || status.storage_full) return request;
             const [date, entry] = pending;
             const message = ['counter.freeze.v1', scope.company_id, scope.branch_id, scope.device_id,
@@ -368,6 +371,22 @@ class LocalCoreDomain {
                 signature: crypto.createHmac('sha256', lease.signing_secret).update(message).digest('hex') };
             return request;
         });
+    }
+
+    canRepeatLine(id, scope) {
+        const order = this.state.orders[id];
+        if (!order || order.status !== 'open' || this.state.revisions[id] !== 1 ||
+            !this.state.settings.counter_fence?.restaurant || !order.lines?.length ||
+            this.state.settings.counter_fence.closed || this.state.settings.counter_fence.requests[order.business_date] ||
+            this.eventStore.readOnly || this.eventStore.storageFull) return false;
+        try {
+            const command = {scope, type:'order.line.add', aggregate_id:id, expected_revision:1,
+                at_ms:this.now(), payload:{business_date:order.business_date, repeat_line_id:order.lines[0].line_id}};
+            this._authorize(command);
+            this._project({...this.state, orders:{[id]:clone(order)}, stock:clone(this.state.stock),
+                print_queue:{...this.state.print_queue}},command);
+            return true;
+        } catch (_) { return false; }
     }
 
     execute(input) {
@@ -382,7 +401,7 @@ class LocalCoreDomain {
                 return Object.assign({ duplicate: true }, clone(prior.result));
             }
             if (command.type.startsWith('order.') && this.state.events.some(e =>
-                e.type === 'order.held' && e.aggregate_id === command.aggregate_id &&
+                (e.type === 'order.held' || e.payload.command_type === 'order.line.add') && e.aggregate_id === command.aggregate_id &&
                 this.eventStore.outboxState(e.id)?.state === 'rejected')) {
                 fail('reconciliation_required', 'Keep the rejected original for reconciliation.');
             }
@@ -507,7 +526,7 @@ class LocalCoreDomain {
     _limitPendingReservations(next, remote, pendingIds) {
         const ids = new Set();
         for (const event of this.state.events) {
-            if (!['order.hold', 'order.settle'].includes(event.payload.command_type)) continue;
+            if (!['order.hold', 'order.line.add', 'order.settle'].includes(event.payload.command_type)) continue;
             const id = String(event.aggregate_id);
             if (pendingIds.has(event.id)) ids.add(id);
             // A terminal refusal is not a stock return. Local consumption
@@ -594,8 +613,11 @@ class LocalCoreDomain {
             for (const field of fields) next[field] = clone(snapshot.payload[field] || {});
 
             const pendingIds = new Set(this.eventStore.pending(Number.MAX_SAFE_INTEGER).map((event) => event.id));
+            // A rejected parent is still our reconciliation evidence. Never
+            // replace its address, order, reservation or claim with a refresh.
             for (const event of this.state.events) {
-                if (!pendingIds.has(event.id)) continue;
+                const rejectedHold=event.type==='order.held' && this.eventStore.outboxState(event.id)?.state==='rejected';
+                if (!pendingIds.has(event.id) && !rejectedHold) continue;
                 const command = event.payload && event.payload.command_type;
                 const id = String(event.aggregate_id);
                 let field = null;
@@ -613,12 +635,31 @@ class LocalCoreDomain {
                 if (command === 'order.settle' && Object.prototype.hasOwnProperty.call(this.state.sales || {}, id)) {
                     next.sales[id] = clone(this.state.sales[id]);
                 }
-                // A held order's branch stock reservation and optional table
-                // claim are one projection. Until its event is ACKed, a cloud
-                // refresh must preserve all three rather than only the order.
-                if (['order.hold', 'order.cancel'].includes(command)) {
-                    next.stock = clone(this.state.stock);
-                    next.tables = clone(this.state.tables);
+                // Keep only this pending hold's reservations. Copying the whole
+                // old table map silently discarded unrelated new cloud claims.
+                if (['order.hold', 'order.line.add', 'order.cancel', 'order.settle'].includes(command)) {
+                    const order = next.orders[id];
+                    if (rejectedHold && this.state.sales[id]) next.sales[id]=clone(this.state.sales[id]);
+                    if (order && order.status === 'open') {
+                        delete order.reconciliation_required;
+                        const table = order.table_id;
+                        if (table && this.state.tables[table]?.order_id === id) {
+                            const remote = snapshot.payload.tables?.[table];
+                            if (remote && String(remote.order_id) !== id) order.reconciliation_required = 'table';
+                            next.tables[table] = clone(this.state.tables[table]);
+                        }
+                    }
+                    for (const part of order?.reserved_consumptions || []) {
+                        const key = part.stock_id;
+                        const local = this.state.stock[key];
+                        const remote = snapshot.payload.stock?.[key];
+                        const qty = value => Number(value?.quantity ?? value?.current_stock ?? value);
+                        // A refresh may lower available stock but cannot release
+                        // a reservation or resurrect a missing ingredient.
+                        if (remote == null || !Number.isFinite(qty(remote)) || qty(remote) < qty(local)) {
+                            if (order.status === 'open') order.reconciliation_required = 'stock';
+                        } else if (local != null) next.stock[key] = clone(local);
+                    }
                 }
                 if (command && (command.startsWith('cash.') || command === 'refund.record')) {
                     next.cash_days = clone(this.state.cash_days);
@@ -654,7 +695,7 @@ class LocalCoreDomain {
 
     _canonicalEvent(command, sequence, revision) {
         const types = {
-            'order.hold': 'order.held',
+            'order.hold': 'order.held', 'order.line.add': 'order.updated',
             'order.claim': 'order.updated', 'order.cancel': 'order.cancelled', 'order.settle': 'order.settled',
             'table.claim': 'order.updated', 'table.release': 'order.updated', 'table.shift': 'order.updated',
             'stock.set': 'stock.adjusted', 'stock.adjust': 'stock.adjusted',
@@ -670,6 +711,10 @@ class LocalCoreDomain {
         const lease = this._lease(command.scope);
         const payload = { schema: EVENT_SCHEMAS[type], command_type: command.type,
             aggregate_id: command.aggregate_id, aggregate_revision: revision, data: clone(command.payload) };
+        // Bind the recovery contract to the signed hold, never to a later heartbeat.
+        if (command.type === 'order.hold' && payload.data.kot_document) {
+            payload.data.handoff_policy = 'confirm_before_retry';
+        }
         const id = this.eventIdPrefix + '-' + String(sequence).padStart(12, '0');
         const idempotency = 'domain-command:' + command.id;
         const wire = { event_id: id, event_type: type, occurred_at: new Date(command.at_ms).toISOString(),
@@ -689,7 +734,7 @@ class LocalCoreDomain {
         const actor = this.state.actors[actorKey(command.scope)];
         if (!actor || actor.revoked_at_ms) fail('actor_session_required', 'active actor session is required');
         if (!sameAuthority(lease.scope, command.scope) ||
-            (Number.isInteger(lease.expires_at_ms) && this.now() > lease.expires_at_ms)) {
+            (Number.isInteger(lease.expires_at_ms) && this.now() >= lease.expires_at_ms)) {
             fail('scope_lease_invalid', 'trusted scope lease does not authorize this command');
         }
         const leasePermissions = lease.allowed_actions;
@@ -758,7 +803,7 @@ class LocalCoreDomain {
             }
             const ingredient = findEntity('ingredients', key);
             if (!ingredient) fail('ingredient_not_found', 'consumption ingredient is not in catalog');
-            if (ingredient.active === false || ingredient.is_active === false || ingredient.deleted_at) {
+            if ([false, 0, '0'].includes(ingredient.active) || [false, 0, '0'].includes(ingredient.is_active) || ingredient.deleted_at) {
                 fail('ingredient_unavailable', 'consumption ingredient is unavailable');
             }
             validateRevision(part.ingredient_revision == null ? part.stock_revision : part.ingredient_revision,
@@ -783,6 +828,7 @@ class LocalCoreDomain {
         const getOrder = () => {
             const order = s.orders[c.aggregate_id];
             if (!order) fail('not_found', 'order does not exist');
+            if (order.reconciliation_required || this.holdRejected(c.aggregate_id)) fail('reconciliation_required', 'Conflicting shop and cloud records. Reconcile this order before continuing.');
             if (order.status !== 'open') fail('order_closed', 'order is immutable after settlement or cancellation');
             return order;
         };
@@ -791,6 +837,56 @@ class LocalCoreDomain {
             if (!Array.isArray(p.products)) fail('invalid_catalog', 'catalog products are required');
             s.catalog = { id: c.aggregate_id, captured_at_ms: c.at_ms, products: clone(p.products), taxes: clone(p.taxes || []) };
             return s.catalog;
+        case 'order.line.add': {
+            // One repeat on a single, whole-unit, untaxed counter line. Derive
+            // the price, ingredients and kitchen fields from the original.
+            const order = getOrder();
+            const line = order.lines?.[0];
+            const prior = s.print_queue[order.kot_job_id];
+            const fence = s.settings?.counter_fence;
+            const product = findEntity('products', line?.product_id);
+            const price = line?.unit_price_cents;
+            if (!fence?.restaurant || !s.settings.allowed_actions?.includes(c.type) || c.scope.branch_id === '0' ||
+                order.business_date !== p.business_date || order.business_date !== fence.day ||
+                order.held_by_user_id !== c.scope.user_id || order.held_by_device_id !== c.scope.device_id ||
+                s.settings.session_identity?.user_id !== c.scope.user_id || order.reconciliation_required ||
+                c.expected_revision !== 1 || order.lines?.length !== 1 || !line || !line.line_id ||
+                line.line_id !== p.repeat_line_id || line.quantity !== 1 || line.item_type !== 'product' ||
+                !['takeaway','dine_in'].includes(order.order_type) || line.skip_kitchen || line.deal_snapshot.length ||
+                line.promotion_quote || line.promotion_snapshot || line.item_discount?.amount_cents ||
+                s.catalog.counter_offers?.some(q=>String(q.product_id)===String(line.product_id)) ||
+                !product || Math.round(Number(product.price)*100) !== price || price <= 0 || price%100 ||
+                order.totals.tax_cents || order.totals.discount_cents || order.totals.tax_inclusive ||
+                order.totals.subtotal_cents !== price || order.totals.total_cents !== price ||
+                prior?.status !== 'completed' || prior.document?.lines?.length !== 1 ||
+                prior.document.lines[0].line_id !== line.line_id) {
+                fail('repeat_unavailable','Check the original counter, kitchen ticket and saved price before adding.');
+            }
+            const ticket = 'extra-' + crypto.createHash('sha256').update(c.aggregate_id+'|2').digest('hex').slice(0,32);
+            if (ticket === line.line_id || s.print_queue[KOT_JOB_PREFIX+ticket]) fail('already_exists','Addition already exists');
+            const addition = {...clone(line),line_id:ticket,line_uid:ticket};
+            const document = {...clone(prior.document),order_id:ticket,
+                order_label:'ADD +1 '+(prior.document.order_label || c.aggregate_id),
+                lines:[{...clone(prior.document.lines[0]),line_id:ticket,quantity:1}]};
+            // Run normal catalog, recipe, availability and print validation
+            // inside this one projection. No second Hold, event or bill.
+            const scratch = {...s,orders:{},tables:{}};
+            const delta = this._project(scratch, {...c,type:'order.hold',aggregate_id:ticket,
+                payload:{order_snapshot:{order_id:ticket,order_type:'takeaway',business_date:order.business_date,
+                    lines:[addition],totals:clone(order.totals)},kot_document:document}});
+            s.print_queue[delta.kot_job_id].parent_order_id = c.aggregate_id;
+            order.lines.push(delta.lines[0]);
+            for (const part of delta.reserved_consumptions) {
+                const existing = order.reserved_consumptions.find(v=>v.stock_id===part.stock_id);
+                if (existing) existing.quantity += part.quantity;
+                else order.reserved_consumptions.push(part);
+            }
+            for (const key of ['subtotal_cents','gross_subtotal_cents','total_cents']) {
+                if (order.totals[key] != null) order.totals[key] += price;
+            }
+            order.addition_job_id = delta.kot_job_id;
+            return order;
+        }
         case 'order.hold': {
             if (s.orders[c.aggregate_id]) fail('already_exists', 'order already exists');
             const snapshot = p.order_snapshot;
@@ -808,6 +904,26 @@ class LocalCoreDomain {
             cents(snapshot.totals.subtotal_cents == null ? snapshot.totals.total_cents : snapshot.totals.subtotal_cents, 'subtotal');
             cents(snapshot.totals.tax_cents || 0, 'tax');
             cents(snapshot.totals.discount_cents || 0, 'discount');
+            if (s.settings?.session_identity && snapshot.customer_ref?.id != null) {
+                const customer = s.customers[String(snapshot.customer_ref.id)];
+                if (!customer || String(customer.id) !== String(snapshot.customer_ref.id) || customer.deleted_at ||
+                    [false, 0, '0'].includes(customer.is_active) ||
+                    (snapshot.customer_ref.phone && customer.phone && String(snapshot.customer_ref.phone) !== String(customer.phone))) {
+                    fail('customer_conflict', 'Refresh the selected customer before holding this order.');
+                }
+            }
+            if (snapshot.delivery_handoff != null) {
+                const contact=snapshot.customer_ref, customer=s.customers[String(contact?.id)];
+                if (snapshot.order_type!=='delivery' || snapshot.delivery_handoff!=='cloud_collection_v1' ||
+                    snapshot.table_id!=null || snapshot.delivery_collection_mode!=='rider' || !customer ||
+                    String(customer.company_id)!==String(c.scope.company_id) || String(customer.id)!==String(contact.id) ||
+                    ![1,'1',true].includes(customer.is_active) || customer.deleted_at ||
+                    !contact.phone || contact.phone!==customer.phone || contact.name!==customer.name ||
+                    !snapshot.delivery_address || snapshot.delivery_address!==customer.address || snapshot.delivery_address.length>500 ||
+                    snapshot.lines.some(l=>l.type!=='product'||l.skip_kitchen||l.fulfillment && l.fulfillment!=='delivery')) {
+                    fail('delivery_conflict','Check the saved contact and address before holding delivery.');
+                }
+            }
             validateRevision(snapshot.catalog_revision, s.catalog, 'catalog');
             const products = catalogEntities('products');
             if (!s.catalog || !products.length) fail('catalog_unavailable', 'a product catalog is required to hold an order');
@@ -827,8 +943,16 @@ class LocalCoreDomain {
                 calculatedSubtotal += line.unit_price_cents * line.quantity;
                 const product = findEntity('products', line.product_id);
                 if (!product) fail('product_not_found', 'order product is not in catalog');
-                if (product.active === false || product.is_active === false || product.deleted_at) {
+                if ([false, 0, '0'].includes(product.active) || [false, 0, '0'].includes(product.is_active) || product.deleted_at) {
                     fail('product_unavailable', 'order product is unavailable');
+                }
+                // Simple counter lines must match the authenticated catalog, even
+                // if a renderer supplies no revision. Never reprice a held sale.
+                if (s.settings?.session_identity && (line.item_type || line.type) === 'product' && product.price != null) {
+                    const price = Number(product.price);
+                    if (!Number.isFinite(price) || price < 0 || Math.round(price * 100) !== line.unit_price_cents) {
+                        fail('product_price_changed', 'Price changed. Refresh this item before holding the order.');
+                    }
                 }
                 validateRevision(line.product_revision, product, 'product');
                 validateRecipe(product, line.recipe_snapshot, line.recipe_revision);
@@ -840,7 +964,7 @@ class LocalCoreDomain {
                     }
                     const componentProduct = findEntity('products', component.product_id);
                     if (!componentProduct) fail('product_not_found', 'deal component product is not in catalog');
-                    if (componentProduct.active === false || componentProduct.is_active === false ||
+                    if ([false, 0, '0'].includes(componentProduct.active) || [false, 0, '0'].includes(componentProduct.is_active) ||
                         componentProduct.deleted_at) fail('product_unavailable', 'deal component product is unavailable');
                     validateRevision(component.product_revision, componentProduct, 'deal product');
                     validateRecipe(componentProduct, component.recipe_snapshot || [], component.recipe_revision);
@@ -874,7 +998,7 @@ class LocalCoreDomain {
                 const tableCatalog = catalogEntities('tables');
                 const table = findEntity('tables', tableId);
                 if (!tableCatalog.length || !table) fail('table_not_found', 'table is not in catalog');
-                if (table.active === false || table.is_active === false || table.deleted_at) {
+                if ([false, 0, '0'].includes(table.active) || [false, 0, '0'].includes(table.is_active) || table.deleted_at) {
                     fail('table_unavailable', 'table is unavailable');
                 }
                 validateRevision(snapshot.table_revision, table, 'table');
@@ -904,6 +1028,14 @@ class LocalCoreDomain {
                 if (s.print_queue[KOT_JOB_PREFIX + c.aggregate_id]) fail('already_exists', 'kot job already exists');
             }
             Object.entries(reserved).forEach(([id, used]) => setStockQuantity(id, stockQuantity(id) - used));
+            // The same encrypted transaction consumes a saved draft. Lost
+            // acknowledgements and restarts must never offer it again.
+            for (const [key,draft] of Object.entries(s.counterDrafts || {})) {
+                const actor = JSON.parse(key);
+                if (draft.id === c.aggregate_id && actor[2] === c.scope.device_id && actor[3] === c.scope.user_id) {
+                    delete s.counterDrafts[key];
+                }
+            }
             const immutable = clone(snapshot);
             immutable.lines.forEach((line) => { line.consumed = true; });
             s.orders[c.aggregate_id] = Object.assign({}, immutable, {
@@ -951,6 +1083,7 @@ class LocalCoreDomain {
         case 'order.settle': {
             const o = getOrder();
             if (s.cash_days[o.business_date] && s.cash_days[o.business_date].closed) fail('business_day_closed', 'business date is closed');
+            if (o.delivery_handoff) fail('online_collection_required','Use the synced delivery order for collection.');
             const sale = p.sale_snapshot;
             if (!sale || typeof sale !== 'object' || Array.isArray(sale) ||
                 sale.order_id !== o.id || sale.business_date !== o.business_date ||
@@ -966,6 +1099,23 @@ class LocalCoreDomain {
                 if (!line.tax_snapshot || typeof line.tax_snapshot !== 'object' ||
                     !Array.isArray(line.recipe_snapshot)) fail('invalid_sale_snapshot', 'sale line snapshots are incomplete');
             });
+            // A stale recalled view must not consume the reservation or emit a
+            // sale the cloud cannot match. Legacy holds without these fields
+            // retain their existing settlement contract.
+            if (typeof o.totals?.tax_inclusive === 'boolean' && sale.payment.method === 'cash') {
+                const same = require('util').isDeepStrictEqual;
+                const changed = !Array.isArray(o.lines) || o.lines.length !== sale.items.length ||
+                    o.lines.some((line,i)=>{
+                        const row=sale.items[i];
+                        return ['line_id','product_id','quantity','unit_price_cents'].some(k=>String(line[k])!==String(row[k])) ||
+                            ['tax_snapshot','recipe_snapshot','deal_snapshot','direct_consumption_snapshot']
+                                .some(k=>!same(line[k] ?? [],row[k] ?? []));
+                    });
+                if (changed || ['subtotal_cents','tax_cents','discount_cents','total_cents','tax_inclusive']
+                    .some(k=>o.totals[k]!==sale.totals[k])) {
+                    fail('sale_snapshot_conflict','Reload the original held order. No cash settlement was recorded.');
+                }
+            }
             o.sale_snapshot = clone(sale);
             o.totals = clone(sale.totals);
             o.payment_snapshot = clone(sale.payment);
@@ -1072,7 +1222,7 @@ class LocalCoreDomain {
         case 'cash.close': {
             const day = s.cash_days[p.business_date]; if (!day) fail('not_found', 'cash day does not exist');
             if (day.closed) fail('business_day_closed', 'business date is already closed');
-            if (Object.values(s.orders).some((o) => o.business_date === p.business_date && o.status === 'open')) fail('open_orders', 'business date has open orders');
+            if (Object.values(s.orders).some((o) => o.business_date === p.business_date && ['open','held','preparing','ready'].includes(o.status))) fail('open_orders', 'business date has open orders');
             day.closed = true; day.closed_at_ms = c.at_ms; day.counted_cents = cents(p.counted_cents, 'counted');
             return day;
         }
@@ -1103,6 +1253,9 @@ class LocalCoreDomain {
             // gives the slip back (cloud prints it through its own KOT path).
             // Retryable local failures never come here (finishLocalPrint).
             if (job.local_only === true) {
+                if (c.type==='print.fail' && this.holdRejected(job.order_id)) {
+                    fail('parent_hold_rejected','Do not hand a rejected order to another printer.');
+                }
                 if (p.kind !== 'kot' || String(p.order_id || '') !== String(job.order_id || '')) {
                     fail('invalid_command', 'local kot acknowledgement must name its order');
                 }
@@ -1118,7 +1271,103 @@ class LocalCoreDomain {
         }
     }
 
-    snapshot() { return clone(this.state); }
+    // Drafts are private to a counter actor, never part of LAN snapshots,
+    // cloud events, reservations, stock, cash, printed tickets or sales.
+    snapshot() {
+        const {counterDrafts, ...visible} = this.state;
+        const copy=clone(visible);
+        for (const event of this.state.events) {
+            if ((event.type!=='order.held' && event.payload?.command_type!=='order.line.add') ||
+                this.eventStore.outboxState(event.id)?.state!=='rejected') continue;
+            const key=event.aggregate_id;
+            if (copy.orders[key]) copy.orders[key].reconciliation_required='hold_rejected';
+            for (const job of Object.values(copy.print_queue)) {
+                if (job?.local_only && (job.parent_order_id === key ||
+                    (event.type === 'order.held' && job.order_id === key))) job.parent_rejected = true;
+            }
+        }
+        return copy;
+    }
+
+    counterDraft(scope, request) {
+        if (!scope || !sameAuthority(this.scope,scope)) fail('scope_mismatch','Different counter outlet');
+        return this._locked(()=>{
+            this._authorize({type:'order.hold',scope});
+            const state = this.state;
+            const key = JSON.stringify([scope.company_id,scope.branch_id,scope.device_id,scope.user_id,request.terminal]);
+            const prior = state.counterDrafts?.[key];
+            if (request.op === 'status') return prior ? {id:prior.id, saved:prior.saved, size:prior.items.length} : null;
+            if (!['read','save','clear'].includes(request.op) ||
+                !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{15,63}$/.test(request.id || '') ||
+                (prior && prior.id !== request.id)) fail('draft_conflict','Check existing counter draft');
+            const next = clone(state);
+            next.counterDrafts ||= {};
+            if (request.op === 'clear') {
+                if (!prior) return null;
+                delete next.counterDrafts[key];
+            } else {
+                const value = request.op === 'read' ? prior : request;
+                if (!value || state.orders[value.id] || state.sales[value.id] ||
+                    state.command_results['order-hold:'+value.id] ||
+                    value.reporting !== state.settings?.pra_reporting_enabled ||
+                    value.day !== request.day || !/^\d{4}-\d\d-\d\d$/.test(value.day) ||
+                    state.cash_days[value.day]?.closed || !['takeaway','dine_in','delivery'].includes(value.kind) ||
+                    !Array.isArray(value.items) || !value.items.length || value.items.length > 100 ||
+                    (prior && request.op==='read' && (this.now()<prior.saved || this.now()-prior.saved>43200000))) {
+                    fail('draft_conflict','Draft requires reconciliation');
+                }
+                // A delivery draft isn't a rider assignment, collection, KOT
+                // or order. Only the same actor can read the contact details.
+                const delivery = value.kind==='delivery' || value.items.some(row=>row.fulfillment==='delivery');
+                if (!delivery && (value.address || value.collection || value.charge) ||
+                    value.address != null && (typeof value.address!=='string' || value.address.length>500) ||
+                    value.collection != null && !['counter','rider'].includes(value.collection) ||
+                    value.charge != null && (!Number.isSafeInteger(value.charge) || value.charge<0 || value.charge>9999999)) {
+                    fail('draft_conflict','Check delivery details');
+                }
+                let contact=null;
+                if (value.contact) {
+                    const {id,name,phone}=value.contact;
+                    if (!delivery || typeof name!=='string' || name.length>150 ||
+                        typeof phone!=='string' || phone.length>40) fail('draft_conflict','Check contact');
+                    if (id!=null) {
+                        const customer=state.customers?.[id];
+                        if (!/^[1-9][0-9]*$/.test(String(id)) || !customer || String(customer.id)!==String(id) ||
+                            customer.company_id!=null && String(customer.company_id)!==String(scope.company_id) ||
+                            customer.deleted_at || [0,'0',false].includes(customer.is_active) ||
+                            String(customer.name||'')!==name || String(customer.phone||'')!==phone) {
+                            fail('customer_conflict','Review customer details before restoring');
+                        }
+                    }
+                    contact={id,name,phone};
+                    if (id!=null && value.address && value.address===state.customers[id].address) {
+                        contact.address=value.address;
+                    }
+                }
+                const items = value.items.map(row=>{
+                    const item=state.catalog?.products?.find(p=>String(p.id)===String(row.id));
+                    if (!item || item.deleted_at || [0,'0',false].includes(item.is_active) ||
+                        [0,'0',false].includes(item.active) || !Number.isInteger(row.qty) || row.qty<1 || row.qty>999 ||
+                        !Number.isSafeInteger(row.cents) || row.cents<0 || item.price == null ||
+                        Math.round(Number(item.price)*100)!==row.cents || typeof row.note!=='string' || row.note.length>500) {
+                        fail('draft_catalog_conflict','Refresh the menu and check the original items');
+                    }
+                    if (row.fulfillment!=null && !['dine_in','takeaway','delivery'].includes(row.fulfillment)) {
+                        fail('draft_conflict','Unknown service mode');
+                    }
+                    return {id:String(item.id),qty:row.qty,cents:row.cents,note:row.note,fulfillment:row.fulfillment||null};
+                });
+                if (typeof value.notes!=='string' || value.notes.length>1000) fail('draft_conflict','Check kitchen notes');
+                if (request.op==='read') return {...clone(prior),contact};
+                next.counterDrafts[key]={id:value.id,day:value.day,kind:value.kind,reporting:value.reporting,
+                    items,notes:value.notes,saved:this.now(),contact,address:value.address||'',
+                    charge:value.charge||0,collection:value.collection||null};
+            }
+            next.generation=(next.generation||0)+1;
+            this._commitStateOnly(next,'counter-draft');
+            return request.op==='save' ? {id:request.id,saved:next.counterDrafts[key].saved,size:request.items.length} : null;
+        });
+    }
     events(afterSequence, limit) {
         const after = Number.isInteger(afterSequence) ? afterSequence : 0;
         return clone(this.state.events.filter((e) => e.sequence > after).slice(0, Number.isInteger(limit) ? limit : 100));
@@ -1139,22 +1388,32 @@ class LocalCoreDomain {
     // noise). Only the OUTCOME is durable: print.complete (kitchen has the
     // slip → cloud stamps the lines) or print.fail{terminal} (handed back →
     // cloud prints). The cloud opened the handoff from the order.held event.
+    // Consult the durable terminal result, independently of printer state.
+    // In particular null hold_synced_at_ms is not proof that a Hold is pending.
+    holdRejected(orderId) {
+        const parent = this.state.print_queue[KOT_JOB_PREFIX + orderId]?.parent_order_id || orderId;
+        return (this.state.events || []).some(event =>
+            (event.type === 'order.held' || event.payload?.command_type === 'order.line.add') &&
+            String(event.aggregate_id) === String(parent) && this.eventStore.outboxState(event.id)?.state === 'rejected');
+    }
     localPrintJobs(nowMs) {
         const now = Number.isFinite(nowMs) ? nowMs : this.now();
         return Object.entries(this.state.print_queue || {})
             .filter(([, job]) => job && job.local_only === true && job.status === 'queued' &&
-                Number(job.next_attempt_at_ms || 0) <= now)
+                Number(job.next_attempt_at_ms || 0) <= now && !this.holdRejected(job.order_id))
             .map(([id, job]) => Object.assign({ id }, clone(job), { hold_synced_at_ms: this._holdSyncedAtMs(job) }));
     }
     // When did the cloud accept the order.held event that created this local
-    // KOT job? null = still pending on the outbox (internet down: the shop PC is
+    // KOT job? A non-rejected null is pending (internet down: the shop PC is
     // the only printer there is, keep retrying). A number = the cloud knows the
     // order since then, and after the handoff window it prints the slip itself
     // — so the drain must stop and hand the job back (print.fail terminal).
     _holdSyncedAtMs(job) {
         if (!job || !job.order_id) return null;
         const held = (this.state.events || []).find((event) =>
-            event && event.type === 'order.held' && String(event.aggregate_id) === String(job.order_id));
+            event && (job.parent_order_id
+                ? event.payload.command_type === 'order.line.add' && event.aggregate_id === job.parent_order_id
+                : event.type === 'order.held' && String(event.aggregate_id) === String(job.order_id)));
         if (!held) return Number(job.queued_at_ms || 0) || null; // compacted away = old = treat as long synced
         const outbox = this.eventStore && typeof this.eventStore.outboxState === 'function'
             ? this.eventStore.outboxState(held.id) : null;
@@ -1204,6 +1463,8 @@ class LocalCoreDomain {
                 job.claim_token !== claimToken || job.print_process_id !== this.printProcessId) {
                 fail('claim_conflict', 'local print job claim does not match');
             }
+            if (this.holdRejected(job.order_id)) fail('parent_hold_rejected','Check the rejected original before printing.');
+            if (job.print_phase !== 'claimed') fail('claim_conflict','Transport may already have started.');
             job.print_phase = 'transport_started';
             this._persist(next); this.state = next;
         });
@@ -1219,6 +1480,7 @@ class LocalCoreDomain {
             if (job.status !== 'queued' || (listedAttempts != null && listedAttempts !== (job.attempts || 0))) {
                 fail('claim_conflict', 'local print job is not claimable');
             }
+            if (this.holdRejected(job.order_id)) fail('parent_hold_rejected','Check the rejected original before printing.');
             // Capture current routing and handoff under the same barrier as
             // the claim. They are ephemeral, never frozen into print_queue.
             const context = {

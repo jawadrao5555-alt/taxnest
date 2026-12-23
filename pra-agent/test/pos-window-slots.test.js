@@ -136,7 +136,7 @@ test('secondary cashier uses its own active lease and drops delayed replies acro
   let runtime = { companyId: '10', deviceUid: 'fictional-device' };
   const scope = { company_id: '10', device_id: runtime.deviceUid, branch_id: '2', user_id: '8' };
   const data = { ...scope, success: true, immediate_sale_allowed: true, lease: {
-    lease_id: 1, token: 'fictional', expires_at: new Date(Date.now() + 60000).toISOString(), scope,
+    lease_id: 1, token: 'fictional', allowed_actions:['order.settle'], expires_at: new Date(Date.now() + 60000).toISOString(), scope,
   } };
   const response = { ok: true, json: async () => data };
   contents.session = { fetch: async (url, options) => {
@@ -150,6 +150,14 @@ test('secondary cashier uses its own active lease and drops delayed replies acro
   runtime = { ...runtime };
   assert.equal(session.scope(), null);
   await session.refresh();
+  data.lease.allowed_actions=['order.hold'];
+  await session.refresh();
+  assert.equal(session.scope(),null);
+  data.lease.allowed_actions=['order.settle'];
+  data.lease.expires_at=new Date(Date.now()+13*3600000).toISOString();
+  await session.refresh();
+  assert.equal(session.scope(),null);
+  data.lease.expires_at=new Date(Date.now()+60000).toISOString();
   data.immediate_sale_allowed = false;
   await session.refresh();
   assert.equal(session.scope(), null);

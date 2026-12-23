@@ -1226,6 +1226,8 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         ->middleware('throttle:30,1')->name('pos.api.print-telemetry');
     Route::get('/api/kot-print-attention', [PosController::class, 'apiKotPrintAttention'])
         ->middleware('throttle:60,1')->name('pos.api.kot-print-attention');
+    Route::post('/api/kot-print-attention/slip-received', [PosController::class, 'confirmKotSlip'])
+        ->middleware('throttle:30,1')->name('pos.api.kot-slip-received');
     Route::post('/api/kot-print-attention/local-core-down', [PosController::class, 'apiKotLocalCoreDown'])
         ->middleware('throttle:30,1')->name('pos.api.kot-local-core-down');
     // One-click silent-print prompt (sale-screen banner) — controller enforces

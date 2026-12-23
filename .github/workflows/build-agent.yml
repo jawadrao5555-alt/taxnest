@@ -19,6 +19,7 @@ on:
         type: string
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: build-pra-agent-${{ inputs.target_sha || github.sha }}
   cancel-in-progress: false
@@ -135,8 +136,17 @@ jobs:
             assets = $assets
           }
           $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "dist/release-manifest.json" -Encoding utf8
-      - name: Upload to release
+      - name: Verify exact protected production run and callback
+        id: production-proof
         if: ${{ steps.agent-version.outputs.already_released != 'true' }}
+        timeout-minutes: 35
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.release-source.outputs.target_sha }}
+          APPROVAL_ID: ${{ inputs.approval_request_id }}
+        run: node ../scripts/agent-publication-gate.mjs
+      - name: Upload to release
+        if: ${{ success() && steps.agent-version.outputs.already_released != 'true' && steps.production-proof.outcome == 'success' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.agent-version.outputs.version }}

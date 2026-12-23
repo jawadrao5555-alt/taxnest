@@ -26,10 +26,25 @@ final class PosCounterWriterDay
 
     // Only pre-projection Hold refusals. A rejected payment, a table conflict,
     // revocation or an unknown fiscal outcome must never enter this path.
-    private function reviewable(int $company, int $branch, string $date, $rows): array
+    private function reviewable(int $company, int $branch, string $date, $rows, bool $confirmed = false): array
     {
         if (!Schema::hasColumns('agent_core_events', ['lease_chain_hash', 'projection_status', 'event_scope'])) return [];
         $devices = $rows->groupBy('device_uid')->filter(fn ($group) => $group->count() === 1);
+        // Audit facts survive a canceled challenge and a new trading day.
+        // Never carry over a writer seal, preview, or an unchecked old payload.
+        $findings = [];
+        foreach (DB::table(self::TABLE)->where('company_id', $company)->where('branch_id', $branch)
+            ->whereIn('device_uid', $devices->keys())->where('business_date', '<=', $date)
+            ->where('history', 'like', '%confirmed_unserved%')->lazyById(100) as $prior) {
+            $current = $devices->get($prior->device_uid)?->first();
+            if (!$current || $current->journal_id !== $prior->journal_id) continue;
+            foreach (json_decode($prior->history, true, 512, JSON_THROW_ON_ERROR) as $audit) {
+                if (($audit['action'] ?? null) === 'confirmed_unserved' && !empty($audit['actor'])
+                    && !empty($audit['review_key']) && !empty($audit['challenge'])) {
+                    $findings[$audit['review_key']] = true;
+                }
+            }
+        }
         $events = \App\Models\AgentCoreEvent::query()->where('company_id', $company)
             ->whereIn('device_uid', $devices->keys())->where('event_type', 'order.held')
             ->whereNotNull('lease_id')->whereNotNull('lease_chain_hash')->where('projection_status', 'rejected')
@@ -51,11 +66,15 @@ final class PosCounterWriterDay
             if (!$row || !$row->challenge || $row->sealed_lease_id) continue;
             $review = ['event' => $event->event_id, 'order' => $order['order_id'], 'day' => $day,
                 'actor' => (string) $scope['user_id'], 'outlet' => $branch, 'writer' => $row->id,
+                'journal' => $row->journal_id, 'denial' => $event->projection_result['code'],
                 'lease' => (int) $event->lease_id, 'sequence' => (int) $event->lease_sequence];
-            $key = hash('sha256', json_encode([$review, $event->lease_chain_hash], JSON_THROW_ON_ERROR));
-            $history = json_decode($row->history, true, 512, JSON_THROW_ON_ERROR);
-            $active = array_filter($history, fn ($entry) => $entry['challenge'] === $row->challenge);
-            if (!in_array($key, array_column($active, 'review_key'), true)) $result[$key] = $review;
+            // Re-derive from the original signed chain on every authenticated
+            // refresh. A different writer day may use the same journal.
+            $identity = $review;
+            unset($identity['writer']);
+            $key = hash('sha256', json_encode([$company, $row->device_uid, $row->journal_id,
+                $identity, $event->lease_chain_hash, $event->projection_result['code']], JSON_THROW_ON_ERROR));
+            if (isset($findings[$key]) === $confirmed) $result[$key] = $review;
         }
         return $result;
     }
@@ -183,10 +202,10 @@ final class PosCounterWriterDay
                     'sealed_sequence' => $sequence, 'sealed_hash' => $hash]);
                 $row->sealed_lease_id = $lease->id;
             }
-            $reviews = [];
-            foreach (json_decode($row->history, true, 512, JSON_THROW_ON_ERROR) as $audit) {
-                if ($audit['action'] === 'confirmed_unserved' && $audit['challenge'] === $challenge) $reviews[] = $audit['original'];
-            }
+            $reviews = $row->sealed_lease_id ? [] : array_values($this->reviewable(
+                $company, $branch, $row->business_date, $this->writers($company, $branch, $row->business_date)->get(), true
+            ));
+            $reviews = array_values(array_filter($reviews, fn ($review) => $review['writer'] === $row->id));
             $requests[$row->business_date] = ['challenge' => $challenge, 'sealed' => (bool) $row->sealed_lease_id, 'reviews' => $reviews];
         }
         return ['journal' => $journal, 'day' => $day, 'closed' => $closed($day), 'requests' => $requests];

@@ -39,6 +39,24 @@ class PosPromotions
         return $result;
     }
 
+    /** Bound active offers to the next possible selection change or lease expiry.
+     * Snapshot metadata only. A renderer cannot authorize an offline discount.
+     */
+    public static function counterQuotes(Company $company, array $products, int $leaseExpiry, CarbonImmutable $at): array
+    {
+        if (!$products || $leaseExpiry <= $at->timestamp || !self::enabled($company)) return [];
+        $offers = self::quotes($company, PosProduct::hydrate($products), $at);
+        if (!$offers) return [];
+        $nextStart = PosPromotion::where('company_id', $company->id)->where('is_active', true)
+            ->where('starts_at', '>', $at->utc()->format('Y-m-d H:i:s'))->min('starts_at');
+        $limit = $nextStart ? min($leaseExpiry, CarbonImmutable::parse($nextStart, 'UTC')->timestamp) : $leaseExpiry;
+        foreach ($offers as &$quote) {
+            $quote['valid_before_ms'] = 1000 * min($limit, CarbonImmutable::parse($quote['ends_at'], 'UTC')->timestamp);
+        }
+        unset($quote);
+        return array_values($offers);
+    }
+
     private static function same(?array $posted, ?array $current): bool
     {
         if (!$posted || !$current) return !$posted && !$current;

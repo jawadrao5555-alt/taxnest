@@ -106,6 +106,10 @@ class AgentCoreSnapshotService
             ];
             $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branchId,
                 'device_id' => $deviceUid, 'user_id' => (string) $lease->user_id];
+            $offers = PosPromotions::counterQuotes(
+                $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), \Carbon\CarbonImmutable::now('UTC')
+            );
+            if ($offers) $payload['catalog']['counter_offers'] = $offers;
             // Optional empty maps must be absent. PHP serializes [] as a list,
             // which installed v1 readers correctly reject for keyed projections.
             $payload = array_filter($payload, static fn ($value) => $value !== []);

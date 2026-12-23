@@ -168,6 +168,38 @@ class AgentCoreSnapshotTest extends TestCase
             ->assertJsonPath('lease.scope.user_id', '1')->assertJsonMissingPath('desktop_resume');
     }
 
+    public function test_snapshot_limits_active_offer_to_selected_outlet_products_and_refreshes_on_revocation(): void
+    {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->string('product_type')->default('pos');
+            $t->boolean('is_internal_account')->default(true);
+        });
+        Schema::create('pos_products', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->unsignedBigInteger('branch_id');
+            $t->string('name'); $t->decimal('price', 12, 2); $t->boolean('is_active')->default(true);
+        });
+        (require database_path('migrations/2026_12_21_000005_add_pos_scheduled_promotions.php'))->up();
+        foreach ([11, 12] as $branch) {
+            DB::table('pos_products')->insert(['id' => $branch, 'company_id' => 1, 'branch_id' => $branch,
+                'name' => 'Sample', 'price' => 50]);
+        }
+        \App\Services\PosFeatureService::flushGateCaches();
+        $offer = \App\Models\PosPromotion::create(['company_id' => 1, 'title' => 'Sample offer', 'percent' => 10,
+            'applies_to' => 'all', 'product_ids' => [], 'priority' => 1, 'timezone' => 'Asia/Karachi',
+            'starts_at' => now('UTC')->subHour()->format('Y-m-d H:i:s'),
+            'ends_at' => now('UTC')->addHour()->format('Y-m-d H:i:s'), 'is_active' => true]);
+        $fetch = fn () => $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+            'device_uid' => 'device-1', 'branch_id' => 11, 'lease_id' => 1, 'lease_token' => 'token-1',
+        ])->assertOk();
+        $first = $fetch()->assertJsonCount(1, 'payload.catalog.counter_offers')
+            ->assertJsonPath('payload.catalog.counter_offers.0.product_id', 11)
+            ->assertJsonPath('payload.catalog.counter_offers.0.version', $offer->fresh()->version())->json();
+        $offer->update(['is_active' => false]);
+        $next = $fetch()->assertJsonMissingPath('payload.catalog.counter_offers')->json();
+        $this->assertGreaterThan($first['revision'], $next['revision']);
+        \App\Services\PosFeatureService::flushGateCaches();
+    }
+
     public function test_counter_recipe_cannot_reserve_a_sibling_outlets_ingredient_balance(): void
     {
         Schema::create('ingredient_stocks', function (Blueprint $t) {

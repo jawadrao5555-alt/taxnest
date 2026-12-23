@@ -525,6 +525,37 @@ class PosProfitFreezeTest extends TestCase
         $this->assertSame(422,$response->status(),$response->getContent());$response->assertJsonValidationErrors($case === 'manual_bill' ? 'discount_value' : 'items');$this->assertSame(0,PosTransaction::count());
     }
 
+    public function test_counter_snapshot_uses_the_scheduled_offer_and_expires_before_any_priority_change(): void
+    {
+        $product = $this->makeProduct(50);
+        $foreign = $this->makeProduct(30);
+        $foreign->update(['company_id' => $this->companyId + 999]);
+        $at = \Carbon\CarbonImmutable::parse('2026-10-30 12:00:00', 'Asia/Karachi');
+        $first = $this->preparePromotion(['starts_at' => '2026-10-30 07:00:00', 'ends_at' => '2026-10-30 08:00:00']);
+        $rows = [$product->getAttributes(), $foreign->getAttributes()];
+        $read = fn ($now, $end) => \App\Services\PosPromotions::counterQuotes($this->company, $rows, $end->timestamp, $now);
+        $this->assertSame([], $read($at->subSecond(), $at->addHour()));
+        $this->assertSame([], $read($at, $at));
+        $this->assertSame($at->addMinute()->timestamp * 1000, $read($at, $at->addMinute())[0]['valid_before_ms']);
+        $later = $first->replicate();
+        $later->priority = 4;
+        $later->starts_at = '2026-10-30 07:10:00';
+        $later->save();
+        $offers = $read($at, $at->addHours(2));
+        $this->assertCount(1, $offers);
+        $this->assertSame($first->id, $offers[0]['id']);
+        $this->assertSame($product->id, $offers[0]['product_id']);
+        $this->assertSame($at->addMinutes(10)->timestamp * 1000, $offers[0]['valid_before_ms']);
+        $replacement = $read($at->addMinutes(10), $at->addHours(2))[0];
+        $this->assertSame($later->id, $replacement['id']);
+        $this->assertNotSame($offers[0]['version'], $replacement['version']);
+        $this->assertSame($at->addHour()->timestamp * 1000, $replacement['valid_before_ms']);
+        $this->assertSame([], $read($at->addHour(), $at->addHours(2)));
+        DB::table('pricing_plans')->update(['deals_enabled' => false]);
+        PosFeatureService::flushGateCaches();
+        $this->assertSame([], $read($at, $at->addHours(2)));
+    }
+
     public function test_promotion_schedule_overlap_selection_and_plan_revocation(): void
     {
         $product=$this->makeProduct(50);$other=$this->makeProduct(30);$foreign=$this->makeProduct(10);$foreign->update(['company_id'=>$this->companyId+999]);

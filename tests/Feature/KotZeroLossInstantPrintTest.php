@@ -320,6 +320,8 @@ class KotZeroLossInstantPrintTest extends TestCase
         Schema::create('branches', function (Blueprint $t) {
             $t->id();
             $t->unsignedBigInteger('company_id');
+            $t->boolean('is_head_office')->default(false);
+            $t->string('name')->default('Outlet');
             $t->boolean('is_active')->default(true);
         });
         Schema::table('users', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
@@ -369,6 +371,25 @@ class KotZeroLossInstantPrintTest extends TestCase
         $this->assertFalse($poll()[$one->id]['received']);
         $this->postJson($url, $payload)->assertConflict();
         $this->assertDatabaseCount('kot_slip_receipts', 1);
+
+        // A real branch cannot inherit a branchless receipt confirmation.
+        $a = DB::table('branches')->insertGetId(['company_id' => $this->companyA]);
+        $b = DB::table('branches')->insertGetId(['company_id' => $this->companyA]);
+        session(['active_branch_id' => $a]);
+        $this->assertFalse($poll()[$unknown->id]['can_confirm']);
+        Schema::table('restaurant_orders', fn (Blueprint $t) => $t->unsignedBigInteger('branch_id')->nullable());
+        DB::table('restaurant_orders')->where('id', $order->id)->update(['branch_id' => $b]);
+        $this->assertFalse($poll()->has($unknown->id));
+        session(['active_branch_id' => 'all']);
+        $this->assertFalse($poll()[$unknown->id]['can_confirm']);
+        session(['active_branch_id' => $b]);
+        $scoped = $poll()[$unknown->id];
+        $this->assertTrue($scoped['can_confirm']);
+        $receipt = ['job_id' => $unknown->id, 'fingerprint' => $scoped['fingerprint'], 'slip_received' => true];
+        $this->withSession(['active_branch_id' => $a])->postJson($url, $receipt)->assertConflict();
+        $this->withSession(['active_branch_id' => $b])->postJson($url, $receipt)->assertOk();
+        $this->assertDatabaseHas('kot_slip_receipts', ['job_id' => $unknown->id, 'branch_id' => $b]);
+        $this->assertDatabaseCount('pos_print_jobs', 4);
     }
 
     public function test_kot_status_keeps_each_printer_outcome_and_isolates_tenants(): void

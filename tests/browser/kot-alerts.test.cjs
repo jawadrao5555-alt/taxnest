@@ -8,7 +8,7 @@ const partial = load('resources/views/pos/partials/kot-status-banner.blade.php')
     .replace(/<script .*?<\/script>/, '').replace(/x-data="kotAlerts.*?"/, 'x-data="kotAlerts(1,\'/confirm\',\'test\')"')
     .replace(/@include.*/, '');
 const shell = `<style>[x-cloak]{display:none}aside{display:flex}</style>
-    <main x-data="{kotStatusJobs:[],kotActionRequired:[],loadKotAttention(){},sales:0}">
+    <main @keydown.enter="sales++" x-data="{kotStatusJobs:[],kotActionRequired:[],loadKotAttention(){},sales:0}">
     ${partial}<button id="sell" @click="sales++" x-text="sales"></button></main>`;
 const jobs = Array.from({length:9}, (_,i) => ({
     id:i+1, restaurant_order_id:100+i, state:'action_required', printer:'p1',
@@ -76,6 +76,7 @@ const jobs = Array.from({length:9}, (_,i) => ({
             await page.keyboard.press('Escape');
             await dialog.waitFor({state:'hidden',timeout:1500});
             assert.match(await badge.innerText(), /8/);
+            assert.equal(await page.locator('#sell').innerText(),'0', 'KOT Enter cannot start a sale');
             assert.deepEqual(errors,[]);
             console.log(width,'passed');
             await page.close();

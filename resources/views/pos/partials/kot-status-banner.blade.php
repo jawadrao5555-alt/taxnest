@@ -1,5 +1,5 @@
 <script src="{{ asset('js/kot-alerts.js') }}?v=1"></script>
-<aside x-cloak data-kot-status-banner aria-label="Kitchen printer notifications"
+<aside @keydown.enter.stop @keydown.space.stop x-cloak data-kot-status-banner aria-label="Kitchen printer notifications"
        x-data="kotAlerts('{{ auth('pos')->user()?->company_id }}.{{ auth('pos')->id() }}', '{{ route('pos.api.kot-slip-received') }}', '{{ csrf_token() }}')"
        x-show="kotStatusJobs.length || kotActionRequired.length || $refs.details?.open"
        class="flex shrink-0 items-center gap-2 px-2 text-xs bg-white dark:bg-gray-900">

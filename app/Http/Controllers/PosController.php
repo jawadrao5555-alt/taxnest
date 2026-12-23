@@ -935,11 +935,25 @@ class PosController extends Controller
         $jobs = \App\Services\KotPrintService::actionRequiredJobs($company);
         $ms = (hrtime(true) - $started) / 1e6;
 
+        $status = \App\Services\KotPrintService::statusJobs($company, $request->integer('page', 1), $meta);
+        $open = collect($status)->where('received', false)->pluck('id');
+
         return response()->json([
-            'jobs' => $jobs,
-            'status_jobs' => \App\Services\KotPrintService::statusJobs($company),
+            'jobs' => collect($jobs)->whereIn('id', $open)->values()->all(),
+            'status_jobs' => $status, 'status_meta' => $meta,
             'failover_ms' => round($ms, 3),
         ]);
+    }
+
+    public function confirmKotSlip(Request $request)
+    {
+        $data = $request->validate([
+            'job_id' => 'required|integer|min:1', 'fingerprint' => 'required|string|size:64',
+            'slip_received' => 'required|accepted',
+        ]);
+        \App\Services\KotSlipReceipt::confirm((int) app('currentCompanyId'), (int) $data['job_id'], $data['fingerprint']);
+
+        return response()->json(['received' => true]);
     }
 
     /**

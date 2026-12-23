@@ -1004,33 +1004,27 @@ class KotPrintService
      * Per-slip status. A completed slip from one station cannot hide a stalled
      * slip for another station on the same order.
      */
-    public static function statusJobs(Company $company): array
+    public static function statusJobs(Company $company, int $page = 1, ?array &$meta = null): array
     {
         if (!\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) {
             return [];
         }
 
-        $query = PosPrintJob::where('company_id', $company->id)->whereIn('type', ['kot', 'kot_void']);
+        $query = KotSlipReceipt::scopedJobs((int) $company->id);
         $recent = (clone $query)->where('status', 'done')->where('updated_at', '>=', now()->subSeconds(30))
             ->latest('updated_at')->limit(5)->get();
         $active = (clone $query)->whereIn('status', ['pending', 'printing', self::LOCAL_STATUS])
             ->orderBy('created_at')->limit(10)->get();
-        $failed = $query->where('status', 'failed')->where('updated_at', '>=', now()->subHours(12))
-            ->latest('updated_at')->limit(10)->get();
+        $failedQuery = $query->where('status', 'failed')->where('updated_at', '>=', now()->subHours(12));
+        $size = 15;
+        $total = (clone $failedQuery)->count();
+        $pages = max(1, (int) ceil($total / $size));
+        $page = min(max(1, $page), $pages);
+        $open = $total ? KotSlipReceipt::unresolved(clone $failedQuery)->count() : 0;
+        $failed = $failedQuery->latest('updated_at')->orderByDesc('id')->forPage($page, $size)->get();
+        $meta = ['page' => $page, 'pages' => $pages, 'failed' => $total, 'open' => $open];
 
-        return $failed->concat($active)->concat($recent)->map(function (PosPrintJob $job) {
-            $state = \App\Support\KotPrintState::forJob($job)['key'];
-            if (in_array($state, ['pending', 'printing'], true) && $job->updated_at?->lt(now()->subSeconds(30))) {
-                $state = 'waiting';
-            }
-            return [
-                'id' => (int) $job->id,
-                'restaurant_order_id' => $job->restaurant_order_id,
-                'transaction_id' => $job->transaction_id,
-                'printer' => $job->target_printer,
-                'state' => $state,
-            ];
-        })->values()->all();
+        return KotSlipReceipt::describe((int) $company->id, $failed->concat($active)->concat($recent));
     }
 
     /**

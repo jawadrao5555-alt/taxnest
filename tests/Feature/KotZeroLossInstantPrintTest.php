@@ -314,6 +314,146 @@ class KotZeroLossInstantPrintTest extends TestCase
         $this->assertSame(2, PosPrintJob::where('restaurant_order_id', $order->id)->count());
     }
 
+    public function test_large_backlog_is_counted_by_outlet_and_bounded_before_rendering(): void
+    {
+        (require database_path('migrations/2027_01_11_120000_create_kot_slip_receipts.php'))->up();
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->boolean('is_head_office')->default(false);
+            $t->string('name')->default('Outlet');
+            $t->boolean('is_active')->default(true);
+        });
+        Schema::table('users', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
+
+        Schema::table('restaurant_orders', fn (Blueprint $t) => $t->unsignedBigInteger('branch_id')->nullable());
+        $actor = \App\Models\User::findOrFail($this->cashierA);
+        $actor->pos_role = 'pos_admin';
+        $actor->save();
+        $this->actingAs($actor, 'pos');
+        foreach ([2050, 25] as $index => $n) {
+            $branch = DB::table('branches')->insertGetId(['company_id' => $this->companyA]);
+            $order = $this->holdOrder($this->companyA, 'FLOOD-'.$index);
+            DB::table('restaurant_orders')->where('id', $order->id)->update(['branch_id' => $branch]);
+            $base = ['company_id' => $this->companyA,'type'=>'kot','restaurant_order_id'=>$order->id,
+                'created_at'=>now(),'updated_at'=>now(),'device_uid'=>'test-device'];
+            $rows = [];
+            for ($k=0; $k<$n; $k++) $rows[]=$base+['status'=>'failed','target_printer'=>$index?'sibling':($k%2?'p1':'p2'),'error'=>'tmpfile: ENOSPC: no space left on device, write'];
+            foreach (array_chunk($rows,80) as $chunk) DB::table('pos_print_jobs')->insert($chunk);
+            DB::table('pos_print_jobs')->insert($base+['status'=>'done','target_printer'=>'92']);
+        }
+        $cashier = \App\Models\User::findOrFail($this->cashierB);
+        $cashier->default_branch_id = 1;
+        $this->actingAs($cashier, 'pos');
+        $this->withSession(['active_branch_id' => 1]);
+        $url = '/pos/api/kot-print-attention';
+        $first = $this->getJson($url)->assertOk()
+            ->assertJsonPath('status_meta.open', 2050)->assertJsonPath('status_meta.pages', 137)
+            ->assertJsonCount(16, 'status_jobs');
+        $this->assertLessThan(12000, strlen($first->getContent()));
+        $rows = collect($first->json('status_jobs'));
+        $this->assertFalse($rows->contains('printer', 'sibling'));
+        $this->assertSame('printed', $rows->firstWhere('printer', '92')['state']);
+        $second = $this->getJson($url.'?page=2')->assertOk()->assertJsonPath('status_meta.page', 2);
+        $this->assertEmpty($rows->where('state', 'action_required')->pluck('id')
+            ->intersect(collect($second->json('status_jobs'))->pluck('id'))->all());
+        $last = $this->getJson($url.'?page=9999')->assertOk()
+            ->assertJsonPath('status_meta.page', 137)->assertJsonCount(11, 'status_jobs');
+        $this->assertSame(1, $last->json('status_jobs.9.id'));
+        $job = $rows->firstWhere('printer', 'p1');
+        $this->assertFalse($job['can_confirm']);
+        $this->actingAs($actor, 'pos');
+        $this->postJson(route('pos.api.kot-slip-received'), [
+            'job_id' => $job['id'], 'fingerprint' => $job['fingerprint'], 'slip_received' => true,
+        ])->assertOk();
+        $this->getJson($url)->assertOk()->assertJsonPath('status_meta.open', 2049)
+            ->assertJsonPath('status_meta.failed', 2050);
+        PosPrintJob::whereKey($job['id'])->increment('attempts');
+        $this->getJson($url)->assertOk()->assertJsonPath('status_meta.open', 2050);
+        $this->withSession(['active_branch_id' => 2])->getJson($url)->assertOk()
+            ->assertJsonPath('status_meta.open', 25)->assertJsonPath('status_jobs.0.printer', 'sibling');
+        $this->actingAs(\App\Models\User::findOrFail($this->waiterId), 'pos');
+        $this->getJson($url)->assertRedirect('/pos/waiter');
+    }
+
+    public function test_physical_slip_confirmation_is_scoped_per_attempt_and_never_reprints(): void
+    {
+        (require database_path('migrations/2027_01_11_120000_create_kot_slip_receipts.php'))->up();
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->boolean('is_head_office')->default(false);
+            $t->string('name')->default('Outlet');
+            $t->boolean('is_active')->default(true);
+        });
+        Schema::table('users', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
+        $order = $this->holdOrder($this->companyA, 'SYNTHETIC');
+        $make = fn ($printer, $status, $company, $error = null) => PosPrintJob::create([
+            'company_id' => $company, 'type' => 'kot', 'target_printer' => $printer,
+            'restaurant_order_id' => $order->id, 'status' => $status, 'error' => $error, 'device_uid' => 'pc1',
+        ]);
+        $one = $make('p1', 'failed', $this->companyA, 'tmpfile: ENOSPC: no space left on device, write');
+        $other = $make('92', 'done', $this->companyA);
+        $unknown = $make('kitchen', 'failed', $this->companyA, 'timeout');
+        $foreign = $make('foreign', 'failed', $this->companyB);
+        $actor = \App\Models\User::findOrFail($this->cashierA);
+        $this->actingAs($actor, 'pos');
+        app()->instance('currentCompanyId', $this->companyA);
+        $poll = fn () => collect(app(\App\Http\Controllers\PosController::class)
+            ->apiKotPrintAttention(request())->getData(true)['status_jobs'])->keyBy('id');
+        $rows = $poll();
+        $this->assertFalse($rows->has($foreign->id));
+        $this->assertStringContainsString('storage full', $rows[$one->id]['label']);
+        $this->assertStringContainsString('uncertain', $rows[$unknown->id]['label']);
+        $this->assertSame('printed', $rows[$other->id]['state']);
+        $this->assertFalse($rows[$one->id]['can_confirm']);
+        $url = route('pos.api.kot-slip-received');
+        $payload = ['job_id' => $one->id, 'fingerprint' => $rows[$one->id]['fingerprint'], 'slip_received' => true];
+        $this->postJson($url, $payload)->assertForbidden();
+        $actor->pos_role = 'pos_admin';
+        $actor->save();
+        $this->assertTrue($poll()[$one->id]['can_confirm']);
+        $this->postJson($url, ['job_id' => $foreign->id] + $payload)->assertNotFound();
+        $this->postJson($url, ['slip_received' => false] + $payload)->assertUnprocessable();
+        $this->postJson($url, ['job_id' => $unknown->id] + $payload)->assertConflict();
+        $this->assertDatabaseCount('kot_slip_receipts', 0);
+        $this->postJson($url, $payload)->assertOk()->assertJson(['received' => true]);
+        $this->postJson($url, $payload)->assertOk();
+        $this->assertDatabaseCount('kot_slip_receipts', 1);
+        $this->assertDatabaseHas('kot_slip_receipts', [
+            'company_id' => $this->companyA, 'actor_id' => $actor->id, 'restaurant_order_id' => $order->id,
+            'branch_id' => null, 'job_id' => $one->id, 'printer' => 'p1', 'device_uid' => 'pc1',
+        ]);
+        $this->assertTrue($poll()[$one->id]['received']);
+        $this->assertFalse($poll()[$unknown->id]['received']);
+        $this->assertSame('failed', $one->fresh()->status);
+        $this->assertSame('done', $other->fresh()->status);
+        $this->assertDatabaseCount('pos_print_jobs', 4);
+        $one->increment('attempts');
+        $this->assertFalse($poll()[$one->id]['received']);
+        $this->postJson($url, $payload)->assertConflict();
+        $this->assertDatabaseCount('kot_slip_receipts', 1);
+
+        // A real branch cannot inherit a branchless receipt confirmation.
+        $a = DB::table('branches')->insertGetId(['company_id' => $this->companyA]);
+        $b = DB::table('branches')->insertGetId(['company_id' => $this->companyA]);
+        session(['active_branch_id' => $a]);
+        $this->assertFalse($poll()[$unknown->id]['can_confirm']);
+        Schema::table('restaurant_orders', fn (Blueprint $t) => $t->unsignedBigInteger('branch_id')->nullable());
+        DB::table('restaurant_orders')->where('id', $order->id)->update(['branch_id' => $b]);
+        $this->assertFalse($poll()->has($unknown->id));
+        session(['active_branch_id' => 'all']);
+        $this->assertFalse($poll()[$unknown->id]['can_confirm']);
+        session(['active_branch_id' => $b]);
+        $scoped = $poll()[$unknown->id];
+        $this->assertTrue($scoped['can_confirm']);
+        $receipt = ['job_id' => $unknown->id, 'fingerprint' => $scoped['fingerprint'], 'slip_received' => true];
+        $this->withSession(['active_branch_id' => $a])->postJson($url, $receipt)->assertConflict();
+        $this->withSession(['active_branch_id' => $b])->postJson($url, $receipt)->assertOk();
+        $this->assertDatabaseHas('kot_slip_receipts', ['job_id' => $unknown->id, 'branch_id' => $b]);
+        $this->assertDatabaseCount('pos_print_jobs', 4);
+    }
+
     public function test_kot_status_keeps_each_printer_outcome_and_isolates_tenants(): void
     {
         Schema::table('pos_print_jobs', function (Blueprint $table) {

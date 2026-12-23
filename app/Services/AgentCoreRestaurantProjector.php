@@ -221,6 +221,7 @@ final class AgentCoreRestaurantProjector
             // them printed: that happens only on the shop PC's durable
             // print.complete ack (localKotPrinted), or the cloud prints them
             // itself when the handoff is given back / times out.
+            $handoffIds = [];
             if (is_array($kotDocument) && !empty($kotDocument['lines'])) {
                 $handoffIds = PosKitchenLines::scope($order->items())->pluck('id')->map(fn ($id) => (int) $id)->all();
                 if ($handoffIds) {
@@ -246,6 +247,7 @@ final class AgentCoreRestaurantProjector
                     'business_date' => (string) $snapshot['business_date'],
                     'device_uid' => (string) $event->device_uid,
                     'aggregate_revision' => (int) (((array) $event->payload)['aggregate_revision'] ?? 1),
+                    'local_kot_item_ids' => $handoffIds,
                     'snapshot_hash' => $snapshotHash,
                     'order_snapshot' => $snapshot,
                 ],
@@ -657,7 +659,31 @@ final class AgentCoreRestaurantProjector
         return DB::transaction(function () use ($company, $event, $orderAggregate): AgentCoreProjectionOutcome {
             $order = $this->lockedOrder($company, $event, [], $orderAggregate);
             if (!$order) return $this->reject($event, 'not_found', 'Order does not exist in this scope.');
-            $ack = KotPrintService::acknowledgeLocalHandoff($company, $order, $orderAggregate, $event->occurred_at ?: now());
+            $mapping = $this->aggregates->resolve(
+                (int) $company->id, $this->branchId($event), 'restaurant_order', $orderAggregate, 'restaurant_order'
+            );
+            $metadata = (array) ($mapping?->metadata ?? []);
+            if (!empty($metadata['device_uid']) && $metadata['device_uid'] !== $event->device_uid) {
+                return $this->reject($event, 'scope_mismatch', 'Only the original counter can acknowledge its kitchen ticket.');
+            }
+            $original = $metadata['local_kot_item_ids'] ?? null;
+            if ($original === null && !empty($metadata['order_snapshot']['lines'])) {
+                // Older Holds retained opaque line identities before the dedicated list existed.
+                $original = [];
+                foreach ($metadata['order_snapshot']['lines'] as $line) {
+                    $id = $this->mappedLineId($company, $event, $orderAggregate, (string) ($line['line_id'] ?? ''));
+                    if (!$id) return $this->retry($event, 'kot-line:'.$orderAggregate, 'Reconcile original kitchen lines.');
+                    $original[] = $id;
+                }
+                $original = PosKitchenLines::scope($order->items())->whereIn('id', $original)->pluck('id')->all();
+            }
+            if ($original === [] || ($original === null && !$this->localHandoffRow($company, $orderAggregate))) {
+                return $this->retry($event, 'kot-lines:'.$orderAggregate, 'Reconcile original kitchen ticket before acknowledgement.');
+            }
+            $ack = KotPrintService::acknowledgeLocalHandoff($company, $order, $orderAggregate, $event->occurred_at ?: now(), $original);
+            if (!empty($ack['reconcile_original'])) {
+                return $this->retry($event, 'kot-lines:'.$orderAggregate, 'Reconcile mismatched kitchen handoff.');
+            }
             return $this->done($event, array_merge(['order_id' => $order->id, 'order_aggregate_id' => $orderAggregate], $ack));
         });
     }

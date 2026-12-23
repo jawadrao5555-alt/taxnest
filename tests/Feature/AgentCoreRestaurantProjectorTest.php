@@ -417,6 +417,42 @@ class AgentCoreRestaurantProjectorTest extends TestCase
             ->whereNull('claim_token')->orderBy('id')->get();
     }
 
+    public function test_delayed_ack_after_handoff_cleanup_never_stamps_recalled_addition_or_prints_original_twice(): void
+    {
+        $this->enableCloudKot();
+        $aggregate = 'recall-original';
+        $hold = $this->offlineKotHold($aggregate);
+        $orderId = $hold['outcome']->result['order_id'];
+        $original = DB::table('restaurant_order_items')->where('order_id', $orderId)->orderBy('id')->pluck('id')->all();
+        $added = $this->projectThroughRegistry('recalled-line', 'order.line.add', 2, [
+            'line_id' => 'delta-burger', 'product_id' => 50, 'name' => 'Burger',
+            'quantity' => 2, 'unit_price_cents' => 500, 'tax_snapshot' => [], 'recipe_snapshot' => [],
+        ], $aggregate);
+        $this->assertSame('projected', $added->status);
+        $delta = $added->result['order_item_id'];
+        $this->assertNotContains($delta, $original);
+        // The cloud spool can be cleaned up before the shop PC reconnects.
+        DB::table('pos_print_jobs')->where('claim_token', 'ac:kot:'.$aggregate)->delete();
+        $pending = KotPrintService::enqueueForOrder($this->company, \App\Models\RestaurantOrder::findOrFail($orderId), 10, true);
+        $this->assertCount(1, $pending['job_ids']);
+        $this->assertEqualsCanonicalizing([...$original, $delta], json_decode(DB::table('pos_print_jobs')->find($pending['job_ids'][0])->printed_item_ids, true));
+        $ack = $this->projectPrintAck('original-ticket', 'print.complete', 1, $aggregate);
+        $this->assertSame('projected', $ack->status);
+        $this->assertSame([$delta], json_decode(DB::table('pos_print_jobs')->find($pending['job_ids'][0])->printed_item_ids, true));
+        $this->assertEqualsCanonicalizing($original, $ack->result['printed_line_ids']);
+        $again = $this->projectPrintAck('original-ticket-again', 'print.complete', 2, $aggregate);
+        $this->assertSame([], $again->result['printed_line_ids']);
+        $this->assertDatabaseHas('restaurant_order_items', ['id' => $delta, 'kot_printed_at' => null]);
+        $order = \App\Models\RestaurantOrder::findOrFail($orderId);
+        $job = KotPrintService::enqueueForOrder($this->company, $order, 10, true);
+        $this->assertCount(1, $job['job_ids']);
+        $this->assertSame([$delta], json_decode(DB::table('pos_print_jobs')->find($job['job_ids'][0])->printed_item_ids, true));
+        // Idempotent dispatch returns the existing queue identity.
+        DB::table('pos_print_jobs')->where('id', $job['job_ids'][0])->update(['status' => 'printing']);
+        $this->assertSame($job['job_ids'], KotPrintService::enqueueForOrder($this->company, $order, 10, true)['job_ids']);
+        $this->assertSame(1, DB::table('pos_print_jobs')->where('restaurant_order_id', $orderId)->count());
+    }
+
     public function test_hold_with_kot_document_opens_a_local_handoff_and_stamps_nothing_until_the_shop_pc_acks(): void
     {
         $this->enableCloudKot();

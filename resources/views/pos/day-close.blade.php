@@ -788,6 +788,21 @@ $presentation = $dayClosePresentation ?? \App\Services\PosReportPresentation::fo
         <h3 class="font-semibold text-gray-900 dark:text-white mb-3">{{ __('pos.close_day') }}</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">{{ __('pos.close_day_hint', ['date' => \Carbon\Carbon::parse($date)->format('d M Y')]) }}</p>
         @if(!empty($writerDay))
+        @if(auth('pos')->user()?->role === 'company_admin')
+        @foreach($writerDay['reviews'] ?? [] as $reviewKey => $original)
+        <form method="POST" action="{{ route('pos.close-day') }}" class="mb-4 break-words">
+            @csrf
+            <input type="hidden" name="date" value="{{ $date }}">
+            <input type="hidden" name="writer_version" value="{{ $writerDay['version'] }}">
+            <input type="hidden" name="review_key" value="{{ $reviewKey }}">
+            <p>Rejected Hold {{ $original['order'] }} · {{ $original['day'] }} · outlet {{ $original['outlet'] ?: 'Head office' }}
+                · operator #{{ $original['actor'] }} · original {{ $original['event'] }}</p>
+            <label><input type="checkbox" name="unserved" value="1" required>
+                I checked the original order, drawer and kitchen. No service, collection, stock use or ticket was issued.</label>
+            <button name="writer_action" value="review" class="underline" type="submit">Record unserved Hold review</button>
+        </form>
+        @endforeach
+        @endif
         <form method="POST" action="{{ route('pos.close-day') }}" class="mb-4">
             @csrf
             <input type="hidden" name="date" value="{{ $date }}">

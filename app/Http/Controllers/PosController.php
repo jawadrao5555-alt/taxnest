@@ -15441,9 +15441,18 @@ class PosController extends Controller
         $dcBranchId = $this->dayCloseBranchId();
 
         if ($request->has('writer_action')) {
-            $request->validate(['date' => 'required|date_format:Y-m-d', 'writer_action' => 'required|in:request,cancel',
+            $request->validate(['date' => 'required|date_format:Y-m-d', 'writer_action' => 'required|in:request,cancel,review',
                 'writer_version' => 'required|string|size:64']);
             abort_unless($user && (int) $user->company_id === (int) $companyId, 403);
+            if ($request->input('writer_action') === 'review') {
+                abort_unless($user->role === 'company_admin' && $user->is_active, 403);
+                $request->validate(['review_key' => 'required|string|size:64', 'unserved' => 'accepted']);
+                $saved = app(\App\Services\PosCounterWriterDay::class)->review(
+                    $companyId, $dcBranchId, $date, $user->id, $request->input('writer_version'), $request->input('review_key')
+                );
+                if (!$saved) return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
+                return back()->with('success', 'Review recorded. Sync the original till. Unresolved stock, cash or printing still blocks closure.');
+            }
             $changed = app(\App\Services\PosCounterWriterDay::class)->request(
                 $companyId, $dcBranchId, $date, $user->id, $request->input('writer_version'), $request->input('writer_action') === 'cancel'
             );

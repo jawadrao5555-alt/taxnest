@@ -24,6 +24,56 @@ final class PosCounterWriterDay
             ->where('business_date', $date)->orderBy('id');
     }
 
+    // Only pre-projection Hold refusals. A rejected payment, a table conflict,
+    // revocation or an unknown fiscal outcome must never enter this path.
+    private function reviewable(int $company, int $branch, string $date, $rows): array
+    {
+        if (!Schema::hasColumns('agent_core_events', ['lease_chain_hash', 'projection_status', 'event_scope'])) return [];
+        $devices = $rows->groupBy('device_uid')->filter(fn ($group) => $group->count() === 1);
+        $events = \App\Models\AgentCoreEvent::query()->where('company_id', $company)
+            ->whereIn('device_uid', $devices->keys())->where('event_type', 'order.held')
+            ->whereNotNull('lease_id')->whereNotNull('lease_chain_hash')->where('projection_status', 'rejected')
+            ->orderBy('id')->lazyById(100);
+        $result = [];
+        foreach ($events as $event) {
+            $scope = $event->event_scope;
+            $order = $event->payload['data']['order_snapshot'] ?? [];
+            $day = $order['business_date'] ?? '';
+            if (!is_string($day) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $day) || $day >= $date ||
+                (string) ($scope['branch_id'] ?? '') !== (string) $branch ||
+                (string) ($scope['company_id'] ?? '') !== (string) $company ||
+                ($scope['device_id'] ?? null) !== $event->device_uid || empty($scope['user_id']) ||
+                ($event->payload['command_type'] ?? null) !== 'order.hold' ||
+                !in_array($event->projection_result['code'] ?? null, ['delivery_conflict', 'inclusive_context', 'totals_mismatch'], true) ||
+                !empty($order['table_id']) || empty($order['order_id']) ||
+                $order['order_id'] !== ($event->payload['aggregate_id'] ?? null)) continue;
+            $row = $devices->get($event->device_uid)?->first();
+            if (!$row || !$row->challenge || $row->sealed_lease_id) continue;
+            $review = ['event' => $event->event_id, 'order' => $order['order_id'], 'day' => $day,
+                'actor' => (string) $scope['user_id'], 'outlet' => $branch, 'writer' => $row->id,
+                'lease' => (int) $event->lease_id, 'sequence' => (int) $event->lease_sequence];
+            $key = hash('sha256', json_encode([$review, $event->lease_chain_hash], JSON_THROW_ON_ERROR));
+            $history = json_decode($row->history, true, 512, JSON_THROW_ON_ERROR);
+            $active = array_filter($history, fn ($entry) => $entry['challenge'] === $row->challenge);
+            if (!in_array($key, array_column($active, 'review_key'), true)) $result[$key] = $review;
+        }
+        return $result;
+    }
+
+    public function review(int $company, ?int $branch, string $date, int $actor, string $version, string $key): bool
+    {
+        return DB::transaction(function () use ($company, $branch, $date, $actor, $version, $key) {
+            Company::whereKey($company)->lockForUpdate()->firstOrFail();
+            $status = $this->status($company, $branch, $date);
+            $review = $status['reviews'][$key] ?? null;
+            if (!$review || !hash_equals($status['version'], $version) || $date > PosBusinessDay::current($company)
+                || PosDayCloseReport::where('company_id', $company)->forBranch($branch)->whereDate('report_date', $date)->exists()) return false;
+            $row = $this->writers($company, $branch, $date)->where('id', $review['writer'])->first();
+            $this->change($row, 'confirmed_unserved', $actor, [], ['review_key' => $key, 'original' => $review]);
+            return true;
+        });
+    }
+
     public function status(int $company, ?int $branch, string $date): ?array
     {
         if (!Schema::hasTable(self::TABLE)) return null;
@@ -45,7 +95,8 @@ final class PosCounterWriterDay
         $version = hash('sha256', json_encode([$missing, $rows->map(fn ($row) => [
             $row->id, $row->challenge, $row->sealed_lease_id, $row->sealed_sequence, $row->sealed_hash, $row->history,
         ])], JSON_THROW_ON_ERROR));
-        return ['version' => $version, 'total' => $rows->count() + $missing->count(), 'missing' => $missing->count(),
+        return ['reviews' => $rows->whereNotNull('challenge')->isEmpty() ? [] : $this->reviewable($company, $branch ?? 0, $date, $rows),
+            'version' => $version, 'total' => $rows->count() + $missing->count(), 'missing' => $missing->count(),
             'waiting' => $rows->whereNull('sealed_lease_id')->count() + $missing->count(),
             'requested' => $rows->whereNotNull('challenge')->isNotEmpty()];
     }
@@ -74,12 +125,12 @@ final class PosCounterWriterDay
         return ['sealed_lease_id' => null, 'sealed_sequence' => null, 'sealed_hash' => null];
     }
 
-    private function change(object $row, string $action, int $actor, array $fields): void
+    private function change(object $row, string $action, int $actor, array $fields, array $audit = []): void
     {
         $history = json_decode($row->history, true, 512, JSON_THROW_ON_ERROR);
         $history[] = ['action' => $action, 'actor' => $actor, 'at' => now()->toIso8601String(),
             'challenge' => $row->challenge, 'lease' => $row->sealed_lease_id,
-            'sequence' => $row->sealed_sequence, 'hash' => $row->sealed_hash];
+            'sequence' => $row->sealed_sequence, 'hash' => $row->sealed_hash] + $audit;
         DB::table(self::TABLE)->where('id', $row->id)->update($fields + [
             'history' => json_encode($history, JSON_THROW_ON_ERROR), 'updated_at' => now(),
         ]);
@@ -132,7 +183,11 @@ final class PosCounterWriterDay
                     'sealed_sequence' => $sequence, 'sealed_hash' => $hash]);
                 $row->sealed_lease_id = $lease->id;
             }
-            $requests[$row->business_date] = ['challenge' => $challenge, 'sealed' => (bool) $row->sealed_lease_id];
+            $reviews = [];
+            foreach (json_decode($row->history, true, 512, JSON_THROW_ON_ERROR) as $audit) {
+                if ($audit['action'] === 'confirmed_unserved' && $audit['challenge'] === $challenge) $reviews[] = $audit['original'];
+            }
+            $requests[$row->business_date] = ['challenge' => $challenge, 'sealed' => (bool) $row->sealed_lease_id, 'reviews' => $reviews];
         }
         return ['journal' => $journal, 'day' => $day, 'closed' => $closed($day), 'requests' => $requests];
     }

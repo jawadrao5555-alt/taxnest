@@ -117,6 +117,55 @@ async function refused(client, code) {
         assert.ok(!fs.existsSync(path.join(dir, 'domain-transaction.bin')));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
+    // A retained POS 2 refusal blocks tomorrow until an exact, scoped
+    // owner review arrives. Even then, never un-reject or reprint the Hold.
+    for (const attempted of [false, true]) {
+        dir = temp();
+        try {
+            let d = domain(dir);
+            const journal = d.counterJournalRequest(scope, 9).counter_journal;
+            const old = '2026-12-22', today = '2026-12-23';
+            const freeze = (revision, reviews) => d.importSnapshot(envelope(revision, {
+                catalog: {products:[{id:'1',price:1}]},
+                settings:{counter_fence:{day:revision===1 ? old : today, journal, closed:false,
+                    requests:revision===1 ? {} : {[today]:{challenge:'close-today',sealed:false,reviews}}}},
+            }));
+            freeze(1, []);
+            const other = {...scope,user_id:'22'};
+            d.registerActorSession({...authority,scope:other,lease_id:22,owner:false,
+                role:'pos_cashier',allowed_actions:['order.hold'],permissions:['order.hold']});
+            const lines = [{line_id:'tea',item_type:'product',product_id:'1',name:'Tea',quantity:1,
+                unit_price_cents:100,tax_snapshot:{rate_basis_points:0},recipe_snapshot:[],deal_snapshot:[],direct_consumption_snapshot:[]}];
+            const hold = {v:1,id:'prior-hold',type:'order.hold',scope:other,at_ms:Date.now(),aggregate_id:'tea-1',expected_revision:0,
+                payload:{order_snapshot:{order_id:'tea-1',business_date:old,order_type:'takeaway',lines,
+                    totals:{subtotal_cents:100,total_cents:100,tax_cents:0,discount_cents:0}},
+                    kot_document:{kind:'kot',order_id:'tea-1',lines:[{line_id:'tea',name:'Tea',quantity:1}]}}};
+            d.execute(hold);
+            const event = d.eventStore.pending(1)[0].id;
+            const job = Object.keys(d.snapshot().print_queue)[0];
+            if (attempted) {
+                const claimed = d.claimLocalPrint(job,scope.device_id,0);
+                d.markLocalPrintTransport(job,claimed.claim_token);
+            }
+            d.eventStore.markRejected([event]);
+            const review = {event,order:'tea-1',day:old,actor:'22',outlet:2,lease:22,sequence:1};
+            freeze(2, []);
+            const proof = () => d.counterJournalRequest(scope, 9).counter_proof;
+            assert.equal(proof(), undefined);
+            freeze(3, [{...review,actor:'3'}, {...review,outlet:4}, {...review,event:'different'}]);
+            assert.equal(proof(), undefined);
+            freeze(4, [review]);
+            d.close();
+            d = domain(dir);
+            assert.equal(!!proof(), !attempted);
+            assert.equal(d.eventStore.outboxState(event).state,'rejected');
+            assert.deepStrictEqual(Object.keys(d.snapshot().print_queue),[job]);
+            assert.equal(d.execute(hold).duplicate,true);
+            assert.throws(()=>d.execute({...hold,id:'copy-hold',expected_revision:1}),e=>e.code==='reconciliation_required');
+            d.close();
+        } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+    }
+
     // Simulate two authenticated polls and a restart between them. The
     // frozen state must already be on disk before any proof is sent.
     dir = temp();

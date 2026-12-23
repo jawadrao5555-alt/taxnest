@@ -302,6 +302,32 @@ class LocalCoreDomain {
         }
     }
 
+    // Review is scoped to this freeze. Do not mutate or acknowledge the
+    // rejected outbox entry. Unknown records or any side effects still block.
+    _holdsReviewed(count, date, entry) {
+        if (!Array.isArray(entry.reviews)) return false;
+        const rejected = this.state.events.filter(e => this.eventStore.outboxState(e.id)?.state === 'rejected');
+        return rejected.length === count && rejected.every(e => {
+            if (e.type !== 'order.held' || e.payload.command_type !== 'order.hold' ||
+                this.state.revisions[e.aggregate_id] !== 1 || this.state.sales[e.aggregate_id]) return false;
+            const original = this.eventStore.findByIdempotency('domain-command:' + e.command_id);
+            const hold = e.payload.data.order_snapshot;
+            const order = this.state.orders[e.aggregate_id];
+            if (!original?.lease_chain || original.id !== e.id || !hold || hold.table_id ||
+                hold.business_date >= date || hold.order_id !== e.aggregate_id ||
+                (order && (order.status !== 'open' || order.reserved_consumptions?.length)) ||
+                !Array.isArray(hold.lines) || !hold.lines.length || hold.lines.some(line => line.recipe_snapshot?.length || line.direct_consumption_snapshot?.length ||
+                    line.deal_snapshot?.length || line.consumptions?.length)) return false;
+            const job = this.state.print_queue[KOT_JOB_PREFIX + e.aggregate_id];
+            if (e.payload.data.kot_document && !job) return false;
+            if (job && (job.status !== 'queued' || job.attempts !== 0 || job.print_phase || job.claim_token)) return false;
+            return entry.reviews.some(r => r.event === e.id && r.order === e.aggregate_id &&
+                r.day === hold.business_date && r.actor === e.scope.user_id &&
+                String(r.outlet) === e.scope.branch_id && r.lease === original.lease_chain.lease_id &&
+                r.sequence === original.lease_chain.sequence);
+        });
+    }
+
     // Writer identity belongs to this encrypted journal, across cashier and
     // lease rotation. Persist it before enrollment so a lost reply is safe.
     counterJournalRequest(scope, leaseId) {
@@ -332,7 +358,7 @@ class LocalCoreDomain {
             // outstanding sale, payment, print, expense or rejection can pass.
             if (status.pending_count && this.eventStore.pending(Number.MAX_SAFE_INTEGER)
                 .some(event => event.payload.command_type !== 'cash.close')) return request;
-            if (status.rejected_count || status.read_only || status.corruption ||
+            if ((status.rejected_count && !this._holdsReviewed(status.rejected_count, ...pending)) || status.read_only || status.corruption ||
                 status.generation !== this.state.generation || status.storage_full) return request;
             const [date, entry] = pending;
             const message = ['counter.freeze.v1', scope.company_id, scope.branch_id, scope.device_id,
@@ -354,6 +380,11 @@ class LocalCoreDomain {
                     fail('idempotency_conflict', 'command id was reused with different content');
                 }
                 return Object.assign({ duplicate: true }, clone(prior.result));
+            }
+            if (command.type.startsWith('order.') && this.state.events.some(e =>
+                e.type === 'order.held' && e.aggregate_id === command.aggregate_id &&
+                this.eventStore.outboxState(e.id)?.state === 'rejected')) {
+                fail('reconciliation_required', 'Keep the rejected original for reconciliation.');
             }
             const current = this.state.revisions[command.aggregate_id] || 0;
             if (current !== command.expected_revision) fail('revision_conflict', 'aggregate revision does not match');

@@ -4355,7 +4355,8 @@ class PosController extends Controller
             if ($agentCoreInventorySale) {
                 \App\Services\InventoryService::projectCanonicalSale(
                     (int) $companyId,
-                    (int) ($transaction->branch_id ?? $recipeBranchId),
+                    // The wire sentinel "0" is never a business row or FK.
+                    $officeSale ? null : (int) ($transaction->branch_id ?? $recipeBranchId),
                     $agentCoreInventorySale,
                     (int) $transaction->id,
                     $invoiceNumber,

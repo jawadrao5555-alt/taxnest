@@ -200,7 +200,10 @@ class AgentCoreSnapshotService
         $out = [];
         foreach ($inventoryStocks as $row) {
             if (!isset($row['product_id'])) continue;
-            $out[(string) $row['product_id']] = ($out[(string) $row['product_id']] ?? 0) + (float) ($row['quantity'] ?? 0);
+            // Projection debits a single scoped row. A nullable unique key
+            // can leave multiple head-office balances after an older import.
+            $key = (string) $row['product_id'];
+            $out[$key] = isset($out[$key]) ? 0.0 : (float) ($row['quantity'] ?? 0);
         }
         // Once an ingredient has any branch allocation, the company total
         // cannot serve as an unallocated outlet's supply. Query only the

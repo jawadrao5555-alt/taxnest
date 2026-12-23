@@ -4,7 +4,10 @@ Based on protected #709 at e577ad72673b77d37f4e778b3a8d9304f44de4b0. Modern Agen
 
 ## Tested slices
 
-- Held Orders supports adding one extra unit to a single eligible printed, undiscounted, whole-rupee zero-tax product on the original enrolled primary branch counter. A revision race refuses a second addition. The original line and its print acknowledgement stay separate from the extra ticket. A rejected addition requires reconciliation. Other edits and reductions still need a distinct void or amendment contract.
+- The original primary branch cashier can add one more of the same printed whole-rupee product after each completed kitchen ticket. Each revision has its own stock reservation, command and delta KOT. The cash path supports an undiscounted zero-tax or inclusive menu line. Recompute tax on the combined menu amount. Never multiply rounded unit tax.
+- The shop window in the authenticated snapshot applies to both cashier windows and the encrypted immediate-sale journal. Expiry blocks new work until refresh. Original event replay remains available for reconciliation. A fresh offer blocks a stale full-price cart. This does not grant offline promotional pricing.
+- Head-office inventory retains NULL business scope. The signed replay exercises direct stock and checks rollback on duplicate balances. Recipe stock checks retain a separate company balance and avoid duplicate consumption.
+- A new assignment card cannot replace an outstanding Rider cash or credit decision. Preserve the original event through restart and reconcile against the recorded receipt.
 - An authorized finding for a prior-day unserved rejected Hold survives cancellation and the next trading day for the same device and encrypted journal. Each freeze rechecks the original scope, denial, actor, order and signed chain. Cash, reservations, later revisions and attempted or uncertain paper still block the local proof. The finding cannot acknowledge the rejected original. Each day requires a fresh challenge, proof and preview.
 - Same-PC POS 2 uses the primary journal with its own signed cashier authority. Independent PCs must not create a second writer. Delivery Holds still transfer collection online. Signed offer consumption and broader stock parity remain incomplete.
 

@@ -5,7 +5,7 @@ const fs=require('node:fs'), vm=require('node:vm'), crypto=require('node:crypto'
 const assert=require('node:assert/strict');
 const {LocalCoreDomain}=require('../../pra-agent/src/local-core/domain');
 const {CloudSyncClient}=require('../../pra-agent/src/local-core/cloud-sync');
-const {lease,products,day,customer,repeat}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {lease,products,day,customer,repeat,inclusiveRepeat}=JSON.parse(fs.readFileSync(0,'utf8'));
 const {scope}=lease;
 const dataDir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'pos-replay-'));
 const options={dataDir,encryptionKey:crypto.randomBytes(32),authorityScope:scope,
@@ -41,8 +41,9 @@ async function replay(){
         taxRules:{cash:16},taxInclusive:true,taxAmount:18.62,subtotal:300,discountAmount:30,discountValue:30,
         discountType:'amount',totalAmount:270,silentKotPrint:true,_localCoreInventoryEnabled:true,
         hasMixedService:()=>false,getItemDiscount:()=>0,loadKotAttention:()=>{},r2:v=>Math.round(v*100)/100});
-    if (repeat) Object.assign(pos,{cart:pos.cart.slice(1),taxRules:{cash:0},taxInclusive:false,taxAmount:0,
-        subtotal:150,discountAmount:0,discountValue:0,totalAmount:150});
+    if (repeat) Object.assign(pos,{cart:inclusiveRepeat?pos.cart.slice(0,1):pos.cart.slice(1),
+        taxRules:{cash:inclusiveRepeat?16:0},taxInclusive:inclusiveRepeat,taxAmount:inclusiveRepeat?20.83:0,
+        subtotal:inclusiveRepeat?151:150,discountAmount:0,discountValue:0,totalAmount:inclusiveRepeat?151:150});
     if (customer) Object.assign(pos,{orderType:'delivery',isRestaurantMode:true,offlineAllowed:true,selectedCustomer:customer,
         selectedDeliveryAddress:customer.address,orderCustomerName:customer.name,orderCustomerPhone:customer.phone});
     const held=await pos._localCoreHold();
@@ -69,15 +70,15 @@ async function replay(){
             await drain();
             assert.equal(slips.length,3);
         }
-        const amount=repeat?450:270;
+        const amount=inclusiveRepeat?453:repeat?450:270;
         const sale=pos.localHeldSaleSnapshot(id,read(),'cash',amount,crypto.randomUUID(),'takeaway',amount);
         sale.counter_reporting=false;
-        assert.equal(sale.totals.tax_amount,repeat?0:18.62);
-        const paid=await api.heldOrder.settleWithSale(id,sale,{business_date:day,total_cents:amount*100,tax_cents:repeat?0:1862,
+        assert.equal(sale.totals.tax_amount,inclusiveRepeat?62.48:repeat?0:18.62);
+        const paid=await api.heldOrder.settleWithSale(id,sale,{business_date:day,total_cents:amount*100,tax_cents:inclusiveRepeat?6248:repeat?0:1862,
             discount_cents:repeat?0:3000,payment:{method:'cash',cash_received:amount,terminal_id:null}},repeat?3:1);
         assert.ok(paid.success);
     } else assert.equal(domain.snapshot().orders[id].delivery_handoff,"cloud_collection_v1");
-    for(const p of products) assert.equal(domain.snapshot().stock[p.id],repeat?(p.is_tax_exempt?17:20):19);
+    for(const p of products) assert.equal(domain.snapshot().stock[p.id],repeat?(p.is_tax_exempt!==inclusiveRepeat?17:20):19);
     assert.equal(Object.keys(domain.snapshot().print_queue).length,repeat?3:1);
     let events;
     const sync=new CloudSyncClient({store:domain.eventStore,deviceUid:scope.device_id,

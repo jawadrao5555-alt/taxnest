@@ -420,6 +420,9 @@ final class AgentCoreRestaurantProjector
             $revision = $meta['aggregate_revision'] ?? null;
             $line = $snapshot['lines'][0] ?? [];
             $price = $line['unit_price_cents'] ?? 0;
+            $facts = $line['tax_snapshot'] ?? [];
+            $basis = $facts['rate_basis_points'] ?? null;
+            $inclusive = ($snapshot['totals']['tax_inclusive'] ?? false) === true;
             $old = $order->items()->orderBy('id')->lockForUpdate()->get();
             $actor = $this->scopeUser($company, $scope);
             if (!$actor || !$branch || empty($event->event_scope['_lease_id']) ||
@@ -442,15 +445,30 @@ final class AgentCoreRestaurantProjector
                 !empty($line['promotion_quote']) || !empty($line['promotion_snapshot']) || !empty($line['skip_kitchen']) ||
                 !empty($line['deal_snapshot']) || !empty($line['item_discount']['amount_cents']) ||
                 !is_int($price) || $price <= 0 || $price % 100 ||
-                !empty($snapshot['totals']['tax_inclusive']) || !empty($snapshot['totals']['discount_cents']) ||
-                !empty($snapshot['totals']['tax_cents']) || ($snapshot['totals']['total_cents'] ?? null) !== $price * $revision ||
+                !is_int($basis) || $basis < 0 || !is_bool($facts['exempt'] ?? null) ||
+                ($facts['inclusive'] ?? false) !== $inclusive ||
+                ($inclusive && (($facts['menu_rate_basis_points'] ?? $basis) !== $basis ||
+                    !in_array($company->posTaxPricingMode(), ['inclusive', 'inclusive_card_save'], true))) ||
+                (!$inclusive && !$facts['exempt'] && $basis !== 0) ||
+                !empty($snapshot['totals']['discount_cents']) || ($snapshot['totals']['total_cents'] ?? null) !== $price * $revision ||
                 ($snapshot['totals']['subtotal_cents'] ?? null) !== $price * $revision || $old->first()->quantity != 1 ||
                 round($old->first()->subtotal * 100) != $price || round($order->total_amount * 100) != $price * $revision ||
-                round($order->subtotal * 100) != $price * $revision || (float) $order->discount_amount || (float) $order->tax_amount ||
+                round($order->subtotal * 100) != $price * $revision || (float) $order->discount_amount ||
                 ($data['business_date'] ?? null) !== $snapshot['business_date'] ||
                 $data['repeat_line_id'] !== $line['line_id'] ||
                 $this->mappedLineId($company, $event, $aggregate, $line['line_id']) !== (int) $old->first()->id) {
                 return $this->reject($event, 'repeat_conflict', 'Reconcile the original held order before adding an item.');
+            }
+            // Recompute from the entire frozen menu amount. Multiplying a
+            // rounded per-unit tax would drift over successive additions.
+            $taxAt = static function (int $units) use ($inclusive, $facts, $price, $basis): int {
+                if (!$inclusive || $facts['exempt']) return 0;
+                $gross = $price * $units / 100;
+                return (int) round(PosTaxMath::inclusiveHeader($gross, $gross, 0, $basis / 100)['tax_amount'] * 100);
+            };
+            if (($snapshot['totals']['tax_cents'] ?? 0) !== $taxAt($revision)
+                || round($order->tax_amount * 100) != $taxAt($revision)) {
+                return $this->reject($event, 'repeat_conflict', 'Reconcile the original menu tax.');
             }
             // A later repeat cannot pass a missing acknowledgement, changed
             // kitchen instruction or replaced item from any previous batch.
@@ -479,6 +497,8 @@ final class AgentCoreRestaurantProjector
             foreach (['subtotal_cents','gross_subtotal_cents','total_cents'] as $key) {
                 if (isset($snapshot['totals'][$key])) $snapshot['totals'][$key] += $price;
             }
+            $snapshot['totals']['tax_cents'] = $taxAt($revision + 1);
+            if ($inclusive) $order->update(['tax_amount' => $snapshot['totals']['tax_cents'] / 100]);
             $meta['amended_snapshot'] = $snapshot;
             $meta['aggregate_revision'] = $revision + 1;
             $mapping->update(['metadata' => $meta]);

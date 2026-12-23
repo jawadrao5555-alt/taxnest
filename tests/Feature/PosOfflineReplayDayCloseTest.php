@@ -174,34 +174,39 @@ class PosOfflineReplayDayCloseTest extends TestCase
 
     public static function cashierReplayScenarios(): array
     {
-        return ['repeat twice across restart'=>[false,false,true], 'same signed batch twice' => [false], 'locked line changed before settlement' => [true],
+        return ['repeat inclusive cash after restart'=>[false,false,true,false,true],
+            'head office duplicate balance'=>[true,false,false,true],
+            'head office direct stock'=>[false,false,false,true], 'repeat twice across restart'=>[false,false,true], 'same signed batch twice' => [false], 'locked line changed before settlement' => [true],
             'delivery hold, no offline collection' => [false, true], 'address changed during outage' => [true, true]];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('cashierReplayScenarios')]
-    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict, bool $delivery = false, bool $repeat = false): void
+    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict, bool $delivery = false, bool $repeat = false, bool $office = false, bool $inclusiveRepeat = false): void
     {
         Http::preventStrayRequests();
         $company = $this->company();
         $company->forceFill(['pos_tax_inclusive' => true, 'pos_tax_pricing_mode' => 'inclusive',
             'pos_tax_rate_cash' => 16, 'agent_enabled' => true, 'agent_core_enabled' => true])->save();
-        if ($repeat) $company->forceFill(['restaurant_mode'=>true, 'pos_tax_inclusive'=>false,
+        if ($inclusiveRepeat) $company->forceFill(['restaurant_mode'=>true])->save();
+        elseif ($repeat) $company->forceFill(['restaurant_mode'=>true, 'pos_tax_inclusive'=>false,
             'pos_tax_pricing_mode'=>'exclusive','pos_tax_rate_cash'=>0])->save();
-        $branch = $this->branch($company, 'Test counter');
+        $branch = $office ? null : $this->branch($company, 'Test counter');
         $owner = $this->actor($company, $branch);
         $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch]);
         $taxable = $this->product($company, $branch);
+        // 3 x Rs 151 has Rs 62.48 inclusive tax, not 3 x Rs 20.83.
+        if ($inclusiveRepeat) $taxable->forceFill(['price'=>151])->save();
         $exempt = $this->product($company, $branch);
         $exempt->forceFill(['is_tax_exempt' => true, 'name' => 'Exempt sample'])->save();
         DB::table('pos_agent_devices')->insert(['company_id' => $company->id, 'device_uid' => 'counter']);
         $leases = app(\App\Services\AgentCoreScopeLeaseService::class);
-        $lease = $leases->issue($company, $owner, $branch, 'counter');
+        $lease = $leases->issue($company, $owner, $branch ?? 0, 'counter');
         $process = new \Symfony\Component\Process\Process(['node', 'tests/Fixtures/counter-inclusive-replay.cjs'], base_path());
         $process->setInput(json_encode([
-            'repeat'=>$repeat, 'lease' => $lease, 'day' => PosBusinessDay::current($company->id),
+            'repeat'=>$repeat, 'inclusiveRepeat'=>$inclusiveRepeat, 'lease' => $lease, 'day' => PosBusinessDay::current($company->id),
             'customer' => $delivery ? \App\Models\PosCustomer::create(['company_id'=>$company->id,'name'=>'Sample',
                 'phone'=>'03000000000','address'=>'Test street','is_active'=>true])->toArray() : null,
-            'products' => array_map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => 150,
+            'products' => array_map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => (float) $p->price,
                 'is_tax_exempt' => (bool) $p->is_tax_exempt], [$taxable, $exempt]),
         ], JSON_THROW_ON_ERROR));
         $process->run();
@@ -221,11 +226,18 @@ class PosOfflineReplayDayCloseTest extends TestCase
                     continue;
                 }
                 if ($conflict && $event['event_type'] === 'order.held' && !$attempt) {
-                    DB::table('restaurant_order_items')->where('item_id', $taxable->id)->increment('subtotal', 1);
+                    if ($office) {
+                        // The first product is valid. The second must roll the
+                        // entire projection back, including the first deduction.
+                        DB::table('inventory_stocks')->insert(['company_id'=>$company->id,
+                            'branch_id'=>null,'product_id'=>$exempt->id,'quantity'=>7]);
+                    } else {
+                        DB::table('restaurant_order_items')->where('item_id', $taxable->id)->increment('subtotal', 1);
+                    }
                 }
                 if ($conflict && $event['event_type'] === 'order.settled') {
                     $this->assertSame('rejected', $result->status);
-                    $this->assertSame('settlement_drift', $result->result['code']);
+                    $this->assertSame($office ? 'sale_rejected' : 'settlement_drift', $result->result['code']);
                     continue;
                 }
                 $this->assertSame('projected', $result->status, json_encode([$result->error, $result->result]));
@@ -246,7 +258,8 @@ class PosOfflineReplayDayCloseTest extends TestCase
                     $this->assertDatabaseCount($table, 0);
                 }
                 $this->assertSame('held', DB::table('restaurant_orders')->sole()->status);
-                $this->assertSame(40.0, (float) DB::table('inventory_stocks')->sum('quantity'));
+                $this->assertSame($office ? 47.0 : 40.0, (float) DB::table('inventory_stocks')->sum('quantity'));
+                if ($office) $this->assertSame(20.0, (float) DB::table('inventory_stocks')->where('product_id',$taxable->id)->sole()->quantity);
                 $this->assertSame(1, DB::table('pos_print_jobs')->where('type','kot')->count());
                 continue;
             }
@@ -254,13 +267,22 @@ class PosOfflineReplayDayCloseTest extends TestCase
             if ($repeat) {
                 $this->assertSame($wire[6]['payload']['data']['sale_snapshot']['offline_uuid'], $txn->offline_uuid);
                 $this->assertSame($txn->id, DB::table('restaurant_orders')->sole()->pos_transaction_id);
-                $this->assertSame(450.0, (float) $txn->total_amount);
-                $this->assertSame(450.0, (float) DB::table('pos_payments')->sole()->amount);
+                $this->assertSame($inclusiveRepeat ? 453.0 : 450.0, (float) $txn->total_amount);
+                $this->assertSame($inclusiveRepeat ? 453.0 : 450.0, (float) DB::table('pos_payments')->sole()->amount);
                 $this->assertSame(3, DB::table('restaurant_order_items')->whereNotNull('kot_printed_at')->count());
                 $this->assertSame(3, DB::table('pos_print_jobs')->where('type','kot')->count());
-                $this->assertSame(17.0, (float) DB::table('inventory_stocks')->where('product_id',$exempt->id)->value('quantity'));
-                $this->assertSame(20.0, (float) DB::table('inventory_stocks')->where('product_id',$taxable->id)->value('quantity'));
+                $this->assertSame($inclusiveRepeat ? 62.48 : 0.0, (float) $txn->tax_amount);
+                $this->assertSame($inclusiveRepeat ? 390.52 : 450.0, (float) $txn->subtotal);
+                $this->assertSame($inclusiveRepeat ? 20.0 : 17.0, (float) DB::table('inventory_stocks')->where('product_id',$exempt->id)->value('quantity'));
+                $this->assertSame($inclusiveRepeat ? 17.0 : 20.0, (float) DB::table('inventory_stocks')->where('product_id',$taxable->id)->value('quantity'));
                 continue;
+            }
+            if ($office) {
+                $this->assertNull($txn->branch_id);
+                $this->assertDatabaseCount('branches', 0);
+                $this->assertDatabaseCount('inventory_stocks', 2);
+                $this->assertSame(2, DB::table('inventory_movements')->whereNull('branch_id')->count());
+                $this->assertSame(0, DB::table('inventory_movements')->whereNotNull('branch_id')->count());
             }
             $this->assertSame($wire[1]['payload']['data']['sale_snapshot']['offline_uuid'], $txn->offline_uuid);
             $this->assertNotEmpty($txn->invoice_number);

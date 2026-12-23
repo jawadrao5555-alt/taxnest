@@ -850,7 +850,7 @@ class LocalCoreDomain {
             s.catalog = { id: c.aggregate_id, captured_at_ms: c.at_ms, products: clone(p.products), taxes: clone(p.taxes || []) };
             return s.catalog;
         case 'order.line.add': {
-            // Each repeat creates one new revision of the original untaxed line. Derive
+            // Each repeat creates one new revision of the original menu line. Derive
             // the price, ingredients and kitchen fields from the original.
             const order = getOrder();
             const line = order.lines?.[0];
@@ -860,6 +860,10 @@ class LocalCoreDomain {
             const fence = s.settings?.counter_fence;
             const product = findEntity('products', line?.product_id);
             const price = line?.unit_price_cents;
+            const inclusive = order.totals.tax_inclusive === true;
+            const facts = line?.tax_snapshot;
+            const basis = facts?.rate_basis_points;
+            const taxAt = n => !inclusive || facts?.exempt ? 0 : Math.round(price*n*basis/(10000+basis));
             if (!fence?.restaurant || !s.settings.allowed_actions?.includes(c.type) || c.scope.branch_id === '0' ||
                 order.business_date !== p.business_date || order.business_date !== fence.day ||
                 order.held_by_user_id !== c.scope.user_id || order.held_by_device_id !== c.scope.device_id ||
@@ -872,7 +876,12 @@ class LocalCoreDomain {
                 line.promotion_quote || line.promotion_snapshot || line.item_discount?.amount_cents ||
                 s.catalog.counter_offers?.some(q=>String(q.product_id)===String(line.product_id)) ||
                 !product || Math.round(Number(product.price)*100) !== price || price <= 0 || price%100 ||
-                order.totals.tax_cents || order.totals.discount_cents || order.totals.tax_inclusive ||
+                order.totals.discount_cents || !Number.isInteger(basis) || basis < 0 ||
+                typeof facts?.exempt !== 'boolean' || !!facts.inclusive !== inclusive ||
+                (inclusive && (facts.menu_rate_basis_points ?? basis) !== basis) ||
+                (!inclusive && !facts.exempt && basis !== 0) ||
+                !Number.isSafeInteger(price*(revision+1)*basis) ||
+                (order.totals.tax_cents || 0) !== taxAt(revision) ||
                 order.totals.subtotal_cents !== price*revision || order.totals.total_cents !== price*revision ||
                 prior?.status !== 'completed' || prior.document?.lines?.length !== 1 ||
                 prior.document.lines[0].line_id !== line.line_id) {
@@ -889,7 +898,7 @@ class LocalCoreDomain {
             const scratch = {...s,orders:{},tables:{}};
             const delta = this._project(scratch, {...c,type:'order.hold',aggregate_id:ticket,
                 payload:{order_snapshot:{order_id:ticket,order_type:'takeaway',business_date:order.business_date,
-                    lines:[addition],totals:{...order.totals,subtotal_cents:price,total_cents:price,gross_subtotal_cents:price}},kot_document:document}});
+                    lines:[addition],totals:{...order.totals,subtotal_cents:price,total_cents:price,gross_subtotal_cents:price,tax_cents:taxAt(1)}},kot_document:document}});
             s.print_queue[delta.kot_job_id].parent_order_id = c.aggregate_id;
             s.print_queue[delta.kot_job_id].parent_revision = revision + 1;
             order.lines.push(delta.lines[0]);
@@ -901,6 +910,7 @@ class LocalCoreDomain {
             for (const key of ['subtotal_cents','gross_subtotal_cents','total_cents']) {
                 if (order.totals[key] != null) order.totals[key] += price;
             }
+            order.totals.tax_cents = taxAt(revision+1);
             order.addition_job_id = delta.kot_job_id;
             return order;
         }

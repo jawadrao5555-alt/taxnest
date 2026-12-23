@@ -223,6 +223,14 @@ class AgentCoreSnapshotTest extends TestCase
         \App\Services\PosFeatureService::flushGateCaches();
     }
 
+    public function test_ambiguous_direct_product_balance_is_unavailable_instead_of_summed(): void
+    {
+        DB::table('inventory_stocks')->insert(['company_id'=>1,'branch_id'=>11,'product_id'=>5,'quantity'=>70]);
+        $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+            'device_uid'=>'device-1', 'branch_id'=>11, 'lease_id'=>1, 'lease_token'=>'token-1',
+        ])->assertOk()->assertJsonPath('payload.stock.5', 0);
+    }
+
     public function test_counter_recipe_cannot_reserve_a_sibling_outlets_ingredient_balance(): void
     {
         Schema::create('ingredient_stocks', function (Blueprint $t) {

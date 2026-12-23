@@ -141,10 +141,26 @@ async function refused(client, code) {
         const open = { v: 1, id: 'one-opening', type: 'cash.open', aggregate_id: 'opening',
             expected_revision: 0, at_ms: Date.now(), scope, payload: { business_date: day, opening_cents: 50025 } };
         const original = d.execute(open);
+        const second = { ...scope, user_id: '22' };
+        const direct = (actor, key) => require('../src/local-core/sale-acceptance').createSaleAcceptance({
+            isAuthorized: () => true, storeProvider: () => d.eventStore, scopeProvider: () => actor,
+        })({}, { scope: actor, offline_uuid: 'synthetic-direct-' + key, business_date: day, payment_method: 'cash',
+            pra_reporting_enabled: true, items: [{ name: 'Tea', quantity: 1, unit_price: 100, line_total: 100 }],
+            totals: { subtotal: 100, discount_amount: 0, tax_amount: 0, total_amount: 100 } });
+        const sale = direct(second, 'original');
+        assert.strictEqual(sale.status, 'accepted_local');
+        d.eventStore.markSent([sale.event_id]);
         const requests = { [day]: { challenge, sealed: false } };
-        await poll(2, requests);
+        d.close();
+        d = domain(dir, { fault: stage => {
+            if (stage === 'after_snapshot_marker') throw new Error('simulated loss during freeze');
+        } });
+        await assert.rejects(poll(2, requests), /simulated loss during freeze/);
         d = domain(dir);
         assert.strictEqual(d.execute(open).duplicate, true);
+        assert.strictEqual(direct(second, 'original').event_id, sale.event_id);
+        assert.strictEqual(direct(second, 'new').error, 'counter_frozen');
+        assert.strictEqual(direct(scope, 'primary').error, 'counter_frozen');
         const expense = { ...open, id: 'one-expense', type: 'cash.expense', aggregate_id: 'expense',
             payload: { business_date: day, amount_cents: 100 } };
         assert.throws(() => d.execute(expense), e => e.code === 'counter_frozen');
@@ -166,6 +182,7 @@ async function refused(client, code) {
         assert.throws(() => d.execute(expense), e => e.code === 'counter_frozen');
         await poll(6, {});
         assert.strictEqual(posted.counter_proof, undefined);
+        assert.strictEqual(direct(second, 'new').status, 'accepted_local');
         assert.strictEqual(d.execute({ ...expense, type: 'stock.set', payload: { quantity: 4 } }).duplicate, false);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 

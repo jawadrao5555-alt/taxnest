@@ -218,6 +218,15 @@ class LocalCoreDomain {
         } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch (e) {} try { fs.unlinkSync(temp); } catch (e) {} }
     }
 
+    // Both cashier windows write immediate sales to the same encrypted
+    // EventStore, outside execute(). Commit its fence with the generation.
+    _saleFence(state) {
+        const fence = state.settings?.counter_fence;
+        if (!fence) return undefined;
+        return { company: String(state.scope.company_id), branch: String(state.scope.branch_id),
+            day: fence.day, blocked: !!(fence.closed || fence.requests[fence.day]) };
+    }
+
     _recoverTransaction() {
         const transaction = this._readEncrypted(this.transactionFile);
         if (!transaction) return;
@@ -228,7 +237,7 @@ class LocalCoreDomain {
             validateEvent(transaction.event);
             this.eventStore.append(transaction.event); // append is idempotent after an interrupted append.
         }
-        this.eventStore.setGeneration(transaction.state.generation || 0);
+        this.eventStore.setGeneration(transaction.state.generation || 0, this._saleFence(transaction.state));
         this._persist(transaction.state);
         fs.unlinkSync(this.transactionFile);
         this.state = transaction.state;
@@ -591,7 +600,7 @@ class LocalCoreDomain {
             const transaction = { v: 2, kind: 'snapshot', state: next };
             this._writeEncrypted(this.transactionFile, transaction);
             if (this.fault) this.fault('after_snapshot_marker');
-            this.eventStore.setGeneration(next.generation);
+            this.eventStore.setGeneration(next.generation, this._saleFence(next));
             if (this.fault) this.fault('after_snapshot_generation');
             this._persist(next);
             if (this.fault) this.fault('after_snapshot_commit');

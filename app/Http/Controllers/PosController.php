@@ -75,8 +75,19 @@ class PosController extends Controller
         $deviceUid = (string) $request->header('X-NestPOS-Device-Uid', '');
         if ($deviceUid !== '') {
             try {
+                $company = Company::query()->findOrFail((int) app('currentCompanyId'));
+                if ($request->hasHeader('X-NestPOS-Renew')) {
+                    $id = (string) $request->header('X-NestPOS-Renew');
+                    $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branch,
+                        'device_id' => $deviceUid, 'user_id' => (string) $user->id];
+                    if (!$primary || !\App\Http\Middleware\DesktopCounterSession::matchesEnrollment(
+                        $request, $scope, $id, (string) $request->header('X-NestPOS-Renew-Proof')
+                    )) return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
+                    $leases->assertRenewable($company, $user, (int) $branch, $deviceUid, $id);
+                    $response['renewed_from'] = $id;
+                }
                 $response['lease'] = $leases->issue(
-                    Company::query()->findOrFail((int) app('currentCompanyId')),
+                    $company,
                     $user,
                     (int) $branch,
                     $deviceUid

@@ -102,7 +102,7 @@ const LOCKS = [
     // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
     packages: 285,
     resolved: 284,
-    graph: '8b7225aa2522e5997fa472b8c4471c274e9f20bc50a5b5952f1539fd28c7f577',
+    graph: '5f5eb074974a09bf2f9d22411344230cb014339b3607f5b97456b9dc2e49b383',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

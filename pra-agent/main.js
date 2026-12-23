@@ -773,7 +773,19 @@ function scheduleCoreSync(delay) {
             },
           });
         }
-        if (runtime.snapshotClient) await runtime.snapshotClient.sync();
+        const current = trustedPosScope;
+        const snapshot = await runtime.snapshotClient?.sync();
+        if (snapshot?.ok && current && current === trustedPosScope && runtime === coreRuntime) {
+          const origin = new URL(current.webContents.getURL()).origin;
+          const session = current.webContents.session;
+          void require('./src/local-core/counter-renewal').renewCounter({
+            current, runtime, origin,
+            stillCurrent: () => runtime === coreRuntime && current === trustedPosScope &&
+              !!primarySession(session, origin) && current.webContents === getPosWindowRef()?.webContents,
+            invalidate: clearTrustedPosScope,
+            capture: () => offlineSnapshot.captureSnapshot(session, origin, origin + '/pos/invoice/create').catch(()=>{}),
+          });
+        }
       } catch (e) {
         console.log('[local-core] inbound snapshot refused:', e && e.code, e && e.message);
       }

@@ -533,7 +533,7 @@ class LocalCoreDomain {
         const actor = this.state.actors[actorKey(command.scope)];
         if (!actor || actor.revoked_at_ms) fail('actor_session_required', 'active actor session is required');
         if (!sameAuthority(lease.scope, command.scope) ||
-            (Number.isInteger(lease.expires_at_ms) && this.now() > lease.expires_at_ms)) {
+            (Number.isInteger(lease.expires_at_ms) && this.now() >= lease.expires_at_ms)) {
             fail('scope_lease_invalid', 'trusted scope lease does not authorize this command');
         }
         const leasePermissions = lease.allowed_actions;

@@ -145,6 +145,29 @@ class AgentCoreSnapshotTest extends TestCase
         \App\Services\PosFeatureService::flushGateCaches();
     }
 
+    public function test_secondary_counter_cannot_inherit_a_fallback_outlet_from_a_reporting_view_or_removed_selection(): void
+    {
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->boolean('is_active')->default(true);
+            $t->string('name'); $t->boolean('is_head_office')->default(false); $t->softDeletes();
+        });
+        DB::table('branches')->insert(['id' => 11, 'company_id' => 1, 'name' => 'Shop']);
+        $this->actingAs(\App\Models\User::findOrFail(1), 'pos');
+        app()->instance('currentCompanyId', 1);
+        $this->withoutMiddleware();
+        $url = '/pos/desktop/local-core-scope';
+        $headers = ['X-NestPOS-Device-Uid' => 'device-1'];
+        $before = DB::table('agent_core_scope_leases')->count();
+        foreach (['all', 99] as $invalid) {
+            $this->withSession([\App\Services\BranchContextService::SESSION_KEY => $invalid])
+                ->getJson($url, $headers)->assertStatus(422)->assertJsonMissingPath('lease');
+        }
+        $this->assertSame($before, DB::table('agent_core_scope_leases')->count());
+        $this->withSession([\App\Services\BranchContextService::SESSION_KEY => 11])
+            ->getJson($url, $headers)->assertOk()->assertJsonPath('lease.scope.branch_id', '11')
+            ->assertJsonPath('lease.scope.user_id', '1')->assertJsonMissingPath('desktop_resume');
+    }
+
     public function test_counter_recipe_cannot_reserve_a_sibling_outlets_ingredient_balance(): void
     {
         Schema::create('ingredient_stocks', function (Blueprint $t) {

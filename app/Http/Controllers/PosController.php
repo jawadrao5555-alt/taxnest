@@ -51,8 +51,11 @@ class PosController extends Controller
         $primary = $request->header('X-NestPOS-Head-Office') === '1'
             && $request->header('X-NestPOS-Counter-Resume') === '1'
             && $request->header('X-NestPOS-Device-Uid', '') !== '';
-        $branch = $primary ? $context->getActiveBranchId() : $context->stampBranchId();
-        if ($primary && ($branch < 0 || ($selection !== null && (string) $selection !== (string) $branch))) {
+        // A new-row fallback is not authority for a disconnected writer.
+        // Validate the original selection even if context auto-selects another outlet.
+        $enrolling = $request->header('X-NestPOS-Device-Uid', '') !== '';
+        $branch = $enrolling ? $context->getActiveBranchId() : $context->stampBranchId();
+        if ($enrolling && ($branch < 0 || ($selection !== null && (string) $selection !== (string) $branch))) {
             return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
         }
         if (!$branch) {

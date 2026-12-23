@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test');
-const { counterAdmission } = require('../src/local-core/counter-admission');
+const { counterAdmission, counterSummary } = require('../src/local-core/counter-admission');
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -173,14 +173,14 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     await opened;
     assert.equal(pos.showTablePicker,true);
     assert.match(pos.tableStatusErrorMessage(),/POS 1 not ready/);
-    assert.equal(pos.connectionLabel,'Offline · POS 1 not ready');
+    assert.equal(pos.connectionLabel,'Action Required · POS 1 not ready');
     await pos.selectTable(pos.tablePickerFlat()[0]);
     assert.ok(!pos.selectedTable);
     assert.equal(engine.eventStore.pending(10).length,0);
     counterWindow.nestposDesktop.localCore.admission=admit;
     pos.setOrderType('dine_in');
     await opened;
-    assert.equal(pos.connectionLabel,'Offline · Shop PC');
+    assert.equal(pos.connectionLabel,'Offline Ready');
     assert.equal(pos.tablePickerFlat()[0].status,'available');
     const available=pos.tablePickerFlat()[0];
     await Promise.all([pos.selectTable(available),pos.selectTable(available)]);
@@ -193,6 +193,27 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     pos.discountValue=pos.discountAmount;
     pos.discountType='amount';
     pos.totalAmount=100-pos.discountAmount;
+    // Authority expires after selection while the LAN is still up. A background
+    // probe cannot erase the cart or override a newer admission decision.
+    let resolveProbe;
+    counterWindow.nestposDesktop.localCore.admission=()=>new Promise(r=>{ resolveProbe=r; });
+    const staleProbe=pos._counterAdmission('order.settle',null,true);
+    counterWindow.nestposDesktop.localCore.admission=req=>counterSummary(scope,{...lease,expires_at:new Date(0).toISOString()},engine.snapshot(),req,engine.eventStore);
+    await pos.holdOrder();
+    resolveProbe({selected:true,ready:true,summary:{pending:9}});
+    await staleProbe;
+    assert.equal(pos.counterReady,false);
+    assert.equal(pos.counterSummary,null);
+    assert.equal(pos.cart[0].quantity,2);
+    assert.equal(pos.selectedTable.id,4);
+    assert.equal(engine.eventStore.pending(10).length,0);
+    assert.ok(!pos.submitting);
+    pos.lastHoldTime=0;
+    counterWindow.nestposDesktop.localCore.admission=req=>counterSummary(scope,lease,engine.snapshot(),req,engine.eventStore);
+    await pos._counterAdmission('order.settle',null,true);
+    assert.equal(pos.counterSummary.pending,0);
+    assert.equal(pos.connectionLabel,'Offline Ready');
+    counterWindow.nestposDesktop.localCore.admission=admit;
     if(reporting){
         assert.equal(await pos.holdOrder(),null);
         assert.equal(pos.cart.length,1);

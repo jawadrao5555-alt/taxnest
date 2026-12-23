@@ -4831,7 +4831,7 @@ window.addEventListener('popstate', function() {
             </div>
         </div>
     </div>
-@include('pos.partials.offline-queue-modal')
+@include('pos.partials.offline-queue-modal', ['showCounterHealth' => true])
 </div>
 
 @php
@@ -5583,6 +5583,8 @@ function restaurantPos() {
         cloudGeneration: 0,
         cloudSessionBlocked: false,
         counterReady: null,
+        counterSummary: null,
+        _counterProbe: 0,
         get syncStatus() {
             if (this.cloudReachable === false || this.queueStatus === 'offline') return 'offline';
             if (this.cloudReachable !== true || this.queueStatus === 'syncing') return 'syncing';
@@ -5592,8 +5594,9 @@ function restaurantPos() {
             const label = this.cloudSessionBlocked ? 'Cloud sign-in required'
                 : this.syncStatus === 'online' ? window.TXT.online
                 : this.syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline;
-            if (this.counterReady === false) return label + ' · POS 1 not ready';
-            return this.counterReady === true && this.syncStatus === 'offline' ? label + ' · Shop PC' : label;
+            if (this.counterReady === false) return 'Action Required · POS 1 not ready';
+            if (this.counterSummary?.rejected || this.counterSummary?.uncertain || this.counterSummary?.failed) return 'Action Required';
+            return this.counterReady === true && this.syncStatus === 'offline' && !this.cloudSessionBlocked ? 'Offline Ready' : label;
         },
         _syncTimer: null,
         _autoSyncBusy: false,
@@ -6385,7 +6388,10 @@ function restaurantPos() {
             this._mergeQueuedCustomers();
             this.syncOfflineBills();
             this._autoSyncTick();
-            this._syncTimer = setInterval(() => this._autoSyncTick(), 30000);
+            // Probe the enrolled counter independently of even a permanently stalled cloud request.
+            const probe = () => { void this._counterAdmission('order.settle', null, true); };
+            probe();
+            this._syncTimer = setInterval(() => { probe(); this._autoSyncTick(); }, 30000);
             // Coming back to the tab = instant badge reconcile (background cron /
             // Desktop Agent may have synced bills while the tab slept).
             document.addEventListener('visibilitychange', () => {
@@ -6664,6 +6670,7 @@ function restaurantPos() {
             return days + ' ' + window.TXT.offq_unit_day + (remH ? ' ' + remH + ' ' + window.TXT.offq_unit_hour : '');
         },
         async openOfflineQueue() {
+            void this._counterAdmission('order.settle', null, true);
             try {
                 this.offlineQueueList = (await this.idbAllMine())
                     .sort((a, b) => (a.queued_at || 0) - (b.queued_at || 0));
@@ -6887,22 +6894,28 @@ function restaurantPos() {
             this.clearCart();
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
-        async _counterAdmission(action, businessDate) {
+        async _counterAdmission(action, businessDate, summary = false) {
+            const probe = this._counterProbe = (this._counterProbe || 0) + 1;
             const admission = window.nestposDesktop?.localCore?.admission;
             if (typeof admission !== 'function') return null;
             try {
                 const result = await admission({
-                    action, company_id:String(this._offlineCompanyId), branch_id:String(this._localCoreBranchId),
+                    action, summary, company_id:String(this._offlineCompanyId), branch_id:String(this._localCoreBranchId),
                     user_id:String(this._localCoreUserId), pra_reporting_enabled:!!this.praEnabled,
                     business_date:businessDate || this.bizToday || new Date().toISOString().slice(0, 10),
                 });
-                if (result?.selected === false) { this.counterReady = null; return null; }
+                if (summary && probe !== this._counterProbe) return;
+                if (result?.selected === false) { this.counterSummary = null; this.counterReady = null; return null; }
                 if (result?.selected === true && result.ready === true && this.offlineAllowed) {
+                    if (summary) this.counterSummary = result.summary || null;
                     this.counterReady = true;
                     return true;
                 }
             } catch (_) {}
+            if (summary && probe !== this._counterProbe) return;
+            this.counterSummary = null;
             this.counterReady = false;
+            if (summary) return false;
             this.showToast('Shop PC unavailable or authorization expired. Check Local Core and sign in again before continuing.', 'error');
             return false;
         },

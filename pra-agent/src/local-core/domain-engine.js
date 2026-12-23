@@ -458,12 +458,30 @@ class LocalCoreDomain {
                 if (command === 'order.settle' && Object.prototype.hasOwnProperty.call(this.state.sales || {}, id)) {
                     next.sales[id] = clone(this.state.sales[id]);
                 }
-                // A held order's branch stock reservation and optional table
-                // claim are one projection. Until its event is ACKed, a cloud
-                // refresh must preserve all three rather than only the order.
-                if (['order.hold', 'order.cancel'].includes(command)) {
-                    next.stock = clone(this.state.stock);
-                    next.tables = clone(this.state.tables);
+                // Keep only this pending hold's reservations. Copying the whole
+                // old table map silently discarded unrelated new cloud claims.
+                if (['order.hold', 'order.cancel', 'order.settle'].includes(command)) {
+                    const order = next.orders[id];
+                    if (order && order.status === 'open') {
+                        delete order.reconciliation_required;
+                        const table = order.table_id;
+                        if (table && this.state.tables[table]?.order_id === id) {
+                            const remote = snapshot.payload.tables?.[table];
+                            if (remote && String(remote.order_id) !== id) order.reconciliation_required = 'table';
+                            next.tables[table] = clone(this.state.tables[table]);
+                        }
+                    }
+                    for (const part of order?.reserved_consumptions || []) {
+                        const key = part.stock_id;
+                        const local = this.state.stock[key];
+                        const remote = snapshot.payload.stock?.[key];
+                        const qty = value => Number(value?.quantity ?? value?.current_stock ?? value);
+                        // A refresh may lower available stock but cannot release
+                        // a reservation or resurrect a missing ingredient.
+                        if (remote == null || !Number.isFinite(qty(remote)) || qty(remote) < qty(local)) {
+                            if (order.status === 'open') order.reconciliation_required = 'stock';
+                        } else if (local != null) next.stock[key] = clone(local);
+                    }
                 }
                 if (command && (command.startsWith('cash.') || command === 'refund.record')) {
                     next.cash_days = clone(this.state.cash_days);
@@ -606,7 +624,7 @@ class LocalCoreDomain {
             }
             const ingredient = findEntity('ingredients', key);
             if (!ingredient) fail('ingredient_not_found', 'consumption ingredient is not in catalog');
-            if (ingredient.active === false || ingredient.is_active === false || ingredient.deleted_at) {
+            if ([false, 0, '0'].includes(ingredient.active) || [false, 0, '0'].includes(ingredient.is_active) || ingredient.deleted_at) {
                 fail('ingredient_unavailable', 'consumption ingredient is unavailable');
             }
             validateRevision(part.ingredient_revision == null ? part.stock_revision : part.ingredient_revision,
@@ -631,6 +649,7 @@ class LocalCoreDomain {
         const getOrder = () => {
             const order = s.orders[c.aggregate_id];
             if (!order) fail('not_found', 'order does not exist');
+            if (order.reconciliation_required) fail('reconciliation_required', 'Conflicting shop and cloud records. Reconcile this order before continuing.');
             if (order.status !== 'open') fail('order_closed', 'order is immutable after settlement or cancellation');
             return order;
         };
@@ -656,6 +675,14 @@ class LocalCoreDomain {
             cents(snapshot.totals.subtotal_cents == null ? snapshot.totals.total_cents : snapshot.totals.subtotal_cents, 'subtotal');
             cents(snapshot.totals.tax_cents || 0, 'tax');
             cents(snapshot.totals.discount_cents || 0, 'discount');
+            if (s.settings?.session_identity && snapshot.customer_ref?.id != null) {
+                const customer = s.customers[String(snapshot.customer_ref.id)];
+                if (!customer || String(customer.id) !== String(snapshot.customer_ref.id) || customer.deleted_at ||
+                    [false, 0, '0'].includes(customer.is_active) ||
+                    (snapshot.customer_ref.phone && customer.phone && String(snapshot.customer_ref.phone) !== String(customer.phone))) {
+                    fail('customer_conflict', 'Refresh the selected customer before holding this order.');
+                }
+            }
             validateRevision(snapshot.catalog_revision, s.catalog, 'catalog');
             const products = catalogEntities('products');
             if (!s.catalog || !products.length) fail('catalog_unavailable', 'a product catalog is required to hold an order');
@@ -675,8 +702,16 @@ class LocalCoreDomain {
                 calculatedSubtotal += line.unit_price_cents * line.quantity;
                 const product = findEntity('products', line.product_id);
                 if (!product) fail('product_not_found', 'order product is not in catalog');
-                if (product.active === false || product.is_active === false || product.deleted_at) {
+                if ([false, 0, '0'].includes(product.active) || [false, 0, '0'].includes(product.is_active) || product.deleted_at) {
                     fail('product_unavailable', 'order product is unavailable');
+                }
+                // Simple counter lines must match the authenticated catalog, even
+                // if a renderer supplies no revision. Never reprice a held sale.
+                if (s.settings?.session_identity && (line.item_type || line.type) === 'product' && product.price != null) {
+                    const price = Number(product.price);
+                    if (!Number.isFinite(price) || price < 0 || Math.round(price * 100) !== line.unit_price_cents) {
+                        fail('product_price_changed', 'Price changed. Refresh this item before holding the order.');
+                    }
                 }
                 validateRevision(line.product_revision, product, 'product');
                 validateRecipe(product, line.recipe_snapshot, line.recipe_revision);
@@ -688,7 +723,7 @@ class LocalCoreDomain {
                     }
                     const componentProduct = findEntity('products', component.product_id);
                     if (!componentProduct) fail('product_not_found', 'deal component product is not in catalog');
-                    if (componentProduct.active === false || componentProduct.is_active === false ||
+                    if ([false, 0, '0'].includes(componentProduct.active) || [false, 0, '0'].includes(componentProduct.is_active) ||
                         componentProduct.deleted_at) fail('product_unavailable', 'deal component product is unavailable');
                     validateRevision(component.product_revision, componentProduct, 'deal product');
                     validateRecipe(componentProduct, component.recipe_snapshot || [], component.recipe_revision);
@@ -722,7 +757,7 @@ class LocalCoreDomain {
                 const tableCatalog = catalogEntities('tables');
                 const table = findEntity('tables', tableId);
                 if (!tableCatalog.length || !table) fail('table_not_found', 'table is not in catalog');
-                if (table.active === false || table.is_active === false || table.deleted_at) {
+                if ([false, 0, '0'].includes(table.active) || [false, 0, '0'].includes(table.is_active) || table.deleted_at) {
                     fail('table_unavailable', 'table is unavailable');
                 }
                 validateRevision(snapshot.table_revision, table, 'table');
@@ -920,7 +955,7 @@ class LocalCoreDomain {
         case 'cash.close': {
             const day = s.cash_days[p.business_date]; if (!day) fail('not_found', 'cash day does not exist');
             if (day.closed) fail('business_day_closed', 'business date is already closed');
-            if (Object.values(s.orders).some((o) => o.business_date === p.business_date && o.status === 'open')) fail('open_orders', 'business date has open orders');
+            if (Object.values(s.orders).some((o) => o.business_date === p.business_date && ['open','held','preparing','ready'].includes(o.status))) fail('open_orders', 'business date has open orders');
             day.closed = true; day.closed_at_ms = c.at_ms; day.counted_cents = cents(p.counted_cents, 'counted');
             return day;
         }

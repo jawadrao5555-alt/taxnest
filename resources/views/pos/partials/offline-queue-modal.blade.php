@@ -50,6 +50,23 @@
             </button>
         </div>
 
+        @if($showCounterHealth ?? false)
+        <section x-show="counterReady != null" x-cloak class="mx-5 mt-3 text-xs" aria-live="polite">
+            <strong x-text="connectionLabel"></strong>
+            <div x-text="'Cloud · ' + (cloudSessionBlocked ? 'Sign in required' : syncStatus)"></div>
+            <div x-show="counterReady === false">Check POS 1 and its authorization. Keep your cart here.</div>
+            <template x-if="counterSummary">
+                <div>
+                    <div x-text="'POS 1 authorized until ' + new Date(counterSummary.expires).toLocaleString()"></div>
+                    <div x-text="'Shop sync · pending ' + counterSummary.pending + ' · rejected ' + counterSummary.rejected"></div>
+                    <div x-text="'Kitchen · queued ' + counterSummary.queued + ' · failed ' + counterSummary.failed + ' · unconfirmed ' + counterSummary.uncertain"></div>
+                    <div x-show="counterSummary.uncertain">Check the kitchen before reprinting.</div>
+                </div>
+            </template>
+            <div x-show="praEnabled" x-text="'PRA · ' + (cloudReachable === true ? failedBills.length + ' known failures' : 'status unavailable') + ' · Local save does not confirm submission.'"></div>
+        </section>
+        @endif
+
         {{-- Session-expired notice: the drain stopped on a 401/419, so the bills
              are safe but nothing will move until the cashier logs in again. --}}
         <div x-show="offlineNeedsLogin" x-cloak

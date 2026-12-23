@@ -27,4 +27,24 @@ function counterAdmission(scope, lease, snapshot, request, now = Date.now()) {
     if (request.business_date && snapshot.cash_days?.[request.business_date]?.closed) return blocked;
     return {selected:true, ready:true};
 }
-module.exports = {counterAdmission};
+// Never surface the journal, names, event IDs, credentials or another outlet's counts.
+function counterSummary(scope, lease, snapshot, request, store, now = Date.now()) {
+    const admission = counterAdmission(scope, lease, snapshot, request, now);
+    if (!admission.ready) return admission;
+    if (store.readOnly || store.storageFull) return {selected:true,ready:false};
+    const summary = { pending:0, rejected:0, uncertain:0, failed:0, queued:0,
+        expires:Date.parse(lease.expires_at) };
+    for (const [id, row] of store.outbox) {
+        if (!['queued','rejected'].includes(row.state)) continue;
+        const event = store.events.get(id);
+        if (!event || !['company_id','branch_id'].every(k=>String(event.scope?.[k])===String(scope[k]))) continue;
+        summary[row.state === 'queued' ? 'pending' : 'rejected']++;
+    }
+    for (const job of Object.values(snapshot.print_queue || {})) {
+        if (!job.local_only || job.kind !== 'kot') continue;
+        if (job.status === 'claimed' && job.print_phase === 'transport_started') summary.uncertain++;
+        else if (job.status === 'queued') summary[job.last_error ? 'failed' : 'queued']++;
+    }
+    return {...admission, summary};
+}
+module.exports = {counterAdmission, counterSummary};

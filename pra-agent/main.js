@@ -766,9 +766,16 @@ function scheduleCoreSync(delay) {
             leaseProvider: () => trustedPosScope && trustedPosScope.lease,
             heartbeatProvider: () => lastPositiveCoreHeartbeat,
             request: async (query) => {
+              const owner = trustedPosScope;
+              const stillCurrent = () => owner && owner === trustedPosScope && runtime === coreRuntime && domain === runtime.domain;
+              if (!stillCurrent()) throw new Error('snapshot_scope_changed');
               const response = await axios.post(String(config.serverUrl || '').replace(/\/+$/, '') + '/v2/snapshot', query, {
                 headers: { Authorization: 'Bearer ' + config.apiKey }, timeout: 30000,
+              }).catch(error => {
+                if (stillCurrent() && [401,403,419].includes(error.response?.status)) clearTrustedPosScope();
+                throw error;
               });
+              if (!stillCurrent()) throw new Error('snapshot_scope_changed');
               return response.data;
             },
           });
@@ -1838,7 +1845,9 @@ function primaryAdmission(event, request) {
   if (isSecondaryPosPrintSender(event) || !getPosSettings().offlineMode) return {selected:false};
   try {
     const domain = ownedCoreDomain(event);
-    if (!domain || coreRuntime.store.readOnly) return {selected:true, ready:false};
+    if (!domain || coreRuntime.store.readOnly || coreRuntime.store.storageFull) return {selected:true, ready:false};
+    if (request?.summary === true) return require('./src/local-core/counter-admission').counterSummary(
+      currentCoreLanScope(), trustedPosScope.lease, domain.snapshot(), request, coreRuntime.store);
     return require('./src/local-core/counter-admission').counterAdmission(
       currentCoreLanScope(), trustedPosScope.lease, domain.snapshot(), request);
   } catch (_) { return {selected:true, ready:false}; }

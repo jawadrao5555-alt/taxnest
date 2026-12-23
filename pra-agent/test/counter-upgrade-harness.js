@@ -6,7 +6,9 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const base = '58db4fcec5be02d22b1e8086d04526009518c12f';
-const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pra-rollover-'));
+// On Windows the child process may retain module and journal handles until exit.
+// The Node launcher owns both Chromium's profile and all child test files.
+const temp = fs.mkdtempSync(path.join(process.versions.electron ? process.argv[3] : require('node:os').tmpdir(), 'pra-rollover-'));
 const candidate = path.resolve(process.argv[2]);
 const packaged = !!process.versions.electron;
 const app = packaged ? require('electron').app : null;
@@ -92,8 +94,8 @@ async function check() {
 }
 check().then(()=>finish(0),e=>{console.error(e);finish(1);});
 function finish(code) {
+    if (app) return app.exit(code);
     try { fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:150}); }
     catch (e) { console.error(e); code=1; }
-    if (app) app.exit(code);
-    else process.exitCode=code;
+    process.exitCode=code;
 }

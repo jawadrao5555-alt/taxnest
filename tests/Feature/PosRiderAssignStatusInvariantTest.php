@@ -220,6 +220,46 @@ class PosRiderAssignStatusInvariantTest extends TestCase
 
     // ── 1. assign: fiscal identity unchanged, only rider_id/delivery_status ─
 
+    public function test_disconnected_choice_rechecks_exact_final_bill_and_recovers_one_assignment_without_paper(): void
+    {
+        $this->actAs();
+        Schema::table('pos_transactions', fn (Blueprint $t) => $t->date('business_date')->nullable());
+        $day = \App\Services\PosBusinessDay::current(self::COMPANY);
+        $bill = $this->makeBill(null, ['business_date' => $day, 'total_amount' => 500]);
+        $other = $this->makeBill(null, ['business_date' => $day, 'total_amount' => 500]);
+        $rider = $this->makeRider();
+        $ticket = \App\Services\PosRiderAssignmentTicket::issue(\App\Models\PosTransaction::findOrFail($bill), $day);
+        $this->assertNotNull($ticket);
+        $payload = ['rider_id' => $rider, 'assignment_ticket' => $ticket, 'expected_rider_id' => null,
+            'assignment_revision' => null, 'print_receipt' => true];
+        $send = function ($id, $input) {
+            $request = Request::create('/pos/deliveries/'.$id.'/assign', 'POST', $input, [], [], ['HTTP_ACCEPT' => 'application/json']);
+            $request->setLaravelSession(app('session.store'));
+            return $this->controller()->assign($request, $id);
+        };
+        $expired = \App\Services\PosRiderAssignmentTicket::issue(\App\Models\PosTransaction::findOrFail($bill), $day, now()->timestamp-43200);
+        $this->assertSame(422, $send($bill, ['assignment_ticket'=>$expired]+$payload)->getStatusCode());
+        $this->assertSame(422, $send($other, $payload)->getStatusCode());
+        $this->assertNull($this->tx($other)->rider_id);
+        DB::table('pos_transactions')->where('id', $bill)->update(['total_amount' => 501]);
+        $this->assertSame(422, $send($bill, $payload)->getStatusCode());
+        DB::table('pos_transactions')->where('id', $bill)->update(['total_amount' => 500]);
+        $this->assertTrue($send($bill, $payload)->getData(true)['print_receipt']);
+        $saved = $this->tx($bill);
+        $this->assertSame($rider, (int) $saved->rider_id);
+        $this->assertNotEmpty($saved->rider_assignment_revision);
+        $this->assertSame(422, $send($bill, ['rider_id' => $this->makeRider()] + $payload)->getStatusCode());
+        $replay = $send($bill, $payload)->getData(true);
+        $this->assertTrue($replay['recovered']);
+        $this->assertFalse($replay['print_receipt']);
+        $this->assertEquals($saved, $this->tx($bill));
+        $this->assertSame(200, $send($bill, ['rider_id'=>null,'expected_rider_id'=>$rider,
+            'assignment_revision'=>$saved->rider_assignment_revision])->getStatusCode());
+        $this->assertSame(422, $send($bill, $payload)->getStatusCode());
+        $this->assertNull($this->tx($bill)->rider_id);
+        $this->assertNull($this->tx($bill)->rider_settlement_id);
+    }
+
     public function test_large_json_assignment_keeps_exact_selection_and_leaves_cash_open(): void
     {
         $this->actAs();

@@ -3143,6 +3143,16 @@ window.addEventListener('popstate', function() {
                 </div>
             </div>
             <div class="flex-1 overflow-y-auto">
+                <div x-init="restoreRiderChoices()" aria-live="polite" class="text-xs">
+                    <template x-for="choice in riderChoices" :key="choice.id">
+                        <div class="flex flex-wrap items-center gap-2 p-2 bg-amber-100 text-amber-950">
+                            <span x-text="'Bill ID '+choice.id+' · Rider '+(deliveryRiders.find(r=>Number(r.id)===choice.rider)?.name || '#'+choice.rider)+' · Choice pending. Check before dispatch or collection.'"></span>
+                            <button type="button" class="rounded bg-slate-800 text-white px-2 py-1" :disabled="!!riderAssignBusyId || !canAssignRider"
+                                    @click="resumeRiderChoice(choice)">Check and assign online</button>
+                            <button type="button" class="underline" :disabled="!!riderAssignBusyId" @click="discardRiderChoice(choice)">Clear after review</button>
+                        </div>
+                    </template>
+                </div>
                 <div class="flex flex-wrap gap-3 p-3 text-xs" aria-live="polite">
                         <button type="button" x-show="deliveryRefreshFailed" x-cloak :disabled="localBillsLoading" @click="loadLocalBills()" class="font-bold text-red-700 dark:text-red-300 underline">{{ __('pos.delivery_board_load_failed') }} {{ __('pos.ti_refresh_list') }}</button>
                     <button type="button" x-show="deliveryBefore && finalDeliveryBills.length < 2000" :disabled="localBillsLoading || !!riderAssignBusyId"
@@ -5494,6 +5504,7 @@ function restaurantPos() {
         deliveryRiders: [],
         canAssignRider: false,
         riderAssignBusyId: null,
+        riderChoices: [],
         bulkDeliveryIds: [],
         bulkDeliveryRider: '',
         localBillsRequestId: 0,
@@ -14097,7 +14108,7 @@ function restaurantPos() {
         // koi naya path nahi). Success = list refresh (bill assigned-section
         // mein chala jata hai, khata rider_id follow karta hai).
         canBulkAssign(bill) {
-            return !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
+            return !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
         deliveryCashReason(bill) {
@@ -14202,11 +14213,69 @@ function restaurantPos() {
                 this.riderAssignBusyId = null;
             }
         },
-        async assignRider(bill, riderId) {
+        riderChoicePrefix() {
+            return ['tn-rider-v1',this._offlineCompanyId,this._localCoreBranchId,this._localCoreUserId,''].join(':');
+        },
+        restoreRiderChoices() {
+            const prefix = this.riderChoicePrefix();
+            const pending = [];
+            try {
+                for (let i=0; i<localStorage.length; i++) {
+                    const key=localStorage.key(i);
+                    if (!key?.startsWith(prefix)) continue;
+                    const c=JSON.parse(localStorage.getItem(key));
+                    if (Number.isSafeInteger(c?.id) && c.id>0 && Number.isSafeInteger(c.rider) && c.rider>0 &&
+                        key===prefix+c.id && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)) pending.push(c);
+                }
+                this.riderChoices=pending;
+            } catch (_) { return false; }
+            return true;
+        },
+        forgetRiderChoice(choice) {
+            try {
+                const key=this.riderChoicePrefix()+choice.id;
+                const current=JSON.parse(localStorage.getItem(key));
+                if (current?.ticket===choice.ticket && current.rider===choice.rider) localStorage.removeItem(key);
+                this.restoreRiderChoices();
+            } catch (_) { this.showToast('Check the original assignment before dispatch.', 'warning'); }
+        },
+        discardRiderChoice(choice) {
+            if (window.confirm('Checked this delivery with the counter? Clear this local reminder only. This will not cancel any server assignment.')) this.forgetRiderChoice(choice);
+        },
+        async resumeRiderChoice(choice) {
+            if (!this.canAssignRider || this.riderAssignBusyId || !this.restoreRiderChoices() ||
+                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) return;
+            await this.assignRider({id:choice.id,is_final:true,assignment_ticket:choice.ticket,
+                assignment_revision:choice.revision},choice.rider,true);
+        },
+        async assignRider(bill, riderId, recovering=false) {
             if (!bill || !riderId || this.riderAssignBusyId) return;
             if (bill.rider_id && Number(bill.rider_id) !== Number(riderId)
                 && !window.confirm(@json(__('pos.rider_word')) + ': ' + (bill.rider_name || '') + ' → '
                     + ((this.deliveryRiders.find(r => Number(r.id) === Number(riderId)) || {}).name || '') + '?')) return;
+            let choice=null;
+            if (!recovering && this.riderChoices?.some(c=>c.id===Number(bill.id))) {
+                this.showToast('Check the pending rider choice first.', 'warning');
+                return;
+            }
+            if (bill.assignment_ticket && !bill.rider_id && bill.is_final) {
+                choice={id:Number(bill.id),rider:Number(riderId),ticket:bill.assignment_ticket,revision:bill.assignment_revision||null};
+                try {
+                    const key=this.riderChoicePrefix()+choice.id;
+                    if (!recovering && !localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(choice));
+                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) {
+                        this.showToast('Check the saved rider choice first.', 'warning');
+                        return;
+                    }
+                } catch (_) {
+                    this.showToast('Could not save the rider choice. Check device storage.', 'error');
+                    return;
+                }
+                if (navigator.onLine===false) {
+                    this.showToast('Choice saved here. Confirm online before dispatch or collection.', 'warning');
+                    return;
+                }
+            }
             this.riderAssignBusyId = bill.id;
             try {
                 const res = await this.fetchWithTimeout('{{ url('/pos/deliveries') }}/' + bill.id + '/assign', {
@@ -14219,13 +14288,16 @@ function restaurantPos() {
                         rider_id: riderId,
                         expected_rider_id: bill.rider_id || null,
                         assignment_revision: bill.assignment_revision || null,
-                        print_receipt: !!(bill.is_final && this.deliveryPrintReceipt)
+                        ...(choice ? {assignment_ticket:choice.ticket} : {}),
+                        print_receipt: !!(!recovering && bill.is_final && this.deliveryPrintReceipt)
                     }),
                 });
                 const data = await res.json().catch(() => null);
-                if (res.ok && data && data.success) {
-                    this.showToast(@json(__('pos.rider_assign_ok')), 'success');
-                    if (data.print_receipt) this.printAssignedDeliveryReceipt(bill);
+                if (res.ok && data && data.success && (!choice || Number(data.rider_id)===choice.rider)) {
+                    if (choice) this.forgetRiderChoice(choice);
+                    if (data.recovered) this.showToast('Assignment already recorded. Check current delivery status before dispatch.', 'warning');
+                    else this.showToast(@json(__('pos.rider_assign_ok')), 'success');
+                    if (!recovering && !data.recovered && data.print_receipt) this.printAssignedDeliveryReceipt(bill);
                 } else if (res.status >= 500 || !data) {
                     this.showToast('Assignment status unknown. Check the original delivery before trying again.', 'warning');
                 } else {

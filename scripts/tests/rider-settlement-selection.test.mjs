@@ -35,7 +35,7 @@ function deliveryCounter(send) {
     showToast: message => stats.messages.push(message), _newPrintAttemptUuid: () => 'attempt-one',
     _printViaIframe: () => stats.copies++, loadLocalBills: async () => stats.refresh++,
   };
-  for (const name of ['assignRider', 'printAssignedDeliveryReceipt', 'trySilentPrint', '_trySilentPrintInner', 'fetchWithTimeout']) {
+  for (const name of ['riderChoicePrefix','restoreRiderChoices','forgetRiderChoice','resumeRiderChoice','assignRider', 'printAssignedDeliveryReceipt', 'trySilentPrint', '_trySilentPrintInner', 'fetchWithTimeout']) {
     const start = cashierSource.search(new RegExp('^        (?:async )?' + name + '\\(','m'));
     assert.ok(start >= 0, name);
     const method = cashierSource.slice(start, cashierSource.indexOf('\n        },', start) + 11)
@@ -84,4 +84,44 @@ test('assigned receipt distinguishes known refusal, success and no connection', 
     assert.equal(stats.local, 0);
     if (!status) assert.match(stats.messages[0], /not sent/);
   }
+});
+
+test('disconnected rider choice survives reload without automatic dispatch or second receipt', async () => {
+  const saved = new Map();
+  const storage = {get length(){return saved.size}, key:i=>[...saved.keys()][i],
+    getItem:k=>saved.get(k)??null, setItem:(k,v)=>saved.set(k,v), removeItem:k=>saved.delete(k)};
+  const open = (operator,send) => {
+    const {cashier,ctx,stats}=deliveryCounter(send);
+    ctx.localStorage=storage;
+    Object.assign(cashier,{_offlineCompanyId:2,_localCoreBranchId:1,_localCoreUserId:operator,canAssignRider:true});
+    cashier.restoreRiderChoices();
+    return {cashier,ctx,stats};
+  };
+  const bill={id:14,is_final:true,assignment_ticket:'1234567890.'+'a'.repeat(64),customer_name:'private',delivery_address:'private'};
+  const first=open(7,()=>assert.fail('offline'));
+  first.ctx.navigator.onLine=false;
+  await first.cashier.assignRider(bill,'5');
+  await first.cashier.assignRider(bill,'6');
+  assert.equal(first.stats.requests.length,0);
+  assert.equal(saved.size,1);
+  assert.equal([...saved.values()][0].includes('private'),false);
+  assert.equal(open(8).cashier.riderChoices.length,0);
+  const lost=open(7,()=>{throw Error('lost reply')});
+  assert.equal(lost.stats.requests.length,0);
+  const original=lost.cashier.riderChoices[0];
+  assert.equal(original.rider,5);
+  await lost.cashier.resumeRiderChoice(original);
+  assert.equal(saved.size,1);
+  const stale=open(7,()=>({ok:false,status:422,json:async()=>({message:'conflict'})}));
+  await stale.cashier.resumeRiderChoice(original);
+  assert.equal(saved.size,1);
+  const back=open(7,()=>({ok:true,status:200,json:async()=>({success:true,rider_id:5,recovered:true,print_receipt:true})}));
+  await back.cashier.resumeRiderChoice(original);
+  await back.cashier.resumeRiderChoice(original);
+  assert.equal(back.stats.requests.length,1);
+  assert.deepEqual(back.stats.requests,lost.stats.requests);
+  assert.equal(back.stats.requests[0].print_receipt,false);
+  assert.equal(back.stats.requests[0].assignment_ticket,bill.assignment_ticket);
+  assert.equal(saved.size,0);
+  assert.equal(back.stats.local+back.stats.copies,0);
 });

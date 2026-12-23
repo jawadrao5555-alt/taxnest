@@ -299,6 +299,41 @@ class PosPopupNullRiderDeliveryTest extends TestCase
         return collect($data['final_deliveries']);
     }
 
+    public function test_cashier_recovers_exact_pending_assignment_on_the_original_final_only(): void
+    {
+        Schema::table('pos_transactions', fn (Blueprint $t) => $t->uuid('rider_assignment_revision')->nullable());
+        DB::table('companies')->where('id', $this->companyId)->update([
+            'restaurant_mode' => true, 'feature_flags' => json_encode(['delivery'=>true,'customer_profile'=>true,'kitchen'=>true]),
+        ]);
+        \App\Services\PosFeatureService::flushGateCaches();
+        $day = \App\Services\PosBusinessDay::current($this->companyId);
+        $bill = $this->makeFinal(['business_date' => $day]);
+        $other = $this->makeFinal(['business_date' => $day, 'payment_method' => 'card']);
+        $rider = $this->makeRider();
+        $rows = $this->popupFinals();
+        $ticket = $rows->firstWhere('id', $bill->id)['assignment_ticket'];
+        $this->assertNotEmpty($ticket);
+        $this->assertNull($rows->firstWhere('id', $other->id)['assignment_ticket']);
+        $actor = auth('pos')->user();
+        $assign = function () use ($bill, $rider, $ticket) {
+            $request = Request::create('/pos/deliveries/'.$bill->id.'/assign', 'POST', [
+                'rider_id' => $rider, 'assignment_revision' => null,
+                'expected_rider_id' => null, 'assignment_ticket' => $ticket, 'print_receipt' => false,
+            ], [], [], ['HTTP_ACCEPT' => 'application/json']);
+            $request->setLaravelSession(app('session.store'));
+            return app(\App\Http\Controllers\PosRiderController::class)->assign($request, $bill->id);
+        };
+        $this->actingAs($this->makeAdmin(), 'pos');
+        $this->assertSame(422, $assign()->getStatusCode());
+        $this->assertNull($bill->fresh()->rider_id);
+        $this->actingAs($actor, 'pos');
+        $this->assertTrue($assign()->getData(true)['success']);
+        $after = $bill->fresh();
+        $this->assertSame($rider, (int) $after->rider_id);
+        $this->assertTrue($assign()->getData(true)['recovered']);
+        $this->assertSame($after->getRawOriginal(), $bill->fresh()->getRawOriginal());
+    }
+
     public function test_review_pages_cover_97_original_finals_without_duplicates_or_late_arrivals(): void
     {
         $this->actingAs($this->makeAdmin(), 'pos');

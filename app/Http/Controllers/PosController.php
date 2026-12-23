@@ -5731,7 +5731,10 @@ class PosController extends Controller
                 ->orderBy('id', 'desc')
                 ->when($request->filled('delivery_before'), fn ($q) => $q->where('id', '<', $request->integer('delivery_before')))
                 ->limit(51)
-                ->get(['id', 'invoice_number', 'customer_name', 'customer_phone', 'order_type', 'delivery_address', 'total_amount', 'payment_method', 'created_at', 'rider_id', 'rider_settlement_id', 'delivery_status',
+                ->get(['id', 'company_id', 'status',
+                    ...array_values(array_filter(['branch_id', 'is_archived', 'invoice_mode', 'pra_status', 'pra_invoice_number'],
+                        fn ($col) => \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', $col))),
+                    'invoice_number', 'customer_name', 'customer_phone', 'order_type', 'delivery_address', 'total_amount', 'payment_method', 'created_at', 'rider_id', 'rider_settlement_id', 'delivery_status',
                     ...($hasAssignmentRevision ? ['rider_assignment_revision'] : []),
                     ...(\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'delivery_credit_amount') ? ['delivery_credit_amount'] : []),
                        ...(\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'has_delivery_items') ? ['has_delivery_items', 'rider_collection_amount'] : []),
@@ -5895,6 +5898,8 @@ class PosController extends Controller
             return [
                 'id'               => $b->id,
                 'is_final'         => true,
+                'assignment_ticket' => $hasAssignmentRevision && $hasBizDate
+                    ? \App\Services\PosRiderAssignmentTicket::issue($b, $bizToday) : null,
                 'dashboard_unassigned' => $alertIds === null ? null : isset($alertIds[$b->id]),
                 'delivery_due_cents' => $b->payment_method === 'cash' && !$b->rider_settlement_id
                     ? (int) round(100 * \App\Models\PosRider::remainingAmount($b)) : 0,
@@ -6008,6 +6013,10 @@ class PosController extends Controller
                 })
                 ->values()
                 ->all();
+        }
+
+        if (!$canAssignRider) {
+            $finalData = $finalData->map(fn ($row) => array_diff_key($row, ['assignment_ticket' => true]));
         }
 
         return response()->json([

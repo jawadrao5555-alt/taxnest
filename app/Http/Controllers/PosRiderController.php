@@ -1159,6 +1159,28 @@ class PosRiderController extends Controller
             ? (string) $request->input('assignment_revision')
             : null;
 
+        $ticketRevision = null;
+        if ($request->has('assignment_ticket')) {
+            $ticket = $request->input('assignment_ticket');
+            $chosen = filter_var($request->input('rider_id'), FILTER_VALIDATE_INT);
+            if (!$this->streamScopeAllowsTxn($txn)) abort(403);
+            if (!$hasAssignmentRevision || !$expectsAssignmentRevision || !$request->expectsJson()
+                || !$request->has('expected_rider_id') || filled($request->input('expected_rider_id'))
+                || !is_string($ticket) || strlen($ticket) !== 75 || !$chosen || $chosen < 1) {
+                return $this->statusError($request, 'Refresh the original delivery before assigning.');
+            }
+            $ticketRevision = \App\Services\PosRiderAssignmentTicket::revision($txn, $chosen, $ticket);
+            // Recheck an interrupted ACK before stale-card handling. Never
+            // re-dispatch a rider, reset the clock, or repeat a receipt.
+            if ((int) $txn->rider_id === $chosen && hash_equals((string) $txn->rider_assignment_revision, $ticketRevision)) {
+                return response()->json(['success' => true, 'rider_id' => $chosen, 'recovered' => true,
+                    'delivery_status' => $txn->delivery_status, 'print_receipt' => false]);
+            }
+            if (!\App\Services\PosRiderAssignmentTicket::matches($txn, $ticket)) {
+                return $this->statusError($request, 'Delivery changed or expired. Reconcile the original bill.');
+            }
+        }
+
         // Sale-screen cards are long-lived and can be open on several tills.
         // When the caller supplies its observed rider, refuse to overwrite a
         // newer assignment made on another till. Page forms remain compatible.
@@ -1232,10 +1254,12 @@ class PosRiderController extends Controller
         }
         if ($hasAssignmentRevision) {
             if (!$riderId) {
-                $upd['rider_assignment_revision'] = null;
+                // Keep a version on removal too. A previous unassigned
+                // card cannot be used after an assign → unassign cycle.
+                $upd['rider_assignment_revision'] = (string) Str::uuid();
             } elseif ((int) $txn->rider_id !== (int) $riderId
                 || !$txn->rider_assignment_revision) {
-                $upd['rider_assignment_revision'] = (string) Str::uuid();
+                $upd['rider_assignment_revision'] = $ticketRevision ?? (string) Str::uuid();
             }
         }
         // CAS the write for JSON/mobile-panel callers. Besides preventing two

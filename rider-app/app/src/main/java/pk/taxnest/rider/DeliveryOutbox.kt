@@ -26,7 +26,7 @@ import org.json.JSONObject
  *   }
  *
  * Duplicate success is a normal 2xx response. Permanent assignment/validation
- * errors are removed. A rejected GPS fix stays for explicit rider review.
+ * errors with a payment are held for receipt review. A rejected GPS fix stays for explicit rider review.
  * gps_not_synced and network/server errors stay eligible for automatic retry.
  */
 object DeliveryOutbox {
@@ -55,6 +55,17 @@ object DeliveryOutbox {
         if (token == null || token != Prefs.token(c)) JSONArray()
         else load(c)?.pending(owner(token)) ?: JSONArray()
     }
+
+    fun stop(c: Context, token: String, entry: JSONObject) =
+        update(c, token) { it.stop(owner(token), entry) }
+
+    fun reviews(c: Context, token: String): JSONArray = synchronized(Prefs.sessionLock) {
+        if (token.isBlank() || token != Prefs.token(c)) JSONArray()
+        else load(c)?.reviews(owner(token)) ?: JSONArray()
+    }
+
+    fun confirmReview(c: Context, token: String, entry: JSONObject, proof: JSONObject) =
+        update(c, token) { it.confirmReview(owner(token), entry, proof) }
 
     fun rejectGps(c: Context, token: String, entry: JSONObject, reason: String) =
         update(c, token) { it.rejectGps(owner(token), entry, reason) }

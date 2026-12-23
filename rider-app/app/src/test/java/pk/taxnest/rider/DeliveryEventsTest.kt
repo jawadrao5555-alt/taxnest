@@ -32,6 +32,28 @@ class DeliveryEventsTest {
         assertEquals(1, restored.pending("22").length())
     }
 
+    @Test fun absentAssignmentDoesNotEraseCashOrCreditOrAuthorizeAnotherCollection() {
+        for (amount in listOf("500", "0")) {
+            val original = event("first", "r1", amount)
+            val events = DeliveryEvents(JSONArray())
+            assertTrue(events.insert("11", original))
+            events.reconcile("11", emptySet(), setOf("first"))
+            val restored = DeliveryEvents(JSONArray(events.rows.toString()))
+            assertEquals(0, restored.retryable("11").length())
+            assertEquals(0, restored.reviews("22").length())
+            assertEquals(amount, restored.reviews("11").getJSONObject(0).getString("received_amount"))
+            assertFalse(restored.insert("11", event("second", "r2", amount)))
+            assertFalse(restored.acknowledge("11", original))
+            val proof = JSONObject().put("client_event_id", "first").put("recorded", true)
+            assertFalse(restored.confirmReview("22", original, proof))
+            assertFalse(restored.confirmReview("11", event("first", "r1", "1"), proof))
+            assertFalse(restored.confirmReview("11", original, JSONObject().put("recorded", true)))
+            assertTrue(restored.confirmReview("11", original, proof))
+            assertFalse(restored.confirmReview("11", original, proof))
+            assertEquals(0, restored.reviews("11").length())
+        }
+    }
+
     @Test fun legacyEvidenceNeedsAnExactAssignmentBeforeUpload() {
         val old = DeliveryEvents(JSONArray().put(event("a", "rev", "500")))
         old.reconcile("wrong", setOf("10:next"), emptySet())

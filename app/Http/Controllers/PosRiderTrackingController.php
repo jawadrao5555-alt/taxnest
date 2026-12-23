@@ -618,6 +618,26 @@ class PosRiderTrackingController extends Controller
             'acknowledged_at' => array_values(array_unique($acknowledged))]);
     }
 
+    /** Exact, read-only receipt check. Never complete a delivery from this path. */
+    public function appCollectionReceipt(Request $request)
+    {
+        $rider = $this->riderFromToken($request);
+        $data = $request->validate([
+            'txn_id' => 'required|integer|min:1',
+            'client_event_id' => 'required|uuid',
+            'assignment_revision' => 'required|string|max:100',
+            'received_amount' => 'required|numeric|decimal:0,2|min:0|max:999999999999.99',
+        ]);
+        abort_unless(Schema::hasTable('pos_delivery_completions') && \App\Services\PosDeliveryAccount::ready(), 503);
+        $receipt = PosDeliveryCompletion::where('company_id', $rider->company_id)
+            ->where('rider_id', $rider->id)->where('transaction_id', $data['txn_id'])
+            ->where('client_event_id', $data['client_event_id'])->first();
+        abort_unless($receipt && hash_equals((string) $receipt->assignment_revision, $data['assignment_revision']), 409);
+        abort_unless(\App\Services\PosDeliveryAccount::assertReplay((int) $rider->company_id, (int) $data['txn_id'],
+            (int) $rider->id, (string) $data['received_amount']), 409);
+        return response()->json(['recorded' => true, 'client_event_id' => $data['client_event_id']])->header('Cache-Control', 'no-store');
+    }
+
     /** GET /api/rider-app/v1/me — app home screen summary. */
     public function appMe(Request $request)
     {

@@ -968,6 +968,20 @@ class RiderAppMarkDeliveredTest extends TestCase
         $original = ['received_amount' => '500.00', 'assignment_revision' => $this->assignmentRevisionFor($id)];
         $this->assertSame(200, $this->markDeliveredWithEvidence($id, $original)->status());
         $stamp = DB::table('pos_transactions')->find($id)->delivered_at;
+        $proof = ['txn_id' => $id, 'client_event_id' => '79bd560c-26c2-4f65-bbb2-24f85cc6e217'] + $original;
+        $verify = fn ($payload) => app(PosRiderTrackingController::class)->appCollectionReceipt(Request::create(
+            '/api/rider-app/v1/collection-receipt', 'POST', $payload, [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . self::TOKEN]
+        ));
+        foreach ([['txn_id' => $id + 1], ['received_amount' => '0'], ['assignment_revision' => 'stale'],
+            ['client_event_id' => (string) \Illuminate\Support\Str::uuid()]] as $wrong) {
+            try {
+                $verify($wrong + $proof);
+                $this->fail('Only the original assignment, event, transaction and amount can reconcile.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                $this->assertSame(409, $e->getStatusCode());
+            }
+        }
+        $this->assertSame(['recorded' => true, 'client_event_id' => $proof['client_event_id']], $verify($proof)->getData(true));
         foreach (['another-assignment', '', null] as $revision) {
             $wrong = $this->markDeliveredWithEvidence($id, ['assignment_revision' => $revision] + $original);
             $this->assertSame(409, $wrong->status());

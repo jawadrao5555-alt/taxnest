@@ -3237,6 +3237,7 @@ Route::prefix('api/rider-app/v1')->middleware(['throttle:120,1'])->withoutMiddle
     Route::post('/fcm-token', [\App\Http\Controllers\PosRiderTrackingController::class, 'appFcmToken'])->name('riderapp.fcmtoken');
     Route::post('/locations', [\App\Http\Controllers\PosRiderTrackingController::class, 'appLocations'])->name('riderapp.locations');
     Route::get('/me', [\App\Http\Controllers\PosRiderTrackingController::class, 'appMe'])->name('riderapp.me');
+    Route::post('/collection-receipt', [\App\Http\Controllers\PosRiderTrackingController::class, 'appCollectionReceipt'])->name('riderapp.collection-receipt');
     Route::get('/deliveries/{txnId}/preview', [\App\Http\Controllers\RiderBillPreviewController::class, 'app'])->name('riderapp.preview');
     // Task #1160: rider marks his own bill delivered from the app (additive — old APKs unaffected).
     Route::post('/deliveries/{txnId}/delivered', [\App\Http\Controllers\PosRiderTrackingController::class, 'appMarkDelivered'])->name('riderapp.delivered');

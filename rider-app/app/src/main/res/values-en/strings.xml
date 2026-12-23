@@ -149,4 +149,9 @@
     <string name="delivery_cash_hint">Cash received (Rs)\nEnter the full amount or 0 for full credit.</string>
     <string name="delivery_cash_invalid">Enter the full delivery amount received, or 0 for full credit. Partial delivery payments are not supported.</string>
     <string name="delivery_collection_pending">New confirmation not saved. Check the pending collection and reconnect before trying again.</string>
+    <string name="collection_review">Check unconfirmed collections</string>
+    <string name="collection_entry">Bill #%1$d · Rs %2$s</string>
+    <string name="collection_instructions">Check the saved receipt online. If unconfirmed, reconcile with the counter. Do not collect again.</string>
+    <string name="collection_confirmed">Receipt confirmed</string>
+    <string name="collection_blocked">Collection needs review</string>
 </resources>

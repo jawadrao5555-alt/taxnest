@@ -12,10 +12,12 @@ internal class DeliveryEvents(val rows: JSONArray) {
     private fun owned(e: JSONObject, rider: String) =
         rider.isNotBlank() && e.optString("queue_rider") == rider
 
-    fun pending(rider: String): JSONArray = JSONArray(events().filter { owned(it, rider) })
+    private fun active(e: JSONObject, rider: String) = owned(e, rider) && !e.has("collection_review")
+    fun pending(rider: String): JSONArray = JSONArray(events().filter { active(it, rider) })
+    fun reviews(rider: String): JSONArray = JSONArray(events().filter { owned(it, rider) && it.has("collection_review") })
 
     fun retryable(rider: String): JSONArray =
-        JSONArray(events().filter { owned(it, rider) && !it.has("gps_rejection") })
+        JSONArray(events().filter { active(it, rider) && !it.has("gps_rejection") })
 
     companion object {
         private val gpsErrors = setOf("stale_gps", "bad_gps_time", "inaccurate_gps", "gps_mismatch", "too_far")
@@ -44,23 +46,42 @@ internal class DeliveryEvents(val rows: JSONArray) {
         for (old in events()) {
             if (old.has("queue_rider") && !owned(old, rider)) continue
             // Keep the first captured amount, GPS evidence and event UUID.
+            if (old.has("collection_review") && old.optInt("txn_id") == entry.optInt("txn_id")) return false
             if (identity(old) == identity(entry) || old.optString("client_event_id") == uuid) return false
         }
         rows.put(JSONObject(entry.toString()).put("queue_rider", rider))
         return true
     }
 
-    private fun indexOf(rider: String, entry: JSONObject): Int? {
+    private fun indexOf(rider: String, entry: JSONObject, review: Boolean = false): Int? {
         val uuid = entry.optString("client_event_id")
         if (uuid.isBlank()) return null
         return (0 until rows.length()).firstOrNull { i ->
             val old = rows.optJSONObject(i) ?: return@firstOrNull false
-            owned(old, rider) && identity(old) == identity(entry) && old.optString("client_event_id") == uuid
+            owned(old, rider) && old.has("collection_review") == review && identity(old) == identity(entry) && old.optString("client_event_id") == uuid
         }
     }
 
     fun acknowledge(rider: String, entry: JSONObject): Boolean {
         val index = indexOf(rider, entry) ?: return false
+        rows.remove(index)
+        return true
+    }
+
+    // A missing card or a permanent rejection isn't proof of a cash receipt.
+    // Preserve the original decision separately from automatic uploads.
+    fun stop(rider: String, entry: JSONObject): Boolean {
+        val index = indexOf(rider, entry) ?: return false
+        val old = rows.getJSONObject(index)
+        if (!old.isNull("received_amount")) old.put("collection_review", true) else rows.remove(index)
+        return true
+    }
+
+    fun confirmReview(rider: String, entry: JSONObject, proof: JSONObject): Boolean {
+        val index = indexOf(rider, entry, true) ?: return false
+        val old = rows.getJSONObject(index)
+        if (proof.opt("recorded") != true || proof.optString("client_event_id") != old.optString("client_event_id") ||
+            entry.opt("received_amount") != old.opt("received_amount")) return false
         rows.remove(index)
         return true
     }
@@ -107,7 +128,7 @@ internal class DeliveryEvents(val rows: JSONArray) {
             if (!e.has("queue_rider") && e.optString("assignment_revision").isNotBlank() &&
                 identity(e) in assignments) e.put("queue_rider", rider)
             if (owned(e, rider) && e.optString("client_event_id") in observed &&
-                identity(e) !in assignments) rows.remove(i)
+                identity(e) !in assignments) stop(rider, e)
         }
     }
 }

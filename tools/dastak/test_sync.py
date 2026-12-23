@@ -1,4 +1,5 @@
 """Test sync.py with a loopback HTTP server and disposable Dastak databases."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -25,9 +26,11 @@ class FakeHR(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.server.calls.append((self.path, self.headers.get('Authorization'), payload))
-        reply = {k: payload[k] for k in ('site', 'source_id', 'organization_id', 'linked_company_id')}
+        reply = {k: payload[k] for k in ('site', 'source_id', 'organization_id', 'linked_company_id', 'mapping_hash')}
         reply['accepted'] = [e['action_id'] for e in payload['events']]
         reply.update(self.server.override)
+        for key in self.server.omit:
+            reply.pop(key, None)
         if self.server.code == 0:
             return  # lost acknowledgement
         self.send_response(self.server.code)
@@ -58,6 +61,7 @@ class SyncTests(unittest.TestCase):
         self.save()
         self.server = HTTPServer(('127.0.0.1', 0), FakeHR)
         self.server.calls = []
+        self.server.omit = []
         self.server.override = {}
         self.server.code = 200
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
@@ -110,11 +114,68 @@ class SyncTests(unittest.TestCase):
         path, auth, body = self.server.calls[0]
         self.assertEqual(path, '/api/hr/dastak/v1/sync')
         self.assertEqual(auth, 'Bearer ' + self.secret)
-        self.assertEqual(set(body), {'organization_id', 'linked_company_id', 'source_id', 'site', 'events'})
+        self.assertEqual(set(body), {'organization_id', 'linked_company_id', 'source_id', 'site', 'mapping_hash', 'events'})
         self.assertEqual(body['events'][0], dict(action_id=1, person=1, code='RS-101', employee_id=801,
                                                 number='HR-0049', day=self.when, clock='09:00:00',
                                                 direction='IN', voided=False))
         self.assertNotIn('PRIVATE', json.dumps(body))
+
+    def test_numeric_mapping_order_and_utf8(self):
+        self.mapping['bindings'] = [
+            dict(person=10, code='RS-10', employee_id=810, number='HR/دس'),
+            dict(person=2, code='RS-02', employee_id=802, number='HR-2'),
+        ]
+        expected = '["2020-01-01","2099-12-31",[[2,"RS-02",802,"HR-2"],[10,"RS-10",810,"HR/دس"]]]'
+        self.assertEqual(sync.mapping_hash(self.mapping), hashlib.sha256(expected.encode('utf-8')).hexdigest())
+
+    def test_mismatched_roster_and_stale_receipt_retry(self):
+        self.mapping['until'] = '2098-12-31'
+        self.save()
+        self.run_once()
+        prior = self.server.calls[-1][2]['mapping_hash']
+        self.mapping['until'] = '2099-12-31'
+        self.mapping['bindings'].append(dict(person=2, code='RS-102', employee_id=802, number='HR-0050'))
+        self.save()
+        self.add(person=2)
+        self.server.code = 403
+        self.run_once(1)
+        self.assertNotEqual(prior, self.server.calls[-1][2]['mapping_hash'])
+        self.server.code = 200
+        self.server.override = {'mapping_hash': prior}
+        self.run_once(1)
+        self.server.override = {}
+        self.server.omit = ['mapping_hash']
+        self.run_once(1)
+        self.server.omit = []
+        self.run_once()
+        self.assertEqual(list(map(len, self.batches())), [0, 1, 1, 1, 1, 0])
+
+    def test_removed_link_and_opening_date_change_block_heartbeat(self):
+        self.mapping['bindings'].append(dict(person=2, code='RS-102', employee_id=802, number='HR-0050'))
+        self.save()
+        self.add(person=2)
+        self.run_once()
+        self.mapping['from'] = '2020-01-02'
+        self.save()
+        self.run_once(1)
+        self.mapping['from'] = '2020-01-01'
+        self.mapping['bindings'].pop()
+        self.save()
+        self.run_once(1)
+        self.assertEqual(list(map(len, self.batches())), [1, 0])
+
+    def test_company_receipt_requires_explicit_nullable_integer(self):
+        self.mapping['linked_company_id'] = None
+        self.save()
+        self.add()
+        self.server.omit = ['linked_company_id']
+        self.run_once(1)
+        self.server.omit = []
+        self.server.override = {'linked_company_id': False}
+        self.run_once(1)
+        self.server.override = {}
+        self.run_once()
+        self.assertEqual(list(map(len, self.batches())), [1, 1, 1, 0])
 
     def test_first_seen_void_and_late_void(self):
         self.add(2)

@@ -65,6 +65,20 @@ final class HrDastakProfile
         return $p;
     }
 
+    /** Digest the exact roster and date window shared with the office, independent of array order. */
+    public static function mappingHash(array $profile): string
+    {
+        $rows = [];
+        foreach ($profile['bindings'] as $b) {
+            $rows[$b['person']] = [$b['person'], $b['code'], $b['employee_id'], $b['number']];
+        }
+        ksort($rows, SORT_NUMERIC);
+        $bytes = json_encode([$profile['from'], $profile['until'], array_values($rows)],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+
+        return hash('sha256', $bytes);
+    }
+
     public function authenticates(?array $profile, string $header): bool
     {
         if (!$profile || !preg_match('/\ABearer ([a-f0-9]{64})\z/', $header, $matches)

@@ -7,6 +7,7 @@ use App\Models\HrLeaveRequest;
 use App\Models\HrOrganization;
 use App\Models\HrShiftAssignment;
 use App\Models\User;
+use App\Services\HrDastakProfile;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -88,7 +89,7 @@ final class HrDastakTest extends TestCase
             'organization_id' => $other->id, 'bindings' => [$this->binding($employee, 1)],
         ]);
         $otherBody = array_replace($this->batch([]), [
-            'organization_id' => $other->id,
+            'organization_id' => $other->id, 'mapping_hash' => HrDastakProfile::mappingHash($otherProfile),
             'events' => [array_replace($this->event(1), ['employee_id' => $employee->id])],
         ]);
         config(['dastak.profiles.'.$other->id => $otherProfile]);
@@ -296,6 +297,24 @@ final class HrDastakTest extends TestCase
         $this->postJson($this->exportUrl(), ['day' => self::TODAY])->assertUnprocessable();
     }
 
+    public function test_outdated_roster_cannot_renew_live_status_after_link_change(): void
+    {
+        $this->shift($this->employee, self::TODAY);
+        $this->sendBatch($this->batch([array_replace($this->event(1), ['day' => self::TODAY])]))->assertOk();
+        $old = $this->batch([]);
+        $this->sendBatch($old)->assertOk()->assertJsonPath('mapping_hash', $old['mapping_hash']);
+        $this->actingAs($this->member($this->office, 'owner'), 'hr');
+        $this->get($this->dashboard(self::TODAY))->assertViewHas('fresh', true);
+
+        $this->profile['bindings'][] = $this->binding($this->employee($this->office, 2), 2);
+        $this->configure();
+        $this->sendBatch($old)->assertStatus(409);
+        $view = $this->get($this->dashboard(self::TODAY))->assertOk()->assertViewHas('fresh', false);
+        $this->assertSame('unknown', $view->viewData('rows')[$this->employee->id]['position']);
+        $this->sendBatch($this->batch([]))->assertOk();
+        $this->get($this->dashboard(self::TODAY))->assertViewHas('fresh', true);
+    }
+
     public function test_worker_receipts_round_trip_through_laravel_and_only_new_movements_are_sent(): void
     {
         // Only fictional data. The loopback relay checks the bearer locally.
@@ -358,6 +377,7 @@ final class HrDastakTest extends TestCase
         return [
             'organization_id' => $this->office->id, 'linked_company_id' => null,
             'site' => 'TEST-01', 'source_id' => 'gate-01', 'events' => $events,
+            'mapping_hash' => HrDastakProfile::mappingHash($this->profile),
         ];
     }
 

@@ -19,7 +19,7 @@ final class HrDastakSync
         $org = $input['organization_id'] ?? null;
         $p = HrDastakProfile::id($org) ? $this->profiles->get($org) : null;
         abort_unless($this->profiles->authenticates($p, $authorization), 401);
-        abort_unless(HrDastakProfile::fields($input, ['organization_id', 'linked_company_id', 'site', 'source_id', 'events'])
+        abort_unless(HrDastakProfile::fields($input, ['organization_id', 'linked_company_id', 'site', 'source_id', 'mapping_hash', 'events'])
             && is_array($input['events']) && array_is_list($input['events']) && count($input['events']) <= 100, 422);
         $source = ['organization_id' => $org];
         foreach (['linked_company_id', 'site', 'source_id'] as $key) {
@@ -27,6 +27,8 @@ final class HrDastakSync
             $source[$key] = $p[$key];
         }
 
+        $mapping = HrDastakProfile::mappingHash($p);
+        abort_unless(is_string($input['mapping_hash']) && hash_equals($mapping, $input['mapping_hash']), 409);
         $now = CarbonImmutable::now('Asia/Karachi');
         abort_unless($p['from'] <= $now->toDateString() && $now->toDateString() <= $p['until'], 403);
         $bindings = array_column($p['bindings'], null, 'person');
@@ -47,7 +49,7 @@ final class HrDastakSync
             $batch[$e['action_id']] = $e;
         }
 
-        DB::transaction(function () use ($source, $org, $batch, $p) {
+        DB::transaction(function () use ($source, $org, $batch, $p, $mapping) {
             // Serialize concurrent first deliveries as well as replays, including on MariaDB.
             $office = HrOrganization::query()->whereKey($org)->lockForUpdate()->first();
             abort_unless($office && $this->profiles->matches($office, $p), 403);
@@ -97,7 +99,8 @@ final class HrDastakSync
                 }
             }
             // A heartbeat follows the last acknowledged batch. A partial backlog is never current.
-            $times = ['last_seen_utc' => $stamp, 'last_complete_utc' => $batch ? null : $stamp];
+            $times = ['last_seen_utc' => $stamp, 'mapping_hash' => $mapping,
+                'last_complete_utc' => $batch ? null : $stamp];
             if ($priorSource) {
                 DB::table('hr_dastak_sources')->where('id', $priorSource->id)->update($times);
             } else {
@@ -105,6 +108,6 @@ final class HrDastakSync
             }
         }, 3);
 
-        return $source + ['accepted' => array_keys($batch)];
+        return $source + ['mapping_hash' => $mapping, 'accepted' => array_keys($batch)];
     }
 }

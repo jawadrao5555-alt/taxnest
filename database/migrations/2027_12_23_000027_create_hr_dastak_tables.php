@@ -14,6 +14,7 @@ return new class extends Migration
             $table->unsignedBigInteger('linked_company_id')->nullable();
             $table->string('site', 50);
             $table->string('source_id', 50);
+            $table->char('mapping_hash', 64);
             $table->dateTime('last_seen_utc');
             $table->dateTime('last_complete_utc')->nullable();
             $table->unique(['organization_id', 'source_id'], 'hr_dastak_enrollment');

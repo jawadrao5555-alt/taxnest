@@ -50,6 +50,13 @@ def destination(origin, allow_loopback):
     return url
 
 
+def mapping_hash(cfg):
+    rows = [[b['person'], b['code'], b['employee_id'], b['number']]
+            for b in sorted(cfg['bindings'], key=lambda b: b['person'])]
+    raw = json.dumps([cfg['from'], cfg['until'], rows], separators=(',', ':'), ensure_ascii=False)
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
 def scope(args, now):
     cfg = json.loads(args.config.read_bytes(), object_pairs_hook=unique)['hr_check']
     require(set(cfg) == {'organization_id', 'linked_company_id', 'site', 'from', 'until', 'bindings'})
@@ -72,7 +79,7 @@ def scope(args, now):
             require(value not in values, 'Duplicate mapping.')
             values.add(value)
     header = {key: cfg[key] for key in ('organization_id', 'linked_company_id', 'site')}
-    return dict(header, source_id=args.source_id), cfg
+    return dict(header, source_id=args.source_id, mapping_hash=mapping_hash(cfg)), cfg
 
 
 def send(url, secret, header, events):
@@ -90,10 +97,10 @@ def send(url, secret, header, events):
     reply = json.loads(raw, object_pairs_hook=unique)
     bad = 'Wrong acknowledgement. Batch retained.'
     require(isinstance(reply, dict) and identity(reply.get('organization_id')), bad)
-    if 'linked_company_id' in reply:
-        company = reply['linked_company_id']
-        require((company is None or identity(company)) and company == header['linked_company_id'], bad)
-    for key in ('organization_id', 'site', 'source_id'):
+    require('linked_company_id' in reply, bad)
+    company = reply['linked_company_id']
+    require((company is None or identity(company)) and company == header['linked_company_id'], bad)
+    for key in ('organization_id', 'site', 'source_id', 'mapping_hash'):
         require(reply.get(key) == header[key], bad)
     accepted = reply.get('accepted')
     require(isinstance(accepted, list) and all(identity(n) for n in accepted)
@@ -117,10 +124,12 @@ def prepare(db, args, header, cfg):
     db.execute('CREATE TABLE IF NOT EXISTS main.links (person INTEGER PRIMARY KEY, fingerprint TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS main.sent (id INTEGER PRIMARY KEY, voided INTEGER NOT NULL, signature BLOB NOT NULL)')
     db.create_function('stamp', 4, fingerprint)
-    target = json.dumps([args.origin.rstrip('/'), str(args.ledger.resolve()), header], sort_keys=True)
+    # Approved additions and date extensions change the digest but preserve checkpoint identity.
+    fixed = {key: value for key, value in header.items() if key != 'mapping_hash'}
+    target = json.dumps([args.origin.rstrip('/'), str(args.ledger.resolve()), fixed, cfg['from']], sort_keys=True)
     db.execute('INSERT OR IGNORE INTO main.target VALUES(1,?)', (target,))
     require(db.execute('SELECT office FROM main.target WHERE id=1').fetchone()[0] == target,
-            'Checkpoint belongs to another source or destination.')
+            'Check the source, destination and original opening date.')
     db.execute('CREATE TEMP TABLE mapped (person INTEGER PRIMARY KEY, code TEXT, employee_id INTEGER, number TEXT)')
     for b in cfg['bindings']:
         link_hash = hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
@@ -128,6 +137,8 @@ def prepare(db, args, header, cfg):
         require(db.execute('SELECT fingerprint FROM main.links WHERE person=?', (b['person'],)).fetchone()[0]
                 == link_hash, 'Reassigned staff link. Review before resync.')
         db.execute('INSERT INTO mapped VALUES(:person,:code,:employee_id,:number)', b)
+    require(not db.execute('SELECT person FROM main.links EXCEPT SELECT person FROM mapped LIMIT 1').fetchone(),
+            'An enrolled staff link was removed. Review before resync.')
 
 
 def batch(db, cfg, now):

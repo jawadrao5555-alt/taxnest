@@ -33,7 +33,8 @@ final class HrDastakDashboard
         // MariaDB may compare site and source values with a case-insensitive collation.
         abort_if($source && ($source->site !== $scope['site'] || $source->source_id !== $scope['source_id']), 409);
         $seen = $this->local($source?->last_seen_utc);
-        $complete = $this->local($source?->last_complete_utc);
+        $aligned = $source && hash_equals($source->mapping_hash, HrDastakProfile::mappingHash($profile));
+        $complete = $aligned ? $this->local($source->last_complete_utc) : null;
         $recent = fn ($at) => $at && $at <= $now && $at > $now->subSeconds(180);
         $fresh = $day === $today && $recent($seen) && $recent($complete);
 
@@ -86,6 +87,7 @@ final class HrDastakDashboard
             'asOf' => $now->format('H:i:s'), 'lastSync' => $complete?->format('d M Y, H:i:s'),
             'sourceState' => match (true) {
                 !$seen => 'Awaiting sync',
+                !$aligned => 'Staff mapping changed',
                 !$recent($seen) => 'Signal stale',
                 !$complete => 'Catching up',
                 !$recent($complete) => 'Sync delayed',

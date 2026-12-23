@@ -43,6 +43,23 @@ function counterSummary(scope, lease, snapshot, request, store, now = Date.now()
     // Reconcile against originals, including an ACK lost on either side of
     // restart. Only the original cashier on this enrolled counter sees refs.
     summary.recent = [];
+    // Bridge only an acknowledged original into an authenticated held-list
+    // refresh. A cached cloud row alone never transfers write authority.
+    const transferred=[];
+    for (const [id,event] of store.events) {
+        if (event.type!=='order.held' || !['company_id','branch_id','device_id','user_id']
+            .every(k=>String(event.scope?.[k])===String(scope[k]))) continue;
+        const row=store.outbox.get(id), ack=row?.sync_result, key=event.payload?.aggregate_id;
+        if (!key || row?.state!=='sent' || ack?.status!=='projected' || ack.event_id!==id ||
+            ack.order_aggregate_id!==key || !Number.isSafeInteger(ack.order_id) || ack.order_id<1 ||
+            snapshot.orders?.[key] || snapshot.sales?.[key]) continue;
+        const held=snapshot.orders?.[String(ack.order_id)];
+        if (held?.source==='agent_core' && String(held.company_id)===String(scope.company_id) &&
+            String(held.created_by)===String(scope.user_id) && ['held','preparing','ready'].includes(held.status)) {
+            transferred.push({id:ack.order_id,local:key});
+        }
+    }
+    if (transferred.length) summary.transferred=transferred;
     for (const [id, event] of store.events) {
         if (!['sale.created','order.settled'].includes(event.type) ||
             !['company_id','branch_id','device_id','user_id'].every(k=>String(event.scope?.[k])===String(scope[k]))) continue;

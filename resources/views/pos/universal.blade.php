@@ -9804,6 +9804,29 @@ function restaurantPos() {
         // orders; ids are the order uuids (strings) so recall/pay/delete flow
         // through the same handlers, whose network failure already routes to
         // NestPosLocal.heldOrder.settleWithSale / cancel. Never called online.
+        async _refreshSyncedHolds() {
+            const serial=this._heldRefreshSerial=(this._heldRefreshSerial||0)+1;
+            const pairs=this.counterSummary?.transferred;
+            const eligible=()=>serial===this._heldRefreshSerial && this.counterReady===true &&
+                this.syncStatus==='online' && pairs===this.counterSummary?.transferred;
+            if (!pairs?.length || !eligible()) return;
+            try {
+                const res=await this.fetchWithTimeout('/pos/restaurant/api/held-orders',{
+                    cache:'no-store',headers:{Accept:'application/json'}},5000);
+                if (!res.ok || res.redirected || !eligible()) return;
+                const fresh=await res.json();
+                if (!Array.isArray(fresh) || !eligible()) return;
+                const blocked=new Set(this.heldOrders.filter(o=>o.local).map(o=>String(o.id)));
+                const candidates=fresh.filter(o=>o.source==='agent_core' &&
+                    ['held','preparing','ready'].includes(o.status) && !blocked.has(String(o.local_order_id)) &&
+                    ![o.id,o.local_order_id].some(id=>String(id)===String(this.recalledOrderId)) &&
+                    pairs.some(pair=>pair.id===o.id && pair.local===o.local_order_id));
+                const kept=this.heldOrders.filter(o=>!o._counterMapped);
+                this.heldOrders=kept.concat(candidates.filter(o=>!kept.some(k=>String(k.id)===String(o.id)))
+                    .map(o=>({...o,_counterMapped:true})));
+                this._clampHeldCursor();
+            } catch (_) { /* A cloud timeout cannot block the next local order. */ }
+        },
         async _mergeLocalCoreHeldOrders() {
             if (!window.NestPosLocal || typeof window.NestPosLocal.query !== 'function') return;
             let orders = null, revisions = null;
@@ -9831,9 +9854,12 @@ function restaurantPos() {
                 }));
             const recalled = this.recalledOrderId ? String(this.recalledOrderId) : null;
             // Cloud rows we already know stay (stale > empty); local rows refresh.
-            const kept = this.heldOrders.filter(o => !(o && o.local === true));
+            const kept = this.heldOrders.filter(o => !o.local && (!o._counterMapped ||
+                (this.syncStatus==='online' && this.counterSummary?.transferred?.some(pair=>pair.id===o.id &&
+                    pair.local===o.local_order_id) && !orders[o.local_order_id] && orders[o.id])));
             const keptIds = new Set(kept.map(o => String(o.id)));
             this.heldOrders = kept.concat(rows.filter(r => !keptIds.has(r.id) && r.id !== recalled));
+            void this._refreshSyncedHolds?.();
             this._clampHeldCursor();
         },
         async loadKotAttention() {
@@ -15009,6 +15035,11 @@ function restaurantPos() {
             // falling back to the widget could mislabel a dine_in as takeaway and
             // wrongly re-trigger the auto-KOT chain.
             const heldOrd = this.heldOrders.find(o => o.id === orderId);
+            if (heldOrd?._counterMapped && (this.syncStatus!=='online' || !this.counterSummary?.transferred?.some(
+                pair=>pair.id===orderId && pair.local===heldOrd.local_order_id))) {
+                this.showToast('Refresh the synced original online before payment.', 'error');
+                return false;
+            }
             const payOrderType = orderTypeOverride || (heldOrd && heldOrd.order_type) || this.orderType || null;
             const cashTender = boardCash ? boardCash.tender : parseFloat(this.cashReceived);
             const deliveryMode = boardCash
@@ -15094,7 +15125,7 @@ function restaurantPos() {
                 } else { if (data.stock_error) { this.stockError = data.message; this.showPayModal = true; } this.showToast(data.message || window.TXT.payment_failed, 'error'); if (res.status === 409 && this.tableBoardEnabled) this.loadTableStatus(); return false; }
             } catch (e) {
                 if (!heldOrd?.local) console.error('[payHeldOrderDirect] FAIL', e);
-                if (localAuthority && !heldOrd?.local) {
+                if (heldOrd?._counterMapped || (localAuthority && !heldOrd?.local)) {
                     this.showToast('Check the original online order before retrying.', 'error');
                     return false;
                 }

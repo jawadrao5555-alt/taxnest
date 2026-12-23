@@ -234,6 +234,11 @@ final class AgentCoreRestaurantProjector
                 $order->fill(['customer_id' => $customer->id, 'customer_name' => $customer->name,
                     'customer_phone' => $customer->phone, 'delivery_collection_mode' => 'rider']);
             }
+            if (Schema::hasColumn('restaurant_orders', 'held_billing_stream')) {
+                $cashier = \App\Models\User::where('company_id', $company->id)->findOrFail($userId);
+                $billing = $cashier->posBillingScopeExplicit();
+                $order->held_billing_stream = $billing === 'both' ? null : $billing;
+            }
             $order->company_id = $company->id;
             $order->order_number = (string) ($snapshot['order_number']
                 ?? ('LC-' . $company->id . '-' . substr(hash('sha256', $event->device_uid . '|' . $aggregate), 0, 20)));

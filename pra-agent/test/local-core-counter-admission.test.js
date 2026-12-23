@@ -123,7 +123,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     counterWindow.TXT={offline_local_pending:'SYNC PENDING',payment_saved_pending:'Payment pending'};
     counterCtx.console=console;
     counterCtx.navigator={onLine:true};
-    const names=['_counterDeliveryHold','_parkCounterDraft','hasMixedService','hasDeliveryPortion','setDeliveryCharge','_saveCounterDraft','_retireCounterDraft','_draftRequest','recoverCounterDraft','_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
+    const names=['_refreshSyncedHolds','_counterDeliveryHold','_parkCounterDraft','hasMixedService','hasDeliveryPortion','setDeliveryCharge','_saveCounterDraft','_retireCounterDraft','_draftRequest','recoverCounterDraft','_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
         'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable','processPayment','setOrderType','openTablePicker','_autoSyncTick','loadFailedBills','tableStatusErrorMessage'];
     const indicators=blade.match(/        get syncStatus\(\) \{[\s\S]*?get connectionLabel\(\) \{[\s\S]*?\n        \},/)[0];
     const pos=vm.runInNewContext('({'+indicators+names.map(name => method(name, roll)).join('\n')+'})',counterCtx);
@@ -491,6 +491,42 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(await pos.payHeldOrderDirect(parked,'cash',50),false);
     assert.equal(engine.eventStore.pending(50).length,before+1);
     assert.equal(Object.keys(engine.snapshot().print_queue).length,3);
+    assert.equal(Object.keys(engine.snapshot().sales).length,2);
+    const event=engine.eventStore.pending(50).find(e=>e.payload.aggregate_id===parked);
+    const ack={event_id:event.id,status:'projected',order_id:74,order_aggregate_id:parked};
+    const remote={id:74,source:'agent_core',status:'held',company_id:scope.company_id,created_by:scope.user_id,
+        local_order_id:parked,order_type:'delivery'};
+    const imported=engine.snapshot();
+    delete imported.orders[parked];
+    imported.orders['74']=remote;
+    const summary=snap=>counterSummary(scope,lease,snap,recoveryReq,engine.eventStore).summary;
+    assert.equal(summary(imported).transferred,undefined);
+    engine.eventStore.markSent([event.id],{[event.id]:ack});
+    assert.equal(summary(engine.snapshot()).transferred,undefined);
+    assert.equal(summary({...imported,sales:{[parked]:{}}}).transferred,undefined);
+    assert.equal(summary({...imported,orders:{74:{...remote,created_by:'other'}}}).transferred,undefined);
+    pos.counterSummary=summary(imported);
+    assert.deepEqual(pos.counterSummary.transferred,[{id:74,local:parked}]);
+    const originalQuery=bridge.query;
+    bridge.query=async req=>req.projection==='orders'?{success:true,data:imported.orders}:originalQuery(req);
+    let release;
+    pos.cloudReachable=true;
+    pos.queueStatus='idle';
+    pos.fetchWithTimeout=()=>new Promise(resolve=>{release=resolve;});
+    await pos.loadHeldOrders(); // must not await the hanging cloud read
+    const response={ok:true,json:async()=>[remote,{...remote,id:75},{...remote,id:76,local_order_id:'wrong'}]};
+    pos.cloudReachable=false;
+    release(response);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(!pos.heldOrders.some(o=>o.id===74));
+    pos.cloudReachable=true;
+    pos.fetchWithTimeout=async()=>response;
+    await pos.loadHeldOrders();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(Array.from(pos.heldOrders.filter(o=>o._counterMapped),o=>o.id),[74]);
+    assert.ok(!pos.heldOrders.some(o=>o.id===parked));
+    pos.cloudReachable=false;
+    assert.equal(await pos.payHeldOrderDirect(74,'cash',50),false);
     assert.equal(Object.keys(engine.snapshot().sales).length,2);
     assert.equal(attempts,0);
 });

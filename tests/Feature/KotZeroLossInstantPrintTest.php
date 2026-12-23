@@ -439,6 +439,8 @@ class KotZeroLossInstantPrintTest extends TestCase
         $this->assertSame(KotPrintState::ACTION_REQUIRED, KotPrintState::forJob($row)['key']);
         $this->assertSame([$row->id], collect(KotPrintService::actionRequiredJobs($this->companyA()))->pluck('id')->all());
         $this->assertSame(0, KotPrintService::expireLocalHandoffs($this->companyA())['queued']);
+        $this->assertEqualsCanonicalizing($lineIds, KotPrintService::uncertainLocalLineIds($this->companyA(), $order));
+        $this->assertSame([], KotPrintService::enqueueForOrder($this->companyA(), $order, $this->waiterId, true)['job_ids']);
         $this->assertSame(0, PosPrintJob::where('restaurant_order_id', $order->id)->where('status', 'pending')->count());
     }
 

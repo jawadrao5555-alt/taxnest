@@ -81,7 +81,8 @@ class KotPrintService
                 ->where('device_uid', $deviceUid)->where('type', 'kot')
                 ->where('claim_token', self::localHandoffToken($id))
                 ->where('status', self::LOCAL_STATUS)
-                ->update(['status' => 'failed', 'error' => self::LOCAL_INTERRUPTED_ERROR, 'updated_at' => now()]);
+                ->update(['status' => 'failed', 'render_query' => self::CONFIRM_LOCAL,
+                    'error' => self::LOCAL_INTERRUPTED_ERROR, 'updated_at' => now()]);
         }
         return $marked;
     }

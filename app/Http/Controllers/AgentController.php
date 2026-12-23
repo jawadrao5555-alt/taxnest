@@ -509,6 +509,17 @@ class AgentController extends Controller
             }
         }
         $liveOpsExtras = $this->liveOpsHeartbeatExtras($company, $deviceUid, $request->input('version'));
+        $offer = $this->agentUpdateInfo($request->input('version'));
+        // 1.13.64 can quit on receipt of an offer. Even zero pending events
+        // proves nothing about an unsaved counter cart or a printer callback.
+        // Keep this one offline transition on the verified manual download path.
+        if (in_array(trim((string) $request->input('version')), ['1.13.64', 'v1.13.64'], true)
+            && ($offer['version'] ?? null) === '1.13.65'
+            && (!in_array($request->input('offline_mode'), [0, '0', false], true)
+                || $request->filled('local_core_pending')
+                || $request->filled('local_kot_interrupted_order_ids'))) {
+            $offer = null;
+        }
 
         return response()->json([
             'ok' => true,
@@ -529,7 +540,7 @@ class AgentController extends Controller
             'stuck_transaction_ids' => $stuckIds,
             'server_time' => now()->toIso8601String(),
             'diagnostic_evidence_ack' => $diagnosticAck,
-            'agent_update' => $this->agentUpdateInfo($request->input('version')),
+            'agent_update' => $offer,
             // Additive discovery for Local TaxNest Core-aware agents. Legacy
             // agents ignore unknown response keys; the database flag defaults off.
         ] + $this->localCoreHeartbeat($company, $request) + $liveOpsExtras);

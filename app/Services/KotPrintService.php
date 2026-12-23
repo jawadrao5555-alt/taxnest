@@ -34,7 +34,9 @@ class KotPrintService
      * While the handoff is FRESH (younger than LOCAL_HANDOFF_TIMEOUT_SECONDS)
      * every cloud KOT enqueue path excludes the handed-off lines, so the
      * counter's auto/full/safety-net KOT cannot print them a second time.
-     * Once it is older than that with no acknowledgement AND the shop PC
+     * Signed confirm_before_retry holds keep ownership even after timeout.
+     * A missing ACK never proves that a ticket did not print.
+     * For legacy holds older than that with no acknowledgement AND the shop PC
      * still looks online, expireLocalHandoffs() marks it expired and enqueues
      * the normal cloud KOT for whatever is still unprinted. A dead /
      * unresponsive shop PC is parked as Action Required immediately instead
@@ -136,8 +138,7 @@ class KotPrintService
     }
 
     /**
-     * Kitchen line ids the shop PC currently owns for this order (fresh,
-     * unacknowledged local handoffs). Empty = the cloud may print anything.
+     * Guarded lines remain quarantined until positive ACK or an explicit hand-back.
      */
     public static function uncertainLocalLineIds(Company $company, RestaurantOrder $order): array
     {

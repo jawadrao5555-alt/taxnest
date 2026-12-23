@@ -170,9 +170,10 @@ final class AgentCoreRestaurantProjector
         $snapshotHash = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
 
         $kotDocument = $data['kot_document'] ?? null;
+        $confirmBeforeRetry = ($data['handoff_policy'] ?? null) === 'confirm_before_retry';
         return DB::transaction(function () use (
             $company, $event, $aggregate, $snapshot, $snapshotHash, $userId, $type,
-            $lines, $lineInput, $discount, $tax, $totals, $tableId, $tableAggregate, $kotDocument
+            $lines, $lineInput, $discount, $tax, $totals, $tableId, $tableAggregate, $kotDocument, $confirmBeforeRetry
         ): AgentCoreProjectionOutcome {
             Company::whereKey($company->id)->lockForUpdate()->first();
             $existingMap = $this->aggregates->resolve(
@@ -224,10 +225,15 @@ final class AgentCoreRestaurantProjector
             if (is_array($kotDocument) && !empty($kotDocument['lines'])) {
                 $handoffIds = PosKitchenLines::scope($order->items())->pluck('id')->map(fn ($id) => (int) $id)->all();
                 if ($handoffIds) {
-                    KotPrintService::openLocalHandoff(
+                    $handoff = KotPrintService::openLocalHandoff(
                         $company, $order, $aggregate, $handoffIds, (string) $event->device_uid,
-                        $userId, now(), ($data['handoff_policy'] ?? null) === 'confirm_before_retry',
+                        $userId, now(), $confirmBeforeRetry,
                     );
+                    if ($confirmBeforeRetry && !$handoff) {
+                        // Roll back the projection instead of publishing an
+                        // apparently unowned kitchen slip to automatic pickup.
+                        throw new \RuntimeException('Local KOT ownership unavailable.');
+                    }
                 }
             }
             if ($tableId) {

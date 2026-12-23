@@ -488,11 +488,25 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertCount(1, $this->cloudKotJobs($orderId));
     }
 
+    public function test_guarded_handoff_can_still_return_an_undispatched_job_once(): void
+    {
+        $this->enableCloudKot();
+        $hold = $this->offlineKotHold('guarded-return', null, true);
+        $order = \App\Models\RestaurantOrder::findOrFail($hold['outcome']->result['order_id']);
+        $this->assertNotEmpty(KotPrintService::uncertainLocalLineIds($this->company, $order));
+        $reply = $this->projectPrintAck('guarded-none', 'print.fail', 1, 'guarded-return',
+            ['terminal' => true, 'error' => 'local_kot_printer_unavailable']);
+        $this->assertSame('projected', $reply->status);
+        $this->assertSame([], KotPrintService::uncertainLocalLineIds($this->company, $order));
+        $this->assertCount(1, $this->cloudKotJobs($order->id));
+    }
+
     public function test_guarded_handoff_survives_timeout_and_late_ack_without_another_dispatch(): void
     {
         $this->enableCloudKot();
         $hold = $this->offlineKotHold('guarded', null, true);
         $order = \App\Models\RestaurantOrder::findOrFail($hold['outcome']->result['order_id']);
+        $this->assertNotEmpty(KotPrintService::uncertainLocalLineIds($this->company, $order));
         DB::table('pos_print_jobs')->where('claim_token', 'ac:kot:guarded')
             ->update(['created_at' => now()->subSeconds(KotPrintService::LOCAL_HANDOFF_TIMEOUT_SECONDS + 5)]);
         $this->assertSame(1, KotPrintService::expireLocalHandoffs($this->company)['action_required']);

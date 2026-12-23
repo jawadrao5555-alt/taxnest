@@ -85,7 +85,10 @@ class AgentCoreScopeLeaseService
         if ($branchId === 0) {
             AgentCoreHeadOffice::assertEligible($company, $user);
             $actions = array_values(array_intersect($actions, [
-                'order.hold', 'order.settle', 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
+                'order.hold', 'order.settle',
+                // Head office permits only a repeat of a printed original.
+                ...($company->restaurant_mode ? ['order.line.add'] : []),
+                'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
             ]));
             if (!in_array('order.settle', $actions, true)) {
                 throw ValidationException::withMessages(['scope' => ['Counter settlement is unavailable.']]);

@@ -60,6 +60,12 @@ final class AgentCoreRestaurantProjector
         if ($aggregate === '' || $revision < 1) {
             return $this->reject($event, 'invalid_envelope', 'A canonical aggregate id and revision are required.');
         }
+        if ($command === 'order.line.add' && $this->branchId($event) === 0
+            && (!$company->restaurant_mode || ($scope['branch_id'] ?? null) !== '0'
+                || !is_string($data['repeat_line_id'] ?? null) || $data['repeat_line_id'] === ''
+                || array_diff(array_keys($data), ['business_date', 'repeat_line_id']))) {
+            return $this->reject($event, 'repeat_conflict', 'Head office may repeat only the original kitchen item.');
+        }
         $nextRevision = $this->nextRevision($company, $event, $aggregate, $scope);
         if ($revision < $nextRevision) {
             return $this->reject($event, 'revision_conflict', 'Aggregate revision is stale.');
@@ -425,7 +431,7 @@ final class AgentCoreRestaurantProjector
             $inclusive = ($snapshot['totals']['tax_inclusive'] ?? false) === true;
             $old = $order->items()->orderBy('id')->lockForUpdate()->get();
             $actor = $this->scopeUser($company, $scope);
-            if (!$actor || !$branch || empty($event->event_scope['_lease_id']) ||
+            if (!$actor || ($branch === 0 && ($event->event_scope['branch_id'] ?? null) !== '0') || empty($event->event_scope['_lease_id']) ||
                 ($meta['held_by'] ?? null) !== $actor || ($meta['device_uid'] ?? null) !== $event->device_uid ||
                 !is_int($revision) || $revision < 1 || $revision >= 200 ||
                 ($event->payload['aggregate_revision'] ?? null) !== $revision + 1 ||

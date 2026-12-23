@@ -864,7 +864,7 @@ class LocalCoreDomain {
             const facts = line?.tax_snapshot;
             const basis = facts?.rate_basis_points;
             const taxAt = n => !inclusive || facts?.exempt ? 0 : Math.round(price*n*basis/(10000+basis));
-            if (!fence?.restaurant || !s.settings.allowed_actions?.includes(c.type) || c.scope.branch_id === '0' ||
+            if (!fence?.restaurant || !s.settings.allowed_actions?.includes(c.type) ||
                 order.business_date !== p.business_date || order.business_date !== fence.day ||
                 order.held_by_user_id !== c.scope.user_id || order.held_by_device_id !== c.scope.device_id ||
                 s.settings.session_identity?.user_id !== c.scope.user_id || order.reconciliation_required ||

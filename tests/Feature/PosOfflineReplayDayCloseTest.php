@@ -174,7 +174,9 @@ class PosOfflineReplayDayCloseTest extends TestCase
 
     public static function cashierReplayScenarios(): array
     {
-        return ['repeat inclusive cash after restart'=>[false,false,true,false,true],
+        return ['head office repeat inclusive'=>[false,false,true,true,true],
+            'head office repeat exempt'=>[false,false,true,true],
+            'repeat inclusive cash after restart'=>[false,false,true,false,true],
             'head office duplicate balance'=>[true,false,false,true],
             'head office direct stock'=>[false,false,false,true], 'repeat twice across restart'=>[false,false,true], 'same signed batch twice' => [false], 'locked line changed before settlement' => [true],
             'delivery hold, no offline collection' => [false, true], 'address changed during outage' => [true, true]];
@@ -265,6 +267,11 @@ class PosOfflineReplayDayCloseTest extends TestCase
             }
             $txn = DB::table('pos_transactions')->sole();
             if ($repeat) {
+                if ($office) {
+                    $this->assertNull($txn->branch_id);
+                    $this->assertDatabaseCount('branches', 0);
+                    $this->assertSame(0, DB::table('inventory_movements')->whereNotNull('branch_id')->count());
+                }
                 $this->assertSame($wire[6]['payload']['data']['sale_snapshot']['offline_uuid'], $txn->offline_uuid);
                 $this->assertSame($txn->id, DB::table('restaurant_orders')->sole()->pos_transaction_id);
                 $this->assertSame($inclusiveRepeat ? 453.0 : 450.0, (float) $txn->total_amount);

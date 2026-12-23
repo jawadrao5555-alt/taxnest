@@ -135,6 +135,22 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertSame('kot_unavailable', $requested->result['code']);
     }
 
+    public function test_head_office_repeats_never_accept_an_arbitrary_line_or_client_price(): void
+    {
+        $scope = ['company_id' => '1', 'branch_id' => '0', 'user_id' => '10', '_lease_id' => 'prime'];
+        $this->company->restaurant_mode = true;
+        $repeat = ['business_date' => '2026-10-06', 'repeat_line_id' => 'original'];
+        foreach ([['line_id' => 'new'], $repeat + ['unit_price_cents' => 1],
+            $repeat + ['product_id' => '51'], $repeat + ['quantity' => 2]] as $i => $data) {
+            $outcome = $this->projectCommand('office-add-'.$i, 'order.line.add', 2, $data, $scope);
+            $this->assertSame('rejected', $outcome->status);
+            $this->assertSame('repeat_conflict', $outcome->result['code']);
+        }
+        $this->company->restaurant_mode = false;
+        $this->assertSame('repeat_conflict', $this->projectCommand('no-restaurant', 'order.line.add', 2, $repeat, $scope)->result['code']);
+        $this->assertDatabaseCount('restaurant_order_items', 0);
+    }
+
     public function test_recalled_single_unit_is_added_once_with_its_own_delta_ticket(): void
     {
         $this->enableCloudKot();

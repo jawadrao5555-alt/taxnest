@@ -1313,6 +1313,11 @@ class LocalCoreDomain {
         }
     }
 
+    restaurantFence() {
+        const fence = this.state.settings?.counter_fence;
+        return fence && {restaurant: fence.restaurant, journal: fence.journal};
+    }
+
     // Drafts are private to a counter actor, never part of LAN snapshots,
     // cloud events, reservations, stock, cash, printed tickets or sales.
     snapshot() {

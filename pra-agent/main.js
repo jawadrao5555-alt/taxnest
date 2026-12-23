@@ -783,6 +783,9 @@ function scheduleCoreSync(delay) {
         const current = trustedPosScope;
         const snapshot = await runtime.snapshotClient?.sync();
         if (snapshot?.ok && current && current === trustedPosScope && runtime === coreRuntime) {
+          // The second window may predate the primary journal. Never wait
+          // for its own authenticated web session on the primary sync path.
+          void secondaryCashier?.snapshotReady().catch(() => {});
           const origin = new URL(current.webContents.getURL()).origin;
           const session = current.webContents.session;
           void require('./src/local-core/counter-renewal').renewCounter({

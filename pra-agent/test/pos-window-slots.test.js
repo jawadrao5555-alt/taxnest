@@ -282,3 +282,52 @@ for (const branch of ['0', '7']) test('POS 2 shared journal, scoped Hold and cas
     fs.rmSync(root,{recursive:true,force:true});
   }
 });
+
+test('late restaurant enrollment fences POS 2 before any delayed immediate-sale reply', async () => {
+  const {secondarySaleSession} = require('../src/secondary-sale-session');
+  const origin='https://fictional.example';
+  const win=new EventEmitter();
+  const contents=win.webContents=new EventEmitter();
+  contents.getURL=()=>origin+'/pos/invoice/create';
+  win.isDestroyed=()=>false;
+  const runtime={companyId:'10',deviceUid:'pc'};
+  const scope={company_id:'10',device_id:'pc',branch_id:'2',user_id:'8'};
+  const reply=(journal,device_id='pc')=>({ok:true,json:async()=>({...scope,success:true,immediate_sale_allowed:true,
+    lease:{lease_id:1,token:'fixture',scope:{...scope,device_id},allowed_actions:['order.hold','order.settle'],
+      expires_at:new Date(Date.now()+7200000).toISOString()},
+    ...(journal?{shared_counter:{journal}}:{})})});
+  contents.session={fetch:async()=>reply()};
+  const counter=secondarySaleSession(win,origin,()=>runtime);
+  await counter.refresh();
+  assert.deepEqual(counter.scope(),scope);
+  let finish;
+  contents.session.fetch=()=>new Promise(resolve=>{finish=resolve});
+  const delayed=counter.refresh();
+  let fence={restaurant:true,journal:'a'};
+  runtime.domain={snapshot:()=>({settings:{counter_fence:fence}})};
+  assert.equal(counter.selected(),true);
+  assert.equal(counter.scope(),null);
+  finish(reply());
+  await delayed;
+  assert.equal(counter.scope(),null);
+  let requests=0;
+  contents.session.fetch=async(_,options)=>{
+    requests++;
+    assert.equal(options.headers['X-NestPOS-Shared-Counter'],'a');
+    return reply('a');
+  };
+  await counter.snapshotReady();
+  await counter.snapshotReady();
+  assert.equal(requests,1);
+  assert.deepEqual(counter.scope(),scope);
+  fence={restaurant:true,journal:'other'};
+  assert.equal(counter.scope(),null);
+  contents.session.fetch=async()=>reply('other','foreign');
+  await counter.refresh();
+  assert.equal(counter.scope(),null);
+  fence=null;
+  contents.session.fetch=async()=>reply();
+  await counter.refresh();
+  assert.equal(counter.selected(),true);
+  assert.equal(counter.scope(),null);
+});

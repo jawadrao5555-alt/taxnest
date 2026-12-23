@@ -7,7 +7,31 @@ function secondarySaleSession(win, origin, getRuntime) {
   let generation = 0;
   let grant = null;
   let shared = false;
-  function clear() { generation++; grant = null; }
+  let observed = null;
+  let refreshAfter = 0;
+  function clear() { generation++; grant = null; refreshAfter = 0; }
+  function journalFor(runtime) {
+    const domain = runtime?.domain;
+    // Read only the fence. Cloning the whole journal at every admission
+    // would also walk every retained print job.
+    const fence = domain?.restaurantFence ? domain.restaurantFence() :
+      domain?.snapshot().settings?.counter_fence;
+    if (fence?.restaurant) shared = true;
+    const journal = (fence?.restaurant && fence.journal) || null;
+    if (observed !== journal) {
+      clear();
+      observed = journal;
+    }
+    return journal;
+  }
+  async function snapshotReady() {
+    if (win.isDestroyed()) return;
+    const runtime = getRuntime();
+    const journal = journalFor(runtime);
+    if (!journal || Date.now() < refreshAfter || !inPos(contents.getURL())) return;
+    if (grant?.runtime === runtime && grant.expires > Date.now() + 3600000) return;
+    await refresh();
+  }
   function inPos(url) {
     try {
       const page = new URL(url);
@@ -19,18 +43,19 @@ function secondarySaleSession(win, origin, getRuntime) {
   async function refresh() {
     const runtime = getRuntime();
     if (!runtime || win.isDestroyed() || !inPos(contents.getURL())) return;
+    const journal = journalFor(runtime);
+    if (shared && !journal) return;
     const request = ++generation;
-    const fence = runtime.domain?.snapshot().settings?.counter_fence;
-    const journal = fence?.restaurant && fence.journal;
-    if (journal) shared = true;
+    refreshAfter = Date.now() + 60000;
     try {
       const response = await contents.session.fetch(origin + '/pos/desktop/local-core-scope', {
         headers: { Accept: 'application/json', 'X-NestPOS-Device-Uid': runtime.deviceUid,
           ...(journal ? { 'X-NestPOS-Shared-Counter': journal } : {}) },
-        cache: 'no-store', redirect: 'error',
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000),
       });
       const data = response.ok ? await response.json() : null;
-      if (request !== generation || runtime !== getRuntime() || win.isDestroyed()) return;
+      if (request !== generation || runtime !== getRuntime() || win.isDestroyed() ||
+          journalFor(runtime) !== journal) return;
       grant = null;
       const lease = data?.lease;
       const scope = lease?.scope;
@@ -44,7 +69,7 @@ function secondarySaleSession(win, origin, getRuntime) {
           !/^[1-9]\d*$/.test(data.user_id) || scope.branch_id !== data.branch_id ||
           scope.user_id !== data.user_id) return;
       if (journal && data.shared_counter?.journal !== journal) return;
-      shared = !!journal;
+
       grant = { runtime, expires, scope, lease, descriptor: data.shared_counter };
     } catch (_) { /* A disconnected cashier can use the existing unexpired grant. */ }
   }
@@ -55,13 +80,17 @@ function secondarySaleSession(win, origin, getRuntime) {
   win.on('closed', clear);
   return {
     refresh,
-    selected() { return shared; },
+    snapshotReady,
+    selected() { journalFor(getRuntime()); return shared; },
     restaurant(primary) {
       return shared && this.scope() && require('./shared-restaurant-counter').sharedRestaurantCounter(
         grant.runtime, primary, grant.lease, grant.descriptor);
     },
     scope() {
-      return grant && grant.runtime === getRuntime() && grant.expires > Date.now() &&
+      const runtime = getRuntime();
+      const journal = journalFor(runtime);
+      return grant && grant.runtime === runtime && grant.expires > Date.now() &&
+        (!shared || (journal && grant.descriptor?.journal === journal)) &&
         !win.isDestroyed() && inPos(contents.getURL()) ? grant.scope : null;
     },
   };

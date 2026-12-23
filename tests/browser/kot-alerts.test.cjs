@@ -8,7 +8,7 @@ const partial = load('resources/views/pos/partials/kot-status-banner.blade.php')
     .replace(/<script .*?<\/script>/, '').replace(/x-data="kotAlerts.*?"/, 'x-data="kotAlerts(1,\'/confirm\',\'test\')"')
     .replace(/@include.*/, '');
 const shell = `<style>[x-cloak]{display:none}aside{display:flex}</style>
-    <main @keydown.enter="sales++" x-data="{kotStatusJobs:[],kotActionRequired:[],loadKotAttention(){},sales:0}">
+    <main @keydown.enter="sales++" x-data="{kotStatusJobs:[],kotActionRequired:[],kotStatusMeta:{},_kotStatusLoading:false,loadKotAttention(page){if(page) this.kotStatusMeta.page=page},sales:0}">
     ${partial}<button id="sell" @click="sales++" x-text="sales"></button></main>`;
 const jobs = Array.from({length:9}, (_,i) => ({
     id:i+1, restaurant_order_id:100+i, state:'action_required', printer:'p1',
@@ -77,6 +77,18 @@ const jobs = Array.from({length:9}, (_,i) => ({
             await dialog.waitFor({state:'hidden',timeout:1500});
             assert.match(await badge.innerText(), /8/);
             assert.equal(await page.locator('#sell').innerText(),'0', 'KOT Enter cannot start a sale');
+            await page.evaluate(() => {
+                Alpine.$data(document.querySelector('main')).kotStatusMeta = { open:2050, page:1, pages:137 };
+            });
+            assert.match(await badge.innerText(), /2050/);
+            await badge.click();
+            await dialog.getByRole('button',{name:'Older'}).click();
+            await poll([{ ...jobs[0], fingerprint:'old-on-page-2' }]);
+            await dialog.getByText(/2 \/ 137/).waitFor({timeout:1500});
+            assert.equal(await dismiss.isVisible(), false);
+            await dialog.getByRole('button',{name:'Newer'}).click();
+            await dialog.getByText(/1 \/ 137/).waitFor({timeout:1500});
+            await page.keyboard.press('Escape');
             assert.deepEqual(errors,[]);
             console.log(width,'passed');
             await page.close();

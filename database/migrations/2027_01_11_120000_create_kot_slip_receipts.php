@@ -22,6 +22,9 @@ return new class extends Migration
             $table->unsignedBigInteger('transaction_id')->nullable();
             $table->string('device_uid')->nullable();
             $table->string('printer');
+            $table->unsignedInteger('attempts');
+            $table->dateTime('job_updated_at')->nullable();
+            $table->text('job_error')->nullable();
             $table->string('machine_result');
             $table->timestamp('received_at');
             $table->unique(['company_id', 'job_id', 'fingerprint'], 'kot_slip_attempt');

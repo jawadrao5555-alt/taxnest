@@ -935,12 +935,12 @@ class PosController extends Controller
         $jobs = \App\Services\KotPrintService::actionRequiredJobs($company);
         $ms = (hrtime(true) - $started) / 1e6;
 
-        $status = \App\Services\KotPrintService::statusJobs($company);
+        $status = \App\Services\KotPrintService::statusJobs($company, $request->integer('page', 1), $meta);
         $open = collect($status)->where('received', false)->pluck('id');
 
         return response()->json([
             'jobs' => collect($jobs)->whereIn('id', $open)->values()->all(),
-            'status_jobs' => $status,
+            'status_jobs' => $status, 'status_meta' => $meta,
             'failover_ms' => round($ms, 3),
         ]);
     }

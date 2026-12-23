@@ -865,6 +865,9 @@ function waiterApp() {
         nowTick: Date.now(),
         kotActionRequired: [],
         kotStatusJobs: [],
+        kotStatusMeta: {},
+        _kotStatusLoading: false,
+        _kotNextPage: null,
 
         init() {
             this.categories = [...new Set(this.products.map(p => p.category))].sort();
@@ -908,19 +911,29 @@ function waiterApp() {
             ]).finally(() => { this._liveListsRefresh = null; });
             return this._liveListsRefresh;
         },
-        async loadKotAttention() {
-            if (this._kotStatusLoading) return;
+        async loadKotAttention(page = null) {
+            if (this._kotStatusLoading) {
+                if (Number.isInteger(page)) this._kotNextPage = page;
+                return;
+            }
             this._kotStatusLoading = true;
             try {
-                const res = await this._fetchWithTimeout('{{ route('pos.api.kot-print-attention') }}', { headers: { 'Accept': 'application/json' } });
+                const requested = Number.isInteger(page) ? page : (this.kotStatusMeta.page || 1);
+                const res = await this._fetchWithTimeout('{{ route('pos.api.kot-print-attention') }}?page=' + requested, { headers: { 'Accept': 'application/json' } });
                 if (!res.ok) return;
                 const data = await res.json();
                 this.kotActionRequired = Array.isArray(data.jobs) ? data.jobs : [];
+                this.kotStatusMeta = data.status_meta || {};
                 this.kotStatusJobs = Array.isArray(data.status_jobs) ? data.status_jobs : [];
             } catch (e) {
                 // Keep the last confirmed snapshot during a temporary outage.
             } finally {
                 this._kotStatusLoading = false;
+                if (this._kotNextPage !== null) {
+                    const next = this._kotNextPage;
+                    this._kotNextPage = null;
+                    void this.loadKotAttention(next);
+                }
             }
         },
         async reportLocalCoreDown() {

@@ -22,7 +22,14 @@ window.kotAlerts = function (scope, endpoint, csrf) {
             return this.kotStatusJobs.filter(j => !this.received(j) &&
                 ['action_required', 'waiting', 'no_document'].includes(j.state));
         },
+        get attentionCount() {
+            const current = this.unresolved;
+            const failures = current.filter(j => j.state === 'action_required').length;
+            return current.length - failures + Math.max(failures, this.kotStatusMeta?.open || 0);
+        },
         observe(rows) {
+            // Browsing older failures must not announce them as new.
+            if (this.kotStatusMeta?.page > 1) return this.dismiss();
             readSeen();
             const open = rows.filter(j => !this.received(j) &&
                 ['action_required', 'waiting', 'no_document'].includes(j.state));
@@ -49,6 +56,7 @@ window.kotAlerts = function (scope, endpoint, csrf) {
                 });
                 if (!res.ok || (await res.json()).received !== true) throw Error();
                 this.confirmed[row.fingerprint] = true;
+                if (this.kotStatusMeta?.open > 0) this.kotStatusMeta.open--;
                 this.kotActionRequired = this.kotActionRequired.filter(j => j.id !== row.id);
                 this.message = 'Slip receipt recorded for job #' + row.id + '. Printer result unchanged.';
                 if (!this.unresolved.length) this.dismiss();

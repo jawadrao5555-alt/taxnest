@@ -9,6 +9,64 @@ use Illuminate\Support\Facades\Schema;
 
 final class KotSlipReceipt
 {
+    /** Apply the same bill-first outlet resolution before counts and LIMIT.
+     * Legacy unassigned slips remain visible but cannot be confirmed for a branch.
+     */
+    public static function scopedJobs(int $company)
+    {
+        $jobs = PosPrintJob::where('company_id', $company)->whereIn('type', ['kot', 'kot_void']);
+        if (!auth('pos')->check() || !Schema::hasTable('branches')
+            || !DB::table('branches')->where('company_id', $company)->exists()) {
+            return $jobs;
+        }
+        $branch = app(BranchContextService::class)->getActiveBranchId();
+        if (!$branch) {
+            return $jobs;
+        }
+        $scope = DB::table('pos_print_jobs as pj')->select('pj.id')->where('pj.company_id', $company);
+        $outlets = [];
+        $bill = 'pj.transaction_id';
+        if (Schema::hasTable('restaurant_orders')) {
+            $scope->leftJoin('restaurant_orders as ro', fn ($join) => $join->on('ro.id', 'pj.restaurant_order_id')
+                ->on('ro.company_id', 'pj.company_id'));
+            if (Schema::hasColumn('restaurant_orders', 'branch_id')) {
+                $outlets[] = 'ro.branch_id';
+            }
+            if (Schema::hasColumn('restaurant_orders', 'pos_transaction_id')) {
+                $bill = 'COALESCE(pj.transaction_id, ro.pos_transaction_id)';
+            }
+        }
+        if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+            $scope->leftJoin('pos_transactions as pt', fn ($join) => $join->on('pt.id', DB::raw($bill))
+                ->on('pt.company_id', 'pj.company_id'));
+            array_unshift($outlets, 'pt.branch_id');
+        }
+        if (!$outlets) {
+            return $jobs;
+        }
+        $scope->whereRaw('COALESCE('.implode(', ', $outlets).', ?) = ?', [$branch, $branch]);
+        return $jobs->whereIn('id', $scope);
+    }
+
+    // Keep the audit row after a new attempt. It must no longer reduce the
+    // unresolved count when the job changes printer, attempt or failure.
+    public static function unresolved($query)
+    {
+        if (!Schema::hasTable('kot_slip_receipts')) {
+            return $query;
+        }
+        return $query->whereNotExists(function ($q) {
+            $q->selectRaw('1')->from('kot_slip_receipts as receipt')
+                ->whereColumn('receipt.company_id', 'pos_print_jobs.company_id')
+                ->whereColumn('receipt.job_id', 'pos_print_jobs.id')
+                ->whereColumn('receipt.attempts', 'pos_print_jobs.attempts')
+                ->whereColumn('receipt.job_updated_at', 'pos_print_jobs.updated_at')
+                ->whereColumn('receipt.printer', 'pos_print_jobs.target_printer')
+                ->whereRaw("COALESCE(receipt.device_uid, '') = COALESCE(pos_print_jobs.device_uid, '')")
+                ->whereRaw("COALESCE(receipt.job_error, '') = COALESCE(pos_print_jobs.error, '')");
+        });
+    }
+
     public static function describe(int $company, $jobs, bool $lock = false): array
     {
         if ($jobs->isEmpty()) {
@@ -87,6 +145,8 @@ final class KotSlipReceipt
                     'fingerprint' => $fingerprint, 'branch_id' => $row['branch_id'],
                     'restaurant_order_id' => $row['restaurant_order_id'], 'transaction_id' => $row['transaction_id'],
                     'device_uid' => $job->device_uid, 'printer' => $row['printer'],
+                    'attempts' => (int) $job->attempts, 'job_updated_at' => $job->updated_at,
+                    'job_error' => $job->error,
                     'machine_result' => $job->result_outcome ?: $job->status, 'received_at' => now(),
                 ]);
             }

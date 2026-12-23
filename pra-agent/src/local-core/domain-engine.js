@@ -683,6 +683,18 @@ class LocalCoreDomain {
                     fail('customer_conflict', 'Refresh the selected customer before holding this order.');
                 }
             }
+            if (snapshot.delivery_handoff != null) {
+                const contact=snapshot.customer_ref, customer=s.customers[String(contact?.id)];
+                if (snapshot.order_type!=='delivery' || snapshot.delivery_handoff!=='cloud_collection_v1' ||
+                    snapshot.table_id!=null || snapshot.delivery_collection_mode!=='rider' || !customer ||
+                    String(customer.company_id)!==String(c.scope.company_id) || String(customer.id)!==String(contact.id) ||
+                    ![1,'1',true].includes(customer.is_active) || customer.deleted_at ||
+                    !contact.phone || contact.phone!==customer.phone || contact.name!==customer.name ||
+                    !snapshot.delivery_address || snapshot.delivery_address!==customer.address || snapshot.delivery_address.length>500 ||
+                    snapshot.lines.some(l=>l.type!=='product'||l.skip_kitchen||l.fulfillment && l.fulfillment!=='delivery')) {
+                    fail('delivery_conflict','Check the saved contact and address before holding delivery.');
+                }
+            }
             validateRevision(snapshot.catalog_revision, s.catalog, 'catalog');
             const products = catalogEntities('products');
             if (!s.catalog || !products.length) fail('catalog_unavailable', 'a product catalog is required to hold an order');
@@ -842,6 +854,7 @@ class LocalCoreDomain {
         case 'order.settle': {
             const o = getOrder();
             if (s.cash_days[o.business_date] && s.cash_days[o.business_date].closed) fail('business_day_closed', 'business date is closed');
+            if (o.delivery_handoff) fail('online_collection_required','Use the synced delivery order for collection.');
             const sale = p.sale_snapshot;
             if (!sale || typeof sale !== 'object' || Array.isArray(sale) ||
                 sale.order_id !== o.id || sale.business_date !== o.business_date ||
@@ -1055,10 +1068,38 @@ class LocalCoreDomain {
                     state.command_results['order-hold:'+value.id] ||
                     value.reporting !== state.settings?.pra_reporting_enabled ||
                     value.day !== request.day || !/^\d{4}-\d\d-\d\d$/.test(value.day) ||
-                    state.cash_days[value.day]?.closed || !['takeaway','dine_in'].includes(value.kind) ||
+                    state.cash_days[value.day]?.closed || !['takeaway','dine_in','delivery'].includes(value.kind) ||
                     !Array.isArray(value.items) || !value.items.length || value.items.length > 100 ||
                     (prior && request.op==='read' && (this.now()<prior.saved || this.now()-prior.saved>43200000))) {
                     fail('draft_conflict','Draft requires reconciliation');
+                }
+                // A delivery draft isn't a rider assignment, collection, KOT
+                // or order. Only the same actor can read the contact details.
+                const delivery = value.kind==='delivery' || value.items.some(row=>row.fulfillment==='delivery');
+                if (!delivery && (value.address || value.collection || value.charge) ||
+                    value.address != null && (typeof value.address!=='string' || value.address.length>500) ||
+                    value.collection != null && !['counter','rider'].includes(value.collection) ||
+                    value.charge != null && (!Number.isSafeInteger(value.charge) || value.charge<0 || value.charge>9999999)) {
+                    fail('draft_conflict','Check delivery details');
+                }
+                let contact=null;
+                if (value.contact) {
+                    const {id,name,phone}=value.contact;
+                    if (!delivery || typeof name!=='string' || name.length>150 ||
+                        typeof phone!=='string' || phone.length>40) fail('draft_conflict','Check contact');
+                    if (id!=null) {
+                        const customer=state.customers?.[id];
+                        if (!/^[1-9][0-9]*$/.test(String(id)) || !customer || String(customer.id)!==String(id) ||
+                            customer.company_id!=null && String(customer.company_id)!==String(scope.company_id) ||
+                            customer.deleted_at || [0,'0',false].includes(customer.is_active) ||
+                            String(customer.name||'')!==name || String(customer.phone||'')!==phone) {
+                            fail('customer_conflict','Review customer details before restoring');
+                        }
+                    }
+                    contact={id,name,phone};
+                    if (id!=null && value.address && value.address===state.customers[id].address) {
+                        contact.address=value.address;
+                    }
                 }
                 const items = value.items.map(row=>{
                     const item=state.catalog?.products?.find(p=>String(p.id)===String(row.id));
@@ -1068,12 +1109,16 @@ class LocalCoreDomain {
                         Math.round(Number(item.price)*100)!==row.cents || typeof row.note!=='string' || row.note.length>500) {
                         fail('draft_catalog_conflict','Refresh the menu and check the original items');
                     }
-                    return {id:String(item.id),qty:row.qty,cents:row.cents,note:row.note};
+                    if (row.fulfillment!=null && !['dine_in','takeaway','delivery'].includes(row.fulfillment)) {
+                        fail('draft_conflict','Unknown service mode');
+                    }
+                    return {id:String(item.id),qty:row.qty,cents:row.cents,note:row.note,fulfillment:row.fulfillment||null};
                 });
                 if (typeof value.notes!=='string' || value.notes.length>1000) fail('draft_conflict','Check kitchen notes');
-                if (request.op==='read') return clone(prior);
+                if (request.op==='read') return {...clone(prior),contact};
                 next.counterDrafts[key]={id:value.id,day:value.day,kind:value.kind,reporting:value.reporting,
-                    items,notes:value.notes,saved:this.now()};
+                    items,notes:value.notes,saved:this.now(),contact,address:value.address||'',
+                    charge:value.charge||0,collection:value.collection||null};
             }
             next.generation=(next.generation||0)+1;
             this._commitStateOnly(next,'counter-draft');

@@ -6234,7 +6234,7 @@ function restaurantPos() {
             // Do NOT call this.restoreCart() here without explicit product approval.
             this.$watch('cart', () => { this.saveCart(); this.recalcDiscount(); }, { deep: true });
             this.$watch('kitchenNotes', () => { this.saveCart(); });
-            for (const field of ['orderType','selectedCustomer','discountValue','staffDiscount','counterReady','bizToday','terminalId','orderCustomerName','orderCustomerPhone']) {
+            for (const field of ['orderType','selectedCustomer','discountValue','staffDiscount','counterReady','bizToday','terminalId','orderCustomerName','orderCustomerPhone','selectedDeliveryAddress','deliveryCollectionMode']) {
                 this.$watch(field, () => this._saveCounterDraft());
             }
             this.$watch('selectedCustomer', customer => { if (!customer) this.showCartCustomerDetails = false; });
@@ -6936,8 +6936,19 @@ function restaurantPos() {
             this.showToast('Shop PC unavailable or authorization expired. Check Local Core and sign in again before continuing.', 'error');
             return false;
         },
-        async _counterHold() {
-            if (this.recalledOrderId || this.incomingOrderId || this.staffDiscount || this.orderType === 'delivery' || this.imsFee || this.onlineFeeReview) {
+        _counterDeliveryHold() {
+            // This path holds one kitchen order only. Rider assignment and
+            // collection remain online operations on the mapped original.
+            return this.orderType==='delivery' && this.isRestaurantMode && this.offlineAllowed &&
+                !this.selectedTable && !this.hasMixedService() && !this.showAddrNew &&
+                !!this.selectedCustomer?.id && !!String(this.orderCustomerPhone||'').trim() &&
+                !!this.selectedDeliveryAddress?.trim() && this.selectedDeliveryAddress.length<=500 &&
+                this.selectedDeliveryAddress===this.selectedCustomer.address &&
+                (!this.deliveryCollectionMode || this.deliveryCollectionMode==='rider') &&
+                this.cart.length>0 && this.cart.every(i=>i.item_type==='product' && !i.skip_kitchen && !i.promotion_quote);
+        },
+        async _counterHold(explicitHold=false) {
+            if (this.recalledOrderId || this.incomingOrderId || this.staffDiscount || (this.orderType === 'delivery' && !(explicitHold && this._counterDeliveryHold())) || this.imsFee || this.onlineFeeReview) {
                 this.showToast('Reconcile the original order or use its online workflow.', 'error');
                 return null;
             }
@@ -7267,12 +7278,17 @@ function restaurantPos() {
         },
         async _saveCounterDraft() {
             if (!this.isRestaurantMode || this.counterReady!==true || !this.offlineAllowed ||
-                !window.nestposDesktop?.localCore?.draft || this.submitting || this.editingBillId || !this.bizToday) return;
-            if (!this.cart.length || this.recalledOrderId || this.incomingOrderId || this.payingHeldOrderId ||
-                this.selectedCustomer || this.orderCustomerPhone || this.orderCustomerName || this.staffDiscount ||
-                this.discountValue || this.managerOverrideActive || !['takeaway','dine_in'].includes(this.orderType) ||
-                this.cart.some(i=>i.item_type!=='product'||!i.item_id||i.promotion_quote||i.item_discount_value||
-                    i.kot_sent_quantity||i.kot_printed_at||i.fulfillment&&i.fulfillment!==this.orderType)) {
+                !window.nestposDesktop?.localCore?.draft || this.submitting || this.editingBillId || this.payAttemptUuid || !this.bizToday) return;
+            const delivery=this.orderType==='delivery'||this.cart.some(i=>i.fulfillment==='delivery');
+            const charges=this.cart.filter(i=>i._delivery);
+            const products=this.cart.filter(i=>!i._delivery);
+            if (!products.length || this.recalledOrderId || this.incomingOrderId || this.payingHeldOrderId ||
+                (!delivery && (this.selectedCustomer || this.orderCustomerPhone || this.orderCustomerName)) || this.staffDiscount ||
+                charges.length>1 || charges.some(i=>!delivery||!i.skip_kitchen||i.item_type!=='manual'||i.quantity!==1||
+                    !i.is_tax_exempt||i.item_discount_value||i.item_id||i.item_name!=='Delivery Charges') ||
+                this.discountValue || this.managerOverrideActive || !['takeaway','dine_in','delivery'].includes(this.orderType) ||
+                products.some(i=>i.item_type!=='product'||!i.item_id||i.promotion_quote||i.item_discount_value||
+                    i.kot_sent_quantity||i.kot_printed_at||i.skip_kitchen)) {
                 if (this._draftId) await this._retireCounterDraft();
                 return;
             }
@@ -7280,7 +7296,11 @@ function restaurantPos() {
             this.holdAttemptUuid ||= this._newOfflineUuid();
             this._draftId=this.holdAttemptUuid;
             return this._draftRequest('save',this._draftId,{kind:this.orderType,notes:this.kitchenNotes||'',
-                items:this.cart.map(i=>({id:String(i.item_id),qty:Number(i.quantity),
+                charge:charges[0]?.unit_price||0,collection:delivery?this.deliveryCollectionMode||null:null,
+                address:delivery?this.selectedDeliveryAddress||'':'',
+                contact:delivery && this.selectedCustomer?{id:this.selectedCustomer.id||null,
+                    name:this.orderCustomerName||'',phone:this.orderCustomerPhone||''}:null,
+                items:products.map(i=>({id:String(i.item_id),qty:Number(i.quantity),fulfillment:i.fulfillment||null,
                     cents:Math.round(Number(i.unit_price)*100),note:i.special_notes||''}))});
         },
         async _retireCounterDraft() {
@@ -7290,6 +7310,20 @@ function restaurantPos() {
             if (result?.ok && this._draftId===id) this._draftId=null;
             if (!result?.ok) this.showToast('Check the saved counter draft before using another checkout path.', 'error');
             return !!result?.ok;
+        },
+        async _parkCounterDraft() {
+            if (this.counterReady!==true || !this.isRestaurantMode || !this.offlineAllowed || this.submitting ||
+                this.syncStatus==='online' || this.payingHeldOrderId || this.recalledOrderId || this.incomingOrderId ||
+                this.editingBillId || !this.cart.length || !(this.hasDeliveryPortion() || this.hasMixedService())) return false;
+            const saved=await this._saveCounterDraft();
+            if (this.hasMixedService()) {
+                this.showToast(saved?.ok ? 'Draft saved. Use one order type per bill. No payment or KOT.'
+                    : 'Keep this cart open. Use one order type per bill.', 'error');
+                return true;
+            }
+            this.showToast(saved?.ok ? 'Unsent draft saved. Reconnect for delivery or mixed service. No payment or KOT.'
+                : 'Check this cart before leaving. Delivery or mixed service needs online checkout.', 'error');
+            return true;
         },
         async recoverCounterDraft(discard=false) {
             const id=this.counterDraftInfo?.id;
@@ -7317,12 +7351,28 @@ function restaurantPos() {
             this.kitchenNotes=draft.notes;
             this.cart=rows.map(({i,product:p})=>({
                 cart_uid:this._newOfflineUuid(),item_id:p.id,item_name:p.name,item_type:'product',
-                quantity:i.qty,unit_price:i.cents/100,special_notes:i.note,fulfillment:null,
+                quantity:i.qty,unit_price:i.cents/100,special_notes:i.note,fulfillment:i.fulfillment||null,
                 is_tax_exempt:!!(p.is_tax_exempt||p.is_third_schedule),is_third_schedule:!!p.is_third_schedule,
                 has_recipe:!!p.hasRecipe,recipe_snapshot:(p.recipe_snapshot||[]).map(part=>({...part})),
                 item_discount_type:'percentage',item_discount_value:0,deal_choices:[],deal_components:[],
             }));
+            if (this.hasDeliveryPortion()) {
+                this._deliveryAddressGeneration=(this._deliveryAddressGeneration||0)+1;
+                this._deliveryAddressLoad=null;
+                this.selectedCustomer=draft.contact;
+                this.selectedDeliveryAddress=draft.address||'';
+                this.customerAddresses=draft.address?[{id:null,address:draft.address,label:null}]:[];
+                this.deliveryCollectionMode=draft.collection||null;
+                this.deliveryChargeInput=draft.charge||'';
+                if (draft.charge) this.setDeliveryCharge();
+            }
             this.showOfflineQueue=false;
+            if (this.hasDeliveryPortion() || this.hasMixedService()) {
+                this.showToast(this.hasMixedService()
+                    ? 'Unsent draft. Use a separate bill for each order type before checkout.'
+                    : 'Unsent delivery draft. Check address and collection before continuing.', 'info');
+                return;
+            }
             this.showToast('Draft restored. Check totals and select a table again for Dine In.', 'info');
         },
         _saveCartTimer: null,
@@ -11743,6 +11793,10 @@ function restaurantPos() {
                 idempotency_key: idempotency,
                 business_date: this.bizToday || new Date().toISOString().slice(0, 10),
                 order_type: this.orderType || 'takeaway',
+                ...(this.orderType==='delivery' && this._counterDeliveryHold() ? {
+                    delivery_handoff:'cloud_collection_v1',delivery_address:this.selectedDeliveryAddress,
+                    delivery_collection_mode:'rider',
+                } : {}),
                 customer_ref: this.selectedCustomer ? {
                     id: this.selectedCustomer.id || null,
                     name: this.orderCustomerName || null,
@@ -11805,6 +11859,8 @@ function restaurantPos() {
         },
 
         async holdOrder(opts) {
+            if (this.counterReady===true && !this.submitting && (this.hasDeliveryPortion() || this.hasMixedService()) && !this._counterDeliveryHold() &&
+                await this._parkCounterDraft?.()) return;
             // Hold/F5, Send to Kitchen and save before switching all update the
             // existing waiter order. Payment is a separate action.
             if (this.incomingOrderId) {
@@ -11848,12 +11904,12 @@ function restaurantPos() {
             const localAuthority = await this._counterAdmission('order.hold');
             if (localAuthority !== null) {
                 try {
-                    const held = localAuthority && await this._counterHold();
+                    const held = localAuthority && await this._counterHold(true);
                     if (held) {
                         this.selectedTable = null;
                         this.clearCart();
                         if (this.tableBoardEnabled) void this.loadTableStatus();
-                        this.showToast(held.kot_queued ? window.TXT.held_local_kot_queued : held.message, 'success');
+                        this.showToast(held.order.order_type==='delivery' ? 'Delivery held. Reconnect before rider assignment or collection.' : (held.kot_queued ? window.TXT.held_local_kot_queued : held.message), 'success');
                     }
                     return held || null;
                 } finally { this.submitting = false; }
@@ -12184,6 +12240,8 @@ function restaurantPos() {
         },
 
         async processPayment(method) {
+            if (this.counterReady===true && !this.submitting && (this.hasDeliveryPortion() || this.hasMixedService()) &&
+                await this._parkCounterDraft?.()) return;
             if (this.stopForReviewedAttempt?.()) return false;
             if (this.submitting) return;
             if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
@@ -12396,6 +12454,8 @@ function restaurantPos() {
         // wantsJson() — same shape used by payHeldOrderDirect for receipt
         // modal rendering.
         async processPaymentManual(method, provisional = false, skipReceipt = false) {
+            if (this.counterReady===true && !this.submitting && (this.hasDeliveryPortion() || this.hasMixedService()) &&
+                await this._parkCounterDraft?.()) return;
             if (this._draftId && !await this._retireCounterDraft()) return;
             if (this.stopForReviewedAttempt?.()) return false;
             const wasStaffDiscount = !!this.staffDiscount;
@@ -14960,6 +15020,10 @@ function restaurantPos() {
             // the original bill (with receipt data) instead of dead-ending on 409.
             const localAuthority = await this._counterAdmission('order.settle', heldOrd?.business_date);
             if (localAuthority === false) return false;
+            if (heldOrd?.local && heldOrd.order_type==='delivery') {
+                this.showToast('Reconnect and use the synced delivery order for rider assignment or payment.', 'error');
+                return false;
+            }
             if (localAuthority && heldOrd?.local && (method !== 'cash' || provisional || this.imsFee || this._onlineOkByOrder[orderId])) {
                 this.showToast('Only authorized cash settlement is available on the shop PC.', 'error');
                 return false;

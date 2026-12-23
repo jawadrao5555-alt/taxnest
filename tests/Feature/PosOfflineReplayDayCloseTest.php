@@ -174,11 +174,12 @@ class PosOfflineReplayDayCloseTest extends TestCase
 
     public static function cashierReplayScenarios(): array
     {
-        return ['same signed batch twice' => [false], 'locked line changed before settlement' => [true]];
+        return ['same signed batch twice' => [false], 'locked line changed before settlement' => [true],
+            'delivery hold, no offline collection' => [false, true], 'address changed during outage' => [true, true]];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('cashierReplayScenarios')]
-    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict): void
+    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict, bool $delivery = false): void
     {
         Http::preventStrayRequests();
         $company = $this->company();
@@ -196,19 +197,27 @@ class PosOfflineReplayDayCloseTest extends TestCase
         $process = new \Symfony\Component\Process\Process(['node', 'tests/Fixtures/counter-inclusive-replay.cjs'], base_path());
         $process->setInput(json_encode([
             'lease' => $lease, 'day' => today()->toDateString(),
+            'customer' => $delivery ? \App\Models\PosCustomer::create(['company_id'=>$company->id,'name'=>'Sample',
+                'phone'=>'03000000000','address'=>'Test street','is_active'=>true])->toArray() : null,
             'products' => array_map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => 150,
                 'is_tax_exempt' => (bool) $p->is_tax_exempt], [$taxable, $exempt]),
         ], JSON_THROW_ON_ERROR));
         $process->run();
         $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
         $wire = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertSame(['order.held','order.settled'], array_column($wire, 'event_type'));
+        if ($delivery && $conflict) DB::table('pos_customers')->update(['address'=>'Other street']);
+        $this->assertSame($delivery ? ['order.held'] : ['order.held','order.settled'], array_column($wire, 'event_type'));
         $original = null;
         for ($attempt = 0; $attempt < 2; ++$attempt) {
             $events = $wire;
             $leases->acceptBatch($company, 'counter', $events, app(\App\Services\AgentCoreEventInboxService::class));
             foreach ($events as $event) {
                 $result = app(\App\Services\AgentCoreProjectionService::class)->project($company, 'counter', $event);
+                if ($delivery) {
+                    $this->assertSame($conflict ? 'rejected' : 'projected', $result->status, json_encode($result->result));
+                    if ($conflict) $this->assertSame('delivery_conflict', $result->result['code']);
+                    continue;
+                }
                 if ($conflict && $event['event_type'] === 'order.held' && !$attempt) {
                     DB::table('restaurant_order_items')->where('item_id', $taxable->id)->increment('subtotal', 1);
                 }
@@ -218,6 +227,17 @@ class PosOfflineReplayDayCloseTest extends TestCase
                     continue;
                 }
                 $this->assertSame('projected', $result->status, json_encode([$result->error, $result->result]));
+            }
+            if ($delivery) {
+                $this->assertDatabaseCount('pos_transactions', 0);
+                $this->assertDatabaseCount('pos_payments', 0);
+                $this->assertDatabaseCount('restaurant_orders', $conflict ? 0 : 1);
+                $this->assertDatabaseCount('pos_print_jobs', $conflict ? 0 : 1);
+                if (!$conflict) $this->assertDatabaseHas('restaurant_orders', [
+                    'delivery_collection_mode'=>'rider','delivery_address'=>'Test street','status'=>'held',
+                    'customer_name'=>'Sample','order_type'=>'delivery','pos_transaction_id'=>null,
+                ]);
+                continue;
             }
             if ($conflict) {
                 foreach (['pos_transactions','pos_transaction_items','pos_payments','inventory_movements'] as $table) {

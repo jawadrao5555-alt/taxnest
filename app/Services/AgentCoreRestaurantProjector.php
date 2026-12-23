@@ -218,6 +218,22 @@ final class AgentCoreRestaurantProjector
             }
 
             $order = new RestaurantOrder($this->orderFields($snapshot, $type, $userId));
+            if (isset($snapshot['delivery_handoff'])) {
+                $contact = $snapshot['customer_ref'] ?? [];
+                $customer = \App\Models\PosCustomer::where('company_id', $company->id)
+                    ->where('is_active', true)->lockForUpdate()->find($this->numericId($contact['id'] ?? null));
+                if ($type !== 'delivery' || $tableId || $snapshot['delivery_handoff'] !== 'cloud_collection_v1'
+                    || ($snapshot['delivery_collection_mode'] ?? null) !== 'rider'
+                    || !$customer || !$customer->phone || !$customer->address
+                    || $customer->phone !== ($contact['phone'] ?? null) || $customer->name !== ($contact['name'] ?? null)
+                    || $customer->address !== ($snapshot['delivery_address'] ?? null)
+                    || \App\Support\PosFulfillment::isMixed($lineInput, $type)
+                    || !Schema::hasColumn('restaurant_orders','delivery_collection_mode')) {
+                    return $this->reject($event, 'delivery_conflict', 'Reconcile the original delivery contact before collection.');
+                }
+                $order->fill(['customer_id' => $customer->id, 'customer_name' => $customer->name,
+                    'customer_phone' => $customer->phone, 'delivery_collection_mode' => 'rider']);
+            }
             $order->company_id = $company->id;
             $order->order_number = (string) ($snapshot['order_number']
                 ?? ('LC-' . $company->id . '-' . substr(hash('sha256', $event->device_uid . '|' . $aggregate), 0, 20)));
@@ -966,6 +982,7 @@ final class AgentCoreRestaurantProjector
             || (string) ($sale['business_date'] ?? '') !== (string) ($held['business_date'] ?? '')) {
             return false;
         }
+        if (isset($held['delivery_handoff'])) return false;
         if (($held['totals']['tax_inclusive'] ?? false) === true) {
             if (($sale['totals']['tax_inclusive'] ?? false) !== true || ($sale['payment_method'] ?? null) !== 'cash') return false;
             foreach (['subtotal_cents','discount_cents','tax_cents','total_cents'] as $field) {

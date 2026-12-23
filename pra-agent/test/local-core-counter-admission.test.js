@@ -64,7 +64,7 @@ engine.importSnapshot({
     schema: 'local-core.snapshot.v1', revision: 1, scope,
     hash: crypto.createHash('sha256').update('counter-settle-baseline').digest('hex'),
     payload: { catalog: { revision: 1, products, ingredients: [{ id: 'ingredient-9', revision: 2, name: 'Tea leaves' }], tables },
-        orders: {}, sales: {}, tables: {}, stock: { 'ingredient-9': 40 }, recipes, customers: {}, cash_days: {}, staff_sessions: {}, settings: {...settings,pra_reporting_enabled:reporting} },
+        orders: {}, sales: {}, tables: {}, stock: { 'ingredient-9': 40 }, recipes, customers: {'7':{id:7,name:'Sample',phone:'100',company_id:scope.company_id,is_active:1,address:'Test street'}}, cash_days: {}, staff_sessions: {}, settings: {...settings,pra_reporting_enabled:reporting} },
 });
 let serial = 0;
 function run(wire) {
@@ -123,7 +123,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     counterWindow.TXT={offline_local_pending:'SYNC PENDING',payment_saved_pending:'Payment pending'};
     counterCtx.console=console;
     counterCtx.navigator={onLine:true};
-    const names=['_saveCounterDraft','_retireCounterDraft','_draftRequest','recoverCounterDraft','_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
+    const names=['_counterDeliveryHold','_parkCounterDraft','hasMixedService','hasDeliveryPortion','setDeliveryCharge','_saveCounterDraft','_retireCounterDraft','_draftRequest','recoverCounterDraft','_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
         'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable','processPayment','setOrderType','openTablePicker','_autoSyncTick','loadFailedBills','tableStatusErrorMessage'];
     const indicators=blade.match(/        get syncStatus\(\) \{[\s\S]*?get connectionLabel\(\) \{[\s\S]*?\n        \},/)[0];
     const pos=vm.runInNewContext('({'+indicators+names.map(name => method(name, roll)).join('\n')+'})',counterCtx);
@@ -434,5 +434,63 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
         assert.equal(engine.eventStore.pending(20).at(-1).scope.user_id,'99');
         assert.ok(!counterSummary(scope,lease,engine.snapshot(),recoveryReq,engine.eventStore).summary.recent.some(row=>row.ref===accepted.receipt.local_bill_number));
     }
+    // Incomplete delivery / mixed service is parked without awaiting an
+    // address lookup. Neither Hold nor Pay may dispatch or collect anything.
+    const before=engine.eventStore.pending(50).length;
+    const own=vm.runInNewContext('({'+['hasMixedService','hasDeliveryPortion'].map(n=>method(n,roll)).join('\n')+'})',counterCtx);
+    Object.assign(pos,own,{orderType:office?'takeaway':'delivery',counterReady:true,cloudReachable:false,
+        terminalId:1,payAttemptUuid:null,holdAttemptUuid:null,_draftId:null,selectedTable:null,payingHeldOrderId:null,
+        selectedCustomer:{id:7,name:'Sample',phone:'100'},orderCustomerName:'Sample',orderCustomerPhone:'100',
+        deliveryCollectionMode:reporting?'rider':'counter',selectedDeliveryAddress:'Test street',
+        deliveryChargeInput:45,discountAmount:0,discountValue:0,submitting:false,
+        waitForDeliveryAddress:blackhole,
+        cart:[{item_id:6,item_type:'product',item_name:'Water',quantity:1,unit_price:50,fulfillment:'delivery'}]});
+    if (office) pos.cart.push({...pos.cart[0],fulfillment:'takeaway'});
+    pos.setDeliveryCharge();
+    await pos.holdOrder();
+    const parked=pos._draftId;
+    assert.ok(parked);
+    await pos.processPayment('cash');
+    assert.equal(pos._draftId,parked);
+    assert.ok(notes.at(-1).includes(office?'Draft saved. Use one order type':'Unsent draft saved'),JSON.stringify(notes));
+    restart();
+    assert.equal(engine.snapshot().counterDrafts,undefined);
+    assert.equal(engine.eventStore.pending(50).length,before);
+    assert.equal(Object.keys(engine.snapshot().print_queue).length,2);
+    Object.assign(pos,{cart:[],selectedCustomer:null,orderCustomerName:'',orderCustomerPhone:'',
+        selectedDeliveryAddress:'',deliveryCollectionMode:null,deliveryChargeInput:'',_draftId:null,holdAttemptUuid:null});
+    await pos._draftRequest('status',null);
+    await pos.recoverCounterDraft();
+    assert.equal(pos._draftId,parked);
+    assert.equal(pos.cart[0].fulfillment,'delivery');
+    assert.equal(pos.hasMixedService(),office);
+    assert.equal(pos.cart.at(-1).unit_price,45);
+    assert.ok(pos.cart.at(-1).skip_kitchen);
+    assert.equal(pos.selectedCustomer.id,7);
+    assert.equal(pos.selectedCustomer.address,'Test street');
+    assert.equal(pos.selectedDeliveryAddress,'Test street');
+    assert.equal(pos.deliveryCollectionMode,reporting?'rider':'counter');
+    assert.equal(engine.eventStore.pending(50).length,before);
+    // Explicit Hold is permitted only for one matched delivery destination.
+    // It owns a kitchen ticket, never a local collection.
+    pos.cart=pos.cart.slice(0,1);
+    Object.assign(pos,{orderType:'delivery',lastHoldTime:0,selectedCustomer:{id:7,name:'Sample',phone:'100',address:'Test street'},
+        orderCustomerName:'Sample',orderCustomerPhone:'100',deliveryCollectionMode:'rider',deliveryChargeInput:'',
+        subtotal:50,totalAmount:50,taxAmount:0,discountAmount:0,
+        waitForDeliveryAddress:vm.runInNewContext('({'+method('waitForDeliveryAddress',roll)+'})',counterCtx).waitForDeliveryAddress});
+    pos.selectedCustomer.address=pos.selectedDeliveryAddress='Stale street';
+    assert.ok(!await pos.holdOrder());
+    assert.equal(engine.eventStore.pending(50).length,before);
+    pos.lastHoldTime=0;
+    pos.selectedCustomer.address=pos.selectedDeliveryAddress='Test street';
+    const delivery=await pos.holdOrder();
+    assert.ok(delivery?.success,JSON.stringify(notes));
+    assert.equal(delivery.order.delivery_address,'Test street');
+    restart();
+    assert.equal(engine.snapshot().orders[parked].delivery_handoff,'cloud_collection_v1');
+    assert.equal(await pos.payHeldOrderDirect(parked,'cash',50),false);
+    assert.equal(engine.eventStore.pending(50).length,before+1);
+    assert.equal(Object.keys(engine.snapshot().print_queue).length,3);
+    assert.equal(Object.keys(engine.snapshot().sales).length,2);
     assert.equal(attempts,0);
 });

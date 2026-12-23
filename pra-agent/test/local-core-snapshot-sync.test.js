@@ -117,5 +117,57 @@ async function refused(client, code) {
         assert.ok(!fs.existsSync(path.join(dir, 'domain-transaction.bin')));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
+    // Simulate two authenticated polls and a restart between them. The
+    // frozen state must already be on disk before any proof is sent.
+    dir = temp();
+    try {
+        let d = domain(dir);
+        let posted;
+        const day = '2026-12-23';
+        const challenge = 'e15fa651-c92d-4beb-8dd6-2b1f0c7c37fd';
+        const poll = async (revision, requests) => new SnapshotSyncClient({
+            domain: d, scopeProvider: () => scope, leaseProvider: () => authority,
+            heartbeatProvider: () => ({ positive: true, at_ms: Date.now() }),
+            request: async (body) => {
+                posted = body;
+                return envelope(revision, { settings: { counter_fence: {
+                    day, journal: body.counter_journal, requests, closed: false,
+                } } });
+            },
+        }).sync();
+        await poll(1, {});
+        const journal = posted.counter_journal;
+        assert.match(journal, /^[a-f0-9-]{36}$/);
+        const open = { v: 1, id: 'one-opening', type: 'cash.open', aggregate_id: 'opening',
+            expected_revision: 0, at_ms: Date.now(), scope, payload: { business_date: day, opening_cents: 50025 } };
+        const original = d.execute(open);
+        const requests = { [day]: { challenge, sealed: false } };
+        await poll(2, requests);
+        d = domain(dir);
+        assert.strictEqual(d.execute(open).duplicate, true);
+        const expense = { ...open, id: 'one-expense', type: 'cash.expense', aggregate_id: 'expense',
+            payload: { business_date: day, amount_cents: 100 } };
+        assert.throws(() => d.execute(expense), e => e.code === 'counter_frozen');
+        await poll(2, requests);
+        assert.strictEqual(posted.counter_journal, journal);
+        assert.strictEqual(posted.counter_proof, undefined);
+        const wire = d.eventStore.pending(1)[0];
+        assert.strictEqual(wire.id, original.event.id);
+        d.eventStore.markSent([wire.id]);
+        d = domain(dir);
+        await poll(3, requests);
+        const chain = d.state.actors['DEV-1:3'].chain;
+        const message = ['counter.freeze.v1', '1', '2', 'DEV-1', journal, day, challenge,
+            9, 3, 1, chain.prev_hash].join('|');
+        assert.deepStrictEqual(posted.counter_proof, { challenge, signature:
+            crypto.createHmac('sha256', authority.signing_secret).update(message).digest('hex') });
+        assert.throws(() => d.importSnapshot(envelope(4)), e => e.code === 'snapshot_invalid');
+        await poll(5, { [day]: { challenge, sealed: true } });
+        assert.throws(() => d.execute(expense), e => e.code === 'counter_frozen');
+        await poll(6, {});
+        assert.strictEqual(posted.counter_proof, undefined);
+        assert.strictEqual(d.execute({ ...expense, type: 'stock.set', payload: { quantity: 4 } }).duplicate, false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+
     console.log('local-core snapshot sync tests passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

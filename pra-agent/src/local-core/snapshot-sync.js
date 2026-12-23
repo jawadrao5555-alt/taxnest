@@ -64,10 +64,12 @@ class SnapshotSyncClient {
             error.code = 'scope_mismatch';
             throw error;
         }
-        const response = await this.request({
+        const journal = typeof this.domain.counterJournalRequest === 'function'
+            ? this.domain.counterJournalRequest(scope, lease.lease_id) : {};
+        const response = await this.request(Object.assign({}, journal, {
             device_uid: deviceUid, branch_id: scope.branch_id,
             lease_id: lease.lease_id, lease_token: lease.token,
-        });
+        }));
         const signed = {
             schema: response && response.schema,
             revision: response && response.revision,

@@ -17,9 +17,11 @@ use Illuminate\Validation\ValidationException;
  */
 class AgentCoreSnapshotService
 {
-    public function build(Company $company, int $branchId, string $deviceUid, int $leaseId, string $token): array
+    public function build(Company $company, int $branchId, string $deviceUid, int $leaseId, string $token,
+        ?string $journal = null, ?array $proof = null): array
     {
-        return DB::transaction(function () use ($company, $branchId, $deviceUid, $leaseId, $token): array {
+        return DB::transaction(function () use ($company, $branchId, $deviceUid, $leaseId, $token, $journal, $proof): array {
+            if ($journal !== null) Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             // Serialize reads per enrolled PC before loading any mutable settings.
             // A branch/login change shares that PC's monotonic revision floor.
             $device = PosAgentDevice::query()->where('company_id', $company->id)
@@ -106,6 +108,9 @@ class AgentCoreSnapshotService
             ];
             $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branchId,
                 'device_id' => $deviceUid, 'user_id' => (string) $lease->user_id];
+            if ($journal !== null) {
+                $payload['settings']['counter_fence'] = app(PosCounterWriterDay::class)->exchange($lease, $journal, $proof);
+            }
             $offers = PosPromotions::counterQuotes(
                 $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), \Carbon\CarbonImmutable::now('UTC')
             );

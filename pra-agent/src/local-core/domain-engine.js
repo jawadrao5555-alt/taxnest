@@ -293,6 +293,48 @@ class LocalCoreDomain {
         }
     }
 
+    // Writer identity belongs to this encrypted journal, across cashier and
+    // lease rotation. Persist it before enrollment so a lost reply is safe.
+    counterJournalRequest(scope, leaseId) {
+        return this._locked(() => {
+            if (!sameAuthority(this.scope, scope)) fail('scope_mismatch', 'wrong outlet');
+            // A read-only snapshot consumer has no command authority. It
+            // cannot join the roster or sign on behalf of a real journal.
+            if (!this.authorities.size && !this.state.counter_journal) return {};
+            const lease = this._lease(scope);
+            if (lease.lease_id !== leaseId || !sameAuthority(scope, lease.scope) ||
+                (lease.expires_at_ms && this.now() > lease.expires_at_ms)) {
+                fail('scope_lease_invalid', 'refresh this counter online');
+            }
+            if (!this.state.counter_journal) {
+                const next = clone(this.state);
+                next.counter_journal = crypto.randomUUID();
+                next.generation = (next.generation || 0) + 1;
+                this._commitStateOnly(next, 'counter-journal');
+            }
+            const request = { counter_journal: this.state.counter_journal };
+            const fence = (this.state.settings || {}).counter_fence;
+            if (!fence || fence.journal !== request.counter_journal) return request;
+            const pending = Object.entries(fence.requests).find(([, v]) => !v.sealed);
+            if (!pending) return request;
+            const status = this.eventStore.status();
+            // A queued close itself needs the final Z report to receive an ACK.
+            // Its signed sequence must already match the server's tip. No
+            // outstanding sale, payment, print, expense or rejection can pass.
+            if (status.pending_count && this.eventStore.pending(Number.MAX_SAFE_INTEGER)
+                .some(event => event.payload.command_type !== 'cash.close')) return request;
+            if (status.rejected_count || status.read_only || status.corruption ||
+                status.generation !== this.state.generation || status.storage_full) return request;
+            const [date, entry] = pending;
+            const message = ['counter.freeze.v1', scope.company_id, scope.branch_id, scope.device_id,
+                request.counter_journal, date, entry.challenge, leaseId, scope.user_id,
+                lease.next_sequence - 1, lease.prev_hash].join('|');
+            request.counter_proof = { challenge: entry.challenge,
+                signature: crypto.createHmac('sha256', lease.signing_secret).update(message).digest('hex') };
+            return request;
+        });
+    }
+
     execute(input) {
         const command = validateCommand(input);
         if (!sameAuthority(command.scope, this.scope)) fail('scope_mismatch', 'command is outside this store scope');
@@ -307,6 +349,15 @@ class LocalCoreDomain {
             const current = this.state.revisions[command.aggregate_id] || 0;
             if (current !== command.expected_revision) fail('revision_conflict', 'aggregate revision does not match');
             this._authorize(command);
+            const fence = (this.state.settings || {}).counter_fence;
+            if (fence && !command.type.startsWith('print.') && !command.type.startsWith('staff.')) {
+                const data = command.payload;
+                const day = (data.order_snapshot || data.sale_snapshot || data).business_date ||
+                    (this.state.orders[command.aggregate_id] || {}).business_date || fence.day;
+                if (day !== fence.day || fence.requests[day] || fence.closed) {
+                    fail('counter_frozen', 'Day Close in progress or day changed. Sync and review before entering another bill.');
+                }
+            }
             const next = clone(this.state);
             const result = this._project(next, command);
             const revision = current + 1;
@@ -435,6 +486,14 @@ class LocalCoreDomain {
             }
 
             const next = clone(this.state);
+            const fence = (snapshot.payload.settings || {}).counter_fence;
+            if (fence && (!this.state.counter_journal || fence.journal !== this.state.counter_journal ||
+                !/^\d{4}-\d{2}-\d{2}$/.test(fence.day) || !fence.requests || typeof fence.requests !== 'object')) {
+                fail('snapshot_invalid', 'counter journal mismatch');
+            }
+            if ((this.state.settings || {}).counter_fence && !fence) {
+                fail('snapshot_invalid', 'missing counter journal response');
+            }
             next.catalog = clone(snapshot.payload.catalog || null);
             for (const field of fields) next[field] = clone(snapshot.payload[field] || {});
 

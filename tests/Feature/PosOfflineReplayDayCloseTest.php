@@ -340,6 +340,89 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_authenticated_writer_journals_cannot_close_with_a_disconnected_till_or_late_signed_entry(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::preventStrayRequests();
+        $company = $this->company('save');
+        $company->forceFill(['agent_enabled' => true, 'agent_core_enabled' => true, 'agent_api_key' => 'synthetic-counter'])->save();
+        $branch = $this->branch($company, 'Two tills');
+        $owner = $this->actor($company, $branch);
+        $date = PosBusinessDay::current($company->id);
+        $this->sync($owner, $this->payload($this->product($company, $branch), $branch), $branch)->assertOk();
+        $enroll = function ($uid) use ($company, $owner, $branch) {
+            DB::table('pos_agent_devices')->insert(['company_id' => $company->id, 'device_uid' => $uid,
+                'last_seen_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+            $lease = app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company, $owner, $branch, $uid);
+            return [['branch_id' => $branch, 'device_uid' => $uid, 'lease_id' => $lease['lease_id'],
+                'lease_token' => $lease['token'], 'counter_journal' => (string) Str::uuid()], $lease['chain']['signing_secret']];
+        };
+        [$a, $keyA] = $enroll('till-a');
+        [$b, $keyB] = $enroll('till-b');
+        $fetch = fn ($body) => $this->withToken('synthetic-counter')->postJson('/api/agent/v2/snapshot', $body);
+        $fetch($a)->assertOk();
+        $status = fn () => app(\App\Services\PosCounterWriterDay::class)->status($company->id, $branch, $date);
+        $this->assertSame(1, $status()['missing']);
+        $this->assertSame(2, $status()['waiting']);
+        $fetch($b)->assertOk();
+        $this->assertSame(0, $status()['missing']);
+        $post = fn ($input) => $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
+            ->from('/pos/day-close')->post('/pos/day-close', ['date' => $date] + $input);
+        $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
+            ->get('/pos/day-close?date='.$date)->assertOk()->assertSee('Freeze counters for close');
+        $request = ['writer_action' => 'request', 'writer_version' => $status()['version']];
+        $post($request)->assertSessionHas('success');
+        $post($request)->assertSessionHas('error');
+        $freeze = function ($body, $secret) use ($company, $owner, $branch, $date, $fetch) {
+            $challenge = $fetch($body)->assertOk()->json("payload.settings.counter_fence.requests.$date.challenge");
+            $lease = DB::table('agent_core_scope_leases')->find($body['lease_id']);
+            $message = implode('|', ['counter.freeze.v1', $company->id, $branch, $body['device_uid'],
+                $body['counter_journal'], $date, $challenge, $lease->id, $owner->id, $lease->last_sequence,
+                $lease->last_chain_hash ?: str_repeat('0', 64)]);
+            return ['challenge' => $challenge, 'signature' => hash_hmac('sha256', $message, $secret)];
+        };
+        $proofA = $freeze($a, $keyA);
+        $fetch($a + ['counter_proof' => $proofA])->assertOk();
+        $fetch($a + ['counter_proof' => $proofA])->assertOk();
+        $this->assertSame(1, $status()['waiting']);
+        $post([])->assertSessionHas('error');
+        $this->assertDatabaseCount('pos_day_close_reports', 0);
+        $fetch($b + ['counter_proof' => $freeze($b, $keyA)])->assertForbidden();
+        $proofB = $freeze($b, $keyB);
+        $fetch($b + ['counter_proof' => $proofB])->assertOk();
+        $this->assertSame(0, $status()['waiting']);
+
+        $wire = ['event_id' => 'till-b-original', 'event_type' => 'cash.opened', 'occurred_at' => now()->toIso8601String(),
+            'idempotency_key' => 'original-b', 'scope' => ['company_id' => (string) $company->id,
+                'branch_id' => (string) $branch, 'device_id' => 'till-b', 'user_id' => (string) $owner->id],
+            'payload' => ['schema' => 'local-core.cash.v1', 'command_type' => 'cash.open',
+                'aggregate_id' => 'order-b', 'aggregate_revision' => 1, 'data' => ['business_date' => $date, 'opening_cents' => 50025]]];
+        $chain = ['lease_id' => $b['lease_id'], 'sequence' => 1, 'prev_hash' => str_repeat('0', 64)];
+        $signed = $wire + ['lease_chain' => $chain + ['signature' => hash_hmac('sha256',
+            \App\Services\AgentCoreEventInboxService::canonicalJson($wire + $chain), $keyB)]];
+        $send = fn () => $this->withToken('synthetic-counter')->postJson('/api/agent/v2/events',
+            ['version' => 1, 'device_uid' => 'till-b', 'events' => [$signed]]);
+        $send()->assertOk();
+        $this->travel(61)->seconds();
+        $this->assertDatabaseHas('pos_day_openings', ['opening_cash' => 500.25]);
+        $fetch($b + ['counter_proof' => $proofB])->assertOk();
+        $this->assertSame(1, $status()['waiting']);
+        $post(['clear_blockers' => 1])->assertSessionHas('error');
+        $this->assertDatabaseCount('pos_day_close_reports', 0);
+        $fetch($b + ['counter_proof' => $freeze($b, $keyB)])->assertOk();
+        $send()->assertOk();
+        $this->assertDatabaseCount('agent_core_events', 1);
+        $this->assertSame(0, $status()['waiting']);
+        $post([])->assertSessionHas('error');
+        $review = $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
+            ->get('/pos/day-close?date='.$date)->assertOk()->assertSee('Resume after sync');
+        $this->assertSame(1, preg_match('/name="counter_preview" value="([a-f0-9]{64})"/', $review->getContent(), $m));
+        $post(['counter_preview' => $m[1]])->assertSessionHas('success');
+        $post(['counter_preview' => $m[1]])->assertSessionHas('error');
+        $this->assertDatabaseCount('pos_day_close_reports', 1);
+        Http::assertNothingSent();
+    }
+
     public function test_combined_clear_rolls_back_table_delivery_and_void_if_an_original_arrives_at_final_check(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

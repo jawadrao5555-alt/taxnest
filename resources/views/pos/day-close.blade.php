@@ -787,6 +787,24 @@ $presentation = $dayClosePresentation ?? \App\Services\PosReportPresentation::fo
     <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5 mb-6">
         <h3 class="font-semibold text-gray-900 dark:text-white mb-3">{{ __('pos.close_day') }}</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">{{ __('pos.close_day_hint', ['date' => \Carbon\Carbon::parse($date)->format('d M Y')]) }}</p>
+        @if(!empty($writerDay))
+        <form method="POST" action="{{ route('pos.close-day') }}" class="mb-4">
+            @csrf
+            <input type="hidden" name="date" value="{{ $date }}">
+            <input type="hidden" name="writer_version" value="{{ $writerDay['version'] }}">
+            <p role="status">Waiting for {{ $writerDay['waiting'] }} of {{ $writerDay['total'] }} enrolled journals.
+                Finish counter work before freezing. Reconnect every counter and refresh before closing.</p>
+            @if($writerDay['missing'])
+                <p>Reconnect {{ $writerDay['missing'] }} missing devices with their original journals on a compatible Desktop build.</p>
+            @endif
+            @if($writerDay['waiting'] > $writerDay['missing'])
+                <button type="submit" class="underline" name="writer_action" value="request">Freeze counters for close</button>
+            @endif
+            @if($writerDay['requested'])
+                <button type="submit" class="underline" name="writer_action" value="cancel">Resume after sync</button>
+            @endif
+        </form>
+        @endif
         <form method="POST" action="{{ route('pos.close-day') }}"
               data-local-core-command="cash.close" data-local-core-aggregate="close-{{ $date }}" data-business-date="{{ $date }}">
             @csrf

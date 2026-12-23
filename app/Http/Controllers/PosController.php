@@ -14451,6 +14451,8 @@ class PosController extends Controller
         $dcAllBranches = $this->dayCloseAllBranchesView();
         // Capture before reading any totals. A bill arriving during rendering
         // must trigger a refresh too.
+        $writerDay = $dcAllBranches ? null : app(\App\Services\PosCounterWriterDay::class)
+            ->status($companyId, $dcBranchId, $date);
         $counterPreview = $dcAllBranches ? null : app(\App\Services\PosOfflineCloseCutoff::class)
             ->invoicePreview($companyId, $dcBranchId, $date, (int) $dayCloseUser?->id);
         if ($counterPreview && $request->hasSession()) {
@@ -14915,7 +14917,7 @@ class PosController extends Controller
              return view('pos.day-close-summary', compact('company', 'date', 'stats', 'existingReport', 'streamSplit', 'showLocalStream', 'dcIso', 'dcBranchName', 'dcAllBranches', 'counterCashTotals', 'summary'));
          }
 
-         return view('pos.day-close', compact('counterPreview', 'dayClosePresentation', 'parkedBills', 'company', 'date', 'stats', 'existingReport', 'cashierBreakdown', 'terminalBreakdown', 'previousReports', 'transactions', 'localWash', 'washBills', 'analytics', 'riderFigures', 'dayOpening', 'openOrders', 'occupiedTables', 'openHeld', 'unclosedPriorDays', 'streamSplit', 'showLocalStream', 'pendingDeliveries', 'dcBlockersAllClearable', 'dcReturnDetail', 'dcReturnParents', 'dcIso', 'dcBranchName', 'dcAllBranches', 'dayOpeningTotal', 'counterCash', 'counterCashTotals', 'counterCashLive', 'hotelOccupancy'));
+         return view('pos.day-close', compact('counterPreview', 'writerDay', 'dayClosePresentation', 'parkedBills', 'company', 'date', 'stats', 'existingReport', 'cashierBreakdown', 'terminalBreakdown', 'previousReports', 'transactions', 'localWash', 'washBills', 'analytics', 'riderFigures', 'dayOpening', 'openOrders', 'occupiedTables', 'openHeld', 'unclosedPriorDays', 'streamSplit', 'showLocalStream', 'pendingDeliveries', 'dcBlockersAllClearable', 'dcReturnDetail', 'dcReturnParents', 'dcIso', 'dcBranchName', 'dcAllBranches', 'dayOpeningTotal', 'counterCash', 'counterCashTotals', 'counterCashLive', 'hotelOccupancy'));
     }
 
      /**
@@ -15427,6 +15429,17 @@ class PosController extends Controller
             return back()->with('error', __('pos.dayclose_pick_branch'));
         }
         $dcBranchId = $this->dayCloseBranchId();
+
+        if ($request->has('writer_action')) {
+            $request->validate(['date' => 'required|date_format:Y-m-d', 'writer_action' => 'required|in:request,cancel',
+                'writer_version' => 'required|string|size:64']);
+            abort_unless($user && (int) $user->company_id === (int) $companyId, 403);
+            $changed = app(\App\Services\PosCounterWriterDay::class)->request(
+                $companyId, $dcBranchId, $date, $user->id, $request->input('writer_version'), $request->input('writer_action') === 'cancel'
+            );
+            if (!$changed) return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
+            return back()->with('success', 'Counter request updated. Refresh after all counters sync. No report issued.');
+        }
 
         if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $dcBranchId, $date)) {
             return back()->with('error', \App\Services\PosOfflineCloseCutoff::PENDING);
@@ -17020,6 +17033,9 @@ class PosController extends Controller
 
         if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $branchId, $date)) {
             return ['status' => 'pending_counter', 'message' => \App\Services\PosOfflineCloseCutoff::PENDING];
+        }
+        if (app(\App\Services\PosCounterWriterDay::class)->status($companyId, $branchId, $date)['waiting'] ?? 0) {
+            return ['status' => 'pending_counter', 'message' => \App\Services\PosCounterWriterDay::WAIT];
         }
 
         if (isset($actionOverride['counter_preview']) && $actionOverride['counter_preview'] !==

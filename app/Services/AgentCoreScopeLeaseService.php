@@ -25,6 +25,14 @@ class AgentCoreScopeLeaseService
 
     public function issue(Company $company, User $user, int $branchId, string $deviceUid): array
     {
+        return DB::transaction(function () use ($company, $user, $branchId, $deviceUid) {
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            return $this->issueLocked($company, $user, $branchId, $deviceUid);
+        });
+    }
+
+    private function issueLocked(Company $company, User $user, int $branchId, string $deviceUid): array
+    {
         $registered = PosAgentDevice::query()->where('company_id', $company->id)
             ->where('device_uid', $deviceUid)->exists();
         if (!$registered || (int) $user->company_id !== (int) $company->id || !$user->is_active) {
@@ -205,6 +213,7 @@ class AgentCoreScopeLeaseService
             foreach ($advance as [$lease]) {
                 // The in-memory lease was advanced after every new event above;
                 // persist only its final state.
+                app(PosCounterWriterDay::class)->admit($lease);
                 $lease->save();
             }
             return $result;

@@ -44,10 +44,15 @@ class AgentCoreController extends Controller
             'branch_id' => ['required', 'integer', 'regex:/^(0|[1-9][0-9]*)$/D'],
             'lease_id' => ['required', 'integer', 'min:1'],
             'lease_token' => ['required', 'string', 'max:160'],
+            'counter_journal' => ['sometimes', 'uuid'],
+            'counter_proof' => ['sometimes', 'array:challenge,signature'],
+            'counter_proof.challenge' => ['required_with:counter_proof', 'uuid'],
+            'counter_proof.signature' => ['required_with:counter_proof', 'string', 'regex:/^[a-f0-9]{64}$/D'],
         ]);
         try {
             $snapshot = $snapshots->build($request->attributes->get('agent_company'), (int) $data['branch_id'],
-                $data['device_uid'], (int) $data['lease_id'], $data['lease_token']);
+                $data['device_uid'], (int) $data['lease_id'], $data['lease_token'],
+                $data['counter_journal'] ?? null, $data['counter_proof'] ?? null);
             return response()->json($snapshot)->header('Cache-Control', 'no-store');
         } catch (ValidationException $e) {
             return response()->json(['ok' => false, 'error' => 'snapshot_scope_denied'], 403)

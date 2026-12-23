@@ -1,0 +1,139 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AgentCoreScopeLease;
+use App\Models\Company;
+use App\Models\PosDayCloseReport;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+/** A writer is an encrypted store, not a rotating login/lease or a heartbeat.
+ * All changes and final checks serialize on the same company row as inbox admission. */
+final class PosCounterWriterDay
+{
+    private const TABLE = 'pos_counter_writer_days';
+    public const WAIT = 'Reconnect each enrolled counter, sync its original entries and freeze the journals before closing.';
+
+    private function writers(int $company, ?int $branch, string $date)
+    {
+        return DB::table(self::TABLE)->where('company_id', $company)->where('branch_id', $branch ?? 0)
+            ->where('business_date', $date)->orderBy('id');
+    }
+
+    public function status(int $company, ?int $branch, string $date): ?array
+    {
+        if (!Schema::hasTable(self::TABLE)) return null;
+        $rows = $this->writers($company, $branch, $date)->get();
+        if ($rows->isEmpty()) return null;
+        // A disconnected till can have a valid grant but no new snapshot.
+        // Include every writing device with an overlapping lease, even if it
+        // has since expired. Rotation of one journal is not another writer.
+        [$from, $until] = PosBusinessDay::windowFor($company, $date, $date);
+        $missing = AgentCoreScopeLease::query()->where('company_id', $company)
+            ->where('branch_id', $branch ?? 0)->where('created_at', '<', $until)
+            ->where('expires_at', '>=', $from)->orderBy('device_uid')
+            ->get(['device_uid', 'allowed_actions'])
+            ->filter(fn ($lease) => array_intersect((array) $lease->allowed_actions, [
+                '*', 'order.hold', 'order.settle', 'order.cancel', 'cash.open', 'cash.expense',
+                'stock.adjust', 'stock.set', 'refund.record', 'wasooli.record',
+            ]))->pluck('device_uid')->uniqueStrict()->reject(fn ($uid) =>
+                $rows->containsStrict('device_uid', $uid))->values();
+        $version = hash('sha256', json_encode([$missing, $rows->map(fn ($row) => [
+            $row->id, $row->challenge, $row->sealed_lease_id, $row->sealed_sequence, $row->sealed_hash, $row->history,
+        ])], JSON_THROW_ON_ERROR));
+        return ['version' => $version, 'total' => $rows->count() + $missing->count(), 'missing' => $missing->count(),
+            'waiting' => $rows->whereNull('sealed_lease_id')->count() + $missing->count(),
+            'requested' => $rows->whereNotNull('challenge')->isNotEmpty()];
+    }
+
+    public function request(int $company, ?int $branch, string $date, int $actor, string $version, bool $cancel): bool
+    {
+        return DB::transaction(function () use ($company, $branch, $date, $actor, $version, $cancel) {
+            Company::whereKey($company)->lockForUpdate()->firstOrFail();
+            $status = $this->status($company, $branch, $date);
+            if (!$status || !hash_equals($status['version'], $version)
+                || PosDayCloseReport::where('company_id', $company)->forBranch($branch)->whereDate('report_date', $date)->exists()) {
+                return false;
+            }
+            foreach ($this->writers($company, $branch, $date)->get() as $row) {
+                if ((bool) $row->challenge !== $cancel) continue;
+                $this->change($row, $cancel ? 'cancel' : 'request', $actor, [
+                    'requested_by' => $actor, 'challenge' => $cancel ? null : (string) Str::uuid(),
+                ] + $this->clearSeal());
+            }
+            return true;
+        });
+    }
+
+    private function clearSeal(): array
+    {
+        return ['sealed_lease_id' => null, 'sealed_sequence' => null, 'sealed_hash' => null];
+    }
+
+    private function change(object $row, string $action, int $actor, array $fields): void
+    {
+        $history = json_decode($row->history, true, 512, JSON_THROW_ON_ERROR);
+        $history[] = ['action' => $action, 'actor' => $actor, 'at' => now()->toIso8601String(),
+            'challenge' => $row->challenge, 'lease' => $row->sealed_lease_id,
+            'sequence' => $row->sealed_sequence, 'hash' => $row->sealed_hash];
+        DB::table(self::TABLE)->where('id', $row->id)->update($fields + [
+            'history' => json_encode($history, JSON_THROW_ON_ERROR), 'updated_at' => now(),
+        ]);
+    }
+
+    /** Called only for a newly accepted chain entry. Duplicate ACKs do not reopen the fence. */
+    public function admit(AgentCoreScopeLease $lease): void
+    {
+        if (!Schema::hasTable(self::TABLE)) return;
+        $rows = DB::table(self::TABLE)->where('company_id', $lease->company_id)
+            ->where('branch_id', $lease->branch_id)->where('device_uid', $lease->device_uid)
+            ->whereNotNull('sealed_lease_id')->get();
+        foreach ($rows as $row) {
+            if (PosDayCloseReport::where('company_id', $row->company_id)->forBranch($row->branch_id ?: null)
+                ->whereDate('report_date', $row->business_date)->exists()) continue;
+            $this->change($row, 'late_original', $lease->user_id,
+                ['challenge' => (string) Str::uuid()] + $this->clearSeal());
+        }
+    }
+
+    /** Called under company lock only after snapshot authentication. A client
+     * cannot supply the roster, the business date, or the expected chain head. */
+    public function exchange(AgentCoreScopeLease $lease, string $journal, ?array $proof): array
+    {
+        $company = (int) $lease->company_id;
+        $branch = (int) $lease->branch_id;
+        $day = PosBusinessDay::current($company);
+        $device = $lease->device_uid;
+        $key = ['company_id' => $company, 'branch_id' => $branch, 'device_uid' => $device, 'journal_id' => $journal];
+        $closed = fn ($date) => PosDayCloseReport::where('company_id', $company)->forBranch($branch ?: null)
+            ->whereDate('report_date', $date)->exists();
+        if (!$closed($day) && !DB::table(self::TABLE)->where($key)->where('business_date', $day)->exists()) {
+            DB::table(self::TABLE)->insert($key + ['business_date' => $day, 'history' => '[]',
+                'created_at' => now(), 'updated_at' => now()]);
+        }
+        $requests = [];
+        foreach (DB::table(self::TABLE)->where($key)->whereNotNull('challenge')->orderBy('id')->get() as $row) {
+            if ($closed($row->business_date)) continue;
+            $challenge = $row->challenge;
+            if (($proof['challenge'] ?? null) === $challenge && !$row->sealed_lease_id) {
+                $sequence = (int) $lease->last_sequence;
+                $hash = $lease->last_chain_hash ?: str_repeat('0', 64);
+                $message = implode('|', ['counter.freeze.v1', $company, $branch, $device, $journal,
+                    $row->business_date, $challenge, $lease->id, $lease->user_id, $sequence, $hash]);
+                $expected = hash_hmac('sha256', $message, Crypt::decryptString($lease->signing_secret));
+                if (!hash_equals($expected, (string) ($proof['signature'] ?? ''))) {
+                    throw ValidationException::withMessages(['proof' => ['Journal proof changed.']]);
+                }
+                $this->change($row, 'seal', $lease->user_id, ['sealed_lease_id' => $lease->id,
+                    'sealed_sequence' => $sequence, 'sealed_hash' => $hash]);
+                $row->sealed_lease_id = $lease->id;
+            }
+            $requests[$row->business_date] = ['challenge' => $challenge, 'sealed' => (bool) $row->sealed_lease_id];
+        }
+        return ['journal' => $journal, 'day' => $day, 'closed' => $closed($day), 'requests' => $requests];
+    }
+}

@@ -32,6 +32,8 @@ final class PosOfflineCloseCutoff
         }
         $stamp = hash_init('sha256');
         hash_update($stamp, json_encode([$company, $branch, $day, $actor], JSON_THROW_ON_ERROR));
+        $roster = app(PosCounterWriterDay::class)->status($company, $branch, $day);
+        if ($roster) hash_update($stamp, $roster['version']);
         foreach ($rows->select(['id', 'offline_uuid', 'total_amount'])->cursor() as $bill) {
             hash_update($stamp, json_encode($bill, JSON_THROW_ON_ERROR));
         }

@@ -227,6 +227,7 @@ class LocalCoreDomain {
             day: fence.day, opens_ms: fence.opens_ms, cutoff_ms: fence.cutoff_ms, blocked: !!(fence.closed || fence.requests[fence.day]),
             // Both cashiers share the authenticated catalog, even if a
             // suspended renderer hasn't refreshed its own menu yet.
+            offerStarts: state.catalog?.offer_starts || [],
             offerProducts: (state.catalog?.counter_offers || []).map(q => String(q.product_id)) };
     }
 
@@ -422,8 +423,11 @@ class LocalCoreDomain {
                     fail('counter_frozen', 'Day Close in progress or day changed. Sync and review before entering another bill.');
                 }
             }
-            if (command.type === 'order.hold' && fence && this.state.catalog?.counter_offers?.length) {
-                const offers = new Set(this.state.catalog.counter_offers.map(q => String(q.product_id)));
+            if (command.type === 'order.hold' && fence) {
+                const offers = new Set([
+                    ...(this.state.catalog.counter_offers || []).map(q => String(q.product_id)),
+                    ...require('./counter-admission').offerBlocks(this.state.catalog.offer_starts, this.now()),
+                ]);
                 if (command.payload.order_snapshot?.lines?.some(line =>
                     line.item_type === 'product' && offers.has(String(line.product_id)))) {
                     fail('offer_refresh_required', 'Refresh the offer online before holding this product.');
@@ -874,6 +878,7 @@ class LocalCoreDomain {
                 line.line_id !== p.repeat_line_id || line.quantity !== 1 || line.item_type !== 'product' ||
                 !['takeaway','dine_in'].includes(order.order_type) || line.skip_kitchen || line.deal_snapshot.length ||
                 line.promotion_quote || line.promotion_snapshot || line.item_discount?.amount_cents ||
+                require('./counter-admission').offerBlocks(s.catalog.offer_starts, this.now()).includes(String(line.product_id)) ||
                 s.catalog.counter_offers?.some(q=>String(q.product_id)===String(line.product_id)) ||
                 !product || Math.round(Number(product.price)*100) !== price || price <= 0 || price%100 ||
                 order.totals.discount_cents || !Number.isInteger(basis) || basis < 0 ||

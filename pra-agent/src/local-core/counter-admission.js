@@ -100,4 +100,10 @@ function counterSummary(scope, lease, snapshot, request, store, now = Date.now()
     }
     return {...admission, summary};
 }
-module.exports = {counterAdmission, counterSummary, tradingWindowOpen};
+// The snapshot records the next scheduled start even when no offer was
+// active at sync. Only a refreshed catalog may remove an expired block.
+function offerBlocks(starts, now) {
+    return (starts || []).filter(row => !Number.isSafeInteger(row.at_ms) || now >= row.at_ms)
+        .map(row => String(row.product_id));
+}
+module.exports = {offerBlocks, counterAdmission, counterSummary, tradingWindowOpen};

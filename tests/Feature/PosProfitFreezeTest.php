@@ -541,6 +541,10 @@ class PosProfitFreezeTest extends TestCase
         $later->priority = 4;
         $later->starts_at = '2026-10-30 07:10:00';
         $later->save();
+        $scheduled = fn ($expiry) => \App\Services\PosPromotions::counterOfferStarts($this->company, $rows, $expiry->timestamp, $at);
+        $this->assertSame([], $scheduled($at->addMinutes(10)));
+        $this->assertSame([['product_id' => $product->id, 'at_ms' => $at->addMinutes(10)->timestamp * 1000]],
+            $scheduled($at->addHours(2)));
         $offers = $read($at, $at->addHours(2));
         $this->assertCount(1, $offers);
         $this->assertSame($first->id, $offers[0]['id']);

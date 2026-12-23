@@ -217,8 +217,14 @@ class AgentCoreSnapshotTest extends TestCase
         $first = $fetch()->assertJsonCount(1, 'payload.catalog.counter_offers')
             ->assertJsonPath('payload.catalog.counter_offers.0.product_id', 11)
             ->assertJsonPath('payload.catalog.counter_offers.0.version', $offer->fresh()->version())->json();
+        $start = now('UTC')->addMinute()->startOfSecond();
+        $offer->update(['starts_at' => $start->format('Y-m-d H:i:s')]);
+        $fetch()->assertJsonMissingPath('payload.catalog.counter_offers')
+            ->assertJsonCount(1, 'payload.catalog.offer_starts')
+            ->assertJsonPath('payload.catalog.offer_starts.0.product_id', 11)
+            ->assertJsonPath('payload.catalog.offer_starts.0.at_ms', $start->timestamp * 1000);
         $offer->update(['is_active' => false]);
-        $next = $fetch()->assertJsonMissingPath('payload.catalog.counter_offers')->json();
+        $next = $fetch()->assertJsonMissingPath('payload.catalog.counter_offers')->assertJsonMissingPath('payload.catalog.offer_starts')->json();
         $this->assertGreaterThan($first['revision'], $next['revision']);
         \App\Services\PosFeatureService::flushGateCaches();
     }

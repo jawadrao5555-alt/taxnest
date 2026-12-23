@@ -121,8 +121,13 @@ class AgentCoreSnapshotService
                     'open_terminals' => $terminals->isEmpty() ? null : $terminals->diff($closed)->map(fn ($id) => (string) $id)->values()->all(),
                 ];
             }
+            $quotedAt = \Carbon\CarbonImmutable::now('UTC');
+            $starts = PosPromotions::counterOfferStarts(
+                $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), $quotedAt
+            );
+            if ($starts) $payload['catalog']['offer_starts'] = $starts;
             $offers = PosPromotions::counterQuotes(
-                $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), \Carbon\CarbonImmutable::now('UTC')
+                $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), $quotedAt
             );
             if ($offers) $payload['catalog']['counter_offers'] = $offers;
             // Optional empty maps must be absent. PHP serializes [] as a list,

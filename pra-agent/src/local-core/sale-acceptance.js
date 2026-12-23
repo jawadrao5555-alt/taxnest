@@ -135,8 +135,9 @@ function createSaleAcceptance(options) {
             }
             // Never let a stale full-price cart bypass an offer. An expired
             // snapshot still needs refresh. Replays above retain their price.
-            if (fence?.offerProducts?.length) {
-                const offers = new Set(fence.offerProducts);
+            if (fence?.offerProducts?.length || fence?.offerStarts?.length) {
+                const offers = new Set([...(fence.offerProducts || []),
+                    ...require('./counter-admission').offerBlocks(fence.offerStarts, Date.now())]);
                 if (items.some(line => line.type === 'product' && offers.has(String(line.item_id)))) {
                     fail('offer_refresh_required', 'Refresh the offer online before payment.');
                 }

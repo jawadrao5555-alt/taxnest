@@ -57,6 +57,34 @@ class PosPromotions
         return array_values($offers);
     }
 
+    /** Earliest known refresh per in-scope product. No future price or discount authority. */
+    public static function counterOfferStarts(Company $company, array $products, int $expiry, CarbonImmutable $at): array
+    {
+        if (!$products || $expiry <= $at->timestamp || !self::enabled($company)) return [];
+        $pending = [];
+        foreach ($products as $row) {
+            if ((int) $row['company_id'] === (int) $company->id && !empty($row['is_active'])) {
+                $pending[(int) $row['id']] = true;
+            }
+        }
+        $starts = [];
+        $scheduled = PosPromotion::where('company_id', $company->id)->where('is_active', true)
+            ->where('starts_at', '>', $at->utc()->format('Y-m-d H:i:s'))
+            ->where('starts_at', '<', gmdate('Y-m-d H:i:s', $expiry))
+            ->orderBy('starts_at')->orderBy('id')->get(['starts_at', 'applies_to', 'product_ids']);
+        foreach ($scheduled as $offer) {
+            $time = CarbonImmutable::parse($offer->starts_at, 'UTC')->timestamp * 1000;
+            $ids = $offer->applies_to === 'all' ? array_keys($pending) : ($offer->product_ids ?? []);
+            foreach ($ids as $id) {
+                if (!isset($pending[(int) $id])) continue;
+                $starts[] = ['product_id' => (int) $id, 'at_ms' => $time];
+                unset($pending[(int) $id]);
+            }
+            if (!$pending) break;
+        }
+        return $starts;
+    }
+
     private static function same(?array $posted, ?array $current): bool
     {
         if (!$posted || !$current) return !$posted && !$current;

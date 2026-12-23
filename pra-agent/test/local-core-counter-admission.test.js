@@ -548,9 +548,9 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     // original renderer still has the full-price product in its cart.
     const journal=engine.counterJournalRequest(scope,authority.lease_id).counter_journal;
     const day=lastImmediate.business_date;
-    const refresh=(revision,offers,bounds={})=>engine.importSnapshot({schema:'local-core.snapshot.v1',revision,scope,
+    const refresh=(revision,offers,bounds={},starts=[])=>engine.importSnapshot({schema:'local-core.snapshot.v1',revision,scope,
         hash:crypto.createHash('sha256').update(String(revision)).digest('hex'),payload:{
-            catalog:{products,ingredients:[{id:'ingredient-9',revision:2}],tables,counter_offers:offers},
+            catalog:{products,ingredients:[{id:'ingredient-9',revision:2}],tables,counter_offers:offers,offer_starts:starts},
             recipes,stock:{'ingredient-9':40},settings:{...settings,pra_reporting_enabled:reporting,
                 counter_fence:{journal,day,closed:false,restaurant:true,requests:{},...bounds}}}});
     refresh(2,[{product_id:6,percent:10,valid_before_ms:Date.now()+60000}]);
@@ -579,12 +579,20 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     if (staleOffer.payload.kot_document) staleOffer.payload.kot_document.order_id=staleOffer.aggregate_id;
     assert.throws(()=>run(staleOffer),e=>e.code==='offer_refresh_required');
     assert.deepEqual(engine.eventStore.pending(100),previous);
-    refresh(3,[]);
+    // No active offer at snapshot time. Cross its start offline and
+    // backdate the renderer request. Admission uses the counter clock.
+    const boundary=Date.now()-1;
+    refresh(3,[],{},[{product_id:6,at_ms:boundary}]);
+    restart();
+    assert.equal(accept(counterWindow,{...nextSale,occurred_at_ms:boundary-1},true).error,'offer_refresh_required');
+    assert.throws(()=>run(staleOffer),e=>e.code==='offer_refresh_required');
+    assert.deepEqual(engine.eventStore.pending(100),previous);
+    refresh(4,[],{},[{product_id:6,at_ms:boundary+3600000},{product_id:99,at_ms:boundary}]);
     const accepted=accept(counterWindow,nextSale,true);
     assert.equal(accepted.status,'accepted_local');
     const frozen=engine.eventStore.pending(100);
     const cutoff=Date.now()-1;
-    refresh(4,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});
+    refresh(5,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});
     restart();
     assert.equal(accept(counterWindow,nextSale,true).receipt.local_bill_number,accepted.receipt.local_bill_number);
     assert.equal(accept(counterWindow,{...nextSale,offline_uuid:'after-cutoff-0001',occurred_at_ms:cutoff-1},true).error,'counter_frozen');

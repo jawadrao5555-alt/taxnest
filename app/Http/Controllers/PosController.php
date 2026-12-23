@@ -15569,63 +15569,62 @@ class PosController extends Controller
             $actionOverride['counter_preview'] = $preview;
         }
 
-        // THE ONE-CLICK CLEAR runs here — deliberately last. Validation, the
-        // cashier/override authority checks and the "already closed" check are
-        // all behind us, so this is the last point where the close can still be
-        // refused for a reason that has nothing to do with the blockers.
+        $finish = fn () => $this->performDayClose(
+            $companyId, $date, $user?->id, $request->input('notes'), $cashRecon, $allowEmpty, $actionOverride, $dcBranchId
+        );
         if ($wantsClear) {
-            if (PosDayCloseReport::where('company_id', $companyId)->forBranch($dcBranchId)->whereDate('report_date', $date)->exists()) {
-                return back()->with('error', __('pos.dayclose_report_exists'));
-            }
-            // All-or-nothing: one row that refuses to clear rolls the WHOLE
-            // clear back, so a shop can never end up half-cleared with the day
-            // still open (some orders cancelled, some bills untouched).
-            try {
-                $cleared = DB::transaction(function () use ($companyId, $company, $date, $user, $request, $dcBranchId) {
-                    Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
-                    $cutoff = app(\App\Services\PosOfflineCloseCutoff::class);
-                    if ($cutoff->pending($companyId, $dcBranchId, $date)) {
-                        throw new \RuntimeException($cutoff::PENDING);
-                    }
-                    if ($request->has('counter_preview') && $request->input('counter_preview') !==
-                        $cutoff->invoicePreview($companyId, $dcBranchId, $date, (int) $user?->id)) {
-                        throw new \RuntimeException($cutoff::CHANGED);
-                    }
-                    $c = $this->clearDayCloseBlockers($companyId, $company, $date, $user, $request, $dcBranchId);
-                    if (! $c['ok']) {
-                        throw new \RuntimeException($c['message']);
-                    }
+            // One user action, one commit. Keep the company lock through
+            // blocker changes, void jobs, final validation and the Z report.
+            // The separate drawer-only action is deliberately outside this path.
+            [$result, $clearedNote] = DB::transaction(function () use (
+                $companyId, $company, $date, $user, $request, $dcBranchId, $finish
+            ) {
+                Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+                $refuse = static function (string $reason): never {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(back()->withInput()->with('error', $reason));
+                };
+                if (PosDayCloseReport::where('company_id', $companyId)->forBranch($dcBranchId)
+                    ->whereDate('report_date', $date)->exists()) {
+                    $refuse(__('pos.dayclose_report_exists'));
+                }
+                $cutoff = app(\App\Services\PosOfflineCloseCutoff::class);
+                if ($cutoff->pending($companyId, $dcBranchId, $date)) $refuse($cutoff::PENDING);
+                if ($request->has('counter_preview') && $request->input('counter_preview') !==
+                    $cutoff->invoicePreview($companyId, $dcBranchId, $date, (int) $user?->id)) {
+                    $refuse($cutoff::CHANGED);
+                }
 
-                    return $c;
-                });
-            } catch (\RuntimeException $e) {
-                return back()->withInput()->with('error', $e->getMessage());
-            }
-            $clearedNote = $cleared['note'];
-
-            // The hard blocks keep the last word — if anything still stands
-            // (a race with another counter), the close refuses as always.
-            $openAtClose = $this->openHeldOrdersSummary($companyId, $company);
-            if ($openAtClose->count > 0) {
-                return back()->with('error', __('pos.dayclose_blocked_open_orders', [
-                    'count' => $openAtClose->count,
-                    'tables' => $openAtClose->tableNumbers !== '' ? ' (' . __('pos.dc_open_tables_list', ['tables' => $openAtClose->tableNumbers]) . ')' : '',
-                ]));
-            }
-            $pendingDel = $this->undispatchedDeliverySummary($companyId, $company, $date);
-            if ($pendingDel->count > 0) {
-                return back()->with('error', __('pos.dayclose_blocked_undispatched', ['count' => $pendingDel->count]));
-            }
+                $cleared = $this->clearDayCloseBlockers($companyId, $company, $date, $user, $request, $dcBranchId);
+                if (!$cleared['ok']) $refuse($cleared['message']);
+                $open = $this->openHeldOrdersSummary($companyId, $company);
+                if ($open->count > 0) {
+                    $refuse(__('pos.dayclose_blocked_open_orders', [
+                        'count' => $open->count,
+                        'tables' => $open->tableNumbers !== '' ? ' (' . __('pos.dc_open_tables_list', ['tables' => $open->tableNumbers]) . ')' : '',
+                    ]));
+                }
+                $pending = $this->undispatchedDeliverySummary($companyId, $company, $date);
+                if ($pending->count > 0) {
+                    $refuse(__('pos.dayclose_blocked_undispatched', ['count' => $pending->count]));
+                }
+                $closed = $finish();
+                if ($closed['status'] !== 'created') {
+                    $refuse(match ($closed['status']) {
+                        'exists' => __('pos.dayclose_report_exists'),
+                        'empty' => __('pos.dayclose_no_transactions'),
+                        default => $closed['message'] ?? __('pos.dayclose_no_transactions'),
+                    });
+                }
+                return [$closed, $cleared['note']];
+            });
+        } else {
+            $result = $finish();
         }
-
-        $result = $this->performDayClose($companyId, $date, $user?->id, $request->input('notes'), $cashRecon, $allowEmpty, $actionOverride, $dcBranchId);
 
         if (in_array($result['status'], ['pending_counter', 'preview_changed'], true)) {
             return back()->with('error', trim($result['message'] . ' ' . $clearedNote));
         }
 
-        // A close that fails AFTER the clear must still say what was cleared —
-        // the shop may never be left guessing which bills we touched.
         if ($result['status'] === 'exists') {
             return back()->with('error', trim(__('pos.dayclose_report_exists') . ' ' . $clearedNote));
         }

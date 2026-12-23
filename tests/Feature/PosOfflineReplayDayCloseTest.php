@@ -340,6 +340,86 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_combined_clear_rolls_back_table_delivery_and_void_if_an_original_arrives_at_final_check(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::preventStrayRequests();
+        $company = $this->company('save');
+        $company->forceFill(['restaurant_mode' => true, 'agent_enabled' => true, 'agent_last_seen' => now(),
+            'feature_flags' => ['customer_profile' => true, 'delivery' => true],
+            'pos_printer_settings' => ['silent_print_enabled' => true, 'kot_printer' => 'Synthetic kitchen']])->save();
+        \App\Services\PosFeatureService::flushGateCaches();
+        $owner = $this->actor($company);
+        $product = $this->product($company);
+        $date = '2026-11-29';
+        $scope = ['company_id' => $company->id];
+        $rider = DB::table('pos_riders')->insertGetId($scope + ['name' => 'Synthetic rider', 'is_active' => true]);
+        $original = $this->payload($product);
+        $bill = $this->sync($owner, $original)->assertOk()->assertJsonPath('success', true)->json('transaction_id');
+        $assignment = (string) Str::uuid();
+        DB::table('pos_transactions')->where('id', $bill)->update(['order_type' => 'delivery',
+            'delivery_status' => 'assigned', 'rider_id' => $rider, 'rider_assignment_revision' => $assignment]);
+        $floor = DB::table('restaurant_floors')->insertGetId($scope + ['name' => 'Synthetic floor']);
+        $table = DB::table('restaurant_tables')->insertGetId($scope + [
+            'floor_id' => $floor, 'table_number' => '11', 'status' => 'occupied', 'occupied_since' => now()]);
+        $order = DB::table('restaurant_orders')->insertGetId($scope + ['order_number' => 'SYNTHETIC-11',
+            'table_id' => $table, 'order_type' => 'dine_in', 'status' => 'held', 'created_by' => $owner->id,
+            'subtotal' => 150, 'total_amount' => 150, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('restaurant_order_items')->insert(['order_id' => $order, 'item_id' => $product->id,
+            'item_name' => $product->name, 'quantity' => 1, 'unit_price' => 150, 'subtotal' => 150, 'kot_printed_at' => now()]);
+        $before = $this->evidence($company, $product);
+        $held = DB::table('restaurant_orders')->find($order);
+        $occupied = DB::table('restaurant_tables')->find($table);
+        $eventId = (string) Str::uuid();
+        $entry = $scope + ['device_uid' => 'counter-b', 'event_id' => $eventId, 'idempotency_key' => $eventId,
+            'event_type' => 'order.settled', 'occurred_at' => now(), 'content_hash' => hash('sha256', $eventId),
+            'lease_id' => 22, 'lease_sequence' => 1, 'projection_status' => 'received',
+            'event_scope' => json_encode(['branch_id' => '0', '_lease_id' => 22]),
+            'payload' => json_encode(['command_type' => 'order.settle', 'data' => ['sale_snapshot' => ['business_date' => $date]]])];
+        // A deterministic barrier at the post-clear blocker recheck. SQLite
+        // cannot run two concurrent writers. Inject the inbox row here and
+        // replay that same identity after rollback as a waiting writer would.
+        $armed = true;
+        $baseDepth = DB::transactionLevel();
+        $depth = null;
+        DB::listen(function ($query) use (&$armed, &$depth, $order, $bill, $entry) {
+            if (!$armed || !str_contains($query->sql, 'restaurant_orders') ||
+                !str_starts_with(strtolower($query->sql), 'select')) return;
+            $armed = false;
+            if (DB::table('pos_transactions')->find($bill)->delivery_status !== 'delivered') {
+                $armed = true;
+                return;
+            }
+            $this->assertSame('cancelled', DB::table('restaurant_orders')->find($order)->status);
+            $this->assertSame(1, DB::table('pos_print_jobs')->where('type', 'kot_void')->count());
+            $depth = DB::transactionLevel();
+            DB::table('agent_core_events')->insert($entry);
+        });
+        $close = fn () => $this->actingAs($owner, 'pos')->from('/pos/day-close')
+            ->post('/pos/day-close', ['date' => $date, 'clear_blockers' => 1]);
+        $response = $close();
+        $this->assertNotNull($depth, (string) session('error'));
+        $response->assertSessionHas('error', fn ($reason) => str_contains($reason, 'counter'));
+        $this->assertEquals($held, DB::table('restaurant_orders')->find($order));
+        $this->assertEquals($occupied, DB::table('restaurant_tables')->find($table));
+        $this->assertEquals($before, $this->evidence($company, $product));
+        $this->assertGreaterThan($baseDepth, $depth);
+        DB::table('agent_core_events')->insertOrIgnore($entry);
+        $this->assertDatabaseCount('agent_core_events', 1);
+        $this->sync($owner, $original)->assertOk()->assertJsonPath('replayed', true);
+        $this->assertDatabaseCount('pos_payments', 1);
+        DB::table('agent_core_events')->where('event_id', $eventId)->update(['projection_status' => 'projected']);
+        $close()->assertSessionHas('success');
+        $close()->assertSessionHas('error');
+        $this->assertDatabaseCount('pos_day_close_reports', 1);
+        $this->assertDatabaseHas('restaurant_tables', ['id' => $table, 'status' => 'available']);
+        $this->assertDatabaseHas('pos_transactions', ['id' => $bill, 'rider_id' => $rider,
+            'delivery_status' => 'delivered', 'rider_assignment_revision' => $assignment]);
+        $this->assertSame(1, DB::table('pos_print_jobs')->where('type', 'kot_void')->count());
+        $this->assertSame($before['stock'], $product->fresh()->stock_quantity);
+        Http::assertNothingSent();
+    }
+
     public function test_late_original_after_actual_owner_preview_requires_a_fresh_review_before_final_close(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

@@ -222,7 +222,7 @@ assert.strictEqual(normalized.items[0].has_recipe, true);
 
 for (const rejected of [false, true]) require('node:test')(rejected
     ? 'Rejected addition survives restart without another print or cash action'
-    : 'Held Orders +1 with WAN hanging, two kitchen slips and a single cash journal across restart', async () => {
+    : 'Held Orders +1 with WAN hanging, three kitchen slips and a single cash journal across restart', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(),'counter-repeat-'));
     const open = () => new LocalCoreDomain({ dataDir:dir, encryptionKey:KEY, authorityScope:scope,
         authority:{...authority,next_sequence:1,prev_hash:'0'.repeat(64)} });
@@ -290,20 +290,36 @@ for (const rejected of [false, true]) require('node:test')(rejected
         await drain(); await drain();
         assert.equal(slips.length,2);
         assert.ok(slips[1].includes('ADD +1'));
+        const secondCard=read();
+        assert.equal(secondCard.total_amount,200);
+        assert.equal(secondCard.can_repeat_line,true);
+        const firstEdit=d.eventStore.pending(20).find(e=>e.payload.command_type==='order.line.add');
+        d.eventStore.markSent([firstEdit.id]);
+        await handler.repeatCounterLine.call(ui,secondCard);
+        assert.equal(d.snapshot().revisions[id],3);
+        assert.equal(d.localPrintJobs().length,1);
+        assert.equal(d.localPrintJobs()[0].hold_synced_at_ms,null);
+        assert.equal(d.canRepeatLine(id,scope),false);
+        d.close(); d=open();
+        assert.equal(d.execute(commands[1]).duplicate,true);
+        await drain(); await drain();
+        assert.equal(slips.length,3);
+        assert.equal(d.canRepeatLine(id,scope),false); // no fourth ingredient
         const row=read();
-        assert.equal(row.total_amount,200);
+        assert.equal(row.total_amount,300);
+        assert.equal(new Set(row.items.map(item=>item.id)).size,3);
         assert.equal(row.items[0].id,line.line_id);
         assert.notEqual(row.items[1].id,line.line_id);
         const frozen=api.offlineHeld.settlementFromRow(row,{});
         const payment={...sale,...frozen,offline_uuid:'pay-repeat-original',business_date:day,
-            order_ref:{id,order_type:'takeaway'},table_id:null,cash_received:200};
-        const result=await api.heldOrder.settleWithSale(id,payment,{payment_method:'cash'},2);
+            order_ref:{id,order_type:'takeaway'},table_id:null,cash_received:300};
+        const result=await api.heldOrder.settleWithSale(id,payment,{payment_method:'cash'},3);
         assert.equal(result.ok,true,JSON.stringify(result));
         const paid=commands[commands.length-1];
         assert.equal(d.execute(paid).duplicate,true);
         assert.equal(Object.keys(d.snapshot().sales).length,1);
-        assert.equal(d.snapshot().stock['ingredient-9'],1);
+        assert.equal(d.snapshot().stock['ingredient-9'],0);
         same(d.eventStore.pending(20).map(e=>e.payload.command_type),
-            ['order.hold','print.complete','order.line.add','print.complete','order.settle']);
+            ['order.hold','print.complete','print.complete','order.line.add','print.complete','order.settle']);
     } finally { d.close(); fs.rmSync(dir,{recursive:true,force:true}); }
 });

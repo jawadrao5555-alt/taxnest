@@ -378,12 +378,12 @@ class LocalCoreDomain {
 
     canRepeatLine(id, scope) {
         const order = this.state.orders[id];
-        if (!order || order.status !== 'open' || this.state.revisions[id] !== 1 ||
+        if (!order || order.status !== 'open' || this.state.revisions[id] !== order.lines?.length || this.holdRejected(id) ||
             !this.state.settings.counter_fence?.restaurant || !order.lines?.length ||
             this.state.settings.counter_fence.closed || this.state.settings.counter_fence.requests[order.business_date] ||
             this.eventStore.readOnly || this.eventStore.storageFull) return false;
         try {
-            const command = {scope, type:'order.line.add', aggregate_id:id, expected_revision:1,
+            const command = {scope, type:'order.line.add', aggregate_id:id, expected_revision:this.state.revisions[id],
                 at_ms:this.now(), payload:{business_date:order.business_date, repeat_line_id:order.lines[0].line_id}};
             this._authorize(command);
             this._project({...this.state, orders:{[id]:clone(order)}, stock:clone(this.state.stock),
@@ -848,11 +848,13 @@ class LocalCoreDomain {
             s.catalog = { id: c.aggregate_id, captured_at_ms: c.at_ms, products: clone(p.products), taxes: clone(p.taxes || []) };
             return s.catalog;
         case 'order.line.add': {
-            // One repeat on a single, whole-unit, untaxed counter line. Derive
+            // Each repeat creates one new revision of the original untaxed line. Derive
             // the price, ingredients and kitchen fields from the original.
             const order = getOrder();
             const line = order.lines?.[0];
             const prior = s.print_queue[order.kot_job_id];
+            const revision = c.expected_revision;
+            const last = s.print_queue[order.addition_job_id || order.kot_job_id];
             const fence = s.settings?.counter_fence;
             const product = findEntity('products', line?.product_id);
             const price = line?.unit_price_cents;
@@ -860,19 +862,21 @@ class LocalCoreDomain {
                 order.business_date !== p.business_date || order.business_date !== fence.day ||
                 order.held_by_user_id !== c.scope.user_id || order.held_by_device_id !== c.scope.device_id ||
                 s.settings.session_identity?.user_id !== c.scope.user_id || order.reconciliation_required ||
-                c.expected_revision !== 1 || order.lines?.length !== 1 || !line || !line.line_id ||
+                revision < 1 || revision >= 200 || order.lines?.length !== revision || !line || !line.line_id ||
+                last?.status !== 'completed' || last.document?.lines?.[0]?.line_id !== order.lines[revision-1].line_id ||
+                order.lines.some(l => l.product_id !== line.product_id || l.quantity !== 1 || l.unit_price_cents !== price) ||
                 line.line_id !== p.repeat_line_id || line.quantity !== 1 || line.item_type !== 'product' ||
                 !['takeaway','dine_in'].includes(order.order_type) || line.skip_kitchen || line.deal_snapshot.length ||
                 line.promotion_quote || line.promotion_snapshot || line.item_discount?.amount_cents ||
                 s.catalog.counter_offers?.some(q=>String(q.product_id)===String(line.product_id)) ||
                 !product || Math.round(Number(product.price)*100) !== price || price <= 0 || price%100 ||
                 order.totals.tax_cents || order.totals.discount_cents || order.totals.tax_inclusive ||
-                order.totals.subtotal_cents !== price || order.totals.total_cents !== price ||
+                order.totals.subtotal_cents !== price*revision || order.totals.total_cents !== price*revision ||
                 prior?.status !== 'completed' || prior.document?.lines?.length !== 1 ||
                 prior.document.lines[0].line_id !== line.line_id) {
                 fail('repeat_unavailable','Check the original counter, kitchen ticket and saved price before adding.');
             }
-            const ticket = 'extra-' + crypto.createHash('sha256').update(c.aggregate_id+'|2').digest('hex').slice(0,32);
+            const ticket = 'extra-' + crypto.createHash('sha256').update(c.aggregate_id+'|'+(revision+1)).digest('hex').slice(0,32);
             if (ticket === line.line_id || s.print_queue[KOT_JOB_PREFIX+ticket]) fail('already_exists','Addition already exists');
             const addition = {...clone(line),line_id:ticket,line_uid:ticket};
             const document = {...clone(prior.document),order_id:ticket,
@@ -883,8 +887,9 @@ class LocalCoreDomain {
             const scratch = {...s,orders:{},tables:{}};
             const delta = this._project(scratch, {...c,type:'order.hold',aggregate_id:ticket,
                 payload:{order_snapshot:{order_id:ticket,order_type:'takeaway',business_date:order.business_date,
-                    lines:[addition],totals:clone(order.totals)},kot_document:document}});
+                    lines:[addition],totals:{...order.totals,subtotal_cents:price,total_cents:price,gross_subtotal_cents:price}},kot_document:document}});
             s.print_queue[delta.kot_job_id].parent_order_id = c.aggregate_id;
+            s.print_queue[delta.kot_job_id].parent_revision = revision + 1;
             order.lines.push(delta.lines[0]);
             for (const part of delta.reserved_consumptions) {
                 const existing = order.reserved_consumptions.find(v=>v.stock_id===part.stock_id);
@@ -1422,7 +1427,8 @@ class LocalCoreDomain {
         if (!job || !job.order_id) return null;
         const held = (this.state.events || []).find((event) =>
             event && (job.parent_order_id
-                ? event.payload.command_type === 'order.line.add' && event.aggregate_id === job.parent_order_id
+                ? event.payload.command_type === 'order.line.add' && event.aggregate_id === job.parent_order_id &&
+                    event.revision === (job.parent_revision || 2)
                 : event.type === 'order.held' && String(event.aggregate_id) === String(job.order_id)));
         if (!held) return Number(job.queued_at_ms || 0) || null; // compacted away = old = treat as long synced
         const outbox = this.eventStore && typeof this.eventStore.outboxState === 'function'

@@ -416,18 +416,20 @@ final class AgentCoreRestaurantProjector
             $branch = $this->branchId($event);
             $mapping = $this->aggregates->resolve($company->id, $branch, 'restaurant_order', $aggregate, 'restaurant_order');
             $meta = $mapping?->metadata ?? [];
-            $snapshot = $meta['order_snapshot'] ?? [];
+            $snapshot = $meta['amended_snapshot'] ?? $meta['order_snapshot'] ?? [];
+            $revision = $meta['aggregate_revision'] ?? null;
             $line = $snapshot['lines'][0] ?? [];
             $price = $line['unit_price_cents'] ?? 0;
-            $old = $order->items()->lockForUpdate()->get();
+            $old = $order->items()->orderBy('id')->lockForUpdate()->get();
             $actor = $this->scopeUser($company, $scope);
             if (!$actor || !$branch || empty($event->event_scope['_lease_id']) ||
                 ($meta['held_by'] ?? null) !== $actor || ($meta['device_uid'] ?? null) !== $event->device_uid ||
-                ($meta['aggregate_revision'] ?? null) !== 1 || ($event->payload['aggregate_revision'] ?? null) !== 2 ||
+                !is_int($revision) || $revision < 1 || $revision >= 200 ||
+                ($event->payload['aggregate_revision'] ?? null) !== $revision + 1 ||
                 !in_array($order->status, self::OPEN, true) || !in_array($order->order_type, ['takeaway','dine_in'], true) ||
                 $order->order_type !== ($snapshot['order_type'] ?? null) ||
                 (string) $order->table_id !== (string) ($snapshot['table_id'] ?? null) ||
-                count($snapshot['lines'] ?? []) !== 1 || $old->count() !== 1 ||
+                count($snapshot['lines'] ?? []) !== $revision || $old->count() !== $revision ||
                 // The counter may repeat only a completed original. A mapped
                 // handoff by itself says nothing about dispatch or later edits.
                 !$old->first()->kot_printed_at || $old->first()->skip_kitchen ||
@@ -441,16 +443,28 @@ final class AgentCoreRestaurantProjector
                 !empty($line['deal_snapshot']) || !empty($line['item_discount']['amount_cents']) ||
                 !is_int($price) || $price <= 0 || $price % 100 ||
                 !empty($snapshot['totals']['tax_inclusive']) || !empty($snapshot['totals']['discount_cents']) ||
-                !empty($snapshot['totals']['tax_cents']) || ($snapshot['totals']['total_cents'] ?? null) !== $price ||
-                ($snapshot['totals']['subtotal_cents'] ?? null) !== $price || $old->first()->quantity != 1 ||
-                round($old->first()->subtotal * 100) != $price || round($order->total_amount * 100) != $price ||
-                round($order->subtotal * 100) != $price || (float) $order->discount_amount || (float) $order->tax_amount ||
+                !empty($snapshot['totals']['tax_cents']) || ($snapshot['totals']['total_cents'] ?? null) !== $price * $revision ||
+                ($snapshot['totals']['subtotal_cents'] ?? null) !== $price * $revision || $old->first()->quantity != 1 ||
+                round($old->first()->subtotal * 100) != $price || round($order->total_amount * 100) != $price * $revision ||
+                round($order->subtotal * 100) != $price * $revision || (float) $order->discount_amount || (float) $order->tax_amount ||
                 ($data['business_date'] ?? null) !== $snapshot['business_date'] ||
                 $data['repeat_line_id'] !== $line['line_id'] ||
                 $this->mappedLineId($company, $event, $aggregate, $line['line_id']) !== (int) $old->first()->id) {
                 return $this->reject($event, 'repeat_conflict', 'Reconcile the original held order before adding an item.');
             }
-            $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|2'), 0, 32);
+            // A later repeat cannot pass a missing acknowledgement, changed
+            // kitchen instruction or replaced item from any previous batch.
+            foreach ($old->slice(1) as $index => $prior) {
+                $expected = $snapshot['lines'][$index]['line_id'] ?? '';
+                if (!$prior->kot_printed_at || $prior->skip_kitchen || $prior->quantity != 1 ||
+                    $prior->item_type !== 'product' || $prior->item_id != $old->first()->item_id ||
+                    $prior->special_notes !== $old->first()->special_notes ||
+                    round($prior->unit_price * 100) != $price || round($prior->subtotal * 100) != $price ||
+                    $this->mappedLineId($company, $event, $aggregate, $expected) !== (int) $prior->id) {
+                    return $this->reject($event, 'repeat_conflict', 'Reconcile the previous addition before another kitchen ticket.');
+                }
+            }
+            $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|'.($revision + 1)), 0, 32);
             $line['line_id'] = $line['line_uid'] = $ticket;
             $added = $this->addLine($company, $event, $line, $scope, $aggregate);
             if ($added->status !== 'projected') return $added;
@@ -466,7 +480,7 @@ final class AgentCoreRestaurantProjector
                 if (isset($snapshot['totals'][$key])) $snapshot['totals'][$key] += $price;
             }
             $meta['amended_snapshot'] = $snapshot;
-            $meta['aggregate_revision'] = 2;
+            $meta['aggregate_revision'] = $revision + 1;
             $mapping->update(['metadata' => $meta]);
             return $added;
         });

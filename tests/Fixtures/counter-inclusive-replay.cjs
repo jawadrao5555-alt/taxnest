@@ -64,22 +64,26 @@ async function replay(){
             domain=new LocalCoreDomain(options);
             await drain();
             assert.equal(slips.length,2);
+            await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read());
+            assert.equal(domain.snapshot().revisions[id],3);
+            await drain();
+            assert.equal(slips.length,3);
         }
-        const amount=repeat?300:270;
+        const amount=repeat?450:270;
         const sale=pos.localHeldSaleSnapshot(id,read(),'cash',amount,crypto.randomUUID(),'takeaway',amount);
         sale.counter_reporting=false;
         assert.equal(sale.totals.tax_amount,repeat?0:18.62);
         const paid=await api.heldOrder.settleWithSale(id,sale,{business_date:day,total_cents:amount*100,tax_cents:repeat?0:1862,
-            discount_cents:repeat?0:3000,payment:{method:'cash',cash_received:amount,terminal_id:null}},repeat?2:1);
+            discount_cents:repeat?0:3000,payment:{method:'cash',cash_received:amount,terminal_id:null}},repeat?3:1);
         assert.ok(paid.success);
     } else assert.equal(domain.snapshot().orders[id].delivery_handoff,"cloud_collection_v1");
-    for(const p of products) assert.equal(domain.snapshot().stock[p.id],repeat?(p.is_tax_exempt?18:20):19);
-    assert.equal(Object.keys(domain.snapshot().print_queue).length,repeat?2:1);
+    for(const p of products) assert.equal(domain.snapshot().stock[p.id],repeat?(p.is_tax_exempt?17:20):19);
+    assert.equal(Object.keys(domain.snapshot().print_queue).length,repeat?3:1);
     let events;
     const sync=new CloudSyncClient({store:domain.eventStore,deviceUid:scope.device_id,
         request:async wire=>{events=wire.events;throw Error('lost acknowledgement');}});
     await sync.sync().catch(()=>{});
-    assert.equal(events.length,repeat?5:customer?1:2);
+    assert.equal(events.length,repeat?7:customer?1:2);
     assert.equal(domain.eventStore.pending(10).length,events.length);
     process.stdout.write(JSON.stringify(events));
 }

@@ -174,7 +174,7 @@ class PosOfflineReplayDayCloseTest extends TestCase
 
     public static function cashierReplayScenarios(): array
     {
-        return ['repeat one unit after restart'=>[false,false,true], 'same signed batch twice' => [false], 'locked line changed before settlement' => [true],
+        return ['repeat twice across restart'=>[false,false,true], 'same signed batch twice' => [false], 'locked line changed before settlement' => [true],
             'delivery hold, no offline collection' => [false, true], 'address changed during outage' => [true, true]];
     }
 
@@ -198,7 +198,7 @@ class PosOfflineReplayDayCloseTest extends TestCase
         $lease = $leases->issue($company, $owner, $branch, 'counter');
         $process = new \Symfony\Component\Process\Process(['node', 'tests/Fixtures/counter-inclusive-replay.cjs'], base_path());
         $process->setInput(json_encode([
-            'repeat'=>$repeat, 'lease' => $lease, 'day' => today()->toDateString(),
+            'repeat'=>$repeat, 'lease' => $lease, 'day' => PosBusinessDay::current($company->id),
             'customer' => $delivery ? \App\Models\PosCustomer::create(['company_id'=>$company->id,'name'=>'Sample',
                 'phone'=>'03000000000','address'=>'Test street','is_active'=>true])->toArray() : null,
             'products' => array_map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => 150,
@@ -208,7 +208,7 @@ class PosOfflineReplayDayCloseTest extends TestCase
         $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
         $wire = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         if ($delivery && $conflict) DB::table('pos_customers')->update(['address'=>'Other street']);
-        $this->assertSame($repeat ? ['order.held','print.completed','order.updated','print.completed','order.settled'] : ($delivery ? ['order.held'] : ['order.held','order.settled']), array_column($wire, 'event_type'));
+        $this->assertSame($repeat ? ['order.held','print.completed','order.updated','print.completed','order.updated','print.completed','order.settled'] : ($delivery ? ['order.held'] : ['order.held','order.settled']), array_column($wire, 'event_type'));
         $original = null;
         for ($attempt = 0; $attempt < 2; ++$attempt) {
             $events = $wire;
@@ -252,13 +252,13 @@ class PosOfflineReplayDayCloseTest extends TestCase
             }
             $txn = DB::table('pos_transactions')->sole();
             if ($repeat) {
-                $this->assertSame($wire[4]['payload']['data']['sale_snapshot']['offline_uuid'], $txn->offline_uuid);
+                $this->assertSame($wire[6]['payload']['data']['sale_snapshot']['offline_uuid'], $txn->offline_uuid);
                 $this->assertSame($txn->id, DB::table('restaurant_orders')->sole()->pos_transaction_id);
-                $this->assertSame(300.0, (float) $txn->total_amount);
-                $this->assertSame(300.0, (float) DB::table('pos_payments')->sole()->amount);
-                $this->assertSame(2, DB::table('restaurant_order_items')->whereNotNull('kot_printed_at')->count());
-                $this->assertSame(2, DB::table('pos_print_jobs')->where('type','kot')->count());
-                $this->assertSame(18.0, (float) DB::table('inventory_stocks')->where('product_id',$exempt->id)->value('quantity'));
+                $this->assertSame(450.0, (float) $txn->total_amount);
+                $this->assertSame(450.0, (float) DB::table('pos_payments')->sole()->amount);
+                $this->assertSame(3, DB::table('restaurant_order_items')->whereNotNull('kot_printed_at')->count());
+                $this->assertSame(3, DB::table('pos_print_jobs')->where('type','kot')->count());
+                $this->assertSame(17.0, (float) DB::table('inventory_stocks')->where('product_id',$exempt->id)->value('quantity'));
                 $this->assertSame(20.0, (float) DB::table('inventory_stocks')->where('product_id',$taxable->id)->value('quantity'));
                 continue;
             }

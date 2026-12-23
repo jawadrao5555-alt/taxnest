@@ -2842,7 +2842,7 @@ window.addEventListener('popstate', function() {
                             </div>
                         </div>
                         <div class="flex flex-wrap gap-2 mt-2.5">
-                            <template x-if="order.local && order.can_repeat_line && order.items?.length === 1">
+                            <template x-if="order.local && order.can_repeat_line && order.items?.length === order.local_revision">
                                 <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting"
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send KOT'"></button>

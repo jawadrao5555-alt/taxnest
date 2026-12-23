@@ -472,11 +472,11 @@
         normalizeSettlementSnapshot: normalizeHeldSaleSnapshot,
         heldOrder: {
             repeatLine: function (order) {
-                if (!order || !order.local || !order.can_repeat_line || order.local_revision !== 1 ||
-                    !order.items || order.items.length !== 1) return Promise.resolve(reject('repeat_unavailable', 'Refresh this held order.'));
+                if (!order || !order.local || !order.can_repeat_line || !Number.isInteger(order.local_revision) || order.local_revision < 1 ||
+                    !order.items || order.items.length !== order.local_revision) return Promise.resolve(reject('repeat_unavailable', 'Refresh this held order.'));
                 return command('order.line.add', String(order.id), {
                     repeat_line_id: String(order.items[0].id), business_date: order.business_date,
-                }, 1, 'repeat-line:' + order.id + ':2');
+                }, order.local_revision, 'repeat-line:' + order.id + ':' + (order.local_revision + 1));
             },
             hold: holdOrder, open: flow('order.open'), addLine: flow('order.line.add'),
             consumeLine: flow('order.line.consume'), claim: flow('order.claim'),

@@ -10,7 +10,7 @@ const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pra-rollover
 const candidate = path.resolve(process.argv[2]);
 const packaged = !!process.versions.electron;
 const app = packaged ? require('electron').app : null;
-if (app) app.setPath('userData', temp);
+if (app) app.setPath('userData', process.argv[3]);
 async function check() {
     if (packaged) assert.ok(candidate.endsWith('.asar'));
     const version = require(path.join(candidate, 'package.json')).version;
@@ -92,7 +92,8 @@ async function check() {
 }
 check().then(()=>finish(0),e=>{console.error(e);finish(1);});
 function finish(code) {
-    fs.rmSync(temp,{recursive:true,force:true});
+    try { fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:150}); }
+    catch (e) { console.error(e); code=1; }
     if (app) app.exit(code);
     else process.exitCode=code;
 }

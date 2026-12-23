@@ -1,3 +1,7 @@
+## v1.13.65
+
+- POS 1 refreshes active counter authorization in the background while connected. Keep the same signed-in account and shop PC. Expired or changed authority requires online sign-in.
+
 ## v1.13.64
 
 - POS 1 can enroll online for offline cash billing at an authorized single head office with no saved branch records. Reconnect and reconcile before changing branch configuration. An updated server and a fresh online sign-in are required.

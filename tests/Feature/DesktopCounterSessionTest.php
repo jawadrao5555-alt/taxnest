@@ -11,6 +11,26 @@ use Tests\TestCase;
 
 class DesktopCounterSessionTest extends TestCase
 {
+    public function test_renewal_proof_is_bound_to_original_login_lease_and_exact_scope(): void
+    {
+        $request = Request::create('https://counter.invalid/pos/desktop/local-core-scope');
+        $session = app('session.store');
+        $request->setLaravelSession($session);
+        $session->put(auth('pos')->getName(), 3);
+        foreach (['0', '4'] as $branch) {
+            $scope = ['company_id'=>'1', 'branch_id'=>$branch, 'device_id'=>'pc', 'user_id'=>'3'];
+            $binding = DesktopCounterSession::enroll($request, $scope);
+            $proof = hash_hmac('sha256', 'renew:17', $binding['key']);
+            $this->assertTrue(DesktopCounterSession::matchesEnrollment($request, $scope, '17', $proof));
+            foreach (array_keys($scope) as $key) {
+                $this->assertFalse(DesktopCounterSession::matchesEnrollment($request, [$key=>'wrong'] + $scope, '17', $proof));
+            }
+            $this->assertFalse(DesktopCounterSession::matchesEnrollment($request, $scope, '18', $proof));
+            $session->migrate();
+            $this->assertFalse(DesktopCounterSession::matchesEnrollment($request, $scope, '17', $proof));
+        }
+    }
+
     public function test_only_the_original_enrolled_session_can_refresh_the_counter_proof(): void
     {
         config(['session.driver' => 'array', 'session.expire_on_close' => false, 'session.http_only' => true]);

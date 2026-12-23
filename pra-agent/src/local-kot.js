@@ -258,14 +258,17 @@ async function drainLocalKotQueue(domain, deps) {
     }
     let kitchenOk = false; let lastError = null; let uncertain = false;
     for (let i = 0; i < plan.length; i++) {
+      // A rejection may arrive while the first kitchen callback is
+      // outstanding. Preserve that outcome but do not dispatch another copy.
+      if (i>0 && domain.holdRejected?.(job.order_id)) break;
       const target = plan[i];
       let result;
       try {
         const html = renderKotHtml(job.document, { copyLabel: target.copyLabel, settings: printSettings, printedAtMs: now() });
         result = await deps.printHtml(html, target.printer, 'kot');
       } catch (e) { result = { success: false, uncertain: true, error: (e && e.message) || 'print_failed' }; }
-      if (i === 0) uncertain = !result || result.uncertain === true;
-      if (i === 0) kitchenOk = !!(result && result.success);
+      if (i === 0) uncertain = typeof result?.success !== 'boolean' || result.uncertain === true;
+      if (i === 0) kitchenOk = !uncertain && result.success === true;
       if (!(result && result.success)) lastError = (result && result.error) || 'print_failed';
       log(`[local-kot] ${job.id} → "${target.printer}"${target.copyLabel ? ' (' + target.copyLabel + ')' : ''}: ${result && result.success ? 'ok' : 'FAILED ' + lastError}`);
       // Kitchen slip failed → stop here. The retry prints the whole plan again,
@@ -284,13 +287,15 @@ async function drainLocalKotQueue(domain, deps) {
     }
     if (kitchenOk) {
       // Durable ack: the cloud stamps these lines printed only from this
-      // event. If the ack cannot be issued (no trusted scope yet) the job is
-      // finished locally and the cloud's own expiry re-prints — one extra
-      // slip is the honest failure mode, a silent stamp is not.
+      // event. A missing ACK must never authorize another physical dispatch.
       let acked = false;
       try { acked = ackLocalPrint(domain, job, true, null, deps, now()); }
       catch (e) { log(`[local-kot] ${job.id} ack failed: ${e && e.message}`); }
-      if (!acked) { try { domain.finishLocalPrint(job.id, claimed.claim_token, true, null); } catch (e) {} }
+      if (!acked) {
+        // Paper was acknowledged locally. Quarantine cloud recovery until reconciled.
+        try { domain.finishLocalPrint(job.id, claimed.claim_token, true, null); } catch (e) {}
+        if (deps.onUncertain) deps.onUncertain(job.order_id);
+      }
       else out.acked += 1;
       out.printed += 1;
     } else if (shouldHandBackToCloud(job, plan, true)) {

@@ -154,9 +154,35 @@ final class AgentCoreRestaurantProjector
             ? ((int) $totals['tax_cents']) / 100 : round((float) ($totals['tax_amount'] ?? 0), 2);
         $total = isset($totals['total_cents'])
             ? ((int) $totals['total_cents']) / 100 : round((float) ($totals['total_amount'] ?? ($calculatedSubtotal - $discount + $tax)), 2);
+        $expectedTotal = round($calculatedSubtotal - $discount + $tax, 2);
+        if (($totals['tax_inclusive'] ?? false) === true) {
+            // Cash menu prices already include tax. Rebuild the exact split with
+            // the same helper as storeInvoice before writing any order or KOT.
+            $basis = $lineInput[0]['tax_snapshot']['rate_basis_points'] ?? null;
+            if (!is_int($basis) || $basis < 0 || $discount < 0 || $discount > $calculatedSubtotal
+                || !Schema::hasColumn('pos_transactions', 'tax_inclusive')
+                || !in_array($company->posTaxPricingMode(), ['inclusive', 'inclusive_card_save'], true)) {
+                return $this->reject($event, 'inclusive_context', 'Reconcile the original menu pricing mode.');
+            }
+            $taxable = 0.0;
+            foreach ($lineInput as $index => $line) {
+                $facts = $line['tax_snapshot'] ?? [];
+                if (($facts['inclusive'] ?? false) !== true || !is_bool($facts['exempt'] ?? null)
+                    || ($facts['rate_basis_points'] ?? null) !== $basis
+                    || ($facts['menu_rate_basis_points'] ?? $basis) !== $basis) {
+                    return $this->reject($event, 'inclusive_context', 'Inconsistent inclusive cash pricing.');
+                }
+                if (!$facts['exempt']) $taxable += (float) $lines[$index]['subtotal'];
+            }
+            $header = PosTaxMath::inclusiveHeader($calculatedSubtotal, $taxable, $discount, $basis / 100);
+            if (abs($header['tax_amount'] - $tax) > 0.009) {
+                return $this->reject($event, 'totals_mismatch', 'Frozen inclusive tax does not match the menu.');
+            }
+            $expectedTotal = $header['total_amount'];
+        }
         if ($snapshotSubtotal === null
             || abs((float) $snapshotSubtotal - $calculatedSubtotal) > 0.009
-            || abs($total - round($calculatedSubtotal - $discount + $tax, 2)) > 0.009) {
+            || abs($total - $expectedTotal) > 0.009) {
             return $this->reject($event, 'totals_mismatch', 'Frozen order totals do not match the immutable lines.');
         }
 
@@ -170,9 +196,10 @@ final class AgentCoreRestaurantProjector
         $snapshotHash = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
 
         $kotDocument = $data['kot_document'] ?? null;
+        $confirmBeforeRetry = ($data['handoff_policy'] ?? null) === 'confirm_before_retry';
         return DB::transaction(function () use (
             $company, $event, $aggregate, $snapshot, $snapshotHash, $userId, $type,
-            $lines, $lineInput, $discount, $tax, $totals, $tableId, $tableAggregate, $kotDocument
+            $lines, $lineInput, $discount, $tax, $total, $totals, $tableId, $tableAggregate, $kotDocument, $confirmBeforeRetry
         ): AgentCoreProjectionOutcome {
             Company::whereKey($company->id)->lockForUpdate()->first();
             $existingMap = $this->aggregates->resolve(
@@ -191,6 +218,27 @@ final class AgentCoreRestaurantProjector
             }
 
             $order = new RestaurantOrder($this->orderFields($snapshot, $type, $userId));
+            if (isset($snapshot['delivery_handoff'])) {
+                $contact = $snapshot['customer_ref'] ?? [];
+                $customer = \App\Models\PosCustomer::where('company_id', $company->id)
+                    ->where('is_active', true)->lockForUpdate()->find($this->numericId($contact['id'] ?? null));
+                if ($type !== 'delivery' || $tableId || $snapshot['delivery_handoff'] !== 'cloud_collection_v1'
+                    || ($snapshot['delivery_collection_mode'] ?? null) !== 'rider'
+                    || !$customer || !$customer->phone || !$customer->address
+                    || $customer->phone !== ($contact['phone'] ?? null) || $customer->name !== ($contact['name'] ?? null)
+                    || $customer->address !== ($snapshot['delivery_address'] ?? null)
+                    || \App\Support\PosFulfillment::isMixed($lineInput, $type)
+                    || !Schema::hasColumn('restaurant_orders','delivery_collection_mode')) {
+                    return $this->reject($event, 'delivery_conflict', 'Reconcile the original delivery contact before collection.');
+                }
+                $order->fill(['customer_id' => $customer->id, 'customer_name' => $customer->name,
+                    'customer_phone' => $customer->phone, 'delivery_collection_mode' => 'rider']);
+            }
+            if (Schema::hasColumn('restaurant_orders', 'held_billing_stream')) {
+                $cashier = \App\Models\User::where('company_id', $company->id)->findOrFail($userId);
+                $billing = $cashier->posBillingScopeExplicit();
+                $order->held_billing_stream = $billing === 'both' ? null : $billing;
+            }
             $order->company_id = $company->id;
             $order->order_number = (string) ($snapshot['order_number']
                 ?? ('LC-' . $company->id . '-' . substr(hash('sha256', $event->device_uid . '|' . $aggregate), 0, 20)));
@@ -213,6 +261,7 @@ final class AgentCoreRestaurantProjector
             $this->recalculate($order, array_merge($snapshot, [
                 'discount_amount' => $discount,
                 'tax_amount' => $tax,
+                'total_cents' => (int) round($total * 100),
             ]));
             // Offline KOT (Sep 2026): when the hold carried a kot_document the
             // shop PC is printing the kitchen slip itself from its local
@@ -224,10 +273,15 @@ final class AgentCoreRestaurantProjector
             if (is_array($kotDocument) && !empty($kotDocument['lines'])) {
                 $handoffIds = PosKitchenLines::scope($order->items())->pluck('id')->map(fn ($id) => (int) $id)->all();
                 if ($handoffIds) {
-                    KotPrintService::openLocalHandoff(
+                    $handoff = KotPrintService::openLocalHandoff(
                         $company, $order, $aggregate, $handoffIds, (string) $event->device_uid,
-                        $userId, now(),
+                        $userId, now(), $confirmBeforeRetry,
                     );
+                    if ($confirmBeforeRetry && !$handoff) {
+                        // Roll back the projection instead of publishing an
+                        // apparently unowned kitchen slip to automatic pickup.
+                        throw new \RuntimeException('Local KOT ownership unavailable.');
+                    }
                 }
             }
             if ($tableId) {
@@ -445,7 +499,9 @@ final class AgentCoreRestaurantProjector
         }
         $data['business_date'] ??= $this->mappedBusinessDate($company, $event, $aggregate);
         if (empty($data['business_date'])) return $this->missingOrder($event, $aggregate);
-        return DB::transaction(function () use ($company, $event, $data, $scope, $aggregate, $canonical, $sale): AgentCoreProjectionOutcome {
+        // A terminal outcome is a normal return to the inbox, but it must
+        // roll back any checkout, inventory or mapping already written here.
+        $project = function () use ($company, $event, $data, $scope, $aggregate, $canonical, $sale): AgentCoreProjectionOutcome {
             $order = $this->lockedOrder($company, $event, $data, $aggregate);
             if (!$order || !in_array($order->status, self::OPEN, true)) {
                 return $this->reject($event, 'already_closed', 'Order was already settled or cancelled.');
@@ -502,7 +558,16 @@ final class AgentCoreRestaurantProjector
             if (!empty($data['business_date']) && (string) ($txn->business_date ?? '') !== (string) $data['business_date']) {
                 return $this->reject($event, 'business_date_mismatch', 'Settlement transaction belongs to a different business date.');
             }
-            if (abs((float) $txn->subtotal - (float) $order->items()->sum('subtotal')) > 0.009) {
+            $menuSubtotal = (float) $txn->subtotal;
+            if ($canonical && ($sale['totals']['tax_inclusive'] ?? false) === true) {
+                if (!$txn->tax_inclusive || $txn->payment_method !== 'cash'
+                    || abs((float) $txn->tax_amount - (float) $order->tax_amount) > 0.009
+                    || abs((float) $txn->total_amount - (float) $order->total_amount) > 0.009) {
+                    return $this->reject($event, 'settlement_drift', 'Inclusive cash split no longer matches the locked order.');
+                }
+                $menuSubtotal += (float) $txn->tax_amount;
+            }
+            if (abs($menuSubtotal - (float) $order->items()->sum('subtotal')) > 0.009) {
                 return $this->reject($event, 'settlement_drift', 'Transaction lines no longer match the locked order.');
             }
             $canonicalTotal = isset($data['total_cents'])
@@ -520,7 +585,16 @@ final class AgentCoreRestaurantProjector
             $order->update($fields);
             $this->freeTableIfUnused($company, $order);
             return $this->done($event, ['order_id' => $order->id, 'order_status' => 'completed', 'transaction_id' => $txn->id]);
-        });
+        };
+        try {
+            return DB::transaction(function () use ($project) {
+                $outcome = $project();
+                if (!$outcome->isAcknowledged()) throw new RestaurantSettlementRollback($outcome);
+                return $outcome;
+            });
+        } catch (RestaurantSettlementRollback $rollback) {
+            return $rollback->outcome;
+        }
     }
 
     private function cancel(Company $company, AgentCoreEvent $event, array $data, array $scope, string $aggregate): AgentCoreProjectionOutcome
@@ -679,7 +753,7 @@ final class AgentCoreRestaurantProjector
         if (!$order) return $this->missingOrder($event, $orderAggregate);
         $handoff = $this->localHandoffRow($company, $orderAggregate);
         if ($handoff && $handoff->status === KotPrintService::LOCAL_STATUS) {
-            $handoff->update(['status' => 'failed', 'error' => 'Shop PC gave the slip back: ' . (string) ($data['error'] ?? 'print_failed')]);
+            $handoff->update(['status' => 'failed', 'render_query' => 'local=1', 'error' => 'Shop PC gave the slip back: ' . (string) ($data['error'] ?? 'print_failed')]);
         }
         if ($handoff && $handoff->status === 'done') {
             return $this->done($event, ['order_id' => $order->id, 'ignored' => 'already_printed']);
@@ -913,6 +987,13 @@ final class AgentCoreRestaurantProjector
             || (string) ($sale['business_date'] ?? '') !== (string) ($held['business_date'] ?? '')) {
             return false;
         }
+        if (isset($held['delivery_handoff'])) return false;
+        if (($held['totals']['tax_inclusive'] ?? false) === true) {
+            if (($sale['totals']['tax_inclusive'] ?? false) !== true || ($sale['payment_method'] ?? null) !== 'cash') return false;
+            foreach (['subtotal_cents','discount_cents','tax_cents','total_cents'] as $field) {
+                if (!isset($held['totals'][$field]) || ($sale['totals'][$field] ?? null) !== $held['totals'][$field]) return false;
+            }
+        }
         $heldLines = (array) ($held['lines'] ?? []);
         $saleLines = (array) ($sale['items'] ?? []);
         if (count($heldLines) !== count($saleLines)) return false;
@@ -1070,4 +1151,12 @@ final class AgentCoreRestaurantProjector
 
 final class RestaurantProjectionConflict extends \RuntimeException
 {
+}
+
+final class RestaurantSettlementRollback extends \RuntimeException
+{
+    public function __construct(public readonly AgentCoreProjectionOutcome $outcome)
+    {
+        parent::__construct('Restaurant settlement did not commit.');
+    }
 }

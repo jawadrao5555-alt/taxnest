@@ -576,6 +576,7 @@ class EventStore {
             for (const id of new Set((ids || []).map(String))) {
                 const prior = this.outbox.get(id);
                 if (!prior || prior.state === 'sent') continue;
+                if (prior.state === 'rejected' && this.events.get(id)?.type==='order.held') continue;
                 const next = { state: 'sent', attempts: prior.attempts + 1, updated_at_ms: this.now(),
                     sync_result: mappings[id] || prior.sync_result || null };
                 this._append(this.outboxFile,

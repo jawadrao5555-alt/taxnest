@@ -81,9 +81,9 @@ import { fileURLToPath } from 'node:url';
 const LOCKS = [
   {
     lock: 'package-lock.json',
-    packages: 245,
-    resolved: 238,
-    graph: '5624f051081dd24167345cba17aa61496e78582e2a394cebe15b2aa2a5298439',
+    packages: 244,
+    resolved: 237,
+    graph: 'f7249d72b5d41715850bf270d481c30bb64fe0e0752acb72a2a1340f2f06d8d2',
   },
   {
     lock: 'agent-realtime-gateway/package-lock.json',
@@ -102,7 +102,7 @@ const LOCKS = [
     // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
     packages: 285,
     resolved: 284,
-    graph: '8b7225aa2522e5997fa472b8c4471c274e9f20bc50a5b5952f1539fd28c7f577',
+    graph: '2dd810d360d0017a0e1295ae9f69f4546b130a1df2340138fafdf41ce1da8e00',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

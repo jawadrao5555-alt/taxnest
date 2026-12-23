@@ -83,13 +83,14 @@ function engineWith(settings) {
         hash: crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'), payload });
     return engine;
 }
-function hold(engine, orderId, orderType, withKot) {
+function hold(engine, orderId, orderType, withKot, extra = {}) {
     const line = { line_id: orderId + '-l1', product_id: 'tea', product_revision: 4, name: 'Tea', quantity: 2,
         unit_price_cents: 100, tax_snapshot: { rate_basis_points: 1600 }, recipe_snapshot: [], deal_snapshot: [],
         direct_consumption_snapshot: [] };
     const payload = { order_snapshot: { order_id: orderId, business_date: '2026-09-06', order_type: orderType,
         table_id: orderType === 'dine_in' ? '4' : null, table_revision: orderType === 'dine_in' ? 1 : null,
         lines: [line], totals: { subtotal_cents: 200, tax_cents: 0, discount_cents: 0, total_cents: 200 }, catalog_revision: 1 } };
+    Object.assign(payload.order_snapshot,extra); if (extra.delivery_handoff) line.type='product';
     if (withKot) payload.kot_document = { kind: 'kot', order_id: orderId, order_type: orderType,
         table_label: orderType === 'dine_in' ? 'T4' : null, order_label: 'L-' + orderId, waiter_name: 'Ali',
         kitchen_notes: 'jaldi', lines: [{ line_id: orderId + '-l1', name: 'Tea <hot>', quantity: 2, special_notes: 'kam cheeni' }] };
@@ -436,6 +437,20 @@ function hold(engine, orderId, orderType, withKot) {
   assert.strictEqual(kotEvents(late).length, 0, 'neither a false completion nor a hand-back');
   assert.strictEqual(late.snapshot().print_queue['kot:o-late'].print_phase, 'transport_started');
   late.close();
+  for (const reply of [{}, {success:true, uncertain:true}]) {
+    const ambiguous = engineWith(printSettings);
+    hold(ambiguous, 'o-unknown', 'takeaway', true);
+    assert.strictEqual(heldEvent(ambiguous, 'o-unknown').payload.data.handoff_policy, 'confirm_before_retry');
+    let sends = 0;
+    const unsafe = {...restartDeps, printHtml: async () => { sends++; return reply; }};
+    await drainLocalKotQueue(ambiguous, unsafe);
+    clock += 60000;
+    await drainLocalKotQueue(ambiguous, unsafe);
+    assert.strictEqual(sends, 1);
+    assert.strictEqual(kotEvents(ambiguous).length, 0);
+    assert.strictEqual(ambiguous.snapshot().print_queue['kot:o-unknown'].print_phase, 'transport_started');
+    ambiguous.close();
+  }
 
   // Two overlapping timer/wake drains share the durable queue. A burst larger
     // than the cloud claim batch must still print every kitchen intent once.
@@ -516,4 +531,117 @@ test('each held KOT retains only its snapshot roll and uses the current assigned
         assert.ok(!slip.includes('taxnest-print-paper') && slip.includes('width: 72mm'));
     }
     engine.eventStore.close();
+});
+
+for (const race of ['paper out','listed','claimed','unknown','printed','WAN pending']) {
+    test('delivery Hold rejection and persistent kitchen drain: '+race,async t=>{
+        const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rejected-delivery-'));
+        let now=1700000100000, n=0;
+        const open=()=>new LocalCoreDomain({dataDir:dir,encryptionKey:KEY,authorityScope:scope,authority:ownerAuthority(),
+            now:()=>now,printProcessId:String(++n)});
+        let engine=open();
+        t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+        const payload={catalog:{revision:1,products:[{id:'tea',revision:4}],ingredients:[],tables:[]},
+            orders:{},sales:{},tables:{},stock:{},recipes:{},cash_days:{},staff_sessions:{},
+            customers:{7:{company_id:scope.company_id,id:7,name:'Sample',phone:'100',address:'First street',is_active:true}},
+            settings:{print:{kot_printer:'Kitchen',silent_print_enabled:true}}};
+        function refresh(revision){
+            engine.importSnapshot({schema:'local-core.snapshot.v1',revision,scope,payload,
+                hash:crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex')});
+        }
+        refresh(1);
+        const id='original-delivery', key='kot:'+id;
+        hold(engine,id,'delivery',true,{delivery_handoff:'cloud_collection_v1',delivery_address:'First street',
+            delivery_collection_mode:'rider',customer_ref:{id:7,name:'Sample',phone:'100'}});
+        const parent=engine.eventStore.pending(1)[0].id;
+        const listed=engine.localPrintJobs(now)[0];
+        let available=false, calls=0;
+        const deps={scope,deviceId:scope.device_id,now:()=>now,printHtml:async()=>{
+            calls++;
+            return available?{success:true}:{success:false,error:'paper_out'};
+        }};
+        let claim;
+        if (race==='claimed'||race==='unknown') claim=engine.claimLocalPrint(key,scope.device_id);
+        if (race==='unknown') engine.markLocalPrintTransport(key,claim.claim_token);
+        if (race==='printed') available=true;
+        if (['paper out','WAN pending','printed'].includes(race)) {
+            await drainLocalKotQueue(engine,deps);
+            assert.equal(calls,1);
+        }
+        if (race!=='WAN pending') {
+            const client=new (require('../src/local-core/cloud-sync').CloudSyncClient)({
+                store:engine.eventStore,deviceUid:scope.device_id,request:async()=>({
+                    ok:true,received_count:1,stored_count:1,duplicate_count:0,acknowledged_ids:[],
+                    results:[{event_id:parent,status:'rejected',code:'delivery_conflict'}],
+                    rejected:[{event_id:parent,error:'projection_rejected',message:'delivery_conflict'}]
+                })});
+            await client.sync();
+            assert.equal(engine.eventStore.outboxState(parent).state,'rejected');
+        }
+        available=true;
+        now+=60000;
+        const count=calls;
+        if (race==='listed') assert.throws(()=>engine.claimLocalPrint(listed.id,scope.device_id,listed.attempts||0),
+            e=>e.code==='parent_hold_rejected');
+        if (race==='claimed') assert.throws(()=>engine.markLocalPrintTransport(key,claim.claim_token),
+            e=>e.code==='parent_hold_rejected');
+        engine.close();
+        engine=open();
+        engine.interruptedLocalPrints();
+        await drainLocalKotQueue(engine,deps);
+        assert.equal(calls,count+(race==='WAN pending'?1:0),'must not dispatch after parent rejection');
+        if (race==='WAN pending') return;
+        assert.equal(engine.eventStore.markSent([parent]),0);
+        payload.customers[7].address='Second street';
+        refresh(2);
+        engine.close();
+        engine=open();
+        await drainLocalKotQueue(engine,deps);
+        assert.equal(calls,count);
+        const state=engine.snapshot(), job=state.print_queue[key];
+        assert.equal(state.orders[id].delivery_address,'First street');
+        assert.equal(state.orders[id].customer_ref.id,7);
+        assert.equal(state.orders[id].reconciliation_required,'hold_rejected');
+        assert.equal(job.parent_rejected,true);
+        const allowed_actions=['order.hold','order.settle'];
+        const settings={...state.settings,session_identity:{role:'pos_cashier',user_id:scope.user_id},
+            allowed_actions,billing_scope:'both',pra_reporting_enabled:false,permission_version:'1'};
+        const summary=require('../src/local-core/counter-admission').counterSummary(scope,
+            {scope,allowed_actions,expires_at:new Date(now+60000).toISOString()},{...state,settings},
+            {...scope,action:'order.hold',pra_reporting_enabled:false},engine.eventStore,now).summary;
+        assert.equal(summary.rejectedKitchen,1);
+        assert.equal(summary.queued,0);
+        assert.equal(summary.uncertain,race==='unknown'?1:0);
+        assert.ok(!JSON.stringify(summary).includes('First street'));
+        assert.throws(()=>engine.execute(command('order.cancel',id,1,{})),e=>e.code==='reconciliation_required');
+        assert.equal(engine.localPrintJobs(now).length,0);
+        if (race==='printed') assert.equal(job.status,'completed');
+        if (race==='unknown') assert.equal(job.print_phase,'transport_started');
+        assert.equal(engine.eventStore.outboxState(parent).state,'rejected');
+    });
+}
+
+
+test('rejection while kitchen driver is busy preserves success and suppresses the next copy',async t=>{
+    const engine=engineWith({print:{kot_printer:'Kitchen',counter_kot_enabled:true,counter_kot_printer:'Counter'}});
+    t.after(()=>engine.close());
+    hold(engine,'late-rejection','dine_in',true);
+    const parent=engine.eventStore.pending(1)[0];
+    let release;
+    const printers=[];
+    const deps={scope,deviceId:scope.device_id,now:()=>clock,printHtml:async(_html,printer)=>{
+        printers.push(printer);
+        if(printer==='Kitchen') return new Promise(resolve=>{release=resolve;});
+        return {success:true};
+    }};
+    const drain=drainLocalKotQueue(engine,deps);
+    assert.deepEqual(printers,['Kitchen']);
+    engine.eventStore.markRejected([parent.id]);
+    release({success:true});
+    await drain;
+    await drainLocalKotQueue(engine,deps);
+    assert.deepEqual(printers,['Kitchen']);
+    const job=engine.snapshot().print_queue['kot:late-rejection'];
+    assert.equal(job.status,'completed');
+    assert.equal(job.parent_rejected,true);
 });

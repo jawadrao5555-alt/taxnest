@@ -17,6 +17,27 @@ final class PosOfflineCloseCutoff
 {
     public const PENDING = 'A counter has unsynced orders or cash for this day. Reconcile the original entries before closing.';
 
+    public const CHANGED = 'Counter bills changed. Review the updated totals before closing.';
+
+    /** Opaque comparison only. Never a substitute for a writer seal, authority or CSRF. */
+    public function invoicePreview(int $company, ?int $branch, string $day, int $actor): ?string
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasColumns('pos_transactions', [
+            'business_date', 'offline_uuid', 'company_id', 'id', 'total_amount',
+        ])) return null;
+        $rows = DB::table('pos_transactions')->where('company_id', $company)
+            ->where('business_date', $day)->whereNotNull('offline_uuid')->orderBy('id');
+        if ($branch && \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'branch_id')) {
+            $rows->where(fn ($q) => $q->where('branch_id', $branch)->orWhereNull('branch_id'));
+        }
+        $stamp = hash_init('sha256');
+        hash_update($stamp, json_encode([$company, $branch, $day, $actor], JSON_THROW_ON_ERROR));
+        foreach ($rows->select(['id', 'offline_uuid', 'total_amount'])->cursor() as $bill) {
+            hash_update($stamp, json_encode($bill, JSON_THROW_ON_ERROR));
+        }
+        return hash_final($stamp);
+    }
+
     // Positive evidence of a pending original. Absence here never establishes
     // that a disconnected counter has finished writing its journal.
     public function pending(int $company, ?int $branch, string $date): bool

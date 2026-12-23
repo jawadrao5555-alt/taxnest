@@ -546,7 +546,10 @@
                 if (type === 'stock.set') payload = { quantity: number(values.quantity) };
                 if (type === 'cash.open') payload = { business_date: form.getAttribute('data-business-date'), opening_cents: cents(values.opening_cash) };
                 if (type === 'cash.expense') payload = { business_date: form.getAttribute('data-business-date'), amount_cents: cents(values.amount), note: values.note || '' };
-                if (type === 'cash.close') payload = { business_date: form.getAttribute('data-business-date'), counted_cents: cents(values.counted_cash || values.cash_in_hand || 0) };
+                if (type === 'cash.close') {
+                    payload = { business_date: form.getAttribute('data-business-date'), counted_cents: cents(values.counted_cash || values.cash_in_hand || 0) };
+                    if (values.counter_preview) payload.counter_preview = values.counter_preview;
+                }
                 if (type === 'refund.record') {
                     var amount = 0, lines = [];
                     form.querySelectorAll('[data-local-refund-line]').forEach(function (input) {

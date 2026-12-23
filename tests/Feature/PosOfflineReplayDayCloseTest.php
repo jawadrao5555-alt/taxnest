@@ -340,6 +340,45 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_late_original_after_actual_owner_preview_requires_a_fresh_review_before_final_close(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::preventStrayRequests();
+        $company = $this->company();
+        $branch = $this->branch($company, 'Original outlet');
+        $owner = $this->actor($company, $branch);
+        $product = $this->product($company, $branch);
+        $date = '2026-11-29';
+        $this->sync($owner, $this->payload($product, $branch), $branch)->assertOk()->assertJsonPath('success', true);
+        $preview = function () use ($owner, $branch, $date) {
+            $response = $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
+                ->get('/pos/day-close?date='.$date)->assertOk();
+            $this->assertSame(1, preg_match('/name="counter_preview" value="([a-f0-9]{64})"/', $response->getContent(), $m));
+            return $m[1];
+        };
+        $close = fn ($token) => $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
+            ->from('/pos/day-close')->post('/pos/day-close', ['date' => $date, 'counter_preview' => $token]);
+        $old = $preview();
+        $writer = $this->actor($company, $branch, false);
+        $bill = $this->payload($product, $branch);
+        $this->sync($writer, $bill, $branch)->assertOk()->assertJsonPath('success', true);
+        $before = $this->evidence($company, $product);
+        $close($old)->assertSessionHas('error', fn ($reason) => str_contains($reason, 'updated totals'));
+        $this->post('/pos/day-close', ['date' => $date])->assertSessionHas('error');
+        $controller = app(\App\Http\Controllers\PosController::class);
+        $this->assertSame('preview_changed', $controller->performDayClose($company->id, $date, $owner->id,
+            actionOverride: ['counter_preview' => $old], branchId: $branch)['status']);
+        $this->assertEquals($before, $this->evidence($company, $product));
+        $this->assertDatabaseCount('pos_day_close_reports', 0);
+        $fresh = $preview();
+        $this->assertNotSame($old, $fresh);
+        $this->sync($writer, $bill, $branch)->assertOk()->assertJsonPath('replayed', true);
+        $close($fresh)->assertSessionHas('success');
+        $close($fresh)->assertSessionHas('error');
+        $this->assertDatabaseCount('pos_day_close_reports', 1);
+        Http::assertNothingSent();
+    }
+
     public function test_received_signed_settlement_prevents_a_premature_owner_close_even_with_clear_requested(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

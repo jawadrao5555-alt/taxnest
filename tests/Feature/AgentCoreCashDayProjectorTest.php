@@ -206,6 +206,23 @@ class AgentCoreCashDayProjectorTest extends TestCase
         }
     }
 
+    public function test_stale_counter_preview_requires_owner_review_without_acknowledging_the_close(): void
+    {
+        $controller = Mockery::mock(PosController::class);
+        $revision = str_repeat('a', 64);
+        $controller->shouldReceive('performDayClose')->once()->withArgs(
+            fn ($company, $date, $user, $notes, $cash, $empty, $actions, $branch) =>
+                $actions === ['counter_preview' => $revision] && $branch === 100 && $user === 10
+        )->andReturn(['status' => 'preview_changed']);
+        $result = (new AgentCoreCashDayProjector($controller))->project(
+            $this->company(), $this->stored('close-stale', 'day.closed'),
+            $this->wire('cash.close', 'close-stale', ['business_date' => '2026-10-06', 'counter_preview' => $revision])
+        );
+        $this->assertFalse($result->isAcknowledged());
+        $this->assertSame('reconciliation-required', $result->status);
+        $this->assertSame('counter-review', $result->dependency);
+    }
+
     public function test_existing_close_is_immutable_and_replayed_without_running_close_again(): void
     {
         DB::table('pos_day_close_reports')->insert([

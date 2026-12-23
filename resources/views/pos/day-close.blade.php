@@ -791,6 +791,9 @@ $presentation = $dayClosePresentation ?? \App\Services\PosReportPresentation::fo
               data-local-core-command="cash.close" data-local-core-aggregate="close-{{ $date }}" data-business-date="{{ $date }}">
             @csrf
             <input type="hidden" name="date" value="{{ $date }}">
+            @if(!empty($counterPreview))
+                <input type="hidden" name="counter_preview" value="{{ $counterPreview }}">
+            @endif
             <div class="mb-4">
                 <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('pos.lbl_notes_optional') }}</label>
                 <textarea name="notes" rows="2" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-purple-500 focus:border-purple-500" placeholder="{{ __('pos.ph_day_notes') }}"></textarea>

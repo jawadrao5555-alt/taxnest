@@ -14449,6 +14449,16 @@ class PosController extends Controller
         $dcBranchId = $this->dayCloseBranchId();
         $dcBranchName = $this->dayCloseBranchName($dcBranchId);
         $dcAllBranches = $this->dayCloseAllBranchesView();
+        // Capture before reading any totals. A bill arriving during rendering
+        // must trigger a refresh too.
+        $counterPreview = $dcAllBranches ? null : app(\App\Services\PosOfflineCloseCutoff::class)
+            ->invoicePreview($companyId, $dcBranchId, $date, (int) $dayCloseUser?->id);
+        if ($counterPreview && $request->hasSession()) {
+            $request->session()->put('pos_counter_review', [
+                'scope' => [$companyId, $dcBranchId, $date, (int) $dayCloseUser?->id],
+                'revision' => $counterPreview,
+            ]);
+        }
 
         $existingReport = PosDayCloseReport::where('company_id', $companyId)
             ->forBranch($dcBranchId)
@@ -14905,7 +14915,7 @@ class PosController extends Controller
              return view('pos.day-close-summary', compact('company', 'date', 'stats', 'existingReport', 'streamSplit', 'showLocalStream', 'dcIso', 'dcBranchName', 'dcAllBranches', 'counterCashTotals', 'summary'));
          }
 
-         return view('pos.day-close', compact('dayClosePresentation', 'parkedBills', 'company', 'date', 'stats', 'existingReport', 'cashierBreakdown', 'terminalBreakdown', 'previousReports', 'transactions', 'localWash', 'washBills', 'analytics', 'riderFigures', 'dayOpening', 'openOrders', 'occupiedTables', 'openHeld', 'unclosedPriorDays', 'streamSplit', 'showLocalStream', 'pendingDeliveries', 'dcBlockersAllClearable', 'dcReturnDetail', 'dcReturnParents', 'dcIso', 'dcBranchName', 'dcAllBranches', 'dayOpeningTotal', 'counterCash', 'counterCashTotals', 'counterCashLive', 'hotelOccupancy'));
+         return view('pos.day-close', compact('counterPreview', 'dayClosePresentation', 'parkedBills', 'company', 'date', 'stats', 'existingReport', 'cashierBreakdown', 'terminalBreakdown', 'previousReports', 'transactions', 'localWash', 'washBills', 'analytics', 'riderFigures', 'dayOpening', 'openOrders', 'occupiedTables', 'openHeld', 'unclosedPriorDays', 'streamSplit', 'showLocalStream', 'pendingDeliveries', 'dcBlockersAllClearable', 'dcReturnDetail', 'dcReturnParents', 'dcIso', 'dcBranchName', 'dcAllBranches', 'dayOpeningTotal', 'counterCash', 'counterCashTotals', 'counterCashLive', 'hotelOccupancy'));
     }
 
      /**
@@ -15545,6 +15555,20 @@ class PosController extends Controller
         $allowEmpty = $date < \App\Services\PosBusinessDay::current($companyId)
             && $this->unclosedPriorBusinessDays($companyId, null, false, $dcBranchId)->contains($date);
 
+        $review = $request->hasSession() ? $request->session()->get('pos_counter_review') : null;
+        if (($review['scope'] ?? null) === [$companyId, $dcBranchId, $date, (int) $user?->id]
+            && $request->input('counter_preview') !== $review['revision']) {
+            return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
+        }
+        if ($request->has('counter_preview')) {
+            $preview = $request->input('counter_preview');
+            if (!is_string($preview) || !hash_equals($preview, (string) app(\App\Services\PosOfflineCloseCutoff::class)
+                ->invoicePreview($companyId, $dcBranchId, $date, (int) $user?->id)) || $preview === '') {
+                return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
+            }
+            $actionOverride['counter_preview'] = $preview;
+        }
+
         // THE ONE-CLICK CLEAR runs here — deliberately last. Validation, the
         // cashier/override authority checks and the "already closed" check are
         // all behind us, so this is the last point where the close can still be
@@ -15558,6 +15582,15 @@ class PosController extends Controller
             // still open (some orders cancelled, some bills untouched).
             try {
                 $cleared = DB::transaction(function () use ($companyId, $company, $date, $user, $request, $dcBranchId) {
+                    Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+                    $cutoff = app(\App\Services\PosOfflineCloseCutoff::class);
+                    if ($cutoff->pending($companyId, $dcBranchId, $date)) {
+                        throw new \RuntimeException($cutoff::PENDING);
+                    }
+                    if ($request->has('counter_preview') && $request->input('counter_preview') !==
+                        $cutoff->invoicePreview($companyId, $dcBranchId, $date, (int) $user?->id)) {
+                        throw new \RuntimeException($cutoff::CHANGED);
+                    }
                     $c = $this->clearDayCloseBlockers($companyId, $company, $date, $user, $request, $dcBranchId);
                     if (! $c['ok']) {
                         throw new \RuntimeException($c['message']);
@@ -15587,7 +15620,7 @@ class PosController extends Controller
 
         $result = $this->performDayClose($companyId, $date, $user?->id, $request->input('notes'), $cashRecon, $allowEmpty, $actionOverride, $dcBranchId);
 
-        if ($result['status'] === 'pending_counter') {
+        if (in_array($result['status'], ['pending_counter', 'preview_changed'], true)) {
             return back()->with('error', trim($result['message'] . ' ' . $clearedNote));
         }
 
@@ -16988,6 +17021,11 @@ class PosController extends Controller
 
         if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $branchId, $date)) {
             return ['status' => 'pending_counter', 'message' => \App\Services\PosOfflineCloseCutoff::PENDING];
+        }
+
+        if (isset($actionOverride['counter_preview']) && $actionOverride['counter_preview'] !==
+            app(\App\Services\PosOfflineCloseCutoff::class)->invoicePreview($companyId, $branchId, $date, (int) $closedBy)) {
+            return ['status' => 'preview_changed', 'message' => \App\Services\PosOfflineCloseCutoff::CHANGED];
         }
 
         // Policy resolved UP FRONT (Aug 2026): the 'finalize' sweep must run BEFORE

@@ -296,4 +296,47 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+
+    public function test_two_cashiers_reconciling_original_keys_do_not_reopen_the_closed_drawer(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::preventStrayRequests();
+        $company = $this->company();
+        $branch = $this->branch($company, 'Synthetic counter branch');
+        $owner = $this->actor($company, $branch);
+        $cashiers = [$this->actor($company, $branch, false), $this->actor($company, $branch, false)];
+        $product = $this->product($company, $branch);
+        $payloads = [$this->payload($product, $branch), $this->payload($product, $branch)];
+        $payloads[1]['items'][0]['quantity'] = 1;
+        $originals = [];
+        foreach ([1, 0] as $index) {
+            $originals[$index] = $this->sync($cashiers[$index], $payloads[$index], $branch)
+                ->assertOk()->assertJson(['success' => true])->json();
+            $this->assertDatabaseHas('pos_transactions', [
+                'id' => $originals[$index]['transaction_id'], 'branch_id' => $branch, 'company_id' => $company->id,
+                'offline_uuid' => $payloads[$index]['offline_uuid'], 'payment_method' => 'cash',
+            ]);
+        }
+        $this->assertNotSame($originals[0]['transaction_id'], $originals[1]['transaction_id']);
+        $this->assertNotSame($originals[0]['invoice_number'], $originals[1]['invoice_number']);
+        $this->assertDatabaseCount('pos_payments', 2);
+        $this->assertSame(17, (int) $product->fresh()->stock_quantity);
+        $before = $this->evidence($company, $product);
+        foreach ([0, 1] as $index) {
+            $this->sync($cashiers[$index], $payloads[$index], $branch)->assertOk()
+                ->assertJson(['replayed' => true, 'transaction_id' => $originals[$index]['transaction_id']]);
+        }
+        $this->assertEquals($before, $this->evidence($company, $product));
+        // Only the owner closes, after both originals have reached the server.
+        $this->close($owner, '2026-11-29', $branch);
+        $this->assertDatabaseCount('pos_day_close_reports', 1);
+        $this->assertDatabaseCount('pos_payments', 0);
+        $frozen = $this->evidence($company, $product);
+        $this->travelTo(now()->addDay());
+        foreach ([1, 0, 1] as $index) {
+            $this->assertDeletedReceiptReplay($this->sync($cashiers[$index], $payloads[$index], $branch), $originals[$index]);
+            $this->assertEquals($frozen, $this->evidence($company, $product));
+        }
+        Http::assertNothingSent();
+    }
 }

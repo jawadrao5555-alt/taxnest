@@ -1,0 +1,19 @@
+# CX-0026 · PRA offline reconciliation after #706
+
+This Draft depends on #706, candidate 127c441001f173e5f2c6cc91354feaa1b6c1307d. Start from protected main at 58db4fcec5be02d22b1e8086d04526009518c12f to keep the review diff independent. Rebase the follow-up onto the actual protected squash only after the exact deployment, live verification, callback and public 1.13.65 artifact are confirmed. Recheck the active register and final release version then. Do not reuse 1.13.64 or 1.13.65 for another binary.
+
+## Acceptance still required
+
+| Cashier journey | Extend the existing implementation | Negative case and evidence required |
+|---|---|---|
+| Delivery and rider collection | Use PosFulfillment, RestaurantPosController and AgentCoreRestaurantProjector. Preserve service, original contact, assignment revision, branch, charge and responsible collector across Hold, payment and receipt. Keep rider balance separate from cash in the drawer. | Reassign while disconnected, retry a stale collection, restore an uncertain receipt and reconnect twice. One assignment and collection or a visible reconciliation stop. Never synthesize a paid delivery. |
+| Recalled edits and delta KOT | Use the original aggregate, revision, line IDs and signed journal. Commit stock deltas, amendment and a kitchen delta identity together. Reuse the existing local print ownership and cloud acknowledgment. | Race Waiter with cashier, stale base, split quantity, interrupted printer callback, restart and re-delivery. Never reissue a complete slip. A new mixed-service bill is prohibited by PosFulfillment. Preserve historical splits without creating another one. |
+| POS 2 and multiple restaurant counters | Use the same shop Local Core, actor-bound enrollment and individual session revocation. Preserve the existing immediate-sale limits until the POS 2 device, user, outlet, terminal, stream and lease are validated for every operation. | Two devices claim one table, expire a lease, lose LAN and switch users. One commit, no authority transfer by timeout. Separately test zero recorded branches and an explicit branch. |
+| Promotions and advanced stock | Freeze scoped, expiring, verifiable pricing and eligible quantities. Tie recipe version, ingredient and branch stock reservations to one order revision. Retain existing manager decisions and price checks. | Exercise expired or changed offers, mixed taxable and exempt items, stale ingredients, simultaneous last stock, cancellation and duplicate replay. No retrospective repricing, negative stock or silent discount. |
+| Final reconciled Day Close | Extend AgentCoreCashDayProjector and the existing shared close engine. Reconcile each writer's original IDs and signed sequence through the cutoff before a single authorized close. Separate parked, rejected, print-uncertain and fiscal-pending states. | Disconnected writer, pending Hold, rider balance, lost ACK, duplicate close, branch mismatch, late replay after retention. No premature final report or recreation of disposed bills. |
+
+## First regression
+
+PosOfflineReplayDayCloseTest exercises two authenticated cashiers on a single branch through the existing invoice POST. Distinct keys arrive out of order. Both are retried before the authorized owner closes the day, then each original is replayed after the next day begins. Verify a single close report, independent invoice numbers, exact payments and unchanged stock, fiscal, print, deletion and replay records.
+
+This tests only the existing server after both original writes have arrived. It grants no offline authority and proves neither a live outage nor a physical upgrade. Keep real devices, driver output at 58 and 80 mm, lost power, regulator acceptance and live owner operations behind separate authorization. Preserve prior journals and avoid any automatic retry of uncertain fiscal or physical outcomes.

@@ -436,6 +436,20 @@ function hold(engine, orderId, orderType, withKot) {
   assert.strictEqual(kotEvents(late).length, 0, 'neither a false completion nor a hand-back');
   assert.strictEqual(late.snapshot().print_queue['kot:o-late'].print_phase, 'transport_started');
   late.close();
+  for (const reply of [{}, {success:true, uncertain:true}]) {
+    const ambiguous = engineWith(printSettings);
+    hold(ambiguous, 'o-unknown', 'takeaway', true);
+    assert.strictEqual(heldEvent(ambiguous, 'o-unknown').payload.data.handoff_policy, 'confirm_before_retry');
+    let sends = 0;
+    const unsafe = {...restartDeps, printHtml: async () => { sends++; return reply; }};
+    await drainLocalKotQueue(ambiguous, unsafe);
+    clock += 60000;
+    await drainLocalKotQueue(ambiguous, unsafe);
+    assert.strictEqual(sends, 1);
+    assert.strictEqual(kotEvents(ambiguous).length, 0);
+    assert.strictEqual(ambiguous.snapshot().print_queue['kot:o-unknown'].print_phase, 'transport_started');
+    ambiguous.close();
+  }
 
   // Two overlapping timer/wake drains share the durable queue. A burst larger
     // than the cloud claim batch must still print every kitchen intent once.

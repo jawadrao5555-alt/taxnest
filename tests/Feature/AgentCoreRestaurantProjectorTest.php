@@ -350,7 +350,7 @@ class AgentCoreRestaurantProjectorTest extends TestCase
      * plain hold (no document) stays unprinted exactly as before.
      */
     /** Offline-hold fixture shared by the local KOT handoff tests. */
-    private function offlineKotHold(string $aggregate, ?string $eventId = null): array
+    private function offlineKotHold(string $aggregate, ?string $eventId = null, bool $guard = false): array
     {
         $fixture = json_decode(file_get_contents(base_path('tests/Fixtures/local-core-held-settlement.json')), true, 512, JSON_THROW_ON_ERROR);
         $sale = $this->normalizedFixtureSale($fixture);
@@ -373,6 +373,7 @@ class AgentCoreRestaurantProjectorTest extends TestCase
             'lines' => array_map(fn (array $l) => ['line_id' => $l['line_id'], 'name' => $l['name'], 'quantity' => $l['quantity']], $heldLines)];
         $outcome = $this->projectThroughRegistry($eventId ?? ('hold-' . $aggregate), 'order.hold', 1, [
             'order_snapshot' => $snapshot, 'kot_document' => $kot,
+            ...($guard ? ['handoff_policy' => 'confirm_before_retry'] : []),
         ], $aggregate);
         return ['outcome' => $outcome, 'snapshot' => $snapshot, 'kot' => $kot, 'lines' => $heldLines];
     }
@@ -485,6 +486,25 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $replay = $this->projectPrintAck('fail-2-again', 'print.fail', 1, 'offline-kot-2', ['terminal' => true, 'error' => 'local_kot_handoff_timeout']);
         $this->assertNotSame('projected', $replay->status);
         $this->assertCount(1, $this->cloudKotJobs($orderId));
+    }
+
+    public function test_guarded_handoff_survives_timeout_and_late_ack_without_another_dispatch(): void
+    {
+        $this->enableCloudKot();
+        $hold = $this->offlineKotHold('guarded', null, true);
+        $order = \App\Models\RestaurantOrder::findOrFail($hold['outcome']->result['order_id']);
+        DB::table('pos_print_jobs')->where('claim_token', 'ac:kot:guarded')
+            ->update(['created_at' => now()->subSeconds(KotPrintService::LOCAL_HANDOFF_TIMEOUT_SECONDS + 5)]);
+        $this->assertSame(1, KotPrintService::expireLocalHandoffs($this->company)['action_required']);
+        $this->assertSame(0, KotPrintService::expireLocalHandoffs($this->company)['queued']);
+        $this->assertNotEmpty(KotPrintService::uncertainLocalLineIds($this->company, $order));
+        foreach ([true, false] as $delta) {
+            $this->assertSame([], KotPrintService::enqueueForOrder($this->company, $order, 10, $delta)['job_ids']);
+        }
+        DB::transaction(fn () => KotPrintService::acknowledgeLocalHandoff($this->company, $order, 'guarded'));
+        $this->assertSame([], KotPrintService::uncertainLocalLineIds($this->company, $order));
+        $this->assertSame(0, $order->items()->whereNull('kot_printed_at')->count());
+        $this->assertCount(0, $this->cloudKotJobs($order->id));
     }
 
     public function test_unacknowledged_handoff_expires_into_one_cloud_kot_and_a_late_ack_cannot_double_it(): void

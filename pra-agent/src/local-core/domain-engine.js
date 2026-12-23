@@ -514,6 +514,10 @@ class LocalCoreDomain {
         const lease = this._lease(command.scope);
         const payload = { schema: EVENT_SCHEMAS[type], command_type: command.type,
             aggregate_id: command.aggregate_id, aggregate_revision: revision, data: clone(command.payload) };
+        // Bind the recovery contract to the signed hold, never to a later heartbeat.
+        if (command.type === 'order.hold' && payload.data.kot_document) {
+            payload.data.handoff_policy = 'confirm_before_retry';
+        }
         const id = this.eventIdPrefix + '-' + String(sequence).padStart(12, '0');
         const idempotency = 'domain-command:' + command.id;
         const wire = { event_id: id, event_type: type, occurred_at: new Date(command.at_ms).toISOString(),

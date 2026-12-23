@@ -30,7 +30,7 @@
   "overrides": {
     "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
     "braces": "$braces",
-    "postcss-selector-parser": "7.1.6",
+    "postcss-selector-parser": "7.1.8",
     "shell-quote": "1.11.0",
     "follow-redirects": "1.16.2"
   }

@@ -226,7 +226,7 @@ final class AgentCoreRestaurantProjector
                 if ($handoffIds) {
                     KotPrintService::openLocalHandoff(
                         $company, $order, $aggregate, $handoffIds, (string) $event->device_uid,
-                        $userId, now(),
+                        $userId, now(), ($data['handoff_policy'] ?? null) === 'confirm_before_retry',
                     );
                 }
             }
@@ -679,7 +679,7 @@ final class AgentCoreRestaurantProjector
         if (!$order) return $this->missingOrder($event, $orderAggregate);
         $handoff = $this->localHandoffRow($company, $orderAggregate);
         if ($handoff && $handoff->status === KotPrintService::LOCAL_STATUS) {
-            $handoff->update(['status' => 'failed', 'error' => 'Shop PC gave the slip back: ' . (string) ($data['error'] ?? 'print_failed')]);
+            $handoff->update(['status' => 'failed', 'render_query' => 'local=1', 'error' => 'Shop PC gave the slip back: ' . (string) ($data['error'] ?? 'print_failed')]);
         }
         if ($handoff && $handoff->status === 'done') {
             return $this->done($event, ['order_id' => $order->id, 'ignored' => 'already_printed']);

@@ -44,6 +44,7 @@ class KotPrintService
      * the same accept instant) and says so with print.fail{terminal} — so
      * there is never a moment where both sides believe they own the slip.
      */
+    private const CONFIRM_LOCAL = 'local=1&confirm_before_retry=1';
     public const LOCAL_STATUS = 'local';
     public const LOCAL_EXPIRED_STATUS = 'expired';
     public const LOCAL_HANDOFF_TIMEOUT_SECONDS = 300;
@@ -103,7 +104,7 @@ class KotPrintService
      * null when the print-job table is not migrated (then nothing suppresses
      * the cloud path — one extra slip beats a kitchen that never got one).
      */
-    public static function openLocalHandoff(Company $company, RestaurantOrder $order, string $orderAggregate, array $lineIds, ?string $deviceUid, ?int $userId, $at = null): ?PosPrintJob
+    public static function openLocalHandoff(Company $company, RestaurantOrder $order, string $orderAggregate, array $lineIds, ?string $deviceUid, ?int $userId, $at = null, bool $confirmBeforeRetry = false): ?PosPrintJob
     {
         try {
             if (!\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) return null;
@@ -115,7 +116,7 @@ class KotPrintService
                 'type' => 'kot',
                 'target_printer' => 'local-core',
                 'restaurant_order_id' => $order->id,
-                'render_query' => 'local=1',
+                'render_query' => $confirmBeforeRetry ? self::CONFIRM_LOCAL : 'local=1',
                 'printed_item_ids' => array_values(array_unique(array_map('intval', $lineIds))),
                 'status' => self::LOCAL_STATUS,
                 'claim_token' => $token,
@@ -138,15 +139,25 @@ class KotPrintService
      * Kitchen line ids the shop PC currently owns for this order (fresh,
      * unacknowledged local handoffs). Empty = the cloud may print anything.
      */
+    public static function uncertainLocalLineIds(Company $company, RestaurantOrder $order): array
+    {
+        return PosPrintJob::where('company_id', $company->id)->where('type', 'kot')
+            ->where('restaurant_order_id', $order->id)->where('render_query', self::CONFIRM_LOCAL)
+            ->whereIn('status', [self::LOCAL_STATUS, 'failed'])
+            ->get()->flatMap(fn ($job) => (array) ($job->printed_item_ids ?? []))
+            ->map(fn ($id) => (int) $id)->unique()->values()->all();
+    }
+
     public static function freshLocalHandoffLineIds(Company $company, RestaurantOrder $order): array
     {
         try {
             if (!\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) return [];
-            return PosPrintJob::where('company_id', $company->id)->where('type', 'kot')
+            $fresh = PosPrintJob::where('company_id', $company->id)->where('type', 'kot')
                 ->where('restaurant_order_id', $order->id)->where('status', self::LOCAL_STATUS)
                 ->where('created_at', '>=', now()->subSeconds(self::LOCAL_HANDOFF_TIMEOUT_SECONDS))
                 ->get()->flatMap(fn ($job) => (array) ($job->printed_item_ids ?? []))
                 ->map(fn ($id) => (int) $id)->unique()->values()->all();
+            return array_values(array_unique(array_merge($fresh, self::uncertainLocalLineIds($company, $order))));
         } catch (\Throwable $e) {
             return [];
         }
@@ -493,7 +504,13 @@ class KotPrintService
                 ->where('created_at', '<', now()->subSeconds(self::LOCAL_HANDOFF_TIMEOUT_SECONDS))
                 ->orderBy('id')->limit(50)->get();
             foreach ($stale as $job) {
-                // Still-online hung drain: last-resort cloud take-back.
+                if ($job->render_query === self::CONFIRM_LOCAL) {
+                    if (self::markLocalHandoffActionRequired($job, 'local_agent_interrupted: KOT unconfirmed. Check the kitchen before a manual reprint.')) {
+                        $out['action_required']++;
+                    }
+                    continue;
+                }
+                // Legacy still-online hung drain: last-resort cloud take-back.
                 // Dead agents were already parked as Action Required above.
                 if (self::owningAgentUnresponsive($company, $job->device_uid)) {
                     if (self::markLocalHandoffActionRequired($job)) {

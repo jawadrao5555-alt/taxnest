@@ -2541,6 +2541,13 @@ class AgentController extends Controller
                 $newItemIds = $fullMode ? $unprinted->pluck('id') : collect();
             }
 
+            // A job may already have been claimed before this local hold arrived.
+            // Explicit operator batch reprints remain available after tray inspection.
+            if (!$batchLast && ($blocked = \App\Services\KotPrintService::uncertainLocalLineIds($company, $order))) {
+                $ticketItems = $ticketItems->whereNotIn('id', $blocked)->values();
+                $newItemIds = $newItemIds->diff($blocked)->values();
+            }
+
             // Counter/Station routing (Jul 2026): render_query may pin this job to
             // one station (station=ID, 0 = main Kitchen). Same shared resolver as
             // the kitchenTicket route — grouping/filtering never diverges.

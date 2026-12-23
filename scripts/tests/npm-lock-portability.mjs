@@ -81,9 +81,9 @@ import { fileURLToPath } from 'node:url';
 const LOCKS = [
   {
     lock: 'package-lock.json',
-    packages: 245,
-    resolved: 238,
-    graph: '2afe226e8dbb410935363c7a79cdf9dc2c46f6667147241409c941e319ff7e2c',
+    packages: 244,
+    resolved: 237,
+    graph: 'f7249d72b5d41715850bf270d481c30bb64fe0e0752acb72a2a1340f2f06d8d2',
   },
   {
     lock: 'agent-realtime-gateway/package-lock.json',

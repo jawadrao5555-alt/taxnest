@@ -314,6 +314,63 @@ class KotZeroLossInstantPrintTest extends TestCase
         $this->assertSame(2, PosPrintJob::where('restaurant_order_id', $order->id)->count());
     }
 
+    public function test_physical_slip_confirmation_is_scoped_per_attempt_and_never_reprints(): void
+    {
+        (require database_path('migrations/2027_01_11_120000_create_kot_slip_receipts.php'))->up();
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->boolean('is_active')->default(true);
+        });
+        Schema::table('users', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
+        $order = $this->holdOrder($this->companyA, 'SYNTHETIC');
+        $make = fn ($printer, $status, $company, $error = null) => PosPrintJob::create([
+            'company_id' => $company, 'type' => 'kot', 'target_printer' => $printer,
+            'restaurant_order_id' => $order->id, 'status' => $status, 'error' => $error, 'device_uid' => 'pc1',
+        ]);
+        $one = $make('p1', 'failed', $this->companyA, 'tmpfile: ENOSPC: no space left on device, write');
+        $other = $make('92', 'done', $this->companyA);
+        $unknown = $make('kitchen', 'failed', $this->companyA, 'timeout');
+        $foreign = $make('foreign', 'failed', $this->companyB);
+        $actor = \App\Models\User::findOrFail($this->cashierA);
+        $this->actingAs($actor, 'pos');
+        app()->instance('currentCompanyId', $this->companyA);
+        $poll = fn () => collect(app(\App\Http\Controllers\PosController::class)
+            ->apiKotPrintAttention(request())->getData(true)['status_jobs'])->keyBy('id');
+        $rows = $poll();
+        $this->assertFalse($rows->has($foreign->id));
+        $this->assertStringContainsString('storage full', $rows[$one->id]['label']);
+        $this->assertStringContainsString('uncertain', $rows[$unknown->id]['label']);
+        $this->assertSame('printed', $rows[$other->id]['state']);
+        $this->assertFalse($rows[$one->id]['can_confirm']);
+        $url = route('pos.api.kot-slip-received');
+        $payload = ['job_id' => $one->id, 'fingerprint' => $rows[$one->id]['fingerprint'], 'slip_received' => true];
+        $this->postJson($url, $payload)->assertForbidden();
+        $actor->pos_role = 'pos_admin';
+        $actor->save();
+        $this->assertTrue($poll()[$one->id]['can_confirm']);
+        $this->postJson($url, ['job_id' => $foreign->id] + $payload)->assertNotFound();
+        $this->postJson($url, ['slip_received' => false] + $payload)->assertUnprocessable();
+        $this->postJson($url, ['job_id' => $unknown->id] + $payload)->assertConflict();
+        $this->assertDatabaseCount('kot_slip_receipts', 0);
+        $this->postJson($url, $payload)->assertOk()->assertJson(['received' => true]);
+        $this->postJson($url, $payload)->assertOk();
+        $this->assertDatabaseCount('kot_slip_receipts', 1);
+        $this->assertDatabaseHas('kot_slip_receipts', [
+            'company_id' => $this->companyA, 'actor_id' => $actor->id, 'restaurant_order_id' => $order->id,
+            'branch_id' => null, 'job_id' => $one->id, 'printer' => 'p1', 'device_uid' => 'pc1',
+        ]);
+        $this->assertTrue($poll()[$one->id]['received']);
+        $this->assertFalse($poll()[$unknown->id]['received']);
+        $this->assertSame('failed', $one->fresh()->status);
+        $this->assertSame('done', $other->fresh()->status);
+        $this->assertDatabaseCount('pos_print_jobs', 4);
+        $one->increment('attempts');
+        $this->assertFalse($poll()[$one->id]['received']);
+        $this->postJson($url, $payload)->assertConflict();
+        $this->assertDatabaseCount('kot_slip_receipts', 1);
+    }
+
     public function test_kot_status_keeps_each_printer_outcome_and_isolates_tenants(): void
     {
         Schema::table('pos_print_jobs', function (Blueprint $table) {

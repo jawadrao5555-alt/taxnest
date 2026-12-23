@@ -108,16 +108,7 @@
     [data-tn-waiter-document] .tn-waiter-mobile-order button[data-video="waiter-send-order"]:disabled { opacity: 1; color: var(--waiter-muted); background: var(--waiter-line); }
     [data-tn-waiter-document] .tn-waiter-mobile-order button[data-video="waiter-send-order"][aria-busy="true"] { background: #604019; color: white; }
 
-    /* Anchor the existing printer feed to the top of the scroll area. */
-    [data-tn-waiter-document] [data-kot-status-banner] {
-        position: sticky;
-        top: 0;
-        width: 100%;
-        margin-bottom: .625rem;
-        padding: .375rem;
-        box-shadow: 0 2px 8px #14281e14;
-    }
-    [data-tn-waiter-document] [data-kot-status-banner] ul { max-height: min(23vh, 8rem); }
+    [data-tn-waiter-document] [data-kot-status-banner] { position: static; width: 100%; }
     [data-tn-waiter-document] [data-kot-status-banner] li { font-size: .875rem; line-height: 1.4; }
     [data-tn-waiter-document] [data-kot-status-banner] li > div[dir] { font-size: .8125rem; font-weight: 500; }
     [data-tn-waiter-document] [data-kot-action-required] { margin: 0 0 .625rem; background: #a82230; }

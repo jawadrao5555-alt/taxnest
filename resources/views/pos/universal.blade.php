@@ -587,8 +587,7 @@ window.addEventListener('popstate', function() {
      rendered shell: 60px desktop/tablet, 64px PRA phone. Auto mode picks the zoom; manual % is
      per-device via localStorage 'tn_screen_fit'. Empty string = normal 100% layout. --}}
 <div data-tn-sale-document="pra" data-tn-sale-root x-data="restaurantPos()" @wheel="handleGlobalWheel($event)" class="tn-premium-sale tn-sale-root flex flex-col overflow-hidden bg-gray-50 dark:bg-gray-950" :style="fitStyleStr">
-    @include('pos.partials.kot-action-required-banner', ['canOfferKotReprint' => true])
-    @include('pos.partials.kot-status-banner')
+    @include('pos.partials.kot-status-banner', ['canOfferKotReprint' => true])
 
     {{-- Task 127: Starter offline-locked notice — persistent (while offline), dismissible.
          Shows ONLY when the shop is offline AND the plan does not allow offline billing,

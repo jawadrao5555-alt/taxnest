@@ -13,9 +13,9 @@
 // (live failure: Pizza Master, Jul 2026). Temp file + loadFile has no size cap.
 const { app, BrowserWindow } = require('electron');
 const axios = require('axios');
-const fs = require('fs');
+const { stagePrint } = require('./print-temp');
 const os = require('os');
-const path = require('path');
+
 const WebSocket = require('ws');
 const { printerLaneKey, processPrintSchedule } = require('./printer-queue');
 const { nextPollDelay } = require('./printer-poll-policy');
@@ -135,7 +135,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
     let dispatched = false;
     let driverAnswered = false;
     let win;
-    let tmpFile = null;
+    let staged;
     let timer;
     let settleTimer;
     let customPaper = false;
@@ -150,7 +150,7 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
       try { if (win && !win.isDestroyed()) win.webContents.removeAllListeners('did-finish-load'); } catch (e) {}
       try { if (win) win.removeListener('closed', onClosed); } catch (e) {}
       // Best-effort temp file cleanup — content is already rasterized by now.
-      try { if (tmpFile) fs.unlinkSync(tmpFile); } catch (e) {}
+      staged?.release();
       // A thermal window has print-media emulation/CSS; discard it so no
       // later default-mode job inherits those overrides. Also destroy on
       // failure so a late load/driver callback cannot reuse the next job's DOM.
@@ -254,13 +254,13 @@ function printHtmlUnlocked(html, deviceName, jobType = 'bill', laneKey = printer
     // (big embedded logos). file:// carries no query string, so the templates'
     // ?auto_print=1 guard keeps their own scripts dormant, same as before.
     try {
-      tmpFile = path.join(os.tmpdir(), `taxnest-print-${Date.now()}-${Math.random().toString(36).slice(2)}.html`);
-      fs.writeFileSync(tmpFile, html, 'utf8');
+      staged = stagePrint(html, os.tmpdir(), () => app.getPath('userData'));
     } catch (e) {
       clearTimeout(timer);
-      return done(false, `tmpfile: ${e.message}`);
+      const reason = ['ENOSPC', 'EDQUOT'].includes(e.code) ? 'ENOSPC: no space before dispatch' : 'cannot stage print';
+      return done(false, `tmpfile: ${reason}`, true);
     }
-    win.loadFile(tmpFile).catch((e) => {
+    win.loadFile(staged.file).catch((e) => {
       clearTimeout(timer);
       done(false, `load: ${e.message}`);
     });

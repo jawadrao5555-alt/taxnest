@@ -66,7 +66,7 @@ class FakeBrowserWindow extends EventEmitter {
 
 const originalLoad = Module._load;
 Module._load = function mockedLoad(request, parent, isMain) {
-  if (request === 'electron') return { BrowserWindow: FakeBrowserWindow };
+  if (request === 'electron') return { BrowserWindow: FakeBrowserWindow, app: { getPath: () => privateRoot } };
   return originalLoad.call(this, request, parent, isMain);
 };
 const printer = require('../src/printer');
@@ -319,4 +319,58 @@ test('Connect uses exact queue and checks scope at driver handoff after waiting 
   await waitForPending(1);
   const job = pendingPrints.shift(); assert.equal(job.deviceName, 'Counter 80mm');
   job.callback(true); assert.equal((await authorized).success, true);
+});
+
+let privateRoot;
+test('storage failure is per ticket and never retries a dispatched print', async t => {
+  const path = require('node:path');
+  const os = require('node:os');
+  privateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'print-test-'));
+  const alternate = path.join(privateRoot, 'print-temp');
+  fs.mkdirSync(alternate);
+  const witness = path.join(alternate, 'taxnest-print-foreign.html');
+  fs.writeFileSync(witness, 'unrelated');
+  const write = fs.writeFileSync;
+  const attempts = [];
+  t.mock.method(fs, 'writeFileSync', (fd, data, ...args) => {
+    if (typeof fd === 'number' && data === 'full') {
+      attempts.push(fd);
+      write(fd, 'partial');
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    }
+    return write(fd, data, ...args);
+  });
+  const run = (id, target_printer, data) => processCloudPrintJob({ id, type: 'kot', target_printer }, {
+    fetchContent: async () => ({ status: 200, data }), printHtml: printer.printHtml, report: async () => {},
+  });
+  const failed = run(401, 'p1', 'full');
+  const companion = run(402, '92', 'ok');
+  assert.equal((await failed).outcome, 'pre_spool_failed');
+  assert.equal(attempts.length, 2);
+  await waitForPending(1);
+  const only = pendingPrints.shift();
+  assert.equal(only.deviceName, '92');
+  only.callback(true);
+  assert.equal((await companion).outcome, 'spool_accepted');
+  assert.deepEqual(fs.readdirSync(alternate), ['taxnest-print-foreign.html']);
+  assert.equal(fs.readFileSync(witness, 'utf8'), 'unrelated');
+  t.mock.restoreAll();
+  let writes = 0;
+  t.mock.method(fs, 'writeFileSync', (...args) => {
+    if (++writes === 1) throw Object.assign(new Error('quota'), { code: 'EDQUOT' });
+    return write(...args);
+  });
+  const recovered = run(403, 'p1', 'new ticket');
+  await waitForPending(1);
+  assert.equal(fs.readdirSync(alternate).length, 2);
+  const dispatched = pendingPrints.shift();
+  dispatched.callback(false, 'unknown');
+  dispatched.callback(true);
+  assert.equal((await recovered).outcome, 'output_unknown');
+  assert.equal(writes, 2);
+  assert.equal(pendingPrints.length, 0);
+  assert.deepEqual(fs.readdirSync(alternate), ['taxnest-print-foreign.html']);
+  fs.unlinkSync(witness);
+  fs.rmdirSync(alternate);
+  fs.rmdirSync(privateRoot);
 });

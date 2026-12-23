@@ -37,7 +37,7 @@ test('KOT driver callback cannot race timeout or spool twice', async () => {
       destroy(){}, loadFile: async () => {}};
     const print = require('node:vm').runInNewContext('(' + fn + ')', {
       getPrintWindow:()=>win, receiptPaperWidth:async()=>null, os, path,
-      fs:{writeFileSync(){},unlinkSync(){}}, clearTimeout(){},
+      stagePrint:()=>({file:"synthetic.html", release(){}}), clearTimeout(){},
       setTimeout(cb,ms){ if (ms===30000) timeout=cb; else ticks.push(cb); },
     });
     const pending = print('synthetic', 'Kitchen', 'kot', 'lane');

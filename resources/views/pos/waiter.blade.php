@@ -58,8 +58,7 @@
          class="mb-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-900/30 dark:border-amber-700 px-3 py-2 text-xs font-bold text-amber-800 dark:text-amber-200">
         {{ __('pos.waiter_offline_banner') }}
     </div>
-    @include('pos.partials.kot-action-required-banner', ['canOfferKotReprint' => false])
-    @include('pos.partials.kot-status-banner')
+    @include('pos.partials.kot-status-banner', ['canOfferKotReprint' => false])
 
     {{-- ── Header ─────────────────────────────────────────────────────────── --}}
     <div class="flex items-center justify-between mb-4 flex-wrap gap-3 tn-waiter-mobile-heading">

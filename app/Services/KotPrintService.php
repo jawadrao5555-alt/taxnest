@@ -1016,21 +1016,9 @@ class KotPrintService
         $active = (clone $query)->whereIn('status', ['pending', 'printing', self::LOCAL_STATUS])
             ->orderBy('created_at')->limit(10)->get();
         $failed = $query->where('status', 'failed')->where('updated_at', '>=', now()->subHours(12))
-            ->latest('updated_at')->limit(10)->get();
+            ->latest('updated_at')->get();
 
-        return $failed->concat($active)->concat($recent)->map(function (PosPrintJob $job) {
-            $state = \App\Support\KotPrintState::forJob($job)['key'];
-            if (in_array($state, ['pending', 'printing'], true) && $job->updated_at?->lt(now()->subSeconds(30))) {
-                $state = 'waiting';
-            }
-            return [
-                'id' => (int) $job->id,
-                'restaurant_order_id' => $job->restaurant_order_id,
-                'transaction_id' => $job->transaction_id,
-                'printer' => $job->target_printer,
-                'state' => $state,
-            ];
-        })->values()->all();
+        return KotSlipReceipt::describe((int) $company->id, $failed->concat($active)->concat($recent));
     }
 
     /**

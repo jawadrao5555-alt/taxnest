@@ -1,3 +1,7 @@
+## v1.13.66
+
+Stage print files exclusively, retry storage once before dispatch and distinguish full storage from uncertain output.
+
 ## v1.13.65
 
 - POS 1 refreshes active counter authorization in the background while connected. Keep the same signed-in account and shop PC. Expired or changed authority requires online sign-in.

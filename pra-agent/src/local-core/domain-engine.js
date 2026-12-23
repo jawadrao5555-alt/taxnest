@@ -507,8 +507,18 @@ class LocalCoreDomain {
     _limitPendingReservations(next, remote, pendingIds) {
         const ids = new Set();
         for (const event of this.state.events) {
-            if (pendingIds.has(event.id) && ['order.hold', 'order.settle'].includes(event.payload.command_type)) {
-                ids.add(String(event.aggregate_id));
+            if (!['order.hold', 'order.settle'].includes(event.payload.command_type)) continue;
+            const id = String(event.aggregate_id);
+            if (pendingIds.has(event.id)) ids.add(id);
+            // A terminal refusal is not a stock return. Local consumption
+            // still exists while another till can reduce the remote balance.
+            if (this.eventStore.outboxState(event.id)?.state === 'rejected') {
+                ids.add(id);
+                if (this.state.orders[id]) {
+                    next.orders[id] = clone(this.state.orders[id]);
+                    next.orders[id].reconciliation_required = 'rejected_original';
+                }
+                if (this.state.sales[id]) next.sales[id] = clone(this.state.sales[id]);
             }
         }
         const parts = new Map();

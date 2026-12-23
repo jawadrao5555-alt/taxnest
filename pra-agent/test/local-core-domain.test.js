@@ -422,7 +422,7 @@ function heldSnapshot(orderId, businessDate, lines, extras) {
 
     console.log('local-core-domain tests passed');
 }());
-(function pendingReservationRefresh() {
+for (const rejectedParent of [false, true]) (function pendingReservationRefresh() {
     const dir = temp();
     const open = () => new LocalCoreDomain({ dataDir: dir, encryptionKey: KEY, authorityScope: scope, authority: ownerAuthority() });
     try {
@@ -459,7 +459,23 @@ function heldSnapshot(orderId, businessDate, lines, extras) {
         assert.strictEqual(domain.execute(cancel).duplicate, true);
         refresh(4, 8);
         assert.strictEqual(domain.snapshot().stock.milk, 5);
-        refresh(5, 2);
+        if (rejectedParent) {
+            const rejected = domain.eventStore.pending(20).find(e => e.payload.aggregate_id === 'first');
+            domain.eventStore.markRejected([rejected.id]);
+            domain.close();
+            domain = open();
+            refresh(5, 6);
+            assert.strictEqual(domain.snapshot().stock.milk, 3, 'a rejected original still reserves three after a second till sells');
+            assert.strictEqual(domain.snapshot().orders.first.held_by_user_id, scope.user_id);
+            assert.strictEqual(domain.eventStore.outboxState(rejected.id).state, 'rejected');
+            assert.strictEqual(domain.execute(first).duplicate, true);
+            expect('insufficient_stock', () => domain.execute(hold('over-rejected-reservation', 4)));
+            refresh(6, 6);
+            assert.strictEqual(domain.snapshot().stock.milk, 3, 'rejection is retained once');
+            refresh(7, 2);
+        } else {
+            refresh(5, 2);
+        }
         assert.strictEqual(domain.snapshot().stock.milk, 0);
         expect('insufficient_stock', () => domain.execute(hold('overdraw', 1)));
         expect('reconciliation_required', () => domain.execute(command('order.cancel', 'first', 1)));

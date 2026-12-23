@@ -287,6 +287,9 @@ final class AgentCoreCashDayProjector
             null,
             $scope['branch_id'],
         );
+        if (($result['status'] ?? null) === 'pending_counter') {
+            return $this->retryable($event, PosOfflineCloseCutoff::PENDING, 'offline-counter:' . $date);
+        }
         if (!in_array($result['status'] ?? null, ['created', 'exists'], true) || empty($result['report'])) {
             return $this->rejected($event, 'The business day could not be closed.');
         }

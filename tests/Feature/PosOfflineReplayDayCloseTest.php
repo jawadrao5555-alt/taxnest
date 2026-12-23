@@ -340,6 +340,50 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_received_signed_settlement_prevents_a_premature_owner_close_even_with_clear_requested(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::preventStrayRequests();
+        $company = $this->company();
+        $branch = $this->branch($company, 'Main counter');
+        $other = $this->branch($company, 'Other outlet');
+        $owner = $this->actor($company, $branch);
+        $product = $this->product($company, $branch);
+        $this->sync($owner, $this->payload($product, $branch), $branch)->assertOk()->assertJsonPath('success', true);
+        $date = '2026-11-29';
+        $arrive = function ($outlet, $day) use ($company) {
+            $id = (string) Str::uuid();
+            return DB::table('agent_core_events')->insertGetId([
+                'company_id' => $company->id, 'device_uid' => 'counter-b', 'event_id' => $id,
+                'idempotency_key' => $id, 'event_type' => 'order.settled', 'occurred_at' => now(),
+                'content_hash' => hash('sha256', $id), 'lease_id' => 22, 'projection_status' => 'received',
+                'event_scope' => json_encode(['branch_id' => (string) $outlet, '_lease_id' => 22]),
+                'payload' => json_encode(['command_type' => 'order.settle', 'data' => ['sale_snapshot' => ['business_date' => $day]]]),
+            ]);
+        };
+        $arrive($other, $date);
+        $arrive($branch, '2026-11-28');
+        $event = $arrive($branch, $date);
+        $before = $this->evidence($company, $product);
+        foreach (['received', 'retryable', 'blocked-dependency', 'reconciliation-required'] as $status) {
+            DB::table('agent_core_events')->where('id', $event)->update(['projection_status' => $status]);
+            $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
+                ->from('/pos/day-close')->post('/pos/day-close', ['date' => $date, 'clear_blockers' => 1])
+                ->assertSessionHas('error', fn ($reason) => str_contains($reason, 'counter'));
+            $this->assertEquals($before, $this->evidence($company, $product));
+        }
+        $result = app(\App\Http\Controllers\PosController::class)
+            ->performDayClose($company->id, $date, $owner->id, branchId: $branch);
+        $this->assertSame('pending_counter', $result['status']);
+        $this->assertDatabaseCount('pos_day_close_reports', 0);
+        $this->sync($this->actor($company, $branch, false), $this->payload($product, $branch), $branch)
+            ->assertOk()->assertJsonPath('success', true);
+        DB::table('agent_core_events')->where('id', $event)->update(['projection_status' => 'projected']);
+        $this->close($owner, $date, $branch);
+        $this->assertDatabaseCount('pos_day_close_reports', 1);
+        Http::assertNothingSent();
+    }
+
     public function test_disconnected_writer_and_late_original_require_reconciliation_and_new_preview(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

@@ -120,6 +120,8 @@ class AgentCoreScopeLeaseService
                 $groups[$leaseId][] = $index;
             }
 
+            // Serialize signed inbox admission with the existing Z-report lock.
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             $leaseIds = array_keys($groups);
             sort($leaseIds, SORT_NUMERIC);
             $leases = AgentCoreScopeLease::query()->where('company_id', $company->id)

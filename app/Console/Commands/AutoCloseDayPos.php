@@ -146,6 +146,10 @@ class AutoCloseDayPos extends Command
                             $branchId
                         );
 
+                        if ($result['status'] === 'pending_counter') {
+                            $this->warn("Company {$company->id}, date {$date}: " . $result['message']);
+                            continue;
+                        }
                         if ($result['status'] === 'created') {
                             $closedTotal++;
                             $scopeLabel = $branchId ? " branch {$branchId}:" : '';

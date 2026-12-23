@@ -15418,6 +15418,10 @@ class PosController extends Controller
         }
         $dcBranchId = $this->dayCloseBranchId();
 
+        if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $dcBranchId, $date)) {
+            return back()->with('error', \App\Services\PosOfflineCloseCutoff::PENDING);
+        }
+
         // HARD BLOCK (owner rule 10 Aug 2026): while ANY restaurant order is still
         // open (held/preparing/ready with items), manual day-close must refuse —
         // no "close anyway" escape hatch. Un-finalized orders can never be
@@ -15583,6 +15587,10 @@ class PosController extends Controller
 
         $result = $this->performDayClose($companyId, $date, $user?->id, $request->input('notes'), $cashRecon, $allowEmpty, $actionOverride, $dcBranchId);
 
+        if ($result['status'] === 'pending_counter') {
+            return back()->with('error', trim($result['message'] . ' ' . $clearedNote));
+        }
+
         // A close that fails AFTER the clear must still say what was cleared —
         // the shop may never be left guessing which bills we touched.
         if ($result['status'] === 'exists') {
@@ -15715,6 +15723,10 @@ class PosController extends Controller
             'notes' => 'nullable|string|max:500',
         ]);
 
+        if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $branchId, $date)) {
+            return back()->with('error', \App\Services\PosOfflineCloseCutoff::PENDING);
+        }
+
         // Once the Z-report exists the day is frozen — nothing more to close.
         $alreadyClosed = PosDayCloseReport::where('company_id', $companyId)
             ->forBranch($branchId)
@@ -15806,6 +15818,9 @@ class PosController extends Controller
             \App\Services\PosCounterDrawer::shopReconFromCloses($freshRows),
             false, null, $branchId
         );
+        if (($result['status'] ?? '') === 'pending_counter') {
+            return back()->with('error', $msg . ' ' . $result['message']);
+        }
         if (($result['status'] ?? '') !== 'created') {
             return back()->with('success', $msg);
         }
@@ -16811,6 +16826,7 @@ class PosController extends Controller
         // every later day, never earlier ones). Skipped dates are remembered so
         // re-passes don't double-count and the flash can say WHY they remain.
         $skippedDel = [];
+        $pendingCounters = [];
         // The detector returns at most 30 dates per query — RE-QUERY until the
         // backlog is exhausted so 31+ open days still finish in ONE click
         // ("all" must mean all). oldestFirst: pages must come CHRONOLOGICALLY
@@ -16827,7 +16843,7 @@ class PosController extends Controller
                 // Task 684: undispatched delivery bills freeze THIS day (and,
                 // cumulatively, every later one) — skip it, keep closing the
                 // rest, and log the reason (same authority as the single close).
-                if (isset($skippedDel[$day])) {
+                if (isset($skippedDel[$day]) || isset($pendingCounters[$day])) {
                     continue;
                 }
                 $pendingDel = $this->undispatchedDeliverySummary($companyId, $company, $day);
@@ -16844,6 +16860,10 @@ class PosController extends Controller
                 // a zero-figure Z-report so they finally leave the banner. Safe:
                 // every $day comes from the detector (has real bills).
                 $result = $this->performDayClose($companyId, $day, $user?->id, null, null, true, null, $dcBranchId);
+                if ($result['status'] === 'pending_counter') {
+                    $pendingCounters[$day] = true;
+                    continue;
+                }
                 if ($result['status'] === 'created') {
                     $closed++;
                     $closedThisPass++;
@@ -16881,6 +16901,10 @@ class PosController extends Controller
                 'days' => count($skippedDel),
                 'count' => array_sum($skippedDel),
             ]);
+        }
+
+        if ($pendingCounters) {
+            $msg .= ' ' . \App\Services\PosOfflineCloseCutoff::PENDING;
         }
 
         // Honest "all": if anything is somehow still pending after the capped
@@ -16960,6 +16984,10 @@ class PosController extends Controller
 
         if ($existing) {
             return ['status' => 'exists', 'report' => $existing, 'archived' => 0, 'deleted' => 0, 'report_number' => $existing->report_number];
+        }
+
+        if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $branchId, $date)) {
+            return ['status' => 'pending_counter', 'message' => \App\Services\PosOfflineCloseCutoff::PENDING];
         }
 
         // Policy resolved UP FRONT (Aug 2026): the 'finalize' sweep must run BEFORE

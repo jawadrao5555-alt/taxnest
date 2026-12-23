@@ -15,6 +15,36 @@ use Illuminate\Validation\ValidationException;
  */
 final class PosOfflineCloseCutoff
 {
+    public const PENDING = 'A counter has unsynced orders or cash for this day. Reconcile the original entries before closing.';
+
+    // Positive evidence of a pending original. Absence here never establishes
+    // that a disconnected counter has finished writing its journal.
+    public function pending(int $company, ?int $branch, string $date): bool
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasColumns('agent_core_events', [
+            'company_id', 'event_scope', 'lease_id', 'projection_status', 'payload',
+        ])) return false;
+
+        $events = \App\Models\AgentCoreEvent::query()->where('company_id', $company)
+            ->whereNotNull('lease_id')
+            ->whereIn('projection_status', ['received', 'blocked-dependency', 'retryable', 'reconciliation-required'])
+            ->select(['id', 'event_scope', 'payload'])->lazyById(100);
+        foreach ($events as $event) {
+            if ((string) ($event->event_scope['branch_id'] ?? '') !== (string) ($branch ?? 0)) continue;
+            $payload = $event->payload;
+            $data = $payload['data'] ?? [];
+            $day = match ($payload['command_type'] ?? null) {
+                'order.hold' => $data['order_snapshot']['business_date'] ?? null,
+                'order.settle' => $data['sale_snapshot']['business_date'] ?? null,
+                'cash.open', 'cash.expense', 'refund.record', 'wasooli.record' => $data['business_date'] ?? null,
+                default => null,
+            };
+            if ($day === $date) return true;
+        }
+
+        return false;
+    }
+
     /**
      * @param array<int,int> $writers writer enrollment ID => cashier ID
      * @param array<int,array{scope:array, originals:list<string>}> $seals

@@ -359,6 +359,10 @@ class LocalCoreDomain {
                 }
             }
             const next = clone(this.state);
+            if (['order.cancel', 'order.settle', 'order.claim'].includes(command.type) &&
+                next.orders[command.aggregate_id]?.reconciliation_required === 'stock') {
+                fail('reconciliation_required', 'Resolve the stock conflict before changing this order.');
+            }
             const result = this._project(next, command);
             const revision = current + 1;
             const sequence = next.sequence + 1;
@@ -457,6 +461,48 @@ class LocalCoreDomain {
         this._persist(next); fs.unlinkSync(this.transactionFile); this.state = next;
     }
 
+    // The cloud balance is gross of unacknowledged local reservations.
+    // Count each order once even when Hold and settlement both await ACK.
+    // Never raise availability from a refresh while a reservation is pending.
+    _limitPendingReservations(next, remote, pendingIds) {
+        const ids = new Set();
+        for (const event of this.state.events) {
+            if (pendingIds.has(event.id) && ['order.hold', 'order.settle'].includes(event.payload.command_type)) {
+                ids.add(String(event.aggregate_id));
+            }
+        }
+        const parts = new Map();
+        for (const id of ids) {
+            const order = next.orders[id];
+            if (!order || order.reservation_restored || order.status === 'cancelled') continue;
+            for (const part of order.reserved_consumptions || []) {
+                const key = String(part.stock_id);
+                const bucket = parts.get(key) || { used: 0, orders: [] };
+                bucket.used += Number(part.quantity);
+                bucket.orders.push(order);
+                parts.set(key, bucket);
+            }
+        }
+        const qty = row => Number(row?.quantity ?? row?.current_stock ?? row);
+        for (const [key, bucket] of parts) {
+            const available = qty(remote[key]) - bucket.used;
+            const local = qty(this.state.stock[key]);
+            const conflict = !Number.isFinite(available) || !Number.isFinite(local) ||
+                available < -0.0000001 || local < 0;
+            if (conflict) {
+                for (const order of bucket.orders) {
+                    if (order.status === 'open') order.reconciliation_required = 'stock';
+                }
+            }
+            if (remote[key] == null) { delete next.stock[key]; continue; }
+            const limit = conflict ? 0 : Math.max(0, Math.min(local, Number(available.toFixed(8))));
+            const row = next.stock[key];
+            if (row && typeof row === 'object') {
+                row[Object.hasOwn(row, 'quantity') ? 'quantity' : 'current_stock'] = limit;
+            } else next.stock[key] = limit;
+        }
+    }
+
     /**
      * Installs an authenticated cloud baseline under the same journal/domain
      * generation barrier used by commands. Pending local aggregates are copied
@@ -528,6 +574,7 @@ class LocalCoreDomain {
                     next.cash_days = clone(this.state.cash_days);
                 }
             }
+            this._limitPendingReservations(next, snapshot.payload.stock || {}, pendingIds);
             next.events = clone(this.state.events);
             next.sequence = this.state.sequence;
             next.revisions = clone(this.state.revisions);

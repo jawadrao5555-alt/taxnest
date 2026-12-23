@@ -422,3 +422,48 @@ function heldSnapshot(orderId, businessDate, lines, extras) {
 
     console.log('local-core-domain tests passed');
 }());
+(function pendingReservationRefresh() {
+    const dir = temp();
+    const open = () => new LocalCoreDomain({ dataDir: dir, encryptionKey: KEY, authorityScope: scope, authority: ownerAuthority() });
+    try {
+        let domain = open();
+        const refresh = (revision, milk) => domain.importSnapshot({
+            schema: 'local-core.snapshot.v1', revision, scope, hash: String(revision).repeat(64),
+            payload: { catalog: { products: [{ id: 'tea' }], ingredients: [{ id: 'milk' }] },
+                recipes: { tea: [{ stock_id: 'milk', quantity: 1 }] }, stock: { milk }, settings: {} },
+        });
+        const hold = (id, qty) => command('order.hold', id, 0, {
+            order_snapshot: heldSnapshot(id, '2026-12-23', [{
+                line_id: id + '-line', product_id: 'tea', name: 'Tea', quantity: qty,
+                unit_price_cents: 100, tax_snapshot: { rate_basis_points: 0 },
+                recipe_snapshot: [{ stock_id: 'milk', quantity: 1 }],
+                deal_snapshot: [], direct_consumption_snapshot: [],
+            }]),
+        });
+        refresh(1, 10);
+        const first = hold('first', 3);
+        domain.execute(first);
+        domain.execute(hold('second', 1));
+        assert.strictEqual(domain.snapshot().stock.milk, 6);
+        refresh(2, 8);
+        assert.strictEqual(domain.snapshot().stock.milk, 4, 'other till used two while four are reserved locally');
+        domain.close();
+        domain = open();
+        assert.strictEqual(domain.execute(first).duplicate, true);
+        refresh(3, 8);
+        assert.strictEqual(domain.snapshot().stock.milk, 4, 'new snapshot cannot subtract the same original twice');
+        expect('insufficient_stock', () => domain.execute(hold('too-many', 5)));
+        assert.strictEqual(domain.snapshot().orders['too-many'], undefined);
+        const cancel = command('order.cancel', 'second', 1);
+        domain.execute(cancel);
+        assert.strictEqual(domain.execute(cancel).duplicate, true);
+        refresh(4, 8);
+        assert.strictEqual(domain.snapshot().stock.milk, 5);
+        refresh(5, 2);
+        assert.strictEqual(domain.snapshot().stock.milk, 0);
+        expect('insufficient_stock', () => domain.execute(hold('overdraw', 1)));
+        expect('reconciliation_required', () => domain.execute(command('order.cancel', 'first', 1)));
+        assert.strictEqual(domain.snapshot().stock.milk, 0);
+        domain.close();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+})();

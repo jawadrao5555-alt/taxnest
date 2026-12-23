@@ -154,9 +154,35 @@ final class AgentCoreRestaurantProjector
             ? ((int) $totals['tax_cents']) / 100 : round((float) ($totals['tax_amount'] ?? 0), 2);
         $total = isset($totals['total_cents'])
             ? ((int) $totals['total_cents']) / 100 : round((float) ($totals['total_amount'] ?? ($calculatedSubtotal - $discount + $tax)), 2);
+        $expectedTotal = round($calculatedSubtotal - $discount + $tax, 2);
+        if (($totals['tax_inclusive'] ?? false) === true) {
+            // Cash menu prices already include tax. Rebuild the exact split with
+            // the same helper as storeInvoice before writing any order or KOT.
+            $basis = $lineInput[0]['tax_snapshot']['rate_basis_points'] ?? null;
+            if (!is_int($basis) || $basis < 0 || $discount < 0 || $discount > $calculatedSubtotal
+                || !Schema::hasColumn('pos_transactions', 'tax_inclusive')
+                || !in_array($company->posTaxPricingMode(), ['inclusive', 'inclusive_card_save'], true)) {
+                return $this->reject($event, 'inclusive_context', 'Reconcile the original menu pricing mode.');
+            }
+            $taxable = 0.0;
+            foreach ($lineInput as $index => $line) {
+                $facts = $line['tax_snapshot'] ?? [];
+                if (($facts['inclusive'] ?? false) !== true || !is_bool($facts['exempt'] ?? null)
+                    || ($facts['rate_basis_points'] ?? null) !== $basis
+                    || ($facts['menu_rate_basis_points'] ?? $basis) !== $basis) {
+                    return $this->reject($event, 'inclusive_context', 'Inconsistent inclusive cash pricing.');
+                }
+                if (!$facts['exempt']) $taxable += (float) $lines[$index]['subtotal'];
+            }
+            $header = PosTaxMath::inclusiveHeader($calculatedSubtotal, $taxable, $discount, $basis / 100);
+            if (abs($header['tax_amount'] - $tax) > 0.009) {
+                return $this->reject($event, 'totals_mismatch', 'Frozen inclusive tax does not match the menu.');
+            }
+            $expectedTotal = $header['total_amount'];
+        }
         if ($snapshotSubtotal === null
             || abs((float) $snapshotSubtotal - $calculatedSubtotal) > 0.009
-            || abs($total - round($calculatedSubtotal - $discount + $tax, 2)) > 0.009) {
+            || abs($total - $expectedTotal) > 0.009) {
             return $this->reject($event, 'totals_mismatch', 'Frozen order totals do not match the immutable lines.');
         }
 
@@ -214,6 +240,7 @@ final class AgentCoreRestaurantProjector
             $this->recalculate($order, array_merge($snapshot, [
                 'discount_amount' => $discount,
                 'tax_amount' => $tax,
+                'total_cents' => (int) round($total * 100),
             ]));
             // Offline KOT (Sep 2026): when the hold carried a kot_document the
             // shop PC is printing the kitchen slip itself from its local
@@ -508,7 +535,16 @@ final class AgentCoreRestaurantProjector
             if (!empty($data['business_date']) && (string) ($txn->business_date ?? '') !== (string) $data['business_date']) {
                 return $this->reject($event, 'business_date_mismatch', 'Settlement transaction belongs to a different business date.');
             }
-            if (abs((float) $txn->subtotal - (float) $order->items()->sum('subtotal')) > 0.009) {
+            $menuSubtotal = (float) $txn->subtotal;
+            if ($canonical && ($sale['totals']['tax_inclusive'] ?? false) === true) {
+                if (!$txn->tax_inclusive || $txn->payment_method !== 'cash'
+                    || abs((float) $txn->tax_amount - (float) $order->tax_amount) > 0.009
+                    || abs((float) $txn->total_amount - (float) $order->total_amount) > 0.009) {
+                    return $this->reject($event, 'settlement_drift', 'Inclusive cash split no longer matches the locked order.');
+                }
+                $menuSubtotal += (float) $txn->tax_amount;
+            }
+            if (abs($menuSubtotal - (float) $order->items()->sum('subtotal')) > 0.009) {
                 return $this->reject($event, 'settlement_drift', 'Transaction lines no longer match the locked order.');
             }
             $canonicalTotal = isset($data['total_cents'])
@@ -918,6 +954,12 @@ final class AgentCoreRestaurantProjector
         if ((string) ($sale['order_id'] ?? '') !== $aggregate
             || (string) ($sale['business_date'] ?? '') !== (string) ($held['business_date'] ?? '')) {
             return false;
+        }
+        if (($held['totals']['tax_inclusive'] ?? false) === true) {
+            if (($sale['totals']['tax_inclusive'] ?? false) !== true || ($sale['payment_method'] ?? null) !== 'cash') return false;
+            foreach (['subtotal_cents','discount_cents','tax_cents','total_cents'] as $field) {
+                if (!isset($held['totals'][$field]) || ($sale['totals'][$field] ?? null) !== $held['totals'][$field]) return false;
+            }
         }
         $heldLines = (array) ($held['lines'] ?? []);
         $saleLines = (array) ($sale['items'] ?? []);

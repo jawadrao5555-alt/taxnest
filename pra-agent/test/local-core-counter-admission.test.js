@@ -43,7 +43,7 @@ function method(name, roll) {
         .replace(/@json\(\$company->name.*?\)/g,"'Fixture'");
 }
 const leaseTemplate = lease;
-for (const office of [false,true]) for (const roll of [58,80]) for (const reporting of [false,true]) test('WAN blackhole, restart, edit, hold, cash and print '+(reporting?'PRA':'Local')+' '+roll+'mm'+(office?' head office':''),{timeout:4000},async t=>{
+for (const inclusive of [false,true]) for (const office of [false,true]) for (const roll of [58,80]) for (const reporting of [false,true]) test((inclusive?'inclusive ':'')+'WAN blackhole, restart, edit, hold, cash and print '+(reporting?'PRA':'Local')+' '+roll+'mm'+(office?' head office':''),{timeout:4000},async t=>{
 const scope = {...leaseTemplate.scope,branch_id:office?'0':'31'};
 const lease = {...leaseTemplate,scope,head_office:office,lease_id:17,token:"opaque-owner-token"};
 if (office) assert.equal(counterAdmission(scope,{...lease,head_office:false},{bootstrap:{}},{}).ready,false);
@@ -53,7 +53,7 @@ const authority = { lease_id: 17, token: 'opaque-owner-token', signing_secret: '
 // ── Shop PC domain with a recipe-backed product and a plain one ──────────
 const products = [
     { id: 5, revision: 3, name: 'Tea', is_tax_exempt: false },
-    { id: 6, revision: 1, price: 50, name: 'Water', is_tax_exempt: true },
+    { id: 6, revision: 1, price: 50, name: 'Water', is_tax_exempt: !inclusive },
 ];
 const tables = [{ id: 4, revision: 6, table_number: 'T4' }];
 const recipes = { '5': [{ stock_id: 'ingredient-9', ingredient_revision: 2, quantity: 1 }] };
@@ -86,6 +86,17 @@ const counterWindow = {
         // Electron IPC structured-clones the wire; the vm realm boundary here
         // needs the same round-trip or plain-object checks see a foreign realm.
         command(wire) { wire = JSON.parse(JSON.stringify(wire)); desktopCalls.push(wire); try {
+                if (wire.type==='order.settle' && !engine.snapshot().sales[wire.aggregate_id]) {
+                    const before=engine.eventStore.pending(10).length;
+                    for (const change of [s=>s.items[0].quantity++,s=>s.items[0].direct_consumption_snapshot=[{stock_id:'6',quantity:9}],
+                        s=>s.totals.tax_cents++,s=>s.totals.total_cents--]) {
+                        const stale=JSON.parse(JSON.stringify(wire));
+                        change(stale.payload.sale_snapshot);
+                        assert.throws(()=>run(stale),e=>e.code==='sale_snapshot_conflict');
+                        assert.ok(!engine.snapshot().sales[wire.aggregate_id]);
+                        assert.equal(engine.eventStore.pending(10).length,before);
+                    }
+                }
                 const result=run(wire);
                 if (lost) { lost=false; throw Error('lost local IPC response'); }
                 return Promise.resolve(Object.assign({ ok:true,success:true,state:'pending' }, result));
@@ -231,6 +242,8 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     pos.discountValue=pos.discountAmount;
     pos.discountType='amount';
     pos.totalAmount=100-pos.discountAmount;
+    pos.taxInclusive=inclusive;
+    pos.taxAmount=inclusive?Math.round(pos.totalAmount*1600/116)/100:0;
     // Authority expires after selection while the LAN is still up. A background
     // probe cannot erase the cart or override a newer admission decision.
     let resolveProbe;
@@ -297,6 +310,9 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(pos.tablePickerFlat()[0].status,'available');
     assert.equal(pos.lastPraNumber,'');
     assert.equal(pos.lastOfflineRec.total,reporting?90:100);
+    assert.equal(desktopCalls.at(-1).payload.sale_snapshot.totals.tax_cents,inclusive?(reporting?1241:1379):0);
+    pos.taxInclusive=false;
+    pos.taxAmount=0;
     assert.equal(desktopCalls.at(-1).payload.sale_snapshot.discount_value,reporting?10:0);
     assert.equal(pos.lastPraStatus,'local_core_pending');
     assert.equal(frames.length,1);

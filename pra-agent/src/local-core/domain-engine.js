@@ -857,6 +857,23 @@ class LocalCoreDomain {
                 if (!line.tax_snapshot || typeof line.tax_snapshot !== 'object' ||
                     !Array.isArray(line.recipe_snapshot)) fail('invalid_sale_snapshot', 'sale line snapshots are incomplete');
             });
+            // A stale recalled view must not consume the reservation or emit a
+            // sale the cloud cannot match. Legacy holds without these fields
+            // retain their existing settlement contract.
+            if (typeof o.totals?.tax_inclusive === 'boolean' && sale.payment.method === 'cash') {
+                const same = require('util').isDeepStrictEqual;
+                const changed = !Array.isArray(o.lines) || o.lines.length !== sale.items.length ||
+                    o.lines.some((line,i)=>{
+                        const row=sale.items[i];
+                        return ['line_id','product_id','quantity','unit_price_cents'].some(k=>String(line[k])!==String(row[k])) ||
+                            ['tax_snapshot','recipe_snapshot','deal_snapshot','direct_consumption_snapshot']
+                                .some(k=>!same(line[k] ?? [],row[k] ?? []));
+                    });
+                if (changed || ['subtotal_cents','tax_cents','discount_cents','total_cents','tax_inclusive']
+                    .some(k=>o.totals[k]!==sale.totals[k])) {
+                    fail('sale_snapshot_conflict','Reload the original held order. No cash settlement was recorded.');
+                }
+            }
             o.sale_snapshot = clone(sale);
             o.totals = clone(sale.totals);
             o.payment_snapshot = clone(sale.payment);

@@ -293,6 +293,53 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         ]);
     }
 
+    public function test_inclusive_cash_replay_keeps_menu_total_and_reconciles_net_header_once(): void
+    {
+        Schema::table('companies', fn (Blueprint $t) => $t->boolean('pos_tax_inclusive')->default(false));
+        Schema::table('pos_transactions', fn (Blueprint $t) => $t->boolean('tax_inclusive')->default(false));
+        DB::table('companies')->where('id', 1)->update(['pos_tax_inclusive' => true]);
+        $this->company = Company::findOrFail(1);
+        $fixture = json_decode(file_get_contents(base_path('tests/Fixtures/local-core-held-settlement.json')), true, 512, JSON_THROW_ON_ERROR);
+        $aggregate = $fixture['aggregate_id'];
+        $sale = $this->normalizedFixtureSale($fixture);
+        $sale['payment_method'] = $sale['payment']['method'] = 'cash';
+        $sale['items'] = [$sale['items'][0]];
+        $sale['items'][0]['tax_snapshot']['inclusive'] = true;
+        $sale['items'][0]['direct_consumption_snapshot'] ??= [];
+        $sale['items'][0]['deal_snapshot'] ??= [];
+        $sale['totals'] = [
+            'subtotal_cents' => 1000, 'tax_cents' => 138, 'discount_cents' => 0, 'total_cents' => 1000,
+            'subtotal' => 10, 'tax_amount' => 1.38, 'discount_amount' => 0, 'total_amount' => 10, 'tax_inclusive' => true,
+        ];
+        $snapshot = [
+            'order_id' => $aggregate, 'business_date' => $sale['business_date'], 'order_type' => 'takeaway',
+            'table_id' => null, 'lines' => $sale['items'], 'totals' => $sale['totals'],
+        ];
+        $bad = $snapshot;
+        $bad['order_id'] = 'wrong-inclusive';
+        $bad['totals']['tax_cents']++;
+        $wrong = $this->projectThroughRegistry('wrong-rate', 'order.hold', 1, ['order_snapshot' => $bad], 'wrong-inclusive');
+        $this->assertSame('rejected', $wrong->status);
+        $this->assertSame(0, DB::table('restaurant_orders')->count());
+        $opened = $this->projectThroughRegistry('inclusive-held', 'order.hold', 1, ['order_snapshot' => $snapshot], $aggregate);
+        $this->assertSame('projected', $opened->status);
+        $this->assertDatabaseHas('restaurant_orders', ['status' => 'held', 'total_amount' => 10, 'tax_amount' => 1.38]);
+        $sales = Mockery::mock(AgentCoreSaleProjector::class);
+        $sales->shouldReceive('project')->once()->andReturnUsing(function () use ($sale) {
+            DB::table('pos_transactions')->insert([
+                'id' => 904, 'company_id' => 1, 'branch_id' => 3, 'business_date' => $sale['business_date'],
+                'invoice_number' => 'INV-904', 'payment_method' => 'cash', 'subtotal' => 8.62,
+                'tax_inclusive' => true, 'tax_amount' => 1.38, 'total_amount' => 10,
+            ]);
+            return ['status' => 'projected', 'transaction_id' => 904];
+        });
+        $this->app->instance(AgentCoreSaleProjector::class, $sales);
+        $this->projector = app(AgentCoreRestaurantProjector::class);
+        $settled = $this->projectThroughRegistry('inclusive-paid', 'order.settle', 2, ['sale_snapshot' => $sale], $aggregate);
+        $this->assertSame('projected', $settled->status);
+        $this->assertDatabaseHas('restaurant_orders', ['status' => 'completed', 'total_amount' => 10, 'pos_transaction_id' => 904]);
+    }
+
     public function test_shared_universal_fixture_projects_one_sale_and_completes_one_order(): void
     {
         $fixture = json_decode(file_get_contents(base_path('tests/Fixtures/local-core-held-settlement.json')), true, 512, JSON_THROW_ON_ERROR);

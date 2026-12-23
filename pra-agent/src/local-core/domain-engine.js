@@ -439,8 +439,11 @@ class LocalCoreDomain {
             for (const field of fields) next[field] = clone(snapshot.payload[field] || {});
 
             const pendingIds = new Set(this.eventStore.pending(Number.MAX_SAFE_INTEGER).map((event) => event.id));
+            // A rejected parent is still our reconciliation evidence. Never
+            // replace its address, order, reservation or claim with a refresh.
             for (const event of this.state.events) {
-                if (!pendingIds.has(event.id)) continue;
+                const rejectedHold=event.type==='order.held' && this.eventStore.outboxState(event.id)?.state==='rejected';
+                if (!pendingIds.has(event.id) && !rejectedHold) continue;
                 const command = event.payload && event.payload.command_type;
                 const id = String(event.aggregate_id);
                 let field = null;
@@ -462,6 +465,7 @@ class LocalCoreDomain {
                 // old table map silently discarded unrelated new cloud claims.
                 if (['order.hold', 'order.cancel', 'order.settle'].includes(command)) {
                     const order = next.orders[id];
+                    if (rejectedHold && this.state.sales[id]) next.sales[id]=clone(this.state.sales[id]);
                     if (order && order.status === 'open') {
                         delete order.reconciliation_required;
                         const table = order.table_id;
@@ -649,7 +653,7 @@ class LocalCoreDomain {
         const getOrder = () => {
             const order = s.orders[c.aggregate_id];
             if (!order) fail('not_found', 'order does not exist');
-            if (order.reconciliation_required) fail('reconciliation_required', 'Conflicting shop and cloud records. Reconcile this order before continuing.');
+            if (order.reconciliation_required || this.holdRejected(c.aggregate_id)) fail('reconciliation_required', 'Conflicting shop and cloud records. Reconcile this order before continuing.');
             if (order.status !== 'open') fail('order_closed', 'order is immutable after settlement or cancellation');
             return order;
         };
@@ -1024,6 +1028,9 @@ class LocalCoreDomain {
             // gives the slip back (cloud prints it through its own KOT path).
             // Retryable local failures never come here (finishLocalPrint).
             if (job.local_only === true) {
+                if (c.type==='print.fail' && this.holdRejected(job.order_id)) {
+                    fail('parent_hold_rejected','Do not hand a rejected order to another printer.');
+                }
                 if (p.kind !== 'kot' || String(p.order_id || '') !== String(job.order_id || '')) {
                     fail('invalid_command', 'local kot acknowledgement must name its order');
                 }
@@ -1043,7 +1050,15 @@ class LocalCoreDomain {
     // cloud events, reservations, stock, cash, printed tickets or sales.
     snapshot() {
         const {counterDrafts, ...visible} = this.state;
-        return clone(visible);
+        const copy=clone(visible);
+        for (const event of this.state.events) {
+            if (event.type!=='order.held' || this.eventStore.outboxState(event.id)?.state!=='rejected') continue;
+            const key=event.aggregate_id;
+            if (copy.orders[key]) copy.orders[key].reconciliation_required='hold_rejected';
+            const job=copy.print_queue[KOT_JOB_PREFIX+key];
+            if (job?.local_only) job.parent_rejected=true;
+        }
+        return copy;
     }
 
     counterDraft(scope, request) {
@@ -1145,15 +1160,21 @@ class LocalCoreDomain {
     // noise). Only the OUTCOME is durable: print.complete (kitchen has the
     // slip → cloud stamps the lines) or print.fail{terminal} (handed back →
     // cloud prints). The cloud opened the handoff from the order.held event.
+    // Consult the durable terminal result, independently of printer state.
+    // In particular null hold_synced_at_ms is not proof that a Hold is pending.
+    holdRejected(orderId) {
+        return (this.state.events || []).some(event=>event.type==='order.held' &&
+            String(event.aggregate_id)===String(orderId) && this.eventStore.outboxState(event.id)?.state==='rejected');
+    }
     localPrintJobs(nowMs) {
         const now = Number.isFinite(nowMs) ? nowMs : this.now();
         return Object.entries(this.state.print_queue || {})
             .filter(([, job]) => job && job.local_only === true && job.status === 'queued' &&
-                Number(job.next_attempt_at_ms || 0) <= now)
+                Number(job.next_attempt_at_ms || 0) <= now && !this.holdRejected(job.order_id))
             .map(([id, job]) => Object.assign({ id }, clone(job), { hold_synced_at_ms: this._holdSyncedAtMs(job) }));
     }
     // When did the cloud accept the order.held event that created this local
-    // KOT job? null = still pending on the outbox (internet down: the shop PC is
+    // KOT job? A non-rejected null is pending (internet down: the shop PC is
     // the only printer there is, keep retrying). A number = the cloud knows the
     // order since then, and after the handoff window it prints the slip itself
     // — so the drain must stop and hand the job back (print.fail terminal).
@@ -1210,6 +1231,8 @@ class LocalCoreDomain {
                 job.claim_token !== claimToken || job.print_process_id !== this.printProcessId) {
                 fail('claim_conflict', 'local print job claim does not match');
             }
+            if (this.holdRejected(job.order_id)) fail('parent_hold_rejected','Check the rejected original before printing.');
+            if (job.print_phase !== 'claimed') fail('claim_conflict','Transport may already have started.');
             job.print_phase = 'transport_started';
             this._persist(next); this.state = next;
         });
@@ -1225,6 +1248,7 @@ class LocalCoreDomain {
             if (job.status !== 'queued' || (listedAttempts != null && listedAttempts !== (job.attempts || 0))) {
                 fail('claim_conflict', 'local print job is not claimable');
             }
+            if (this.holdRejected(job.order_id)) fail('parent_hold_rejected','Check the rejected original before printing.');
             // Capture current routing and handoff under the same barrier as
             // the claim. They are ephemeral, never frozen into print_queue.
             const context = {

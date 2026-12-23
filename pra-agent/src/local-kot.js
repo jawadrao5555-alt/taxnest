@@ -258,6 +258,9 @@ async function drainLocalKotQueue(domain, deps) {
     }
     let kitchenOk = false; let lastError = null; let uncertain = false;
     for (let i = 0; i < plan.length; i++) {
+      // A rejection may arrive while the first kitchen callback is
+      // outstanding. Preserve that outcome but do not dispatch another copy.
+      if (i>0 && domain.holdRejected?.(job.order_id)) break;
       const target = plan[i];
       let result;
       try {

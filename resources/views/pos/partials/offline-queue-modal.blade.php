@@ -72,6 +72,7 @@
                     <div x-text="'Shop sync · pending ' + counterSummary.pending + ' · rejected ' + counterSummary.rejected"></div>
                     <div x-text="'Kitchen · queued ' + counterSummary.queued + ' · failed ' + counterSummary.failed + ' · unconfirmed ' + counterSummary.uncertain"></div>
                     <div x-show="counterSummary.uncertain">Check the kitchen before reprinting.</div>
+                    <div role="alert" x-show="counterSummary.rejectedKitchen">Action Required · Hold rejected. Check the original order, address and kitchen tray. Reconcile manually before any print or collection.</div>
                     <template x-if="counterSummary.closeReview">
                         <div>
                             <strong>Before Day Close · shop snapshot</strong>

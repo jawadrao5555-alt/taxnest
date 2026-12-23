@@ -74,7 +74,9 @@ function counterSummary(scope, lease, snapshot, request, store, now = Date.now()
     }
     for (const job of Object.values(snapshot.print_queue || {})) {
         if (!job.local_only || job.kind !== 'kot') continue;
+        if (job.parent_rejected) summary.rejectedKitchen=(summary.rejectedKitchen||0)+1;
         if (job.status === 'claimed' && job.print_phase === 'transport_started') summary.uncertain++;
+        else if (job.parent_rejected) continue;
         else if (job.status === 'queued') summary[job.last_error ? 'failed' : 'queued']++;
     }
     if (lease.allowed_actions.includes('cash.close') && snapshot.settings.allowed_actions.includes('cash.close')) {

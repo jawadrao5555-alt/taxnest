@@ -32,6 +32,20 @@ test('No second writer on mismatched scope, missing enrollment, revoked action, 
     ]) assert.deepStrictEqual(counterAdmission(scope,credential,state||initial,req||request),{selected:true,ready:false});
 });
 
+test('an unexpired lease cannot authorize another trading day or an owner-frozen journal', () => {
+    const now = Date.now();
+    const day = '2026-09-01';
+    const request = {...scope, action:'order.hold', pra_reporting_enabled:true, business_date:day};
+    const fence = {day, requests:{}, closed:false, opens_ms:now-1000, cutoff_ms:now+1000};
+    const read = (change={},at=now) => counterAdmission(scope,lease,{scope,bootstrap:{revision:1},catalog:{},
+        settings:{...settings,counter_fence:{...fence,...change}}},request,at);
+    assert.equal(read({},now+999).ready,true);
+    for (const result of [read({},now+1000),read({},now-1001),read({cutoff_ms:null}),read({closed:true}),
+        read({day:'2026-09-02'}),read({requests:{[day]:{sealed:false}}}),read({requests:{[day]:{sealed:true}}})]) {
+        assert.deepEqual(result,{selected:true,ready:false});
+    }
+});
+
 const blade = fs.readFileSync(path.join(root,'resources/views/pos/universal.blade.php'),'utf8');
 function method(name, roll) {
     const start = blade.search(new RegExp('^        (?:async )?'+name+'\\(','m'));
@@ -534,11 +548,11 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     // original renderer still has the full-price product in its cart.
     const journal=engine.counterJournalRequest(scope,authority.lease_id).counter_journal;
     const day=lastImmediate.business_date;
-    const refresh=(revision,offers)=>engine.importSnapshot({schema:'local-core.snapshot.v1',revision,scope,
+    const refresh=(revision,offers,bounds={})=>engine.importSnapshot({schema:'local-core.snapshot.v1',revision,scope,
         hash:crypto.createHash('sha256').update(String(revision)).digest('hex'),payload:{
             catalog:{products,ingredients:[{id:'ingredient-9',revision:2}],tables,counter_offers:offers},
             recipes,stock:{'ingredient-9':40},settings:{...settings,pra_reporting_enabled:reporting,
-                counter_fence:{journal,day,closed:false,restaurant:true,requests:{}}}}});
+                counter_fence:{journal,day,closed:false,restaurant:true,requests:{},...bounds}}}});
     refresh(2,[{product_id:6,percent:10,valid_before_ms:Date.now()+60000}]);
     restart();
     const previous=engine.eventStore.pending(100);
@@ -566,5 +580,14 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.throws(()=>run(staleOffer),e=>e.code==='offer_refresh_required');
     assert.deepEqual(engine.eventStore.pending(100),previous);
     refresh(3,[]);
-    assert.equal(accept(counterWindow,nextSale,true).status,'accepted_local');
+    const accepted=accept(counterWindow,nextSale,true);
+    assert.equal(accepted.status,'accepted_local');
+    const frozen=engine.eventStore.pending(100);
+    const cutoff=Date.now()-1;
+    refresh(4,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});
+    restart();
+    assert.equal(accept(counterWindow,nextSale,true).receipt.local_bill_number,accepted.receipt.local_bill_number);
+    assert.equal(accept(counterWindow,{...nextSale,offline_uuid:'after-cutoff-0001',occurred_at_ms:cutoff-1},true).error,'counter_frozen');
+    assert.throws(()=>run(staleOffer),e=>e.code==='counter_frozen');
+    assert.deepEqual(engine.eventStore.pending(100),frozen);
 });

@@ -224,7 +224,7 @@ class LocalCoreDomain {
         const fence = state.settings?.counter_fence;
         if (!fence) return undefined;
         return { company: String(state.scope.company_id), branch: String(state.scope.branch_id),
-            day: fence.day, blocked: !!(fence.closed || fence.requests[fence.day]),
+            day: fence.day, opens_ms: fence.opens_ms, cutoff_ms: fence.cutoff_ms, blocked: !!(fence.closed || fence.requests[fence.day]),
             // Both cashiers share the authenticated catalog, even if a
             // suspended renderer hasn't refreshed its own menu yet.
             offerProducts: (state.catalog?.counter_offers || []).map(q => String(q.product_id)) };
@@ -381,6 +381,7 @@ class LocalCoreDomain {
         if (!order || order.status !== 'open' || this.state.revisions[id] !== order.lines?.length || this.holdRejected(id) ||
             !this.state.settings.counter_fence?.restaurant || !order.lines?.length ||
             this.state.settings.counter_fence.closed || this.state.settings.counter_fence.requests[order.business_date] ||
+            !require('./counter-admission').tradingWindowOpen(this.state.settings.counter_fence, this.now()) ||
             this.eventStore.readOnly || this.eventStore.storageFull) return false;
         try {
             const command = {scope, type:'order.line.add', aggregate_id:id, expected_revision:this.state.revisions[id],
@@ -416,7 +417,8 @@ class LocalCoreDomain {
                 const data = command.payload;
                 const day = (data.order_snapshot || data.sale_snapshot || data).business_date ||
                     (this.state.orders[command.aggregate_id] || {}).business_date || fence.day;
-                if (day !== fence.day || fence.requests[day] || fence.closed) {
+                if (day !== fence.day || fence.requests[day] || fence.closed ||
+                    !require('./counter-admission').tradingWindowOpen(fence, this.now())) {
                     fail('counter_frozen', 'Day Close in progress or day changed. Sync and review before entering another bill.');
                 }
             }

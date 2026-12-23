@@ -514,7 +514,10 @@ class PosOfflineReplayDayCloseTest extends TestCase
         };
         [$a, $keyA] = $enroll('till-a');
         $fetch = fn ($body) => $this->withToken('synthetic-counter')->postJson('/api/agent/v2/snapshot', $body);
-        $fetch($a)->assertOk();
+        [$opens, $cutoff] = PosBusinessDay::windowFor($company->id, $date, $date);
+        $fetch($a)->assertOk()
+            ->assertJsonPath('payload.settings.counter_fence.opens_ms', $opens->getTimestamp() * 1000)
+            ->assertJsonPath('payload.settings.counter_fence.cutoff_ms', $cutoff->getTimestamp() * 1000);
         $status = fn () => app(\App\Services\PosCounterWriterDay::class)->status($company->id, $branch, $date);
         $post = fn ($input) => $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch])
             ->from('/pos/day-close')->post('/pos/day-close', ['date' => $date] + $input);
@@ -630,7 +633,10 @@ class PosOfflineReplayDayCloseTest extends TestCase
         [$a, $keyA] = $enroll('till-a');
         [$b, $keyB] = $enroll('till-b');
         $fetch = fn ($body) => $this->withToken('synthetic-counter')->postJson('/api/agent/v2/snapshot', $body);
-        $fetch($a)->assertOk();
+        [$opens, $cutoff] = PosBusinessDay::windowFor($company->id, $date, $date);
+        $fetch($a)->assertOk()
+            ->assertJsonPath('payload.settings.counter_fence.opens_ms', $opens->getTimestamp() * 1000)
+            ->assertJsonPath('payload.settings.counter_fence.cutoff_ms', $cutoff->getTimestamp() * 1000);
         $status = fn () => app(\App\Services\PosCounterWriterDay::class)->status($company->id, $branch, $date);
         $this->assertSame(1, $status()['missing']);
         $this->assertSame(2, $status()['waiting']);

@@ -127,7 +127,8 @@ function createSaleAcceptance(options) {
             // Replay the original receipt above, but never allocate a second
             // number from either cashier window while the journal is sealed.
             const fence = store.counterFence;
-            if (fence && (fence.blocked || fence.company !== String(scope.company_id) ||
+            if (fence && (fence.blocked || !require('./counter-admission').tradingWindowOpen(fence, Date.now()) ||
+                fence.company !== String(scope.company_id) ||
                 fence.branch !== String(scope.branch_id) ||
                 (command.business_date && command.business_date !== fence.day))) {
                 fail('counter_frozen', 'Counter requires a current, open trading day.');

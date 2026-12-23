@@ -46,7 +46,11 @@ internal class DeliveryEvents(val rows: JSONArray) {
         for (old in events()) {
             if (old.has("queue_rider") && !owned(old, rider)) continue
             // Keep the first captured amount, GPS evidence and event UUID.
-            if (old.has("collection_review") && old.optInt("txn_id") == entry.optInt("txn_id")) return false
+            // A /me response started before the rider captured cash may
+            // publish a newer revision before reconciliation sees the old
+            // event. A fresh revision is never a second collection mandate.
+            if (old.optInt("txn_id") == entry.optInt("txn_id") &&
+                (old.has("collection_review") || !old.isNull("received_amount"))) return false
             if (identity(old) == identity(entry) || old.optString("client_event_id") == uuid) return false
         }
         rows.put(JSONObject(entry.toString()).put("queue_rider", rider))

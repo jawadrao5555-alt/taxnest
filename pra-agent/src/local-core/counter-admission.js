@@ -1,5 +1,13 @@
 'use strict';
 
+// Use the authenticated shop window, not the renderer clock or calendar date.
+// Older journals have no bounds until their first compatible snapshot.
+function tradingWindowOpen(fence, now) {
+    if (!fence || (fence.opens_ms === undefined && fence.cutoff_ms === undefined)) return true;
+    return Number.isSafeInteger(fence.opens_ms) && Number.isSafeInteger(fence.cutoff_ms) &&
+        fence.opens_ms <= now && now < fence.cutoff_ms;
+}
+
 // Shared by the primary Desktop IPC boundary and the restored session check.
 // A cached web page alone is never an authorization.
 function counterAdmission(scope, lease, snapshot, request, now = Date.now()) {
@@ -14,6 +22,9 @@ function counterAdmission(scope, lease, snapshot, request, now = Date.now()) {
         !keys.slice(0,3).every(key=>matches(request,key)) ||
         !['company_id','branch_id'].every(key=>matches(snapshot.scope,key))) return blocked;
     const settings = snapshot.settings;
+    const fence = settings?.counter_fence;
+    if (fence && (fence.closed || !fence.requests || fence.requests[fence.day] ||
+        (request.business_date && fence.day !== request.business_date) || !tradingWindowOpen(fence, now))) return blocked;
     const identity = settings?.session_identity;
     if (!matches(identity,'user_id') || !['pos_admin','pos_cashier','company_admin','pos_manager'].includes(identity.role)
         || !settings.permission_version || !Array.isArray(settings.allowed_actions)
@@ -89,4 +100,4 @@ function counterSummary(scope, lease, snapshot, request, store, now = Date.now()
     }
     return {...admission, summary};
 }
-module.exports = {counterAdmission, counterSummary};
+module.exports = {counterAdmission, counterSummary, tradingWindowOpen};

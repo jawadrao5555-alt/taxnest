@@ -21,7 +21,7 @@ function sharedRestaurantCounter(runtime, primary, lease, grant) {
       !['both', grant.pra_reporting_enabled ? 'pra' : 'local'].includes(grant.billing_scope) ||
       !Array.isArray(lease.allowed_actions) || !actions.every(a => lease.allowed_actions.includes(a)) ||
       runtime.store.readOnly || runtime.store.storageFull) return null;
-  const settings = { allowed_actions: actions, permission_version: lease.permission_version,
+  const settings = { counter_fence: fence, allowed_actions: actions, permission_version: lease.permission_version,
     billing_scope: grant.billing_scope, pra_reporting_enabled: grant.pra_reporting_enabled,
     session_identity: { user_id: scope.user_id, role: grant.role } };
   function admission(request) {

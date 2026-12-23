@@ -22,7 +22,12 @@ class DeliveryEventsTest {
         assertEquals(1, restored.pending("22").length())
         assertFalse(restored.acknowledge("22", first))
         val second = event("second", "r2", "0")
-        assertTrue(restored.insert("11", second))
+        assertFalse(restored.insert("11", second))
+        // Earlier versions could already hold both revisions. Preserve the
+        // original stale-ACK assertions against that exact serialized state.
+        val oldQueue = DeliveryEvents(JSONArray())
+        assertTrue(oldQueue.insert("11", second))
+        restored.rows.put(oldQueue.rows.getJSONObject(0))
         restored.reconcile("11", emptySet(), setOf("first"))
         assertFalse(restored.acknowledge("11", first))
         assertFalse(restored.acknowledge("11", event("second", "r1", "0")))
@@ -30,6 +35,27 @@ class DeliveryEventsTest {
         assertTrue(restored.acknowledge("11", second))
         assertFalse(restored.acknowledge("11", second))
         assertEquals(1, restored.pending("22").length())
+    }
+
+    @Test fun newlyPublishedAssignmentCannotCollectAgainWhileOriginalAckIsOutstanding() {
+        for (amount in listOf("0", "500")) {
+            val original = event("first", "old", amount)
+            val queue = DeliveryEvents(JSONArray())
+            // A /me request starts before the cash decision reaches disk.
+            val observed = emptySet<String>()
+            assertTrue(queue.insert("11", original))
+            queue.reconcile("11", setOf("10:new"), observed)
+            val restored = DeliveryEvents(JSONArray(queue.rows.toString()))
+            assertFalse(restored.insert("11", event("second", "new", "500")))
+            assertEquals(1, restored.retryable("11").length())
+            assertEquals(amount, restored.pending("11").getJSONObject(0).getString("received_amount"))
+            assertTrue(restored.insert("11", event("different", "new", "500").put("txn_id", 12)))
+            restored.reconcile("11", setOf("10:new"), setOf("first"))
+            assertEquals(1, restored.reviews("11").length())
+            assertEquals(1, restored.pending("11").length())
+            assertFalse(restored.acknowledge("11", original))
+            assertFalse(restored.insert("11", event("second", "new", "500")))
+        }
     }
 
     @Test fun absentAssignmentDoesNotEraseCashOrCreditOrAuthorizeAnotherCollection() {

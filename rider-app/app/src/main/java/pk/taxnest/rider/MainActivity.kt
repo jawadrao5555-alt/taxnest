@@ -785,6 +785,14 @@ class MainActivity : AppCompatActivity() {
             val key = DeliveryAssignmentSafety.identity(
                 saved.optInt("txn_id").toString(), saved.optString("assignment_revision")
             )
+            if (!saved.isNull("received_amount")) {
+                for ((otherKey, card) in deliveryCards) {
+                    if (otherKey != key && card.first.optInt("id") == saved.optInt("txn_id")) {
+                        card.second.isEnabled = false
+                        card.second.setText(R.string.collection_blocked)
+                    }
+                }
+            }
             val (item, btn) = deliveryCards[key] ?: continue
             val paused = saved.has("gps_rejection")
             btn.isEnabled = paused

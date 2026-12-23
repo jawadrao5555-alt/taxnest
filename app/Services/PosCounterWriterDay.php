@@ -208,6 +208,8 @@ final class PosCounterWriterDay
             $reviews = array_values(array_filter($reviews, fn ($review) => $review['writer'] === $row->id));
             $requests[$row->business_date] = ['challenge' => $challenge, 'sealed' => (bool) $row->sealed_lease_id, 'reviews' => $reviews];
         }
-        return ['journal' => $journal, 'day' => $day, 'closed' => $closed($day), 'requests' => $requests];
+        [$opens, $cutoff] = PosBusinessDay::windowFor($company, $day, $day);
+        return ['journal' => $journal, 'day' => $day, 'closed' => $closed($day), 'requests' => $requests,
+            'opens_ms' => $opens->getTimestamp() * 1000, 'cutoff_ms' => $cutoff->getTimestamp() * 1000];
     }
 }

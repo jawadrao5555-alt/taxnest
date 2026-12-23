@@ -1136,9 +1136,19 @@ class PosRiderController extends Controller
 
     public function assign(Request $request, $txnId)
     {
+        // A reconnecting single card must obey the same branch and locking
+        // rules as bulk assignment. Serialize collection and reassignment.
+        return DB::transaction(fn () => $this->assignLocked($request, $txnId));
+    }
+
+    private function assignLocked(Request $request, $txnId)
+    {
         $companyId = app('currentCompanyId');
-        $txn = PosTransaction::withoutGlobalScope('hide_archived')
-            ->where('company_id', $companyId)->findOrFail($txnId);
+        $query = PosTransaction::withoutGlobalScope('hide_archived')->where('company_id', $companyId);
+        if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+            app(\App\Services\BranchContextService::class)->applyToQuery($query);
+        }
+        $txn = $query->lockForUpdate()->findOrFail($txnId);
 
         $hasAssignmentRevision = Schema::hasColumn('pos_transactions', 'rider_assignment_revision');
         $expectsAssignmentRevision = $hasAssignmentRevision && $request->has('assignment_revision');

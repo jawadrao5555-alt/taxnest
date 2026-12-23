@@ -321,6 +321,34 @@ class PosRiderAssignStatusInvariantTest extends TestCase
         $this->assertNull($this->tx($bill)->delivery_status);
     }
 
+    public function test_reconnecting_single_card_obeys_the_same_outlet_and_partial_collection_guard_as_bulk(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->decimal('rider_partial_paid', 12, 2)->default(0);
+        });
+        $context = \Mockery::mock(\App\Services\BranchContextService::class)->makePartial();
+        $context->shouldReceive('getActiveBranchId')->andReturn(11);
+        $this->app->instance(\App\Services\BranchContextService::class, $context);
+        $original = $this->makeRider();
+        $next = $this->makeRider();
+        $card = ['rider_id' => $next, 'expected_rider_id' => $original, 'assignment_revision' => 'rev-one'];
+        $bill = $this->makeBill($original, ['branch_id' => 12, 'rider_assignment_revision' => 'rev-one']);
+        try {
+            $this->assignJson($bill, $card);
+            $this->fail('A stale assignment crossed outlets.');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            $this->assertSame($original, (int) $this->tx($bill)->rider_id);
+        }
+        DB::table('pos_transactions')->where('id', $bill)->update(['branch_id' => 11, 'rider_partial_paid' => 1]);
+        $this->assertSame(422, $this->assignJson($bill, $card)->getStatusCode());
+        $this->assertSame('rev-one', $this->tx($bill)->rider_assignment_revision);
+        DB::table('pos_transactions')->where('id', $bill)->update(['rider_partial_paid' => 0]);
+        $this->assertSame(200, $this->assignJson($bill, $card)->getStatusCode());
+        $this->assertSame(422, $this->assignJson($bill, $card)->getStatusCode());
+        $this->assertSame($next, (int) $this->tx($bill)->rider_id);
+    }
+
     public function test_stale_pos_card_cannot_overwrite_a_newer_rider_assignment(): void
     {
         $rider = $this->makeRider();

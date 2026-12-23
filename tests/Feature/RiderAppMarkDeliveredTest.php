@@ -956,6 +956,34 @@ class RiderAppMarkDeliveredTest extends TestCase
         $this->assertSame(31.51, $delivery['destination_lat']);
         $this->assertSame(74.35, $delivery['destination_lng']);
     }
+    public function test_offline_cash_ack_belongs_to_one_assignment_and_original_event_even_after_reconnect(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->string('status')->default('completed');
+        });
+        (require database_path('migrations/2026_11_06_000001_create_pos_delivery_accounts.php'))->up();
+        $id = $this->makeBill(['total_amount' => 500, 'invoice_mode' => 'local', 'rider_assigned_at' => now()->subMinutes(10)]);
+        $this->recordFix();
+        $original = ['received_amount' => '500.00', 'assignment_revision' => $this->assignmentRevisionFor($id)];
+        $this->assertSame(200, $this->markDeliveredWithEvidence($id, $original)->status());
+        $stamp = DB::table('pos_transactions')->find($id)->delivered_at;
+        foreach (['another-assignment', '', null] as $revision) {
+            $wrong = $this->markDeliveredWithEvidence($id, ['assignment_revision' => $revision] + $original);
+            $this->assertSame(409, $wrong->status());
+            $this->assertSame('assignment_changed', json_decode($wrong->getContent(), true)['error']);
+        }
+        $second = $this->markDeliveredWithEvidence($id, ['client_event_id' => (string) \Illuminate\Support\Str::uuid()] + $original);
+        $this->assertSame(404, $second->status());
+        $ack = $this->markDeliveredWithEvidence($id, $original);
+        $this->assertSame(200, $ack->status());
+        $this->assertTrue(json_decode($ack->getContent(), true)['duplicate']);
+        $this->assertDatabaseCount('pos_delivery_accounts', 1);
+        $this->assertDatabaseCount('pos_delivery_completions', 1);
+        $this->assertDatabaseHas('pos_delivery_accounts', ['transaction_id' => $id, 'received_amount' => 500, 'credit_amount' => 0]);
+        $this->assertSame($stamp, DB::table('pos_transactions')->find($id)->delivered_at);
+    }
+
     public function test_full_credit_cash_decision_replays_once_and_changed_payment_is_rejected(): void
     {
         Schema::table('pos_transactions', function (Blueprint $table) {

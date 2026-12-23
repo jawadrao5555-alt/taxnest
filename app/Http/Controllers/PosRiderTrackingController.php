@@ -881,10 +881,9 @@ class PosRiderTrackingController extends Controller
         ]);
         abort_if(isset($cashData['received_amount']) && !$hasEvidenceSchema, 503);
 
-        // Durable phone outbox retries the same UUID until acknowledged. Return
-        // success before looking at terminal bill state so a lost 200 response
-        // can never turn into an endless 404 retry.
-        if ($hasEvidenceSchema && $clientEventId !== '') {
+        // Use the retained assignment even after delivery or bill cleanup.
+        // The same UUID cannot acknowledge a different rider assignment.
+        $replay = function () use ($rider, $clientEventId, $txnId, $request, $cashData) {
             $prior = PosDeliveryCompletion::where('company_id', $rider->company_id)
                 ->where('rider_id', $rider->id)
                 ->where('client_event_id', $clientEventId)
@@ -893,9 +892,21 @@ class PosRiderTrackingController extends Controller
                 if ((int) $prior->transaction_id !== (int) $txnId) {
                     return response()->json(['ok' => false, 'error' => 'event_conflict'], 409);
                 }
+                $revision = $request->input('assignment_revision');
+                if (!is_string($revision) || $revision === '' || !hash_equals((string) $prior->assignment_revision, $revision)) {
+                    return response()->json(['ok' => false, 'error' => 'assignment_changed'], 409);
+                }
                 \App\Services\PosDeliveryAccount::assertReplay((int) $rider->company_id, (int) $txnId, (int) $rider->id, isset($cashData['received_amount']) ? (string) $cashData['received_amount'] : null);
                 return response()->json(['ok' => true, 'duplicate' => true] + $this->mePayload($rider));
             }
+            return null;
+        };
+
+        // Durable phone outbox retries the same UUID until acknowledged. Return
+        // success before looking at terminal bill state so a lost 200 response
+        // can never turn into an endless 404 retry.
+        if ($hasEvidenceSchema && $clientEventId !== '') {
+            if ($ack = $replay()) return $ack;
         }
 
         $baseTxn = PosTransaction::withoutGlobalScope('hide_archived')
@@ -1145,17 +1156,7 @@ class PosRiderTrackingController extends Controller
             // resolve it deterministically as duplicate or cross-bill conflict.
             $sqlState = (string) $exception->getCode();
             if ($evidence && in_array($sqlState, ['23000', '23505'], true)) {
-                $prior = PosDeliveryCompletion::where('company_id', $rider->company_id)
-                    ->where('rider_id', $rider->id)
-                    ->where('client_event_id', $clientEventId)
-                    ->first();
-                if ($prior) {
-                    if ((int) $prior->transaction_id !== (int) $txnId) {
-                        return response()->json(['ok' => false, 'error' => 'event_conflict'], 409);
-                    }
-                    \App\Services\PosDeliveryAccount::assertReplay((int) $rider->company_id, (int) $txnId, (int) $rider->id, isset($cashData['received_amount']) ? (string) $cashData['received_amount'] : null);
-                    return response()->json(['ok' => true, 'duplicate' => true] + $this->mePayload($rider));
-                }
+                if ($ack = $replay()) return $ack;
             }
             throw $exception;
         }
@@ -1165,17 +1166,7 @@ class PosRiderTrackingController extends Controller
             // while this request waited. Resolve after the lock instead of
             // turning a lost-success retry into 404.
             if ($evidence) {
-                $prior = PosDeliveryCompletion::where('company_id', $rider->company_id)
-                    ->where('rider_id', $rider->id)
-                    ->where('client_event_id', $clientEventId)
-                    ->first();
-                if ($prior) {
-                    if ((int) $prior->transaction_id !== (int) $txnId) {
-                        return response()->json(['ok' => false, 'error' => 'event_conflict'], 409);
-                    }
-                    \App\Services\PosDeliveryAccount::assertReplay((int) $rider->company_id, (int) $txnId, (int) $rider->id, isset($cashData['received_amount']) ? (string) $cashData['received_amount'] : null);
-                    return response()->json(['ok' => true, 'duplicate' => true] + $this->mePayload($rider));
-                }
+                if ($ack = $replay()) return $ack;
             }
             return response()->json(
                 ['ok' => false, 'error' => 'not_found'] + $this->mePayload($rider),

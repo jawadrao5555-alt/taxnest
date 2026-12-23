@@ -155,8 +155,19 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $orderId = $hold->result['order_id'];
         $items = fn () => DB::table('restaurant_order_items')->where('order_id', $orderId)->orderBy('id')->get();
         $original = $items()->first()->id;
-        $this->assertSame('projected', $this->projectPrintAck('original-print', 'print.complete', 1, $aggregate)->status);
         $data = ['business_date' => '2026-10-06', 'repeat_line_id' => 'original-line'];
+        $this->assertSame('rejected', $this->projectCommand('missing-ack', 'order.line.add', 2, $data, $scope, $aggregate)->status);
+        $this->assertDatabaseCount('pos_print_jobs', 1);
+        $this->assertSame('projected', $this->projectPrintAck('original-print', 'print.complete', 1, $aggregate)->status);
+        $source = DB::table('restaurant_order_items')->where('id', $original);
+        foreach (['item_id'=>51, 'unit_price'=>6, 'special_notes'=>'Edited after Hold'] as $field=>$changed) {
+            $saved = $items()->first()->$field;
+            $source->update([$field=>$changed]);
+            $this->assertSame('rejected', $this->projectCommand('drift-'.$field, 'order.line.add', 2, $data, $scope, $aggregate)->status);
+            $this->assertCount(1, $items());
+            $this->assertDatabaseCount('pos_print_jobs', 1);
+            $source->update([$field=>$saved]);
+        }
         $added = $this->projectCommand('additional', 'order.line.add', 2, $data, $scope, $aggregate);
         $this->assertSame('projected', $added->status, json_encode($added->result));
         $this->assertSame('rejected', $this->projectCommand('stale', 'order.line.add', 2, $data, $scope, $aggregate)->status);

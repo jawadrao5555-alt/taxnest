@@ -5,7 +5,7 @@ const fs=require('node:fs'), vm=require('node:vm'), crypto=require('node:crypto'
 const assert=require('node:assert/strict');
 const {LocalCoreDomain}=require('../../pra-agent/src/local-core/domain');
 const {CloudSyncClient}=require('../../pra-agent/src/local-core/cloud-sync');
-const {lease,products,day,customer}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {lease,products,day,customer,repeat}=JSON.parse(fs.readFileSync(0,'utf8'));
 const {scope}=lease;
 const dataDir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'pos-replay-'));
 const options={dataDir,encryptionKey:crypto.randomBytes(32),authorityScope:scope,
@@ -17,14 +17,20 @@ function method(name){
     assert.ok(start>=0);
     return blade.slice(start,blade.indexOf('\n        },',start)+11);
 }
-const ctx={document:{createElement:()=>({style:{},setAttribute(){}}),body:{appendChild(){}},documentElement:{setAttribute(){}},addEventListener(){}},window:{nestposDesktop:{localCore:{version:1,command(wire){
+const ctx={document:{createElement:()=>({style:{},setAttribute(){}}),body:{appendChild(){}},documentElement:{setAttribute(){}},addEventListener(){}},window:{nestposDesktop:{localCore:{version:1,query:async q=>({ok:true,data:domain.snapshot()[q.projection][q.id]}),command(wire){
     const result=domain.execute({...JSON.parse(JSON.stringify(wire)),v:1,scope,at_ms:Date.now()});
     return Promise.resolve({...result,ok:true,success:true});
 }}},addEventListener(){},dispatchEvent(){}},CustomEvent:function(){},console};
 async function replay(){
+    const slips=[];
+    const drain=()=>require('../../pra-agent/src/local-kot').drainLocalKotQueue(domain,{scope,deviceId:scope.device_id,
+        printHtml:async html=>{slips.push(html);return {success:true};}});
+    const fence=repeat ? {counter_fence:{journal:domain.counterJournalRequest(scope,lease.lease_id).counter_journal,
+        day,closed:false,restaurant:true,requests:{}},allowed_actions:lease.allowed_actions,
+        session_identity:{user_id:scope.user_id,role:'pos_cashier'},print:{kot_printer:'Kitchen',silent_print_enabled:true}} : {};
     domain.importSnapshot({schema:'local-core.snapshot.v1',scope,revision:1,hash:'a'.repeat(64),payload:{
         catalog:{products,ingredients:products,tables:[]},orders:{},sales:{},tables:{},recipes:{},customers:customer?{[customer.id]:customer}:{},
-        stock:Object.fromEntries(products.map(p=>[p.id,20])),cash_days:{},staff_sessions:{},settings:{pra_reporting_enabled:false},
+        stock:Object.fromEntries(products.map(p=>[p.id,20])),cash_days:{},staff_sessions:{},settings:{pra_reporting_enabled:false,...fence},
     }});
     vm.runInNewContext(fs.readFileSync('public/js/nestpos-local-core.js','utf8'),ctx);
     const pos=vm.runInNewContext('({'+['_counterDeliveryHold','_counterTime','_localCoreHold','_localKotDocument','localHeldSaleSnapshot'].map(method).join('\n')+'})',ctx);
@@ -35,6 +41,8 @@ async function replay(){
         taxRules:{cash:16},taxInclusive:true,taxAmount:18.62,subtotal:300,discountAmount:30,discountValue:30,
         discountType:'amount',totalAmount:270,silentKotPrint:true,_localCoreInventoryEnabled:true,
         hasMixedService:()=>false,getItemDiscount:()=>0,loadKotAttention:()=>{},r2:v=>Math.round(v*100)/100});
+    if (repeat) Object.assign(pos,{cart:pos.cart.slice(1),taxRules:{cash:0},taxInclusive:false,taxAmount:0,
+        subtotal:150,discountAmount:0,discountValue:0,totalAmount:150});
     if (customer) Object.assign(pos,{orderType:'delivery',isRestaurantMode:true,offlineAllowed:true,selectedCustomer:customer,
         selectedDeliveryAddress:customer.address,orderCustomerName:customer.name,orderCustomerPhone:customer.phone});
     const held=await pos._localCoreHold();
@@ -44,21 +52,34 @@ async function replay(){
     const id=held.order.id;
     if (!customer) {
         const api=ctx.window.NestPosLocal;
-        const row=api.offlineHeld.rowFromProjection(domain.snapshot().orders[id],{revision:1});
-        const sale=pos.localHeldSaleSnapshot(id,row,'cash',270,crypto.randomUUID(),'takeaway',270);
+        const read=()=>api.offlineHeld.rowFromProjection({...domain.snapshot().orders[id],can_repeat_line:domain.canRepeatLine(id,scope)},
+            {revision:domain.snapshot().revisions[id]});
+        if (repeat) {
+            await drain();
+            assert.equal(domain.canRepeatLine(id,scope),true);
+            const handler=vm.runInNewContext('({'+method('repeatCounterLine')+'})',ctx);
+            await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read());
+            assert.equal(domain.snapshot().revisions[id],2);
+            domain.close();
+            domain=new LocalCoreDomain(options);
+            await drain();
+            assert.equal(slips.length,2);
+        }
+        const amount=repeat?300:270;
+        const sale=pos.localHeldSaleSnapshot(id,read(),'cash',amount,crypto.randomUUID(),'takeaway',amount);
         sale.counter_reporting=false;
-        assert.equal(sale.totals.tax_amount,18.62);
-        const paid=await api.heldOrder.settleWithSale(id,sale,{business_date:day,total_cents:27000,tax_cents:1862,
-            discount_cents:3000,payment:{method:'cash',cash_received:270,terminal_id:null}},1);
+        assert.equal(sale.totals.tax_amount,repeat?0:18.62);
+        const paid=await api.heldOrder.settleWithSale(id,sale,{business_date:day,total_cents:amount*100,tax_cents:repeat?0:1862,
+            discount_cents:repeat?0:3000,payment:{method:'cash',cash_received:amount,terminal_id:null}},repeat?2:1);
         assert.ok(paid.success);
     } else assert.equal(domain.snapshot().orders[id].delivery_handoff,"cloud_collection_v1");
-    for(const p of products) assert.equal(domain.snapshot().stock[p.id],19);
-    assert.equal(Object.keys(domain.snapshot().print_queue).length,1);
+    for(const p of products) assert.equal(domain.snapshot().stock[p.id],repeat?(p.is_tax_exempt?18:20):19);
+    assert.equal(Object.keys(domain.snapshot().print_queue).length,repeat?2:1);
     let events;
     const sync=new CloudSyncClient({store:domain.eventStore,deviceUid:scope.device_id,
         request:async wire=>{events=wire.events;throw Error('lost acknowledgement');}});
     await sync.sync().catch(()=>{});
-    assert.equal(events.length,customer?1:2);
+    assert.equal(events.length,repeat?5:customer?1:2);
     assert.equal(domain.eventStore.pending(10).length,events.length);
     process.stdout.write(JSON.stringify(events));
 }

@@ -428,6 +428,13 @@ final class AgentCoreRestaurantProjector
                 $order->order_type !== ($snapshot['order_type'] ?? null) ||
                 (string) $order->table_id !== (string) ($snapshot['table_id'] ?? null) ||
                 count($snapshot['lines'] ?? []) !== 1 || $old->count() !== 1 ||
+                // The counter may repeat only a completed original. A mapped
+                // handoff by itself says nothing about dispatch or later edits.
+                !$old->first()->kot_printed_at || $old->first()->skip_kitchen ||
+                $old->first()->item_type !== 'product' ||
+                (string) $old->first()->item_id !== (string) ($line['product_id'] ?? '') ||
+                round($old->first()->unit_price * 100) != $price ||
+                (string) $old->first()->special_notes !== (string) ($line['notes'] ?? $line['special_notes'] ?? '') ||
                 ($meta['local_kot_item_ids'] ?? []) !== [(int) $old->first()->id] ||
                 ($line['item_type'] ?? null) !== 'product' || ($line['quantity'] ?? null) != 1 ||
                 !empty($line['promotion_quote']) || !empty($line['promotion_snapshot']) || !empty($line['skip_kitchen']) ||

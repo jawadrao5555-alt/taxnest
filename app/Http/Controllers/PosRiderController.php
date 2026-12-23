@@ -116,9 +116,12 @@ class PosRiderController extends Controller
         return auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
     }
 
-    /** Constrain a pos_transactions query to the current user's stream. */
+    /** Keep the board, combined balance and reconnecting writes in the same outlet. */
     private function applyStreamScope($q)
     {
+        if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+            app(\App\Services\BranchContextService::class)->applyToQuery($q);
+        }
         return self::scopeBillingStream($q, $this->billingScope());
     }
 
@@ -1331,8 +1334,11 @@ class PosRiderController extends Controller
         $companyId = app('currentCompanyId');
         $request->validate(['delivery_status' => 'required|in:assigned,dispatched,delivered,returned']);
 
-        $txn = PosTransaction::withoutGlobalScope('hide_archived')
-            ->where('company_id', $companyId)->findOrFail($txnId);
+        $query = PosTransaction::withoutGlobalScope('hide_archived')->where('company_id', $companyId);
+        if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+            app(\App\Services\BranchContextService::class)->applyToQuery($query);
+        }
+        $txn = $query->findOrFail($txnId);
 
         if ($txn->has_delivery_items) $txn->loadMissing('items');
 

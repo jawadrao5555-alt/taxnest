@@ -340,6 +340,12 @@ class PosRiderAssignStatusInvariantTest extends TestCase
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             $this->assertSame($original, (int) $this->tx($bill)->rider_id);
         }
+        try {
+            $this->updateStatusJson($bill, 'delivered');
+            $this->fail('A stale delivery crossed outlets.');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            $this->assertNotSame('delivered', $this->tx($bill)->delivery_status);
+        }
         DB::table('pos_transactions')->where('id', $bill)->update(['branch_id' => 11, 'rider_partial_paid' => 1]);
         $this->assertSame(422, $this->assignJson($bill, $card)->getStatusCode());
         $this->assertSame('rev-one', $this->tx($bill)->rider_assignment_revision);

@@ -31,7 +31,33 @@ class AgentCoreScopeLeaseService
         });
     }
 
-    private function issueLocked(Company $company, User $user, int $branchId, string $deviceUid): array
+    /** Same installed journal, separate authenticated user. Never lend the
+     * secondary window the primary's token, authority or resume grant. */
+    public function sharedRestaurant(Company $company, User $cashier, int $branch, string $device, string $journal): array
+    {
+        return DB::transaction(function () use ($company, $cashier, $branch, $device, $journal) {
+            $company = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            if (!Str::isUuid($journal) || !$company->agent_enabled || !$company->agent_core_enabled
+                || !$company->restaurant_mode || $company->product_type !== 'pos'
+                || $company->status !== 'approved' || $company->company_status !== 'active'
+                || (!$cashier->isPosAdmin() && !$cashier->isPosCashier())
+                || !PosFeatureService::planAllows($company, 'offline_enabled')
+                || !DB::table('pos_counter_writer_days')->where('company_id', $company->id)
+                    ->where('branch_id', $branch)->where('device_uid', $device)->where('journal_id', $journal)
+                    ->where('business_date', PosBusinessDay::current($company->id))->whereNull('challenge')->exists()) {
+                throw ValidationException::withMessages(['scope' => ['Shared counter unavailable.']]);
+            }
+            $lease = $this->issueLocked($company, $cashier, $branch, $device, true);
+            $lease['permission_version'] = AgentCoreScopeLease::findOrFail($lease['lease_id'])->permission_version;
+            return ['lease' => $lease, 'shared_counter' => [
+                'journal' => $journal, 'role' => (string) ($cashier->pos_role ?: $cashier->role),
+                'billing_scope' => $cashier->posBillingScopeExplicit(),
+                'pra_reporting_enabled' => $cashier->praReportingEnabled($company),
+            ]];
+        });
+    }
+
+    private function issueLocked(Company $company, User $user, int $branchId, string $deviceUid, bool $shared = false): array
     {
         $registered = PosAgentDevice::query()->where('company_id', $company->id)
             ->where('device_uid', $deviceUid)->exists();
@@ -52,6 +78,10 @@ class AgentCoreScopeLeaseService
             if (!in_array('order.settle', $actions, true)) {
                 throw ValidationException::withMessages(['scope' => ['Counter settlement is unavailable.']]);
             }
+        }
+        if ($shared) {
+            $actions = array_values(array_intersect($actions, ['order.hold', 'order.settle']));
+            if (count($actions) !== 2) throw ValidationException::withMessages(['scope' => ['Counter permission required.']]);
         }
         $token = Str::random(80);
         $signingSecret = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');

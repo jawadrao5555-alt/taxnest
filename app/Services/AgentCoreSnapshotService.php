@@ -109,7 +109,17 @@ class AgentCoreSnapshotService
             $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branchId,
                 'device_id' => $deviceUid, 'user_id' => (string) $lease->user_id];
             if ($journal !== null) {
-                $payload['settings']['counter_fence'] = app(PosCounterWriterDay::class)->exchange($lease, $journal, $proof);
+                $fence = app(PosCounterWriterDay::class)->exchange($lease, $journal, $proof);
+                $terminals = PosCounterDrawer::counters($company->id)->keys();
+                // Drawer closures apply company-wide even on another branch.
+                $closed = Schema::hasTable('pos_counter_closes')
+                    ? \App\Models\PosCounterClose::where('company_id', $company->id)
+                        ->whereDate('business_date', $fence['day'])->pluck('terminal_id')
+                    : collect();
+                $payload['settings']['counter_fence'] = $fence + [
+                    'restaurant' => (bool) $company->restaurant_mode,
+                    'open_terminals' => $terminals->isEmpty() ? null : $terminals->diff($closed)->map(fn ($id) => (string) $id)->values()->all(),
+                ];
             }
             $offers = PosPromotions::counterQuotes(
                 $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), \Carbon\CarbonImmutable::now('UTC')

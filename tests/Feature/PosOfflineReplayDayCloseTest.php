@@ -340,6 +340,44 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_second_cashier_requires_the_same_enrolled_journal_and_gets_only_hold_and_cash_authority(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::preventStrayRequests();
+        foreach ([false, true] as $withBranch) {
+            $company = $this->company('save');
+            $company->forceFill(['agent_enabled' => true, 'agent_core_enabled' => true,
+                'restaurant_mode' => true, 'agent_api_key' => 'test-key-'.$company->id])->save();
+            $branch = $withBranch ? $this->branch($company, 'Selected shop') : null;
+            $primary = $this->actor($company, $branch);
+            $secondary = $this->actor($company, $branch, false);
+            $device = 'test-till-'.$company->id;
+            DB::table('pos_agent_devices')->insert(['company_id' => $company->id, 'device_uid' => $device,
+                'last_seen_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+            $lease = app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company, $primary, $branch ?? 0, $device);
+            $journal = (string) Str::uuid();
+            $headers = ['X-NestPOS-Device-Uid' => $device, 'X-NestPOS-Shared-Counter' => $journal];
+            $this->withToken('test-key-'.$company->id)->postJson('/api/agent/v2/snapshot', [
+                'branch_id' => $branch ?? 0, 'device_uid' => $device, 'counter_journal' => $journal,
+                'lease_id' => $lease['lease_id'], 'lease_token' => $lease['token'],
+            ])->assertOk()->assertJsonPath('payload.settings.counter_fence.restaurant', true);
+            $this->actingAs($secondary, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch]);
+            $url = '/pos/desktop/local-core-scope';
+            $this->getJson($url, ['X-NestPOS-Shared-Counter' => (string) Str::uuid()] + $headers)
+                ->assertForbidden()->assertJsonMissingPath('lease');
+            $this->getJson($url, $headers)->assertOk()
+                ->assertJsonPath('lease.scope.user_id', (string) $secondary->id)
+                ->assertJsonPath('lease.scope.branch_id', (string) ($branch ?? 0))
+                ->assertJsonPath('lease.allowed_actions', ['order.hold', 'order.settle'])
+                ->assertJsonPath('shared_counter.journal', $journal)->assertJsonMissingPath('desktop_resume');
+            $this->withSession([BranchContextService::SESSION_KEY => 'all'])
+                ->getJson($url, $headers)->assertStatus(422)->assertJsonMissingPath('lease');
+            $this->assertSame($withBranch ? 1 : 0, DB::table('branches')->where('company_id', $company->id)->count());
+            session()->forget(BranchContextService::SESSION_KEY);
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_authenticated_writer_journals_cannot_close_with_a_disconnected_till_or_late_signed_entry(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

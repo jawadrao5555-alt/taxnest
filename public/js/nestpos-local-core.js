@@ -564,5 +564,5 @@
             });
         });
     }
-    document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(badge); bindMarkedForms(); });
+    document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(badge); if (!desktop.localCore.counterOnly) bindMarkedForms(); });
 }(window, document));

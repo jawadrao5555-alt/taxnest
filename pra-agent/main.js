@@ -1823,7 +1823,11 @@ const acceptSecondarySale = createSaleAcceptance({
   onAccepted: () => scheduleCoreSync(0),
 });
 function primaryAdmission(event, request) {
-  if (isSecondaryPosPrintSender(event) || !getPosSettings().offlineMode) return {selected:false};
+  if (!getPosSettings().offlineMode) return {selected:false};
+  if (isSecondaryPosPrintSender(event)) {
+    if (!secondaryCashier?.selected()) return {selected:false};
+    return sharedRestaurant(event)?.admission(request) || {selected:true,ready:false};
+  }
   try {
     const domain = ownedCoreDomain(event);
     if (!domain || coreRuntime.store.readOnly) return {selected:true, ready:false};
@@ -1837,6 +1841,7 @@ ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
   if (isSecondaryPosPrintSender(event)) {
     const scope = secondaryCashier?.scope();
     if (!scope) return { ok: false, error: 'trusted_scope_unavailable' };
+    if (secondaryCashier.selected()) return { ok:false,error:'secondary_requires_hold' };
     return acceptSecondarySale(event, { ...input, scope: { ...input?.scope, device_id: scope.device_id } });
   }
   if (!trustedPosScope || trustedPosScope.webContents !== event.sender) return { ok: false, error: 'trusted_scope_unavailable' };
@@ -1870,6 +1875,13 @@ const POS_CORE_PROJECTIONS = new Set([
   'catalog', 'orders', 'tables', 'stock', 'recipes', 'customers', 'cash_days',
   'staff_sessions', 'print_queue', 'revisions',
 ]);
+function sharedRestaurant(event) {
+  const primary = currentCoreLanScope();
+  if (!isSecondaryPosPrintSender(event) || !primary || !getPosSettings().offlineMode ||
+      trustedPosScope?.webContents !== getPosWindowRef()?.webContents ||
+      !(Date.parse(trustedPosScope?.lease?.expires_at) > Date.now())) return null;
+  return secondaryCashier?.restaurant(primary) || null;
+}
 function ownedCoreDomain(event) {
   const pw = getPosWindowRef();
   if (!event || !pw || pw.isDestroyed() || event.sender !== pw.webContents ||
@@ -1879,7 +1891,8 @@ function ownedCoreDomain(event) {
 }
 ipcMain.handle('local-core-command-v1', (event, input) => {
   try {
-    const domain = ownedCoreDomain(event);
+    const shared = sharedRestaurant(event);
+    const domain = shared || ownedCoreDomain(event);
     if (!domain) return { ok: false, success: false, state: 'rejected', error: 'trusted_scope_unavailable' };
     if (!input || input.v !== 1 || !POS_CORE_COMMANDS.has(input.type)) {
       return { ok: false, success: false, state: 'rejected', error: 'command_not_supported' };
@@ -1898,11 +1911,18 @@ ipcMain.handle('local-core-command-v1', (event, input) => {
 });
 ipcMain.handle('local-core-query-v1', (event, input) => {
   try {
-    const domain = ownedCoreDomain(event);
+    const shared = sharedRestaurant(event);
+    const domain = shared || ownedCoreDomain(event);
     if (!domain) return { ok: false, success: false, state: 'rejected', error: 'trusted_scope_unavailable' };
     const projection = input && input.v === 1 && input.projection;
     if (!POS_CORE_PROJECTIONS.has(projection)) {
       return { ok: false, success: false, state: 'rejected', error: 'query_not_supported' };
+    }
+    if (shared) {
+      const rows = shared.query(projection);
+      if (!rows) return { ok:false,success:false,error:'query_not_supported' };
+      const data = input.id == null ? rows : Object.hasOwn(rows, String(input.id)) ? rows[String(input.id)] : null;
+      return { ok:true,success:true,local:true,pending:false,state:'local',data };
     }
     const snapshot = domain.snapshot();
     let data = snapshot[projection];

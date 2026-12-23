@@ -228,6 +228,16 @@ class PosAuth
             // Table not migrated yet — ignore.
         }
 
+        // Enrollment must see the selected outlet before the ordinary page
+        // resolver replaces a removed branch or a stale All-branches view.
+        if ($request->routeIs('pos.desktop.local-core-scope', 'pos.desktop.local-core-lease')) {
+            $selection = $request->session()->get(\App\Services\BranchContextService::SESSION_KEY);
+            if ($selection !== null && (!is_scalar($selection) || !preg_match('/^[1-9][0-9]*$/D', (string) $selection)
+                || !app(\App\Services\BranchContextService::class)->canAccess((int) $selection))) {
+                return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
+            }
+        }
+
         // Resolve & bind active branch (returns null if no branches exist yet).
         // NOTE: use bind() not instance() — instance(name, null) is treated as "not bound" by Laravel.
         $branchId = app(\App\Services\BranchContextService::class)->getActiveBranchId();

@@ -58,8 +58,9 @@ class PosController extends Controller
         if ($enrolling && ($branch < 0 || ($selection !== null && (string) $selection !== (string) $branch))) {
             return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
         }
+        $shared = $enrolling && $request->hasHeader('X-NestPOS-Shared-Counter');
         if (!$branch) {
-            if (!$primary || $selection !== null) {
+            if ((!$primary && !$shared) || $selection !== null) {
                 return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
             }
             // The lease issuer must independently prove zero recorded branches.
@@ -76,6 +77,15 @@ class PosController extends Controller
         // issued solely for an authenticated active user and a registered
         // company device; renderer-provided scope is never trusted.
         $deviceUid = (string) $request->header('X-NestPOS-Device-Uid', '');
+        if ($shared) {
+            try {
+                $grant = $leases->sharedRestaurant(Company::findOrFail($response['company_id']), $user,
+                    (int) $branch, $deviceUid, (string) $request->header('X-NestPOS-Shared-Counter'));
+                return response()->json($response + $grant)->header('Cache-Control', 'no-store');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
+            }
+        }
         if ($deviceUid !== '') {
             try {
                 $response['lease'] = $leases->issue(

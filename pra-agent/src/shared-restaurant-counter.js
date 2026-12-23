@@ -1,0 +1,80 @@
+'use strict';
+
+const { counterAdmission } = require('./local-core/counter-admission');
+const actions = ['order.hold', 'order.settle'];
+
+// POS 2 has an independent authenticated window. It may use the enrolled
+// counter's existing journal, never a copied lease or a second domain.
+function sharedRestaurantCounter(runtime, primary, lease, grant) {
+  const domain = runtime?.domain;
+  if (!domain || !primary || !lease || !grant || runtime.store !== domain.eventStore) return null;
+  const scope = lease.scope;
+  const state = domain.snapshot();
+  const fence = state.settings?.counter_fence;
+  if (!scope || !fence?.restaurant || !grant.journal || grant.journal !== fence.journal ||
+      state.counter_journal !== grant.journal || primary.user_id === scope.user_id ||
+      ['company_id', 'branch_id', 'device_id'].some(k => primary[k] !== scope[k]) ||
+      state.settings?.session_identity?.user_id !== primary.user_id ||
+      scope.company_id !== runtime.companyId || scope.device_id !== runtime.deviceUid ||
+      grant.pra_reporting_enabled !== state.settings.pra_reporting_enabled ||
+      ![grant.billing_scope, 'both'].includes(state.settings.billing_scope) ||
+      !['both', grant.pra_reporting_enabled ? 'pra' : 'local'].includes(grant.billing_scope) ||
+      !Array.isArray(lease.allowed_actions) || !actions.every(a => lease.allowed_actions.includes(a)) ||
+      runtime.store.readOnly || runtime.store.storageFull) return null;
+  const settings = { allowed_actions: actions, permission_version: lease.permission_version,
+    billing_scope: grant.billing_scope, pra_reporting_enabled: grant.pra_reporting_enabled,
+    session_identity: { user_id: scope.user_id, role: grant.role } };
+  function admission(request) {
+    if (fence.closed || fence.requests[fence.day] || (request?.business_date && request.business_date !== fence.day)) {
+      return { selected: true, ready: false };
+    }
+    return counterAdmission(scope, lease, { ...state, settings }, request);
+  }
+  function allowed(action) {
+    return admission({ ...scope, action, pra_reporting_enabled: grant.pra_reporting_enabled }).ready;
+  }
+  if (!allowed('order.hold') || !allowed('order.settle')) return null;
+  const own = order => order && order.held_by_user_id === scope.user_id && order.held_by_device_id === scope.device_id;
+  return {
+    scope, admission,
+    query(name) {
+      // Only this operator's detail and shared occupancy. No staff sessions,
+      // journal, other cashier orders, customer list or printer queue.
+      if (name === 'catalog') return { tables: state.catalog.tables, floors: state.catalog.floors };
+      if (name === 'tables') return state.tables;
+      const ids = Object.keys(state.orders).filter(id => own(state.orders[id]));
+      if (name === 'orders' || name === 'revisions') return Object.fromEntries(ids.map(id => [id, state[name][id]]));
+      return null;
+    },
+    execute(input) {
+      if (!actions.includes(input.type) || !allowed(input.type)) throw new Error('Cashier action unavailable');
+      const data = input.payload || {};
+      const settle = input.type === 'order.settle';
+      const doc = settle ? data.sale_snapshot : data.order_snapshot;
+      const held = state.orders[input.aggregate_id];
+      const terminal = String(doc?.terminal_id ?? '');
+      const validDrawer = fence.open_terminals === null ? terminal === '' :
+        Array.isArray(fence.open_terminals) && fence.open_terminals.includes(terminal);
+      if (!doc || !validDrawer || doc.business_date !== fence.day ||
+          (settle && (!own(held) || String(held.terminal_id ?? '') !== terminal ||
+            String(doc.payment?.terminal_id ?? '') !== terminal ||
+            ['company_id', 'branch_id', 'user_id'].some(k => doc.scope?.[k] !== scope[k]) ||
+            doc.pra_reporting_enabled !== grant.pra_reporting_enabled ||
+            doc.counter_reporting !== grant.pra_reporting_enabled ||
+            doc.payment_method !== 'cash' || doc.payment?.method !== 'cash' || doc.online_payment_confirmed)) ||
+          (!settle && !['dine_in', 'takeaway'].includes(doc.order_type))) {
+        throw new Error('Check the original counter and payment');
+      }
+      const actor = state.actors[scope.device_id + ':' + scope.user_id];
+      if (actor?.chain.lease_id !== lease.lease_id || !domain.authorities.has(scope.device_id + ':' + scope.user_id)) {
+        domain.registerActorSession({ scope, lease_id: lease.lease_id, token: lease.token, ...lease.chain,
+          role: grant.role, owner: false, allowed_actions: actions, permissions: actions,
+          allow_rotation: true, expires_at_ms: Date.parse(lease.expires_at) });
+      }
+      return domain.execute({ v: 1, id: input.id, type: input.type, aggregate_id: input.aggregate_id,
+        expected_revision: input.expected_revision, at_ms: Date.now(), scope, payload: data });
+    },
+  };
+}
+
+module.exports = { sharedRestaurantCounter };

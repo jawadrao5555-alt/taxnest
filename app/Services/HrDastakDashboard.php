@@ -30,6 +30,8 @@ final class HrDastakDashboard
             'site' => $profile['site'], 'source_id' => $profile['source_id'],
         ];
         $source = DB::table('hr_dastak_sources')->where($scope)->first();
+        // MariaDB may compare site and source values with a case-insensitive collation.
+        abort_if($source && ($source->site !== $scope['site'] || $source->source_id !== $scope['source_id']), 409);
         $seen = $this->local($source?->last_seen_utc);
         $complete = $this->local($source?->last_complete_utc);
         $recent = fn ($at) => $at && $at <= $now && $at > $now->subSeconds(180);

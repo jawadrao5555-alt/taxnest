@@ -296,6 +296,48 @@ final class HrDastakTest extends TestCase
         $this->postJson($this->exportUrl(), ['day' => self::TODAY])->assertUnprocessable();
     }
 
+    public function test_worker_receipts_round_trip_through_laravel_and_only_new_movements_are_sent(): void
+    {
+        // Only fictional data. The loopback relay checks the bearer locally.
+        // The disposable test token is passed privately via stdin, never via argv.
+        $this->shift($this->employee);
+        $process = proc_open(['python3', '-B', base_path('tools/dastak/contract_fixture.py')],
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+        $this->assertIsResource($process);
+        try {
+            stream_set_timeout($pipes[1], 15);
+            $write = static function (array $value) use ($pipes): void {
+                fwrite($pipes[0], json_encode($value, JSON_THROW_ON_ERROR)."\n");
+                fflush($pipes[0]);
+            };
+            $write([array_diff_key($this->profile, ['token_sha256' => 1, 'source_id' => 1]), $this->token]);
+            foreach ([[1, 2, 3, 4], [], []] as $expected) {
+                [$path, $raw] = json_decode((string) fgets($pipes[1]), true, 16, JSON_THROW_ON_ERROR);
+                $this->assertSame(self::SYNC, $path);
+                $response = $this->call('POST', $path, [], [], [], [
+                    'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
+                    'CONTENT_TYPE' => 'application/json',
+                    'HTTP_ACCEPT' => 'application/json',
+                ], $raw);
+                $response->assertOk()->assertJsonPath('accepted', $expected);
+                $write($response->json());
+            }
+        } finally {
+            foreach ($pipes as $pipe) {
+                fclose($pipe);
+            }
+            $exit = proc_close($process);
+        }
+        $this->assertSame(0, $exit);
+        $this->assertDatabaseCount('hr_dastak_events', 4);
+        $this->assertDatabaseCount('hr_attendance_punches', 0);
+        $view = $this->actingAs($this->member($this->office, 'owner'), 'hr')->get($this->dashboard())->assertOk();
+        $row = $view->viewData('rows')[$this->employee->id];
+        $this->assertSame(1, $row['trips']);
+        $this->assertSame(19 * 60, $row['away']);
+        $this->assertSame('17:05:00', $row['last']);
+    }
+
     private function configure(): void
     {
         config(['dastak.profiles' => [$this->office->id => $this->profile]]);

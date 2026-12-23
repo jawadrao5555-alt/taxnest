@@ -199,7 +199,7 @@ final class AgentCoreRestaurantProjector
         $confirmBeforeRetry = ($data['handoff_policy'] ?? null) === 'confirm_before_retry';
         return DB::transaction(function () use (
             $company, $event, $aggregate, $snapshot, $snapshotHash, $userId, $type,
-            $lines, $lineInput, $discount, $tax, $totals, $tableId, $tableAggregate, $kotDocument, $confirmBeforeRetry
+            $lines, $lineInput, $discount, $tax, $total, $totals, $tableId, $tableAggregate, $kotDocument, $confirmBeforeRetry
         ): AgentCoreProjectionOutcome {
             Company::whereKey($company->id)->lockForUpdate()->first();
             $existingMap = $this->aggregates->resolve(
@@ -478,7 +478,9 @@ final class AgentCoreRestaurantProjector
         }
         $data['business_date'] ??= $this->mappedBusinessDate($company, $event, $aggregate);
         if (empty($data['business_date'])) return $this->missingOrder($event, $aggregate);
-        return DB::transaction(function () use ($company, $event, $data, $scope, $aggregate, $canonical, $sale): AgentCoreProjectionOutcome {
+        // A terminal outcome is a normal return to the inbox, but it must
+        // roll back any checkout, inventory or mapping already written here.
+        $project = function () use ($company, $event, $data, $scope, $aggregate, $canonical, $sale): AgentCoreProjectionOutcome {
             $order = $this->lockedOrder($company, $event, $data, $aggregate);
             if (!$order || !in_array($order->status, self::OPEN, true)) {
                 return $this->reject($event, 'already_closed', 'Order was already settled or cancelled.');
@@ -562,7 +564,16 @@ final class AgentCoreRestaurantProjector
             $order->update($fields);
             $this->freeTableIfUnused($company, $order);
             return $this->done($event, ['order_id' => $order->id, 'order_status' => 'completed', 'transaction_id' => $txn->id]);
-        });
+        };
+        try {
+            return DB::transaction(function () use ($project) {
+                $outcome = $project();
+                if (!$outcome->isAcknowledged()) throw new RestaurantSettlementRollback($outcome);
+                return $outcome;
+            });
+        } catch (RestaurantSettlementRollback $rollback) {
+            return $rollback->outcome;
+        }
     }
 
     private function cancel(Company $company, AgentCoreEvent $event, array $data, array $scope, string $aggregate): AgentCoreProjectionOutcome
@@ -1118,4 +1129,12 @@ final class AgentCoreRestaurantProjector
 
 final class RestaurantProjectionConflict extends \RuntimeException
 {
+}
+
+final class RestaurantSettlementRollback extends \RuntimeException
+{
+    public function __construct(public readonly AgentCoreProjectionOutcome $outcome)
+    {
+        parent::__construct('Restaurant settlement did not commit.');
+    }
 }

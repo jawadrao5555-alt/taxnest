@@ -3761,6 +3761,13 @@ class PosController extends Controller
             $totalAmount = (float) $frozenTotals['total_amount'];
             $headerSubtotal = (float) $frozenTotals['subtotal'];
             $taxInclusive = $taxInclusiveColumnExists && (bool) ($frozenTotals['tax_inclusive'] ?? false);
+            // A signed inclusive restaurant hold freezes menu gross. The
+            // transaction header stores net just like PosTaxMath. Use the
+            // original tax, never today's tax rate or a second deduction.
+            if ($taxInclusive && isset($agentCoreInventorySale['order_id'])
+                && ($agentCoreInventorySale['payment_method'] ?? null) === 'cash') {
+                $headerSubtotal = round($headerSubtotal - $taxAmount, 2);
+            }
         }
         $taxInclusiveFields = $taxInclusiveColumnExists ? ['tax_inclusive' => $taxInclusive] : [];
         if ($menuRateColumnExists) {

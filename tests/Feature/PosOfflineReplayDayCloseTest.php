@@ -172,6 +172,90 @@ class PosOfflineReplayDayCloseTest extends TestCase
         }
     }
 
+    public static function cashierReplayScenarios(): array
+    {
+        return ['same signed batch twice' => [false], 'locked line changed before settlement' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('cashierReplayScenarios')]
+    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict): void
+    {
+        Http::preventStrayRequests();
+        $company = $this->company();
+        $company->forceFill(['pos_tax_inclusive' => true, 'pos_tax_pricing_mode' => 'inclusive',
+            'pos_tax_rate_cash' => 16, 'agent_enabled' => true, 'agent_core_enabled' => true])->save();
+        $branch = $this->branch($company, 'Test counter');
+        $owner = $this->actor($company, $branch);
+        $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch]);
+        $taxable = $this->product($company, $branch);
+        $exempt = $this->product($company, $branch);
+        $exempt->forceFill(['is_tax_exempt' => true, 'name' => 'Exempt sample'])->save();
+        DB::table('pos_agent_devices')->insert(['company_id' => $company->id, 'device_uid' => 'counter']);
+        $leases = app(\App\Services\AgentCoreScopeLeaseService::class);
+        $lease = $leases->issue($company, $owner, $branch, 'counter');
+        $process = new \Symfony\Component\Process\Process(['node', 'tests/Fixtures/counter-inclusive-replay.cjs'], base_path());
+        $process->setInput(json_encode([
+            'lease' => $lease, 'day' => today()->toDateString(),
+            'products' => array_map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => 150,
+                'is_tax_exempt' => (bool) $p->is_tax_exempt], [$taxable, $exempt]),
+        ], JSON_THROW_ON_ERROR));
+        $process->run();
+        $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
+        $wire = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(['order.held','order.settled'], array_column($wire, 'event_type'));
+        $original = null;
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            $events = $wire;
+            $leases->acceptBatch($company, 'counter', $events, app(\App\Services\AgentCoreEventInboxService::class));
+            foreach ($events as $event) {
+                $result = app(\App\Services\AgentCoreProjectionService::class)->project($company, 'counter', $event);
+                if ($conflict && $event['event_type'] === 'order.held' && !$attempt) {
+                    DB::table('restaurant_order_items')->where('item_id', $taxable->id)->increment('subtotal', 1);
+                }
+                if ($conflict && $event['event_type'] === 'order.settled') {
+                    $this->assertSame('rejected', $result->status);
+                    $this->assertSame('settlement_drift', $result->result['code']);
+                    continue;
+                }
+                $this->assertSame('projected', $result->status, json_encode([$result->error, $result->result]));
+            }
+            if ($conflict) {
+                foreach (['pos_transactions','pos_transaction_items','pos_payments','inventory_movements'] as $table) {
+                    $this->assertDatabaseCount($table, 0);
+                }
+                $this->assertSame('held', DB::table('restaurant_orders')->sole()->status);
+                $this->assertSame(40.0, (float) DB::table('inventory_stocks')->sum('quantity'));
+                $this->assertSame(1, DB::table('pos_print_jobs')->where('type','kot')->count());
+                continue;
+            }
+            $txn = DB::table('pos_transactions')->sole();
+            $this->assertSame($wire[1]['payload']['data']['sale_snapshot']['offline_uuid'], $txn->offline_uuid);
+            $this->assertNotEmpty($txn->invoice_number);
+            $this->assertSame('cash', $txn->payment_method);
+            $payment = DB::table('pos_payments')->sole();
+            $this->assertSame($txn->id, $payment->transaction_id);
+            $this->assertSame('cash', $payment->payment_method);
+            $this->assertSame(270.0, (float) $payment->amount);
+            $this->assertSame(270.0, (float) $txn->cash_received);
+            $this->assertSame(2, DB::table('pos_transaction_items')->count());
+            $this->assertSame(281.38, (float) $txn->subtotal);
+            $this->assertSame(18.62, (float) $txn->tax_amount);
+            $this->assertSame(30.0, (float) $txn->discount_amount);
+            $this->assertSame(270.0, (float) $txn->total_amount);
+            $this->assertSame(300.0, (float) DB::table('restaurant_order_items')->sum('subtotal'));
+            $this->assertSame($txn->id, DB::table('restaurant_orders')->sole()->pos_transaction_id);
+            $this->assertSame(2, DB::table('agent_core_events')->where('projection_status','projected')->count());
+            $this->assertSame(1, DB::table('pos_print_jobs')->where('type','kot')->count());
+            foreach ([$taxable, $exempt] as $p) {
+                $this->assertSame(19.0, (float) DB::table('inventory_stocks')->where('product_id',$p->id)->where('branch_id',$branch)->value('quantity'));
+            }
+            $facts = $this->evidence($company, $taxable);
+            if ($original !== null) $this->assertEquals($original, $facts);
+            $original = $facts;
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_deleted_paid_local_sync_retry_preserves_frozen_evidence_and_stock_even_without_receipt_retention(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

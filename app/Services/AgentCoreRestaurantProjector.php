@@ -426,6 +426,11 @@ final class AgentCoreRestaurantProjector
             $revision = $meta['aggregate_revision'] ?? null;
             $line = $snapshot['lines'][0] ?? [];
             $price = $line['unit_price_cents'] ?? 0;
+            $initial = $line['quantity'] ?? null;
+            if (!is_int($initial) || $initial < 1 || $initial >= 200 || !is_int($revision) || $revision < 1 || $revision >= 200) {
+                return $this->reject($event, 'repeat_conflict', 'Reconcile the original quantity.');
+            }
+            $units = $initial + $revision - 1;
             $facts = $line['tax_snapshot'] ?? [];
             $basis = $facts['rate_basis_points'] ?? null;
             $inclusive = ($snapshot['totals']['tax_inclusive'] ?? false) === true;
@@ -433,7 +438,7 @@ final class AgentCoreRestaurantProjector
             $actor = $this->scopeUser($company, $scope);
             if (!$actor || ($branch === 0 && ($event->event_scope['branch_id'] ?? null) !== '0') || empty($event->event_scope['_lease_id']) ||
                 ($meta['held_by'] ?? null) !== $actor || ($meta['device_uid'] ?? null) !== $event->device_uid ||
-                !is_int($revision) || $revision < 1 || $revision >= 200 ||
+                $units >= 200 ||
                 ($event->payload['aggregate_revision'] ?? null) !== $revision + 1 ||
                 !in_array($order->status, self::OPEN, true) || !in_array($order->order_type, ['takeaway','dine_in'], true) ||
                 $order->order_type !== ($snapshot['order_type'] ?? null) ||
@@ -447,7 +452,7 @@ final class AgentCoreRestaurantProjector
                 round($old->first()->unit_price * 100) != $price ||
                 (string) $old->first()->special_notes !== (string) ($line['notes'] ?? $line['special_notes'] ?? '') ||
                 ($meta['local_kot_item_ids'] ?? []) !== [(int) $old->first()->id] ||
-                ($line['item_type'] ?? null) !== 'product' || ($line['quantity'] ?? null) != 1 ||
+                ($line['item_type'] ?? null) !== 'product' ||
                 !empty($line['promotion_quote']) || !empty($line['promotion_snapshot']) || !empty($line['skip_kitchen']) ||
                 !empty($line['deal_snapshot']) || !empty($line['item_discount']['amount_cents']) ||
                 !is_int($price) || $price <= 0 || $price % 100 ||
@@ -456,10 +461,10 @@ final class AgentCoreRestaurantProjector
                 ($inclusive && (($facts['menu_rate_basis_points'] ?? $basis) !== $basis ||
                     !in_array($company->posTaxPricingMode(), ['inclusive', 'inclusive_card_save'], true))) ||
                 (!$inclusive && !$facts['exempt'] && $basis !== 0) ||
-                !empty($snapshot['totals']['discount_cents']) || ($snapshot['totals']['total_cents'] ?? null) !== $price * $revision ||
-                ($snapshot['totals']['subtotal_cents'] ?? null) !== $price * $revision || $old->first()->quantity != 1 ||
-                round($old->first()->subtotal * 100) != $price || round($order->total_amount * 100) != $price * $revision ||
-                round($order->subtotal * 100) != $price * $revision || (float) $order->discount_amount ||
+                !empty($snapshot['totals']['discount_cents']) || ($snapshot['totals']['total_cents'] ?? null) !== $price * $units ||
+                ($snapshot['totals']['subtotal_cents'] ?? null) !== $price * $units || $old->first()->quantity != $initial ||
+                round($old->first()->subtotal * 100) != $price * $initial || round($order->total_amount * 100) != $price * $units ||
+                round($order->subtotal * 100) != $price * $units || (float) $order->discount_amount ||
                 ($data['business_date'] ?? null) !== $snapshot['business_date'] ||
                 $data['repeat_line_id'] !== $line['line_id'] ||
                 $this->mappedLineId($company, $event, $aggregate, $line['line_id']) !== (int) $old->first()->id) {
@@ -472,8 +477,8 @@ final class AgentCoreRestaurantProjector
                 $gross = $price * $units / 100;
                 return (int) round(PosTaxMath::inclusiveHeader($gross, $gross, 0, $basis / 100)['tax_amount'] * 100);
             };
-            if (($snapshot['totals']['tax_cents'] ?? 0) !== $taxAt($revision)
-                || round($order->tax_amount * 100) != $taxAt($revision)) {
+            if (($snapshot['totals']['tax_cents'] ?? 0) !== $taxAt($units)
+                || round($order->tax_amount * 100) != $taxAt($units)) {
                 return $this->reject($event, 'repeat_conflict', 'Reconcile the original menu tax.');
             }
             // A later repeat cannot pass a missing acknowledgement, changed
@@ -490,6 +495,13 @@ final class AgentCoreRestaurantProjector
             }
             $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|'.($revision + 1)), 0, 32);
             $line['line_id'] = $line['line_uid'] = $ticket;
+            $line['quantity'] = 1;
+            foreach (['line_subtotal_cents', 'net_line_cents'] as $key) {
+                if (isset($line[$key])) {
+                    if ($line[$key] !== $price * $initial) return $this->reject($event, 'repeat_conflict', 'Check the original menu amount.');
+                    $line[$key] = $price;
+                }
+            }
             $added = $this->addLine($company, $event, $line, $scope, $aggregate);
             if ($added->status !== 'projected') return $added;
             $item = $added->result['order_item_id'];
@@ -503,7 +515,7 @@ final class AgentCoreRestaurantProjector
             foreach (['subtotal_cents','gross_subtotal_cents','total_cents'] as $key) {
                 if (isset($snapshot['totals'][$key])) $snapshot['totals'][$key] += $price;
             }
-            $snapshot['totals']['tax_cents'] = $taxAt($revision + 1);
+            $snapshot['totals']['tax_cents'] = $taxAt($units + 1);
             if ($inclusive) $order->update(['tax_amount' => $snapshot['totals']['tax_cents'] / 100]);
             $meta['amended_snapshot'] = $snapshot;
             $meta['aggregate_revision'] = $revision + 1;

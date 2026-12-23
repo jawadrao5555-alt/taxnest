@@ -860,6 +860,9 @@ class LocalCoreDomain {
             const line = order.lines?.[0];
             const prior = s.print_queue[order.kot_job_id];
             const revision = c.expected_revision;
+            // Revision counts tickets, not units on the first ticket.
+            const initial = line?.quantity;
+            const units = initial + revision - 1;
             const last = s.print_queue[order.addition_job_id || order.kot_job_id];
             const fence = s.settings?.counter_fence;
             const product = findEntity('products', line?.product_id);
@@ -874,8 +877,9 @@ class LocalCoreDomain {
                 s.settings.session_identity?.user_id !== c.scope.user_id || order.reconciliation_required ||
                 revision < 1 || revision >= 200 || order.lines?.length !== revision || !line || !line.line_id ||
                 last?.status !== 'completed' || last.document?.lines?.[0]?.line_id !== order.lines[revision-1].line_id ||
-                order.lines.some(l => l.product_id !== line.product_id || l.quantity !== 1 || l.unit_price_cents !== price) ||
-                line.line_id !== p.repeat_line_id || line.quantity !== 1 || line.item_type !== 'product' ||
+                order.lines.slice(1).some(l => l.product_id !== line.product_id || l.quantity !== 1 || l.unit_price_cents !== price) ||
+                line.line_id !== p.repeat_line_id || !Number.isSafeInteger(initial) || initial < 1 || units >= 200 ||
+                prior?.document?.lines?.[0]?.quantity !== initial || line.item_type !== 'product' ||
                 !['takeaway','dine_in'].includes(order.order_type) || line.skip_kitchen || line.deal_snapshot.length ||
                 line.promotion_quote || line.promotion_snapshot || line.item_discount?.amount_cents ||
                 require('./counter-admission').offerBlocks(s.catalog.offer_starts, this.now()).includes(String(line.product_id)) ||
@@ -885,16 +889,22 @@ class LocalCoreDomain {
                 typeof facts?.exempt !== 'boolean' || !!facts.inclusive !== inclusive ||
                 (inclusive && (facts.menu_rate_basis_points ?? basis) !== basis) ||
                 (!inclusive && !facts.exempt && basis !== 0) ||
-                !Number.isSafeInteger(price*(revision+1)*basis) ||
-                (order.totals.tax_cents || 0) !== taxAt(revision) ||
-                order.totals.subtotal_cents !== price*revision || order.totals.total_cents !== price*revision ||
+                !Number.isSafeInteger(price*(units+1)) || !Number.isSafeInteger(price*(units+1)*basis) ||
+                (order.totals.tax_cents || 0) !== taxAt(units) ||
+                order.totals.subtotal_cents !== price*units || order.totals.total_cents !== price*units ||
                 prior?.status !== 'completed' || prior.document?.lines?.length !== 1 ||
                 prior.document.lines[0].line_id !== line.line_id) {
                 fail('repeat_unavailable','Check the original counter, kitchen ticket and saved price before adding.');
             }
             const ticket = 'extra-' + crypto.createHash('sha256').update(c.aggregate_id+'|'+(revision+1)).digest('hex').slice(0,32);
             if (ticket === line.line_id || s.print_queue[KOT_JOB_PREFIX+ticket]) fail('already_exists','Addition already exists');
-            const addition = {...clone(line),line_id:ticket,line_uid:ticket};
+            const addition = {...clone(line),line_id:ticket,line_uid:ticket,quantity:1};
+            for (const field of ['line_subtotal_cents','net_line_cents']) {
+                if (field in line) {
+                    if (line[field] !== price*initial) fail('repeat_unavailable','Check the original menu total.');
+                    addition[field] = price;
+                }
+            }
             const document = {...clone(prior.document),order_id:ticket,
                 order_label:'ADD +1 '+(prior.document.order_label || c.aggregate_id),
                 lines:[{...clone(prior.document.lines[0]),line_id:ticket,quantity:1}]};
@@ -915,7 +925,7 @@ class LocalCoreDomain {
             for (const key of ['subtotal_cents','gross_subtotal_cents','total_cents']) {
                 if (order.totals[key] != null) order.totals[key] += price;
             }
-            order.totals.tax_cents = taxAt(revision+1);
+            order.totals.tax_cents = taxAt(units+1);
             order.addition_job_id = delta.kot_job_id;
             return order;
         }

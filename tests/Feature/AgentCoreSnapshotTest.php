@@ -100,6 +100,51 @@ class AgentCoreSnapshotTest extends TestCase
         ]);
     }
 
+    public function test_registered_pos_one_enrolls_only_a_proven_head_office_and_refreshes_scoped_stock(): void
+    {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->string('product_type')->default('pos');
+            $t->string('status')->default('approved');
+            $t->string('company_status')->default('active');
+            $t->boolean('is_internal_account')->default(true);
+        });
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->boolean('is_active')->default(false);
+            $t->boolean('is_head_office')->default(false); $t->softDeletes();
+        });
+        Schema::create('branch_user', function (Blueprint $t) {
+            $t->unsignedBigInteger('user_id'); $t->unsignedBigInteger('branch_id');
+        });
+        DB::table('branches')->insert(['id'=>9,'company_id'=>2,'is_active'=>true]);
+        DB::table('inventory_stocks')->insert(['company_id'=>1,'branch_id'=>0,'product_id'=>55,'quantity'=>8]);
+        \App\Services\PosFeatureService::flushGateCaches();
+        $this->actingAs(\App\Models\User::findOrFail(1), 'pos');
+        app()->instance('currentCompanyId', 1);
+        $this->withoutMiddleware();
+        $url = '/pos/desktop/local-core-scope';
+        $headers = ['X-NestPOS-Counter-Resume'=>'1','X-NestPOS-Device-Uid'=>'device-1'];
+        $this->getJson($url, $headers)->assertStatus(422);
+        $headers['X-NestPOS-Head-Office'] = '1';
+        $this->getJson($url, ['X-NestPOS-Device-Uid'=>'device-2'] + $headers)->assertForbidden();
+        $this->withSession(['active_branch_id'=>'all'])->getJson($url, $headers)->assertStatus(422);
+        session()->forget('active_branch_id');
+        $lease = $this->getJson($url, $headers)->assertOk()->assertJsonPath('branch_id','0')
+            ->assertJsonPath('lease.head_office',true)->json('lease');
+        $this->assertContains('order.settle', $lease['allowed_actions']);
+        $this->assertNotContains('stock.adjust', $lease['allowed_actions']);
+        $this->assertSame(0, DB::table('branches')->where('company_id',1)->count());
+        $this->withMiddleware();
+        $body = ['device_uid'=>'device-1','branch_id'=>'0','lease_id'=>$lease['lease_id'],'lease_token'=>$lease['token']];
+        $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', $body)->assertOk()
+            ->assertJsonPath('scope.branch_id','0')->assertJsonPath('payload.stock.55',8)
+            ->assertJsonMissingPath('payload.stock.5');
+        $this->withToken('key-two')->postJson('/api/agent/v2/snapshot', $body)->assertForbidden();
+        DB::table('branches')->insert(['company_id'=>1,'deleted_at'=>now()]);
+        $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', $body)->assertForbidden();
+        $this->withoutMiddleware()->getJson($url, $headers)->assertForbidden();
+        \App\Services\PosFeatureService::flushGateCaches();
+    }
+
     public function test_snapshot_is_hash_authenticated_and_company_branch_scoped(): void
     {
         $response = $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [

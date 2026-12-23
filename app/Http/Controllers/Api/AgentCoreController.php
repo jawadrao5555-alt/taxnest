@@ -41,7 +41,7 @@ class AgentCoreController extends Controller
     {
         $data = $request->validate([
             'device_uid' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9._-]+$/'],
-            'branch_id' => ['required', 'integer', 'min:1'],
+            'branch_id' => ['required', 'integer', 'regex:/^(0|[1-9][0-9]*)$/D'],
             'lease_id' => ['required', 'integer', 'min:1'],
             'lease_token' => ['required', 'string', 'max:160'],
         ]);

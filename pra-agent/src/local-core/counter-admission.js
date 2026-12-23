@@ -5,6 +5,7 @@
 function counterAdmission(scope, lease, snapshot, request, now = Date.now()) {
     const blocked = {selected:true, ready:false};
     if (!scope || !lease || !snapshot?.bootstrap || !request) return blocked;
+    if (scope.branch_id === '0' && lease.head_office !== true) return blocked;
     const expires = Date.parse(lease.expires_at);
     if (!Number.isFinite(expires) || expires <= now || expires > now + 12 * 3600000) return blocked;
     const keys = ['company_id','branch_id','user_id','device_id'];

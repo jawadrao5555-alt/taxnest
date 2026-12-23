@@ -209,6 +209,121 @@ class AgentCoreProjectionTest extends TestCase
         $this->assertSame(0, DB::table('agent_core_events')->count());
     }
 
+    private function prepareHeadOffice(): void
+    {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->string('product_type')->default('pos');
+            $t->string('status')->default('approved');
+            $t->string('company_status')->default('active');
+            $t->boolean('is_internal_account')->default(true);
+        });
+        Schema::create('branches', fn (Blueprint $t) => $t->unsignedBigInteger('company_id'));
+        Schema::create('branch_user', fn (Blueprint $t) => $t->unsignedBigInteger('user_id'));
+        Schema::table('agent_core_scope_leases', fn (Blueprint $t) => $t->text('signing_secret')->nullable());
+        DB::table('agent_core_scope_leases')->where('id',1)->update(['branch_id'=>0,'allowed_actions'=>json_encode(['order.hold','order.settle'])]);
+        \App\Services\PosFeatureService::flushGateCaches();
+    }
+
+    public function test_signed_head_office_hold_and_settlement_keep_one_null_branch_sale_after_ack_loss(): void
+    {
+        $this->prepareHeadOffice();
+        $this->createRestaurantProjectionSchema();
+        Schema::table('agent_core_scope_leases', function (Blueprint $t) {
+            $t->unsignedBigInteger('last_sequence')->default(0);
+            $t->string('last_chain_hash')->nullable();
+        });
+        Schema::table('agent_core_events', function (Blueprint $t) {
+            $t->unsignedBigInteger('lease_id')->nullable();
+            $t->unsignedBigInteger('lease_sequence')->nullable();
+            $t->string('lease_chain_hash')->nullable();
+        });
+        $secret = 'synthetic-office-only';
+        DB::table('agent_core_scope_leases')->where('id',1)->update([
+            'signing_secret'=>\Illuminate\Support\Facades\Crypt::encryptString($secret),
+            'allowed_actions'=>json_encode(['order.hold','order.settle']),
+        ]);
+        $order = $this->heldOrderSnapshot('office-order');
+        $sale = ['order_id'=>'office-order','business_date'=>$order['business_date'],'items'=>$order['lines'],
+            'offline_uuid'=>'head-office-held-001','payment_method'=>'cash','totals'=>['total_amount'=>11],
+            'counter_reporting'=>\App\Models\User::find(20)->praReportingEnabled(\App\Models\Company::find(1))];
+        $prev = str_repeat('0',64);
+        $events = [];
+        foreach ([1=>['order.hold','order.held','order_snapshot',$order],
+            2=>['order.settle','order.settled','sale_snapshot',$sale]] as $seq => [$command,$type,$key,$snapshot]) {
+            $wire = $this->event("office-command-$seq", $type, [
+                'schema'=>'local-core.order.v1','command_type'=>$command,'aggregate_id'=>'office-order',
+                'aggregate_revision'=>$seq,'data'=>[$key=>$snapshot,'business_date'=>$order['business_date']],
+            ]);
+            unset($wire['scope_lease_id'], $wire['scope_lease']);
+            $wire['scope']['branch_id'] = '0';
+            $chain = ['lease_id'=>1,'sequence'=>$seq,'prev_hash'=>$prev];
+            $canonical = \App\Services\AgentCoreEventInboxService::canonicalJson($wire + $chain);
+            $signature = hash_hmac('sha256',$canonical,$secret);
+            $wire['lease_chain'] = $chain + ['signature'=>$signature];
+            $events[] = $wire;
+            $prev = hash('sha256',$canonical.':'.$signature);
+        }
+        $controller = Mockery::mock(PosController::class);
+        $controller->shouldReceive('storeInvoice')->once()->andReturnUsing(function (Request $request) {
+            $this->assertNull(\App\Services\PosSaleReplay::branchForNewSale($request, 1));
+            DB::table('pos_transactions')->insert(['id'=>55,'company_id'=>1,'branch_id'=>null,
+                'business_date'=>'2026-10-06','invoice_number'=>'OFF-55','payment_method'=>'cash',
+                'subtotal'=>11,'tax_amount'=>0,'total_amount'=>11]);
+            return response()->json(['success'=>true,'total_amount'=>11,'transaction_id'=>55,'invoice_number'=>'OFF-55']);
+        });
+        $this->app->instance(PosController::class, $controller);
+        $wrong = $events;
+        $wrong[0]['scope']['branch_id'] = '7';
+        $this->send($wrong)->assertForbidden();
+        $this->assertDatabaseCount('agent_core_events',0);
+        $this->send($events)->assertOk()->assertJsonCount(2,'acknowledged_ids');
+        $this->send($events)->assertOk()->assertJsonPath('duplicate_count',2)->assertJsonPath('results.1.transaction_id',55);
+        $this->assertDatabaseCount('restaurant_orders',1);
+        $this->assertDatabaseCount('pos_transactions',1);
+        $this->assertDatabaseHas('pos_transactions',['branch_id'=>null,'id'=>55]);
+        $this->assertDatabaseCount('branches',0);
+        \App\Services\PosFeatureService::flushGateCaches();
+    }
+
+    public function test_head_office_cash_requires_bound_lease_and_replays_once_with_null_business_branch(): void
+    {
+        $this->prepareHeadOffice();
+        $event = $this->event('office-sale', 'sale.created', [
+            'schema'=>'pra.manual-immediate.v1',
+            'sale'=>['payment_method'=>'cash','offline_uuid'=>'head-office-sale-001',
+                'counter_reporting'=>\App\Models\User::find(20)->praReportingEnabled(\App\Models\Company::find(1)),
+                'offline_branch_id'=>77,'totals'=>['total_amount'=>25]],
+        ]);
+        $event['scope']['branch_id'] = '0';
+        $this->send([['scope_lease'=>'wrong-lease'] + $event])->assertForbidden();
+        $this->assertDatabaseCount('agent_core_events',0);
+        $controller = Mockery::mock(PosController::class);
+        $controller->shouldReceive('storeInvoice')->once()->andReturnUsing(function (Request $request) {
+            $this->assertTrue($request->attributes->has('agent_core_sale_branch_id'));
+            $this->assertNull(\App\Services\PosSaleReplay::branchForNewSale($request, 1));
+            $this->assertNull($request->input('offline_branch_id'));
+            return response()->json(['success'=>true,'total_amount'=>25,'transaction_id'=>44,'invoice_number'=>'OFF-44']);
+        });
+        $this->app->instance(PosController::class, $controller);
+        foreach ([1,2] as $attempt) {
+            $this->send([$event])->assertOk()->assertJsonPath('results.0.transaction_id',44);
+        }
+        $this->assertDatabaseCount('agent_core_events',1);
+        DB::table('branches')->insert(['company_id'=>1]);
+        $event['event_id'] = $event['idempotency_key'] = 'second-office-sale';
+        $this->send([$event])->assertOk()->assertJsonPath('results.0.status','reconciliation-required')
+            ->assertJsonCount(0,'acknowledged_ids')->assertJsonCount(0,'rejected');
+        DB::table('branches')->delete();
+        DB::table('agent_core_scope_leases')->update(['expires_at'=>now()->subMinute()]);
+        $late = $event;
+        $late['event_id'] = $late['idempotency_key'] = 'late-office-sale';
+        $event['event_id'] = 'office-sale';
+        $event['idempotency_key'] = 'idem-office-sale';
+        $this->send([$event,$late])->assertOk()->assertJsonPath('results.0.transaction_id',44)
+            ->assertJsonPath('results.1.status','reconciliation-required')->assertJsonCount(1,'acknowledged_ids');
+        \App\Services\PosFeatureService::flushGateCaches();
+    }
+
     public function test_manual_sale_uses_event_scope_and_cannot_turn_a_conflict_into_replay(): void
     {
         $this->createRestaurantProjectionSchema();
@@ -457,7 +572,7 @@ class AgentCoreProjectionTest extends TestCase
             $table->decimal('price', 15, 2); $table->timestamps();
         });
         Schema::create('pos_transactions', function (Blueprint $table): void {
-            $table->id(); $table->unsignedBigInteger('company_id'); $table->unsignedBigInteger('branch_id');
+            $table->id(); $table->unsignedBigInteger('company_id'); $table->unsignedBigInteger('branch_id')->nullable();
             $table->date('business_date'); $table->string('invoice_number'); $table->string('payment_method');
             $table->decimal('subtotal', 15, 2); $table->decimal('tax_amount', 15, 2);
             $table->decimal('total_amount', 15, 2); $table->timestamps();

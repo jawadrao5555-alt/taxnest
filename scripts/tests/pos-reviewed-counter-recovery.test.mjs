@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 const view = readFileSync(new URL('../../resources/views/pos/universal.blade.php', import.meta.url), 'utf8');
 const names = ['reviewedCounterKey', 'rememberReviewedAttempt', 'forgetReviewedAttempt',
     'stopForReviewedAttempt', 'reconcileReviewedAttempt', 'processPaymentManual',
-    'acceptLocalCoreSale', 'queueOfflineBill'];
+    '_counterAdmission', 'acceptLocalCoreSale', 'queueOfflineBill'];
 const methods = names.map(name => {
     const source = view.match(new RegExp('^        (?:async )?' + name + '\\([\\s\\S]*?^        \\},', 'm'))?.[0];
     assert.ok(source, name);

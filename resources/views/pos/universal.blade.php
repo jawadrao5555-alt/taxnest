@@ -707,7 +707,7 @@ window.addEventListener('popstate', function() {
                  :title="offlineNeedsLogin ? window.TXT.ti_session_expired_sync : (syncStatus === 'online' ? (window.TXT.ti_auto_sync_online + ((failedBills.length + offlineQueueCount) ? ' · ' + (failedBills.length + offlineQueueCount) + window.TXT.ti_pending_click_sync : '')) : (syncStatus === 'syncing' ? window.TXT.ti_syncing_pending : window.TXT.ti_offline_auto_sync))">
                 <span class="w-2 h-2 rounded-full"
                       :class="syncStatus === 'online' ? 'bg-emerald-500' : (syncStatus === 'syncing' ? 'bg-amber-500 animate-pulse' : 'bg-red-500 animate-pulse')"></span>
-                <span class="hidden xl:inline" x-text="syncStatus === 'online' ? window.TXT.online : (syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline)"></span>
+                <span class="hidden xl:inline" role="status" x-text="connectionLabel"></span>
                 <span x-show="(failedBills.length + offlineQueueCount) > 0" class="px-1.5 rounded-full text-[9px] font-black"
                       :class="syncStatus === 'online' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'"
                       x-text="failedBills.length + offlineQueueCount"></span>
@@ -755,11 +755,11 @@ window.addEventListener('popstate', function() {
                         <span class="text-[10px] uppercase tracking-wider font-extrabold text-purple-700 dark:text-purple-300">{{ __('pos.pra_reporting') }}</span>
                         @if($praAssignedOnNav)
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wide">
-                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {{ __('pos.online') }}
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> PRA
                         </span>
                         @else
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 text-[10px] font-black uppercase tracking-wide">
-                            <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> {{ __('pos.offline') }}
+                            <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> Local
                         </span>
                         @endif
                     </div>
@@ -870,11 +870,11 @@ window.addEventListener('popstate', function() {
             <span class="text-[10px] uppercase tracking-wider font-extrabold text-purple-700 dark:text-purple-300">{{ __('pos.pra_reporting') }}</span>
             @if($praAssignedOn)
             <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wide">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {{ __('pos.online') }}
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> PRA
             </span>
             @else
             <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 text-[10px] font-black uppercase tracking-wide">
-                <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> {{ __('pos.offline') }}
+                <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> Local
             </span>
             @endif
         </div>
@@ -1206,7 +1206,7 @@ window.addEventListener('popstate', function() {
              :title="offlineNeedsLogin ? window.TXT.ti_session_expired_sync : (syncStatus === 'online' ? (window.TXT.ti_auto_sync_online + ((failedBills.length + offlineQueueCount) ? ' · ' + (failedBills.length + offlineQueueCount) + window.TXT.ti_pending_click_sync : '')) : (syncStatus === 'syncing' ? window.TXT.ti_syncing_pending : window.TXT.ti_offline_auto_sync))">
             <span class="w-2 h-2 rounded-full"
                   :class="syncStatus === 'online' ? 'bg-emerald-500' : (syncStatus === 'syncing' ? 'bg-amber-500 animate-pulse' : 'bg-red-500 animate-pulse')"></span>
-            <span x-text="syncStatus === 'online' ? window.TXT.online : (syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline)"></span>
+            <span role="status" x-text="connectionLabel"></span>
             <span x-show="(failedBills.length + offlineQueueCount) > 0" class="ml-0.5 px-1.5 rounded-full text-[9px] font-black"
                   :class="syncStatus === 'online' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'"
                   x-text="failedBills.length + offlineQueueCount"></span>
@@ -5576,7 +5576,25 @@ function restaurantPos() {
         // _syncTimer fires every 30 sec; pings count endpoint then silently
         // retries one bill per tick (no PRA hammering on long outages).
         // _autoSyncBusy = re-entrancy guard.
-        syncStatus: navigator.onLine ? 'online' : 'offline',
+        queueStatus: navigator.onLine ? 'idle' : 'offline',
+        // Display transport separately from queue scheduling and PRA reporting.
+        // A connected LAN and a completed local query prove nothing about WAN.
+        cloudReachable: null,
+        cloudGeneration: 0,
+        cloudSessionBlocked: false,
+        counterReady: null,
+        get syncStatus() {
+            if (this.cloudReachable === false || this.queueStatus === 'offline') return 'offline';
+            if (this.cloudReachable !== true || this.queueStatus === 'syncing') return 'syncing';
+            return 'online';
+        },
+        get connectionLabel() {
+            const label = this.cloudSessionBlocked ? 'Cloud sign-in required'
+                : this.syncStatus === 'online' ? window.TXT.online
+                : this.syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline;
+            if (this.counterReady === false) return label + ' · POS 1 not ready';
+            return this.counterReady === true && this.syncStatus === 'offline' ? label + ' · Shop PC' : label;
+        },
         _syncTimer: null,
         _autoSyncBusy: false,
         // ── OFFLINE-FIRST BILLING (Jul 2026) ──
@@ -5948,7 +5966,7 @@ function restaurantPos() {
         imsFeeConfigured: {{ \App\Services\PosImsFee::quote((int)$company->id) }},
         imsOnlineReview: @json(\App\Services\PosImsOnlineFee::preview($company)),
         get onlineFeeReview() {
-            return navigator.onLine && this.syncStatus !== 'offline' && this.praEnabled && !this.editingBillId && !this.saveAsProvisional
+            return navigator.onLine && this.queueStatus !== 'offline' && this.praEnabled && !this.editingBillId && !this.saveAsProvisional
                 ? this.imsOnlineReview : null;
         },
         get imsFee() {
@@ -6359,8 +6377,8 @@ function restaurantPos() {
         // and silently retry the OLDEST one. One bill per tick = no PRA flood.
         _startAutoSync() {
             if (this._syncTimer) return;
-            window.addEventListener('online', () => { this.syncStatus = 'online'; this._markConnectivity(true); this.offlineLockDismissed = false; this.syncOfflineBills(); this._autoSyncTick(true); });
-            window.addEventListener('offline', () => { this.syncStatus = 'offline'; this._markConnectivity(false); });
+            window.addEventListener('online', () => { this.queueStatus = 'idle'; this.syncOfflineBills(); this._autoSyncTick(true); });
+            window.addEventListener('offline', () => { this.cloudGeneration++; this.cloudReachable = false; this.queueStatus = 'offline'; this._markConnectivity(false); });
             this.refreshOfflineCount();
             // Pending walk-ins survive a reload: put them back in the searchable
             // list before anything else touches allCustomers.
@@ -6383,7 +6401,7 @@ function restaurantPos() {
             if (this._autoSyncBusy) return;
             // Respect navigator.onLine but don't trust it 100% — we still try
             // a lightweight count fetch which doubles as a connectivity probe.
-            if (!navigator.onLine) { this.syncStatus = 'offline'; this._markConnectivity(false); return; }
+            if (!navigator.onLine) { this.queueStatus = 'offline'; this._markConnectivity(false); return; }
             // Offline-first queue drains FIRST — device-local bills must reach the
             // server before failed-bill PRA retries (they're older by definition).
             if (this.offlineQueueCount > 0) await this.syncOfflineBills();
@@ -6391,15 +6409,17 @@ function restaurantPos() {
             this._autoSyncBusy = true;
             try {
                 // Lightweight refresh of pending count (also serves as ping).
-                await this.loadFailedBills();
-                if (!this.praEnabled) { this.syncStatus = 'online'; this._autoSyncBusy = false; return; }
-                if (this.failedBills.length === 0) { this.syncStatus = 'online'; this._autoSyncBusy = false; return; }
+                if (!await this.loadFailedBills()) { this._autoSyncBusy = false; return; }
+                this._markConnectivity(true);
+                this.offlineLockDismissed = false;
+                if (!this.praEnabled) { this.queueStatus = 'idle'; this._autoSyncBusy = false; return; }
+                if (this.failedBills.length === 0) { this.queueStatus = 'idle'; this._autoSyncBusy = false; return; }
                 // Pick OLDEST not-currently-retrying bill and submit silently.
                 // _queued bills already sit with the Desktop Agent — re-queueing
                 // them every 30 sec adds nothing and made the badge flicker.
                 const candidate = [...this.failedBills].reverse().find(b => !b._retrying && !b._queued);
-                if (!candidate) { this.syncStatus = 'online'; this._autoSyncBusy = false; return; }
-                this.syncStatus = 'syncing';
+                if (!candidate) { this.queueStatus = 'idle'; this._autoSyncBusy = false; return; }
+                this.queueStatus = 'syncing';
                 candidate._retrying = true;
                 const res = await fetch('{{ url('/pos/api/failed-bills') }}/' + candidate.id + '/retry', {
                     method: 'POST',
@@ -6423,10 +6443,12 @@ function restaurantPos() {
                 } else {
                     candidate._retrying = false;
                 }
-                this.syncStatus = 'online';
+                this.queueStatus = 'idle';
             } catch (e) {
+                this.cloudGeneration++;
+                this.cloudReachable = false;
                 console.warn('autoSyncTick', e);
-                this.syncStatus = navigator.onLine ? 'online' : 'offline';
+                this.queueStatus = navigator.onLine ? 'idle' : 'offline';
             }
             this._autoSyncBusy = false;
         },
@@ -6579,7 +6601,7 @@ function restaurantPos() {
                         // the bill sync never runs and the cashier would keep
                         // seeing a silent pending count with no explanation.
                         this.offlineNeedsLogin = true;
-                        this.syncStatus = 'offline';
+                        this.queueStatus = 'offline';
                         break;
                     }
                     c.tries = (c.tries || 0) + 1;
@@ -6874,9 +6896,13 @@ function restaurantPos() {
                     user_id:String(this._localCoreUserId), pra_reporting_enabled:!!this.praEnabled,
                     business_date:businessDate || this.bizToday || new Date().toISOString().slice(0, 10),
                 });
-                if (result?.selected === false) return null;
-                if (result?.selected === true && result.ready === true && this.offlineAllowed) return true;
+                if (result?.selected === false) { this.counterReady = null; return null; }
+                if (result?.selected === true && result.ready === true && this.offlineAllowed) {
+                    this.counterReady = true;
+                    return true;
+                }
             } catch (_) {}
+            this.counterReady = false;
             this.showToast('Shop PC unavailable or authorization expired. Check Local Core and sign in again before continuing.', 'error');
             return false;
         },
@@ -7014,7 +7040,7 @@ function restaurantPos() {
                 else if (manual) this.showToast(window.TXT.all_bills_synced, 'success');
                 return;
             }
-            this.syncStatus = 'syncing';
+            this.queueStatus = 'syncing';
             let ok = 0, failed = 0, authStop = false, poisoned = 0;
             // Task 217: quota-full 403 with provisional_allowed → ask the cashier ONCE
             // per sync run whether to replay the queued bill(s) as PROVISIONAL (same
@@ -7084,7 +7110,7 @@ function restaurantPos() {
                     break;
                 }
             }
-            this.syncStatus = navigator.onLine ? 'online' : 'offline';
+            this.queueStatus = navigator.onLine ? 'idle' : 'offline';
             await this.refreshOfflineCount();
             if (ok > 0) {
                 // A bill reached the server: the outage is genuinely over.
@@ -9400,21 +9426,25 @@ function restaurantPos() {
             // (arrows/Enter/Esc) owns every keystroke — otherwise the search box
             // keeps eating keys behind the modal and the guided chain dead-ends.
             document.activeElement?.blur();
-            this.loadTableStatus();
+            const refresh = this.loadTableStatus();
             // Table-se-Bill (Jul 2026): waiter orders render inside THIS picker
             // (purple "Order Tayyar" tables + tableless counter orders) — refresh
             // the incoming list on every open so the cards are current.
-            this.loadIncoming();
+            if (!window.nestposDesktop?.localCore?.admission) this.loadIncoming();
+            else refresh.then(() => { if (this.counterReady === null) this.loadIncoming(); });
+            return refresh;
         },
         // Held waiter order sitting on this table (visibility already enforced
         // server-side: cashiers see own+unassigned, admins all). At most one
         // held waiter order per table — storeOrder rejects occupied tables.
         incomingForTable(t) {
+            if (t.local || this.counterReady === false) return null;
             // Number() dono taraf: live MySQL PDO table_id ko STRING deta hai
             // ("56"), dev int — strict === live par purple tile ko marta tha.
             return this.incomingOrders.find(o => o.table_id != null && Number(o.table_id) === Number(t.id)) || null;
         },
         tablelessIncoming() {
+            if (this.counterReady != null) return [];
             return this.incomingOrders.filter(o => !o.table_id);
         },
         // Flattened table list in visual order (floor by floor) — drives the
@@ -9442,6 +9472,7 @@ function restaurantPos() {
             }
         },
         tableStatusErrorMessage() {
+            if (this.tablesErrorKind === 'counter') return 'POS 1 not ready. Connect online, sign in and refresh Local Core before taking an order.';
             if (this.tablesErrorKind === 'auth') return window.TXT.tables_session_expired;
             if (this.tablesErrorKind === 'server') return window.TXT.tables_server_error;
             return window.TXT.tables_offline;
@@ -9449,6 +9480,7 @@ function restaurantPos() {
         // A 304 revalidates the board already on screen without parsing a body.
         async loadTableStatus() {
             const serial = ++this._tableRequestSerial;
+            const generation = this.cloudGeneration;
             if (globalThis.window?.nestposDesktop?.localCore?.admission) {
                 const local = await this._counterAdmission('order.hold');
                 if (serial !== this._tableRequestSerial) return;
@@ -9480,7 +9512,8 @@ function restaurantPos() {
                     } catch (_) {
                         if (serial === this._tableRequestSerial) {
                             this.tablesError = true;
-                            this.tablesErrorKind = 'network';
+                            this.counterReady = false;
+                            this.tablesErrorKind = 'counter';
                         }
                     }
                     return;
@@ -9500,6 +9533,9 @@ function restaurantPos() {
                 } else if (!res.ok || res.redirected) {
                     this.tablesError = true;
                     this.tablesErrorKind = [401, 403, 419].includes(res.status) || res.redirected ? 'auth' : 'server';
+                    this.cloudSessionBlocked = this.tablesErrorKind === 'auth';
+                    this.cloudGeneration++;
+                    this.cloudReachable = false;
                     return;
                 } else {
                     const list = await res.json();
@@ -9515,6 +9551,10 @@ function restaurantPos() {
                     // Cache validators belong to the body we actually accepted.
                     this._tableEtag = res.headers.get('ETag') || null;
                 }
+                if (generation === this.cloudGeneration) {
+                    this.cloudSessionBlocked = false;
+                    this.cloudReachable = true;
+                }
                 this.tablesError = false;
                 this.tablesErrorKind = '';
                 this.tablesCheckedAt = Date.now();
@@ -9522,6 +9562,10 @@ function restaurantPos() {
                 if (serial === this._tableRequestSerial) {
                     this.tablesError = true;
                     this.tablesErrorKind = e instanceof TypeError || e.name === 'AbortError' ? 'network' : 'server';
+                    if (this.tablesErrorKind === 'network') {
+                        this.cloudGeneration++;
+                        this.cloudReachable = false;
+                    }
                 }
             } finally {
                 clearTimeout(timer);
@@ -9671,6 +9715,22 @@ function restaurantPos() {
                 this.showToast('Refresh tables on the shop PC before selecting.', 'error');
                 return;
             }
+            if (local) {
+                // A picker tile is a hint. Read current shop-PC claims again.
+                // The atomic hold remains the only local table reservation.
+                const check = this._tableRequestSerial + 1;
+                await this.loadTableStatus();
+                if (check !== this._tableRequestSerial) return;
+                const fresh = this.tablePickerFlat().find(t => t.local && String(t.id) === String(table.id));
+                if (this.tablesError || !fresh || this.counterReady !== true) {
+                    this.showToast('Refresh tables on the shop PC before selecting.', 'error');
+                    return;
+                }
+                table = fresh;
+            } else if (this.tablesError) {
+                this.showToast(this.tableStatusErrorMessage(), 'error');
+                return;
+            }
             if (local && (table.status !== 'available' || this.recalledOrderId || this.incomingOrderId)) {
                 this.showToast('Check Held Orders on the shop PC before changing this table.', 'error');
                 if (!this.cart.length) {
@@ -9781,7 +9841,14 @@ function restaurantPos() {
                     this.loadTableStatus(); // refresh — someone else may have taken it
                     return;
                 }
-            } catch (e) { this.showToast(window.TXT.could_not_reserve_table_conn, 'error'); return; }
+            } catch (e) {
+                this.cloudGeneration++;
+                this.cloudReachable = false;
+                this.tablesError = true;
+                this.tablesErrorKind = 'network';
+                this.showToast(window.TXT.could_not_reserve_table_conn, 'error');
+                return;
+            }
             if (this.selectedTable && this.selectedTable.id !== table.id) this.releaseTable(this.selectedTable.id);
             this.selectedTable = { id: table.id, table_number: table.table_number, seats: table.seats,
                 ...(local ? {local:true,revision:table.revision} : {}) };
@@ -14293,13 +14360,22 @@ function restaurantPos() {
             // + manual modal refresh) must never let an OLDER response overwrite a
             // NEWER list — that's how the badge "jumped back" to a stale count.
             const seq = (this._failedBillsSeq = (this._failedBillsSeq || 0) + 1);
+            const generation = this.cloudGeneration;
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 12000);
+            let sessionBlocked = false;
             try {
                 const res = await fetch('{{ route('pos.api.failed-bills') }}', {
+                    signal: controller.signal, cache: 'no-store',
                     headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                 });
-                if (!res.ok) { this.failedBillsLoading = false; return; }
+                sessionBlocked = [401,403,419].includes(res.status) || !!res.redirected;
+                if (!res.ok || sessionBlocked) throw Error('Cloud session unavailable');
                 const data = await res.json();
-                if (data && data.success && seq === this._failedBillsSeq) {
+                if (!data?.success || !Array.isArray(data.bills)) throw Error('Cloud response unavailable');
+                if (seq === this._failedBillsSeq && generation === this.cloudGeneration) {
+                    this.cloudSessionBlocked = false;
+                    this.cloudReachable = true;
                     // Carry over in-flight flags so a refresh mid-retry can't make
                     // the tick loop pick the same bill twice.
                     const prev = {};
@@ -14312,9 +14388,21 @@ function restaurantPos() {
                     if (this.activeFailedIndex >= this.failedBills.length) {
                         this.activeFailedIndex = Math.max(0, this.failedBills.length - 1);
                     }
+                    return true;
                 }
-            } catch (e) { console.warn('loadFailedBills error', e); }
-            this.failedBillsLoading = false;
+                return false;
+            } catch (e) {
+                if (seq === this._failedBillsSeq && generation === this.cloudGeneration) {
+                    this.cloudSessionBlocked = sessionBlocked;
+                    this.cloudGeneration++;
+                    this.cloudReachable = false;
+                }
+                console.warn('loadFailedBills error', e);
+                return false;
+            } finally {
+                clearTimeout(timeout);
+                if (seq === this._failedBillsSeq) this.failedBillsLoading = false;
+            }
         },
         openFailedBills() {
             this.activeFailedIndex = 0;

@@ -146,6 +146,7 @@ class AgentCoreSnapshotService
             || !hash_equals((string) $lease->permission_version, $version)) {
             throw ValidationException::withMessages(['scope_lease' => ['A fresh positive heartbeat and trusted scope lease are required.']]);
         }
+        if ($branchId === 0) AgentCoreHeadOffice::assertEligible($company, $user);
         return $lease;
     }
 
@@ -153,7 +154,12 @@ class AgentCoreSnapshotService
     {
         if (!Schema::hasTable($table) || !Schema::hasColumn($table, 'company_id')) return [];
         $query = DB::table($table)->where('company_id', $companyId);
-        if (Schema::hasColumn($table, 'branch_id')) $query->where('branch_id', $branchId);
+        if (Schema::hasColumn($table, 'branch_id')) {
+            $query->where(function ($q) use ($branchId) {
+                $q->where('branch_id', $branchId);
+                if ($branchId === 0) $q->orWhereNull('branch_id');
+            });
+        }
         return $query->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
     }
 

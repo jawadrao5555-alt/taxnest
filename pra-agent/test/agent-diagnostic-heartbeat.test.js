@@ -70,6 +70,28 @@ test('late acknowledgement after company switch cannot consume either pairing bu
 });
 
 
+function assertQueueEvidence(queue, count) {
+  // Reject any payload beyond the public diagnostics contract, including nested data.
+  assert.deepEqual(Object.keys(queue).sort(), ['last_sync_at', 'pending_callbacks', 'sampled_at']);
+  assert.equal(queue.pending_callbacks, count);
+  assert.equal(queue.last_sync_at, '2026-11-03T12:00:00Z');
+  if (count === null) {
+    assert.equal(queue.sampled_at, null);
+  } else {
+    assert.equal(typeof queue.sampled_at, 'string');
+    assert.ok(Number.isFinite(Date.parse(queue.sampled_at)));
+    assert.equal(new Date(queue.sampled_at).toISOString(), queue.sampled_at);
+  }
+}
+
+test('queue evidence accepts timestamp milliseconds and rejects transaction or spool data', () => {
+  const clean = {pending_callbacks: 0, sampled_at: '2026-12-21T06:08:52.431Z', last_sync_at: '2026-11-03T12:00:00Z'};
+  assertQueueEvidence(clean, 0);
+  for (const extra of [{transaction_id: 431}, {raw_spool: '[]'}, {pending_callbacks: {transaction_id: 431}}]) {
+    assert.throws(() => assertQueueEvidence({...clean, ...extra}, 0), assert.AssertionError);
+  }
+});
+
 for (const [name, spool, count] of [
   ['missing spool', null, 0],
   ['explicit empty spool', '[]', 0],
@@ -83,10 +105,7 @@ for (const [name, spool, count] of [
     if (spool !== null) h.spool(spool);
     h.agent.startAgent(h.config);await tick();
     const q=h.requests[0].body.agent_diagnostics.queue;
-    assert.equal(q.pending_callbacks,count);
-    if (count===null) assert.equal(q.sampled_at,null); else assert.ok(Number.isFinite(Date.parse(q.sampled_at)));
-    assert.equal(q.last_sync_at,'2026-11-03T12:00:00Z');
-    assert.ok(!JSON.stringify(q).includes('431'));
+    assertQueueEvidence(q, count);
     h.requests[0].reject(new Error('Synthetic network cut'));await tick();
   });
 }

@@ -39,27 +39,35 @@ class AgentCoreProjectionService
                 );
             }
 
-            if (str_starts_with((string) ($stored->payload['schema'] ?? ''), 'local-core.')) {
-                if (!empty($stored->event_scope['_lease_reconciliation'])) {
+            if (($stored->event_scope['branch_id'] ?? null) === '0'
+                || str_starts_with((string) ($stored->payload['schema'] ?? ''), 'local-core.')) {
+                $review = !empty($stored->event_scope['_lease_reconciliation']);
+                try {
+                    if (!$review) $this->leases->assertStored($company, $stored);
+                } catch (ValidationException $exception) {
+                    if (($stored->event_scope['branch_id'] ?? null) === '0') {
+                        $review = true;
+                    } else {
+                        $outcome = new AgentCoreProjectionOutcome('rejected',
+                            ['event_id' => $stored->event_id, 'status' => 'rejected'],
+                            collect($exception->errors())->flatten()->first());
+                        $stored->forceFill(['projection_status' => 'rejected',
+                            'projection_result' => $outcome->result, 'projection_error' => $outcome->error,
+                            'projection_attempts' => ((int) $stored->projection_attempts) + 1])->save();
+                        return $outcome;
+                    }
+                }
+                if ($review) {
                     $outcome = new AgentCoreProjectionOutcome('reconciliation-required',
                         ['event_id' => $stored->event_id, 'status' => 'reconciliation-required',
                             'dependency' => 'scope-lease-review'],
-                        'The signed offline event is durable but its lease was revoked or permissions changed.',
+                        ($stored->event_scope['branch_id'] ?? null) === '0'
+                            ? 'Head office authority changed or expired. Reconcile the original counter event.'
+                            : 'The signed offline event is durable but its lease was revoked or permissions changed.',
                         'scope-lease-review');
                     $stored->forceFill(['projection_status' => $outcome->status,
                         'projection_result' => $outcome->result, 'projection_error' => $outcome->error,
                         'projection_dependency' => $outcome->dependency,
-                        'projection_attempts' => ((int) $stored->projection_attempts) + 1])->save();
-                    return $outcome;
-                }
-                try {
-                    $this->leases->assertStored($company, $stored);
-                } catch (ValidationException $exception) {
-                    $outcome = new AgentCoreProjectionOutcome('rejected',
-                        ['event_id' => $stored->event_id, 'status' => 'rejected'],
-                        collect($exception->errors())->flatten()->first());
-                    $stored->forceFill(['projection_status' => 'rejected',
-                        'projection_result' => $outcome->result, 'projection_error' => $outcome->error,
                         'projection_attempts' => ((int) $stored->projection_attempts) + 1])->save();
                     return $outcome;
                 }

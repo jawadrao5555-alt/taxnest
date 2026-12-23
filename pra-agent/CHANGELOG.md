@@ -1,3 +1,7 @@
+## v1.13.64
+
+- POS 1 can enroll online for offline cash billing at an authorized single head office with no saved branch records. Reconnect and reconcile before changing branch configuration. An updated server and a fresh online sign-in are required.
+
 ## v1.13.63
 
 - New offline kitchen tickets retain the saved 58 or 80 mm roll after the shop PC receives a refreshed settings snapshot. Existing printer profiles still override document sizing. Legacy jobs retain their previous default.

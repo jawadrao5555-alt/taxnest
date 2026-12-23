@@ -644,8 +644,10 @@ async function refreshTrustedPosScope(ses, origin) {
       Accept: 'application/json',
       'X-NestPOS-Device-Uid': getDeviceUid(),
       'X-NestPOS-Counter-Resume': '1',
+      'X-NestPOS-Head-Office': '1',
     } });
-    if (generation === trustedScopeGeneration && [401,403,419].includes(response.status)) {
+    if (generation === trustedScopeGeneration && ([401,403,419].includes(response.status) ||
+        (response.status === 422 && trustedPosScope?.lease?.head_office === true))) {
       clearTrustedPosScope();
       return null;
     }
@@ -654,7 +656,7 @@ async function refreshTrustedPosScope(ses, origin) {
     if (generation !== trustedScopeGeneration || !getPosWindowRef() ||
         getPosWindowRef().webContents !== contents || config.companyId !== configAtStart.companyId ||
         !data || !data.success || String(data.company_id) !== String(config.companyId || '') ||
-        !/^[1-9]\d*$/.test(String(data.branch_id)) || !/^[1-9]\d*$/.test(String(data.user_id))) return null;
+        (!/^[1-9]\d*$/.test(String(data.branch_id)) && !(data.branch_id === '0' && data.lease?.head_office === true)) || !/^[1-9]\d*$/.test(String(data.user_id))) return null;
     const lease = data.lease;
     if (!lease || !lease.lease_id || !lease.token || !lease.chain || !lease.chain.signing_secret) return null;
     const leaseScope = lease.scope || {};
@@ -1794,6 +1796,7 @@ const appendCoreEventFromPos = createEventIngress({
 });
 ipcMain.handle('local-core-append-event', (event, input) => appendCoreEventFromPos(event, input));
 const acceptCoreSaleFromPos = createSaleAcceptance({
+  leaseProvider: () => trustedPosScope?.lease,
   isAuthorized: (event) => {
     const pw = getPosWindowRef();
     return !!(pw && !pw.isDestroyed() && event && event.sender === pw.webContents);

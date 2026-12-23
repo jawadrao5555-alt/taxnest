@@ -46,8 +46,22 @@ class PosController extends Controller
         if (!$user || !$user->is_active) {
             return response()->json(['success' => false], 401);
         }
-        $branch = app(\App\Services\BranchContextService::class)->stampBranchId();
-        if (!$branch) return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
+        $context = app(\App\Services\BranchContextService::class);
+        $selection = session(\App\Services\BranchContextService::SESSION_KEY);
+        $primary = $request->header('X-NestPOS-Head-Office') === '1'
+            && $request->header('X-NestPOS-Counter-Resume') === '1'
+            && $request->header('X-NestPOS-Device-Uid', '') !== '';
+        $branch = $primary ? $context->getActiveBranchId() : $context->stampBranchId();
+        if ($primary && ($branch < 0 || ($selection !== null && (string) $selection !== (string) $branch))) {
+            return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
+        }
+        if (!$branch) {
+            if (!$primary || $selection !== null) {
+                return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
+            }
+            // The lease issuer must independently prove zero recorded branches.
+            $branch = 0;
+        }
         $response = [
             'success' => true,
             'immediate_sale_allowed' => $user->isPosAdmin() || $user->isPosCashier(),
@@ -3640,9 +3654,11 @@ class PosController extends Controller
             ($item['type'] ?? 'product') === 'product'
             && \App\Services\RecipeInventoryService::itemUsesRecipe($companyId, $item)
         ));
-        $recipeBranchId = $request->filled('offline_branch_id')
+        $officeSale = $request->attributes->has('agent_core_sale_branch_id')
+            && $request->attributes->get('agent_core_sale_branch_id') === null;
+        $recipeBranchId = $officeSale ? null : ($request->filled('offline_branch_id')
             ? (int) $request->input('offline_branch_id')
-            : app(\App\Services\BranchContextService::class)->stampBranchId();
+            : app(\App\Services\BranchContextService::class)->stampBranchId());
         $recipeStockErrors = $agentCoreInventorySale ? [] : \App\Services\RecipeInventoryService::stockErrors($companyId, $recipeItemsForStock, $recipeBranchId);
         if ($recipeStockErrors) {
             return response()->json([
@@ -3985,6 +4001,9 @@ class PosController extends Controller
         DB::beginTransaction();
         try {
             $lockedPromotionCompany = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+            if ($officeSale) {
+                \App\Services\AgentCoreHeadOffice::assertEligible($lockedPromotionCompany, auth('pos')->user());
+            }
             $quotaContext = \App\Services\ProspectiveQuotaGuard::context((int)$companyId, false);
             if ($offlineUuidColumnExists && ($replay = $this->findSaleReplay($request, (int) $companyId, $offlineUuid, true))) {
                 DB::commit();
@@ -4108,7 +4127,7 @@ class PosController extends Controller
                     // Task 1347: stampBranchId() (not the raw currentBranchId binding)
                     // — the owner's company-wide view binds NULL, and a live bill must
                     // still land on a real branch. Offline replay keeps its own branch.
-                    'branch_id' => $offlineBranchId ?: app(\App\Services\BranchContextService::class)->stampBranchId(),
+                    'branch_id' => $officeSale ? null : ($offlineBranchId ?: app(\App\Services\BranchContextService::class)->stampBranchId()),
                     'terminal_id' => $terminalId,
                     'invoice_number' => $invoiceNumber,
                     'invoice_mode' => $invoiceMode,

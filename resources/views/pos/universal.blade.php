@@ -7046,6 +7046,10 @@ function restaurantPos() {
             };
             let accepted;
             try { accepted = await bridge.acceptImmediateSale(command); } catch (_) { return false; }
+            if (accepted?.error === 'offer_refresh_required') {
+                this.showToast(this.promotionOnlineMessage, 'error');
+                return 'offer_refresh_required';
+            }
             if (!accepted || !accepted.ok || !accepted.receipt) return false;
             const receipt = accepted.receipt;
             const rec = {
@@ -12632,7 +12636,7 @@ function restaurantPos() {
                     !this.imsFee && !this.staffDiscount && !this.incomingOrderId) {
                     try {
                         const saved = await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt, true);
-                        this.showPayModal = !saved;
+                        this.showPayModal = saved !== true;
                         if (!saved) this.showToast('Check the shop PC before retrying. This bill may require online checkout.', 'error');
                         return;
                     } finally { this.submitting = false; }
@@ -12707,7 +12711,11 @@ function restaurantPos() {
                         this.submitting = false;
                         return;
                     }
-                    if (await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt)) {
+                    const localSale = await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt);
+                    if (localSale === 'offer_refresh_required') {
+                        this.submitting = false; this.showPayModal = true; return;
+                    }
+                    if (localSale) {
                         this.showPayModal = false;
                         this.submitting = false;
                         this.saveAsProvisional = false;

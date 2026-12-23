@@ -529,4 +529,42 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     assert.equal(await pos.payHeldOrderDirect(74,'cash',50),false);
     assert.equal(Object.keys(engine.snapshot().sales).length,2);
     assert.equal(attempts,0);
+
+    // A refreshed authenticated catalog can contain a new offer while the
+    // original renderer still has the full-price product in its cart.
+    const journal=engine.counterJournalRequest(scope,authority.lease_id).counter_journal;
+    const day=lastImmediate.business_date;
+    const refresh=(revision,offers)=>engine.importSnapshot({schema:'local-core.snapshot.v1',revision,scope,
+        hash:crypto.createHash('sha256').update(String(revision)).digest('hex'),payload:{
+            catalog:{products,ingredients:[{id:'ingredient-9',revision:2}],tables,counter_offers:offers},
+            recipes,stock:{'ingredient-9':40},settings:{...settings,pra_reporting_enabled:reporting,
+                counter_fence:{journal,day,closed:false,restaurant:true,requests:{}}}}});
+    refresh(2,[{product_id:6,percent:10,valid_before_ms:Date.now()+60000}]);
+    restart();
+    const previous=engine.eventStore.pending(100);
+    Object.assign(pos,{orderType:'takeaway',cart:[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,is_tax_exempt:true}],
+        promotionOnlineMessage:'Refresh offer',selectedTable:null,selectedCustomer:null,_localCoreInventoryEnabled:false,
+        lastPayTime:0,payAttemptUuid:null,showPayModal:true,bizToday:day,submitting:false,
+        confirmRecalledAdditions:()=>true,totalAmount:100,effectiveSubtotal:100,discountAmount:0,taxAmount:0,
+        cashReceived:100,hasDeliveryPortion:no,queueOfflineBill:()=>assert.fail('no fallback')});
+    const initial=JSON.parse(JSON.stringify(lastImmediate));
+    await pos.processPaymentManual('cash',false,true);
+    assert.equal(pos.cart.length,1);
+    assert.equal(pos.submitting,false);
+    assert.equal(pos.showPayModal,true);
+    assert.equal(notes.at(-1),'Refresh offer');
+    lastImmediate=initial;
+    const nextSale={...JSON.parse(JSON.stringify(lastImmediate)),scope,offline_uuid:'counter-offer-0001'};
+    assert.equal(accept(counterWindow,nextSale,true).error,'offer_refresh_required');
+    assert.equal(accept(counterWindow,{...nextSale,offline_uuid:direct.payload.sale.offline_uuid},true).receipt.local_bill_number,
+        direct.payload.receipt.local_bill_number);
+    const staleOffer=JSON.parse(JSON.stringify(desktopCalls[0]));
+    staleOffer.id='stale-offer-hold-01';
+    staleOffer.aggregate_id=staleOffer.payload.order_snapshot.order_id='stale-offer-order';
+    staleOffer.payload.order_snapshot.business_date=day;
+    if (staleOffer.payload.kot_document) staleOffer.payload.kot_document.order_id=staleOffer.aggregate_id;
+    assert.throws(()=>run(staleOffer),e=>e.code==='offer_refresh_required');
+    assert.deepEqual(engine.eventStore.pending(100),previous);
+    refresh(3,[]);
+    assert.equal(accept(counterWindow,nextSale,true).status,'accepted_local');
 });

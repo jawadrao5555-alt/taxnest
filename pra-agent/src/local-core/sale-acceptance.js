@@ -132,6 +132,14 @@ function createSaleAcceptance(options) {
                 (command.business_date && command.business_date !== fence.day))) {
                 fail('counter_frozen', 'Counter requires a current, open trading day.');
             }
+            // Never let a stale full-price cart bypass an offer. An expired
+            // snapshot still needs refresh. Replays above retain their price.
+            if (fence?.offerProducts?.length) {
+                const offers = new Set(fence.offerProducts);
+                if (items.some(line => line.type === 'product' && offers.has(String(line.item_id)))) {
+                    fail('offer_refresh_required', 'Refresh the offer online before payment.');
+                }
+            }
             const next = store.allocateLocalSaleSequence();
             const deviceFragment = crypto.createHash('sha256').update(String(scope.device_id)).digest('hex').slice(0, 8).toUpperCase();
             const receipt = {

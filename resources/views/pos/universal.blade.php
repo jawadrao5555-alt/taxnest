@@ -4964,7 +4964,7 @@ $jsEnc = function ($value, $fallback = '[]') {
 };
 @endphp
 <script src="/js/pos-phone-identity.js?v=order-customer-20261201"></script>
-<script src="/js/pos-print-attempt.js?v=20260909"></script>
+<script src="/js/pos-print-attempt.js?v=20261223"></script>
 <script src="/js/pos-deal-allocation.js?v=20261030-b02"></script>
 <script>
 // OFFLINE-FIRST BOOT (Jul 2026): server-side fingerprint of everything baked
@@ -12981,17 +12981,19 @@ function restaurantPos() {
             }
         },
 
-        async trySilentPrint(payload, _retry = true) {
+        async trySilentPrint(payload, _retry = true, singleDispatch = false) {
             // Task 779: enqueue fetch in flight = print WORK busy — tables-first
             // navigation intezar karti hai (warna fetch page-change par kat jata).
             this.printWorkInFlight++;
             try {
-                return await this._trySilentPrintInner(payload, _retry);
+                return await this._trySilentPrintInner(payload, _retry, singleDispatch);
             } finally {
                 this.printWorkInFlight--;
             }
         },
-        async _trySilentPrintInner(payload, _retry = true) {
+        async _trySilentPrintInner(payload, _retry = true, singleDispatch = false) {
+            if (singleDispatch && (!window.NestPosPrintAttempt || !payload?.print_attempt_uuid ||
+                !window.NestPosPrintAttempt.canDispatch(navigator.onLine))) return { not_dispatched: true };
             if (payload && payload.type === 'bill' && payload.print_attempt_uuid && window.NestPosPrintAttempt) {
                 if (!window.NestPosPrintAttempt.canDispatch(navigator.onLine)) {
                     const local = window.NestPosLocal && await window.NestPosLocal.printQueue.enqueue(
@@ -13006,13 +13008,20 @@ function restaurantPos() {
                 const decision = await window.NestPosPrintAttempt.run({
                     payload,
                     retryDelay: 1200,
+                    singleDispatch,
                     send: async (samePayload) => {
-                        const res = await fetch('/pos/api/print-jobs', {
+                        const send = singleDispatch ? this.fetchWithTimeout.bind(this) : fetch;
+                        const res = await send('/pos/api/print-jobs', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                             body: JSON.stringify(samePayload),
                         });
                         if (!res.ok) {
+                            if (singleDispatch) {
+                                const refusal = await res.json().catch(() => null);
+                                return res.status >= 400 && res.status < 500 && refusal?.success === false
+                                    ? { definitiveFailure: true, retryable: false } : {};
+                            }
                             // 5xx may be an upstream failure after the DB commit;
                             // only a semantic 4xx proves this attempt was rejected.
                             return res.status >= 500
@@ -13027,6 +13036,7 @@ function restaurantPos() {
                 });
                 if (decision.state === 'accepted') return decision.data;
                 if (decision.state === 'accepted_unknown') {
+                    if (singleDispatch) return { accepted_unknown: true };
                     const local = window.NestPosLocal && await window.NestPosLocal.printQueue.enqueue(
                         String(payload.transaction_id),
                         { document: payload }
@@ -13954,7 +13964,7 @@ function restaurantPos() {
                     + ((this.deliveryRiders.find(r => Number(r.id) === Number(riderId)) || {}).name || '') + '?')) return;
             this.riderAssignBusyId = bill.id;
             try {
-                const res = await fetch('{{ url('/pos/deliveries') }}/' + bill.id + '/assign', {
+                const res = await this.fetchWithTimeout('{{ url('/pos/deliveries') }}/' + bill.id + '/assign', {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                     // A rider may be pre-assigned while the bill is still
@@ -13971,14 +13981,18 @@ function restaurantPos() {
                 if (res.ok && data && data.success) {
                     this.showToast(@json(__('pos.rider_assign_ok')), 'success');
                     if (data.print_receipt) this.printAssignedDeliveryReceipt(bill);
-                    await this.loadLocalBills();
+                } else if (res.status >= 500 || !data) {
+                    this.showToast('Assignment status unknown. Check the original delivery before trying again.', 'warning');
                 } else {
-                    this.showToast((data && data.message) || @json(__('pos.rider_assign_failed')), 'error');
+                    this.showToast(data.message || @json(__('pos.rider_assign_failed')), 'error');
                 }
             } catch (e) {
-                this.showToast(window.TXT.network_error, 'error');
+                this.showToast('Assignment status unknown. Check the original delivery before trying again.', 'warning');
+            } finally {
+                this.riderAssignBusyId = null;
+                // Refresh the original assignment only. Never replay a write or a receipt on reconnect.
+                try { await this.loadLocalBills(); } catch (_) {}
             }
-            this.riderAssignBusyId = null;
         },
         // The Pending Deliveries checkbox deliberately covers BOTH finalization
         // and rider assignment. This route is the same silent-agent-first,
@@ -13991,14 +14005,16 @@ function restaurantPos() {
             const fallback = () => this._printViaIframe('print-receipt-frame', url, 'width=400,height=700');
             if (this.silentBillPrint) {
                 const printAttemptUuid = this._newPrintAttemptUuid();
-                this.trySilentPrint({ type: 'bill', transaction_id: txnId, print_attempt_uuid: printAttemptUuid }).then(ok => {
+                const reconcile = () => this.showToast('Receipt status unknown. Check the print queue and paper before reprinting.', 'warning');
+                return this.trySilentPrint({ type: 'bill', transaction_id: txnId, print_attempt_uuid: printAttemptUuid }, false, true).then(ok => {
+                    if (ok?.accepted_unknown) return reconcile();
+                    if (ok?.not_dispatched) return this.showToast('Receipt not sent. Check the connection before printing.', 'warning');
                     if (ok) {
                         this.showToast(ok.deduped ? window.TXT.bill_already_printing : window.TXT.receipt_sent_to_printer, ok.deduped ? 'info' : 'success');
                     } else {
                         fallback();
                     }
-                });
-                return;
+                }, reconcile);
             }
             fallback();
         },

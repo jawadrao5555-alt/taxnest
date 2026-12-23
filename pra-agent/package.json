@@ -18,7 +18,7 @@
     "prepublish:win": "node scripts/write-build-info.js"
   },
   "dependencies": {
-    "axios": "^1.7.7",
+    "axios": "^1.22.0",
     "electron-store": "^8.2.0",
     "qrcode": "^1.5.4",
     "ws": "^8.23.1"

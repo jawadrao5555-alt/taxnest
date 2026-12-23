@@ -2847,6 +2847,11 @@ window.addEventListener('popstate', function() {
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send KOT'"></button>
                             </template>
+                            <template x-if="order.local && order.can_repeat_line && order.can_repeat_pair && order.items?.length === order.local_revision">
+                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting"
+                                    class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
+                                    x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send KOT'"></button>
+                            </template>
                             <button @click="recallOrder(order)" class="flex-1 py-2 text-xs font-bold text-purple-600 border border-purple-300 rounded-xl hover:bg-purple-50 transition">{{ __('pos.recall') }}</button>
                             {{-- Task 1379: reprint gate — same split as the held-order
                                  menu. The KOT link can still be a FIRST ticket, so it
@@ -6917,15 +6922,15 @@ function restaurantPos() {
             this.clearCart();
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
-        async repeatCounterLine(order) {
+        async repeatCounterLine(order, quantity = 1) {
             if (this.submitting || !order.local || !order.can_repeat_line) return;
             this.submitting = true;
             try {
                 if (!await this._counterAdmission('order.hold', order.business_date)) return;
-                const reply = await window.NestPosLocal.heldOrder.repeatLine(order);
+                const reply = await window.NestPosLocal.heldOrder.repeatLine(order, quantity);
                 if (!reply?.success) throw new Error('repeat refused');
                 order.can_repeat_line = false;
-                this.showToast('Added one item. Kitchen ticket queued locally.', 'success');
+                this.showToast('Added ' + quantity + '. Kitchen ticket queued locally.', 'success');
             } catch (_) {
                 this.showToast('Check this Hold and its kitchen ticket before retrying.', 'error');
             } finally {

@@ -184,6 +184,13 @@ class AgentCoreRestaurantProjectorTest extends TestCase
             $this->assertDatabaseCount('pos_print_jobs', 1);
             $source->update([$field=>$saved]);
         }
+        foreach ([null, '2', true, -1, 0, 1.5, 3] as $key => $quantity) {
+            $invalid = $this->projectCommand('invalid-count-'.$key, 'order.line.add', 2,
+                $data + ['repeat_quantity'=>$quantity], $scope, $aggregate);
+            $this->assertSame('rejected', $invalid->status);
+            $this->assertCount(1, $items());
+            $this->assertDatabaseCount('pos_print_jobs', 1);
+        }
         $added = $this->projectCommand('additional', 'order.line.add', 2, $data, $scope, $aggregate);
         $this->assertSame('projected', $added->status, json_encode($added->result));
         $this->assertSame('rejected', $this->projectCommand('stale', 'order.line.add', 2, $data, $scope, $aggregate)->status);

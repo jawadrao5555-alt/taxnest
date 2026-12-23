@@ -1968,6 +1968,7 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
       for (const [id, order] of Object.entries(data)) {
         if (domain.canRepeatLine?.(id, currentCoreLanScope())) order.can_repeat_line = true;
         else delete order.can_repeat_line;
+        order.can_repeat_pair = !!order.can_repeat_line && domain.canRepeatLine(id, currentCoreLanScope(), 2);
       }
     }
     if (input.id != null && data && typeof data === 'object') data = data[String(input.id)] || null;

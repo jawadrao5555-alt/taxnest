@@ -174,7 +174,9 @@ class PosOfflineReplayDayCloseTest extends TestCase
 
     public static function cashierReplayScenarios(): array
     {
-        return ['multi-unit branch inclusive'=>[false,false,true,false,true,2],
+        return ['pair head office inclusive'=>[false,false,true,true,true,1,2],
+            'pair branch exempt'=>[false,false,true,false,false,1,2],
+            'multi-unit branch inclusive'=>[false,false,true,false,true,2],
             'multi-unit head office exempt'=>[false,false,true,true,false,2],
             'head office repeat inclusive'=>[false,false,true,true,true],
             'head office repeat exempt'=>[false,false,true,true],
@@ -185,7 +187,7 @@ class PosOfflineReplayDayCloseTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('cashierReplayScenarios')]
-    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict, bool $delivery = false, bool $repeat = false, bool $office = false, bool $inclusiveRepeat = false, int $initial = 1): void
+    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict, bool $delivery = false, bool $repeat = false, bool $office = false, bool $inclusiveRepeat = false, int $initial = 1, int $extra = 1): void
     {
         Http::preventStrayRequests();
         $company = $this->company();
@@ -207,7 +209,7 @@ class PosOfflineReplayDayCloseTest extends TestCase
         $lease = $leases->issue($company, $owner, $branch ?? 0, 'counter');
         $process = new \Symfony\Component\Process\Process(['node', 'tests/Fixtures/counter-inclusive-replay.cjs'], base_path());
         $process->setInput(json_encode([
-            'initial'=>$initial, 'repeat'=>$repeat, 'inclusiveRepeat'=>$inclusiveRepeat, 'lease' => $lease, 'day' => PosBusinessDay::current($company->id),
+            'extra'=>$extra, 'initial'=>$initial, 'repeat'=>$repeat, 'inclusiveRepeat'=>$inclusiveRepeat, 'lease' => $lease, 'day' => PosBusinessDay::current($company->id),
             'customer' => $delivery ? \App\Models\PosCustomer::create(['company_id'=>$company->id,'name'=>'Sample',
                 'phone'=>'03000000000','address'=>'Test street','is_active'=>true])->toArray() : null,
             'products' => array_map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => (float) $p->price,
@@ -276,15 +278,15 @@ class PosOfflineReplayDayCloseTest extends TestCase
                 }
                 $this->assertSame($wire[6]['payload']['data']['sale_snapshot']['offline_uuid'], $txn->offline_uuid);
                 $this->assertSame($txn->id, DB::table('restaurant_orders')->sole()->pos_transaction_id);
-                $this->assertSame(($initial + 2) * ($inclusiveRepeat ? 151.0 : 150.0), (float) $txn->total_amount);
-                $this->assertSame(($initial + 2) * ($inclusiveRepeat ? 151.0 : 150.0), (float) DB::table('pos_payments')->sole()->amount);
+                $this->assertSame(($initial + $extra + 1) * ($inclusiveRepeat ? 151.0 : 150.0), (float) $txn->total_amount);
+                $this->assertSame(($initial + $extra + 1) * ($inclusiveRepeat ? 151.0 : 150.0), (float) DB::table('pos_payments')->sole()->amount);
                 $this->assertSame(3, DB::table('restaurant_order_items')->whereNotNull('kot_printed_at')->count());
                 $this->assertSame(3, DB::table('pos_print_jobs')->where('type','kot')->count());
-                $this->assertSame($inclusiveRepeat ? ($initial === 2 ? 83.31 : 62.48) : 0.0, (float) $txn->tax_amount);
-                $this->assertSame($inclusiveRepeat ? ($initial === 2 ? 520.69 : 390.52) : ($initial + 2) * 150.0, (float) $txn->subtotal);
-                $this->assertSame($inclusiveRepeat ? 20.0 : 18.0 - $initial, (float) DB::table('inventory_stocks')->where('product_id',$exempt->id)->value('quantity'));
-                $this->assertSame($inclusiveRepeat ? 18.0 - $initial : 20.0, (float) DB::table('inventory_stocks')->where('product_id',$taxable->id)->value('quantity'));
-                $this->assertSame([$initial, 1, 1], DB::table('restaurant_order_items')->orderBy('id')
+                $this->assertSame($inclusiveRepeat ? ($initial + $extra === 3 ? 83.31 : 62.48) : 0.0, (float) $txn->tax_amount);
+                $this->assertSame($inclusiveRepeat ? ($initial + $extra === 3 ? 520.69 : 390.52) : ($initial + $extra + 1) * 150.0, (float) $txn->subtotal);
+                $this->assertSame($inclusiveRepeat ? 20.0 : 19.0 - $initial - $extra, (float) DB::table('inventory_stocks')->where('product_id',$exempt->id)->value('quantity'));
+                $this->assertSame($inclusiveRepeat ? 19.0 - $initial - $extra : 20.0, (float) DB::table('inventory_stocks')->where('product_id',$taxable->id)->value('quantity'));
+                $this->assertSame([$initial, $extra, 1], DB::table('restaurant_order_items')->orderBy('id')
                     ->pluck('quantity')->map(fn ($qty) => (int) $qty)->all());
                 continue;
             }

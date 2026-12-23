@@ -377,7 +377,7 @@ class LocalCoreDomain {
         });
     }
 
-    canRepeatLine(id, scope) {
+    canRepeatLine(id, scope, quantity = 1) {
         const order = this.state.orders[id];
         if (!order || order.status !== 'open' || this.state.revisions[id] !== order.lines?.length || this.holdRejected(id) ||
             !this.state.settings.counter_fence?.restaurant || !order.lines?.length ||
@@ -386,7 +386,7 @@ class LocalCoreDomain {
             this.eventStore.readOnly || this.eventStore.storageFull) return false;
         try {
             const command = {scope, type:'order.line.add', aggregate_id:id, expected_revision:this.state.revisions[id],
-                at_ms:this.now(), payload:{business_date:order.business_date, repeat_line_id:order.lines[0].line_id}};
+                at_ms:this.now(), payload:{business_date:order.business_date, repeat_line_id:order.lines[0].line_id, repeat_quantity:quantity}};
             this._authorize(command);
             this._project({...this.state, orders:{[id]:clone(order)}, stock:clone(this.state.stock),
                 print_queue:{...this.state.print_queue}},command);
@@ -862,7 +862,8 @@ class LocalCoreDomain {
             const revision = c.expected_revision;
             // Revision counts tickets, not units on the first ticket.
             const initial = line?.quantity;
-            const units = initial + revision - 1;
+            const count = p.repeat_quantity === undefined ? 1 : p.repeat_quantity;
+            const units = order.lines.reduce((sum, row) => sum + row.quantity, 0);
             const last = s.print_queue[order.addition_job_id || order.kot_job_id];
             const fence = s.settings?.counter_fence;
             const product = findEntity('products', line?.product_id);
@@ -877,8 +878,8 @@ class LocalCoreDomain {
                 s.settings.session_identity?.user_id !== c.scope.user_id || order.reconciliation_required ||
                 revision < 1 || revision >= 200 || order.lines?.length !== revision || !line || !line.line_id ||
                 last?.status !== 'completed' || last.document?.lines?.[0]?.line_id !== order.lines[revision-1].line_id ||
-                order.lines.slice(1).some(l => l.product_id !== line.product_id || l.quantity !== 1 || l.unit_price_cents !== price) ||
-                line.line_id !== p.repeat_line_id || !Number.isSafeInteger(initial) || initial < 1 || units >= 200 ||
+                order.lines.slice(1).some(l => l.product_id !== line.product_id || ![1,2].includes(l.quantity) || l.unit_price_cents !== price) ||
+                line.line_id !== p.repeat_line_id || !Number.isSafeInteger(initial) || initial < 1 || ![1,2].includes(count) || units + count > 200 ||
                 prior?.document?.lines?.[0]?.quantity !== initial || line.item_type !== 'product' ||
                 !['takeaway','dine_in'].includes(order.order_type) || line.skip_kitchen || line.deal_snapshot.length ||
                 line.promotion_quote || line.promotion_snapshot || line.item_discount?.amount_cents ||
@@ -889,7 +890,7 @@ class LocalCoreDomain {
                 typeof facts?.exempt !== 'boolean' || !!facts.inclusive !== inclusive ||
                 (inclusive && (facts.menu_rate_basis_points ?? basis) !== basis) ||
                 (!inclusive && !facts.exempt && basis !== 0) ||
-                !Number.isSafeInteger(price*(units+1)) || !Number.isSafeInteger(price*(units+1)*basis) ||
+                !Number.isSafeInteger(price*(units+count)) || !Number.isSafeInteger(price*(units+count)*basis) ||
                 (order.totals.tax_cents || 0) !== taxAt(units) ||
                 order.totals.subtotal_cents !== price*units || order.totals.total_cents !== price*units ||
                 prior?.status !== 'completed' || prior.document?.lines?.length !== 1 ||
@@ -898,22 +899,22 @@ class LocalCoreDomain {
             }
             const ticket = 'extra-' + crypto.createHash('sha256').update(c.aggregate_id+'|'+(revision+1)).digest('hex').slice(0,32);
             if (ticket === line.line_id || s.print_queue[KOT_JOB_PREFIX+ticket]) fail('already_exists','Addition already exists');
-            const addition = {...clone(line),line_id:ticket,line_uid:ticket,quantity:1};
+            const addition = {...clone(line),line_id:ticket,line_uid:ticket,quantity:count};
             for (const field of ['line_subtotal_cents','net_line_cents']) {
                 if (field in line) {
                     if (line[field] !== price*initial) fail('repeat_unavailable','Check the original menu total.');
-                    addition[field] = price;
+                    addition[field] = price * count;
                 }
             }
             const document = {...clone(prior.document),order_id:ticket,
-                order_label:'ADD +1 '+(prior.document.order_label || c.aggregate_id),
-                lines:[{...clone(prior.document.lines[0]),line_id:ticket,quantity:1}]};
+                order_label:'ADD +'+count+' '+(prior.document.order_label || c.aggregate_id),
+                lines:[{...clone(prior.document.lines[0]),line_id:ticket,quantity:count}]};
             // Run normal catalog, recipe, availability and print validation
             // inside this one projection. No second Hold, event or bill.
             const scratch = {...s,orders:{},tables:{}};
             const delta = this._project(scratch, {...c,type:'order.hold',aggregate_id:ticket,
                 payload:{order_snapshot:{order_id:ticket,order_type:'takeaway',business_date:order.business_date,
-                    lines:[addition],totals:{...order.totals,subtotal_cents:price,total_cents:price,gross_subtotal_cents:price,tax_cents:taxAt(1)}},kot_document:document}});
+                    lines:[addition],totals:{...order.totals,subtotal_cents:price*count,total_cents:price*count,gross_subtotal_cents:price*count,tax_cents:taxAt(count)}},kot_document:document}});
             s.print_queue[delta.kot_job_id].parent_order_id = c.aggregate_id;
             s.print_queue[delta.kot_job_id].parent_revision = revision + 1;
             order.lines.push(delta.lines[0]);
@@ -923,9 +924,9 @@ class LocalCoreDomain {
                 else order.reserved_consumptions.push(part);
             }
             for (const key of ['subtotal_cents','gross_subtotal_cents','total_cents']) {
-                if (order.totals[key] != null) order.totals[key] += price;
+                if (order.totals[key] != null) order.totals[key] += price * count;
             }
-            order.totals.tax_cents = taxAt(units+1);
+            order.totals.tax_cents = taxAt(units+count);
             order.addition_job_id = delta.kot_job_id;
             return order;
         }

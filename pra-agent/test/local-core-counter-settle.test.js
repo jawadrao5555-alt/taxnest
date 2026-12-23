@@ -267,6 +267,11 @@ for (const rejected of [false, true]) require('node:test')(rejected
             blade.indexOf('async _counterAdmission(')) + '})',ctx);
         const card = read();
         const ui={_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}};
+        assert.equal(d.canRepeatLine(id,scope,2),true);
+        // A card from an older Agent cannot authorize a pair.
+        await handler.repeatCounterLine.call(ui,card,2);
+        assert.equal(commands.length,0);
+        assert.equal(d.snapshot().revisions[id],1);
         await handler.repeatCounterLine.call(ui,card);
         assert.equal(d.snapshot().revisions[id],2);
         assert.equal(d.snapshot().stock['ingredient-9'],1);
@@ -293,6 +298,14 @@ for (const rejected of [false, true]) require('node:test')(rejected
         const secondCard=read();
         assert.equal(secondCard.total_amount,200);
         assert.equal(secondCard.can_repeat_line,true);
+        assert.equal(d.canRepeatLine(id,scope,2),false); // just one ingredient left
+        for (const quantity of [2,3,null,'2',0,-1,1.5]) {
+            assert.throws(()=>d.execute({...commands[0],id:'invalid-'+quantity,expected_revision:2,
+                payload:{...commands[0].payload,repeat_quantity:quantity}}));
+        }
+        assert.equal(d.snapshot().stock['ingredient-9'],1);
+        assert.equal(d.snapshot().revisions[id],2);
+        assert.equal(d.localPrintJobs().length,0);
         const firstEdit=d.eventStore.pending(20).find(e=>e.payload.command_type==='order.line.add');
         d.eventStore.markSent([firstEdit.id]);
         await handler.repeatCounterLine.call(ui,secondCard);

@@ -63,7 +63,7 @@ final class AgentCoreRestaurantProjector
         if ($command === 'order.line.add' && $this->branchId($event) === 0
             && (!$company->restaurant_mode || ($scope['branch_id'] ?? null) !== '0'
                 || !is_string($data['repeat_line_id'] ?? null) || $data['repeat_line_id'] === ''
-                || array_diff(array_keys($data), ['business_date', 'repeat_line_id']))) {
+                || array_diff(array_keys($data), ['business_date', 'repeat_line_id', 'repeat_quantity']))) {
             return $this->reject($event, 'repeat_conflict', 'Head office may repeat only the original kitchen item.');
         }
         $nextRevision = $this->nextRevision($company, $event, $aggregate, $scope);
@@ -413,7 +413,7 @@ final class AgentCoreRestaurantProjector
         });
     }
 
-    /** Repeat one original unit. Never take a client price, recipe or order replacement. */
+    /** Repeat one or two original units. Never take a client price, recipe or order replacement. */
     private function repeatLine(Company $company, AgentCoreEvent $event, array $data, array $scope, string $aggregate): AgentCoreProjectionOutcome
     {
         return DB::transaction(function () use ($company, $event, $data, $scope, $aggregate) {
@@ -430,7 +430,17 @@ final class AgentCoreRestaurantProjector
             if (!is_int($initial) || $initial < 1 || $initial >= 200 || !is_int($revision) || $revision < 1 || $revision >= 200) {
                 return $this->reject($event, 'repeat_conflict', 'Reconcile the original quantity.');
             }
-            $units = $initial + $revision - 1;
+            $count = array_key_exists('repeat_quantity', $data) ? $data['repeat_quantity'] : 1;
+            if (!in_array($count, [1, 2], true)) {
+                return $this->reject($event, 'repeat_conflict', 'Check the requested addition.');
+            }
+            $units = $initial;
+            foreach (array_slice($snapshot['lines'], 1) as $addition) {
+                if (!in_array($addition['quantity'] ?? null, [1, 2], true)) {
+                    return $this->reject($event, 'repeat_conflict', 'Check the previous kitchen quantity.');
+                }
+                $units += $addition['quantity'];
+            }
             $facts = $line['tax_snapshot'] ?? [];
             $basis = $facts['rate_basis_points'] ?? null;
             $inclusive = ($snapshot['totals']['tax_inclusive'] ?? false) === true;
@@ -438,7 +448,7 @@ final class AgentCoreRestaurantProjector
             $actor = $this->scopeUser($company, $scope);
             if (!$actor || ($branch === 0 && ($event->event_scope['branch_id'] ?? null) !== '0') || empty($event->event_scope['_lease_id']) ||
                 ($meta['held_by'] ?? null) !== $actor || ($meta['device_uid'] ?? null) !== $event->device_uid ||
-                $units >= 200 ||
+                $units + $count > 200 ||
                 ($event->payload['aggregate_revision'] ?? null) !== $revision + 1 ||
                 !in_array($order->status, self::OPEN, true) || !in_array($order->order_type, ['takeaway','dine_in'], true) ||
                 $order->order_type !== ($snapshot['order_type'] ?? null) ||
@@ -485,21 +495,21 @@ final class AgentCoreRestaurantProjector
             // kitchen instruction or replaced item from any previous batch.
             foreach ($old->slice(1) as $index => $prior) {
                 $expected = $snapshot['lines'][$index]['line_id'] ?? '';
-                if (!$prior->kot_printed_at || $prior->skip_kitchen || $prior->quantity != 1 ||
+                if (!$prior->kot_printed_at || $prior->skip_kitchen || $prior->quantity != $snapshot['lines'][$index]['quantity'] ||
                     $prior->item_type !== 'product' || $prior->item_id != $old->first()->item_id ||
                     $prior->special_notes !== $old->first()->special_notes ||
-                    round($prior->unit_price * 100) != $price || round($prior->subtotal * 100) != $price ||
+                    round($prior->unit_price * 100) != $price || round($prior->subtotal * 100) != $price * $prior->quantity ||
                     $this->mappedLineId($company, $event, $aggregate, $expected) !== (int) $prior->id) {
                     return $this->reject($event, 'repeat_conflict', 'Reconcile the previous addition before another kitchen ticket.');
                 }
             }
             $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|'.($revision + 1)), 0, 32);
             $line['line_id'] = $line['line_uid'] = $ticket;
-            $line['quantity'] = 1;
+            $line['quantity'] = $count;
             foreach (['line_subtotal_cents', 'net_line_cents'] as $key) {
                 if (isset($line[$key])) {
                     if ($line[$key] !== $price * $initial) return $this->reject($event, 'repeat_conflict', 'Check the original menu amount.');
-                    $line[$key] = $price;
+                    $line[$key] = $price * $count;
                 }
             }
             $added = $this->addLine($company, $event, $line, $scope, $aggregate);
@@ -513,9 +523,9 @@ final class AgentCoreRestaurantProjector
                 ['parent' => $aggregate, 'device_uid' => $event->device_uid]);
             $snapshot['lines'][] = $line;
             foreach (['subtotal_cents','gross_subtotal_cents','total_cents'] as $key) {
-                if (isset($snapshot['totals'][$key])) $snapshot['totals'][$key] += $price;
+                if (isset($snapshot['totals'][$key])) $snapshot['totals'][$key] += $price * $count;
             }
-            $snapshot['totals']['tax_cents'] = $taxAt($units + 1);
+            $snapshot['totals']['tax_cents'] = $taxAt($units + $count);
             if ($inclusive) $order->update(['tax_amount' => $snapshot['totals']['tax_cents'] / 100]);
             $meta['amended_snapshot'] = $snapshot;
             $meta['aggregate_revision'] = $revision + 1;

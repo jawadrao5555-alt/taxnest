@@ -5,7 +5,7 @@ const fs=require('node:fs'), vm=require('node:vm'), crypto=require('node:crypto'
 const assert=require('node:assert/strict');
 const {LocalCoreDomain}=require('../../pra-agent/src/local-core/domain');
 const {CloudSyncClient}=require('../../pra-agent/src/local-core/cloud-sync');
-const {initial=1,lease,products,day,customer,repeat,inclusiveRepeat}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {initial=1,extra=1,lease,products,day,customer,repeat,inclusiveRepeat}=JSON.parse(fs.readFileSync(0,'utf8'));
 const {scope}=lease;
 const dataDir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'pos-replay-'));
 const options={dataDir,encryptionKey:crypto.randomBytes(32),authorityScope:scope,
@@ -58,36 +58,38 @@ async function replay(){
     const id=held.order.id;
     if (!customer) {
         const api=ctx.window.NestPosLocal;
-        const read=()=>api.offlineHeld.rowFromProjection({...domain.snapshot().orders[id],can_repeat_line:domain.canRepeatLine(id,scope)},
+        const read=()=>api.offlineHeld.rowFromProjection({...domain.snapshot().orders[id],can_repeat_line:domain.canRepeatLine(id,scope),can_repeat_pair:domain.canRepeatLine(id,scope,2)},
             {revision:domain.snapshot().revisions[id]});
         if (repeat) {
             await drain();
             assert.equal(domain.canRepeatLine(id,scope),true);
             const handler=vm.runInNewContext('({'+method('repeatCounterLine')+'})',ctx);
-            await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read());
+            await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read(),extra);
             assert.equal(domain.snapshot().revisions[id],2);
+            assert.equal(domain.snapshot().orders[id].lines[1].quantity,extra);
             domain.close();
             domain=new LocalCoreDomain(options);
             await drain();
             assert.equal(slips.length,2);
+            assert.ok(slips[1].includes('ADD +'+extra));
             await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read());
             assert.equal(domain.snapshot().revisions[id],3);
             await drain();
             assert.equal(slips.length,3);
         }
-        const amount=repeat?(initial+2)*(inclusiveRepeat?151:150):270;
+        const amount=repeat?(initial+extra+1)*(inclusiveRepeat?151:150):270;
         if (repeat) {
-            assert.deepEqual(read().items.map(row=>Number(row.quantity)),[initial,1,1]);
-            assert.deepEqual(Object.values(domain.snapshot().print_queue).map(job=>job.document.lines[0].quantity),[initial,1,1]);
+            assert.deepEqual(read().items.map(row=>Number(row.quantity)),[initial,extra,1]);
+            assert.deepEqual(Object.values(domain.snapshot().print_queue).map(job=>job.document.lines[0].quantity),[initial,extra,1]);
         }
         const sale=pos.localHeldSaleSnapshot(id,read(),'cash',amount,crypto.randomUUID(),'takeaway',amount);
         sale.counter_reporting=false;
-        assert.equal(sale.totals.tax_amount,inclusiveRepeat?(initial===2?83.31:62.48):repeat?0:18.62);
-        const paid=await api.heldOrder.settleWithSale(id,sale,{business_date:day,total_cents:amount*100,tax_cents:inclusiveRepeat?(initial===2?8331:6248):repeat?0:1862,
+        assert.equal(sale.totals.tax_amount,inclusiveRepeat?(initial+extra===3?83.31:62.48):repeat?0:18.62);
+        const paid=await api.heldOrder.settleWithSale(id,sale,{business_date:day,total_cents:amount*100,tax_cents:inclusiveRepeat?(initial+extra===3?8331:6248):repeat?0:1862,
             discount_cents:repeat?0:3000,payment:{method:'cash',cash_received:amount,terminal_id:null}},repeat?3:1);
         assert.ok(paid.success);
     } else assert.equal(domain.snapshot().orders[id].delivery_handoff,"cloud_collection_v1");
-    for(const p of products) assert.equal(domain.snapshot().stock[p.id],repeat?(p.is_tax_exempt!==inclusiveRepeat?18-initial:20):19);
+    for(const p of products) assert.equal(domain.snapshot().stock[p.id],repeat?(p.is_tax_exempt!==inclusiveRepeat?19-initial-extra:20):19);
     assert.equal(Object.keys(domain.snapshot().print_queue).length,repeat?3:1);
     let events;
     const sync=new CloudSyncClient({store:domain.eventStore,deviceUid:scope.device_id,

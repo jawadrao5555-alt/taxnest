@@ -1008,6 +1008,10 @@ final class AgentCoreRestaurantProjector
     private function nextRevision(Company $company, AgentCoreEvent $event, string $aggregate, array $scope): int
     {
         $prior = AgentCoreEvent::where('company_id', $company->id)->where('device_uid', $event->device_uid)->where('id', '!=', $event->id)
+            // Receipt alone does not mean a signed amendment reached the
+            // order. Never advance stock, kitchen lines or a payment over a
+            // missing projection. Preserve the legacy unsigned sequence.
+            ->when(!empty($event->event_scope['_lease_id']), fn ($q) => $q->where('projection_status', 'projected'))
             ->get(['payload', 'event_scope']);
         $seen = [];
         foreach ($prior as $row) {

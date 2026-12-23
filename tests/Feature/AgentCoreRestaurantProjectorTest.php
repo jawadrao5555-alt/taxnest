@@ -135,6 +135,30 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertSame('kot_unavailable', $requested->result['code']);
     }
 
+    public function test_signed_recalled_delta_cannot_skip_a_blocked_prior_edit_or_replay_a_printed_line(): void
+    {
+        $scope = ['company_id' => '1', 'branch_id' => '3', 'user_id' => '10', '_lease_id' => 12];
+        $order = 'recalled-branch-3';
+        $opened = $this->projectCommand('first', 'order.open', 1, [
+            'business_date' => '2026-10-06',
+            'lines' => [['line_id' => 501, 'item_type' => 'product', 'item_id' => 50, 'quantity' => 2]],
+        ], $scope, $order);
+        $id = $opened->result['order_id'];
+        $original = DB::table('restaurant_order_items')->where('order_id', $id)->first();
+        DB::table('restaurant_order_items')->where('id', $original->id)->update(['kot_printed_at' => now()]);
+        $line = ['line_id' => 'extra', 'product_id' => 50, 'name' => 'Burger', 'quantity' => 1,
+            'unit_price_cents' => 500, 'tax_snapshot' => [], 'recipe_snapshot' => []];
+        $this->assertSame('projected', $this->projectCommand('second', 'order.line.add', 2, $line, $scope, $order)->status);
+        $this->assertSame(1, DB::table('restaurant_order_items')->where('order_id', $id)->whereNull('kot_printed_at')->count());
+        $this->assertSame('already_exists', $this->projectCommand('repeat', 'order.line.add', 3, $line, $scope, $order)->result['code']);
+        AgentCoreEvent::where('event_id', 'repeat')->update(['projection_status' => 'reconciliation-required']);
+        $late = $this->projectCommand('late', 'order.line.add', 4, ['line_id' => 'another'] + $line, $scope, $order);
+        $this->assertSame('retryable', $late->status);
+        $this->assertSame('aggregate-revision:counter:'.$order.':3', $late->dependency);
+        $this->assertSame(2, DB::table('restaurant_order_items')->where('order_id', $id)->count());
+        $this->assertSame(1, DB::table('restaurant_order_items')->where('order_id', $id)->whereNotNull('kot_printed_at')->count());
+    }
+
     public function test_node_shaped_string_aggregate_maps_across_delta_revisions(): void
     {
         $aggregate = 'order-local-01HZX9QK';

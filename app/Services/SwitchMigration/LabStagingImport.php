@@ -75,7 +75,7 @@ final class LabStagingImport
                 $previous = DB::table('switch_lab_batches')->where(['scope_id' => $scope->id, 'approval_digest' => $digest])
                     ->lockForUpdate()->value('summary');
                 if ($previous !== null) {
-                    return [...array_diff_key(json_decode($previous, true, flags: JSON_THROW_ON_ERROR), ['authorized_actor_user_id' => true]), 'status' => 'already_applied'];
+                    return [...array_diff_key(json_decode($previous, true, flags: JSON_THROW_ON_ERROR), ['authorized_actor_user_id' => true, 'catalogue_digest' => true]), 'status' => 'already_applied'];
                 }
             }
 
@@ -151,9 +151,13 @@ final class LabStagingImport
 
             $scopeId = $scope->id ?? DB::table('switch_lab_scopes')->insertGetId($scopeFilter);
             $summary['status'] = 'staged';
+            $binding = [];
+            if ($dataset === 'tests' && $actorId && $expectedCount === 1 && $counts['insert'] === 1) {
+                $binding['catalogue_digest'] = $this->key(['inactive-test-v1', $company, $branch, $actorId, $digest, $plan[0][2]]);
+            }
             $batch = DB::table('switch_lab_batches')->insertGetId([
                 'scope_id' => $scopeId, 'dataset' => $dataset, 'authorization_reference' => $authorization,
-                'approval_digest' => $digest, 'summary' => json_encode($summary + ['authorized_actor_user_id' => $actorId], JSON_THROW_ON_ERROR), 'created_at' => now(),
+                'approval_digest' => $digest, 'summary' => json_encode($summary + $binding + ['authorized_actor_user_id' => $actorId], JSON_THROW_ON_ERROR), 'created_at' => now(),
             ]);
             foreach ($plan as [$recordKey, $businessKey, $record, $old]) {
                 $data = ['batch_id' => $batch, 'business_key' => $businessKey,
@@ -170,6 +174,64 @@ final class LabStagingImport
 
             return $summary;
         }, 3);
+    }
+
+    public function rehearseCatalogue(int $company, int $branch, string $digest): string
+    {
+        $actor = auth('health')->user();
+        abort_unless(app()->environment(['testing', 'local']) && config('switch.lab_rehearsal_browser') === true
+            && $actor && (int) $actor->company_id === $company && \App\Services\HealthAccessService::isOwner($actor), 403);
+
+        return DB::transaction(function () use ($actor, $company, $branch, $digest) {
+            $this->validateScope($company, $branch);
+            $this->checkCatalogue(DB::table('branches')->where(['id' => $branch, 'company_id' => $company, 'is_active' => true])
+                ->lockForUpdate()->first() !== null);
+            $batch = DB::table('switch_lab_batches')->where(['approval_digest' => $digest, 'dataset' => 'tests'])
+                ->lockForUpdate()->sole();
+            $scope = DB::table('switch_lab_scopes')->where(['id' => $batch->scope_id, 'company_id' => $company,
+                'branch_id' => $branch])->lockForUpdate()->sole();
+            $summary = json_decode($batch->summary, true, flags: JSON_THROW_ON_ERROR);
+            $this->checkCatalogue(($summary['authorized_actor_user_id'] ?? null) === $actor->id
+                && isset($summary['catalogue_digest']) && hash_equals($batch->approval_digest, $digest));
+            $record = $this->records($scope->id, 'tests')->where('batch_id', $batch->id)->lockForUpdate()->sole();
+            $row = $this->decode($record->payload);
+            $proof = $this->key(['inactive-test-v1', $company, $branch, $actor->id, $digest, $row]);
+            $this->checkCatalogue(hash_equals($summary['catalogue_digest'], $proof)
+                && hash_equals($record->source_key, $this->key(['record', $row['source_id']]))
+                && hash_equals($record->business_key, $this->key(['business', mb_strtolower($row['test_code'])]))
+                && preg_match('/\A[A-Z0-9][A-Z0-9._-]{0,31}\z/', $row['test_code']) === 1
+                && trim($row['name']) !== '' && mb_strlen($row['name']) <= 120 && (int) $row['amount_paisa'] <= 9999999999);
+            $tests = DB::table('health_lab_tests')->where('company_id', $company)->where('code', $row['test_code']);
+            $receipt = DB::table('switch_catalogue_receipts')->where('batch_id', $batch->id)->lockForUpdate()->first();
+            if ($receipt) {
+                $this->checkCatalogue(hash_equals($receipt->catalogue_digest, $proof) && $receipt->record_id == $record->id);
+                $status = 'catalogue_replayed';
+                $testId = $receipt->test_id;
+            } else {
+                $this->checkCatalogue((clone $tests)->lockForUpdate()->first() === null);
+                $testId = \App\Models\HealthLabTest::create([
+                    'company_id' => $company, 'code' => $row['test_code'], 'name' => $row['name'],
+                    'price_paisa' => (int) $row['amount_paisa'], 'is_active' => false,
+                ])->id;
+                DB::table('switch_catalogue_receipts')->insert([
+                    'company_id' => $company, 'branch_id' => $branch, 'actor_id' => $actor->id,
+                    'batch_id' => $batch->id, 'record_id' => $record->id, 'test_id' => $testId,
+                    'approval_digest' => $digest, 'catalogue_digest' => $proof, 'created_at' => now(),
+                ]);
+                $status = 'catalogue_created';
+            }
+            $saved = $tests->where('id', $testId)->lockForUpdate()->sole();
+            $this->checkCatalogue(! $saved->is_active && $saved->name === $row['name']
+                && $saved->code === $row['test_code'] && (string) $saved->price_paisa === $row['amount_paisa']);
+            return $status;
+        }, 3);
+    }
+
+    private function checkCatalogue(bool $ok): void
+    {
+        if (! $ok) {
+            throw new InvalidArgumentException('Review the exact staged reference and native catalogue before continuing.');
+        }
     }
 
     private function reviewPatientMrns(int $company, array $rows): array

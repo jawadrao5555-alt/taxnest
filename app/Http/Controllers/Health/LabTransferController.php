@@ -24,6 +24,7 @@ final class LabTransferController extends HealthPanelController
     public function submit(Request $request, LabStagingImport $staging)
     {
         $this->authorizeRehearsal();
+        $request->session()->forget('lab_catalogue_pending');
         $validator = Validator::make($request->all(), [
             'action' => ['required', Rule::in(['preview', 'apply', 'reconcile'])],
             'branch' => ['required', 'integer', 'min:1'],
@@ -82,6 +83,13 @@ final class LabTransferController extends HealthPanelController
                 $request->session()->put($previewKey, $result['approval_digest']);
             } elseif ($apply && $result['status'] !== 'blocked') {
                 $request->session()->forget($previewKey);
+                if ($input['dataset'] === 'tests' && $result['planned']['insert'] === 1 && $result['source_records'] === 1) {
+                    $result['intent'] = (string) \Illuminate\Support\Str::uuid();
+                    $request->session()->put('lab_catalogue_pending', [
+                        'intent' => $result['intent'], 'branch' => $branch, 'digest' => $result['approval_digest'],
+                        'company' => $company, 'actor' => $this->user()->id,
+                    ]);
+                }
             }
         } catch (InvalidArgumentException $exception) {
             return $this->screen(error: $exception->getMessage(), status: 422);
@@ -90,6 +98,23 @@ final class LabTransferController extends HealthPanelController
         }
 
         return $this->screen(result: $result, status: $result['status'] === 'blocked' ? 422 : 200);
+    }
+
+    public function catalogue(Request $request, LabStagingImport $staging)
+    {
+        $this->authorizeRehearsal();
+        $pending = $request->session()->get('lab_catalogue_pending');
+        abort_unless($pending && $pending['company'] === (int) $this->company()->id
+            && $pending['actor'] === $this->user()->id && $pending['intent'] === $request->input('intent')
+            && $request->boolean('confirm_inactive'), 403);
+        $this->requireBranch($pending['branch']);
+        try {
+            $status = $staging->rehearseCatalogue($pending['company'], $pending['branch'], $pending['digest']);
+        } catch (Throwable) {
+            return $this->screen(error: 'Check the staged revision, ownership and native catalogue. No new test saved.', status: 422);
+        }
+
+        return $this->screen(result: ['status' => $status]);
     }
 
     private function authorizeRehearsal(): void

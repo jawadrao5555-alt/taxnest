@@ -139,4 +139,74 @@ final class Enterprise360NativePraMonitorPreviewTest extends TestCase
 
         return json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
     }
+
+    public function test_one_saved_day_requires_both_owners_and_revocation_preserves_native_history(): void
+    {
+        $source = $this->company('Source');
+        $viewer = $this->company('Viewer');
+        $owner = $this->user($source);
+        $reader = $this->user($viewer);
+        $other = $this->user($viewer);
+        $this->report($source, '42.03');
+        $this->report($viewer, '990.00');
+        $links = app(\App\Services\Enterprise360\OwnerMonitorLink::class);
+        $this->actingAs($owner);
+        $id = $links->invite($viewer->id, $reader->id, self::BUSINESS_DATE, now()->addHour());
+        $this->denied(fn () => $links->accept($id));
+        $this->actingAs($other);
+        $this->denied(fn () => $links->accept($id));
+        $this->denied(fn () => $links->revoke($id));
+        $this->actingAs($reader);
+        $this->denied(fn () => $links->read($id));
+        $links->accept($id);
+        $links->accept($id);
+        $result = $links->read($id);
+        self::assertSame('4203', $result['net_paisa']);
+        self::assertSame([$source->id], array_column($result['installations'], 'installation_id'));
+        self::assertSame('99000', $this->preview($reader)['net_paisa']);
+        $owner->update(['is_active' => false]);
+        $this->denied(fn () => $links->read($id));
+        $this->actingAs($reader);
+        $links->revoke($id);
+        $owner->update(['is_active' => true]);
+        $this->actingAs($owner);
+        $links->revoke($id);
+        $this->actingAs($reader);
+        $this->denied(fn () => $links->read($id));
+        $this->denied(fn () => $links->accept($id));
+        $this->assertDatabaseHas('enterprise_monitor_links', ['id' => $id, 'revoked_by' => $reader->id]);
+        $this->assertDatabaseCount('pos_day_close_reports', 2);
+    }
+
+    public function test_link_rechecks_branch_coverage_scope_and_exact_expiry(): void
+    {
+        $source = $this->company('Source');
+        $viewer = $this->company('Viewer');
+        $owner = $this->user($source);
+        $reader = $this->user($viewer);
+        $this->report($source, '0.00');
+        $links = app(\App\Services\Enterprise360\OwnerMonitorLink::class);
+        $this->actingAs($owner);
+        $this->denied(fn () => $links->invite($source->id, $reader->id, self::BUSINESS_DATE, now()->addHour()));
+        $expires = now()->addHour();
+        $id = $links->invite($viewer->id, $reader->id, self::BUSINESS_DATE, $expires);
+        $this->actingAs($reader);
+        $links->accept($id);
+        self::assertSame('0', $links->read($id)['net_paisa']);
+        Branch::create(['company_id' => $source->id, 'name' => 'Synthetic outlet', 'code' => 'QA']);
+        self::assertNull($links->read($id)['net_paisa']);
+        $this->travelTo($expires);
+        $this->denied(fn () => $links->read($id));
+        $this->denied(fn () => $links->accept($id));
+    }
+
+    private function denied(callable $operation): void
+    {
+        try {
+            $operation();
+            self::fail('Expected scoped owner denial.');
+        } catch (\Illuminate\Auth\Access\AuthorizationException) {
+            self::assertTrue(true);
+        }
+    }
 }

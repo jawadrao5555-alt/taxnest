@@ -34,9 +34,11 @@ function recoveryPending(state, readFile) {
   if (!state || !state.recoveryPath) return false; // legacy handoffs unchanged
   try {
     const result = String(readFile(state.resultPath, 'utf8')).trim();
-    return !['installed','recovered_old_version','recovered_before_copy','failed_copy_or_verify',
-      'failed_restore','failed_backup','failed_source_missing','failed_updater_start',
-      'failed_recovery_registration','recovery_waiting_for_agent','failed_agent_busy'].includes(result);
+    // Failure while replacing files is recorded BEFORE restore. Neither a
+    // busy Agent nor an exhausted recovery retry proves restoration.
+    return !['installed','recovered_old_version','recovered_before_copy',
+      'failed_backup','failed_source_missing','failed_updater_start',
+      'failed_recovery_registration','failed_agent_busy'].includes(result);
   }
   catch (_) { return true; } // uncertain handoff: never launch a second installer
 }

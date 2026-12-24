@@ -104,8 +104,8 @@ const LOCKS = [
     // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
     packages: 284,
     resolved: 283,
-    // 1.13.67 also includes the reviewed Axios graph above.
-    graph: '05234b2982ae202f7bd4b7e5701335f25225b015dcb217378f911c7bcba81112',
+    // 1.13.69 changes only the root version from 1.13.67. Dependency graph unchanged.
+    graph: 'ed0209a576cb993d609cc40459761558e34250e4d92a7851e71db70b4f0fe50a',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

@@ -32,6 +32,32 @@ let printersInterval = null;
 let jobsInterval = null;
 const printWindows = new Map();
 let printing = false;
+let updateFence = false;
+let nextEmptyPoll = null;
+let lastJobAt = 0;
+let confirmedEmptyFor = null;
+
+// Never cancel a long poll: it may already own a claim. Let its normal
+// completion wake the installer before a subsequent poll can be admitted.
+function afterEmptyPoll() {
+  if (!printing) return Promise.resolve();
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      if (nextEmptyPoll === finish) nextEmptyPoll = null;
+      resolve();
+    };
+    const timer = setTimeout(finish, 16000);
+    nextEmptyPoll = finish;
+  });
+}
+function idleForUpdate() {
+  const age = Date.now() - Date.parse(printStatus.lastPollSuccessAt);
+  return !!cfg && confirmedEmptyFor === cfg && !printing && !wakePollPending && !printChains.size &&
+    !printStatus.lastPollError && age >= 0 && age < 20000 && Date.now() - lastJobAt > 60000;
+}
+function fencePrinter(value) { updateFence = value; }
+
 let cfg = null;
 let realtimeClient = null;
 let realtimeHealthy = false;
@@ -113,6 +139,8 @@ async function reportPrinters() {
 // a kitchen KOT must not wait behind its counter copy (or vice versa).
 const printChains = new Map();
 function printHtml(html, deviceName, jobType = 'bill', beforeSpool = null, documentName = null) {
+  if (updateFence) return Promise.resolve({ success: false, error: 'update_handoff' });
+  lastJobAt = Date.now();
   const laneKey = printerLaneKey(deviceName);
   const previous = printChains.get(laneKey) || Promise.resolve();
   // Snapshot this job's explicitly selected mode; later settings changes affect new jobs.
@@ -326,7 +354,7 @@ async function processPrintJob(job, sessionCfg) {
 //   - network/server error         → 3000
 async function pollPrintJobs() {
   const sessionCfg = cfg;
-  if (!sessionCfg || printing) return 1500; // one batch at a time — receipts must not interleave
+  if (updateFence || !sessionCfg || printing) return 1500; // one batch at a time — receipts must not interleave
   printing = true;
   printStatus.lastPollAt = new Date().toISOString();
   let nextDelay = 1500;
@@ -351,7 +379,11 @@ async function pollPrintJobs() {
     // in parallel. A later send for the SAME order waits until every copy in
     // the prior wave has reported its result, so KOT numbering/stamping cannot
     // race after an offline backlog. Unrelated orders remain concurrent.
+    if (jobs.length) lastJobAt = Date.now();
     await processPrintSchedule(jobs, (job) => processPrintJob(job, sessionCfg));
+    confirmedEmptyFor = res.data?.ok === true && Array.isArray(res.data.jobs) && !jobs.length
+      ? sessionCfg : null;
+    if (confirmedEmptyFor && nextEmptyPoll) nextEmptyPoll();
   } catch (e) {
     if (!printStatus.lastPollError) plog('Cloud print polling failed:', e.code || 'request_failed');
     printStatus.lastPollError = e.code || 'request_failed';
@@ -448,6 +480,7 @@ function stopPrinting() {
   // in-flight Windows spool callback must settle before the new session may
   // use that same printer lane. Electron closes hidden windows on process exit.
   cfg = null;
+  confirmedEmptyFor = null;
   if (printStatus.printingEnabled) plog('Silent printing stopped');
   printStatus.printingEnabled = false;
 }
@@ -494,4 +527,4 @@ function getWindowsPrintHistory() {
   };
 }
 
-module.exports = { getWindowsPrintHistory, setPaperProfiles, startPrinting, stopPrinting, getPrintStatus, printHtml, getLocalPrinters, reportPrinters, nudgePrintPoll };
+module.exports = { idleForUpdate, afterEmptyPoll, fencePrinter, getWindowsPrintHistory, setPaperProfiles, startPrinting, stopPrinting, getPrintStatus, printHtml, getLocalPrinters, reportPrinters, nudgePrintPoll };

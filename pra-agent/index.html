@@ -138,7 +138,7 @@
     <p style="font-size:13px; color:#e9d5ff; margin-top:6px; line-height:1.6;">
       Agent version: <strong id="agentVersion">Loading…</strong><br>Build date: <time id="buildVer">Loading…</time>
       <label style="margin-left:8px; font-size:11px;">
-        <input id="autoUpdateToggle" type="checkbox" disabled> Auto Update <span id="autoUpdateState"></span>
+        <input id="autoUpdateToggle" type="checkbox" disabled> Auto Update <span id="autoUpdateState"></span> · OFF: sirf maloomat, khud download ya install nahi hoga
       </label>
       <button id="checkUpdateBtn" title="Check for updates" style="background:rgba(167,139,250,0.15); border:1px solid rgba(167,139,250,0.3); color:#c4b5fd; cursor:pointer; padding:3px 10px; border-radius:6px; margin-left:8px; font-size:11px; vertical-align:middle;">↻ Check Updates</button>
     </p>
@@ -687,12 +687,30 @@
   });
 
   function showUpdateBanner(info) {
+    if (info?.checkUnavailable) {
+      $('updateBanner').style.display = 'none';
+      $('upToDateBanner').style.display = 'none';
+      return;
+    }
     if (info && info.available) {
       $('updateBanner').style.display = 'block';
       $('upToDateBanner').style.display = 'none';
       if (info.recoveryPending) {
         $('updateBtn').style.display = 'inline-block';
         $('updateMsg').textContent = 'Pichli update mukammal nahi hui. Windows dobara shuru karke apne account mein login karein; Agent ki purani copy wapas chalane ki koshish hogi. Masla rahe to nayi copy download karke install karein.';
+      } else if (info.staged) {
+        $('updateBtn').style.display = 'none';
+        const reason = {
+          counter: 'POS band karne se window sirf chhupti hai. Kaam aur sync mukammal karein. Agar “Open POS screen automatically” ON hai, owner farigh waqt mein isay OFF karke sirf Agent dobara shuru karein. Update ke baad pehli setting wapas kar dein.',
+          lan: 'LAN ya Connect ka kaam rukne ka yaqeen nahi. Update ke liye maintenance ka waqt rakhein.',
+          journal: 'Offline records aur pending bills pehle check karein.',
+          printer: 'Printer ki queue check karein.',
+          sync: 'Sync mukammal hone ka intezar hai.',
+          active: 'Computer do minute farigh rehne par dobara check hoga.',
+          offer: 'Online update ki dobara tasdeeq zaroori hai.',
+        }[info.deferred] || 'Counter ki halat maloom nahi.';
+        $('updateMsg').textContent = `Update v${info.latestBuild} save hai. ${reason}` +
+          (info.manual ? ' Automatic install OFF hai. Check Updates se dobara koshish karein.' : '');
       } else if (info.installerPermissionRequired) {
         $('updateBtn').style.display = 'inline-block';
         $('updateMsg').textContent = 'Windows automatic update allow nahi kar raha. Agent chalta rahega. Official installer download karein aur Windows administrator se install karwa lein.';
@@ -703,10 +721,13 @@
         // Auto-update in progress — no button, just progress.
         $('updateBtn').style.display = 'none';
         const pct = typeof info.progress === 'number' ? ` (${info.progress}%)` : '';
-        $('updateMsg').textContent = `Update v${info.latestBuild} download ho rahi hai${pct} — install khud-ba-khud hogi.`;
+        $('updateMsg').textContent = `Update v${info.latestBuild} download ho rahi hai${pct} — install sirf farigh waqt mein hogi.`;
       } else if (info.downloaded) {
         $('updateBtn').style.display = 'none';
         $('updateMsg').textContent = `Update v${info.latestBuild} install ho rahi hai — agent khud restart hoga.`;
+      } else if (info.lowSpace) {
+        $('updateBtn').style.display = 'none';
+        $('updateMsg').textContent = 'Update ke liye disk par jagah kam hai. Agent ka data delete na karein. Support se rabta karein.';
       } else if (info.autoRetrying) {
         // A failed attempt with retries still pending — stay QUIET (no manual
         // download button; a browser download would confuse the staff).

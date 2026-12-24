@@ -73,13 +73,11 @@ let updateInfo = { available: false, currentBuild: BUILD_TIMESTAMP };
 
 // ─── Zip-based SELF-UPDATE ──────────────────────────────────────────────────
 // The TaxNest server's heartbeat response carries `agent_update`
-// = { version, zip_url, zip_size } (server-side cached GitHub latest-release
+// with canonical release metadata (server-side cached GitHub latest-release
 // info — agents never hit api.github.com directly, so shared-ISP rate limits
 // can't break update checks; the zip itself downloads from GitHub's CDN).
-// When the server advertises a NEWER version we download the portable zip,
-// extract it with PowerShell (no extra deps), then hand off to a detached
-// updater .cmd that kills this app, robocopies the new files over the install
-// folder and relaunches. No NSIS installer / code-signing needed.
+// An opted-in Agent stages the verified ZIP. Only an idle, fenced process
+// hands off to Windows recovery, which waits for the original PID to exit.
 let updateInProgress = false;
 // Per-version retry state (Task 1062): a failed download/extract used to be
 // blocked for the WHOLE app run (attemptedVersions Set) — and shop agents run
@@ -114,16 +112,68 @@ function isNewerVersion(remote, local) {
 }
 
 let availableUpdate = null;
+let offeredGeneration = null;
+let offerTimestamp = 0;
+let offerEpoch = 0;
+function clearOffer(unavailable) {
+  availableUpdate = null;
+  offeredGeneration = null;
+  offerTimestamp = 0;
+  offerEpoch++;
+  if (updateInfo.recoveryPending) return;
+  const notify = updateInfo.available || updateInfo.checkUnavailable;
+  updateInfo = {available:false, checkUnavailable:!!unavailable, currentBuild:app.getVersion()};
+  if (notify) sendUpdateState();
+}
+function currentOffer(generation) {
+  const age = Date.now() - offerTimestamp;
+  return availableUpdate && generation === agentWork.updateGeneration() &&
+    generation === offeredGeneration && age >= 0 && age < 45000;
+}
+let updateHandoff = false;
+let transfer = null;
+let stagedKey = null;
+let nextExtractionAt = 0;
+let externalCounter = false;
+const staging = require('./src/update-stage');
+const agentWork = require('./src/agent');
+const printerWork = require('./src/printer');
+
+function updateBlocker(manual) {
+  try {
+    // Closing a shell only hides it. Never infer an empty cart from focus,
+    // keyboard inactivity or a renderer-supplied claim.
+    if (isQuitting || getPosWindowRef(1) || getPosWindowRef(2) ||
+        require('./src/pos-window').getFbrWindowRef() || externalCounter || trustedPosScope) return 'counter';
+    const lan = lanServer?.status();
+    if (connectLocalMode || getLanSettings().enabled || coreLanTls || lan?.running ||
+        lan?.pending_events || lan?.error) return 'lan';
+    const events = path.join(app.getPath('userData'), 'lan-caller-events.json');
+    if (fs.existsSync(events) && JSON.parse(fs.readFileSync(events,'utf8')).events.some(e => !e.synced)) return 'lan';
+    if (!manual && !(require('electron').powerMonitor.getSystemIdleTime() >= 120)) return 'active';
+    if (localKotBusy || coreStartupError) return 'journal';
+    if (!agentWork.idleForUpdate()) return 'sync';
+    return staging.coreBlocker(path.join(app.getPath('userData'), 'local-core'), coreRuntime, getPosSettings().offlineMode);
+  } catch (_) { return 'unknown'; }
+}
+
+function fenceHandoff(value) {
+  updateHandoff = value;
+  agentWork.fenceAgent(value);
+  printerWork.fencePrinter(value);
+}
 
 function autoUpdateEnabled() {
   return store.get('autoUpdateEnabled') !== false;
 }
 
-async function handleAgentUpdate(info, manual = false) {
+async function handleAgentUpdate(info, manual = false, generation = offeredGeneration, unavailable = false) {
+  let workDir;
+  let ownTransfer;
   let updStage = 'check'; // telemetry: which phase a failure happened in
   try {
-    if (!manual) availableUpdate = null;
-    if (!info || !info.version || !info.zip_url) return;
+    if (generation !== agentWork.updateGeneration() || updateHandoff) return;
+    if (!info || !info.version || !info.zip_url) return clearOffer(unavailable || !!info);
     // Host pin: only ever download update zips from our own GitHub releases.
     // (No code-signing available, so a compromised/misconfigured server must
     // not be able to point agents at an arbitrary zip.)
@@ -135,19 +185,26 @@ async function handleAgentUpdate(info, manual = false) {
       'https://github.com/jawadrao5555-alt/nestpos-releases/releases/download/',
     ];
     if (!TRUSTED_UPDATE_HOSTS.some((h) => String(info.zip_url).startsWith(h))) {
-      console.log(`[self-update] REJECTED zip_url outside trusted release host: ${info.zip_url}`);
-      return;
+      console.log('[self-update] REJECTED zip_url outside trusted release host');
+      return clearOffer(true);
     }
     const manifestCheck = validateUpdateInfo(info, app.getVersion());
     if (!manifestCheck.ok) {
       console.log(`[self-update] REJECTED ${manifestCheck.code}; no bytes downloaded`);
-      lastUpdateAttempt = { target: info.version || null, stage: 'manifest', error: manifestCheck.code, at: new Date().toISOString() };
-      return;
+      lastUpdateAttempt = { target: null, stage: 'manifest', error: manifestCheck.code, at: new Date().toISOString() };
+      return clearOffer(true);
     }
     if (process.platform !== 'win32' || !app.isPackaged) return;
+    const key = staging.offerKey(info, app.getVersion());
+    if (!key) return clearOffer(true);
+    if (manual && (!currentOffer(generation) || info !== availableUpdate)) return;
+    if (!manual) {
+      if (key !== staging.offerKey(availableUpdate, app.getVersion())) offerEpoch++;
+      offerTimestamp = Date.now();
+      availableUpdate = info;
+      offeredGeneration = generation;
+    }
     if (updateInProgress) return;
-    if (!isNewerVersion(info.version, app.getVersion())) return;
-    if (!manual) availableUpdate = info;
     if (!manual && !autoUpdateEnabled()) return;
     const priorHandoff = store.get('updateHandoffState') || {};
     if (recoveryPending(priorHandoff, (file, encoding) => fs.readFileSync(file, encoding))) {
@@ -207,39 +264,71 @@ async function handleAgentUpdate(info, manual = false) {
       sendUpdateState();
       return;
     }
-    const backoff = UPDATE_BACKOFF_MS[Math.min(attemptState.count, UPDATE_BACKOFF_MS.length - 1)];
-    updateAttempts.set(info.version, { count: attemptState.count + 1, nextAt: Date.now() + backoff });
-    updateInProgress = true;
-
-    console.log(`[self-update] v${app.getVersion()} -> v${info.version} — downloading ${info.zip_url}`);
-    updStage = 'download';
-    updateInfo = {
-      available: true,
-      downloading: true,
-      latestBuild: info.version,
-      currentBuild: BUILD_TIMESTAMP,
-      downloadUrl: DOWNLOAD_URL,
-      autoRetrying: false,
-      manualRequired: false,
-      progress: 0,
+    const epoch = offerEpoch;
+    const stillOffered = () => epoch === offerEpoch && currentOffer(generation) &&
+      key === staging.offerKey(availableUpdate, app.getVersion()) &&
+      (manual || autoUpdateEnabled()) && !ownTransfer?.signal.aborted;
+    const defer = reason => {
+      updateInProgress = false;
+      transfer = null;
+      if (reason === 'offer') {
+        if (!currentOffer(generation) && availableUpdate && offeredGeneration === generation) return clearOffer(true);
+        updateInfo = {available:false, checkUnavailable:true, currentBuild:app.getVersion()};
+        sendUpdateState();
+        return;
+      }
+      updateInfo = { available: true, latestBuild: info.version, currentBuild: app.getVersion(),
+        staged: true, deferred: reason, manual: !autoUpdateEnabled() };
+      lastUpdateAttempt = {target:info.version, stage:'staged', error:null, at:new Date().toISOString()};
+      sendUpdateState();
     };
-    sendUpdateState();
-    if (tray) {
-      try { tray.setToolTip(`TaxNest PRA Sync Agent — updating to v${info.version}…`); } catch (e) {}
+    // Avoid rereading a large ZIP every heartbeat during a shift. The actual
+    // bytes are rehashed on relaunch and before each extraction.
+    if (key === stagedKey) {
+      if (!manual && Date.now() < nextExtractionAt) return;
+      const blocker = updateBlocker(manual);
+      if (blocker && blocker !== 'sync') return defer(blocker);
     }
+    updateInProgress = true;
+    transfer = ownTransfer = new AbortController();
+    updStage = 'download';
+    updateInfo = { available: true, downloading: true, latestBuild: info.version, currentBuild: BUILD_TIMESTAMP,
+      downloadUrl: DOWNLOAD_URL, progress: 0 };
+    sendUpdateState();
+    const zipPath = await staging.stage({
+      root: path.join(app.getPath('userData'), 'agent-stage'),
+      info, current: app.getVersion(), signal: ownTransfer.signal,
+      download: (url, options) => axios.get(url, options),
+      progress: pct => {
+        if (pct !== updateInfo.progress) {
+          updateInfo = { ...updateInfo, progress: pct };
+          sendUpdateState();
+        }
+      },
+    });
+    stagedKey = key;
+    if (!stillOffered()) return defer('offer');
+    const blocker = updateBlocker(manual);
+    if (blocker) return defer(blocker);
+    await printerWork.afterEmptyPoll();
+    if (!stillOffered()) return defer('offer');
+    const beforeExtract = updateBlocker(manual);
+    if (beforeExtract || !printerWork.idleForUpdate()) return defer(beforeExtract || 'printer');
+    // Do not repeatedly expand a large archive when work resumes mid-extraction.
+    nextExtractionAt = Date.now() + 5 * 60000;
 
     // UNIQUE per-attempt workDir (v1.9.1). The old fixed name was a trap: the
     // apply-update.cmd relaunched the new exe with CWD *inside* the workDir, so
     // the running agent locked that directory and every later update died at
     // rmSync with EPERM until the PC rebooted (ZFC sat on 1.6.2 for weeks this
     // way). A unique name never needs to delete a possibly-CWD-locked dir.
-    const workDir = path.join(os.tmpdir(), `taxnest-agent-update-${Date.now()}`);
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taxnest-agent-update-' + Date.now() + '-'));
     // Best-effort sweep of stale update dirs (old fixed-name one included).
     // A dir that is some process's CWD refuses deletion — skip it silently;
     // it becomes deletable after the next reboot.
     try {
       for (const entry of fs.readdirSync(os.tmpdir())) {
-        if (!/^taxnest-agent-update(-\d+)?$/.test(entry)) continue;
+        if (!/^taxnest-agent-update(-\d+(-[A-Za-z0-9]{6})?)?$/.test(entry)) continue;
         try {
           const stale = path.join(os.tmpdir(), entry), stat = fs.lstatSync(stale);
           // Never sweep another installation's live download/extraction.
@@ -248,53 +337,7 @@ async function handleAgentUpdate(info, manual = false) {
         } catch (e) {}
       }
     } catch (e) {}
-    fs.mkdirSync(workDir, { recursive: true });
-    const zipPath = path.join(workDir, 'update.zip');
     const extractDir = path.join(workDir, 'extracted');
-
-    // Download with stall protection (mirrors the FBR IMS downloader below).
-    const res = await axios.get(info.zip_url, { responseType: 'stream', timeout: 60000, maxRedirects: 10 });
-    const total = parseInt(res.headers['content-length'] || '0', 10) || info.zip_size;
-    let done = 0;
-    const hasher = crypto.createHash('sha256');
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(zipPath);
-      let idleTimer = null;
-      const resetIdle = () => {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          res.data.destroy(new Error('Update download stalled (no data for 90s)'));
-        }, 90000);
-      };
-      resetIdle();
-      res.data.on('data', (chunk) => {
-        done += chunk.length;
-        hasher.update(chunk);
-        resetIdle();
-        if (total) {
-          const pct = Math.round((done / total) * 100);
-          if (pct !== updateInfo.progress) {
-            updateInfo = { ...updateInfo, progress: pct };
-            sendUpdateState();
-          }
-        }
-      });
-      const fail = (err) => { if (idleTimer) clearTimeout(idleTimer); reject(err); };
-      res.data.on('error', fail);
-      out.on('error', fail);
-      out.on('finish', () => { if (idleTimer) clearTimeout(idleTimer); resolve(); });
-      res.data.pipe(out);
-    });
-
-    updStage = 'verify';
-    const gotSize = fs.statSync(zipPath).size;
-    if (info.zip_size && gotSize !== info.zip_size) {
-      throw new Error(`Downloaded size ${gotSize} != expected ${info.zip_size}`);
-    }
-    const gotHash = hasher.digest('hex');
-    if (gotHash.toLowerCase() !== String(info.zip_sha256).toLowerCase()) {
-      throw new Error('Downloaded SHA-256 does not match the canonical release manifest');
-    }
 
     // Extract with PowerShell — zero extra npm dependencies.
     updStage = 'extract';
@@ -324,7 +367,21 @@ async function handleAgentUpdate(info, manual = false) {
       if (fs.existsSync(path.join(dir, exeName))) { srcDir = dir; break; }
     }
     if (!srcDir) throw new Error(`${exeName} not found inside the update zip`);
+    // Electron fs reads ASAR without evaluating any downloaded JavaScript.
+    const archive = path.join(srcDir, 'resources', 'app.asar');
+    const pkg = JSON.parse(fs.readFileSync(path.join(archive, 'package.json'), 'utf8'));
+    const build = require('./src/build-info').loadBuildInfo(info.version, path.join(archive, 'build-info.json'));
+    if (pkg.name !== info.product || pkg.version !== info.version || !build.builtAt) {
+      throw new Error('Agent package version does not match release');
+    }
 
+    // Never cancel a possible cloud print claim. Re-check all admissions
+    // after extraction/poll, then fence synchronously before the next await.
+    await printerWork.afterEmptyPoll();
+    if (!stillOffered()) return defer('offer');
+    const changed = updateBlocker(manual);
+    if (changed || !printerWork.idleForUpdate()) return defer(changed || 'printer');
+    fenceHandoff(true);
     updStage = 'handoff';
     // Do not put the only rollback copy in TEMP: Windows cleanup or the next
     // download's sweep may remove it after an interrupted installation.
@@ -358,6 +415,10 @@ async function handleAgentUpdate(info, manual = false) {
     // Arm recovery before persisting handoff or quitting. If Windows refuses
     // registration, keep this running installation and use normal backoff.
     await registerRecovery(exePath, recoveryPath);
+    if (!stillOffered()) {
+      fenceHandoff(false);
+      return defer('offer');
+    }
     fs.writeFileSync(resultPath, 'preparing');
 
     console.log('[self-update] handing off to updater script, quitting…');
@@ -374,8 +435,10 @@ async function handleAgentUpdate(info, manual = false) {
       });
       child.once('spawn', () => { child.unref(); resolve(); });
     });
+    // The updater now owns the extracted source. A shutdown notification
+    // failure cannot release the admission fence or remove that source.
     isQuitting = true;
-    stopAgent();
+    try { stopAgent(); } catch (_) { console.log('[self-update] Agent shutdown notification failed'); }
     setTimeout(() => {
       app.quit();
       // If an Electron window/handle refuses graceful quit, only this Agent
@@ -383,14 +446,30 @@ async function handleAgentUpdate(info, manual = false) {
       setTimeout(() => app.exit(0), 5000).unref();
     }, 500);
   } catch (e) {
-    console.log('[self-update] failed at stage', updStage, ':', e && e.message);
+    if (ownTransfer && updateHandoff) fenceHandoff(false);
+    if (ownTransfer?.signal.aborted) {
+      updateInProgress = false;
+      updateInfo = {available:true, manualRequired:true, latestBuild:info.version, currentBuild:app.getVersion(), downloadUrl:DOWNLOAD_URL};
+      sendUpdateState();
+      return;
+    }
+    stagedKey = null;
+    if (info?.version) {
+      const count = updateAttempts.get(info.version)?.count || 0;
+      const backoff = UPDATE_BACKOFF_MS[Math.min(count, UPDATE_BACKOFF_MS.length - 1)];
+      updateAttempts.set(info.version, {count: count + 1, nextAt: Date.now() + backoff});
+    }
+    const reason = e?.code === 'ENOSPC' ? 'Insufficient disk space' :
+      (updStage === 'download' ? 'Release transfer or digest check failed' :
+        'Agent update failed at ' + updStage);
+    console.log('[self-update]', reason);
     const attemptsSoFar = (updateAttempts.get(info && info.version) || { count: 0 }).count;
     const retryPending = attemptsSoFar < UPDATE_MAX_ATTEMPTS;
     // Heartbeat telemetry — the server stores this so a stuck shop is visible.
     lastUpdateAttempt = {
       target: (info && info.version) || null,
       stage: updStage,
-      error: (e && e.message) || 'Update failed',
+      error: reason,
       at: new Date().toISOString(),
     };
     // While auto-retry is still pending, keep the banner QUIET (no "Click to
@@ -399,19 +478,24 @@ async function handleAgentUpdate(info, manual = false) {
       ...updateInfo,
       downloading: false,
       preparing: false,
-      error: (e && e.message) || 'Update failed',
+      error: reason,
+      downloaded: false,
+      lowSpace: e?.code === 'ENOSPC',
       autoRetrying: retryPending && autoUpdateEnabled(),
       manualRequired: !retryPending,
     };
     sendUpdateState();
     updateInProgress = false;
+  } finally {
+    if (ownTransfer && transfer === ownTransfer) transfer = null;
+    if (workDir && !updateHandoff) await fs.promises.rm(workDir, {recursive:true, force:true, maxRetries:2}).catch(() => {});
   }
 }
 
 function sendUpdateState() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('update-available', updateInfo);
-  }
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-available', updateInfo);
+  } catch (_) { /* A closed renderer must not affect recovery or the admission fence. */ }
 }
 
 const store = new Store();
@@ -695,7 +779,7 @@ function scheduleLocalKotDrain(delayMs) {
   if (localKotTimer) clearTimeout(localKotTimer);
   localKotTimer = setTimeout(async () => {
     localKotTimer = null;
-    if (localKotBusy) { scheduleLocalKotDrain(LOCAL_KOT_DRAIN_MS); return; }
+    if (updateHandoff || localKotBusy) { scheduleLocalKotDrain(LOCAL_KOT_DRAIN_MS); return; }
     localKotBusy = true;
     try {
       const domain = coreRuntime && coreRuntime.domain;
@@ -748,6 +832,7 @@ function scheduleCoreSync(delay) {
   coreTimer = setTimeout(async () => {
     const runtime = coreRuntime;
     if (!runtime) return;
+    if (updateHandoff) return scheduleCoreSync(1000);
     runtime.syncing = true;
     const result = await runtime.client.sync().catch(() => ({ok:false}));
     if (runtime !== coreRuntime) return;
@@ -872,10 +957,11 @@ function openLocalCoreRuntime(config) {
         const inspector = new LocalCoreDomain({ dataDir: partitionDir, encryptionKey: encryption.key,
           encryptionKeyId: encryption.keyId, eventStore: store_ });
         try {
+          runtime.idleInspection = staging.domainBlocker(inspector.state);
           runtime.interruptedKotOrders = inspector.interruptedLocalPrints().map((job) => job.order_id)
             .filter((id) => typeof id === 'string').slice(0, 50);
         } finally { inspector.close(); }
-      }
+      } else runtime.idleInspection = null;
     } catch (e) {
       // A corrupt or unavailable state must still fail closed. Never infer a
       // completed print or retry a possible kitchen slip on inspection error.
@@ -1134,6 +1220,7 @@ async function applyLanSettings() {
 }
 
 function openPos(slotNumber = 1) {
+  if (updateHandoff) return false;
   try {
     const config = getMigratedAgentConfig();
     const posConfig =
@@ -1199,6 +1286,7 @@ function openPos(slotNumber = 1) {
 // FBR POS window (v1.6.0): simpler second shell window for the FBR panel.
 // Failure here must never touch the agent or the PRA POS window.
 function openFbrPos() {
+  if (updateHandoff) return false;
   try {
     const config = getMigratedAgentConfig();
     const posConfig =
@@ -1427,7 +1515,8 @@ if (!gotInstanceLock) {
 
   app.whenReady().then(() => {
     const previousUpdate = store.get('updateHandoffState');
-    if (previousUpdate && !isNewerVersion(previousUpdate.target, app.getVersion())) {
+    if (previousUpdate && !isNewerVersion(previousUpdate.target, app.getVersion()) &&
+        !recoveryPending(previousUpdate, (file, encoding) => fs.readFileSync(file, encoding))) {
       store.delete('updateHandoffState'); // target version actually started
     } else if (previousUpdate) {
       lastUpdateAttempt = failedHandoff(previousUpdate, app.getVersion(), isNewerVersion,
@@ -1645,6 +1734,7 @@ ipcMain.handle('get-config', () => {
 });
 
 ipcMain.handle('save-config', async (event, config) => {
+  if (updateHandoff) return {ok:false, error:'update_handoff'};
   // Physical queue settings belong to this PC, not a paired company. Older
   // callers that omit the field and automatic pairing must not erase them.
   if (Object.hasOwn(config, 'printerPaperProfiles')) {
@@ -1721,6 +1811,7 @@ ipcMain.handle('get-status', () => {
 });
 
 ipcMain.handle('toggle-agent', (event, enabled) => {
+  if (updateHandoff) return {ok:false, error:'update_handoff'};
   if (enabled) {
     const config = store.get('config');
     if (config && config.serverUrl && config.apiKey && config.companyId) {
@@ -1738,18 +1829,24 @@ ipcMain.handle('toggle-agent', (event, enabled) => {
 ipcMain.handle('get-auto-update', () => autoUpdateEnabled());
 
 ipcMain.handle('set-auto-update', (event, enabled) => {
-  if (event.sender !== mainWindow?.webContents || typeof enabled !== 'boolean' || updateInProgress) {
+  if (event.sender !== mainWindow?.webContents || typeof enabled !== 'boolean' || updateHandoff) {
     return autoUpdateEnabled();
   }
   store.set('autoUpdateEnabled', enabled);
+  if (!enabled) transfer?.abort();
+  if (updateInfo.staged) {
+    updateInfo = {...updateInfo, manual:!enabled};
+    sendUpdateState();
+  }
   return autoUpdateEnabled();
 });
 
 ipcMain.handle('check-update', async (event, interactive) => {
   if (event.sender !== mainWindow?.webContents) return null;
   if (interactive === true && getStatus().running) await heartbeat();
-  if (interactive === true && getStatus().connected && !autoUpdateEnabled() && availableUpdate && !updateInProgress) {
+  if (interactive === true && getStatus().connected && !autoUpdateEnabled() && currentOffer(offeredGeneration) && !updateInProgress) {
     const update = availableUpdate;
+    const epoch = offerEpoch;
     const result = await dialog.showMessageBox(mainWindow, {
       type: 'question',
       title: 'TaxNest Agent Update',
@@ -1759,7 +1856,7 @@ ipcMain.handle('check-update', async (event, interactive) => {
       defaultId: 0,
       cancelId: 1,
     });
-    if (result.response === 0 && availableUpdate?.version === update.version && getStatus().connected) {
+    if (result.response === 0 && epoch === offerEpoch && currentOffer(offeredGeneration) && getStatus().connected) {
       void handleAgentUpdate(availableUpdate, true);
       return updateInfo;
     }
@@ -1782,6 +1879,7 @@ ipcMain.handle('get-version', () => ({ ...BUILD_INFO, version: app.getVersion() 
 ipcMain.handle('get-pos-settings', () => getPosSettings());
 
 ipcMain.handle('save-pos-settings', (event, s) => {
+  if (updateHandoff) return {ok:false, error:'update_handoff'};
   setPosSettings(s || {});
   applyLocalCoreSetting();
   applyKiosk(!!(s && s.kiosk));
@@ -1798,6 +1896,8 @@ ipcMain.handle('open-pos-window', (_event, slotNumber = 1) => ({
 
 // Explicit owner/cashier click only; no renderer-supplied destination.
 ipcMain.handle('open-pos-browser', async () => {
+  if (updateHandoff) return {ok:false};
+  externalCounter = true;
   try {
     const { posBrowserUrl } = require('./src/pos-browser-url');
     const config = getMigratedAgentConfig();
@@ -1984,6 +2084,7 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
 ipcMain.handle('get-lan-settings', () => getLanSettings());
 
 ipcMain.handle('save-lan-settings', async (event, s) => {
+  if (updateHandoff) return {ok:false, error:'update_handoff'};
   setLanSettings(s || {});
   return await applyLanSettings();
 });
@@ -2098,6 +2199,7 @@ ipcMain.handle('check-ims-service', async () => {
 });
 
 ipcMain.handle('install-fbr-ims', async () => {
+  if (updateHandoff) return {ok:false, error:'update_handoff'};
   const { imsMode } = require('./src/ims-visibility');
   if (!['fbr','both'].includes(imsMode(getStatus()))) {
     return { ok: false, error: 'Connect an FBR fiscal-device company before installing FBR IMS.' };

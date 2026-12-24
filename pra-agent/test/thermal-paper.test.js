@@ -36,7 +36,7 @@ test('real settings IPC preserves PC profiles across legacy saves and separate c
     DEFAULT_SERVER_URL:'http://127.0.0.1',stopAgent:()=>{},withAppMeta:value=>value,
     startAgent: scope => { startedScopes.push(scope); },
     refreshConnectLocalCapabilities: scope => { refreshedScopes.push(scope); },
-    sendStatusUpdate:()=>{},handleAgentUpdate:()=>{},
+    updateHandoff:false, sendStatusUpdate:()=>{},handleAgentUpdate:()=>{},
   });
   await handlers['save-config'](null,{companyId:'second',receiptPrinter:'Counter'});
   assert.deepEqual(data.printerPaperProfiles, savedProfiles);

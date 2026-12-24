@@ -102,13 +102,13 @@ async function replay(){
     const id=held.order.id;
     if (!customer) {
         const api=ctx.window.NestPosLocal;
-        const read=()=>api.offlineHeld.rowFromProjection({...domain.snapshot().orders[id],can_repeat_line:domain.canRepeatLine(id,scope),can_repeat_pair:domain.canRepeatLine(id,scope,2)},
+        const read=()=>api.offlineHeld.rowFromProjection({...domain.snapshot().orders[id],can_repeat_line:domain.canRepeatLine(id,scope),can_repeat_note:true,can_repeat_pair:domain.canRepeatLine(id,scope,2)},
             {revision:domain.snapshot().revisions[id]});
         if (repeat) {
             await drain();
             assert.equal(domain.canRepeatLine(id,scope),true);
             const handler=vm.runInNewContext('({'+method('repeatCounterLine')+'})',ctx);
-            await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read(),extra);
+            await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read(),extra,'Less salt');
             assert.equal(domain.snapshot().revisions[id],2);
             assert.equal(domain.snapshot().orders[id].lines[1].quantity,extra);
             domain.close();
@@ -116,10 +116,13 @@ async function replay(){
             await drain();
             assert.equal(slips.length,2);
             assert.ok(slips[1].includes('ADD +'+extra));
+            assert.ok(slips[1].includes('Less salt'));
+            assert.ok(!slips[0].includes('Less salt'));
             await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read());
             assert.equal(domain.snapshot().revisions[id],3);
             await drain();
             assert.equal(slips.length,3);
+            assert.ok(!slips[2].includes('Less salt'));
         }
         const amount=repeat?(initial+extra+1)*(inclusiveRepeat?151:150):270;
         if (repeat) {

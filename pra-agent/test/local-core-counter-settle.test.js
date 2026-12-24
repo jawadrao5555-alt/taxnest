@@ -272,6 +272,8 @@ for (const rejected of [false, true]) require('node:test')(rejected
         await handler.repeatCounterLine.call(ui,card,2);
         assert.equal(commands.length,0);
         assert.equal(d.snapshot().revisions[id],1);
+        await handler.repeatCounterLine.call(ui,card,1,'No salt');
+        assert.equal(commands.length,0); // old client cannot silently lose instructions
         await handler.repeatCounterLine.call(ui,card);
         assert.equal(d.snapshot().revisions[id],2);
         assert.equal(d.snapshot().stock['ingredient-9'],1);
@@ -305,6 +307,12 @@ for (const rejected of [false, true]) require('node:test')(rejected
         }
         assert.equal(d.snapshot().stock['ingredient-9'],1);
         assert.equal(d.snapshot().revisions[id],2);
+        assert.equal(d.localPrintJobs().length,0);
+        for (const note of ['<svg>', 'No\nsalt', ' ', 'x'.repeat(81), false]) {
+            assert.throws(()=>d.execute({...commands[0],id:'bad-note-'+String(note).length,expected_revision:2,
+                payload:{...commands[0].payload,addition_note:note}}), e=>e.code==='repeat_unavailable');
+        }
+        assert.equal(d.snapshot().stock['ingredient-9'],1);
         assert.equal(d.localPrintJobs().length,0);
         const firstEdit=d.eventStore.pending(20).find(e=>e.payload.command_type==='order.line.add');
         d.eventStore.markSent([firstEdit.id]);

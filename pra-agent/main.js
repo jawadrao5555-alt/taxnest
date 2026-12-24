@@ -2026,6 +2026,7 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
       for (const [id, order] of Object.entries(data)) {
         if (domain.canRepeatLine?.(id, currentCoreLanScope())) order.can_repeat_line = true;
         else delete order.can_repeat_line;
+        order.can_repeat_note = !!order.can_repeat_line && !order.lines[0].notes && !order.lines[0].special_notes;
         order.can_repeat_pair = !!order.can_repeat_line && domain.canRepeatLine(id, currentCoreLanScope(), 2);
       }
     }

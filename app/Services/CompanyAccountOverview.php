@@ -9,6 +9,18 @@ use Illuminate\Support\Facades\Schema;
 /** Read-only company-linked source records; no new billing/access policy. */
 final class CompanyAccountOverview
 {
+    public static function control(Company $company): string
+    {
+        return match (true) {
+            $company->trashed() => 'bin',
+            $company->status === 'suspended' || $company->company_status === 'suspended' => 'suspended',
+            $company->status === 'rejected' || $company->company_status === 'rejected' => 'rejected',
+            $company->status === 'pending' || $company->company_status === 'pending' => 'pending',
+            $company->company_status !== 'active' => 'inactive',
+            default => 'active',
+        };
+    }
+
     public static function for(Company $company): array
     {
         $id = $company->id;
@@ -20,14 +32,7 @@ final class CompanyAccountOverview
             ? Subscription::where('company_id', $id)->with('pricingPlan')->orderByDesc('id')->paginate(10, ['*'], 'subscription_page')->withQueryString() : collect();
         $access = $subscriptionsAvailable ? SubscriptionAccessService::hasAccess($company)
             : ['allowed' => null, 'reason' => 'Subscription records are unavailable.', 'override' => null];
-        $control = match (true) {
-            $company->trashed() => 'bin',
-            $company->status === 'suspended' || $company->company_status === 'suspended' => 'suspended',
-            $company->status === 'rejected' || $company->company_status === 'rejected' => 'rejected',
-            $company->status === 'pending' || $company->company_status === 'pending' => 'pending',
-            $company->company_status !== 'active' => 'inactive',
-            default => 'active',
-        };
+        $control = self::control($company);
 
         $events = $auditAvailable ? AdminAuditLog::with('admin')->where(function ($query) use ($id, $subscriptionsAvailable) {
             $query->where(fn ($q) => $q->where('target_type', 'Company')->where('target_id', $id));

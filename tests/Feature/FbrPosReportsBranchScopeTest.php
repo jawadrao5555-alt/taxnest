@@ -191,6 +191,57 @@ class FbrPosReportsBranchScopeTest extends TestCase
         ];
     }
 
+    public function test_analytics_pdf_matches_selected_branch_and_previous_period(): void
+    {
+        Schema::table('companies', fn (Blueprint $table) => $table->boolean('fbr_pos_enabled')->default(true));
+        DB::table('companies')->where('id', $this->companyId)->update(['is_internal_account' => true]);
+        Schema::table('fbr_pos_transactions', function (Blueprint $table) {
+            foreach (['created_by', 'customer_id', 'customer_name', 'customer_phone', 'subtotal', 'fbr_status'] as $column) {
+                $table->string($column)->nullable();
+            }
+        });
+        Schema::create('fbr_pos_transaction_items', function (Blueprint $table) {
+            $table->id();
+            foreach (['transaction_id', 'product_id', 'item_name', 'quantity', 'subtotal', 'tax_amount', 'item_discount', 'promotion_discount', 'cost_price'] as $column) {
+                $table->string($column)->nullable();
+            }
+        });
+        $this->makeBill('Y-CITY', 250, $this->cityBranchId);
+        $this->makeBill('Y-MAIN', 700, $this->mainBranchId);
+        DB::table('fbr_pos_transactions')->whereIn('invoice_number', ['Y-CITY', 'Y-MAIN'])
+            ->update(['created_at' => now()->subDay()]);
+        $this->actAs($this->makeUser(), $this->mainBranchId);
+        $filters = ['branch_id' => $this->cityBranchId, 'from' => now()->toDateString(), 'to' => now()->toDateString()];
+        $screen = $this->get(route('fbrpos.reports', $filters))->assertOk()->viewData('rangeAnalytics');
+        $this->assertSame(500.0, $screen->summary->revenue);
+        $this->assertSame(250.0, $screen->previous->revenue);
+
+        $pdf = null;
+        view()->composer('fbr-pos.reports-analytics-pdf', function ($view) use (&$pdf) {
+            $pdf = $view->getData()['analytics'];
+        });
+        $this->get(route('fbrpos.reports.analytics-pdf', $filters))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertSame($screen->summary->revenue, $pdf->summary->revenue);
+        $this->assertSame($screen->previous->revenue, $pdf->previous->revenue);
+
+        $this->get(route('fbrpos.reports.analytics-pdf'))->assertOk();
+        $this->assertSame(1200.0, $pdf->summary->revenue);
+        $this->assertSame(700.0, $pdf->previous->revenue);
+
+        session([BranchContextService::SESSION_KEY => BranchContextService::ALL]);
+        $this->get(route('fbrpos.reports.analytics-pdf'))->assertOk();
+        $this->assertSame(1700.0, $pdf->summary->revenue);
+        $this->assertSame(950.0, $pdf->previous->revenue);
+
+        $foreign = $this->makeBranch('Other company');
+        DB::table('branches')->where('id', $foreign)->update(['company_id' => $this->companyId + 1]);
+        $this->get(route('fbrpos.reports.analytics-pdf', ['branch_id' => $foreign]))->assertForbidden();
+
+        $this->actAs($this->makeUser('pos_cashier', $this->mainBranchId, 'employee'), $this->mainBranchId);
+        $this->get(route('fbrpos.reports.analytics-pdf', $filters))->assertForbidden();
+    }
+
     public function test_report_tiles_follow_the_active_branch(): void
     {
         $owner = $this->makeUser('pos_admin');

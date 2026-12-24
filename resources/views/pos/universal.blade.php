@@ -3160,6 +3160,10 @@ window.addEventListener('popstate', function() {
             </div>
             <div class="flex-1 overflow-y-auto">
                 <div x-init="restoreRiderChoices()" aria-live="polite" class="text-xs">
+                    <p x-show="riderChoiceStorageError" role="alert" class="p-2 text-amber-900">Cannot check pending rider choices. Restore access to device storage before dispatch.</p>
+                    <template x-for="billId in riderChoiceReview" :key="'review-' + billId">
+                        <p class="p-2 text-amber-900" x-text="'Bill ID ' + billId + ' · Saved choice unreadable. Reconcile the original online with the counter before dispatch or collection.'"></p>
+                    </template>
                     <template x-for="choice in riderChoices" :key="choice.id">
                         <div class="flex flex-wrap items-center gap-2 p-2 bg-amber-100 text-amber-950">
                             <span x-text="'Bill ID '+choice.id+' · Rider '+(deliveryRiders.find(r=>Number(r.id)===choice.rider)?.name || '#'+choice.rider)+' · Choice pending. Check before dispatch or collection.'"></span>
@@ -5521,6 +5525,8 @@ function restaurantPos() {
         canAssignRider: false,
         riderAssignBusyId: null,
         riderChoices: [],
+        riderChoiceReview: [],
+        riderChoiceStorageError: false,
         bulkDeliveryIds: [],
         bulkDeliveryRider: '',
         localBillsRequestId: 0,
@@ -14131,7 +14137,8 @@ function restaurantPos() {
         // koi naya path nahi). Success = list refresh (bill assigned-section
         // mein chala jata hai, khata rider_id follow karta hai).
         canBulkAssign(bill) {
-            return !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
+            return !this.riderChoiceStorageError && !this.riderChoiceReview?.includes(Number(bill.id))
+                && !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
         deliveryCashReason(bill) {
@@ -14207,6 +14214,12 @@ function restaurantPos() {
         },
         async assignSelectedDeliveries() {
             const bills = this.bulkSelectedBills();
+            // Re-read any choices saved in a different tab before confirmation.
+            // Do not send an unexpectedly reduced group.
+            if (this._offlineCompanyId && (!this.restoreRiderChoices() || bills.some(b => !this.canBulkAssign(b)))) {
+                this.showToast('Review pending rider choices before assigning this group.', 'warning');
+                return;
+            }
             const riderId = this.bulkDeliveryRider;
             if (!bills.length || !riderId || this.riderAssignBusyId || this.localBillsLoading) return;
             if (bills.length > 2000) return this.showToast('Select at most 2,000 deliveries per assignment.');
@@ -14241,24 +14254,38 @@ function restaurantPos() {
         },
         restoreRiderChoices() {
             const prefix = this.riderChoicePrefix();
-            const pending = [];
+            const pending = [], review = [];
             try {
                 for (let i=0; i<localStorage.length; i++) {
                     const key=localStorage.key(i);
                     if (!key?.startsWith(prefix)) continue;
-                    const c=JSON.parse(localStorage.getItem(key));
+                    const suffix=key.slice(prefix.length);
+                    const billId=Number(suffix);
+                    if (!Number.isSafeInteger(billId) || billId<=0 || String(billId)!==suffix) continue;
+                    const raw=localStorage.getItem(key);
+                    if (raw===null) continue;
+                    let c;
+                    try { c=JSON.parse(raw); } catch (_) { review.push(billId); continue; }
                     if (Number.isSafeInteger(c?.id) && c.id>0 && Number.isSafeInteger(c.rider) && c.rider>0 &&
-                        key===prefix+c.id && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)) pending.push(c);
+                        key===prefix+c.id && typeof c.ticket==='string' && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)
+                        && (c.revision==null || typeof c.revision==='string')) pending.push(c);
+                    else review.push(billId);
                 }
                 this.riderChoices=pending;
-            } catch (_) { return false; }
+                this.riderChoiceReview=review;
+                this.riderChoiceStorageError=false;
+            } catch (_) {
+                this.riderChoiceStorageError=true;
+                return false;
+            }
             return true;
         },
         forgetRiderChoice(choice) {
             try {
                 const key=this.riderChoicePrefix()+choice.id;
                 const current=JSON.parse(localStorage.getItem(key));
-                if (current?.ticket===choice.ticket && current.rider===choice.rider) localStorage.removeItem(key);
+                if (current?.id===choice.id && current.ticket===choice.ticket && current.rider===choice.rider &&
+                    (current.revision??null)===(choice.revision??null)) localStorage.removeItem(key);
                 this.restoreRiderChoices();
             } catch (_) { this.showToast('Check the original assignment before dispatch.', 'warning'); }
         },
@@ -14267,12 +14294,17 @@ function restaurantPos() {
         },
         async resumeRiderChoice(choice) {
             if (!this.canAssignRider || this.riderAssignBusyId || !this.restoreRiderChoices() ||
-                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) return;
+                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider && (c.revision??null)===(choice.revision??null))) return;
             await this.assignRider({id:choice.id,is_final:true,assignment_ticket:choice.ticket,
                 assignment_revision:choice.revision},choice.rider,true);
         },
         async assignRider(bill, riderId, recovering=false) {
             if (!bill || !riderId || this.riderAssignBusyId) return;
+            if (bill.is_final && this._offlineCompanyId && (!this.restoreRiderChoices() ||
+                this.riderChoiceReview.includes(Number(bill.id)))) {
+                this.showToast('Reconcile the saved rider choice before dispatch or collection.', 'warning');
+                return;
+            }
             if (bill.rider_id && Number(bill.rider_id) !== Number(riderId)
                 && !window.confirm(@json(__('pos.rider_word')) + ': ' + (bill.rider_name || '') + ' → '
                     + ((this.deliveryRiders.find(r => Number(r.id) === Number(riderId)) || {}).name || '') + '?')) return;
@@ -14286,7 +14318,7 @@ function restaurantPos() {
                 try {
                     const key=this.riderChoicePrefix()+choice.id;
                     if (!recovering && !localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(choice));
-                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) {
+                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider && (c.revision??null)===(choice.revision??null))) {
                         this.showToast('Check the saved rider choice first.', 'warning');
                         return;
                     }

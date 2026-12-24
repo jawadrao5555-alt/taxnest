@@ -68,6 +68,7 @@
     <!-- Video sections -->
     <main class="max-w-[1100px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
         @include('tutorials._search')
+    @php $hasLanTutorial = false; @endphp
     @forelse($products as $productKey => $product)
         <!-- Product folder -->
         <section class="mb-14">
@@ -85,7 +86,13 @@
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     @foreach($group['videos'] as $v)
-                    <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                    @php
+                        // Only link a rendered, public, available local tutorial after search filtering.
+                        $lanTutorial = $productKey === 'nestpos' && $v->slug === 'lan-mode'
+                            && $v->video_url === '/videos/tutorials/lan-mode.mp4';
+                        $hasLanTutorial = $hasLanTutorial || $lanTutorial;
+                    @endphp
+                    <div @if($lanTutorial) id="lan-mode-tutorial" tabindex="-1" @endif class="scroll-mt-20 bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
                         <video class="tut-video tut-lazy" controls preload="none" playsinline data-src="{{ $v->video_url }}" aria-label="{{ $v->title }}">@if($v->hasAvailableCaptions())<track kind="captions" src="{{ $v->caption_path }}" srclang="{{ $v->caption_language }}" label="{{ $v->caption_language }}">@endif</video>
                         @include('tutorials._metadata')
                         <div class="p-4 sm:p-5">
@@ -108,7 +115,12 @@
         <div class="rounded-2xl border border-gray-200 bg-white p-6 sm:p-8 text-center">
             <p class="text-sm sm:text-base font-semibold text-gray-900 mb-1">{{ __('pos.tutorials_pub_more_title') }}</p>
             <p class="text-xs sm:text-sm text-gray-500 mb-1">{{ __('pos.tutorials_pub_more_sub') }}</p>
-            <p class="text-xs sm:text-sm text-gray-500 mb-4">{{ __('pos.tutorials_pub_offline') }}</p>
+            <p class="text-sm text-gray-700 mb-4 leading-relaxed" data-offline-guidance>
+                {{ __('pos.tutorials_pub_offline') }}
+                @if($hasLanTutorial)
+                    <a class="inline-block font-semibold underline" href="#lan-mode-tutorial">{{ __('pos.tutorials_pub_lan_link') }}</a>
+                @endif
+            </p>
             <div class="flex flex-wrap items-center justify-center gap-3">
                 <a href="/pos/register" class="text-sm font-semibold text-white px-5 py-2.5 rounded-lg" style="background: var(--teal-main);">{{ __('pos.tutorials_pub_cta') }}</a>
                 <a href="/contact" class="text-sm font-semibold px-5 py-2.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50">{{ __('pos.tutorials_pub_ask') }}</a>

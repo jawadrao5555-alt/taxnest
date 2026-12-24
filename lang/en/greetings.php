@@ -1,5 +1,6 @@
 <?php
 return [
+    'refresh' => 'This form is stale or changed. Refresh and check the saved recipients.',
     'title' => 'Optional customer greetings',
     'enable' => 'Enable opted-in email greetings',
     'timezone' => 'Timezone',

@@ -1,5 +1,6 @@
 <?php
 return [
+    'refresh' => 'Form dobara khol kar saved recipients check karein.',
     'title' => 'Ikhtiyari customer greetings',
     'enable' => 'Sirf razamand afrad ko email greetings bhejein',
     'timezone' => 'Muqami waqt ka ilaqa',

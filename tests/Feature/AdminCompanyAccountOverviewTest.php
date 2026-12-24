@@ -241,6 +241,10 @@ class AdminCompanyAccountOverviewTest extends TestCase
         $this->get('/admin/companies?lifecycle=renewal')->assertRedirect();
         $this->get('/admin/subscriptions?lifecycle=renewal')->assertRedirect();
         $this->actingAs($admin, 'admin');
+        $this->get('/admin/companies')->assertOk()->assertSeeInOrder([
+            'aria-label="Search companies"', 'aria-label="Company product type"',
+            'aria-label="Subscription dates and grants"', 'aria-label="Company status"', '>Filter</button>',
+        ], false);
         $company->update(['name'=>'Scoped renewal']);
         $old = $sub->replicate();
         $old->fill(['active'=>false,'end_date'=>'2025-01-01'])->save();

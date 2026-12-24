@@ -539,7 +539,7 @@ function getMigratedAgentConfig() {
 // ─── NestPOS Desktop (POS screen shell) settings ────────────────────────────
 function getPosSettings() {
   const s = store.get('posSettings') || {};
-  return { openOnStartup: !!s.openOnStartup, kiosk: !!s.kiosk, offlineMode: !!s.offlineMode, askDownloadLocation: !!s.askDownloadLocation };
+  return { cashierClient: store.get("cashierClient")===true, openOnStartup: !!s.openOnStartup, kiosk: !!s.kiosk, offlineMode: !!s.offlineMode, askDownloadLocation: !!s.askDownloadLocation };
 }
 
 function setPosSettings(next) {
@@ -568,6 +568,35 @@ let secondaryCashier = null;
 const { secondarySaleSession } = require('./src/secondary-sale-session');
 let trustedScopeGeneration = 0;
 let lastPositiveCoreHeartbeat = null;
+const cashierLan = require('./src/cashier-lan');
+const cashierVault = cashierLan.vault(store,safeStorage);
+const satellite = require('./src/cashier-client').cashierClient({
+  storage:cashierVault, current:primarySession, heartbeat:()=>lastPositiveCoreHeartbeat,
+  capture:(...args)=>offlineSnapshot.captureSnapshot(...args),
+});
+const cashierHost = cashierLan.host({
+  storage:cashierVault, wake:()=>scheduleCoreSync(0),
+  context() {
+    const contents=getPosWindowRef()?.webContents;
+    const settings=getLanSettings();
+    const config=withAppMeta(store.get('config') || {});
+    if (!contents || trustedPosScope?.webContents!==contents || !coreRuntime?.domain ||
+        getPosSettings().cashierClient || !getPosSettings().offlineMode ||
+        !settings.enabled || !settings.coreTlsEnabled || !heartbeatAllowsCore(config,lastPositiveCoreHeartbeat) ||
+        !(Date.parse(trustedPosScope.lease?.expires_at)>Date.now())) return null;
+    const origin=new URL(config.serverUrl).origin;
+    if(new URL(contents.getURL()).origin!==origin) return null;
+    return {runtime:coreRuntime,primary:currentCoreLanScope(),lease:trustedPosScope.lease,
+      session:contents.session,origin};
+  },
+});
+function cashierDispatch(event,action,input) {
+  try {
+    if(!event.senderFrame || event.senderFrame!==event.sender.mainFrame) return cashierLan.blocked();
+    const origin=new URL(store.get('config').serverUrl).origin;
+    return satellite.dispatch(event.sender,origin,action,input);
+  } catch (_) {return cashierLan.blocked();}
+}
 const counterResume = require('./src/local-core/counter-resume');
 let resumedPage = null;
 function clearTrustedPosScope() {
@@ -585,6 +614,7 @@ function primarySession(ses, origin) {
 }
 offlineSnapshot.setCounterHooks({
   async saved(ses,origin,page) {
+    if(getPosSettings().cashierClient) return satellite.cached(ses,origin,page);
     const generation = trustedScopeGeneration;
     const cookies = await ses.cookies.get({url:origin+'/pos/invoice/create'});
     const current = primarySession(ses,origin);
@@ -594,11 +624,13 @@ offlineSnapshot.setCounterHooks({
     if (blob) store.set('counterResume',blob);
   },
   active(ses,origin) {
+    if(getPosSettings().cashierClient) return satellite.active(ses,origin);
     return resumedPage && primarySession(ses,origin) && trustedPosScope &&
       Date.parse(trustedPosScope.lease.expires_at)>Date.now() ? resumedPage : null;
   },
   async resume(ses,origin,readPage) {
     const generation = trustedScopeGeneration;
+    if(getPosSettings().cashierClient) return satellite.cached(ses,origin,null,readPage);
     const blob = store.get('counterResume');
     if (!blob || trustedPosScope) return null;
     const cookies = await ses.cookies.get({url:origin+'/pos/invoice/create'});
@@ -634,6 +666,7 @@ offlineSnapshot.setCounterHooks({
   },
 });
 async function refreshTrustedPosScope(ses, origin) {
+  if(getPosSettings().cashierClient) return satellite.refresh(ses,origin);
   const pw = getPosWindowRef();
   if (!pw || !ses || !origin) return null;
   const generation = trustedScopeGeneration;
@@ -785,6 +818,7 @@ function scheduleCoreSync(delay) {
         if (snapshot?.ok && current && current === trustedPosScope && runtime === coreRuntime) {
           // The second window may predate the primary journal. Never wait
           // for its own authenticated web session on the primary sync path.
+          void cashierHost.check().catch(()=>{});
           void secondaryCashier?.snapshotReady().catch(() => {});
           const origin = new URL(current.webContents.getURL()).origin;
           const session = current.webContents.session;
@@ -930,11 +964,18 @@ function openLocalCoreRuntime(config) {
 function applyCoreHeartbeat(config, heartbeat) {
   if (!getPosSettings().offlineMode || !heartbeatAllowsCore(config, heartbeat)) {
     lastPositiveCoreHeartbeat = null;
+    if (getPosSettings().cashierClient) satellite.clear();
     stopCoreRuntime(true);
     coreStartupError = null;
     return { enabled: false };
   }
   lastPositiveCoreHeartbeat = Object.assign({}, heartbeat, { positive: true, at_ms: Date.now() });
+  if (getPosSettings().cashierClient) {
+    const contents=getPosWindowRef()?.webContents;
+    if(contents && contents.getURL().startsWith(new URL(config.serverUrl).origin+'/pos/invoice/create'))
+      void satellite.refresh(contents.session,new URL(config.serverUrl).origin);
+    return {enabled:false};
+  }
   const result = openLocalCoreRuntime(config);
   const lan = getLanSettings();
   if (lan.enabled && lan.coreTlsEnabled && coreRuntime) {
@@ -946,6 +987,7 @@ function applyCoreHeartbeat(config, heartbeat) {
 function applyLocalCoreSetting() {
   if (!getPosSettings().offlineMode) {
     lastPositiveCoreHeartbeat = null;
+    if (getPosSettings().cashierClient) satellite.clear();
     stopCoreRuntime(true);
     coreStartupError = null;
   } else {
@@ -1082,6 +1124,7 @@ function coreLanInstance() {
       },
     });
     coreLanTls = createLocalCoreLanTls({
+      cashier:cashierHost,
       dataDir: app.getPath('userData'),
       port: getLanSettings().port < 65535 ? getLanSettings().port + 1 : 8532,
       identity,
@@ -1140,6 +1183,7 @@ function openPos(slotNumber = 1) {
       config && config.serverUrl ? config : { serverUrl: DEFAULT_SERVER_URL };
     const s = getPosSettings();
     if (slotNumber === 2) {
+      if (s.cashierClient) return false;
       // A second login must not replace the single paired Agent or Local Core scope.
       const win = openPosWindow(posConfig, {
         slotNumber,
@@ -1158,6 +1202,7 @@ function openPos(slotNumber = 1) {
       return true;
     }
     openPosWindow(posConfig, {
+      cashierClient: s.cashierClient,
       kiosk: s.kiosk,
       isOfflineEnabled: () => getPosSettings().offlineMode,
       shouldAskDownloadLocation: () => getPosSettings().askDownloadLocation,
@@ -1178,7 +1223,15 @@ function openPos(slotNumber = 1) {
     if (posWin && !posWin.__localCoreScopeWired) {
       posWin.__localCoreScopeWired = true;
       posWin.webContents.on('did-navigate', (_e, url) => {
-        if (/\/pos\/(login|logout)(?:[/?#]|$)/.test(String(url))) clearTrustedPosScope();
+        if (/\/pos\/(login|logout)(?:[/?#]|$)/.test(String(url))) {
+          clearTrustedPosScope();
+          if(getPosSettings().cashierClient && store.get('cashierLanClient')) {
+            try {
+              const client=cashierVault.read('cashierLanClient');
+              if (client?.key || client?.pending) satellite.clear();
+            } catch (_) {satellite.clear();}
+          } else cashierHost.revoke();
+        }
       });
       posWin.on('closed', clearTrustedPosScope);
     }
@@ -1845,6 +1898,7 @@ const acceptSecondarySale = createSaleAcceptance({
   onAccepted: () => scheduleCoreSync(0),
 });
 function primaryAdmission(event, request) {
+  if(getPosSettings().cashierClient) return cashierDispatch(event,'admission',request);
   if (!getPosSettings().offlineMode) return {selected:false};
   if (isSecondaryPosPrintSender(event)) {
     if (!secondaryCashier?.selected()) return {selected:false};
@@ -1861,6 +1915,7 @@ function primaryAdmission(event, request) {
 }
 ipcMain.handle('local-core-admission-v1', primaryAdmission);
 ipcMain.handle('local-core-counter-draft-v1',(event,request)=>{
+  if(getPosSettings().cashierClient) return cashierLan.blocked();
   try {
     const action = {...request,action:'order.hold',summary:false,business_date:request.day};
     const gate=primaryAdmission(event,action);
@@ -1873,6 +1928,7 @@ ipcMain.handle('local-core-counter-draft-v1',(event,request)=>{
 });
 
 ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
+  if(getPosSettings().cashierClient) return cashierLan.blocked();
   if (isSecondaryPosPrintSender(event)) {
     if (input?.payment_method !== 'cash' || input?.local_first === true) {
       return {ok:false,error:'secondary_requires_online'};
@@ -1928,6 +1984,7 @@ function ownedCoreDomain(event) {
   return coreLanDomain(currentCoreLanScope());
 }
 ipcMain.handle('local-core-command-v1', (event, input) => {
+  if(getPosSettings().cashierClient) return cashierDispatch(event,'command',input);
   try {
     const shared = sharedRestaurant(event);
     const domain = shared || ownedCoreDomain(event);
@@ -1948,6 +2005,7 @@ ipcMain.handle('local-core-command-v1', (event, input) => {
   }
 });
 ipcMain.handle('local-core-query-v1', (event, input) => {
+  if(getPosSettings().cashierClient) return cashierDispatch(event,'query',input);
   try {
     const shared = sharedRestaurant(event);
     const domain = shared || ownedCoreDomain(event);
@@ -1968,6 +2026,7 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
       for (const [id, order] of Object.entries(data)) {
         if (domain.canRepeatLine?.(id, currentCoreLanScope())) order.can_repeat_line = true;
         else delete order.can_repeat_line;
+        order.can_repeat_note = !!order.can_repeat_line && !order.lines[0].notes && !order.lines[0].special_notes;
         order.can_repeat_pair = !!order.can_repeat_line && domain.canRepeatLine(id, currentCoreLanScope(), 2);
       }
     }
@@ -1981,6 +2040,30 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
 });
 
 // ─── NestPOS LAN Mode IPC ───────────────────────────────────────────────────
+ipcMain.handle('cashier-lan-settings', (event,action,value)=>{
+  try {
+    if (!connectSetupWindow(event)) throw Error();
+    if (action==='revoke') {
+      cashierHost.revoke();
+      return {message:'Host access revoked. Reconcile originals on this PC.'};
+    }
+    if (!getPosSettings().offlineMode) throw Error();
+    if(action==='invite') return {code:coreLanInstance().cashierOffer(value),message:'Private invitation expires in three minutes.'};
+    if(action==='client' && !getPosWindowRef() && !getPosWindowRef(2) && !trustedPosScope &&
+        !store.get('counterResume') && !cashierHost.paired()) {
+      const status=coreRuntime?.store.status();
+      if(!getPosSettings().cashierClient && (!status || status.read_only || status.storage_full ||
+          status.event_count || status.pending_count || status.rejected_count)) throw Error();
+      cashierLan.decode(value);
+      store.set('cashierClient',true);
+      stopCoreRuntime(true);
+      satellite.configure(value);
+      return {message:'Client mode only. Open POS and sign in as cashier online now.'};
+    }
+  } catch (_) {}
+  return {message:'Unavailable. Check Offline Mode, enrollment, drawer and the original host.'};
+});
+
 ipcMain.handle('get-lan-settings', () => getLanSettings());
 
 ipcMain.handle('save-lan-settings', async (event, s) => {

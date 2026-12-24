@@ -122,6 +122,13 @@ test('POS windows retain independent sessions and reopen without affecting the o
   closePosWindow();
   assert.equal(getPosWindowRef(), null);
   assert.equal(getPosWindowRef(2), null);
+  const client = openPosWindow(config, {...primaryOptions,cashierClient:true});
+  assert.equal(path.basename(first.options.webPreferences.preload),'pos-preload.js');
+  assert.equal(path.basename(client.options.webPreferences.preload),'pos-print-preload.js');
+  assert.equal(client.options.webPreferences.partition,'persist:pos');
+  assert.equal(offlinePartitions.at(-1),client.webContents.session);
+  assert.equal(loginPartitions.at(-1),client.webContents.session);
+  closePosWindow();
 });
 
 test('secondary cashier uses its own active lease and drops delayed replies across logout', async () => {

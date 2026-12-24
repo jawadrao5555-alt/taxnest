@@ -191,12 +191,21 @@ class AgentCoreRestaurantProjectorTest extends TestCase
             $this->assertCount(1, $items());
             $this->assertDatabaseCount('pos_print_jobs', 1);
         }
+        foreach (["Bad\nline", '<tag>', '', str_repeat('a', 81), true] as $index => $note) {
+            $this->assertSame('rejected', $this->projectCommand('invalid-note-'.$index, 'order.line.add', 2,
+                $data + ['addition_note' => $note], $scope, $aggregate)->status);
+            $this->assertCount(1, $items());
+            $this->assertDatabaseCount('pos_print_jobs', 1);
+        }
+        $data['addition_note'] = 'No salt';
         $added = $this->projectCommand('additional', 'order.line.add', 2, $data, $scope, $aggregate);
         $this->assertSame('projected', $added->status, json_encode($added->result));
         $this->assertSame('rejected', $this->projectCommand('stale', 'order.line.add', 2, $data, $scope, $aggregate)->status);
         $this->assertSame([$original, $added->result['order_item_id']], $items()->pluck('id')->all());
         $this->assertNotNull($items()->first()->kot_printed_at);
         $this->assertNull($items()->last()->kot_printed_at);
+        $this->assertSame('No salt', $items()->last()->special_notes);
+        $this->assertEmpty($items()->first()->special_notes);
         $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|2'), 0, 32);
         $ack = $this->projectPrintAck('additional-print', 'print.complete', 1, $ticket);
         $this->assertSame('projected', $ack->status, json_encode($ack->result));

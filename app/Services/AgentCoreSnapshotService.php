@@ -129,6 +129,9 @@ class AgentCoreSnapshotService
             $offers = PosPromotions::counterQuotes(
                 $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), $quotedAt
             );
+            if ($offers && $journal !== null && !$company->inventory_enabled && Schema::hasColumn('pos_transaction_items', 'promotion_snapshot')) {
+                $offers = CounterOfferPrice::issue($company, $offers, $scope, $lease, $rows['pos_products'], $payload['recipes']);
+            }
             if ($offers) $payload['catalog']['counter_offers'] = $offers;
             // Optional empty maps must be absent. PHP serializes [] as a list,
             // which installed v1 readers correctly reject for keyed projections.

@@ -356,6 +356,7 @@
         var tableId = order.table_id == null ? null : order.table_id;
         return {
             can_repeat_line: order.can_repeat_line === true,
+            can_repeat_note: order.can_repeat_note === true,
             can_repeat_pair: order.can_repeat_pair === true,
             id: id, local: true, local_order_id: id, local_revision: Number(opts.revision || 0),
             business_date: order.business_date || null,
@@ -472,7 +473,7 @@
         normalizeHeldSaleSnapshot: normalizeHeldSaleSnapshot,
         normalizeSettlementSnapshot: normalizeHeldSaleSnapshot,
         heldOrder: {
-            repeatLine: function (order, quantity) {
+            repeatLine: function (order, quantity, note) {
                 if (!order || !order.local || !order.can_repeat_line || !Number.isInteger(order.local_revision) || order.local_revision < 1 ||
                     !order.items || order.items.length !== order.local_revision) return Promise.resolve(reject('repeat_unavailable', 'Refresh this held order.'));
                 if (quantity === undefined) quantity = 1;
@@ -482,6 +483,12 @@
                 var addition = {
                     repeat_line_id: String(order.items[0].id), business_date: order.business_date,
                 };
+                if (note !== undefined) {
+                    if (!order.can_repeat_note || typeof note !== 'string' || !note.trim()) {
+                        return Promise.resolve(reject('repeat_unavailable', 'Check the extra item instructions.'));
+                    }
+                    addition.addition_note = note.trim();
+                }
                 if (quantity === 2) addition.repeat_quantity = 2;
                 return command('order.line.add', String(order.id), addition, order.local_revision, 'repeat-line:' + order.id + ':' + (order.local_revision + 1));
             },

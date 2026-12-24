@@ -2843,14 +2843,30 @@ window.addEventListener('popstate', function() {
                         </div>
                         <div class="flex flex-wrap gap-2 mt-2.5">
                             <template x-if="order.local && order.can_repeat_line && order.items?.length === order.local_revision">
-                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting"
+                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting || !!order.extraNote?.trim()"
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send KOT'"></button>
                             </template>
                             <template x-if="order.local && order.can_repeat_line && order.can_repeat_pair && order.items?.length === order.local_revision">
-                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting"
+                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting || !!order.extraNote?.trim()"
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send KOT'"></button>
+                            </template>
+                            <template x-if="order.local && order.can_repeat_line && order.can_repeat_note">
+                                <details @click.stop class="w-full text-xs">
+                                    <summary class="cursor-pointer py-2">Add with kitchen instructions</summary>
+                                    <label class="block">Instructions apply to all added portions only
+                                        <input type="text" maxlength="80" x-model="order.extraNote" @keydown.stop class="w-full rounded border p-2">
+                                    </label>
+                                    <button type="button" @click.stop="repeatCounterLine(order, 1, order.extraNote)"
+                                        :disabled="submitting || !order.extraNote?.trim()" class="rounded-xl border px-3 py-2 font-bold"
+                                        x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send with note'"></button>
+                                    <template x-if="order.can_repeat_pair">
+                                        <button type="button" @click.stop="repeatCounterLine(order, 2, order.extraNote)"
+                                            :disabled="submitting || !order.extraNote?.trim()" class="rounded-xl border px-3 py-2 font-bold"
+                                            x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send both with note'"></button>
+                                    </template>
+                                </details>
                             </template>
                             <button @click="recallOrder(order)" class="flex-1 py-2 text-xs font-bold text-purple-600 border border-purple-300 rounded-xl hover:bg-purple-50 transition">{{ __('pos.recall') }}</button>
                             {{-- Task 1379: reprint gate — same split as the held-order
@@ -3149,6 +3165,10 @@ window.addEventListener('popstate', function() {
             </div>
             <div class="flex-1 overflow-y-auto">
                 <div x-init="restoreRiderChoices()" aria-live="polite" class="text-xs">
+                    <p x-show="riderChoiceStorageError" role="alert" class="p-2 text-amber-900">Cannot check pending rider choices. Restore access to device storage before dispatch.</p>
+                    <template x-for="billId in riderChoiceReview" :key="'review-' + billId">
+                        <p class="p-2 text-amber-900" x-text="'Bill ID ' + billId + ' · Saved choice unreadable. Reconcile the original online with the counter before dispatch or collection.'"></p>
+                    </template>
                     <template x-for="choice in riderChoices" :key="choice.id">
                         <div class="flex flex-wrap items-center gap-2 p-2 bg-amber-100 text-amber-950">
                             <span x-text="'Bill ID '+choice.id+' · Rider '+(deliveryRiders.find(r=>Number(r.id)===choice.rider)?.name || '#'+choice.rider)+' · Choice pending. Check before dispatch or collection.'"></span>
@@ -5510,6 +5530,8 @@ function restaurantPos() {
         canAssignRider: false,
         riderAssignBusyId: null,
         riderChoices: [],
+        riderChoiceReview: [],
+        riderChoiceStorageError: false,
         bulkDeliveryIds: [],
         bulkDeliveryRider: '',
         localBillsRequestId: 0,
@@ -6922,12 +6944,16 @@ function restaurantPos() {
             this.clearCart();
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
-        async repeatCounterLine(order, quantity = 1) {
+        async repeatCounterLine(order, quantity = 1, note) {
             if (this.submitting || !order.local || !order.can_repeat_line) return;
+            if (order.extraNote?.trim() && note !== order.extraNote) {
+                this.showToast('Send with the kitchen note or clear it first.', 'error');
+                return;
+            }
             this.submitting = true;
             try {
                 if (!await this._counterAdmission('order.hold', order.business_date)) return;
-                const reply = await window.NestPosLocal.heldOrder.repeatLine(order, quantity);
+                const reply = await window.NestPosLocal.heldOrder.repeatLine(order, quantity, note);
                 if (!reply?.success) throw new Error('repeat refused');
                 order.can_repeat_line = false;
                 this.showToast('Added ' + quantity + '. Kitchen ticket queued locally.', 'success');
@@ -7011,7 +7037,12 @@ function restaurantPos() {
         },
         async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false, localFirst = false) {
             if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) return false;
-            if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
+            const offerLine = (payload.items || []).find(item => item.promotion_quote);
+            if (offerLine && (!localFirst || method !== 'cash' || payload.items.length !== 1 ||
+                offerLine.item_discount_value || this.discountAmount || (offerLine.is_tax_exempt && this.taxAmount) ||
+                !Number.isInteger(this.effectiveSubtotal) || this.effectiveSubtotal <= 0)) {
+                this.showToast(this.promotionOnlineMessage, 'error'); return false;
+            }
             if ((payload.items || []).some(item => item.type === 'deal')) return false;
             const bridge = window.nestposDesktop;
             if (!bridge || typeof bridge.acceptImmediateSale !== 'function') return false;
@@ -7046,16 +7077,18 @@ function restaurantPos() {
                 customer_name: payload.customer_name,
                 customer_id: payload.customer_id || null,
                 customer_phone: payload.customer_phone,
+                ...(offerLine ? {cash_offer:{id:offerLine.promotion_quote.id, version:offerLine.promotion_quote.version,
+                    percent:Number(offerLine.promotion_quote.percent)}} : {}),
                 items: payload.items.map((item) => ({
                     name: item.name, quantity: Number(item.quantity), unit_price: Number(item.unit_price),
-                    line_total: this.r2(Number(item.quantity) * Number(item.unit_price)),
+                    line_total: offerLine ? this.effectiveSubtotal : this.r2(Number(item.quantity) * Number(item.unit_price)),
                     type: item.type, item_id: item.item_id, is_tax_exempt: !!item.is_tax_exempt,
                     _manual: !!item._manual,
                 })),
                 totals: {
                     subtotal: this.r2(this.effectiveSubtotal),
                     discount_amount: this.r2(this.discountAmount),
-                    tax_amount: this.r2(this.taxAmount),
+                    tax_amount: offerLine && !this.taxInclusive ? Math.round(this.taxAmount) : this.r2(this.taxAmount),
                     total_amount: Math.round(savedTotal || 0),
                     tax_inclusive: !!this.taxInclusive,
                 },
@@ -9896,6 +9929,18 @@ function restaurantPos() {
                     staff_fallback: window.TXT.held_local_shop_pc,
                 }));
             const recalled = this.recalledOrderId ? String(this.recalledOrderId) : null;
+            // The 25-second poll must not erase unsent kitchen instructions or
+            // attach them to another revision. Only carry the editor text over.
+            const edits = new Map(this.heldOrders.filter(o => o.local && o.can_repeat_note &&
+                o.extraNote?.trim()).map(o => [o.id, o]));
+            for (const row of rows) {
+                const edit = edits.get(row.id);
+                if (edit && row.can_repeat_line && row.can_repeat_note && row.local_revision > 0 &&
+                    edit.local_revision === row.local_revision && edit.business_date === row.business_date &&
+                    row.items[0]?.id && edit.items[0]?.id === row.items[0].id) {
+                    row.extraNote = edit.extraNote;
+                }
+            }
             // Cloud rows we already know stay (stale > empty); local rows refresh.
             const kept = this.heldOrders.filter(o => !o.local && (!o._counterMapped ||
                 (this.syncStatus==='online' && this.counterSummary?.transferred?.some(pair=>pair.id===o.id &&
@@ -14113,7 +14158,8 @@ function restaurantPos() {
         // koi naya path nahi). Success = list refresh (bill assigned-section
         // mein chala jata hai, khata rider_id follow karta hai).
         canBulkAssign(bill) {
-            return !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
+            return !this.riderChoiceStorageError && !this.riderChoiceReview?.includes(Number(bill.id))
+                && !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
         deliveryCashReason(bill) {
@@ -14189,6 +14235,12 @@ function restaurantPos() {
         },
         async assignSelectedDeliveries() {
             const bills = this.bulkSelectedBills();
+            // Re-read any choices saved in a different tab before confirmation.
+            // Do not send an unexpectedly reduced group.
+            if (this._offlineCompanyId && (!this.restoreRiderChoices() || bills.some(b => !this.canBulkAssign(b)))) {
+                this.showToast('Review pending rider choices before assigning this group.', 'warning');
+                return;
+            }
             const riderId = this.bulkDeliveryRider;
             if (!bills.length || !riderId || this.riderAssignBusyId || this.localBillsLoading) return;
             if (bills.length > 2000) return this.showToast('Select at most 2,000 deliveries per assignment.');
@@ -14223,24 +14275,38 @@ function restaurantPos() {
         },
         restoreRiderChoices() {
             const prefix = this.riderChoicePrefix();
-            const pending = [];
+            const pending = [], review = [];
             try {
                 for (let i=0; i<localStorage.length; i++) {
                     const key=localStorage.key(i);
                     if (!key?.startsWith(prefix)) continue;
-                    const c=JSON.parse(localStorage.getItem(key));
+                    const suffix=key.slice(prefix.length);
+                    const billId=Number(suffix);
+                    if (!Number.isSafeInteger(billId) || billId<=0 || String(billId)!==suffix) continue;
+                    const raw=localStorage.getItem(key);
+                    if (raw===null) continue;
+                    let c;
+                    try { c=JSON.parse(raw); } catch (_) { review.push(billId); continue; }
                     if (Number.isSafeInteger(c?.id) && c.id>0 && Number.isSafeInteger(c.rider) && c.rider>0 &&
-                        key===prefix+c.id && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)) pending.push(c);
+                        key===prefix+c.id && typeof c.ticket==='string' && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)
+                        && (c.revision==null || typeof c.revision==='string')) pending.push(c);
+                    else review.push(billId);
                 }
                 this.riderChoices=pending;
-            } catch (_) { return false; }
+                this.riderChoiceReview=review;
+                this.riderChoiceStorageError=false;
+            } catch (_) {
+                this.riderChoiceStorageError=true;
+                return false;
+            }
             return true;
         },
         forgetRiderChoice(choice) {
             try {
                 const key=this.riderChoicePrefix()+choice.id;
                 const current=JSON.parse(localStorage.getItem(key));
-                if (current?.ticket===choice.ticket && current.rider===choice.rider) localStorage.removeItem(key);
+                if (current?.id===choice.id && current.ticket===choice.ticket && current.rider===choice.rider &&
+                    (current.revision??null)===(choice.revision??null)) localStorage.removeItem(key);
                 this.restoreRiderChoices();
             } catch (_) { this.showToast('Check the original assignment before dispatch.', 'warning'); }
         },
@@ -14249,12 +14315,17 @@ function restaurantPos() {
         },
         async resumeRiderChoice(choice) {
             if (!this.canAssignRider || this.riderAssignBusyId || !this.restoreRiderChoices() ||
-                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) return;
+                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider && (c.revision??null)===(choice.revision??null))) return;
             await this.assignRider({id:choice.id,is_final:true,assignment_ticket:choice.ticket,
                 assignment_revision:choice.revision},choice.rider,true);
         },
         async assignRider(bill, riderId, recovering=false) {
             if (!bill || !riderId || this.riderAssignBusyId) return;
+            if (bill.is_final && this._offlineCompanyId && (!this.restoreRiderChoices() ||
+                this.riderChoiceReview.includes(Number(bill.id)))) {
+                this.showToast('Reconcile the saved rider choice before dispatch or collection.', 'warning');
+                return;
+            }
             if (bill.rider_id && Number(bill.rider_id) !== Number(riderId)
                 && !window.confirm(@json(__('pos.rider_word')) + ': ' + (bill.rider_name || '') + ' → '
                     + ((this.deliveryRiders.find(r => Number(r.id) === Number(riderId)) || {}).name || '') + '?')) return;
@@ -14268,7 +14339,7 @@ function restaurantPos() {
                 try {
                     const key=this.riderChoicePrefix()+choice.id;
                     if (!recovering && !localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(choice));
-                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) {
+                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider && (c.revision??null)===(choice.revision??null))) {
                         this.showToast('Check the saved rider choice first.', 'warning');
                         return;
                     }

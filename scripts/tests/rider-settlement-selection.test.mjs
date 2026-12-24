@@ -35,10 +35,11 @@ function deliveryCounter(send) {
     showToast: message => stats.messages.push(message), _newPrintAttemptUuid: () => 'attempt-one',
     _printViaIframe: () => stats.copies++, loadLocalBills: async () => stats.refresh++,
   };
-  for (const name of ['riderChoicePrefix','restoreRiderChoices','forgetRiderChoice','resumeRiderChoice','assignRider', 'printAssignedDeliveryReceipt', 'trySilentPrint', '_trySilentPrintInner', 'fetchWithTimeout']) {
+  for (const name of ['canBulkAssign','assignSelectedDeliveries','riderChoicePrefix','restoreRiderChoices','forgetRiderChoice','resumeRiderChoice','assignRider', 'printAssignedDeliveryReceipt', 'trySilentPrint', '_trySilentPrintInner', 'fetchWithTimeout']) {
     const start = cashierSource.search(new RegExp('^        (?:async )?' + name + '\\(','m'));
     assert.ok(start >= 0, name);
     const method = cashierSource.slice(start, cashierSource.indexOf('\n        },', start) + 11)
+      .replace("@json(route('pos.deliveries.bulk-assign'))","'fixture'")
       .replace(/@json\(__\('[^']+'\)\)/g, '"localized"').replace(/\{\{[^}]+\}\}/g, 'fixture');
     cashier[name] = vm.runInContext('({' + method + '})', ctx)[name];
   }
@@ -124,4 +125,56 @@ test('disconnected rider choice survives reload without automatic dispatch or se
   assert.equal(back.stats.requests[0].assignment_ticket,bill.assignment_ticket);
   assert.equal(saved.size,0);
   assert.equal(back.stats.local+back.stats.copies,0);
+});
+
+test('one damaged delivery choice cannot hide or consume a separate pending original after restart', async () => {
+  const {cashier,ctx,stats}=deliveryCounter(()=>({ok:true,status:200,json:async()=>({success:true,rider_id:5,recovered:true})}));
+  Object.assign(cashier,{_offlineCompanyId:2,_localCoreBranchId:1,_localCoreUserId:7,canAssignRider:true});
+  const prefix=cashier.riderChoicePrefix();
+  const ticket='1234567890.'+'a'.repeat(64);
+  const valid={id:16,rider:5,ticket,revision:null};
+  const rows=new Map([[prefix+14,'{'],[prefix+15,JSON.stringify({...valid,id:91})],[prefix+16,JSON.stringify(valid)],
+      ['tn-rider-v1:3:1:7:17','broken sibling'],['tn-rider-v1:2:2:7:18','broken sibling']]);
+  ctx.localStorage={get length(){return rows.size}, key:i=>[...rows.keys()][i],
+    getItem:k=>rows.get(k)??null, setItem:(k,v)=>rows.set(k,v), removeItem:k=>rows.delete(k)};
+  cashier.bulkSelectedBills=()=>[{id:14},{id:20}];
+  cashier.bulkDeliveryRider=5;
+  await cashier.assignSelectedDeliveries();
+  assert.equal(stats.requests.length,0);
+  assert.equal(cashier.canBulkAssign({id:14}),false);
+  assert.equal(cashier.canBulkAssign({id:20}),true);
+  assert.equal(cashier.restoreRiderChoices(),true);
+  assert.deepEqual(Array.from(cashier.riderChoices,c=>c.id),[16]);
+  assert.deepEqual(Array.from(cashier.riderChoiceReview),[14,15]);
+  await cashier.assignRider({id:14,is_final:true,assignment_ticket:ticket},5);
+  await cashier.assignRider({id:15,is_final:true},5);
+  assert.equal(stats.requests.length,0);
+  await cashier.resumeRiderChoice(valid);
+  assert.equal(stats.requests.length,1);
+  assert.equal(stats.requests[0].print_receipt,false);
+  assert.equal(rows.has(prefix+16),false);
+  assert.equal(rows.get(prefix+14),'{');
+  assert.equal(rows.size,4);
+  assert.equal(stats.local+stats.copies,0);
+});
+
+test('late rider response cannot clear an updated local revision or dispatch while device storage fails', async () => {
+  let respond;
+  const {cashier,ctx,stats}=deliveryCounter(()=>new Promise(resolve=>{respond=resolve}));
+  Object.assign(cashier,{_offlineCompanyId:2,_localCoreBranchId:1,_localCoreUserId:7,canAssignRider:true});
+  const choice={id:14,rider:5,ticket:'1234567890.'+'a'.repeat(64),revision:'r1'};
+  let saved=JSON.stringify(choice);
+  ctx.localStorage={length:1,key:()=>cashier.riderChoicePrefix()+14,getItem:()=>saved,removeItem:()=>{saved=null}};
+  const pending=cashier.resumeRiderChoice(choice);
+  saved=JSON.stringify({...choice,revision:'r2'});
+  respond({ok:true,status:200,json:async()=>({success:true,rider_id:5,recovered:true})});
+  await pending;
+  assert.equal(JSON.parse(saved).revision,'r2');
+  await cashier.resumeRiderChoice(choice);
+  assert.equal(stats.requests.length,1);
+  ctx.localStorage.getItem=()=>{throw Error('storage unavailable')};
+  await cashier.assignRider({id:15,is_final:true},5);
+  assert.equal(cashier.riderChoiceStorageError,true);
+  assert.equal(stats.requests.length,1);
+  assert.equal(stats.local+stats.copies,0);
 });

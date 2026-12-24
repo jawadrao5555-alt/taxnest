@@ -104,6 +104,15 @@ class PosPromotions
     public static function apply(array $rows, array $posted, Company $company, Request $request, bool $held = false, bool $signedHistory = false): array
     {
         if ($signedHistory) return $rows;
+        if ($offer = $request->attributes->get('counter_verified_offer')) {
+            if ($held || count($rows) !== 1 || !isset($rows[0]['isExempt']) || (bool)$rows[0]['isExempt'] !== !isset($offer['cash_tax']) || ($rows[0]['type'] ?? '') !== 'product'
+                || (int)$rows[0]['item_id'] !== $offer['product_id'] || (float)$rows[0]['price'] !== (float)$offer['unit_price']
+                || !empty($rows[0]['item_discount_amount'])) self::stale();
+            $rows[0]['lineTotal'] = $offer['net'];
+            $rows[0]['promotion_discount'] = $offer['discount'];
+            $rows[0]['promotion_snapshot'] = $offer;
+            return $rows;
+        }
         if (!Schema::hasTable('pos_promotions') && !collect($posted)->contains(fn ($r) => !empty($r['promotion_quote']))) return $rows;
         $products = PosProduct::where('company_id', $company->id)
             ->whereIn('id', collect($rows)->where('type','product')->pluck('item_id')->filter())->get()->keyBy('id');

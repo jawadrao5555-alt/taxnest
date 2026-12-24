@@ -265,6 +265,40 @@ for (const rejected of [false, true]) require('node:test')(rejected
         const blade = fs.readFileSync(path.join(root,'resources/views/pos/universal.blade.php'),'utf8');
         const handler = vm.runInNewContext('({' + blade.slice(blade.indexOf('async repeatCounterLine('),
             blade.indexOf('async _counterAdmission(')) + '})',ctx);
+        // Exercise the 25-second Held Orders refresh through the real POS methods.
+        window.TXT = {};
+        const desktop = window.nestposDesktop.localCore;
+        const query = desktop.query;
+        desktop.query = async q => {
+            if (q.id != null) return query(q);
+            const data = d.snapshot()[q.projection];
+            if (q.projection === 'orders') Object.assign(data[id], {
+                can_repeat_line:d.canRepeatLine(id,scope),
+                can_repeat_note:d.canRepeatLine(id,scope) && !line.notes && !line.special_notes,
+            });
+            return {success:true, data};
+        };
+        const list = vm.runInNewContext('({' + blade.slice(blade.indexOf('async loadHeldOrders() {'),
+            blade.indexOf('async loadKotAttention(')) + '})',ctx);
+        const notices = [];
+        Object.assign(list, handler, {heldOrders:[], _counterAdmission:async()=>true,
+            _clampHeldCursor(){}, _refreshSyncedHolds(){}, showToast:text=>notices.push(text)});
+        await list.loadHeldOrders();
+        list.heldOrders[0].extraNote = 'No salt';
+        await list.loadHeldOrders();
+        assert.equal(list.heldOrders[0].extraNote,'No salt','Refresh erased unsent instructions');
+        await list.repeatCounterLine(list.heldOrders[0]);
+        assert.equal(commands.length,0,'Plain repeat must not silently omit an unsent note');
+        assert.match(notices.at(-1),/kitchen note/);
+        assert.equal(d.snapshot().revisions[id],1);
+        assert.equal(slips.length,1);
+        for (const change of [{local_revision:2}, {business_date:'2026-12-22'},
+            {items:[{id:'other-line'}]}, {id:'different-hold'}]) {
+            Object.assign(list.heldOrders[0], {extraNote:'No salt'}, change);
+            await list.loadHeldOrders();
+            assert.equal(list.heldOrders[0].extraNote,undefined,'Note crossed order, day, revision or line');
+        }
+        desktop.query = query;
         const card = read();
         const ui={_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}};
         assert.equal(d.canRepeatLine(id,scope,2),true);
@@ -272,6 +306,8 @@ for (const rejected of [false, true]) require('node:test')(rejected
         await handler.repeatCounterLine.call(ui,card,2);
         assert.equal(commands.length,0);
         assert.equal(d.snapshot().revisions[id],1);
+        await handler.repeatCounterLine.call(ui,card,1,'No salt');
+        assert.equal(commands.length,0); // old client cannot silently lose instructions
         await handler.repeatCounterLine.call(ui,card);
         assert.equal(d.snapshot().revisions[id],2);
         assert.equal(d.snapshot().stock['ingredient-9'],1);
@@ -305,6 +341,12 @@ for (const rejected of [false, true]) require('node:test')(rejected
         }
         assert.equal(d.snapshot().stock['ingredient-9'],1);
         assert.equal(d.snapshot().revisions[id],2);
+        assert.equal(d.localPrintJobs().length,0);
+        for (const note of ['<svg>', 'No\nsalt', ' ', 'x'.repeat(81), false]) {
+            assert.throws(()=>d.execute({...commands[0],id:'bad-note-'+String(note).length,expected_revision:2,
+                payload:{...commands[0].payload,addition_note:note}}), e=>e.code==='repeat_unavailable');
+        }
+        assert.equal(d.snapshot().stock['ingredient-9'],1);
         assert.equal(d.localPrintJobs().length,0);
         const firstEdit=d.eventStore.pending(20).find(e=>e.payload.command_type==='order.line.add');
         d.eventStore.markSent([firstEdit.id]);

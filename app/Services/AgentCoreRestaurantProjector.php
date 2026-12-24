@@ -63,7 +63,7 @@ final class AgentCoreRestaurantProjector
         if ($command === 'order.line.add' && $this->branchId($event) === 0
             && (!$company->restaurant_mode || ($scope['branch_id'] ?? null) !== '0'
                 || !is_string($data['repeat_line_id'] ?? null) || $data['repeat_line_id'] === ''
-                || array_diff(array_keys($data), ['business_date', 'repeat_line_id', 'repeat_quantity']))) {
+                || array_diff(array_keys($data), ['business_date', 'repeat_line_id', 'repeat_quantity', 'addition_note']))) {
             return $this->reject($event, 'repeat_conflict', 'Head office may repeat only the original kitchen item.');
         }
         $nextRevision = $this->nextRevision($company, $event, $aggregate, $scope);
@@ -497,11 +497,19 @@ final class AgentCoreRestaurantProjector
                 $expected = $snapshot['lines'][$index]['line_id'] ?? '';
                 if (!$prior->kot_printed_at || $prior->skip_kitchen || $prior->quantity != $snapshot['lines'][$index]['quantity'] ||
                     $prior->item_type !== 'product' || $prior->item_id != $old->first()->item_id ||
-                    $prior->special_notes !== $old->first()->special_notes ||
+                    (string) $prior->special_notes !== (string) ($snapshot['lines'][$index]['notes'] ?? $snapshot['lines'][$index]['special_notes'] ?? '') ||
                     round($prior->unit_price * 100) != $price || round($prior->subtotal * 100) != $price * $prior->quantity ||
                     $this->mappedLineId($company, $event, $aggregate, $expected) !== (int) $prior->id) {
                     return $this->reject($event, 'repeat_conflict', 'Reconcile the previous addition before another kitchen ticket.');
                 }
+            }
+            if (array_key_exists('addition_note', $data)) {
+                $note = $data['addition_note'];
+                if (!is_string($note) || $note !== trim($note) || !preg_match('/\A[\p{L}\p{M}\p{N} ,.!?()-]{1,80}\z/u', $note)
+                    || !empty($line['notes']) || !empty($line['special_notes'])) {
+                    return $this->reject($event, 'repeat_conflict', 'Check the extra item instructions.');
+                }
+                $line['notes'] = $line['special_notes'] = $note;
             }
             $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|'.($revision + 1)), 0, 32);
             $line['line_id'] = $line['line_uid'] = $ticket;

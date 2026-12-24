@@ -228,6 +228,7 @@ class LocalCoreDomain {
             // Both cashiers share the authenticated catalog, even if a
             // suspended renderer hasn't refreshed its own menu yet.
             offerStarts: state.catalog?.offer_starts || [],
+            cashOffers: (state.catalog?.counter_offers || []).filter(q=>q.cash_proof),
             offerProducts: (state.catalog?.counter_offers || []).map(q => String(q.product_id)) };
     }
 
@@ -927,9 +928,21 @@ class LocalCoreDomain {
                     addition[field] = price * count;
                 }
             }
+            // Only annotate the extra portion. Never replace instructions on a ticket already sent.
+            if (Object.hasOwn(p,'addition_note')) {
+                const note = p.addition_note;
+                if (line.notes || line.special_notes || prior.document.lines[0].special_notes ||
+                    typeof note !== 'string' || !note.trim() || note !== note.trim() ||
+                    !/^[\p{L}\p{M}\p{N} ,.!?()-]{1,80}$/u.test(note)) {
+                    fail('repeat_unavailable','Check the instructions for this extra item.');
+                }
+                addition.special_notes = note;
+                addition.notes = note;
+            }
             const document = {...clone(prior.document),order_id:ticket,
                 order_label:'ADD +'+count+' '+(prior.document.order_label || c.aggregate_id),
                 lines:[{...clone(prior.document.lines[0]),line_id:ticket,quantity:count}]};
+            if (p.addition_note) document.lines[0].special_notes = p.addition_note;
             // Run normal catalog, recipe, availability and print validation
             // inside this one projection. No second Hold, event or bill.
             const scratch = {...s,orders:{},tables:{}};

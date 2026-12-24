@@ -233,4 +233,62 @@ class AdminCompanyAccountOverviewTest extends TestCase
             ->assertDontSee('action="'.route('saas.admin.companies.override.lifetime', $company->id).'"', false)
             ->assertDontSee('action="'.route('saas.admin.companies.resetPassword', $company->id).'"', false);
     }
+
+    public function test_operational_date_views_use_newest_active_term_and_preserve_history_and_scope(): void
+    {
+        $this->travelTo(now()->setDate(2025,12,29)->startOfDay());
+        [$admin,$company,$sub] = $this->fixture();
+        $this->get('/admin/companies?lifecycle=renewal')->assertRedirect();
+        $this->get('/admin/subscriptions?lifecycle=renewal')->assertRedirect();
+        $this->actingAs($admin, 'admin');
+        $company->update(['name'=>'Scoped renewal']);
+        $old = $sub->replicate();
+        $old->fill(['active'=>false,'end_date'=>'2025-01-01'])->save();
+        [, $other,$grant] = $this->fixture();
+        $grant->update(['override_type'=>'temporary','override_until'=>now()->addDays(2)->endOfDay()]);
+        $before = $sub->fresh()->getAttributes();
+        foreach (['companies'=>'companies','subscriptions'=>'companiesPage'] as $url=>$key) {
+            $query = $url === 'companies' ? 'status=approved&product_type=pos' : 'status=active&product=pos';
+            $this->get("/admin/$url?$query&search=Scoped&lifecycle=renewal")->assertOk()
+                ->assertSee('Paid end 2025-12-31')->assertSee(route('saas.admin.companies.show',$company->id))
+                ->assertViewHas($key, fn ($rows)=>$rows->pluck('id')->all()===[$company->id]);
+            $this->get("/admin/$url?lifecycle=grant")->assertOk()->assertSee('Grant end')
+                ->assertViewHas($key, fn ($rows)=>$rows->pluck('id')->all()===[$other->id]);
+        }
+        $this->assertSame($before,$sub->fresh()->getAttributes());
+        $grant->update(['override_until'=>now()->addDays(3)]);
+        $this->get('/admin/companies?lifecycle=grant')->assertViewHas('companies',fn ($r)=>$r->isEmpty());
+        $grant->update(['override_type'=>'lifetime','override_until'=>null]);
+        $this->get('/admin/subscriptions?lifecycle=lifetime')->assertViewHas('companiesPage',fn ($r)=>$r->sole()->is($other));
+        $other->update(['company_status'=>'suspended']);
+        $this->get('/admin/companies?lifecycle=suspended')->assertViewHas('companies',fn ($r)=>$r->sole()->is($other));
+        $other->delete();
+        $this->get('/admin/subscriptions?lifecycle=suspended')->assertViewHas('companiesPage',fn ($r)=>$r->isEmpty());
+        $sub->update(['end_date'=>null]);
+        $this->get('/admin/subscriptions?lifecycle=unknown')->assertViewHas('companiesPage',fn ($r)=>$r->sole()->is($company));
+    }
+
+    public function test_lifecycle_list_queries_are_batched_before_pagination(): void
+    {
+        $this->travelTo(now()->setDate(2026,1,1));
+        [$admin,$company,$sub] = $this->fixture();
+        $this->actingAs($admin,'admin');
+        $queries = 0;
+        \Illuminate\Support\Facades\DB::listen(function ($event) use (&$queries) {
+            if (str_starts_with(strtolower($event->sql),'select')) $queries++;
+        });
+        $url='/admin/companies?lifecycle=overdue&search=Synthetic';
+        $this->get($url)->assertOk()->assertViewHas('companies',fn ($r)=>$r->total()===1);
+        $single=$queries;
+        for ($i=0;$i<20;$i++) {
+            $copy=$company->replicate();
+            $copy->forceFill(['ntn'=>uniqid(),'email'=>uniqid().'@test.invalid','account_code'=>null,'product_company_id'=>null])->save();
+            $sub->replicate()->fill(['company_id'=>$copy->id])->save();
+        }
+        $queries=0;
+        $this->get($url)->assertOk()->assertViewHas('companies',fn ($r)=>$r->total()===21 && $r->count()===20
+            && str_contains($r->nextPageUrl(),'lifecycle=overdue'));
+        self::assertLessThanOrEqual($single+2,$queries);
+        $this->get($url.'&page=2')->assertViewHas('companies',fn ($r)=>$r->sole()->is($company));
+    }
 }

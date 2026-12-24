@@ -91,6 +91,14 @@ class AgentCoreScopeLeaseService
 
     private function issueLocked(Company $company, User $user, int $branchId, string $deviceUid, bool $shared = false): array
     {
+        // Both paths serialize on the same company row. A satellite cannot
+        // become another writer by reopening POS or using another login.
+        if (AgentCoreScopeLease::where('company_id',$company->id)->where('expires_at','>',now())
+            ->whereNotNull('cashier_client_uid')->where(function ($query) use ($deviceUid,$user) {
+                $query->where('cashier_client_uid',$deviceUid)->orWhere('user_id',$user->id);
+            })->exists()) {
+            throw ValidationException::withMessages(['scope'=>['Reconcile the existing LAN cashier on its primary PC.']]);
+        }
         $registered = PosAgentDevice::query()->where('company_id', $company->id)
             ->where('device_uid', $deviceUid)->exists();
         if (!$registered || (int) $user->company_id !== (int) $company->id || !$user->is_active) {

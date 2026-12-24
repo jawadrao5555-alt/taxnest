@@ -492,6 +492,65 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('cashierOutlets')]
+    public function test_lan_cashier_online_redemption_binds_one_client_and_the_existing_host(bool $explicit): void
+    {
+        Http::preventStrayRequests();
+        $company=$this->company('save');
+        $company->forceFill(['agent_enabled'=>true,'agent_core_enabled'=>true,
+            'restaurant_mode'=>true,'agent_api_key'=>'host-test-key'])->save();
+        $branch=$explicit ? $this->branch($company,'Satellite test') : null;
+        $owner=$this->actor($company,$branch);
+        $cashier=$this->actor($company,$branch,false);
+        foreach (['primary','satellite'] as $device) {
+            DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>$device,'last_seen_at'=>now()]);
+        }
+        $lease=app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company,$owner,$branch ?? 0,'primary');
+        $journal=(string)Str::uuid();
+        $this->withToken('host-test-key')->postJson('/api/agent/v2/snapshot',[
+            'branch_id'=>$branch ?? 0,'device_uid'=>'primary','counter_journal'=>$journal,
+            'lease_id'=>$lease['lease_id'],'lease_token'=>$lease['token'],
+        ])->assertOk();
+        $headers=['X-NestPOS-Head-Office'=>'1','X-NestPOS-Counter-Resume'=>'1',
+            'X-NestPOS-Host'=>'primary','X-NestPOS-Journal'=>$journal,
+            'X-NestPOS-Invitation'=>hash('sha256','invitation'),'X-NestPOS-Credential'=>hash('sha256','fixture')];
+        $endpoint=fn ($user,$fields)=>$this->actingAs($user,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+            ->getJson('https://localhost/pos/desktop/local-core-scope',$fields+$headers);
+        $request=['X-NestPOS-Device-Uid'=>'satellite','X-NestPOS-Cashier'=>'request'];
+        $endpoint($cashier,['X-NestPOS-Device-Uid'=>'unregistered']+$request)->assertForbidden();
+        $endpoint($owner,$request)->assertForbidden();
+        $ticket=$endpoint($cashier,$request)->assertOk()->assertJsonMissingPath('lease')
+            ->assertJsonStructure(['desktop_resume'=>['key']])->json('cashier_ticket');
+        $this->assertDatabaseCount('agent_core_scope_leases',1);
+        $redeem=fn ($mode,$previous='')=>['X-NestPOS-Cashier'=>$mode,'X-NestPOS-Device-Uid'=>'primary',
+            'X-NestPOS-Primary'=>(string)$lease['lease_id'],'X-NestPOS-Previous'=>$previous,'X-NestPOS-Ticket'=>$ticket,
+            'X-NestPOS-Host-Proof'=>hash_hmac('sha256',implode('|',['cashier-v1',$mode,$ticket,$previous]),$lease['chain']['signing_secret'])];
+        foreach (['X-NestPOS-Host-Proof','X-NestPOS-Invitation','X-NestPOS-Credential','X-NestPOS-Journal'] as $field) {
+            $endpoint($owner,[$field=>hash('sha256','wrong')]+$redeem('redeem'))->assertForbidden();
+        }
+        $endpoint($cashier,$redeem('redeem'))->assertForbidden();
+        $grant=$endpoint($owner,$redeem('redeem'))->assertOk()
+            ->assertJsonPath('lease.scope.device_id','primary')->assertJsonPath('lease.scope.user_id',(string)$cashier->id)
+            ->assertJsonPath('client_uid','satellite')->assertJsonPath('shared_counter.journal',$journal)
+            ->assertJsonPath('lease.allowed_actions',['order.hold','order.settle'])->json('lease.lease_id');
+        $endpoint($owner,$redeem('redeem'))->assertForbidden();
+        foreach ([[$owner,'satellite'],[$cashier,'primary'],[$cashier,'satellite']] as [$login,$uid]) {
+            try {
+                app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company,$login,$branch ?? 0,$uid);
+                self::fail('A second writer was granted');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                self::assertArrayHasKey('scope',$error->errors());
+            }
+        }
+        DB::table('pos_agent_devices')->where('device_uid','satellite')->update(['last_seen_at'=>now()->subHour()]);
+        $check=$redeem('check',(string)$grant);
+        $endpoint($owner,$check)->assertOk()->assertJsonPath('current_lease',$grant)->assertJsonMissingPath('lease');
+        DB::table('agent_core_scope_leases')->where('id',$grant)->update(['revoked_at'=>now()]);
+        $endpoint($owner,$check)->assertForbidden();
+        $this->assertDatabaseCount('agent_core_scope_leases',2);
+        Http::assertNothingSent();
+    }
+
     public function test_second_cashier_requires_the_same_enrolled_journal_and_gets_only_hold_and_cash_authority(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

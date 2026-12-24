@@ -80,6 +80,15 @@ class PosController extends Controller
         // issued solely for an authenticated active user and a registered
         // company device; renderer-provided scope is never trusted.
         $deviceUid = (string) $request->header('X-NestPOS-Device-Uid', '');
+        if ($request->hasHeader('X-NestPOS-Cashier')) {
+            try {
+                $grant = app(\App\Services\PosLanCashier::class)->exchange($request,
+                    Company::findOrFail($response['company_id']), $user, (int)$branch, $deviceUid);
+                return response()->json($response + $grant)->header('Cache-Control','no-store');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return response()->json(['success'=>false,'error'=>'cashier_pairing_denied'],403);
+            }
+        }
         if ($shared) {
             try {
                 $grant = $leases->sharedRestaurant(Company::findOrFail($response['company_id']), $user,

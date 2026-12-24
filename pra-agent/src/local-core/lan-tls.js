@@ -182,6 +182,14 @@ function createLocalCoreLanTls(options) {
         const ip = req.socket.remoteAddress || '';
         if (!isPrivateAddress(ip)) return send(res, 403, { ok: false, error: 'lan_only' });
         const url = new URL(req.url, 'https://local.invalid');
+        if (url.pathname === '/cashier/v1' && opts.cashier && req.method === 'POST') {
+            if (requestLimited(ip)) return send(res,429,{ok:false});
+            const token = /^Cashier ([a-f0-9]{64})$/.exec(req.headers.authorization || '');
+            if (!token) return send(res,403,{ok:false});
+            try {
+                return send(res,200,await opts.cashier.route(token[1],await body(req)));
+            } catch (_) {return send(res,403,{ok:false});}
+        }
         if (url.pathname === '/health' && req.method === 'GET') return send(res, 200, { ok: true });
         if (url.pathname === '/pair' && req.method === 'POST') {
             if (limited(ip)) return send(res, 429, { ok: false, error: 'too_many_attempts' });
@@ -292,7 +300,7 @@ function createLocalCoreLanTls(options) {
                     route(req, res).catch((e) => send(res, e.status || 500, { ok: false, error: 'request_failed' }));
                 });
                 next.once('error', reject);
-                next.listen(port, '0.0.0.0', () => {
+                next.listen(port, opts.listenHost || '0.0.0.0', () => {
                     server = next;
                     port = next.address().port;
                     resolve(this.status());
@@ -305,6 +313,7 @@ function createLocalCoreLanTls(options) {
                 const old = server; server = null; old.close(resolve);
             });
         },
+        cashierOffer(terminal) { return opts.cashier.invite(this.status(),opts.identity.cert,terminal); },
         pairingPayload: issueOffer,
         revoke(id) {
             const key = Object.keys(devices).find((k) => devices[k].id === id);

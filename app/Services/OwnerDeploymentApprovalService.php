@@ -292,6 +292,7 @@ class OwnerDeploymentApprovalService
 
                 return [
                     'approval_request_id' => $row->request_id,
+                    'dispatch_lease_id' => $row->dispatch_lease_id,
                     'pull_number' => $row->pull_request_number,
                     'expected_head_sha' => $row->head_sha,
                 ];
@@ -299,43 +300,46 @@ class OwnerDeploymentApprovalService
         });
     }
 
+    // Relay acknowledges only a successful workflow dispatch. The queue deadline
+    // is fixed by the original approval. Duplicate ACKs cannot slide it forward.
+    public function acknowledgeDispatch(array $input): void
+    {
+        DB::transaction(function () use ($input): void {
+            $row = OwnerDeploymentApprovalRequest::lockForUpdate()->findOrFail($input['approval_request_id']);
+            $this->assertClaimable($row, $input);
+            $deadline = $row->expires_at->copy()->subMinutes((int) config('deployment_approval.handoff_min_remaining_minutes', 5));
+            if (!$row->dispatch_lease_expires_at->equalTo($deadline)) {
+                $row->update(['dispatch_lease_expires_at' => $deadline]);
+            }
+        });
+    }
+
+    private function assertClaimable(OwnerDeploymentApprovalRequest $row, array $input): void
+    {
+        abort_unless($input['repository'] === $row->repository
+            && (int) $input['pull_number'] === $row->pull_request_number
+            && hash_equals(strtolower($row->head_sha), strtolower($input['expected_head_sha'])), 409, 'binding_mismatch');
+        abort_unless($row->status === 'dispatching' && !$row->provenance_receipt_hash, 409, 'not_dispatching');
+        $now = now();
+        abort_unless($row->expires_at?->greaterThan($now), 409, 'approval_expired');
+        abort_unless($row->expires_at->greaterThan($now->copy()->addMinutes(
+            (int) config('deployment_approval.handoff_min_remaining_minutes', 5)
+        )), 409, 'handoff_window_closed');
+        abort_unless($row->dispatch_lease_id && hash_equals($row->dispatch_lease_id, (string) ($input['dispatch_lease_id'] ?? '')),
+            409, 'stale_dispatch');
+        abort_unless($row->dispatch_lease_expires_at?->greaterThan($now), 409, 'dispatch_expired');
+    }
+
     public function claimForMerge(array $input, array $claims = []): array
     {
         $row = OwnerDeploymentApprovalRequest::findOrFail($input['approval_request_id']);
-
-        if (
-            $input['repository'] !== $row->repository
-            || (int) $input['pull_number'] !== $row->pull_request_number
-            || !hash_equals(strtolower($row->head_sha), strtolower($input['expected_head_sha']))
-        ) {
-            abort(409, 'Approval binding mismatch.');
-        }
-
-        // Reject a stale lease before consuming GitHub quota. The locked
-        // check below remains authoritative if state changes during validation.
-        abort_unless(
-            $row->status === 'dispatching'
-            && $row->expires_at->greaterThan(now()->addMinutes((int) config('deployment_approval.handoff_min_remaining_minutes', 5)))
-            && $row->dispatch_lease_expires_at?->isFuture()
-            && !$row->provenance_receipt_hash,
-            409,
-            'Approval request is not claimable. Refresh the approval status; expired approvals need a new owner decision.'
-        );
-
+        $this->assertClaimable($row, $input);
         $this->validatePullRequest($row->pull_request_number, $row->head_sha, $row->merge_sha);
         $receipt = bin2hex(random_bytes(32));
 
-        DB::transaction(function () use ($row, $receipt, $claims): void {
+        DB::transaction(function () use ($row, $receipt, $claims, $input): void {
             $locked = OwnerDeploymentApprovalRequest::lockForUpdate()->findOrFail($row->request_id);
-
-            abort_unless(
-                $locked->status === 'dispatching'
-                && $locked->expires_at->greaterThan(now()->addMinutes((int) config('deployment_approval.handoff_min_remaining_minutes', 5)))
-                && $locked->dispatch_lease_expires_at?->isFuture()
-                && !$locked->provenance_receipt_hash,
-                409,
-                'Approval request is not claimable.'
-            );
+            $this->assertClaimable($locked, $input);
 
             $locked->update([
                 'status' => 'claimed',

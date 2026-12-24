@@ -26,11 +26,71 @@ assert rc == 0 and out == "", (rc, out, err)
 rc, out, err = run('{"claims":[]}')
 assert rc == 0 and out == ""
 rc, out, err = run('{"claims":[{"approval_request_id":"a","pull_number":1,"expected_head_sha":"' + "b"*40 + '"}]}')
-assert rc == 0 and out.startswith("a\t1\t")
+assert rc != 0 and out == ""
+import json
+binding = dict(approval_request_id="11111111-1111-4111-a111-111111111111", pull_number=1, expected_head_sha="b"*40,
+               dispatch_lease_id="22222222-2222-4222-b222-222222222222")
+rc, out, err = run(json.dumps(dict(claims=[binding])))
+assert rc == 0 and out == binding["approval_request_id"]+"\t1\t"+"b"*40+"\t"+binding["dispatch_lease_id"]+"\n"
+for bad in (None, "", "x\ty", "x\nz"):
+    rc, out, err = run(json.dumps(dict(claims=[dict(binding, dispatch_lease_id=bad)])))
+    assert rc != 0 and out == ""
 rc, out, err = run("<html>nope</html>")
 assert rc != 0
 print("vectors ok")
 PY
+
+# Replay the checked-in dispatch shell with a closed PATH and synthetic
+# responses. No network clients, credentials, owner jobs or shared tmp files.
+(
+  set -eu
+  cd "$ROOT"
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  for bin in python3 jq wc; do ln -s "$(command -v "$bin")" "$dir/$bin"; done
+  sed -n '/^          set -euo pipefail/,$p' "$WF" | sed "s|/tmp/|$dir/|g" > "$dir/step"
+  cat > "$dir/stubs" <<'STUB'
+lease=22222222-2222-4222-b222-222222222222
+request_id=11111111-1111-4111-a111-111111111111
+sha_fixture=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+sleep() { :; }
+gh() {
+  echo dispatch >> "$D/events"
+  [[ "$*" == *"dispatch_lease_id=$lease"* && "$*" == *"approval_request_id=$request_id"* &&
+    "$*" == *"expected_head_sha=$sha_fixture"* && "$*" == *"pull_number=17"* && "$CASE" != fail ]]
+}
+curl() {
+  case "$*" in
+    *audience=owner-approval-relay*) echo '{"value":"fixture"}' ;;
+    */dispatch-claims)
+      jq -n --arg id "$request_id" --arg lease "$lease" --arg head "$sha_fixture" \
+        '{claims:[{approval_request_id:$id,dispatch_lease_id:$lease,pull_number:17,expected_head_sha:$head}]}' > "$D/claims.json"
+      echo 200 ;;
+    */dispatch-queued)
+      jq -e --arg id "$request_id" --arg lease "$lease" --arg head "$sha_fixture" \
+        '.approval_request_id==$id and .dispatch_lease_id==$lease and .expected_head_sha==$head and .pull_number==17 and .repository=="fixture/fixture"' "$D/queued.json" >/dev/null || exit 1
+      echo ack >> "$D/events"
+      [[ "$CASE" != lost ]] ;;
+    *) exit 2 ;;
+  esac
+}
+source "$D/step"
+STUB
+  for scenario in success fail lost; do
+    : > "$dir/events"
+    result=0
+    env -i PATH="$dir" CASE="$scenario" D="$dir" GITHUB_REPOSITORY=fixture/fixture \
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN=fake ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc.invalid \
+      OWNER_APPROVAL_RELAY_URL=https://relay.invalid /bin/bash "$dir/stubs" || result=$?
+    case "$scenario" in
+      fail) [[ $result != 0 && $(cat "$dir/events") == $'dispatch\ndispatch\ndispatch' ]] ;;
+      success) [[ $result == 0 && $(cat "$dir/events") == $'dispatch\nack' ]] ;;
+      lost) [[ $result != 0 && $(cat "$dir/events") == $'dispatch\nack' ]] ;;
+    esac
+  done
+)
+if [ "$?" = 0 ]; then ok "dispatch ACK ordering and lost reply"; else bad "dispatch ACK contract"; fi
+python3 -B "$ROOT/scripts/tests/test_approval_claim_error.py" || bad "claim diagnostics"
 
 grep -q 'approval_dispatch_claims.py' "$WF" && ok "workflow uses tested parser" || bad "workflow must call approval_dispatch_claims.py"
 grep -q 'actions/checkout@v7' "$WF" && ok "workflow uses the supported checkout action" || bad "workflow must use actions/checkout@v7 before the python helper"

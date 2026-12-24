@@ -162,21 +162,45 @@ class OwnerDeploymentApprovalController extends Controller
         ]);
     }
 
+    public function dispatchQueued(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service)
+    {
+        $oidc->verify($request, 'approval-dispatch.yml');
+        $service->acknowledgeDispatch($this->dispatchBinding($request));
+
+        return response()->json(['ok' => true]);
+    }
+
+    private function dispatchBinding(Request $request): array
+    {
+        return $request->validate([
+            'approval_request_id' => ['required', 'uuid'],
+            'dispatch_lease_id' => ['required', 'uuid'],
+            'repository' => ['required', 'in:'.config('deployment_approval.repository')],
+            'pull_number' => ['required', 'integer', 'min:1'],
+            'expected_head_sha' => ['required', 'regex:/^[0-9a-fA-F]{40}$/'],
+        ]);
+    }
+
     public function claim(
         Request $request,
         GitHubActionsOidcVerifier $oidc,
         OwnerDeploymentApprovalService $service
     ) {
         $claims = $oidc->verify($request, 'owner-merge-and-deploy.yml');
-        $input = $request->validate([
-            'approval_request_id' => ['required', 'uuid'],
-            'repository' => ['required', 'in:'.config('deployment_approval.repository')],
-            'pull_number' => ['required', 'integer', 'min:1'],
-            'expected_head_sha' => ['required', 'regex:/^[0-9a-fA-F]{40}$/'],
-        ]);
+        $input = $this->dispatchBinding($request);
 
         try {
             return response()->json($service->claimForMerge($input, $claims));
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            if ($exception->getStatusCode() !== 409) {
+                throw $exception;
+            }
+            $reason = $exception->getMessage();
+
+            return response()->json(['code' => in_array($reason, [
+                'binding_mismatch', 'not_dispatching', 'approval_expired', 'handoff_window_closed',
+                'stale_dispatch', 'dispatch_expired',
+            ], true) ? $reason : 'claim_conflict'], 409);
         } catch (DeploymentGitHubUnavailable $exception) {
             return response()->json([
                 'code' => 'github_validation_unavailable',

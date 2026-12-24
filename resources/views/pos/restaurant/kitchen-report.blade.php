@@ -27,11 +27,15 @@
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
             <p class="text-xs text-gray-500 dark:text-gray-400">Ingredients consumed</p>
-            <p class="text-2xl font-bold text-gray-900 dark:text-white mt-1">{{ number_format((float) $consumedQty, 4) }}</p>
+            <p class="text-2xl font-bold text-gray-900 dark:text-white mt-1">@forelse($movementTotals->where('type','recipe_sale') as $total)
+                <span class="block">{{ $total->unit ? number_format((float) $total->quantity, 4).' '.$total->unit : $total->entries.' entries with unknown unit' }}</span>
+            @empty — @endforelse</p>
         </div>
         <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
             <p class="text-xs text-gray-500 dark:text-gray-400">Normal-restock quantity</p>
-            <p class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">{{ number_format((float) $returnedQty, 4) }}</p>
+            <p class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">@forelse($movementTotals->where('type','recipe_return') as $total)
+                <span class="block">{{ $total->unit ? number_format((float) $total->quantity, 4).' '.$total->unit : $total->entries.' entries with unknown unit' }}</span>
+            @empty — @endforelse</p>
         </div>
         <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
             <p class="text-xs text-gray-500 dark:text-gray-400">Recorded wastage value</p>
@@ -43,7 +47,8 @@
         <section class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
             <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
                 <h2 class="font-semibold text-gray-900 dark:text-white">Recorded food cost by ingredient</h2>
-                <span class="text-sm font-semibold text-gray-700 dark:text-gray-300">Rs. {{ number_format((float) $foodCostTotal, 2) }}</span>
+                <span class="text-sm font-semibold text-gray-700 dark:text-gray-300">{{ $foodCostTotal === null && $unknownCostCount ? 'Unknown' : 'Rs. '.number_format((float) $foodCostTotal, 2) }}
+                    @if($unknownCostCount) · Incomplete ({{ $unknownCostCount }} movements without frozen cost) @endif</span>
             </div>
             <p class="px-4 py-2 text-xs text-gray-500">Recorded costs use sale snapshots. Older movements without a snapshot are unknown; current ingredient prices are not substituted.</p>
             <div class="overflow-x-auto">
@@ -51,19 +56,20 @@
                     <thead class="bg-gray-50 dark:bg-gray-900/50 text-xs text-gray-500 dark:text-gray-400"><tr><th class="text-left px-4 py-3">Ingredient</th><th class="text-right px-4 py-3">Consumed</th><th class="text-right px-4 py-3">Cost</th></tr></thead>
                     <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                     @forelse($foodCost as $row)
-                        <tr><td class="px-4 py-3 text-gray-900 dark:text-white">{{ $row->ingredient_name }} <span class="text-xs text-gray-400">{{ $row->unit }}</span></td><td class="px-4 py-3 text-right">{{ number_format((float) $row->quantity, 4) }}</td><td class="px-4 py-3 text-right">{{ $row->cost === null ? 'Unknown' : 'Rs. ' . number_format((float) $row->cost, 2) }}<span class="block text-xs">{{ $row->unknown_cost_count ?? 0 }} movements without frozen cost</span></td></tr>
+                        <tr><td class="px-4 py-3 text-gray-900 dark:text-white">{{ $row->ingredient_name ?? 'Ingredient #'.$row->ingredient_id }} <span class="text-xs text-gray-400">{{ $row->unit }}</span></td><td class="px-4 py-3 text-right">{{ number_format((float) $row->quantity, 4) }}</td><td class="px-4 py-3 text-right">{{ $row->cost === null ? 'Unknown' : 'Rs. ' . number_format((float) $row->cost, 2) }}<span class="block text-xs">{{ $row->unknown_cost_count ?? 0 }} movements without frozen cost</span></td></tr>
                     @empty
                         <tr><td colspan="3" class="px-4 py-8 text-center text-gray-500">No recipe cost recorded in this period.</td></tr>
                     @endforelse
                     </tbody>
                 </table>
+                @if($foodCost instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator) {{ $foodCost->links() }} @endif
             </div>
         </section>
 
         <section class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
             <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                <h2 class="font-semibold text-gray-900 dark:text-white">Low-stock ingredients</h2>
-                <span class="text-sm font-semibold text-red-600 dark:text-red-400">{{ $lowStock->count() }}</span>
+                <h2 class="font-semibold text-gray-900 dark:text-white">Current low-stock ingredients</h2>
+                <span class="text-sm font-semibold text-red-600 dark:text-red-400">{{ $lowStock instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator ? $lowStock->total() : $lowStock->count() }}</span>
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-sm">
@@ -76,6 +82,7 @@
                     @endforelse
                     </tbody>
                 </table>
+                @if($lowStock instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator) {{ $lowStock->links() }} @endif
             </div>
         </section>
     </div>
@@ -117,12 +124,13 @@
                     @endforelse
                     </tbody>
                 </table>
+                @if($movements instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator) {{ $movements->links() }} @endif
             </div>
         </section>
 
         <section class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
             <div class="p-4 border-b border-gray-200 dark:border-gray-700">
-                <h2 class="font-semibold text-gray-900 dark:text-white">Prepared cooked-return pool</h2>
+                <h2 class="font-semibold text-gray-900 dark:text-white">Current prepared cooked-return pool</h2>
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-sm">
@@ -142,6 +150,7 @@
                     @endforelse
                     </tbody>
                 </table>
+                @if($prepared instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator) {{ $prepared->links() }} @endif
             </div>
         </section>
 
@@ -162,6 +171,7 @@
                     @endforelse
                     </tbody>
                 </table>
+                @if($wastage instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator) {{ $wastage->links() }} @endif
             </div>
         </section>
 
@@ -182,6 +192,7 @@
                     @endforelse
                     </tbody>
                 </table>
+                @if($praReturns instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator) {{ $praReturns->links() }} @endif
             </div>
         </section>
     </div>

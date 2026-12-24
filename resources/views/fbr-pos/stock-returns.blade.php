@@ -96,6 +96,9 @@
                     <div class="mb-2 bg-gray-50 dark:bg-gray-700/50 rounded-lg px-3 py-2">
                         <input type="hidden" :name="`items[${i}][product_id]`" :value="l.product_id">
                         <input type="hidden" :name="`items[${i}][purchase_order_item_id]`" :value="l.item_id || ''">
+                        <template x-if="l.batches && l.batches.length">
+                            <input type="hidden" :name="`items[${i}][batch_number]`" :value="l.batch_number || ''">
+                        </template>
                         <input type="hidden" :name="`items[${i}][batch_id]`" :value="l.batch_id || ''">
                         <div class="flex items-center gap-2">
                             <span class="flex-1 text-sm font-semibold text-gray-900 dark:text-white truncate" x-text="l.name"></span>
@@ -284,8 +287,8 @@ function returnsPage() {
                 target.batches = batches;
                 // Pre-pick the batch the bill line carried, when it still exists.
                 if (target.batch_number) {
-                    const m = batches.find(b => b.batch === target.batch_number);
-                    if (m) this.pickBatch(target, m.id);
+                    const matches = batches.filter(b => b.batch === target.batch_number);
+                    if (matches.length === 1) this.pickBatch(target, matches[0].id);
                 }
             } catch (e) {}
         },

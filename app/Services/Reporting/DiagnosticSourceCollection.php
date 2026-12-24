@@ -2,7 +2,6 @@
 
 namespace App\Services\Reporting;
 
-use App\Support\NestErps;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -26,12 +25,12 @@ final class DiagnosticSourceCollection
         if (Schema::hasColumn('companies', 'deleted_at')) {
             $company->whereNull('deleted_at');
         }
-        $company = $company->first(['id', 'product_type']);
-        [$product, $table, $stamp] = DiagnosticSourceEvidence::SOURCES[$source];
+        $company = $company->first(DiagnosticSourceEvidence::companyColumns());
+        [, $table, $stamp] = DiagnosticSourceEvidence::SOURCES[$source];
         $fixed = DiagnosticSourceEvidence::SOURCES[$source][3] ?? [];
         $unavailableReason = DiagnosticSourceEvidence::SOURCES[$source][4] ?? null;
         $safeColumns = DiagnosticSourceEvidence::SOURCES[$source][5] ?? [];
-        if (! $company || NestErps::canonicalProductType($company->product_type) !== $product) {
+        if (! $company || ! DiagnosticSourceEvidence::appliesTo($company, $source)) {
             throw new \InvalidArgumentException('Source does not apply to company.');
         }
         $identity = ['company_id' => $companyId, 'source' => $source, 'business_date' => $day, 'run_id' => $run];

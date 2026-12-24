@@ -44,6 +44,41 @@ class DiagnosticSourceCollectionTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_observer_skips_inapplicable_vertical_and_pilot_sources_without_recording_coverage(): void
+    {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->string('erps_vertical')->nullable();
+            $t->string('pos_type')->nullable();
+            $t->string('business_category')->nullable();
+        });
+        foreach (['school', 'future', 'health'] as $index => $vertical) {
+            DB::table('companies')->insert(['id' => 4 + $index, 'product_type' => 'erps', 'name' => $vertical, 'erps_vertical' => $vertical]);
+        }
+        foreach (['retail', 'education', 'clinic'] as $index => $category) {
+            DB::table('companies')->insert(['id' => 7 + $index, 'product_type' => 'fbrpos', 'name' => $category, 'pos_type' => $category]);
+        }
+        foreach (['health_bills' => [3, 4, 5, 6], 'school_fee_accounts' => [7, 8], 'hospital_invoices' => [7, 9]] as $table => $companies) {
+            Schema::create($table, function (Blueprint $t) {
+                $t->id();
+                $t->integer('company_id');
+                $t->dateTime('created_at');
+            });
+            foreach ($companies as $id) {
+                DB::table($table)->insert(['company_id' => $id, 'created_at' => '2026-11-06 12:00:00']);
+            }
+        }
+        $this->artisan('diagnostics:observe-sources')->assertExitCode(0);
+        $observations = DB::table('diagnostic_source_observations');
+        foreach (['health.billing' => [3, 6], 'fbrpos.school.accounts' => [8], 'fbrpos.hospital.invoices' => [9]] as $source => $ids) {
+            $rows = (clone $observations)->where('source', $source)->orderBy('company_id');
+            $this->assertSame($ids, $rows->pluck('company_id')->all());
+            $this->assertSame(['OBSERVED'], $rows->pluck('status')->unique()->values()->all());
+        }
+        $this->assertDatabaseHas('diagnostic_source_observations', ['company_id' => 4, 'source' => 'health.platform_audit']);
+        $this->expectException(\InvalidArgumentException::class);
+        app(DiagnosticSourceCollection::class)->capture(4, 'health.billing', '2026-11-06', (string) Str::uuid());
+    }
+
     public function test_scoped_observations_preserve_late_arrivals_and_same_run_is_idempotent(): void
     {
         DB::table('pra_logs')->insert([

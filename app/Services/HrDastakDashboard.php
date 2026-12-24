@@ -9,7 +9,7 @@ use App\Support\Hr\AttendanceRules;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
-/** Read-only comparison. The Dastak movement ledger never supplies HR payroll punches. */
+/** Read-only comparison of movement evidence, posting status and effective HR punches. */
 final class HrDastakDashboard
 {
     private const ZONE = 'Asia/Karachi';
@@ -46,6 +46,9 @@ final class HrDastakDashboard
             ->filter(fn ($e) => $e->employee_number === $links[$e->id]['number']
                 && (!$e->joined_on || $e->joined_on->toDateString() <= $day));
         $ids = $team->pluck('id')->all();
+        $automation = DB::table('hr_dastak_days')->where('organization_id', $organization)
+            ->where('source_id', $profile['source_id'])->where('work_date', $day)
+            ->whereIntegerInRaw('employee_id', $ids)->get()->keyBy('employee_id');
         $events = DB::table('hr_dastak_events')->where($scope)->where('work_date', $day)
             ->whereIntegerInRaw('employee_id', $ids)->whereNull('voided_at_utc')
             ->orderBy('clock')->orderBy('action_id')->get(['employee_id', 'person', 'clock', 'direction'])
@@ -74,6 +77,16 @@ final class HrDastakDashboard
             $id = $employee->id;
             $row = $this->compare($events->get($id, []), $shifts->get($id), $day, $now,
                 $leave->has($id), $fresh, $complete !== null);
+            $posting = $automation->get($id);
+            $row += [
+                'autoIn' => (bool) $posting?->check_in_punch_id, 'autoOut' => (bool) $posting?->check_out_punch_id,
+                'autoState' => $posting?->state, 'autoReason' => $posting?->reason,
+            ];
+            if ($posting?->state === 'pending' || ($posting?->state === 'review'
+                && !($row['state'] === 'match' && $row['corrected']))) {
+                $row['state'] = 'review';
+                $row['reason'] = $posting->reason ?? 'Awaiting automatic attendance processing.';
+            }
             $rows[$id] = $row + ['name' => $employee->full_name, 'number' => $employee->employee_number];
             $counts['total']++;
             $counts[$row['position']]++;

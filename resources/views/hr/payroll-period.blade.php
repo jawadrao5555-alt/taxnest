@@ -3,6 +3,88 @@
 @section('content')
     <h1>{{ $period->month->format('F Y') }} payroll</h1>
     <p><a href="{{ route('hr.payroll.index', $workspace->id) }}">{{ $workspace->name }} payroll</a></p>
+    @if ($dastak)
+        <section aria-labelledby="dastak-payroll">
+            <h2 id="dastak-payroll">Dastak salary review</h2>
+            @if ($period->isApproved())
+                <p>Payroll is locked. Review any later changes separately. Payslips keep their approved values.</p>
+            @else
+                <p>Compare the office sign-off in PKR with the draft below. Check leave, unpaid time and corrections before approval.</p>
+            @endif
+            <div class="table">
+                <table>
+                    <thead><tr>
+                        <th scope="col">Employee</th>
+                        @foreach (\App\Models\HrPayrollLine::INPUTS as $label)
+                            <th scope="col">{{ $label }}</th>
+                        @endforeach
+                        <th scope="col">Office net (PKR)</th>
+                        <th scope="col">Review</th>
+                    </tr></thead>
+                    <tbody>
+                        @foreach ($dastak['result'] as $employeeId => $record)
+                            @php($salary = $record['salary'])
+                            <tr>
+                                <th scope="row">{{ $salary->employee_number }}<br>
+                                    <small>{{ $record['shifts'] }} shifts · {{ $record['trips'] }} requests</small>
+                                </th>
+                                @foreach ([...array_keys(\App\Models\HrPayrollLine::INPUTS), 'net'] as $field)
+                                    <td>{{ $salary->state === 'withdrawn' ? '—' : number_format($record['amounts'][$field]) }}</td>
+                                @endforeach
+                                <td>
+                                    <strong>{{ $salary->state === 'withdrawn' ? 'Office sign-off withdrawn' : 'Office signed off' }}</strong>
+                                    <br><small>Revision {{ $salary->revision }}</small>
+                                    @if ($period->isApproved())
+                                        @if ($record['outcome'] === 'locked' || $record['conflict'])
+                                            <p>Check changes after approval.</p>
+                                        @endif
+                                    @elseif ($record['recipientChanged'])
+                                        <p>Check the employee link and payroll recipient.</p>
+                                    @elseif ($record['pending'])
+                                        <p>Awaiting attendance or an office decision.</p>
+                                    @elseif ($record['conflict'])
+                                        <p>Review the {{ $record['flag'] ? 'attendance and ' : '' }}draft.</p>
+                                        @if ($canEdit)
+                                            @if ($salary->state === 'withdrawn' && $record['hasLine'])
+                                                <p>Remove the draft line below or wait for a new sign-off.</p>
+                                            @else
+                                                <form action="{{ route('hr.payroll.dastak.resolve', [$workspace->id, $period->id, $employeeId]) }}" method="POST">
+                                                    @csrf
+                                                    <input type="hidden" name="version" value="{{ $period->version }}">
+                                                    <input type="hidden" name="dastak_token" value="{{ $dastak['token'] }}">
+                                                    <label>Reason for decision
+                                                        <input name="reason" required maxlength="500">
+                                                    </label>
+                                                    @if ($salary->state === 'approved')
+                                                        <button type="submit" name="decision" value="apply">Use office amounts</button>
+                                                    @endif
+                                                    @if ($record['hasLine'])
+                                                        <button type="submit" name="decision" value="keep">Keep HR amounts</button>
+                                                    @else
+                                                        <button type="submit" name="decision" value="omit">Exclude from this payroll</button>
+                                                    @endif
+                                                </form>
+                                            @endif
+                                        @endif
+                                    @else
+                                        <p>{{ match ($record['outcome']) {
+                                            'imported' => 'Imported into draft',
+                                            'apply' => 'Office amounts accepted',
+                                            'keep' => 'HR amounts retained',
+                                            default => 'Excluded from payroll',
+                                        } }}</p>
+                                    @endif
+                                    @if ($record['choice'])
+                                        <small>{{ $record['choice']->reason }}</small>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    @endif
     @if ($employees->isNotEmpty())
         <section aria-labelledby="attendance-bonus-review">
             <h2 id="attendance-bonus-review">Annual perfect-attendance bonus review</h2>
@@ -123,7 +205,17 @@
             <form action="{{ route('hr.payroll.approve', [$workspace->id, $period->id]) }}" method="POST">
                 @csrf
                 <input type="hidden" name="version" value="{{ $period->version }}">
-                <button type="submit">Approve and lock this payroll</button>
+                @if ($dastak)
+                    <input type="hidden" name="dastak_token" value="{{ $dastak['token'] }}">
+                    @if (!$dastak['ready'])
+                        <p>Resolve the Dastak exceptions above before approving this payroll.</p>
+                    @else
+                        <label><input type="checkbox" name="dastak_checked" value="1" required>
+                            I checked attendance, adjustments and exclusions against the latest office sign-offs.
+                        </label>
+                    @endif
+                @endif
+                <button type="submit" @disabled($dastak && !$dastak['ready'])>Approve and lock this payroll</button>
             </form>
         @endif
     </section>

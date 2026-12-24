@@ -41,6 +41,19 @@ final class HrDastakProfile
             }
         }
 
+        foreach (['automation', 'approvals', 'payroll'] as $key) {
+            if (array_key_exists($key, $p) && !is_bool($p[$key])) {
+                return null;
+            }
+        }
+        if ((($p['automation'] ?? false) || ($p['payroll'] ?? false)) && !self::id($p['actor_id'] ?? null)) {
+            return null;
+        }
+        if (array_key_exists('automation_from', $p) && (!self::day($p['automation_from'])
+            || $p['automation_from'] < $p['from'] || $p['automation_from'] > $p['until'])) {
+            return null;
+        }
+
         $seen = [];
         foreach ($p['bindings'] as $b) {
             if (!is_array($b) || !self::fields($b, ['person', 'employee_id', 'code', 'number'])
@@ -79,19 +92,23 @@ final class HrDastakProfile
         return hash('sha256', $bytes);
     }
 
-    public function authenticates(?array $profile, string $header): bool
+    public function authenticates(?array $profile, string $header, bool $salary = false): bool
     {
+        $key = $salary ? 'salary_token_sha256' : 'token_sha256';
         if (!$profile || !preg_match('/\ABearer ([a-f0-9]{64})\z/', $header, $matches)
-            || !is_string($profile['token_sha256'] ?? null)) {
+            || !is_string($profile[$key] ?? null)) {
             return false;
         }
         $hash = hash('sha256', $matches[1]);
-        if (!hash_equals($profile['token_sha256'], $hash)) {
+        if (!hash_equals($profile[$key], $hash)) {
             return false;
         }
         foreach (config('dastak.profiles', []) as $id => $other) {
-            if ($id !== $profile['organization_id'] && ($other['token_sha256'] ?? null) === $hash) {
-                return false;
+            foreach (['token_sha256', 'salary_token_sha256'] as $otherKey) {
+                if (($id !== $profile['organization_id'] || $otherKey !== $key)
+                    && ($other[$otherKey] ?? null) === $hash) {
+                    return false;
+                }
             }
         }
         return true;

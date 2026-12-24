@@ -13,6 +13,20 @@ const harness = process.argv[3] === 'downloads' ? 'native-download-harness.js' :
 if (process.argv[3] && process.argv[3] !== 'downloads') throw Error('Unknown native harness');
 const executable = require('electron');
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-const r = spawnSync(executable, [path.join(__dirname, harness), root], { env, stdio: 'inherit', timeout: 180000 });
-if (r.error) throw r.error;
-if (r.status !== 0) process.exit(r.status || 1);
+const checks = [harness];
+if (!process.argv[3] && root.endsWith('.asar')) checks.push('counter-upgrade-harness.js');
+for (const script of checks) {
+  // Chromium owns its profile until the Electron process has exited.
+  const profile = script === 'counter-upgrade-harness.js'
+    ? fs.mkdtempSync(path.join(require('node:os').tmpdir(),'pra-upgrade-profile-')) : null;
+  const args = [path.join(__dirname, script), root];
+  if (profile) args.push(profile);
+  let result;
+  try {
+    result = spawnSync(executable, args, { env, stdio: 'inherit', timeout: 180000 });
+  } finally {
+    if (profile) fs.rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:150});
+  }
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status || 1);
+}

@@ -34,7 +34,9 @@ class KotPrintService
      * While the handoff is FRESH (younger than LOCAL_HANDOFF_TIMEOUT_SECONDS)
      * every cloud KOT enqueue path excludes the handed-off lines, so the
      * counter's auto/full/safety-net KOT cannot print them a second time.
-     * Once it is older than that with no acknowledgement AND the shop PC
+     * Signed confirm_before_retry holds keep ownership even after timeout.
+     * A missing ACK never proves that a ticket did not print.
+     * For legacy holds older than that with no acknowledgement AND the shop PC
      * still looks online, expireLocalHandoffs() marks it expired and enqueues
      * the normal cloud KOT for whatever is still unprinted. A dead /
      * unresponsive shop PC is parked as Action Required immediately instead
@@ -44,6 +46,7 @@ class KotPrintService
      * the same accept instant) and says so with print.fail{terminal} — so
      * there is never a moment where both sides believe they own the slip.
      */
+    private const CONFIRM_LOCAL = 'local=1&confirm_before_retry=1';
     public const LOCAL_STATUS = 'local';
     public const LOCAL_EXPIRED_STATUS = 'expired';
     public const LOCAL_HANDOFF_TIMEOUT_SECONDS = 300;
@@ -78,7 +81,8 @@ class KotPrintService
                 ->where('device_uid', $deviceUid)->where('type', 'kot')
                 ->where('claim_token', self::localHandoffToken($id))
                 ->where('status', self::LOCAL_STATUS)
-                ->update(['status' => 'failed', 'error' => self::LOCAL_INTERRUPTED_ERROR, 'updated_at' => now()]);
+                ->update(['status' => 'failed', 'render_query' => self::CONFIRM_LOCAL,
+                    'error' => self::LOCAL_INTERRUPTED_ERROR, 'updated_at' => now()]);
         }
         return $marked;
     }
@@ -103,7 +107,7 @@ class KotPrintService
      * null when the print-job table is not migrated (then nothing suppresses
      * the cloud path — one extra slip beats a kitchen that never got one).
      */
-    public static function openLocalHandoff(Company $company, RestaurantOrder $order, string $orderAggregate, array $lineIds, ?string $deviceUid, ?int $userId, $at = null): ?PosPrintJob
+    public static function openLocalHandoff(Company $company, RestaurantOrder $order, string $orderAggregate, array $lineIds, ?string $deviceUid, ?int $userId, $at = null, bool $confirmBeforeRetry = false): ?PosPrintJob
     {
         try {
             if (!\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) return null;
@@ -115,7 +119,7 @@ class KotPrintService
                 'type' => 'kot',
                 'target_printer' => 'local-core',
                 'restaurant_order_id' => $order->id,
-                'render_query' => 'local=1',
+                'render_query' => $confirmBeforeRetry ? self::CONFIRM_LOCAL : 'local=1',
                 'printed_item_ids' => array_values(array_unique(array_map('intval', $lineIds))),
                 'status' => self::LOCAL_STATUS,
                 'claim_token' => $token,
@@ -135,18 +139,27 @@ class KotPrintService
     }
 
     /**
-     * Kitchen line ids the shop PC currently owns for this order (fresh,
-     * unacknowledged local handoffs). Empty = the cloud may print anything.
+     * Guarded lines remain quarantined until positive ACK or an explicit hand-back.
      */
+    public static function uncertainLocalLineIds(Company $company, RestaurantOrder $order): array
+    {
+        return PosPrintJob::where('company_id', $company->id)->where('type', 'kot')
+            ->where('restaurant_order_id', $order->id)->where('render_query', self::CONFIRM_LOCAL)
+            ->whereIn('status', [self::LOCAL_STATUS, 'failed'])
+            ->get()->flatMap(fn ($job) => (array) ($job->printed_item_ids ?? []))
+            ->map(fn ($id) => (int) $id)->unique()->values()->all();
+    }
+
     public static function freshLocalHandoffLineIds(Company $company, RestaurantOrder $order): array
     {
         try {
             if (!\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) return [];
-            return PosPrintJob::where('company_id', $company->id)->where('type', 'kot')
+            $fresh = PosPrintJob::where('company_id', $company->id)->where('type', 'kot')
                 ->where('restaurant_order_id', $order->id)->where('status', self::LOCAL_STATUS)
                 ->where('created_at', '>=', now()->subSeconds(self::LOCAL_HANDOFF_TIMEOUT_SECONDS))
                 ->get()->flatMap(fn ($job) => (array) ($job->printed_item_ids ?? []))
                 ->map(fn ($id) => (int) $id)->unique()->values()->all();
+            return array_values(array_unique(array_merge($fresh, self::uncertainLocalLineIds($company, $order))));
         } catch (\Throwable $e) {
             return [];
         }
@@ -493,7 +506,13 @@ class KotPrintService
                 ->where('created_at', '<', now()->subSeconds(self::LOCAL_HANDOFF_TIMEOUT_SECONDS))
                 ->orderBy('id')->limit(50)->get();
             foreach ($stale as $job) {
-                // Still-online hung drain: last-resort cloud take-back.
+                if ($job->render_query === self::CONFIRM_LOCAL) {
+                    if (self::markLocalHandoffActionRequired($job, 'local_agent_interrupted: KOT unconfirmed. Check the kitchen before a manual reprint.')) {
+                        $out['action_required']++;
+                    }
+                    continue;
+                }
+                // Legacy still-online hung drain: last-resort cloud take-back.
                 // Dead agents were already parked as Action Required above.
                 if (self::owningAgentUnresponsive($company, $job->device_uid)) {
                     if (self::markLocalHandoffActionRequired($job)) {
@@ -985,33 +1004,27 @@ class KotPrintService
      * Per-slip status. A completed slip from one station cannot hide a stalled
      * slip for another station on the same order.
      */
-    public static function statusJobs(Company $company): array
+    public static function statusJobs(Company $company, int $page = 1, ?array &$meta = null): array
     {
         if (!\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) {
             return [];
         }
 
-        $query = PosPrintJob::where('company_id', $company->id)->whereIn('type', ['kot', 'kot_void']);
+        $query = KotSlipReceipt::scopedJobs((int) $company->id);
         $recent = (clone $query)->where('status', 'done')->where('updated_at', '>=', now()->subSeconds(30))
             ->latest('updated_at')->limit(5)->get();
         $active = (clone $query)->whereIn('status', ['pending', 'printing', self::LOCAL_STATUS])
             ->orderBy('created_at')->limit(10)->get();
-        $failed = $query->where('status', 'failed')->where('updated_at', '>=', now()->subHours(12))
-            ->latest('updated_at')->limit(10)->get();
+        $failedQuery = $query->where('status', 'failed')->where('updated_at', '>=', now()->subHours(12));
+        $size = 15;
+        $total = (clone $failedQuery)->count();
+        $pages = max(1, (int) ceil($total / $size));
+        $page = min(max(1, $page), $pages);
+        $open = $total ? KotSlipReceipt::unresolved(clone $failedQuery)->count() : 0;
+        $failed = $failedQuery->latest('updated_at')->orderByDesc('id')->forPage($page, $size)->get();
+        $meta = ['page' => $page, 'pages' => $pages, 'failed' => $total, 'open' => $open];
 
-        return $failed->concat($active)->concat($recent)->map(function (PosPrintJob $job) {
-            $state = \App\Support\KotPrintState::forJob($job)['key'];
-            if (in_array($state, ['pending', 'printing'], true) && $job->updated_at?->lt(now()->subSeconds(30))) {
-                $state = 'waiting';
-            }
-            return [
-                'id' => (int) $job->id,
-                'restaurant_order_id' => $job->restaurant_order_id,
-                'transaction_id' => $job->transaction_id,
-                'printer' => $job->target_printer,
-                'state' => $state,
-            ];
-        })->values()->all();
+        return KotSlipReceipt::describe((int) $company->id, $failed->concat($active)->concat($recent));
     }
 
     /**

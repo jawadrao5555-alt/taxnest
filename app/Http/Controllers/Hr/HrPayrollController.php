@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Hr;
 
 use App\Http\Controllers\Controller;
 use App\Models\HrPayrollLine;
+use App\Services\HrDastakPayroll;
 use App\Services\HrPerfectAttendanceReview;
 use App\Services\HrPayroll;
 use App\Services\HrWorkspaceAccess;
@@ -15,6 +16,7 @@ final class HrPayrollController extends Controller
     public function __construct(
         private HrWorkspaceAccess $access,
         private HrPayroll $payroll,
+        private HrDastakPayroll $dastak,
         private HrPerfectAttendanceReview $attendanceBonus,
     )
     {
@@ -41,7 +43,9 @@ final class HrPayrollController extends Controller
         $employees = $workspace->employees()->orderBy('full_name')->get(['id', 'organization_id', 'employee_number', 'full_name', 'status']);
         $bonusReviews = $this->attendanceBonus->forYear($workspace, $employees, (int) $period->month->format('Y'));
 
-        return view('hr.payroll-period', compact('workspace', 'period', 'lines', 'employees', 'bonusReviews', 'canEdit', 'canApprove'));
+        $dastak = $this->dastak->review($period);
+
+        return view('hr.payroll-period', compact('dastak', 'workspace', 'period', 'lines', 'employees', 'bonusReviews', 'canEdit', 'canApprove'));
     }
 
     public function store(Request $request, int $organization)
@@ -63,6 +67,13 @@ final class HrPayrollController extends Controller
         $this->payroll->removeLine($organization, (int) auth('hr')->id(), $period, $line, $request->all());
 
         return redirect()->route('hr.payroll.show', compact('organization', 'period'))->with('status', 'Draft payroll line removed.');
+    }
+
+    public function resolveDastak(Request $request, int $organization, int $period, int $employee)
+    {
+        $this->dastak->resolve($organization, (int) auth('hr')->id(), $period, $employee, $request->all());
+
+        return redirect()->route('hr.payroll.show', compact('organization', 'period'))->with('status', 'Dastak review saved.');
     }
 
     public function approve(Request $request, int $organization, int $period)

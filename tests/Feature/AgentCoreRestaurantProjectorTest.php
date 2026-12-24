@@ -293,6 +293,53 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         ]);
     }
 
+    public function test_inclusive_cash_replay_keeps_menu_total_and_reconciles_net_header_once(): void
+    {
+        Schema::table('companies', fn (Blueprint $t) => $t->boolean('pos_tax_inclusive')->default(false));
+        Schema::table('pos_transactions', fn (Blueprint $t) => $t->boolean('tax_inclusive')->default(false));
+        DB::table('companies')->where('id', 1)->update(['pos_tax_inclusive' => true]);
+        $this->company = Company::findOrFail(1);
+        $fixture = json_decode(file_get_contents(base_path('tests/Fixtures/local-core-held-settlement.json')), true, 512, JSON_THROW_ON_ERROR);
+        $aggregate = $fixture['aggregate_id'];
+        $sale = $this->normalizedFixtureSale($fixture);
+        $sale['payment_method'] = $sale['payment']['method'] = 'cash';
+        $sale['items'] = [$sale['items'][0]];
+        $sale['items'][0]['tax_snapshot']['inclusive'] = true;
+        $sale['items'][0]['direct_consumption_snapshot'] ??= [];
+        $sale['items'][0]['deal_snapshot'] ??= [];
+        $sale['totals'] = [
+            'subtotal_cents' => 1000, 'tax_cents' => 138, 'discount_cents' => 0, 'total_cents' => 1000,
+            'subtotal' => 10, 'tax_amount' => 1.38, 'discount_amount' => 0, 'total_amount' => 10, 'tax_inclusive' => true,
+        ];
+        $snapshot = [
+            'order_id' => $aggregate, 'business_date' => $sale['business_date'], 'order_type' => 'takeaway',
+            'table_id' => null, 'lines' => $sale['items'], 'totals' => $sale['totals'],
+        ];
+        $bad = $snapshot;
+        $bad['order_id'] = 'wrong-inclusive';
+        $bad['totals']['tax_cents']++;
+        $wrong = $this->projectThroughRegistry('wrong-rate', 'order.hold', 1, ['order_snapshot' => $bad], 'wrong-inclusive');
+        $this->assertSame('rejected', $wrong->status);
+        $this->assertSame(0, DB::table('restaurant_orders')->count());
+        $opened = $this->projectThroughRegistry('inclusive-held', 'order.hold', 1, ['order_snapshot' => $snapshot], $aggregate);
+        $this->assertSame('projected', $opened->status);
+        $this->assertDatabaseHas('restaurant_orders', ['status' => 'held', 'total_amount' => 10, 'tax_amount' => 1.38]);
+        $sales = Mockery::mock(AgentCoreSaleProjector::class);
+        $sales->shouldReceive('project')->once()->andReturnUsing(function () use ($sale) {
+            DB::table('pos_transactions')->insert([
+                'id' => 904, 'company_id' => 1, 'branch_id' => 3, 'business_date' => $sale['business_date'],
+                'invoice_number' => 'INV-904', 'payment_method' => 'cash', 'subtotal' => 8.62,
+                'tax_inclusive' => true, 'tax_amount' => 1.38, 'total_amount' => 10,
+            ]);
+            return ['status' => 'projected', 'transaction_id' => 904];
+        });
+        $this->app->instance(AgentCoreSaleProjector::class, $sales);
+        $this->projector = app(AgentCoreRestaurantProjector::class);
+        $settled = $this->projectThroughRegistry('inclusive-paid', 'order.settle', 2, ['sale_snapshot' => $sale], $aggregate);
+        $this->assertSame('projected', $settled->status);
+        $this->assertDatabaseHas('restaurant_orders', ['status' => 'completed', 'total_amount' => 10, 'pos_transaction_id' => 904]);
+    }
+
     public function test_shared_universal_fixture_projects_one_sale_and_completes_one_order(): void
     {
         $fixture = json_decode(file_get_contents(base_path('tests/Fixtures/local-core-held-settlement.json')), true, 512, JSON_THROW_ON_ERROR);
@@ -350,7 +397,7 @@ class AgentCoreRestaurantProjectorTest extends TestCase
      * plain hold (no document) stays unprinted exactly as before.
      */
     /** Offline-hold fixture shared by the local KOT handoff tests. */
-    private function offlineKotHold(string $aggregate, ?string $eventId = null): array
+    private function offlineKotHold(string $aggregate, ?string $eventId = null, bool $guard = false): array
     {
         $fixture = json_decode(file_get_contents(base_path('tests/Fixtures/local-core-held-settlement.json')), true, 512, JSON_THROW_ON_ERROR);
         $sale = $this->normalizedFixtureSale($fixture);
@@ -373,6 +420,7 @@ class AgentCoreRestaurantProjectorTest extends TestCase
             'lines' => array_map(fn (array $l) => ['line_id' => $l['line_id'], 'name' => $l['name'], 'quantity' => $l['quantity']], $heldLines)];
         $outcome = $this->projectThroughRegistry($eventId ?? ('hold-' . $aggregate), 'order.hold', 1, [
             'order_snapshot' => $snapshot, 'kot_document' => $kot,
+            ...($guard ? ['handoff_policy' => 'confirm_before_retry'] : []),
         ], $aggregate);
         return ['outcome' => $outcome, 'snapshot' => $snapshot, 'kot' => $kot, 'lines' => $heldLines];
     }
@@ -485,6 +533,39 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $replay = $this->projectPrintAck('fail-2-again', 'print.fail', 1, 'offline-kot-2', ['terminal' => true, 'error' => 'local_kot_handoff_timeout']);
         $this->assertNotSame('projected', $replay->status);
         $this->assertCount(1, $this->cloudKotJobs($orderId));
+    }
+
+    public function test_guarded_handoff_can_still_return_an_undispatched_job_once(): void
+    {
+        $this->enableCloudKot();
+        $hold = $this->offlineKotHold('guarded-return', null, true);
+        $order = \App\Models\RestaurantOrder::findOrFail($hold['outcome']->result['order_id']);
+        $this->assertNotEmpty(KotPrintService::uncertainLocalLineIds($this->company, $order));
+        $reply = $this->projectPrintAck('guarded-none', 'print.fail', 1, 'guarded-return',
+            ['terminal' => true, 'error' => 'local_kot_printer_unavailable']);
+        $this->assertSame('projected', $reply->status);
+        $this->assertSame([], KotPrintService::uncertainLocalLineIds($this->company, $order));
+        $this->assertCount(1, $this->cloudKotJobs($order->id));
+    }
+
+    public function test_guarded_handoff_survives_timeout_and_late_ack_without_another_dispatch(): void
+    {
+        $this->enableCloudKot();
+        $hold = $this->offlineKotHold('guarded', null, true);
+        $order = \App\Models\RestaurantOrder::findOrFail($hold['outcome']->result['order_id']);
+        $this->assertNotEmpty(KotPrintService::uncertainLocalLineIds($this->company, $order));
+        DB::table('pos_print_jobs')->where('claim_token', 'ac:kot:guarded')
+            ->update(['created_at' => now()->subSeconds(KotPrintService::LOCAL_HANDOFF_TIMEOUT_SECONDS + 5)]);
+        $this->assertSame(1, KotPrintService::expireLocalHandoffs($this->company)['action_required']);
+        $this->assertSame(0, KotPrintService::expireLocalHandoffs($this->company)['queued']);
+        $this->assertNotEmpty(KotPrintService::uncertainLocalLineIds($this->company, $order));
+        foreach ([true, false] as $delta) {
+            $this->assertSame([], KotPrintService::enqueueForOrder($this->company, $order, 10, $delta)['job_ids']);
+        }
+        DB::transaction(fn () => KotPrintService::acknowledgeLocalHandoff($this->company, $order, 'guarded'));
+        $this->assertSame([], KotPrintService::uncertainLocalLineIds($this->company, $order));
+        $this->assertSame(0, $order->items()->whereNull('kot_printed_at')->count());
+        $this->assertCount(0, $this->cloudKotJobs($order->id));
     }
 
     public function test_unacknowledged_handoff_expires_into_one_cloud_kot_and_a_late_ack_cannot_double_it(): void

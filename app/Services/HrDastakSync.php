@@ -7,11 +7,16 @@ use App\Models\HrOrganization;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
-/** Append-only movement evidence with monotonic cancellations. Does not write HR punches. */
+/** Append-only movement evidence with monotonic cancellations. Only complete heartbeats may reconcile opted-in shifts. */
 final class HrDastakSync
 {
     public function __construct(private HrDastakProfile $profiles)
     {
+    }
+
+    public static function contentHash(array $row, string $code, string $number): string
+    {
+        return hash('sha256', json_encode([$row, $code, $number], JSON_THROW_ON_ERROR));
     }
 
     public function ingest(array $input, string $authorization): array
@@ -53,6 +58,9 @@ final class HrDastakSync
             // Serialize concurrent first deliveries as well as replays, including on MariaDB.
             $office = HrOrganization::query()->whereKey($org)->lockForUpdate()->first();
             abort_unless($office && $this->profiles->matches($office, $p), 403);
+            if ($p['automation'] ?? false) {
+                app(HrPaidAccess::class)->requireForProtectedWrite($office, 'dastak.write');
+            }
             $priorSource = DB::table('hr_dastak_sources')->where('organization_id', $org)
                 ->where('source_id', $source['source_id'])->lockForUpdate()->first();
             if ($priorSource) {
@@ -78,7 +86,7 @@ final class HrDastakSync
                         'action_id' => $action, 'employee_id' => $e['employee_id'], 'person' => $e['person'],
                         'work_date' => $e['day'], 'clock' => $e['clock'], 'direction' => $e['direction'],
                     ];
-                    $hash = hash('sha256', json_encode([$row, $e['code'], $e['number']], JSON_THROW_ON_ERROR));
+                    $hash = self::contentHash($row, $e['code'], $e['number']);
                     $prior = $existing->get($action);
                     if ($prior) {
                         abort_unless(hash_equals($prior->content_hash, $hash), 409);
@@ -97,14 +105,25 @@ final class HrDastakSync
                     DB::table('hr_dastak_events')->where($source)->whereIn('id', $cancel)
                         ->whereNull('voided_at_utc')->update(['voided_at_utc' => $stamp]);
                 }
+                if (($p['automation'] ?? false) && ($new || $cancel)) {
+                    $changed = array_filter($batch, static fn ($e, $key) => !$existing->has($key)
+                        || in_array($existing->get($key)->id, $cancel, true), ARRAY_FILTER_USE_BOTH);
+                    app(HrDastakAttendance::class)->noteBatch($p, $changed);
+                }
             }
             // A heartbeat follows the last acknowledged batch. A partial backlog is never current.
             $times = ['last_seen_utc' => $stamp, 'mapping_hash' => $mapping,
                 'last_complete_utc' => $batch ? null : $stamp];
+            if ($batch || ($priorSource && $priorSource->mapping_hash !== $mapping)) {
+                $times['salary_complete_utc'] = null;
+            }
             if ($priorSource) {
                 DB::table('hr_dastak_sources')->where('id', $priorSource->id)->update($times);
             } else {
                 DB::table('hr_dastak_sources')->insert($source + $times);
+            }
+            if (!$batch && ($p['automation'] ?? false)) {
+                app(HrDastakAttendance::class)->reconcile($p);
             }
         }, 3);
 

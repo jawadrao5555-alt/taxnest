@@ -1,0 +1,31 @@
+[Unit]
+Description=Dastak Live to TaxNest HR
+Wants=network-online.target
+After=network-online.target dastak.service
+
+[Service]
+Type=simple
+User=dastak
+Group=dastak
+WorkingDirectory=/opt/dastak-sync
+ExecStart=/opt/dastak/.venv/bin/python -B /opt/dastak-sync/sync.py \
+    --origin https://hr.example.org --source-id gate-01 \
+    --config /etc/dastak-sync/mapping.json --token-file /etc/dastak-sync/source.token \
+    --ledger /var/lib/dastak/attendance.sqlite3 --state /var/lib/dastak-sync/ack.sqlite \
+    --dastak-dir /opt/dastak --approvals --payroll \
+    --payroll-token-file /etc/dastak-sync/salary.token
+UMask=0077
+StateDirectory=dastak-sync
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/dastak /var/lib/dastak-sync
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

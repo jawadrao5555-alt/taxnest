@@ -78,6 +78,35 @@ try {
     const actorUsers = new Set(domain.events(0, 100).map((event) => event.scope.user_id));
     assert.deepStrictEqual(Array.from(actorUsers).sort(), ['waiter-a', 'waiter-b'],
         'both waiter authorities append to one shared event sequence');
+    function refresh(revision, tables, active = 1) {
+        domain.importSnapshot({
+            schema:'local-core.snapshot.v1', revision, scope:rootScope, hash:String(revision).repeat(64),
+            payload:{catalog:{revision:1, products:[{id:'tea',revision:3,name:'Tea',price:'1.00',is_active:active}],
+                tables:[{id:'7',revision:2},{id:'8',revision:2}]}, orders:{},sales:{},tables,stock:{flour:3},
+                recipes:{},customers:{},cash_days:{'2026-09-03':{closed:false}},staff_sessions:{},settings:{session_identity:{user_id:'owner'}}},
+        });
+    }
+    const cloudTable = {order_id:'other',claimed_by:null,source:'cloud'};
+    refresh(2,{'8':cloudTable});
+    assert.strictEqual(domain.snapshot().tables['7'].order_id,'order-a');
+    assert.strictEqual(domain.snapshot().tables['8'].order_id,'other');
+    assert.strictEqual(domain.snapshot().stock.flour,3);
+    assert.throws(()=>domain.execute(command(waiterB,'order.hold','other-table',0,{
+        order_snapshot:orderSnapshot('other-table','8')})),e=>e.code==='already_claimed');
+    refresh(3,{'7':cloudTable});
+    assert.throws(()=>domain.execute(command(rootScope,'order.settle','order-a',1,{})),e=>e.code==='reconciliation_required');
+    assert.throws(()=>domain.execute(command(rootScope,'cash.close','close',0,{business_date:'2026-09-03',counted_cents:0})),e=>e.code==='open_orders');
+    const stale = orderSnapshot('stale',null);
+    Object.assign(stale.lines[0],{item_type:'product',unit_price_cents:50});
+    const attempt=()=>domain.execute(command(waiterB,'order.hold','stale',0,{order_snapshot:stale}));
+    assert.throws(attempt,e=>e.code==='product_price_changed');
+    stale.customer_ref={id:'deleted'};
+    assert.throws(attempt,e=>e.code==='customer_conflict');
+    delete stale.customer_ref;
+    refresh(4,{},0);
+    assert.throws(attempt,e=>e.code==='product_unavailable');
+    assert.strictEqual(domain.snapshot().orders['order-a'].reconciliation_required,undefined);
+    assert.strictEqual(domain.snapshot().orders.stale,undefined);
     domain.close();
     console.log('shared waiter authority tests passed');
 } finally {

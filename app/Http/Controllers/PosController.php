@@ -75,8 +75,19 @@ class PosController extends Controller
         $deviceUid = (string) $request->header('X-NestPOS-Device-Uid', '');
         if ($deviceUid !== '') {
             try {
+                $company = Company::query()->findOrFail((int) app('currentCompanyId'));
+                if ($request->hasHeader('X-NestPOS-Renew')) {
+                    $id = (string) $request->header('X-NestPOS-Renew');
+                    $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branch,
+                        'device_id' => $deviceUid, 'user_id' => (string) $user->id];
+                    if (!$primary || !\App\Http\Middleware\DesktopCounterSession::matchesEnrollment(
+                        $request, $scope, $id, (string) $request->header('X-NestPOS-Renew-Proof')
+                    )) return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
+                    $leases->assertRenewable($company, $user, (int) $branch, $deviceUid, $id);
+                    $response['renewed_from'] = $id;
+                }
                 $response['lease'] = $leases->issue(
-                    Company::query()->findOrFail((int) app('currentCompanyId')),
+                    $company,
                     $user,
                     (int) $branch,
                     $deviceUid
@@ -924,11 +935,25 @@ class PosController extends Controller
         $jobs = \App\Services\KotPrintService::actionRequiredJobs($company);
         $ms = (hrtime(true) - $started) / 1e6;
 
+        $status = \App\Services\KotPrintService::statusJobs($company, $request->integer('page', 1), $meta);
+        $open = collect($status)->where('received', false)->pluck('id');
+
         return response()->json([
-            'jobs' => $jobs,
-            'status_jobs' => \App\Services\KotPrintService::statusJobs($company),
+            'jobs' => collect($jobs)->whereIn('id', $open)->values()->all(),
+            'status_jobs' => $status, 'status_meta' => $meta,
             'failover_ms' => round($ms, 3),
         ]);
+    }
+
+    public function confirmKotSlip(Request $request)
+    {
+        $data = $request->validate([
+            'job_id' => 'required|integer|min:1', 'fingerprint' => 'required|string|size:64',
+            'slip_received' => 'required|accepted',
+        ]);
+        \App\Services\KotSlipReceipt::confirm((int) app('currentCompanyId'), (int) $data['job_id'], $data['fingerprint']);
+
+        return response()->json(['received' => true]);
     }
 
     /**
@@ -3750,6 +3775,13 @@ class PosController extends Controller
             $totalAmount = (float) $frozenTotals['total_amount'];
             $headerSubtotal = (float) $frozenTotals['subtotal'];
             $taxInclusive = $taxInclusiveColumnExists && (bool) ($frozenTotals['tax_inclusive'] ?? false);
+            // A signed inclusive restaurant hold freezes menu gross. The
+            // transaction header stores net just like PosTaxMath. Use the
+            // original tax, never today's tax rate or a second deduction.
+            if ($taxInclusive && isset($agentCoreInventorySale['order_id'])
+                && ($agentCoreInventorySale['payment_method'] ?? null) === 'cash') {
+                $headerSubtotal = round($headerSubtotal - $taxAmount, 2);
+            }
         }
         $taxInclusiveFields = $taxInclusiveColumnExists ? ['tax_inclusive' => $taxInclusive] : [];
         if ($menuRateColumnExists) {

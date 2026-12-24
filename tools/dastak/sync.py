@@ -1,4 +1,4 @@
-"""Outbound Dastak Live 5.1 movement sync. One worker per office, no third-party imports."""
+"""Dastak Live 5.1 worker. Read-only movements by default. One worker per office."""
 import argparse
 import hashlib
 import http.client
@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import time
 from contextlib import closing
+from functools import partial
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -82,12 +83,12 @@ def scope(args, now):
     return dict(header, source_id=args.source_id, mapping_hash=mapping_hash(cfg)), cfg
 
 
-def send(url, secret, header, events):
+def post(url, secret, header, route, payload):
     connection = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
-    body = json.dumps(dict(header, events=events), separators=(',', ':'), ensure_ascii=False).encode()
+    body = json.dumps(dict(header, **payload), separators=(',', ':'), ensure_ascii=False).encode()
     # Direct to the configured origin. No redirects, proxy discovery, cookies or response logging.
     with closing(connection(url.hostname, url.port, timeout=15)) as client:
-        client.request('POST', ROUTE, body=body, headers={
+        client.request('POST', route, body=body, headers={
             'Authorization': 'Bearer ' + secret, 'Content-Type': 'application/json', 'Accept': 'application/json',
         })
         response = client.getresponse()
@@ -102,9 +103,35 @@ def send(url, secret, header, events):
     require((company is None or identity(company)) and company == header['linked_company_id'], bad)
     for key in ('organization_id', 'site', 'source_id', 'mapping_hash'):
         require(reply.get(key) == header[key], bad)
+    return reply
+
+
+def send(url, secret, header, events):
+    reply = post(url, secret, header, ROUTE, {'events': events})
+    bad = 'Wrong acknowledgement. Batch retained.'
     accepted = reply.get('accepted')
     require(isinstance(accepted, list) and all(identity(n) for n in accepted)
             and sorted(accepted) == sorted(e['action_id'] for e in events), bad)
+
+
+def digest(item):
+    raw = json.dumps(item, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def exchange(url, secret, header, item):
+    receipt = digest(item)
+    reply = post(url, secret, header, '/api/hr/dastak/v1/exchange', {'item': item, 'receipt': receipt})
+    bad = 'Invalid exchange reply. No decision applied.'
+    require(reply.keys() == header.keys() | {'receipt', 'decision'} and reply['receipt'] == receipt, bad)
+    decision = reply['decision']
+    if decision is not None:
+        require(item['kind'] in ('exit', 'extension') and item['state'] == 'pending'
+                and isinstance(decision, dict) and decision.keys() == {'accept', 'note'}
+                and type(decision['accept']) is bool and isinstance(decision['note'], str)
+                and len(decision['note']) <= 180 and (decision['accept'] or decision['note'].strip())
+                and decision['note'].isprintable(), bad)
+    return decision
 
 
 def fingerprint(person, date_text, clock, direction):
@@ -118,7 +145,7 @@ def prepare(db, args, header, cfg):
     db.execute('ATTACH DATABASE ? AS office', (args.ledger.resolve().as_uri() + '?mode=ro',))
     # Never initialize sync state in a Dastak office or unrelated database.
     require(not db.execute("""SELECT 1 FROM main.sqlite_master
-            WHERE type='table' AND name NOT IN ('target','sent','links')""").fetchone(),
+            WHERE type='table' AND name NOT IN ('target','sent','links','exchanged')""").fetchone(),
             'Use a dedicated state file.')
     db.execute('CREATE TABLE IF NOT EXISTS main.target (id INTEGER PRIMARY KEY, office TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS main.links (person INTEGER PRIMARY KEY, fingerprint TEXT)')
@@ -173,15 +200,53 @@ def batch(db, cfg, now):
     return events
 
 
+def read_token(path):
+    require(not path.is_symlink() and path.is_file() and not (path.stat().st_mode & 0o077),
+            'Private token file required (0600).')
+    secret = path.read_text(encoding='ascii').strip()
+    require(re.fullmatch('[0-9a-f]{64}', secret), 'Check source credential.')
+    return secret
+
+
+def optional_sync(args, db, cfg, url, secret, header):
+    # Keep movement polling independent of payroll and approval retries.
+    failures = []
+    for channel in ('approvals', 'payroll'):
+        if not getattr(args, channel, False):
+            continue
+        if not hasattr(args, 'retry'):
+            args.retry = {}
+        ready, delay = args.retry.get(channel, (0, args.interval))
+        if not args.once and time.monotonic() < ready:
+            continue
+        try:
+            import advanced
+            credential = secret
+            if channel == 'payroll':
+                credential = read_token(args.payroll_token_file)
+                require(credential != secret, 'Separate payroll credential required.')
+            advanced.run(channel, args, db, cfg, digest,
+                         partial(exchange, url, credential, header))
+            args.retry.pop(channel, None)
+        except (ImportError, Blocked, OSError, sqlite3.Error, ValueError, LookupError, TypeError,
+                http.client.HTTPException):
+            db.rollback()
+            delay = min(300, delay * 2)
+            args.retry[channel] = (time.monotonic() + delay, delay)
+            failures.append(channel)
+    if failures:
+        message = 'Movement sync completed. Check ' + ' and '.join(failures) + ' settings or connection.'
+        if args.once:
+            raise Blocked(message)
+        print(message, file=sys.stderr, flush=True)
+
+
 def sync(args):
     url = destination(args.origin, args.allow_http_loopback)
     require(args.ledger.is_file() and not args.ledger.is_symlink(), 'Check office database.')
     require(not args.state.is_symlink() and (not args.state.exists() or not args.state.samefile(args.ledger)),
             'Separate checkpoint required.')
-    require(not args.token_file.is_symlink() and args.token_file.is_file()
-            and not (args.token_file.stat().st_mode & 0o077), 'Private token file required (0600).')
-    secret = args.token_file.read_text(encoding='ascii').strip()
-    require(re.fullmatch('[0-9a-f]{64}', secret), 'Check source credential.')
+    secret = read_token(args.token_file)
     header, cfg = scope(args, datetime.now(PKT))
     count = 0
     with closing(sqlite3.connect(args.state.resolve().as_uri(), uri=True, timeout=5)) as db:
@@ -196,6 +261,7 @@ def sync(args):
             # Release the office read lock before the network call, including the last heartbeat.
             send(url, secret, header, events)
             if not events:
+                optional_sync(args, db, cfg, url, secret, header)
                 return count
             with db:
                 db.executemany('INSERT OR REPLACE INTO main.sent VALUES(?,?,?)', (
@@ -215,7 +281,15 @@ def main():
     parser.add_argument('--interval', type=int, default=30, help='Seconds between polls (5 to 60)')
     parser.add_argument('--once', action='store_true')
     parser.add_argument('--allow-http-loopback', action='store_true', help='Only for 127.0.0.1 test fixtures')
+    parser.add_argument('--dastak-dir', type=Path, help='Trusted Dastak Live 5.1 installation')
+    parser.add_argument('--approvals', action='store_true', help='Allow HR decisions on local exits and extensions')
+    parser.add_argument('--payroll', action='store_true', help='Send closed monthly sign-offs and withdrawals')
+    parser.add_argument('--payroll-token-file', type=Path, help='Separate private payroll token (0600)')
     args = parser.parse_args()
+    if (args.approvals or args.payroll) and not args.dastak_dir:
+        parser.error('Advanced sync requires --dastak-dir.')
+    if args.payroll != bool(args.payroll_token_file):
+        parser.error('Use --payroll and --payroll-token-file together.')
     if not 5 <= args.interval <= 60:
         parser.error('Interval must be 5 to 60 seconds.')
     delay = args.interval

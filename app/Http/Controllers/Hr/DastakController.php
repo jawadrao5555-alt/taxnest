@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Hr;
 
 use App\Http\Controllers\Controller;
 use App\Services\HrDastakDashboard;
+use App\Services\HrDastakOutings;
 use App\Services\HrDastakProfile;
 use App\Services\HrWorkspaceAccess;
 use Illuminate\Http\Request;
@@ -27,14 +28,35 @@ final class DastakController extends Controller
         return [$member, $cfg];
     }
 
-    public function index(Request $request, int $organization, HrDastakDashboard $dashboard)
+    public function index(Request $request, int $organization, HrDastakDashboard $dashboard, HrDastakOutings $outings)
     {
         [$membership, $profile] = $this->context($organization);
         $day = $request->query('day', min(now('Asia/Karachi')->toDateString(), $profile['until']));
         abort_unless(HrDastakProfile::day($day), 422);
-        $data = DB::transaction(fn () => $dashboard->build($organization, $day, $profile));
+        $data = DB::transaction(function () use ($dashboard, $outings, $organization, $day, $profile) {
+            $data = $dashboard->build($organization, $day, $profile);
+            return $data + [
+                'automatic' => $profile['automation'] ?? false,
+                'linkedPay' => $profile['payroll'] ?? false,
+                'acceptRequests' => $profile['approvals'] ?? false,
+                'requests' => $outings->listing($profile, $data, (int) auth('hr')->id()),
+            ];
+        });
 
         return view('hr.dastak', $data + compact('membership', 'organization'));
+    }
+
+    public function decide(Request $request, int $organization, int $outing, HrDastakOutings $outings)
+    {
+        $this->context($organization);
+        $data = $request->validate([
+            'decision' => ['required', 'in:approved,rejected'],
+            'version' => ['required', 'string', 'size:64'],
+            'note' => ['nullable', 'string', 'max:180', 'required_if:decision,rejected'],
+        ]);
+        $outings->review($organization, (int) auth('hr')->id(), $outing, $data);
+        return redirect()->route('hr.dastak.index', compact('organization'))
+            ->with('status', 'Decision queued. Dastak will confirm after checking the current trip.');
     }
 
     public function export(Request $request, int $organization): Response

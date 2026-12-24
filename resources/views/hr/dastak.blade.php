@@ -31,7 +31,12 @@
     .dk .path li{font-size:.88rem;padding:.38rem .6rem;border-radius:.4rem}
     .dk .details{background:#f5faf8;padding:0 1.05rem 1.1rem}.dk .details strong{font-size:.9rem}
     .dk .note{padding:.8rem 1rem;border-radius:.6rem;margin:.7rem 0}.dk .tools form{max-width:100%}.dk [hidden]{display:none!important}
+    .dk .outing{border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:1rem}
+    .dk .outing>div,.dk .outing form{min-width:0}.dk .outing label{flex:1 1 100%}.dk .outing input{width:100%}
+    .dk .outing .reject{background:white;color:#922c2a;border-color:#cdb6b2}
+    .dk .outings h2{font-size:1.18rem}.dk .outings .tools{gap:.5rem}
     @media(max-width:58rem){
+        .dk .outing{grid-template-columns:1fr}
         .dk summary{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 1rem;gap:.7rem}
         .dk summary:after{grid-area:1 / 3}.dk summary span:nth-child(5){grid-column:1/-1}
         .dk .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -53,7 +58,11 @@
         <div>
             <div class="kicker">Dastak · {{ $day === $today ? 'Today' : 'History' }}</div>
             <h1>Office attendance</h1>
-            <span class="sub">One daily shift with every exit and return in Pakistan time.</span>
+            <span class="sub">{{ $automatic ? 'Automatic HR attendance' : 'Compare with HR' }} · Pakistan time</span>
+            @if ($linkedPay)
+                <span class="sub"> · <a href="{{ route('hr.payroll.index', compact('organization')) }}">Payroll drafts</a>
+                </span>
+            @endif
         </div>
         <div class="tools">
             <form method="GET" action="{{ route('hr.dastak.index', compact('organization')) }}" class="tools">
@@ -93,6 +102,11 @@
                 <div class="metric {{ $metric }}"><small>{{ $caption }}</small><b>{{ $counts[$metric] }}</b></div>
             @endforeach
         </div>
+    </div>
+    <div id="dk-outings">
+        @if ($acceptRequests)
+            @include('hr.dastak-outings')
+        @endif
     </div>
     <section class="panel" aria-labelledby="dk-title">
         <div class="bar pad">
@@ -138,6 +152,15 @@
                             <small>{{ $row['reason'] }}</small></span>
                     </summary>
                     <div class="details">
+                        @if ($automatic)
+                            <p><strong>HR attendance</strong> · {{ match ($row['autoState']) {
+                                'recorded' => 'Attendance recorded',
+                                'pending' => 'Processing',
+                                default => $row['autoReason'] ?? 'Waiting for a movement',
+                            } }}</p>
+                            @if ($row['autoIn'] ?? false)<span class="pill ok">Automatic IN</span>@endif
+                            @if ($row['autoOut'] ?? false)<span class="pill ok">Automatic OUT</span>@endif
+                        @endif
                         <strong>Movement history</strong>
                         <ol class="path">
                             @forelse ($row['events'] as $event)
@@ -157,7 +180,7 @@
         </div>
         <p class="pad" id="dk-empty" hidden>No staff match that search. Clear the name or change the filter.</p>
     </section>
-    <p class="sub">Outing time includes completed trips only. Arrival status uses the effective HR time when available. Review discrepancies in the <a href="{{ route('hr.organizations.show', ['organization' => $organization, 'from' => $day, 'to' => $day]) }}">HR register</a>. This view cannot change attendance or pay.</p>
+    <p class="sub">Outing time includes completed trips only. Arrival status uses the effective HR time when available. Review discrepancies in the <a href="{{ route('hr.organizations.show', ['organization' => $organization, 'from' => $day, 'to' => $day]) }}">HR register</a>. Approving a trip does not change a salary.</p>
 </div>
 <script>
 (() => {
@@ -197,7 +220,14 @@
             if (!latest || latest.dataset.day !== root.dataset.day || latest.dataset.today !== root.dataset.today) throw Error();
             const open = new Set(entries().filter(item => item.open).map(item => item.dataset.person));
             const active = document.activeElement.closest('details')?.dataset.person;
-            for (const id of ['status', 'rows']) el(id).replaceWith(page.getElementById('dk-' + id));
+            const typing = el('outings').contains(document.activeElement);
+            const notes = new Map([...el('outings').querySelectorAll('[name="note"]')].map(input => [input.id, input.value]));
+            const focused = typing && document.activeElement.id;
+            for (const id of ['status', 'rows', 'outings']) el(id).replaceWith(page.getElementById('dk-' + id));
+            for (const input of el('outings').querySelectorAll('[name="note"]')) {
+                if (notes.has(input.id)) input.value = notes.get(input.id);
+            }
+            if (focused) document.getElementById(focused)?.focus({preventScroll:true});
             entries().forEach(item => {
                 item.open = open.has(item.dataset.person);
                 if (active === item.dataset.person) item.querySelector('summary').focus({preventScroll:true});
@@ -207,6 +237,7 @@
         } catch {
             el('error').hidden = false;
             el('status').hidden = true;
+            el('outings').hidden = true;
             el('rows').hidden = true;
             el('empty').hidden = true;
         } finally {

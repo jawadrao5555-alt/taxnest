@@ -91,6 +91,45 @@ class AgentCallerReplayTest extends TestCase
         ];
     }
 
+    public function test_expired_rings_are_acknowledged_without_storage_in_a_mixed_batch_and_retry(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-01 03:15:00', 'Asia/Karachi'));
+        $cutoff = now()->subHours(48);
+        $batch = [
+            $this->ring('expired', '03001234567', 8 * 24 * 60),
+            ['uuid' => 'just-old', 'number' => '03001234568', 'at' => $cutoff->getTimestampMs() - 1],
+            ['uuid' => '0', 'number' => '03001234569', 'at' => 0],
+            ['uuid' => 'boundary', 'number' => '03001234570', 'at' => (string) $cutoff->getTimestampMs()],
+            $this->ring('recent', '03001234571', 1),
+            ['uuid' => 'legacy', 'number' => '03001234572'],
+        ];
+        $first = $this->replay($batch)->assertOk()->assertJson(['stored' => 3]);
+        $this->assertSame(array_column($batch, 'uuid'), $first->json('accepted'));
+        $retry = $this->replay($batch)->assertOk()->assertJson(['stored' => 0]);
+        $this->assertSame($first->json('accepted'), $retry->json('accepted'));
+        $rows = DB::table('pos_caller_events')->orderBy('id')->get()->keyBy('offline_uuid');
+        $this->assertSame(['boundary', 'recent', 'legacy'], $rows->keys()->all());
+        foreach (['boundary' => $cutoff, 'recent' => now()->subMinute(), 'legacy' => now()] as $id => $time) {
+            $this->assertSame($time->toDateTimeString(), $rows[$id]->ring_at);
+            $this->assertSame($time->toDateTimeString(), $rows[$id]->created_at);
+        }
+    }
+
+    public function test_expired_replay_does_not_replace_a_peer_ring_or_choose_another_company(): void
+    {
+        DB::table('pos_caller_events')->insert([
+            'company_id' => 2, 'offline_uuid' => 'shared', 'ring_at' => now(), 'created_at' => now(),
+        ]);
+        $peer = DB::table('pos_caller_events')->where('company_id', 2)->first();
+        $expired = $this->ring('shared', '03001234567', 49 * 60) + ['company_id' => 2];
+        $this->replay([$expired])->assertOk()->assertJson(['accepted' => ['shared'], 'stored' => 0]);
+        $this->assertDatabaseMissing('pos_caller_events', ['company_id' => 1]);
+        $valid = $this->ring('shared', '03001234567', 5) + ['company_id' => 2];
+        $this->replay([$valid])->assertOk()->assertJson(['stored' => 1]);
+        $this->assertDatabaseHas('pos_caller_events', ['company_id' => 1, 'offline_uuid' => 'shared']);
+        $this->assertEquals($peer, DB::table('pos_caller_events')->where('company_id', 2)->sole());
+    }
+
     public function test_a_replayed_ring_keeps_the_time_it_actually_rang(): void
     {
         $this->replay([$this->ring('u-1', '0300-1234567', 40)])

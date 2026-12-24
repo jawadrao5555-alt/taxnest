@@ -272,16 +272,30 @@ class MadadgarController extends Controller
 
         $activeSession = null;
         $activeMessages = collect();
-        if ($request->filled('session')) {
-            $sid = (string) $request->query('session');
-            if (preg_match('/^[0-9a-fA-F-]{36}$/', $sid)) {
-                $activeSession = strtolower($sid);
-                $activeMessages = MadadgarMessage::with(['user', 'company'])
-                    ->where('session_id', $activeSession)
-                    ->orderBy('id')
-                    ->limit(200)
-                    ->get();
+        $selection = $request->query();
+        if (array_key_exists('session', $selection)) {
+            $sid = $selection['session'];
+            abort_unless(is_string($sid) && preg_match('/^[0-9a-fA-F-]{36}$/D', $sid), 404);
+            $activeSession = strtolower($sid);
+            $messages = MadadgarMessage::where('session_id', $activeSession);
+
+            // Older links carry only the client-generated ID. Resolve a single
+            // conversation before loading any content, even beyond the 200-row limit.
+            if (array_key_exists('company_id', $selection) || array_key_exists('user_id', $selection)) {
+                foreach (['company_id', 'user_id'] as $field) {
+                    $id = $selection[$field] ?? null;
+                    abort_unless(is_string($id) && ctype_digit($id) && (int) $id > 0 && (string) (int) $id === $id, 404);
+                    $messages->where($field, (int) $id);
+                }
+            } else {
+                $scopes = (clone $messages)->select('company_id', 'user_id')->distinct()->limit(2)->get();
+                abort_unless($scopes->count() === 1, 404);
+                $messages->where('company_id', $scopes->first()->company_id)
+                    ->where('user_id', $scopes->first()->user_id);
             }
+
+            $activeMessages = $messages->with(['user', 'company'])->orderBy('id')->limit(200)->get();
+            abort_if($activeMessages->isEmpty(), 404);
         }
 
         $keySource = 'restricted';

@@ -2,7 +2,12 @@
 
 namespace App\Services\SwitchMigration;
 
+use App\Models\Company;
+use App\Models\User;
+use App\Services\HealthAccessService;
+use App\Services\HealthModuleService;
 use App\Support\NestErps;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -180,9 +185,22 @@ final class LabStagingImport
     {
         $actor = auth('health')->user();
         abort_unless(app()->environment(['testing', 'local']) && config('switch.lab_rehearsal_browser') === true
-            && $actor && (int) $actor->company_id === $company && \App\Services\HealthAccessService::isOwner($actor), 403);
+            && $actor && (int) $actor->company_id === $company && HealthAccessService::isOwner($actor), 403);
 
-        return DB::transaction(function () use ($actor, $company, $branch, $digest) {
+        $actorId = $actor->id;
+        return DB::transaction(function () use ($actorId, $company, $branch, $digest) {
+            // The authenticated model and enabled modules may predate a revocation.
+            // Recheck the same owner and route permissions before both write and replay.
+            $tenant = Company::whereKey($company)->lockForUpdate()->first();
+            $actor = User::whereKey($actorId)->where('company_id', $company)->lockForUpdate()->first();
+            HealthModuleService::forget($company);
+            if (! $tenant || ! $actor?->is_active || ! HealthAccessService::isOwner($actor)
+                || ! HealthModuleService::isEnabled($tenant, 'lab')
+                || ! HealthAccessService::can($actor, 'lab.view', $tenant)
+                || ! HealthAccessService::can($actor, 'lab.catalogue.manage', $tenant)) {
+                throw new AuthorizationException();
+            }
+
             $this->validateScope($company, $branch);
             $this->checkCatalogue(DB::table('branches')->where(['id' => $branch, 'company_id' => $company, 'is_active' => true])
                 ->lockForUpdate()->first() !== null);

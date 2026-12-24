@@ -6,6 +6,7 @@ use App\Services\HealthAccessService;
 use App\Services\SwitchMigration\CsvSourcePreview;
 use App\Services\SwitchMigration\LabExtract;
 use App\Services\SwitchMigration\LabStagingImport;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -110,6 +111,8 @@ final class LabTransferController extends HealthPanelController
         $this->requireBranch($pending['branch']);
         try {
             $status = $staging->rehearseCatalogue($pending['company'], $pending['branch'], $pending['digest']);
+        } catch (AuthorizationException $denied) {
+            throw $denied;
         } catch (Throwable) {
             return $this->screen(error: 'Check the staged revision, ownership and native catalogue. No new test saved.', status: 422);
         }

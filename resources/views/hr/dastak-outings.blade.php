@@ -1,7 +1,7 @@
 <section class="panel outings" aria-labelledby="dk-requests">
     <div class="bar pad">
         <h2 id="dk-requests">Out requests and extensions</h2>
-        <small>{{ count($requests) }} requests &middot; {{ $day }}</small>
+        <small>{{ count($requests) }} {{ count($requests) === 1 ? 'request' : 'requests' }} &middot; {{ $day }}</small>
     </div>
     @forelse ($requests as $trip)
         @php($person = $rows[$trip->employee_id])

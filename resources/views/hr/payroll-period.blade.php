@@ -4,7 +4,23 @@
     <h1>{{ $period->month->format('F Y') }} payroll</h1>
     <p><a href="{{ route('hr.payroll.index', $workspace->id) }}">{{ $workspace->name }} payroll</a></p>
     @if ($dastak)
-        <section aria-labelledby="dastak-payroll">
+        <style>
+            .dk-pay td{font-variant-numeric:tabular-nums}
+            .dk-pay form{display:grid;gap:.55rem}.dk-pay button{white-space:normal}
+            .dk-pay button:disabled{opacity:.65;cursor:default}
+            @media(max-width:64rem){
+                .dk-pay .table{overflow:visible}
+                .dk-pay table,.dk-pay tbody,.dk-pay tr,.dk-pay th,.dk-pay td{display:block;min-width:0;overflow-wrap:anywhere}
+                .dk-pay thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+                .dk-pay tbody{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
+                .dk-pay tr{border:1px solid #d4e1df;border-radius:.55rem;overflow:hidden}
+                .dk-pay th{background:#eff6f5}.dk-pay td[data-label]{display:flex;gap:.65rem;justify-content:space-between}
+                .dk-pay td[data-label]::before{content:attr(data-label);color:#395650}
+                .dk-pay td.net{font-weight:700;background:#eff6f5}
+                .dk-pay td:last-child{border:none}.dk-pay td form,.dk-pay label,.dk-pay input{min-width:0}
+            }
+        </style>
+        <section class="dk-pay" aria-labelledby="dastak-payroll">
             <h2 id="dastak-payroll">Dastak salary review</h2>
             @if ($period->isApproved())
                 <p>Payroll is locked. Review any later changes separately. Payslips keep their approved values.</p>
@@ -26,10 +42,10 @@
                             @php($salary = $record['salary'])
                             <tr>
                                 <th scope="row">{{ $salary->employee_number }}<br>
-                                    <small>{{ $record['shifts'] }} shifts · {{ $record['trips'] }} requests</small>
+                                    <small>{{ $record['shifts'] }} {{ $record['shifts'] === 1 ? 'shift' : 'shifts' }} · {{ $record['trips'] }} {{ $record['trips'] === 1 ? 'request' : 'requests' }}</small>
                                 </th>
                                 @foreach ([...array_keys(\App\Models\HrPayrollLine::INPUTS), 'net'] as $field)
-                                    <td>{{ $salary->state === 'withdrawn' ? '—' : number_format($record['amounts'][$field]) }}</td>
+                                    <td class="{{ $field === 'net' ? 'net' : '' }}" data-label="{{ \App\Models\HrPayrollLine::INPUTS[$field] ?? 'Office net (PKR)' }}">{{ $salary->state === 'withdrawn' ? '—' : number_format($record['amounts'][$field]) }}</td>
                                 @endforeach
                                 <td>
                                     <strong>{{ $salary->state === 'withdrawn' ? 'Office sign-off withdrawn' : 'Office signed off' }}</strong>

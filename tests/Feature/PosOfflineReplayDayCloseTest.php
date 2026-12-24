@@ -517,11 +517,30 @@ class PosOfflineReplayDayCloseTest extends TestCase
             $url = '/pos/desktop/local-core-scope';
             $this->getJson($url, ['X-NestPOS-Shared-Counter' => (string) Str::uuid()] + $headers)
                 ->assertForbidden()->assertJsonMissingPath('lease');
-            $this->getJson($url, $headers)->assertOk()
+            $grant = $this->getJson($url, $headers)->assertOk()
                 ->assertJsonPath('lease.scope.user_id', (string) $secondary->id)
                 ->assertJsonPath('lease.scope.branch_id', (string) ($branch ?? 0))
                 ->assertJsonPath('lease.allowed_actions', ['order.hold', 'order.settle'])
                 ->assertJsonPath('shared_counter.journal', $journal)->assertJsonMissingPath('desktop_resume');
+            $id = $grant->json('lease.lease_id');
+            $check = ['X-NestPOS-Check-Shared' => (string) $id] + $headers;
+            $before = DB::table('agent_core_scope_leases')->count();
+            $this->getJson($url, $check)->assertOk()->assertJsonPath('current_lease', $id)
+                ->assertJsonPath('shared_counter.journal', $journal)->assertJsonMissingPath('lease');
+            $this->getJson($url, ['X-NestPOS-Check-Shared'=>(string)$lease['lease_id']] + $headers)
+                ->assertForbidden()->assertJsonMissingPath('lease');
+            $this->assertSame($before, DB::table('agent_core_scope_leases')->count());
+            $renewal = $this->getJson($url, ['X-NestPOS-Renew'=>(string)$id] + $headers)
+                ->assertOk()->assertJsonPath('shared_counter.check_version', 1)
+                ->assertJsonPath('lease.allowed_actions', ['order.hold', 'order.settle'])->json('lease');
+            $this->assertGreaterThan($id, $renewal['lease_id']);
+            $this->assertSame($grant->json('lease.scope'), $renewal['scope']);
+            $before++;
+            DB::table('agent_core_scope_leases')->where('id', $id)->update(['revoked_at'=>now()]);
+            $this->getJson($url, $check)->assertForbidden()->assertJsonMissingPath('lease');
+            $this->getJson($url, ['X-NestPOS-Renew'=>(string)$id] + $headers)
+                ->assertForbidden()->assertJsonMissingPath('lease');
+            $this->assertSame($before, DB::table('agent_core_scope_leases')->count());
             $this->withSession([BranchContextService::SESSION_KEY => 'all'])
                 ->getJson($url, $headers)->assertStatus(422)->assertJsonMissingPath('lease');
             $this->assertSame($withBranch ? 1 : 0, DB::table('branches')->where('company_id', $company->id)->count());

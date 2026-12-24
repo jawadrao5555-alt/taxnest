@@ -45,9 +45,10 @@ class AgentCoreScopeLeaseService
 
     /** Same installed journal, separate authenticated user. Never lend the
      * secondary window the primary's token, authority or resume grant. */
-    public function sharedRestaurant(Company $company, User $cashier, int $branch, string $device, string $journal): array
+    public function sharedRestaurant(Company $company, User $cashier, int $branch, string $device, string $journal,
+        ?string $previous = null, bool $checkOnly = false): array
     {
-        return DB::transaction(function () use ($company, $cashier, $branch, $device, $journal) {
+        return DB::transaction(function () use ($company, $cashier, $branch, $device, $journal, $previous, $checkOnly) {
             $company = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             if (!Str::isUuid($journal) || !$company->agent_enabled || !$company->agent_core_enabled
                 || !$company->restaurant_mode || $company->product_type !== 'pos'
@@ -59,13 +60,32 @@ class AgentCoreScopeLeaseService
                     ->where('business_date', PosBusinessDay::current($company->id))->whereNull('challenge')->exists()) {
                 throw ValidationException::withMessages(['scope' => ['Shared counter unavailable.']]);
             }
-            $lease = $this->issueLocked($company, $cashier, $branch, $device, true);
-            $lease['permission_version'] = AgentCoreScopeLease::findOrFail($lease['lease_id'])->permission_version;
-            return ['lease' => $lease, 'shared_counter' => [
+            $descriptor = [
                 'journal' => $journal, 'role' => (string) ($cashier->pos_role ?: $cashier->role),
                 'billing_scope' => $cashier->posBillingScopeExplicit(),
                 'pra_reporting_enabled' => $cashier->praReportingEnabled($company),
-            ]];
+                'check_version' => 1,
+            ];
+            if ($previous !== null || $checkOnly) {
+                if (!preg_match('/^[1-9][0-9]{0,17}$/D', (string) $previous)) {
+                    throw ValidationException::withMessages(['scope' => ['Invalid shared session.']]);
+                }
+                $prior = AgentCoreScopeLease::whereKey($previous)->where('company_id', $company->id)
+                    ->where('user_id', $cashier->id)->where('device_uid', $device)->where('branch_id', $branch)
+                    ->lockForUpdate()->first();
+                if (!$prior || $prior->allowed_actions !== ['order.hold', 'order.settle']
+                    || !PosAccessService::localCoreActionAllowed($cashier, $company, 'order.hold')
+                    || !PosAgentDevice::where('company_id', $company->id)->where('device_uid', $device)->exists()) {
+                    throw ValidationException::withMessages(['scope' => ['Shared counter unavailable.']]);
+                }
+                if ($branch === 0) AgentCoreHeadOffice::assertEligible($company, $cashier);
+                $this->assertRenewable($company, $cashier, $branch, $device, $previous);
+                // Background checks must never mint a replacement or expose chain keys.
+                if ($checkOnly) return ['current_lease' => $prior->id, 'shared_counter' => $descriptor];
+            }
+            $lease = $this->issueLocked($company, $cashier, $branch, $device, true);
+            $lease['permission_version'] = AgentCoreScopeLease::findOrFail($lease['lease_id'])->permission_version;
+            return ['lease' => $lease, 'shared_counter' => $descriptor];
         });
     }
 

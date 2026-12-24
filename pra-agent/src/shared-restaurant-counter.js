@@ -5,7 +5,7 @@ const actions = ['order.hold', 'order.settle'];
 
 // POS 2 has an independent authenticated window. It may use the enrolled
 // counter's existing journal, never a copied lease or a second domain.
-function sharedRestaurantCounter(runtime, primary, lease, grant) {
+function sharedRestaurantCounter(runtime, primary, lease, grant, active) {
   const domain = runtime?.domain;
   if (!domain || !primary || !lease || !grant || runtime.store !== domain.eventStore) return null;
   const scope = lease.scope;
@@ -21,11 +21,19 @@ function sharedRestaurantCounter(runtime, primary, lease, grant) {
       !['both', grant.pra_reporting_enabled ? 'pra' : 'local'].includes(grant.billing_scope) ||
       !Array.isArray(lease.allowed_actions) || !actions.every(a => lease.allowed_actions.includes(a)) ||
       runtime.store.readOnly || runtime.store.storageFull) return null;
+  // Laravel issues increasing scope lease IDs. A previous grant must never
+  // rotate a signed chain backwards, including after a journal restart.
+  const previous = state.actors[scope.device_id + ':' + scope.user_id];
+  if (!Number.isSafeInteger(lease.lease_id) || lease.lease_id < 1 || previous?.revoked_at_ms != null ||
+      (previous && previous.chain.lease_id > lease.lease_id)) return null;
+  const current = () => active() && runtime.domain === domain && runtime.store === domain.eventStore &&
+    !runtime.store.readOnly && !runtime.store.storageFull &&
+    domain.cashierGeneration() === (state.generation ?? 0);
   const settings = { counter_fence: fence, allowed_actions: actions, permission_version: lease.permission_version,
     billing_scope: grant.billing_scope, pra_reporting_enabled: grant.pra_reporting_enabled,
     session_identity: { user_id: scope.user_id, role: grant.role } };
   function admission(request) {
-    if (fence.closed || fence.requests[fence.day] || (request?.business_date && request.business_date !== fence.day)) {
+    if (!current() || fence.closed || fence.requests[fence.day] || (request?.business_date && request.business_date !== fence.day)) {
       return { selected: true, ready: false };
     }
     return counterAdmission(scope, lease, { ...state, settings }, request);
@@ -40,6 +48,7 @@ function sharedRestaurantCounter(runtime, primary, lease, grant) {
     query(name) {
       // Only this operator's detail and shared occupancy. No staff sessions,
       // journal, other cashier orders, customer list or printer queue.
+      if (!allowed('order.hold')) return null;
       if (name === 'catalog') return { tables: state.catalog.tables, floors: state.catalog.floors };
       if (name === 'tables') return state.tables;
       const ids = Object.keys(state.orders).filter(id => own(state.orders[id]));

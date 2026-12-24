@@ -1314,6 +1314,9 @@ class LocalCoreDomain {
         }
     }
 
+    // A scoped cashier view is valid for one encrypted projection only.
+    cashierGeneration() { return this.state.generation ?? 0; }
+
     restaurantFence() {
         const fence = this.state.settings?.counter_fence;
         return fence && {restaurant: fence.restaurant, journal: fence.journal};

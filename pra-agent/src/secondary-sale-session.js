@@ -7,6 +7,7 @@ function secondarySaleSession(win, origin, getRuntime) {
   let generation = 0;
   let grant = null;
   let shared = false;
+  let signInRequired = false;
   let observed = null;
   let refreshAfter = 0;
   function clear() { generation++; grant = null; refreshAfter = 0; }
@@ -29,7 +30,8 @@ function secondarySaleSession(win, origin, getRuntime) {
     const runtime = getRuntime();
     const journal = journalFor(runtime);
     if (!journal || Date.now() < refreshAfter || !inPos(contents.getURL())) return;
-    if (grant?.runtime === runtime && grant.expires > Date.now() + 3600000) return;
+    if (grant?.runtime === runtime && grant.expires > Date.now() + 3600000 &&
+        grant.descriptor?.check_version !== 1) return;
     await refresh();
   }
   function inPos(url) {
@@ -44,18 +46,37 @@ function secondarySaleSession(win, origin, getRuntime) {
     const runtime = getRuntime();
     if (!runtime || win.isDestroyed() || !inPos(contents.getURL())) return;
     const journal = journalFor(runtime);
-    if (shared && !journal) return;
+    if (signInRequired || (shared && !journal)) return;
+    const prior = journal && grant?.runtime === runtime && grant.descriptor?.check_version === 1 ? grant : null;
+    const checkOnly = prior && prior.expires > Date.now() + 3600000;
     const request = ++generation;
     refreshAfter = Date.now() + 60000;
     try {
       const response = await contents.session.fetch(origin + '/pos/desktop/local-core-scope', {
         headers: { Accept: 'application/json', 'X-NestPOS-Device-Uid': runtime.deviceUid,
+          ...(prior ? {[checkOnly ? 'X-NestPOS-Check-Shared' : 'X-NestPOS-Renew']: String(prior.lease.lease_id)} : {}),
           ...(journal ? { 'X-NestPOS-Shared-Counter': journal } : {}) },
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000),
       });
       const data = response.ok ? await response.json() : null;
       if (request !== generation || runtime !== getRuntime() || win.isDestroyed() ||
           journalFor(runtime) !== journal) return;
+      if (prior) {
+        // Connectivity loss neither extends the lease nor interrupts a valid
+        // offline session. A definitive denial requires a fresh login.
+        if (response.status >= 500 || [408,429].includes(response.status)) return;
+        if (!data?.success || data.immediate_sale_allowed !== true ||
+            ['company_id','branch_id','user_id'].some(k => data[k] !== prior.scope[k]) ||
+            ['journal','role','billing_scope','pra_reporting_enabled','check_version'].some(
+              k => data.shared_counter?.[k] !== prior.descriptor[k]) ||
+            (checkOnly ? data.current_lease !== prior.lease.lease_id :
+              !Number.isSafeInteger(data.lease?.lease_id) || data.lease.lease_id <= prior.lease.lease_id)) {
+          signInRequired = true;
+          clear();
+          return;
+        }
+        if (checkOnly) return;
+      }
       grant = null;
       const lease = data?.lease;
       const scope = lease?.scope;
@@ -74,6 +95,12 @@ function secondarySaleSession(win, origin, getRuntime) {
     } catch (_) { /* A disconnected cashier can use the existing unexpired grant. */ }
   }
   contents.on('did-start-navigation', (_event, url, _inPlace, isMainFrame) => {
+    if (isMainFrame && !inPos(url)) {
+      try {
+        const target = new URL(url);
+        if (target.origin === origin && /^\/pos\/(login|logout)(?:\/|$)/.test(target.pathname)) signInRequired = false;
+      } catch (_) {}
+    }
     if (isMainFrame && (!inPos(url) || (shared && !_inPlace))) clear();
   });
   contents.on('did-finish-load', refresh);
@@ -83,8 +110,9 @@ function secondarySaleSession(win, origin, getRuntime) {
     snapshotReady,
     selected() { journalFor(getRuntime()); return shared; },
     restaurant(primary) {
+      const issued = grant;
       return shared && this.scope() && require('./shared-restaurant-counter').sharedRestaurantCounter(
-        grant.runtime, primary, grant.lease, grant.descriptor);
+        issued.runtime, primary, issued.lease, issued.descriptor, () => this.scope() && grant === issued);
     },
     scope() {
       const runtime = getRuntime();

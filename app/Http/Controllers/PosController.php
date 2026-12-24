@@ -59,6 +59,9 @@ class PosController extends Controller
             return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
         }
         $shared = $enrolling && $request->hasHeader('X-NestPOS-Shared-Counter');
+        if ($request->hasHeader('X-NestPOS-Check-Shared') && !$shared) {
+            return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
+        }
         if (!$branch) {
             if ((!$primary && !$shared) || $selection !== null) {
                 return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
@@ -80,7 +83,9 @@ class PosController extends Controller
         if ($shared) {
             try {
                 $grant = $leases->sharedRestaurant(Company::findOrFail($response['company_id']), $user,
-                    (int) $branch, $deviceUid, (string) $request->header('X-NestPOS-Shared-Counter'));
+                    (int) $branch, $deviceUid, (string) $request->header('X-NestPOS-Shared-Counter'),
+                    $request->header('X-NestPOS-Check-Shared') ?? $request->header('X-NestPOS-Renew'),
+                    $request->hasHeader('X-NestPOS-Check-Shared'));
                 return response()->json($response + $grant)->header('Cache-Control', 'no-store');
             } catch (\Illuminate\Validation\ValidationException $e) {
                 return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);

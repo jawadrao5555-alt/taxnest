@@ -192,7 +192,9 @@ for (const branch of ['0', '7']) test('POS 2 shared journal, scoped Hold and cas
   const day = '2026-12-23';
   const auth = { scope:primary, lease_id:1, signing_secret:Buffer.alloc(32,1).toString('base64url'),
     next_sequence:1, prev_hash:'0'.repeat(64), owner:true, allowed_actions:['*'] };
-  const domain = new LocalCoreDomain({ dataDir:root, encryptionKey:crypto.randomBytes(32), authorityScope:primary, authority:auth });
+  const key = crypto.randomBytes(32);
+  const open = () => new LocalCoreDomain({dataDir:root,encryptionKey:key,authorityScope:primary,authority:auth});
+  let domain = open();
   try {
     const journal = domain.counterJournalRequest(primary, 1).counter_journal;
     const runtime = { companyId:'1', deviceUid:'counter', domain, store:domain.eventStore };
@@ -273,6 +275,46 @@ for (const branch of ['0', '7']) test('POS 2 shared journal, scoped Hold and cas
     assert.deepEqual(domain.eventStore.pending(10).map(e=>[e.scope.user_id,e.lease_chain.lease_id,e.lease_chain.sequence]),
       [['2',2,1],['2',2,2]]);
     assert.equal(domain.snapshot().actors['counter:1'].chain.next_sequence,1);
+    // Keep a copy of an already admitted request. A delayed callback cannot
+    // replace a rotated chain or resurrect an actor after a primary restart.
+    const queued = secondaryCashier.restaurant(primary);
+    const later = {...hold, id:'after-rotation', aggregate_id:'later',payload:{
+      order_snapshot:{...holdDoc,order_id:'later'},kot_document:{...hold.payload.kot_document,order_id:'later'}}};
+    const rotate = () => domain.registerActorSession({scope,lease_id:3,token:lease.token,...lease.chain,
+      role:'pos_cashier',owner:false,allowed_actions:lease.allowed_actions,permissions:lease.allowed_actions,
+      allow_rotation:true,expires_at_ms:Date.parse(lease.expires_at)});
+    rotate();
+    assert.throws(()=>queued.execute(later),/unavailable/);
+    assert.equal((await api.admission(request)).ready,false);
+    assert.equal((await api.command(later)).success,false);
+    assert.equal(domain.snapshot().actors['counter:2'].chain.lease_id,3);
+    const restart = () => {
+      domain.close();
+      runtime.domain = domain = open();
+      runtime.store = domain.eventStore;
+    };
+    restart();
+    assert.equal((await api.admission(request)).ready,false);
+    assert.equal((await api.command(later)).success,false);
+    lease.lease_id=3;
+    assert.equal((await api.admission(request)).ready,true);
+    const resumed = secondaryCashier.restaurant(primary);
+    const validUntil = lease.expires_at;
+    lease.expires_at = new Date(0).toISOString();
+    assert.equal((await api.admission(request)).ready,false);
+    assert.equal((await api.command(later)).success,false);
+    lease.expires_at = validUntil;
+    assert.equal((await api.admission(request)).ready,true);
+    domain.revokeActorSession(scope);
+    assert.throws(()=>resumed.execute(later),/unavailable/);
+    assert.equal(resumed.query('tables'),null);
+    restart();
+    assert.equal((await api.admission(request)).ready,false);
+    assert.equal((await api.command(later)).success,false);
+    assert.equal((await api.query({v:1,projection:'orders'})).ok,false);
+    assert.equal(domain.eventStore.pending(10).length,2);
+    assert.equal(Object.keys(domain.snapshot().print_queue).length,1);
+    assert.equal(domain.snapshot().tables['7'],undefined);
     lease.expires_at = new Date(0).toISOString();
     assert.equal((await api.admission(request)).ready,false);
     contents.emit('did-start-navigation',{},origin+'/pos/logout',false,true);
@@ -330,4 +372,64 @@ test('late restaurant enrollment fences POS 2 before any delayed immediate-sale 
   await counter.refresh();
   assert.equal(counter.selected(),true);
   assert.equal(counter.scope(),null);
+});
+
+test('shared cashier checks revocation after online snapshot without minting or waiting on WAN', async t => {
+  const {secondarySaleSession} = require('../src/secondary-sale-session');
+  const origin='https://fictional.example', win=new EventEmitter(), contents=win.webContents=new EventEmitter();
+  const runtime={companyId:'10',deviceUid:'pc',domain:{restaurantFence:()=>({restaurant:true,journal:'active'})}};
+  const scope={company_id:'10',device_id:'pc',branch_id:'2',user_id:'8'};
+  const descriptor={journal:'active',check_version:1,pra_reporting_enabled:true,role:'pos_cashier',billing_scope:'both'};
+  const data={...scope,success:true,immediate_sale_allowed:true,shared_counter:descriptor};
+  const ok=body=>({ok:true,json:async()=>body});
+  let clock=Date.now(), calls=0, respond;
+  t.mock.method(Date,'now',()=>clock);
+  contents.getURL=()=>origin+'/pos/invoice/create';
+  win.isDestroyed=()=>false;
+  contents.session={fetch:async(_,o)=>{
+    calls++;
+    return respond(o.headers);
+  }};
+  const enroll=()=>ok({...data,lease:{lease_id:7,token:'fixture',scope,allowed_actions:['order.hold','order.settle'],
+    expires_at:new Date(clock+7200000).toISOString()}});
+  respond=enroll;
+  const session=secondarySaleSession(win,origin,()=>runtime);
+  await session.refresh();
+  const tick=async()=>{clock+=61000;await session.snapshotReady();};
+  const seen=[];
+  respond=h=>{seen.push(h);return ok({...data,current_lease:7});};
+  await tick();
+  assert.equal(seen[0]['X-NestPOS-Check-Shared'],'7');
+  assert.deepEqual(session.scope(),scope);
+  respond=()=>{throw Error('DNS unavailable');};
+  await tick();
+  assert.deepEqual(session.scope(),scope);
+  let finish;
+  respond=()=>new Promise(resolve=>{finish=resolve;});
+  const pending=tick();
+  assert.deepEqual(session.scope(),scope);
+  finish({ok:false,status:403});
+  await pending;
+  assert.equal(session.scope(),null);
+  const before=calls;
+  respond=enroll;
+  await tick();
+  assert.equal(calls,before);
+  assert.equal(session.scope(),null);
+  contents.emit('did-start-navigation',{},origin+'/pos/logout',false,true);
+  await session.refresh();
+  assert.deepEqual(session.scope(),scope);
+  clock+=3600000;
+  const renewal=[];
+  respond=h=>{
+    renewal.push(h);
+    return ok({...data,lease:{lease_id:8,token:'fixture-new',scope,allowed_actions:['order.hold','order.settle'],
+      expires_at:new Date(clock+7200000).toISOString()}});
+  };
+  await tick();
+  assert.equal(renewal[0]['X-NestPOS-Renew'],'7');
+  assert.deepEqual(session.scope(),scope);
+  respond=()=>ok({...data,current_lease:8,shared_counter:{...descriptor,billing_scope:'local'}});
+  await tick();
+  assert.equal(session.scope(),null);
 });

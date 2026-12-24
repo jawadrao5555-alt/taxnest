@@ -128,7 +128,7 @@
                             </thead>
                             <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                                 @forelse($sessions as $sess)
-                                    <tr class="hover:bg-gray-50 dark:hover:bg-gray-900/30 {{ $activeSession === $sess->session_id ? 'bg-purple-50 dark:bg-purple-900/10' : '' }}">
+                                    <tr class="hover:bg-gray-50 dark:hover:bg-gray-900/30 {{ $activeSession === $sess->session_id && $activeMessages->first()?->company_id === $sess->company_id && $activeMessages->first()?->user_id === $sess->user_id ? 'bg-purple-50 dark:bg-purple-900/10' : '' }}">
                                         <td class="px-4 py-3">
                                             <div class="font-medium text-gray-800 dark:text-gray-100">{{ $companies[$sess->company_id] ?? 'Company #' . $sess->company_id }}</div>
                                             <div class="text-xs text-gray-500 dark:text-gray-400">{{ $users[$sess->user_id] ?? 'User #' . $sess->user_id }}</div>
@@ -141,7 +141,7 @@
                                         </td>
                                         <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ \Illuminate\Support\Carbon::parse($sess->last_at)->format('d M, h:i A') }}</td>
                                         <td class="px-4 py-3 text-right">
-                                            <a href="{{ route('admin.madadgar-chats', ['session' => $sess->session_id, 'page' => request('page')]) }}"
+                                            <a href="{{ route('admin.madadgar-chats', ['session' => $sess->session_id, 'company_id' => $sess->company_id, 'user_id' => $sess->user_id, 'page' => request('page')]) }}"
                                                class="text-xs font-bold text-purple-600 hover:text-purple-800 dark:text-purple-400">View →</a>
                                         </td>
                                     </tr>

@@ -861,6 +861,18 @@ $unitStocked = \App\Models\Ingredient::create([
     'current_stock' => 50, 'cost_per_unit' => 100, 'min_stock_level' => 0, 'is_active' => true,
 ]);
 
+// Native report pagination on the existing disposable ingredient owner.
+$kitchenRow = ['company_id'=>$unitCompany->id, 'ingredient_id'=>$unitStocked->id,
+    'created_at'=>'2026-04-02 16:00:00', 'quantity'=>-2, 'type'=>'recipe_sale'];
+DB::table('ingredient_movements')->insert(array_fill(0, 501, $kitchenRow));
+DB::table('ingredient_movements')->insert(['created_at'=>'2026-04-03 00:00:00'] + $kitchenRow);
+DB::table('recipe_consumptions')->insert([
+    ['company_id'=>$unitCompany->id, 'ingredient_id'=>$unitStocked->id, 'transaction_id'=>1,
+        'quantity'=>2, 'unit_cost'=>3, 'created_at'=>'2026-04-02 16:00:00'],
+    ['company_id'=>$unitCompany->id, 'ingredient_id'=>$unitStocked->id, 'transaction_id'=>2,
+        'quantity'=>3, 'unit_cost'=>null, 'created_at'=>'2026-04-02 16:00:00'],
+]);
+
 // Actual stored document previews: disposable fixtures, never fiscal transport.
 $previewDiCompany = $company('Synthetic Admin DI Preview', 'admin-di-preview@rc-browser.invalid', 'RCBADMINPREVIEW', 'di', ['fbr_environment'=>'sandbox']);
 $previewDi = \App\Models\Invoice::forceCreate(['company_id'=>$previewDiCompany->id,'invoice_number'=>'RC-ADMIN-DI-PREVIEW','internal_invoice_number'=>'RC-ADMIN-DI-PREVIEW','buyer_name'=>'Synthetic Preview Buyer','invoice_date'=>'2026-10-01','status'=>'draft','total_amount'=>118,'total_value_excluding_st'=>100,'total_sales_tax'=>18]);

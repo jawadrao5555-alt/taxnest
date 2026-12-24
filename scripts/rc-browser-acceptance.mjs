@@ -1973,6 +1973,21 @@ async function ingredientUnitAudit(page,t,v) {
   await save(invalid);
   const alert=page.locator('[role="alert"]').filter({hasText:'Ingredient save nahi hua:'});
   if(!await alert.isVisible()||!(await card(unused.name).innerText()).includes('0.0000 kg'))throw new Error('invalid unit lacks visible validation feedback or changed persisted unit');
+  const report='/pos/restaurant/kitchen-report';
+  const range='?from=2026-04-02&to=2026-04-02';
+  const result=await page.goto(baseUrl+report+range,{waitUntil:'domcontentloaded'});
+  if(!result?.ok()||new URL(page.url()).pathname!==report)throw Error('Kitchen range unavailable');
+  await dismiss(page);
+  const verifyTotals=async()=>{
+    const body=await page.locator('body').innerText();
+    if(!body.includes('-1,002.0000 pcs')||!body.includes('Rs. 6.00')||!body.includes('Incomplete (1 movements without frozen cost)'))
+      throw Error('Incomplete kitchen range totals');
+  };
+  await verifyTotals();
+  const next=page.locator('a[href*="movement_page=2"]:visible').first();
+  await Promise.all([page.waitForURL(url=>url.searchParams.get('movement_page')==='2',{waitUntil:'domcontentloaded'}),next.click()]);
+  if(['from','to'].some(key=>new URL(page.url()).searchParams.get(key)!=='2026-04-02'))throw Error('Lost kitchen date filter');
+  await verifyTotals();
   pass(t.name+'/'+v.width+': real unused pcs-to-kg edit, visible stocked-unit refusal and invalid-unit rejection');
 }
 

@@ -20,6 +20,54 @@ class DistributionStockLedgerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_partial_invoice_receipt_and_original_credit_replay_exact_amounts_once(): void
+    {
+        [$owner,$warehouse,$item,$units]=$this->tenant('POST');
+        [$other,$elsewhere]=$this->tenant('FOREIGN');
+        $supplier=\App\Models\Supplier::create(['company_id'=>$owner->company_id,'name'=>'Supplier','is_active'=>true]);
+        $service=app(\App\Services\DistributionPurchasing::class);
+        $key=(string)Str::uuid();
+        $order=fn()=>$service->order($owner,$supplier->id,$warehouse,$units['pack'],'2',125,'PKR','PO-1',$key);
+        $po=$order();
+        self::assertSame($po->id,$order()->id);
+        self::assertSame(12,(int)$po->base_units);
+        self::assertSame('0',$service->payableMinor($owner,$supplier->id,'PKR'));
+        $this->assertStockAccessDenied(fn()=>$service->order($other,$supplier->id,$elsewhere,$units['pack'],'2',125,'PKR','PO-1',(string)Str::uuid()),404);
+        $this->assertStockAccessDenied(fn()=>$service->receive($other,$po->id,'1','0',null,750,'INV-1',(string)Str::uuid()),404);
+        $invoiceKey=(string)Str::uuid();
+        $expiry=now()->addMonth()->toDateString();
+        $post=fn()=>$service->receive($owner,$po->id,'1','0.5',$expiry,375,'INV-1',$invoiceKey);
+        $first=$post();
+        self::assertSame($first->movement_id,$post()->movement_id);
+        self::assertSame(3,(int)$first->damaged_units);
+        self::assertSame('375',$service->payableMinor($owner,$supplier->id,'PKR'));
+        foreach ([
+            ['1','0',$expiry,750,'INV-1',(string)Str::uuid()],
+            ['2','0',$expiry,1500,'INV-2',(string)Str::uuid()],
+            ['1','0',$expiry,751,'INV-2',(string)Str::uuid()],
+            ['1','0',today()->toDateString(),750,'INV-2',(string)Str::uuid()],
+            ['1','0',$expiry,750,'INV-2',$invoiceKey],
+        ] as $bad) {
+            $this->assertInvalid(fn()=>$service->receive($owner,$po->id,...$bad),'document');
+        }
+        self::assertDatabaseCount('distribution_stock_movements',1);
+        self::assertDatabaseCount('distribution_purchase_documents',2);
+        $service->receive($owner,$po->id,'1.5','0',null,1125,'INV-2',(string)Str::uuid());
+        $this->assertInvalid(fn()=>$service->credit($owner,$first->id,4,500,'CR-1',(string)Str::uuid()),'document');
+        $returnKey=(string)Str::uuid();
+        $credit=fn()=>$service->credit($owner,$first->id,2,250,'CR-1',$returnKey);
+        self::assertSame($credit()->id,$credit()->id);
+        self::assertSame('1250',$service->payableMinor($owner,$supplier->id,'PKR'));
+        self::assertSame('0',$service->payableMinor($owner,$supplier->id,'USD'));
+        $this->assertInvalid(fn()=>$service->credit($owner,$first->id,2,250,'CR-2',(string)Str::uuid()),'document');
+        self::assertDatabaseHas('distribution_stock_balances',['warehouse_id'=>$warehouse,'item_id'=>$item,'quantity_base_units'=>10]);
+        self::assertDatabaseCount('distribution_stock_movements',3);
+        self::assertDatabaseCount('distribution_purchase_documents',4);
+        self::assertSame(10,(int)DB::table('distribution_stock_movements')->sum('delta_base_units'));
+        DB::table('users')->where('id',$owner->id)->update(['is_active'=>false]);
+        $this->assertStockAccessDenied($credit,403);
+    }
+
     public function test_goods_receipt_reconciles_mixed_units_per_item_without_losing_line_evidence(): void
     {
         [$actor, $warehouse, $item, $units] = $this->tenant('RECON');

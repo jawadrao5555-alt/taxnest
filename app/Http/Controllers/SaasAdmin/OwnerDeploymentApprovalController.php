@@ -85,8 +85,8 @@ class OwnerDeploymentApprovalController extends Controller
 
         try {
             if (!empty($input['merge_sha'])) {
-                $approval = $service->requestMergedRelease(
-                    (int) $input['pull_request_number'], $input['merge_sha'], $actor->id
+                $approval = $service->approveHistoryRecovery(
+                    (int) $input['pull_request_number'], $input['merge_sha']
                 );
             } else {
                 $candidate = $github->resolve((int) $input['pull_request_number']);
@@ -94,8 +94,8 @@ class OwnerDeploymentApprovalController extends Controller
                     'pull_request_number' => $candidate['number'],
                     'head_sha' => $candidate['head_sha'],
                 ], $actor->id);
+                $approval = $service->approve($approval, $actor->id);
             }
-            $approval = $service->approve($approval, $actor->id);
             $immediateDispatch->dispatch($approval);
         } catch (\InvalidArgumentException $exception) {
             return back()->withErrors(['pull_request_number' => $exception->getMessage()])->withInput($request->only('pull_request_number', 'merge_sha'));

@@ -136,7 +136,17 @@ class OwnerDeploymentApprovalService
         return $row;
     }
 
-    public function requestMergedRelease(int $number, string $mergeSha, int $adminId): OwnerDeploymentApprovalRequest
+    // Only the password-confirmed Release History action enters this path.
+    // The runner uses approve() even when create() discovers a previous merge.
+    public function approveHistoryRecovery(int $number, string $mergeSha): OwnerDeploymentApprovalRequest
+    {
+        $actor = AdminUser::requireSuperAdministrator();
+        $row = $this->requestMergedRelease($number, $mergeSha, $actor->id);
+
+        return $this->recordApproval($row, $actor->id, strtolower($mergeSha));
+    }
+
+    private function requestMergedRelease(int $number, string $mergeSha, int $adminId): OwnerDeploymentApprovalRequest
     {
         $mergeSha = strtolower($mergeSha);
         if (!preg_match('/^[a-f0-9]{40}$/', $mergeSha)) {
@@ -193,13 +203,25 @@ class OwnerDeploymentApprovalService
 
     public function approve(OwnerDeploymentApprovalRequest $row, int $adminId): OwnerDeploymentApprovalRequest
     {
+        return $this->recordApproval($row, $adminId, null);
+    }
+
+    private function recordApproval(OwnerDeploymentApprovalRequest $row, int $adminId, ?string $ownerRecoverySha): OwnerDeploymentApprovalRequest
+    {
         $this->validatePullRequest($row->pull_request_number, $row->head_sha, $row->merge_sha);
 
-        $row = DB::transaction(function () use ($row, $adminId) {
+        $row = DB::transaction(function () use ($row, $adminId, $ownerRecoverySha) {
             $locked = OwnerDeploymentApprovalRequest::lockForUpdate()->findOrFail($row->request_id);
 
             if (!$locked->isUnexpired()) {
                 throw new \InvalidArgumentException('This approval request has expired.');
+            }
+            if ($ownerRecoverySha !== null && ($locked->status !== 'pending'
+                || (int) $locked->requested_admin_id !== $adminId
+                || $locked->merge_sha !== $ownerRecoverySha
+                || $locked->head_sha !== $row->head_sha
+                || $locked->pull_request_number !== $row->pull_request_number)) {
+                throw new \InvalidArgumentException('Release History approval changed. Reconcile the original request.');
             }
             if ($locked->status === 'approved') {
                 return $locked;
@@ -208,6 +230,8 @@ class OwnerDeploymentApprovalService
                 throw new \InvalidArgumentException("A {$locked->status} request cannot be approved.");
             }
 
+            // Not mass assignable. Persist the human decision in the same locked write.
+            $locked->owner_recovery_sha = $ownerRecoverySha;
             $locked->update([
                 'status' => 'approved',
                 'approved_admin_id' => $adminId,
@@ -219,6 +243,7 @@ class OwnerDeploymentApprovalService
         });
 
         AdminAuditLog::log($adminId, 'owner_deployment_approved', self::class, null, [
+            'owner_recovery_sha' => $row->owner_recovery_sha,
             'request_id' => $row->request_id,
             'repository' => $row->repository,
             'pull_request_number' => $row->pull_request_number,
@@ -278,6 +303,8 @@ class OwnerDeploymentApprovalService
                 ->whereNull('provenance_receipt_hash')
                 ->when($recovery, fn ($q) => $q
                     ->where('merge_sha', $recoverySha)
+                    ->where('owner_recovery_sha', $recoverySha)
+                    ->whereColumn('requested_admin_id', 'approved_admin_id')
                     ->whereNotNull('approved_admin_id')->whereNotNull('approved_at')
                     ->where(fn ($q) => $q->where('dispatch_protocol', 'v2')
                         ->orWhere(fn ($q) => $q->where('status', 'approved')->whereNull('dispatch_lease_id')
@@ -339,6 +366,8 @@ class OwnerDeploymentApprovalService
         abort_unless($row->dispatch_protocol === ($recovery ? 'v2' : 'v1'), 409, 'stale_dispatch');
         if ($recovery) {
             abort_unless($row->approved_admin_id && $row->approved_at && $row->merge_sha
+                && (int) $row->requested_admin_id === (int) $row->approved_admin_id
+                && $row->owner_recovery_sha === $row->merge_sha
                 && hash_equals($row->merge_sha, (string) ($claims['workflow_sha'] ?? '')), 409, 'binding_mismatch');
         }
         abort_unless($row->status === ($recovery ? 'v2_dispatching' : 'dispatching') && !$row->provenance_receipt_hash, 409, 'not_dispatching');

@@ -78,7 +78,7 @@ CLAIM_HTTP=$(curl --silent --show-error \
   -H "Accept: application/json" \
   --data-binary @"$TMP/claim-request.json" \
   -o "$TMP/claim.json" -w '%{http_code}' \
-  "${RELAY_URL}/api/deployment-approval/v1/approval-claims")
+  "${RELAY_URL}/api/deployment-approval/v2/approval-claims")
 if [[ "$CLAIM_HTTP" != 2?? ]]; then
   # Do not print raw upstream bodies: they may contain secrets or HTML debug pages.
   python3 "$ROOT/scripts/lib/approval_claim_error.py" "$CLAIM_HTTP" "$TMP/claim.json" >&2

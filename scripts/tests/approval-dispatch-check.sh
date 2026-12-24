@@ -66,11 +66,11 @@ gh() {
 curl() {
   case "$*" in
     *audience=owner-approval-relay*) echo '{"value":"fixture"}' ;;
-    */dispatch-claims)
+    */api/deployment-approval/v2/dispatch-claims)
       jq -n --arg id "$request_id" --arg lease "$lease" --arg head "$sha_fixture" \
         '{claims:[{approval_request_id:$id,dispatch_lease_id:$lease,pull_number:17,expected_head_sha:$head}]}' > "$D/claims.json"
       echo 200 ;;
-    */dispatch-queued)
+    */api/deployment-approval/v2/dispatch-queued)
       jq -e --arg id "$request_id" --arg lease "$lease" --arg head "$sha_fixture" \
         '.approval_request_id==$id and .dispatch_lease_id==$lease and .expected_head_sha==$head and .pull_number==17 and .repository=="fixture/fixture"' "$D/queued.json" >/dev/null || exit 1
       echo ack >> "$D/events"

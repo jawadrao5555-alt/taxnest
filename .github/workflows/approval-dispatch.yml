@@ -57,7 +57,7 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
             --data-binary @/tmp/dispatch-request.json \
-            "${OWNER_APPROVAL_RELAY_URL%/}/api/deployment-approval/v1/dispatch-claims")
+            "${OWNER_APPROVAL_RELAY_URL%/}/api/deployment-approval/v2/dispatch-claims")
           echo "relay HTTP $HTTP bytes=$(wc -c < /tmp/claims.json)"
           python3 scripts/lib/approval_dispatch_claims.py /tmp/claims.json > /tmp/claims.tsv
           while IFS=$'\t' read -r request pull sha lease; do
@@ -85,5 +85,5 @@ jobs:
               -o /dev/null -H "Authorization: Bearer $TOKEN" \
               -H "Content-Type: application/json" -H "Accept: application/json" \
               --data-binary @/tmp/queued.json \
-              "${OWNER_APPROVAL_RELAY_URL%/}/api/deployment-approval/v1/dispatch-queued"
+              "${OWNER_APPROVAL_RELAY_URL%/}/api/deployment-approval/v2/dispatch-queued"
           done < /tmp/claims.tsv

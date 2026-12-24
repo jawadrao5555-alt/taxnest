@@ -5215,7 +5215,8 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'tutorials_pub_empty' => 'Videos jald isi page par aayengi — thodi der baad phir kholiye.',
     'tutorials_pub_more_title' => 'Aur videos jald isi page par',
     'tutorials_pub_more_sub' => 'Products, inventory, reports, restaurant aur day close — har feature ki alag video, sab isi page par.',
-    'tutorials_pub_offline' => 'Offline billing bhi TaxNest PRA POS ka hissa — bijli ya internet band, billing phir bhi chalti. Is ki video jald.',
+    'tutorials_pub_offline' => 'Internet band ho to pehle se registered TaxNest PRA POS counter par cash bill ban sakta hai agar offline ijazat barqarar ho aur sale us ke daire mein ho. Counter, host PC aur istemal hone wale LAN aur printer ko bijli chahiye. Internet wapas aaye to dobara koshish se pehle sync queue aur PRA status check karein.',
+    'tutorials_pub_lan_link' => 'LAN Mode ki video dekhein',
     'tutorials_pub_cta' => 'Muft Trial — aaj hi shuru',
     'tutorials_pub_ask' => 'Sawal poochein',
 

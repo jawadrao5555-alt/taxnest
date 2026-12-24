@@ -294,21 +294,33 @@ class DiSellingPackingTest extends TestCase
         $owner = \App\Models\User::create(['name' => 'Synthetic proof owner', 'email' => 'packing-proof@test.invalid',
             'password' => 'unused', 'role' => 'company_admin', 'is_active' => true, 'company_id' => $this->company->id]);
         $this->actingAs($owner)->get('/invoice/'.$invoice->id)->assertOk()
+            ->assertSee('Editing locked')->assertSee('Current proof verified')
+            ->assertSee('data-integrity-status="verified_current"', false)
             ->assertSee('current original proof verified')->assertSee('FBR acceptance evidence unavailable');
         $item = $invoice->items()->sole();
         $snapshot = $item->selling_snapshot;
         $snapshot['factor'] = '50';
         $item->update(['selling_snapshot' => $snapshot]);
         $this->assertSame('failed', IntegrityHashService::verificationStatus($invoice));
-        $this->get('/invoice/'.$invoice->id)->assertOk()->assertSee('stored data differs from its original proof');
+        $this->get('/invoice/'.$invoice->id)->assertOk()->assertSee('stored data differs from its original proof')
+            ->assertSee('Editing locked')->assertSee('Integrity check FAILED')
+            ->assertDontSee('Current proof verified')->assertDontSee('SHA256 Protected');
+        $this->assertSame($snapshot, $item->fresh()->selling_snapshot);
         $this->assertSame($hash, $invoice->fresh()->integrity_hash);
         $method = new \ReflectionMethod(IntegrityHashService::class, 'generateVersion');
         foreach ([2, 3] as $version) {
             $legacyHash = $method->invoke(null, $invoice->load('items'), $version);
             $invoice->update(['integrity_hash' => $legacyHash]);
             $this->assertSame('verified_legacy_v'.$version, IntegrityHashService::verificationStatus($invoice));
+            $this->get('/invoice/'.$invoice->id)->assertOk()->assertSee('Legacy proof only')
+                ->assertSee('limited coverage')->assertDontSee('Current proof verified')->assertDontSee('SHA256 Protected');
             $this->assertSame($legacyHash, $invoice->fresh()->integrity_hash);
         }
+        $invoice->update(['integrity_hash' => null]);
+        $this->get('/invoice/'.$invoice->id)->assertOk()->assertSee('Original proof missing')
+            ->assertSee('Editing locked')->assertDontSee('Current proof verified')->assertDontSee('SHA256 Protected');
+        $this->assertNull($invoice->fresh()->integrity_hash);
+        $this->assertSame('locked', $invoice->fresh()->status);
     }
 
     public function test_unrepresentable_precision_and_excessive_amount_are_refused(): void

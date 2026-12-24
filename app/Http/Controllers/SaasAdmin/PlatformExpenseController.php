@@ -12,7 +12,8 @@ final class PlatformExpenseController extends Controller
         $v=$request->validate(['from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d|after_or_equal:from','category'=>'nullable|string|max:80','reference'=>'nullable|string|max:160']);
         $q=DB::table('platform_expense_entries');
         if(!empty($v['from']))$q->where('entry_date','>=',$v['from']);if(!empty($v['to']))$q->where('entry_date','<=',$v['to']);
-        if(!empty($v['category']))$q->where('category',$v['category']);if(!empty($v['reference']))$q->where('reference',$v['reference']);
+        if(!empty($v['category']))$q->where('category',$v['category']);
+        if(filled($v['reference'] ?? null))$q->where('reference',$v['reference']);
         $expense=(string)(clone $q)->where('kind','expense')->sum('amount_paisa');$reversal=(string)(clone $q)->where('kind','reversal')->sum('amount_paisa');
         $totals=['expenses'=>PlatformExpenseLedger::money($expense),'reversals'=>PlatformExpenseLedger::money($reversal),'net'=>PlatformExpenseLedger::money((string)\Brick\Math\BigInteger::of($expense)->minus($reversal))];
         $entries=$q->orderByDesc('id')->paginate(25)->withQueryString();

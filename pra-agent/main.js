@@ -148,8 +148,7 @@ function updateBlocker(manual) {
     const lan = lanServer?.status();
     if (connectLocalMode || getLanSettings().enabled || coreLanTls || lan?.running ||
         lan?.pending_events || lan?.error) return 'lan';
-    const events = path.join(app.getPath('userData'), 'lan-caller-events.json');
-    if (fs.existsSync(events) && JSON.parse(fs.readFileSync(events,'utf8')).events.some(e => !e.synced)) return 'lan';
+    if (require('./src/lan-server').hasPendingCallerEvents(app.getPath('userData'))) return 'lan';
     if (!manual && !(require('electron').powerMonitor.getSystemIdleTime() >= 120)) return 'active';
     if (localKotBusy || coreStartupError) return 'journal';
     if (!agentWork.idleForUpdate()) return 'sync';

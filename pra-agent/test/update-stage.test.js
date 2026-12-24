@@ -298,3 +298,118 @@ test('unresolved Windows recovery preserves original handoff and denies even a n
     assert.equal(fs.readFileSync(state.resultPath,'utf8'),marker);
   }
 });
+
+const {createLanServer} = require('../src/lan-server');
+const ring = (id,at_ms) => ({id,at_ms,number:'000',name:null,source:'sim',uuid:null,synced:false});
+const sixHours = 6*60*60*1000;
+
+test('restart and heartbeat respect the inclusive six-hour Caller ID cutoff before any LAN poll', async t => {
+  const dataDir = directory(t);
+  const file = path.join(dataDir,'lan-caller-events.json');
+  const now = Date.UTC(2026,11,24,12);
+  let clock = now;
+  t.mock.method(Date,'now',()=>clock);
+  const boundary = ring(2,now-sixHours);
+  const recent = ring(3,now-sixHours+1);
+  fs.writeFileSync(file,JSON.stringify({events:[ring(1,now-sixHours-1),boundary,recent]}));
+  const lan = createLanServer({dataDir});
+  const sent = [];
+  const code = fs.readFileSync(path.resolve(__dirname,'../src/agent.js'),'utf8');
+  const flush = vm.runInNewContext('('+code.slice(code.indexOf('async function flushLanCallerEvents()'),
+    code.indexOf('const status = {'))+')',{
+    currentConfig:{serverUrl:'synthetic'},lanBridgeProvider:()=>lan,lanFlushInFlight:false,log(){},
+    axios:{post:async (_,payload)=>{sent.push(...payload.events.map(e=>e.at));return {data:{ok:false}};}},
+  });
+  await flush();
+  assert.deepEqual(sent,[boundary.at_ms,recent.at_ms]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).events,[boundary,recent]);
+  clock = now+1;
+  assert.equal(lan.status().pending_events,1);
+  assert.deepEqual(createLanServer({dataDir}).pendingEvents(),[recent]);
+  clock = now+2;
+  assert.deepEqual(lan.pendingEvents(),[]);
+  const saved = JSON.parse(fs.readFileSync(file,'utf8'));
+  assert.deepEqual(saved.events,[]);
+  assert.equal(saved.nextEventId,4,'do not reuse a previous poll cursor');
+});
+
+test('LAN off: fresh ring defers install, only expired rings clear on idle restart without another fetch',async t=>{
+  const root = directory(t);
+  const file = path.join(root,'lan-caller-events.json');
+  fs.writeFileSync(file,JSON.stringify({events:[ring(7,Date.now())]}));
+  const active = agent(root);
+  await active.offer();
+  assert.equal(active.install,0);
+  assert.equal(active.view().deferred,'lan');
+  assert.equal(active.http,1);
+  fs.writeFileSync(file,JSON.stringify({events:[ring(7,Date.now()-sixHours-1000)]}));
+  const next = agent(root);
+  await next.offer();
+  assert.equal(next.http,0);
+  assert.equal(next.install,1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).events,[]);
+});
+
+test('unrecognized caller buffers are neither sent nor rewritten and cannot authorize installation',async t=>{
+  const dataDir=directory(t);
+  const file=path.join(dataDir,'lan-caller-events.json');
+  const expired=ring(1,Date.now()-sixHours-1000);
+  for (const text of ['{', '{"events":null}', JSON.stringify({events:[expired],unknown:1}),
+    JSON.stringify({events:[{...expired,synced:'no'}]}),JSON.stringify({events:[{...expired,at_ms:null}]}),
+    JSON.stringify({events:[expired,{...expired,id:2,unknown:true}]})]) {
+    fs.writeFileSync(file,text);
+    const lan=createLanServer({dataDir});
+    assert.deepEqual(lan.pendingEvents(),[]);
+    assert.ok(lan.status().error);
+    lan.markSynced([1]);
+    const session=agent(dataDir);
+    await session.offer();
+    assert.equal(session.install,0);
+    assert.equal(fs.readFileSync(file,'utf8'),text);
+  }
+});
+
+test('LAN reader retries failed expiry safely and delayed acknowledgements cannot consume a new ring',async t=>{
+  const dataDir=directory(t);
+  const file=path.join(dataDir,'lan-caller-events.json');
+  const token='synthetic-buffer-only';
+  fs.writeFileSync(path.join(dataDir,'lan-devices.json'),JSON.stringify({
+    [crypto.createHash('sha256').update(token).digest('hex')]:{kind:'caller'},
+  }));
+  const previous=JSON.stringify({events:[ring(9,Date.now()-sixHours-1000)]});
+  fs.writeFileSync(file,previous);
+  let route;
+  t.mock.method(require('node:http'),'createServer',handler=>{
+    route=handler;
+    return {on(){},listen(_port,_bind,ready){ready();}};
+  });
+  function request(url,body) {
+    return new Promise(resolve=>{
+      const req=Object.assign(Readable.from(body?[Buffer.from(JSON.stringify(body))]:[]),{
+        socket:{remoteAddress:'127.0.0.1'},method:body?'POST':'GET',url,headers:{'x-lan-token':token},
+      });
+      route(req,{writeHead(){},end:data=>resolve(JSON.parse(data))});
+    });
+  }
+  const original=fs.renameSync;
+  const fail=t.mock.method(fs,'renameSync',(source,destination)=>{
+    if(destination===file) throw new Error('simulated storage full');
+    return original(source,destination);
+  });
+  const lan=createLanServer({dataDir});
+  await lan.start();
+  assert.equal((await request('/lan/caller/events')).error,'caller_buffer_unavailable');
+  assert.equal(fs.readFileSync(file,'utf8'),previous);
+  assert.equal(require('../src/lan-server').hasPendingCallerEvents(dataDir),true);
+  fail.mock.restore();
+  assert.deepEqual((await request('/lan/caller/events')).events,[]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).events,[]);
+  const incoming={uuid:'synthetic-new',number:'000'};
+  assert.equal((await request('/lan/caller/ring',incoming)).id,10);
+  assert.equal((await request('/lan/caller/ring',incoming)).duplicate,true);
+  lan.markSynced([9]);
+  assert.deepEqual(createLanServer({dataDir}).pendingEvents().map(e=>e.id),[10]);
+  assert.equal((await request('/lan/caller/events?after=9')).last_id,10);
+  lan.markSynced([10]);
+  assert.equal(lan.status().pending_events,0);
+});

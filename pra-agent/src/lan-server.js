@@ -151,18 +151,21 @@ function readJsonFile(file, fallback) {
 // tmp + rename: a half-written devices file must never brick pairing. Device
 // credentials are especially sensitive, so both new and replacement files are
 // owner-only and durable before the rename is considered complete.
-function writeJsonFile(file, value) {
-    const tmp = file + '.tmp';
+function writeJsonFile(file, value, unchanged) {
+    const tmp = file + (unchanged ? '.' + crypto.randomBytes(12).toString('hex') : '') + '.tmp';
+    let created = false;
     let fd = null;
     try {
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        try { fs.unlinkSync(tmp); } catch (e) {}
+        if (!unchanged) { try { fs.unlinkSync(tmp); } catch (e) {} }
         fd = fs.openSync(tmp, 'wx', 0o600);
+        created = true;
         fs.writeFileSync(fd, JSON.stringify(value), 'utf8');
         fs.fsyncSync(fd);
         fs.closeSync(fd);
         fd = null;
         try { fs.chmodSync(tmp, 0o600); } catch (e) { /* unsupported filesystem */ }
+        if (unchanged && !unchanged()) throw new Error('Caller buffer changed');
         fs.renameSync(tmp, file);
         try { fs.chmodSync(file, 0o600); } catch (e) { /* unsupported filesystem */ }
         let dirFd = null;
@@ -177,9 +180,62 @@ function writeJsonFile(file, value) {
         return true;
     } catch (e) {
         if (fd !== null) { try { fs.closeSync(fd); } catch (ignored) {} }
-        try { fs.unlinkSync(tmp); } catch (ignored) {}
+        if (created) { try { fs.unlinkSync(tmp); } catch (ignored) {} }
         return false;
     }
+}
+
+// One bounded file is shared by the LAN reader, heartbeat and idle installer.
+// Never interpret a damaged or newer format as an empty queue.
+function callerBytes(file) {
+    let stat;
+    try { stat = fs.lstatSync(file); }
+    catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024) throw new Error('Unknown caller file');
+    const bytes = fs.readFileSync(file);
+    const text = bytes.toString('utf8');
+    if (!Buffer.from(text).equals(bytes)) throw new Error('Invalid caller file');
+    return text;
+}
+
+function callerBuffer(file) {
+    try {
+        const raw = callerBytes(file);
+        const data = raw === null ? {events: []} : JSON.parse(raw);
+        if (!Array.isArray(data.events) || data.events.length > MAX_EVENTS ||
+            Object.keys(data).some(k => k !== 'events' && k !== 'nextEventId')) return null;
+        const now = Date.now();
+        let last = 0;
+        for (const e of data.events) {
+            if (!e || Object.keys(e).some(k => !['id','uuid','number','name','source','at_ms','synced'].includes(k)) ||
+                !Number.isSafeInteger(e.id) || e.id <= last || typeof e.synced !== 'boolean' ||
+                !Number.isSafeInteger(e.at_ms) || e.at_ms <= 0 || e.at_ms > now ||
+                typeof e.number !== 'string' || !/^[+0-9]{1,20}$/.test(e.number) ||
+                (e.uuid !== null && (typeof e.uuid !== 'string' || e.uuid.length > 64)) ||
+                (e.name !== null && (typeof e.name !== 'string' || e.name.length > 80)) ||
+                !['sim','whatsapp'].includes(e.source)) return null;
+            last = e.id;
+        }
+        // Old files have no cursor. Preserve it even when the last ring expires.
+        const next = data.nextEventId === undefined ? last + 1 : data.nextEventId;
+        if (!Number.isSafeInteger(next) || next <= last || next >= Number.MAX_SAFE_INTEGER) return null;
+        const events = data.events.filter(e => e.at_ms >= now - EVENT_TTL_MS);
+        const queue = {events, nextEventId: next};
+        let expected = raw;
+        const save = () => {
+            if (!writeJsonFile(file, queue, () => callerBytes(file) === expected)) return false;
+            expected = JSON.stringify(queue);
+            return true;
+        };
+        if (events.length !== data.events.length && !save()) return null;
+        return {queue, save};
+    } catch (_) { return null; }
+}
+
+// LAN may be disabled on restart. Do not create a server or touch pairing state.
+function hasPendingCallerEvents(dataDir) {
+    const buffer = callerBuffer(path.join(dataDir, 'lan-caller-events.json'));
+    return !buffer || buffer.queue.events.some(e => !e.synced);
 }
 
 function loadDevices(file) {
@@ -243,19 +299,12 @@ function createLanServer(options) {
         port: normalizePort(opts.port, DEFAULT_PORT),
         starting: false,
         devices: loadDevices(devicesFile),             // token hash -> { name, kind, paired_at, last_seen }
-        events: (readJsonFile(eventsFile, { events: [] }).events || []),
-        nextEventId: 1,
         pairCode: makePairCode(),
         pairFails: {},                                  // ip -> { count, until }
         pairGlobalFails: { count: 0, until: Date.now() + PAIR_WINDOW_MS },
         lastError: null,
     };
-    state.nextEventId = state.events.reduce(function (max, e) {
-        return Math.max(max, Number(e && e.id) || 0);
-    }, 0) + 1;
-
     function persistDevices() { return writeJsonFile(devicesFile, state.devices); }
-    function persistEvents() { writeJsonFile(eventsFile, { events: state.events }); }
 
     /* -- request plumbing -- */
 
@@ -437,25 +486,19 @@ function createLanServer(options) {
 
     /* -- caller id ring buffer -- */
 
-    function pruneEvents() {
-        const cutoff = Date.now() - EVENT_TTL_MS;
-        state.events = state.events.filter(function (e) { return (e.at_ms || 0) >= cutoff; });
-        if (state.events.length > MAX_EVENTS) {
-            state.events = state.events.slice(state.events.length - MAX_EVENTS);
-        }
-    }
-
     function handleRing(res, body) {
         const number = String((body && body.number) || '').replace(/[^\d+]/g, '').slice(0, 20);
         if (!number) { send(res, 422, { ok: false, error: 'number_required' }); return; }
+        const buffer = callerBuffer(eventsFile);
+        if (!buffer) return send(res, 503, { ok: false, error: 'caller_buffer_unavailable' });
         const uuid = String((body && body.uuid) || '').slice(0, 64);
         if (uuid) {
             // The phone retries a failed POST; the same ring must not pop twice.
-            const dupe = state.events.find(function (e) { return e.uuid && e.uuid === uuid; });
+            const dupe = buffer.queue.events.find(function (e) { return e.uuid && e.uuid === uuid; });
             if (dupe) { send(res, 200, { ok: true, id: dupe.id, duplicate: true }); return; }
         }
         const ev = {
-            id: state.nextEventId++,
+            id: buffer.queue.nextEventId++,
             uuid: uuid || null,
             number: number,
             name: String((body && body.name) || '').slice(0, 80) || null,
@@ -463,17 +506,19 @@ function createLanServer(options) {
             at_ms: Date.now(),
             synced: false,
         };
-        state.events.push(ev);
-        pruneEvents();
-        persistEvents();
+        buffer.queue.events.push(ev);
+        if (buffer.queue.events.length > MAX_EVENTS) buffer.queue.events.shift();
+        if (!buffer.save()) return send(res, 503, { ok: false, error: 'caller_buffer_unavailable' });
         log('LAN ring queued: ' + ev.number + ' (' + ev.source + ')');
         send(res, 200, { ok: true, id: ev.id });
     }
 
     function handleEvents(res, url) {
         const after = Number(url.searchParams.get('after') || 0) || 0;
-        pruneEvents();
-        const fresh = state.events
+        const buffer = callerBuffer(eventsFile);
+        if (!buffer) return send(res, 503, { ok: false, error: 'caller_buffer_unavailable' });
+        const events = buffer.queue.events;
+        const fresh = events
             .filter(function (e) { return e.id > after; })
             .slice(-5)
             .map(function (e) {
@@ -494,7 +539,7 @@ function createLanServer(options) {
         send(res, 200, {
             ok: true,
             events: fresh,
-            last_id: state.events.length ? state.events[state.events.length - 1].id : after,
+            last_id: events.length ? events[events.length - 1].id : after,
         });
     }
 
@@ -647,15 +692,16 @@ function createLanServer(options) {
     }
 
     function status() {
+        const buffer = callerBuffer(eventsFile);
         return {
             running: !!state.server,
             port: state.port,
             addresses: localAddresses(),
             urls: localAddresses().map(function (ip) { return 'http://' + ip + ':' + state.port; }),
             devices: Object.keys(state.devices).length,
-            pending_events: state.events.filter(function (e) { return !e.synced; }).length,
+            pending_events: buffer ? buffer.queue.events.filter(e => !e.synced).length : 0,
             pair_code: state.pairCode,
-            error: state.lastError,
+            error: state.lastError || (buffer ? null : 'caller_buffer_unavailable'),
         };
     }
 
@@ -708,12 +754,17 @@ function createLanServer(options) {
 
     // Cloud sync (Phase 3) drains from here and marks what it managed to push.
     function pendingEvents() {
-        return state.events.filter(function (e) { return !e.synced; }).map(function (e) { return Object.assign({}, e); });
+        const buffer = callerBuffer(eventsFile);
+        return buffer ? buffer.queue.events.filter(e => !e.synced) : [];
     }
     function markSynced(ids) {
         const set = new Set((ids || []).map(Number));
-        state.events.forEach(function (e) { if (set.has(e.id)) { e.synced = true; } });
-        persistEvents();
+        const buffer = callerBuffer(eventsFile);
+        if (!buffer) return;
+        const matching = buffer.queue.events.filter(e => !e.synced && set.has(e.id));
+        if (!matching.length) return;
+        matching.forEach(e => { e.synced = true; });
+        buffer.save();
     }
 
     return {
@@ -731,6 +782,7 @@ function createLanServer(options) {
 
 module.exports = {
     createLanServer: createLanServer,
+    hasPendingCallerEvents: hasPendingCallerEvents,
     isPrivateAddress: isPrivateAddress,
     isLoopbackAddress: isLoopbackAddress,
     localAddresses: localAddresses,

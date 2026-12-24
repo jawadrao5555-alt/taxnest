@@ -546,6 +546,46 @@ class FbrPosStockQuickEditTest extends TestCase
         $this->assertSame(1, (int) $res->viewData('unknownLines'));
     }
 
+    public function test_munafa_zero_net_group_preserves_coverage_and_signed_cost_across_products(): void
+    {
+        $company = $this->makeCompany();
+        $user = $this->makeUser($company);
+        $a = $this->makeProduct($company, 'Ghee');
+        $b = $this->makeProduct($company, 'Tea');
+        $c = $this->makeProduct($company, 'Milk');
+        $this->makeSale($company, [[$a, 'Ghee', 2, 400, 80.0], [$b, 'Tea', 1, 150, null]]);
+        $this->makeSale($company, [[$c, 'Milk', 1, 120, 70.0]]);
+        $this->makeSale($company, [[$c, 'Milk', 1, 120, 70.0]], 'return');
+        $this->makeSale($company, [[$a, 'Ghee', 2, 400, 70.0]], 'return');
+        $other = $this->makeCompany();
+        $this->makeSale($other, [[$this->makeProduct($other, 'Coffee'), 'Coffee', 1, 900, 300]]);
+        $old = $this->makeSale($company, [[$a, 'Ghee', 1, 500, 100]]);
+        DB::table('fbr_pos_transactions')->where('id', $old)->update(['created_at' => now()->subYears(2)]);
+
+        $response = $this->actingAs($user, 'fbrpos')->get('/fbr-pos/munafa')->assertOk();
+        $response->assertViewHas('anyCostedLines', true)->assertViewHas('unknownLines', 1)
+            ->assertViewHas('revenue', 150.0)->assertViewHas('costedRevenue', 0.0)
+            ->assertViewHas('grossProfit', -20.0)->assertViewHas('netProfit', -20.0);
+        foreach ([$a, $c] as $id) {
+            $this->assertSame(2, $response->viewData('rows')->firstWhere('product_id', $id)->costed_lines);
+        }
+    }
+
+    public function test_munafa_offset_with_missing_return_cost_retains_known_sale_and_unknown_return(): void
+    {
+        $company = $this->makeCompany();
+        $user = $this->makeUser($company);
+        $a = $this->makeProduct($company, 'Ghee');
+        $this->makeSale($company, [[$a, 'Ghee', 1, 400, 80.0]]);
+        $this->makeSale($company, [[$a, 'Ghee', 1, 400, null]], 'return');
+
+        $this->actingAs($user, 'fbrpos')->get('/fbr-pos/munafa')->assertOk()
+            ->assertSee('Ghee')->assertViewHas('anyCostedLines', true)->assertViewHas('unknownLines', 1)
+            ->assertViewHas('unknownCount', 1)->assertViewHas('unknownSaleValue', -400.0)
+            ->assertViewHas('revenue', 0.0)->assertViewHas('costedRevenue', 400.0)
+            ->assertViewHas('grossProfit', 320.0);
+    }
+
     // ── 6. Reports range analytics: per-line snapshot, not product cost ─────
 
     public function test_reports_analytics_profit_uses_line_snapshot_not_product_cost(): void

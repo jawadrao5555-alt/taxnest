@@ -1738,8 +1738,9 @@ window.addEventListener('popstate', function() {
                                 <span x-text="discountType === 'percentage' ? window.TXT.order_discount_paren + discountValue + '%)' : window.TXT.order_discount_label"></span>
                                 <span x-text="'-Rs. ' + Number(discountAmount).toLocaleString()"></span>
                             </div>
-                            <div x-show="exemptAmount > 0" class="flex gap-2 text-green-300"><span>{{ __('pos.tax_exempt') }}</span><span x-text="'-Rs. ' + Number(exemptAmount).toLocaleString()"></span></div>
-                            <div class="flex gap-2"><span x-text="window.TXT.tax_paren + taxRate + '%)'"></span><span x-text="'Rs. ' + Number(taxAmount).toLocaleString()"></span></div>
+                            <div x-show="exemptAmount > 0" class="flex gap-2 text-green-300"><span>{{ __('pos.tax_exempt') }}</span><span x-text="'Rs. ' + Number(exemptAmount).toLocaleString()"></span></div>
+                            <div x-show="thirdScheduleAmount > 0" class="flex gap-2 text-green-300"><span>{{ __('pos.third_sch_badge') }}</span><span x-text="'Rs. ' + Number(thirdScheduleAmount).toLocaleString()"></span></div>
+                            <div class="flex gap-2"><span>{{ __('pos.receipt_tax') }}</span><span x-text="'Rs. ' + Number(taxAmount).toLocaleString()"></span></div>
                             <div x-show="Math.abs(roundOff) > 0.001" class="flex gap-2 text-white/60">
                                 <span>{{ __('pos.round_off') }}</span>
                                 <span x-text="(roundOff >= 0 ? '+ Rs. ' : '− Rs. ') + Math.abs(roundOff).toFixed(2)"></span>
@@ -4491,7 +4492,8 @@ function restaurantPos() {
         // FBR keeps DECIMALS (no PRA whole-rupee rounding) — store() rounds to 2dp only.
         get roundedTotal() { return this.totalAmount; },
         get roundOff() { return 0; },
-        get exemptAmount() { return this.cart.filter(i => i.is_tax_exempt).reduce((s, i) => s + this.getItemTotal(i), 0); },
+        get exemptAmount() { return this.cart.filter(i => i.is_tax_exempt && !i.is_third_schedule).reduce((s, i) => s + this.getItemTotal(i), 0); },
+        get thirdScheduleAmount() { return this.cart.filter(i => i.is_third_schedule).reduce((s, i) => s + this.getItemTotal(i), 0); },
         recalcDiscount() {
             if (!this.discountValue || this.discountValue <= 0) { this.discountAmount = 0; return; }
             if (this.discountType === 'percentage') {

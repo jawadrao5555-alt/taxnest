@@ -2930,7 +2930,7 @@ class AgentController extends Controller
         // The agent must always learn which uuids it may drop, otherwise its
         // buffer grows forever on a shop whose Caller ID is switched off.
         $accepted = collect($validated['events'])->pluck('uuid')
-            ->filter()->map(fn ($u) => (string) $u)->unique()->values()->all();
+            ->map(fn ($u) => (string) $u)->unique()->values()->all();
 
         $ready = \Illuminate\Support\Facades\Schema::hasTable('pos_caller_events')
             && \Illuminate\Support\Facades\Schema::hasColumn('pos_caller_events', 'offline_uuid');
@@ -2945,6 +2945,8 @@ class AgentController extends Controller
 
         $hasCleared = \Illuminate\Support\Facades\Schema::hasColumn('pos_caller_events', 'cleared_at');
         $stored = 0;
+        $receivedAt = now();
+        $oldestMs = $receivedAt->copy()->subHours(48)->getTimestampMs();
 
         foreach ($validated['events'] as $event) {
             $uuid = trim((string) ($event['uuid'] ?? ''));
@@ -2959,19 +2961,18 @@ class AgentController extends Controller
                 continue; // nothing to show a cashier
             }
 
-            // Ring time: epoch ms from the phone → app TZ (the rider-app 5h
-            // trap). A wrong device clock must not post-date the row, and a
-            // week-old ring is history nobody needs.
-            $ringAt = now();
-            if (!empty($event['at'])) {
-                try {
-                    $candidate = \Carbon\Carbon::createFromTimestampMs((float) $event['at'])
+            // Match the direct Caller ID route's 48-hour window. Expired UUIDs
+            // stay acknowledged so the agent can retire them without a new popup.
+            $ringAt = $receivedAt;
+            if (isset($event['at'])) {
+                $atMs = (float) $event['at'];
+                if (!is_finite($atMs) || $atMs < $oldestMs) {
+                    continue;
+                }
+                // Older agents omit the time. A fast phone clock still uses receipt time.
+                if ($atMs < $receivedAt->getTimestampMs()) {
+                    $ringAt = \Carbon\Carbon::createFromTimestampMs($atMs)
                         ->setTimezone(config('app.timezone'));
-                    if ($candidate->lt(now()) && $candidate->gt(now()->subDays(7))) {
-                        $ringAt = $candidate;
-                    }
-                } catch (\Throwable $e) {
-                    // keep now()
                 }
             }
 

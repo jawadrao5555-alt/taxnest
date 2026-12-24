@@ -1317,7 +1317,7 @@ class AdminCompanyController extends Controller
             'pos_customer_alert_dismissals',
             'pos_held_sales',
             'pos_bill_deletions',
-            'pos_caller_events', 'pos_caller_devices', 'pos_app_devices', 'pos_agent_devices',
+            'pos_caller_dial_requests', 'pos_caller_events', 'pos_caller_devices', 'pos_app_devices', 'pos_agent_devices',
             'fbr_day_close_reports', 'fbr_pos_held_sales',
             'fbr_pos_loyalty_ledger', 'fbr_pos_loyalty_settings',
             'fbr_pos_promotions', 'fbr_pos_shifts', 'fbr_pos_terminals',

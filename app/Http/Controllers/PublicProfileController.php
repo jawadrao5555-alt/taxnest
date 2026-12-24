@@ -297,7 +297,25 @@ class PublicProfileController extends Controller
         return back()->with('success', 'New public link generated — purane QR codes ab kaam nahi karenge.');
     }
 
-    /** POST /pos/public-profile/menu — replace the menu selection (ids in order). */
+    /** Bind the rendered scope to the exact saved rows and product availability. */
+    public static function menuSelection(int $companyId, $pins, $available): array
+    {
+        $active = array_fill_keys($available->map(fn ($id) => (int) $id)->all(), true);
+        $selected = $hidden = $state = [];
+        foreach ($pins as $pin) {
+            $id = (int) $pin->pos_product_id;
+            $selectable = $pin->is_active && isset($active[$id]);
+            $state[] = [(int) $pin->id, $id, (int) $pin->sort_order, $pin->is_active, isset($active[$id])];
+            if ($selectable) $selected[] = $id;
+            else $hidden[] = $id;
+        }
+        return [
+            'ppSelectedIds' => $selected,
+            'ppUnavailable' => $hidden,
+            'ppMenuState' => hash_hmac('sha256', json_encode([$companyId, $state], JSON_THROW_ON_ERROR), config('app.key')),
+        ];
+    }
+
     public function saveMenu(Request $request)
     {
         [, $company] = $this->adminGate($request);
@@ -305,6 +323,8 @@ class PublicProfileController extends Controller
         $request->validate([
             'menu_product_ids' => 'nullable|array|max:300',
             'menu_product_ids.*' => 'integer',
+            'menu_state' => 'sometimes|required|string|size:64',
+            'prune_unavailable' => 'sometimes|accepted',
         ]);
 
         // Stale-form guard (Task 1393). Below, every menu row NOT listed in this
@@ -325,24 +345,32 @@ class PublicProfileController extends Controller
             ->unique()
             ->values();
 
-        DB::transaction(function () use ($company, $ids) {
+        DB::transaction(function () use ($company, $ids, $request) {
             Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
 
-            $matched = PosProduct::where('company_id', $company->id)
+            $pins = PosMenuItem::where('company_id', $company->id)
+                ->orderBy('sort_order')->orderBy('id')->lockForUpdate()->get();
+            $available = PosProduct::where('company_id', $company->id)
                 ->where('is_active', true)
-                ->whereIn('id', $ids)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->pluck('id')
-                ->count();
-            if ($matched !== $ids->count()) {
+                ->whereIn('id', $ids->merge($pins->pluck('pos_product_id'))->unique())
+                ->orderBy('id')->lockForUpdate()->pluck('id');
+            $selection = self::menuSelection($company->id, $pins, $available);
+            $prune = $request->boolean('prune_unavailable');
+            if ($ids->diff($available)->isNotEmpty()
+                || (($request->has('menu_state') || $prune)
+                    && !hash_equals($selection['ppMenuState'], (string) $request->input('menu_state')))) {
                 throw ValidationException::withMessages([
                     'menu_product_ids' => 'The product list has changed. Reload the menu and select the products again.',
                 ]);
             }
 
+            // Old forms cannot authorize pruning rows they never displayed.
+            $keep = $prune ? $ids : $ids->merge($selection['ppUnavailable'])->unique();
+            if ($keep->count() > 300) {
+                throw ValidationException::withMessages(['menu_product_ids' => __('pos.qr_retained_limit')]);
+            }
             PosMenuItem::where('company_id', $company->id)
-                ->whereNotIn('pos_product_id', $ids->all())
+                ->whereNotIn('pos_product_id', $keep->all())
                 ->delete();
 
             foreach ($ids as $i => $productId) {

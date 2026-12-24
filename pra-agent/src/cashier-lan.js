@@ -127,7 +127,7 @@ function host({storage,context,wake}) {
         record.link.host!==ctx.primary.device_id || record.link.journal!==record.descriptor.journal ||
         !(Date.parse(ctx.lease.expires_at)>Date.now())) denied();
     const epoch=generation;
-    return sharedRestaurantCounter(ctx.runtime,ctx.primary,record.lease,record.descriptor,()=>epoch===generation) || denied();
+    return sharedRestaurantCounter(ctx.runtime,ctx.primary,record.lease,{...record.descriptor,clientDrawer:record.link.terminal},()=>epoch===generation) || denied();
   }
   async function route(key,{action,input}) {
     if(!validSecret(key)) denied();
@@ -156,7 +156,7 @@ function host({storage,context,wake}) {
     if(action==='admission') return view.admission(input);
     if(action==='query' && input?.v===1 && ['orders','revisions','catalog','tables'].includes(input.projection)) {
       const data=view.query(input.projection);
-      return {ok:true,local:true,data:input.id==null?data:
+      return {ok:true,success:true,local:true,pending:false,state:'local',data:input.id==null?data:
         (Object.prototype.hasOwnProperty.call(data,input.id)?data[input.id]:null)};
     }
     if(action!=='command' || input?.v!==1 || !['order.hold','order.settle'].includes(input.type)) denied();

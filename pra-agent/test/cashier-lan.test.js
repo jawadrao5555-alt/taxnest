@@ -21,7 +21,7 @@ if (process.argv[2]==='satellite') {
       return {ok:true,json:async()=>({success:true,company_id:'1',user_id:'2',branch_id:branch,
         desktop_resume:proof,cashier_ticket:'one-use'})};
     }};
-  const sender={session,getURL:()=>origin+'/pos/invoice/create'};
+  const sender={session,mainFrame:{},getURL:()=>origin+'/pos/invoice/create'};
   const fixture=process.argv[3];
   const storage=lan.vault({
     get:()=>fs.existsSync(fixture)?fs.readFileSync(fixture,'utf8'):undefined,
@@ -42,7 +42,7 @@ if (process.argv[2]==='satellite') {
   const window={addEventListener(){},dispatchEvent(){}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../src/pos-print-preload.js'),'utf8'),{
     require:()=>({contextBridge:{exposeInMainWorld:(k,v)=>{window[k]=v;}},
-      ipcRenderer:{invoke:async(k,v)=>handlers[k]({sender},v)}})});
+      ipcRenderer:{invoke:async(k,v)=>handlers[k]({sender,senderFrame:sender.mainFrame},v)}})});
   vm.runInNewContext(fs.readFileSync(require.resolve('../../public/js/nestpos-local-core.js'),'utf8'),{
     window,document:{createElement:()=>({style:{},setAttribute(){}}),body:{appendChild(){}},documentElement:{setAttribute(){}},addEventListener(){}},CustomEvent:function(){},
     fetch:()=>new Promise(()=>{})});
@@ -64,7 +64,8 @@ if (process.argv[2]==='satellite') {
         await held.hold(input.aggregate_id,p.order_snapshot,input.expected_revision,p.kot_document):
         await held.settleWithSale(input.aggregate_id,p.sale_snapshot,{},input.expected_revision);
       process.send(response);
-    } else process.send(await window.nestposDesktop.localCore[action](input));
+    } else if(action==='query') process.send(await window.NestPosLocal.query(input.projection,input.id));
+    else process.send(await window.nestposDesktop.localCore[action](input));
   });
 } else for (const branch of ['0', '7']) test('Independent LAN PC, one journal on outlet ' + branch, {timeout:20000},async () => {
   const { LocalCoreDomain } = require('../src/local-core/domain');
@@ -187,7 +188,15 @@ if (process.argv[2]==='satellite') {
     const restarted=await start(status.port);
     client=spawn();
     assert.equal((await call("resume")).ok,true);
+    const statusAfter=await api.admission({...request,summary:true});
+    assert.equal(statusAfter.summary.recent.length,1);
+    assert.equal(statusAfter.summary.recent[0].ref,'new-2');
+    assert.equal(statusAfter.summary.recent[0].amount,1);
+    assert.equal(statusAfter.summary.recent[0].sync,'pending');
+    assert.equal(statusAfter.summary.pending,2);
+    assert.equal(statusAfter.summary.queued,1);
     const original=await call('query',{v:1,projection:'orders',id:'new-2'});
+    assert.equal(original.success,true);
     assert.equal(original.data.status,'settled');
     assert.equal(original.data.sale_snapshot.offline_uuid,'original-2');
     assert.equal((await api.command(cash)).duplicate,true);

@@ -592,6 +592,7 @@ const cashierHost = cashierLan.host({
 });
 function cashierDispatch(event,action,input) {
   try {
+    if(!event.senderFrame || event.senderFrame!==event.sender.mainFrame) return cashierLan.blocked();
     const origin=new URL(store.get('config').serverUrl).origin;
     return satellite.dispatch(event.sender,origin,action,input);
   } catch (_) {return cashierLan.blocked();}
@@ -1201,6 +1202,7 @@ function openPos(slotNumber = 1) {
       return true;
     }
     openPosWindow(posConfig, {
+      cashierClient: s.cashierClient,
       kiosk: s.kiosk,
       isOfflineEnabled: () => getPosSettings().offlineMode,
       shouldAskDownloadLocation: () => getPosSettings().askDownloadLocation,
@@ -2036,9 +2038,7 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
 // ─── NestPOS LAN Mode IPC ───────────────────────────────────────────────────
 ipcMain.handle('cashier-lan-settings', (event,action,value)=>{
   try {
-    if (!mainWindow || event.sender!==mainWindow.webContents ||
-        event.senderFrame!==mainWindow.webContents.mainFrame ||
-        event.sender.getURL()!==require('url').pathToFileURL(path.join(__dirname,'index.html')).href) throw Error();
+    if (!connectSetupWindow(event)) throw Error();
     if (action==='revoke') {
       cashierHost.revoke();
       return {message:'Host access revoked. Reconcile originals on this PC.'};

@@ -1,6 +1,6 @@
 'use strict';
 
-const { counterAdmission } = require('./local-core/counter-admission');
+const { counterAdmission, counterSummary } = require('./local-core/counter-admission');
 const actions = ['order.hold', 'order.settle'];
 
 // POS 2 has an independent authenticated window. It may use the enrolled
@@ -32,9 +32,27 @@ function sharedRestaurantCounter(runtime, primary, lease, grant, active) {
   const settings = { counter_fence: fence, allowed_actions: actions, permission_version: lease.permission_version,
     billing_scope: grant.billing_scope, pra_reporting_enabled: grant.pra_reporting_enabled,
     session_identity: { user_id: scope.user_id, role: grant.role } };
+  const satellite=typeof grant.clientDrawer==='string';
+  const own = order => order && order.held_by_user_id === scope.user_id && order.held_by_device_id === scope.device_id &&
+    (!satellite || String(order.terminal_id ?? '')===grant.clientDrawer);
   function admission(request) {
     if (!current() || fence.closed || fence.requests[fence.day] || (request?.business_date && request.business_date !== fence.day)) {
       return { selected: true, ready: false };
+    }
+    if (satellite && request?.summary) {
+      // Use the existing retained-receipt summary, with only this actor's
+      // events and this drawer's kitchen jobs. Never include another till.
+      const events=new Map(), outbox=new Map();
+      for (const [id,event] of runtime.store.events) {
+        if (!['company_id','branch_id','device_id','user_id'].every(k=>event.scope?.[k]===scope[k])) continue;
+        const data=event.payload?.data;
+        const doc=data?.order_snapshot || data?.sale_snapshot;
+        if (!doc || String(doc.terminal_id ?? '')!==grant.clientDrawer) continue;
+        events.set(id,event);
+        if (runtime.store.outbox.has(id)) outbox.set(id,runtime.store.outbox.get(id));
+      }
+      const print_queue=Object.values(state.print_queue || {}).filter(job=>own(state.orders[job.order_id]));
+      return counterSummary(scope,lease,{...state,settings,print_queue},request,{events,outbox});
     }
     return counterAdmission(scope, lease, { ...state, settings }, request);
   }
@@ -42,7 +60,6 @@ function sharedRestaurantCounter(runtime, primary, lease, grant, active) {
     return admission({ ...scope, action, pra_reporting_enabled: grant.pra_reporting_enabled }).ready;
   }
   if (!allowed('order.hold') || !allowed('order.settle')) return null;
-  const own = order => order && order.held_by_user_id === scope.user_id && order.held_by_device_id === scope.device_id;
   return {
     scope, admission,
     query(name) {

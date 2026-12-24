@@ -667,6 +667,89 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public static function cashierOutlets(): array
+    {
+        return ['head office'=>[false], 'branch'=>[true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('cashierOutlets')]
+    public function test_cashier_reconnect_seals_only_after_original_cash_ack_and_closes_once(bool $explicit): void
+    {
+        Http::preventStrayRequests();
+        $company = $this->company('save');
+        $company->forceFill(['agent_enabled'=>true, 'agent_core_enabled'=>true, 'agent_api_key'=>'test-counter',
+            'restaurant_mode'=>true, 'pos_tax_inclusive'=>true, 'pos_tax_pricing_mode'=>'inclusive', 'pos_tax_rate_cash'=>16])->save();
+        $branch = $explicit ? $this->branch($company, 'Shop') : null;
+        $owner = $this->actor($company, $branch);
+        $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY=>$branch]);
+        $day = PosBusinessDay::current($company->id);
+        $product = $this->product($company, $branch);
+        $product->forceFill(['price'=>151])->save();
+        DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>'counter','last_seen_at'=>now()]);
+        $lease = app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company, $owner, $branch ?? 0, 'counter');
+        $input = new \Symfony\Component\Process\InputStream();
+        $input->write(json_encode(['lease'=>$lease,'day'=>$day,'repeat'=>true,'inclusiveRepeat'=>true,'extra'=>2,
+            'products'=>[['id'=>$product->id,'name'=>$product->name,'price'=>151,'is_tax_exempt'=>false]]], JSON_THROW_ON_ERROR)."\n");
+        $process = new \Symfony\Component\Process\Process(['node','tests/Fixtures/counter-inclusive-replay.cjs','--close'],base_path());
+        $process->setInput($input);
+        $process->start();
+        try {
+            $first = '';
+            $process->waitUntil(function ($type,$bytes) use (&$first) {
+                if ($type === 'out') $first .= $bytes;
+                return str_contains($first,"\n");
+            });
+            $this->assertNotEmpty($first, $process->getErrorOutput());
+            $wire = json_decode($first,true,512,JSON_THROW_ON_ERROR);
+            $device = ['branch_id'=>$branch ?? 0,'device_uid'=>'counter','lease_id'=>$lease['lease_id'],
+                'lease_token'=>$lease['token'],'counter_journal'=>$wire['journal']];
+            $fetch = fn ($extra=[])=>$this->withToken('test-counter')->postJson('/api/agent/v2/snapshot',$device+$extra)->assertOk();
+            $post = fn ($extra=[])=>$this->actingAs($owner,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+                ->from('/pos/day-close')->post('/pos/day-close',['date'=>$day]+$extra);
+            $send = fn ()=>$this->withToken('test-counter')->postJson('/api/agent/v2/events',
+                ['version'=>1,'device_uid'=>'counter','events'=>$wire['events']])->assertOk();
+            $fetch();
+            $send(); // server committed, but the till received no reply
+            $status = fn ()=>app(\App\Services\PosCounterWriterDay::class)->status($company->id,$branch,$day);
+            $post(['writer_action'=>'request','writer_version'=>$status()['version']])->assertSessionHas('success');
+            $post()->assertSessionHas('error');
+            $this->assertDatabaseCount('pos_day_close_reports',0);
+            $snapshot = $fetch()->json();
+            $reply = $send()->json();
+            $input->write(json_encode(compact('snapshot','reply'),JSON_THROW_ON_ERROR)."\n");
+            $input->close();
+            $process->wait();
+            $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
+            $proof = json_decode(trim(substr($process->getOutput(),strlen($first))),true,512,JSON_THROW_ON_ERROR);
+            $fetch(['counter_proof'=>$proof]);
+            $this->assertSame(0,$status()['waiting']);
+            $review = $this->actingAs($owner,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+                ->get('/pos/day-close?date='.$day)->assertOk();
+            $this->assertSame(1,preg_match('/name="counter_preview" value="([a-f0-9]{64})"/',$review->getContent(),$m));
+            $post(['counter_preview'=>$m[1]])->assertSessionHas('success');
+            $post(['counter_preview'=>$m[1]])->assertSessionHas('error');
+            $this->assertDatabaseCount('pos_day_close_reports',1);
+            $report = DB::table('pos_day_close_reports')->sole();
+            $this->assertSame($branch ?? 0, (int) $report->branch_id);
+            $this->assertSame(1, (int) $report->total_invoices);
+            $this->assertSame(604.0, (float) $report->cash_amount);
+            $this->assertSame(604.0, (float) $report->total_amount);
+            $this->assertSame(83.31, (float) $report->total_tax);
+            $this->assertSame(520.69, (float) $report->net_sales);
+            $this->assertSame(0, (int) $report->pra_invoices);
+            $this->assertDatabaseCount('agent_core_events',7);
+            $this->assertDatabaseCount('restaurant_orders',1);
+            $this->assertSame(3,DB::table('pos_print_jobs')->where('type','kot')->count());
+            $this->assertSame(604.0,(float)DB::table('pos_transactions')->sole()->total_amount);
+            $this->assertSame(604.0,(float)DB::table('pos_payments')->sole()->amount);
+            $this->assertSame(16.0,(float)DB::table('inventory_stocks')->sole()->quantity);
+            Http::assertNothingSent();
+        } finally {
+            $input->close();
+            $process->wait();
+        }
+    }
+
     public function test_authenticated_writer_journals_cannot_close_with_a_disconnected_till_or_late_signed_entry(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

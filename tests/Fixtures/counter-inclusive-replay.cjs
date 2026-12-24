@@ -5,7 +5,11 @@ const fs=require('node:fs'), vm=require('node:vm'), crypto=require('node:crypto'
 const assert=require('node:assert/strict');
 const {LocalCoreDomain}=require('../../pra-agent/src/local-core/domain');
 const {CloudSyncClient}=require('../../pra-agent/src/local-core/cloud-sync');
-const {initial=1,extra=1,lease,products,day,customer,repeat,inclusiveRepeat}=JSON.parse(fs.readFileSync(0,'utf8'));
+const exchange=process.argv.includes('--close');
+const input=exchange ? require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]() : null;
+async function start(){
+const {initial=1,extra=1,lease,products,day,customer,repeat,inclusiveRepeat}=JSON.parse(
+    exchange ? (await input.next()).value : fs.readFileSync(0,'utf8'));
 const {scope}=lease;
 const dataDir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'pos-replay-'));
 const options={dataDir,encryptionKey:crypto.randomBytes(32),authorityScope:scope,
@@ -97,6 +101,25 @@ async function replay(){
     await sync.sync().catch(()=>{});
     assert.equal(events.length,repeat?7:customer?1:2);
     assert.equal(domain.eventStore.pending(10).length,events.length);
-    process.stdout.write(JSON.stringify(events));
+    if (!exchange) return process.stdout.write(JSON.stringify(events));
+    const request=()=>domain.counterJournalRequest(scope,lease.lease_id);
+    process.stdout.write(JSON.stringify({events,journal:request().counter_journal})+'\n');
+    const {snapshot,reply}=JSON.parse((await input.next()).value);
+    domain.close();
+    domain=new LocalCoreDomain(options);
+    domain.importSnapshot(snapshot);
+    assert.equal(request().counter_proof,undefined,'unacknowledged cash cannot seal');
+    const reconnect=new CloudSyncClient({store:domain.eventStore,deviceUid:scope.device_id,
+        request:async wire=>{assert.deepEqual(wire.events,events);return reply;}});
+    const ack=await reconnect.sync();
+    assert.equal(ack.ok,true,ack.error);
+    assert.equal(ack.pending,0);
+    domain.close();
+    domain=new LocalCoreDomain(options);
+    const proof=request().counter_proof;
+    assert.ok(proof);
+    process.stdout.write(JSON.stringify(proof)+'\n');
 }
-replay().finally(()=>{domain.close();fs.rmSync(dataDir,{recursive:true,force:true});});
+await replay().finally(()=>{domain.close();fs.rmSync(dataDir,{recursive:true,force:true});});
+}
+start().catch(e=>{console.error(e);process.exitCode=1;});

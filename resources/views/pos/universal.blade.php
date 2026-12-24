@@ -2843,24 +2843,29 @@ window.addEventListener('popstate', function() {
                         </div>
                         <div class="flex flex-wrap gap-2 mt-2.5">
                             <template x-if="order.local && order.can_repeat_line && order.items?.length === order.local_revision">
-                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting"
+                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting || !!order.extraNote?.trim()"
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send KOT'"></button>
                             </template>
                             <template x-if="order.local && order.can_repeat_line && order.can_repeat_pair && order.items?.length === order.local_revision">
-                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting"
+                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting || !!order.extraNote?.trim()"
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send KOT'"></button>
                             </template>
                             <template x-if="order.local && order.can_repeat_line && order.can_repeat_note">
                                 <details @click.stop class="w-full text-xs">
-                                    <summary class="cursor-pointer py-2">Add one with kitchen instructions</summary>
-                                    <label class="block">Extra portion only
+                                    <summary class="cursor-pointer py-2">Add with kitchen instructions</summary>
+                                    <label class="block">Instructions apply to all added portions only
                                         <input type="text" maxlength="80" x-model="order.extraNote" @keydown.stop class="w-full rounded border p-2">
                                     </label>
                                     <button type="button" @click.stop="repeatCounterLine(order, 1, order.extraNote)"
                                         :disabled="submitting || !order.extraNote?.trim()" class="rounded-xl border px-3 py-2 font-bold"
                                         x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send with note'"></button>
+                                    <template x-if="order.can_repeat_pair">
+                                        <button type="button" @click.stop="repeatCounterLine(order, 2, order.extraNote)"
+                                            :disabled="submitting || !order.extraNote?.trim()" class="rounded-xl border px-3 py-2 font-bold"
+                                            x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send both with note'"></button>
+                                    </template>
                                 </details>
                             </template>
                             <button @click="recallOrder(order)" class="flex-1 py-2 text-xs font-bold text-purple-600 border border-purple-300 rounded-xl hover:bg-purple-50 transition">{{ __('pos.recall') }}</button>
@@ -6941,6 +6946,10 @@ function restaurantPos() {
         },
         async repeatCounterLine(order, quantity = 1, note) {
             if (this.submitting || !order.local || !order.can_repeat_line) return;
+            if (order.extraNote?.trim() && note !== order.extraNote) {
+                this.showToast('Send with the kitchen note or clear it first.', 'error');
+                return;
+            }
             this.submitting = true;
             try {
                 if (!await this._counterAdmission('order.hold', order.business_date)) return;

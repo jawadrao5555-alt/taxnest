@@ -108,7 +108,16 @@ async function replay(){
             await drain();
             assert.equal(domain.canRepeatLine(id,scope),true);
             const handler=vm.runInNewContext('({'+method('repeatCounterLine')+'})',ctx);
-            await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read(),extra,'Less salt');
+            const card=read();
+            card.extraNote='Less salt';
+            const ui={_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}};
+            await handler.repeatCounterLine.call(ui,card,extra);
+            assert.equal(domain.snapshot().revisions[id],1,'plain add cannot drop typed kitchen instructions');
+            assert.equal(card.extraNote,'Less salt');
+            if (extra===2) assert.equal(card.can_repeat_pair,true);
+            const click='repeatCounterLine(order, '+extra+', order.extraNote)';
+            assert.ok(blade.includes('@click.stop="'+click+'"'));
+            await vm.runInNewContext(click,{order:card,repeatCounterLine:handler.repeatCounterLine.bind(ui)});
             assert.equal(domain.snapshot().revisions[id],2);
             assert.equal(domain.snapshot().orders[id].lines[1].quantity,extra);
             domain.close();

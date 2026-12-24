@@ -688,36 +688,39 @@ class FbrPosSupplierLedgerController extends Controller
                     }
                     $lineTotal = round($qty * $unitCost, 2);
 
-                    // Batch: explicit id, else the number typed / carried by the line.
+                    // A supplied selector must never turn into an untracked return.
                     $batch = null;
                     $batchNo = PharmacyBatchService::cleanBatchNumber($row['batch_number'] ?? null);
-                    if ($batchTracking) {
-                        if (!empty($row['batch_id'])) {
-                            $batch = ProductBatch::where('company_id', $companyId)
-                                ->where('product_id', $productId)
-                                ->where('branch_id', $branchId)
-                                ->lockForUpdate()
-                                ->find((int) $row['batch_id']);
-                        } elseif ($batchNo !== null) {
-                            $batch = ProductBatch::where('company_id', $companyId)
-                                ->where('product_id', $productId)
-                                ->where('branch_id', $branchId)
-                                ->where('batch_number', $batchNo)
-                                ->orderByDesc('quantity')
-                                ->lockForUpdate()
-                                ->first();
+                    $batchId = $row['batch_id'] ?? null;
+                    if ($batchId !== null && !$batchTracking) {
+                        throw new \RuntimeException(__('pos.sl_return_batch_refresh'));
+                    }
+                    if ($batchTracking && ($batchId !== null || $batchNo !== null)) {
+                        $candidates = ProductBatch::where('company_id', $companyId)
+                            ->where('product_id', $productId)
+                            ->where('branch_id', $branchId)
+                            ->whereIn('status', [ProductBatch::STATUS_ACTIVE, ProductBatch::STATUS_QUARANTINED]);
+                        if ($batchId !== null) {
+                            $batch = $candidates->lockForUpdate()->find((int) $batchId);
+                        } else {
+                            // One number can cover multiple expiry lots.
+                            $matches = $candidates->where('batch_number', $batchNo)
+                                ->orderBy('id')->limit(2)->lockForUpdate()->get();
+                            if ($matches->count() === 1) $batch = $matches->first();
                         }
-                        if ($batch) {
-                            if ((float) $batch->quantity + 0.0005 < $qty) {
-                                throw new \RuntimeException(__('pos.sl_return_batch_short', [
-                                    'batch' => $batch->batch_number,
-                                    'qty' => rtrim(rtrim(number_format((float) $batch->quantity, 3, '.', ''), '0'), '.'),
-                                ]));
-                            }
-                            $batch->quantity = round((float) $batch->quantity - $qty, 3);
-                            $batch->save();
-                            $batchNo = $batch->batch_number;
+                        if (!$batch || ($batchNo !== null &&
+                            PharmacyBatchService::cleanBatchNumber($batch->batch_number) !== $batchNo)) {
+                            throw new \RuntimeException(__('pos.sl_return_batch_refresh'));
                         }
+                        if ((float) $batch->quantity + 0.0005 < $qty) {
+                            throw new \RuntimeException(__('pos.sl_return_batch_short', [
+                                'batch' => $batch->batch_number,
+                                'qty' => rtrim(rtrim(number_format((float) $batch->quantity, 3, '.', ''), '0'), '.'),
+                            ]));
+                        }
+                        $batch->quantity = round((float) $batch->quantity - $qty, 3);
+                        $batch->save();
+                        $batchNo = $batch->batch_number;
                     }
 
                     PurchaseReturnItem::create([

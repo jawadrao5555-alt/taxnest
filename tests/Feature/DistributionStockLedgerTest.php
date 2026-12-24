@@ -20,6 +20,39 @@ class DistributionStockLedgerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_supplier_delete_cannot_orphan_a_distribution_receipt_or_prevent_original_credit(): void
+    {
+        [$owner, $warehouse, $item, $units] = $this->tenant('RETAIN');
+        [$other] = $this->tenant('SECOND');
+        $supplier = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Original', 'is_active' => true]);
+        $service = app(\App\Services\DistributionPurchasing::class);
+        $order = $service->order($owner, $supplier->id, $warehouse, $units['piece'], '2', 125, 'PKR', 'PO-1', (string) Str::uuid());
+        $receipt = $service->receive($owner, $order->id, '2', '0', null, 250, 'INV-1', (string) Str::uuid());
+
+        $url = route('suppliers.destroy', $supplier->id);
+        $this->actingAs($other)->deleteJson($url)->assertNotFound();
+        $this->actingAs($owner)->delete($url)->assertRedirect(route('suppliers.index'))
+            ->assertSessionHas('error', 'Cannot delete a supplier with Distribution purchase history.');
+        try {
+            DB::table('suppliers')->where('id', $supplier->id)->delete();
+            self::fail('A direct delete orphaned a Distribution receipt.');
+        } catch (QueryException $error) {
+            self::assertSame('23000', (string) $error->getCode());
+        }
+
+        self::assertSame('250', $service->payableMinor($owner, $supplier->id, 'PKR'));
+        $key = (string) Str::uuid();
+        $credit = fn () => $service->credit($owner, $receipt->id, 1, 125, 'CR-1', $key);
+        self::assertSame($credit()->id, $credit()->id);
+        self::assertSame('125', $service->payableMinor($owner, $supplier->id, 'PKR'));
+        self::assertDatabaseCount('distribution_stock_movements', 2);
+        self::assertDatabaseHas('distribution_stock_balances', ['warehouse_id' => $warehouse, 'item_id' => $item, 'quantity_base_units' => 1]);
+
+        $unused = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Unused', 'is_active' => true]);
+        $this->delete(route('suppliers.destroy', $unused->id))->assertSessionHas('success');
+        self::assertDatabaseMissing('suppliers', ['id' => $unused->id]);
+    }
+
     public function test_partial_invoice_receipt_and_original_credit_replay_exact_amounts_once(): void
     {
         [$owner,$warehouse,$item,$units]=$this->tenant('POST');

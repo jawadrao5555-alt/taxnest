@@ -10,7 +10,7 @@ return new class extends Migration {
         Schema::create('distribution_purchase_documents', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('company_id');
-            $table->unsignedBigInteger('supplier_id');
+            $table->foreignId('supplier_id')->constrained('suppliers')->restrictOnDelete();
             $table->unsignedBigInteger('warehouse_id');
             $table->unsignedBigInteger('item_id');
             $table->unsignedBigInteger('unit_id');

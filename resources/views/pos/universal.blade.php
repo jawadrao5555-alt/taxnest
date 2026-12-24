@@ -9929,6 +9929,18 @@ function restaurantPos() {
                     staff_fallback: window.TXT.held_local_shop_pc,
                 }));
             const recalled = this.recalledOrderId ? String(this.recalledOrderId) : null;
+            // The 25-second poll must not erase unsent kitchen instructions or
+            // attach them to another revision. Only carry the editor text over.
+            const edits = new Map(this.heldOrders.filter(o => o.local && o.can_repeat_note &&
+                o.extraNote?.trim()).map(o => [o.id, o]));
+            for (const row of rows) {
+                const edit = edits.get(row.id);
+                if (edit && row.can_repeat_line && row.can_repeat_note && row.local_revision > 0 &&
+                    edit.local_revision === row.local_revision && edit.business_date === row.business_date &&
+                    row.items[0]?.id && edit.items[0]?.id === row.items[0].id) {
+                    row.extraNote = edit.extraNote;
+                }
+            }
             // Cloud rows we already know stay (stale > empty); local rows refresh.
             const kept = this.heldOrders.filter(o => !o.local && (!o._counterMapped ||
                 (this.syncStatus==='online' && this.counterSummary?.transferred?.some(pair=>pair.id===o.id &&

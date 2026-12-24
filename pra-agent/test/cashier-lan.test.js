@@ -39,13 +39,25 @@ if (process.argv[2]==='satellite') {
     store:{get:()=>config},ipcMain:{handle:(k,v)=>{handlers[k]=v;}}};
   vm.runInNewContext(main.slice(main.indexOf('function cashierDispatch('),main.indexOf('const counterResume ='))+
     main.slice(main.indexOf('function primaryAdmission('),main.indexOf("ipcMain.handle('get-lan-settings'")),context);
+  let sent;
   const window={addEventListener(){},dispatchEvent(){}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../src/pos-print-preload.js'),'utf8'),{
     require:()=>({contextBridge:{exposeInMainWorld:(k,v)=>{window[k]=v;}},
-      ipcRenderer:{invoke:async(k,v)=>handlers[k]({sender,senderFrame:sender.mainFrame},v)}})});
+      ipcRenderer:{invoke:async(k,v)=>{
+        if(k==='local-core-command-v1') sent=v;
+        return handlers[k]({sender,senderFrame:sender.mainFrame},v);
+      }}})});
   vm.runInNewContext(fs.readFileSync(require.resolve('../../public/js/nestpos-local-core.js'),'utf8'),{
     window,document:{createElement:()=>({style:{},setAttribute(){}}),body:{appendChild(){}},documentElement:{setAttribute(){}},addEventListener(){}},CustomEvent:function(){},
     fetch:()=>new Promise(()=>{})});
+  const blade=fs.readFileSync(path.resolve(__dirname,'../../resources/views/pos/universal.blade.php'),'utf8');
+  function method(name) {
+    const start=blade.search(new RegExp('^        (?:async )?'+name+'\\(','m'));
+    assert.ok(start>=0);
+    return blade.slice(start,blade.indexOf('\n        },',start)+11);
+  }
+  const pos=vm.runInNewContext('({'+['_counterTime','_localCoreHold','_localKotDocument','localHeldSaleSnapshot']
+    .map(method).join('\n')+'})',{window});
   process.on('message',async ({code,action,input})=>{
     if(code) {
       connected=true;
@@ -54,6 +66,25 @@ if (process.argv[2]==='satellite') {
       await satellite.refresh(session,origin);
       connected=false;
       process.send({ok:!!storage.read('client')?.key,hasLease:!!storage.read('client')?.lease});
+    } else if(action==='punch') {
+      Object.assign(pos,{_offlineCompanyId:'1',_localCoreUserId:'2',_localCoreBranchId:branch,
+        _counterClock:{},_onlineOkByOrder:{},bizToday:input,holdAttemptUuid:'new-2',orderType:'dine_in',
+        cart:[{item_id:1,item_type:'product',item_name:'Tea',unit_price:1,quantity:1,cart_uid:'line-1'}],
+        selectedTable:{id:7},terminalId:3,taxRules:{cash:0},taxInclusive:false,taxAmount:0,subtotal:1,
+        discountAmount:0,totalAmount:1,praEnabled:true,silentKotPrint:true,_localCoreInventoryEnabled:false,
+        hasMixedService:()=>false,getItemDiscount:()=>0,loadKotAttention:()=>{},r2:v=>Math.round(v*100)/100});
+      const result=await pos._localCoreHold();
+      process.send({success:result.success,sent});
+    } else if(action==='pay') {
+      const orders=await window.NestPosLocal.query('orders');
+      const revisions=await window.NestPosLocal.query('revisions');
+      assert.ok(orders.success && revisions.success);
+      const row=window.NestPosLocal.offlineHeld.rowFromProjection(orders.data['new-2'],
+        {revision:revisions.data['new-2']});
+      const sale=pos.localHeldSaleSnapshot('new-2',row,'cash',1,'original-2','dine_in',1);
+      sale.counter_reporting=true;
+      const reply=await window.NestPosLocal.heldOrder.settleWithSale('new-2',sale,{total_cents:100},row.local_revision);
+      process.send({success:reply.success,sent});
     } else if(action==='resume') {
       process.send({ok:await satellite.cached(session,origin,null,async page=>page.hash==='fixture')});
     } else if(action==='raw') process.send(await window.nestposDesktop.localCore.command(input));
@@ -112,7 +143,7 @@ if (process.argv[2]==='satellite') {
       server=createLocalCoreLanTls({dataDir:root,identity,port,listenHost:'127.0.0.1',cashier:{route:async(...args)=>{
           const response=await host.route(...args);
           if(beforeReply && response.success) await beforeReply();
-          if(loseReply && response.success) {loseReply=false;throw Error('original response lost');}
+          if(loseReply && args[1].input?.type==='order.settle' && response.success) {loseReply=false;throw Error('original response lost');}
           return response;
         }},
         domainProvider:()=>domain,waiterAuthorityProvider:()=>null});
@@ -153,7 +184,7 @@ if (process.argv[2]==='satellite') {
     const committed=new Promise(resolve=>{signal=resolve;});
     const barrier=new Promise(resolve=>{release=resolve;});
     beforeReply=()=>{signal();return barrier;};
-    const pending=api.command(hold);
+    const pending=call('punch',day);
     await Promise.race([committed,pending.then(()=>{throw Error('Missing commit barrier');})]);
     try {
       assert.throws(()=>domain.execute({...hold,scope:primary,at_ms:Date.now(),id:'first-race',aggregate_id:'other',
@@ -161,7 +192,7 @@ if (process.argv[2]==='satellite') {
     } finally {beforeReply=null;release();}
     const result=await pending;
     assert.equal(result.success,true,JSON.stringify(result));
-    assert.equal((await api.command(hold)).duplicate,true);
+    assert.equal((await call('raw',result.sent)).duplicate,true);
     assert.equal(Object.keys(domain.snapshot().print_queue).length,1);
     const cash = {v:1,type:'order.settle',id:'second-pay',aggregate_id:'new-2',expected_revision:1,
       payload:{sale_snapshot:{order_id:'new-2',business_date:day,offline_uuid:'original-2',items:lines.map(line=>({...line,deal_snapshot:null})),totals,scope,terminal_id:3,pra_reporting_enabled:true,counter_reporting:true,payment_method:'cash',payment:{terminal_id:3,method:'card'}}}};
@@ -176,7 +207,7 @@ if (process.argv[2]==='satellite') {
     // Simulate a dropped ACK at the client boundary. No response is
     // delivered to the renderer before both processes restart.
     loseReply=true;
-    const lost=await api.command(cash);
+    const lost=await call('pay');
     assert.equal(lost.success,false);
     assert.equal(loseReply,false);
     assert.equal(Object.keys(domain.snapshot().sales).length,1);
@@ -190,16 +221,17 @@ if (process.argv[2]==='satellite') {
     assert.equal((await call("resume")).ok,true);
     const statusAfter=await api.admission({...request,summary:true});
     assert.equal(statusAfter.summary.recent.length,1);
-    assert.equal(statusAfter.summary.recent[0].ref,'new-2');
+    assert.equal(statusAfter.summary.recent[0].ref,'L-NEW2');
     assert.equal(statusAfter.summary.recent[0].amount,1);
     assert.equal(statusAfter.summary.recent[0].sync,'pending');
     assert.equal(statusAfter.summary.pending,2);
     assert.equal(statusAfter.summary.queued,1);
     const original=await call('query',{v:1,projection:'orders',id:'new-2'});
     assert.equal(original.success,true);
+    assert.equal(original.data.order_id,'new-2');
     assert.equal(original.data.status,'settled');
     assert.equal(original.data.sale_snapshot.offline_uuid,'original-2');
-    assert.equal((await api.command(cash)).duplicate,true);
+    assert.equal((await call('raw',lost.sent)).duplicate,true);
     assert.deepEqual(domain.eventStore.pending(10).map(e=>[e.scope.user_id,e.lease_chain.lease_id,e.lease_chain.sequence]),
       [['2',2,1],['2',2,2]]);
     const expiry=auth.expires_at;

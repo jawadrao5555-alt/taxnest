@@ -423,14 +423,18 @@ class LocalCoreDomain {
                     fail('counter_frozen', 'Day Close in progress or day changed. Sync and review before entering another bill.');
                 }
             }
-            if (command.type === 'order.hold' && fence) {
+            if (fence && ['order.hold','order.settle'].includes(command.type)) {
                 const offers = new Set([
                     ...(this.state.catalog.counter_offers || []).map(q => String(q.product_id)),
                     ...require('./counter-admission').offerBlocks(this.state.catalog.offer_starts, this.now()),
                 ]);
-                if (command.payload.order_snapshot?.lines?.some(line =>
+                // Use the retained Hold at payment. The offer may have started
+                // while the kitchen was preparing it, even without another sync.
+                const held = command.type === 'order.hold' ? command.payload.order_snapshot :
+                    this.state.orders[command.aggregate_id];
+                if (held?.lines?.some(line =>
                     line.item_type === 'product' && offers.has(String(line.product_id)))) {
-                    fail('offer_refresh_required', 'Refresh the offer online before holding this product.');
+                    fail('offer_refresh_required', 'Refresh the offer online before holding or paying for this product.');
                 }
             }
             const next = clone(this.state);
@@ -841,6 +845,22 @@ class LocalCoreDomain {
                 fail('recipe_conflict', 'frozen recipe does not match current recipe');
             }
         };
+        // The renderer may omit part versions. Freeze them from the authenticated
+        // catalog in the local journal, separately from the original signed lines.
+        const recipeVersion = id => {
+            const parts = s.recipes[entityId(id)];
+            return Array.isArray(parts) ? JSON.stringify(parts.map(part =>
+                [String(part.stock_id), part.version ?? null]).sort((a,b)=>a[0].localeCompare(b[0]))) : null;
+        };
+        const checkRecipe = (order, line, product) => {
+            const original = order.counter_recipe_versions?.[line.product_id];
+            const latest = recipeVersion(line.product_id);
+            if ((original !== undefined && original !== latest) ||
+                (line.recipe_snapshot.length && latest === null && product.recipe_snapshot == null && product.recipe == null)) {
+                fail('recipe_conflict','Recipe changed. Reconcile this Hold before continuing.');
+            }
+            validateRecipe(product, line.recipe_snapshot, line.recipe_revision);
+        };
         const getOrder = () => {
             const order = s.orders[c.aggregate_id];
             if (!order) fail('not_found', 'order does not exist');
@@ -897,6 +917,7 @@ class LocalCoreDomain {
                 prior.document.lines[0].line_id !== line.line_id) {
                 fail('repeat_unavailable','Check the original counter, kitchen ticket and saved price before adding.');
             }
+            checkRecipe(order,line,product);
             const ticket = 'extra-' + crypto.createHash('sha256').update(c.aggregate_id+'|'+(revision+1)).digest('hex').slice(0,32);
             if (ticket === line.line_id || s.print_queue[KOT_JOB_PREFIX+ticket]) fail('already_exists','Addition already exists');
             const addition = {...clone(line),line_id:ticket,line_uid:ticket,quantity:count};
@@ -1080,6 +1101,12 @@ class LocalCoreDomain {
                 }
             }
             const immutable = clone(snapshot);
+            delete immutable.counter_recipe_versions;
+            if (s.settings?.counter_fence) {
+                immutable.counter_recipe_versions = Object.fromEntries(immutable.lines
+                    .filter(line=>line.item_type === 'product')
+                    .map(line=>[line.product_id,recipeVersion(line.product_id)]));
+            }
             immutable.lines.forEach((line) => { line.consumed = true; });
             s.orders[c.aggregate_id] = Object.assign({}, immutable, {
                 id: c.aggregate_id, order_id: c.aggregate_id, status: 'open',
@@ -1157,6 +1184,27 @@ class LocalCoreDomain {
                 if (changed || ['subtotal_cents','tax_cents','discount_cents','total_cents','tax_inclusive']
                     .some(k=>o.totals[k]!==sale.totals[k])) {
                     fail('sale_snapshot_conflict','Reload the original held order. No cash settlement was recorded.');
+                }
+            }
+            if (s.settings?.counter_fence && sale.payment.method === 'cash') {
+                // Revalidate the reserved units without consuming them again.
+                // A newer catalog cannot reprice or re-recipe an unpaid Hold.
+                const checked = Object.create(null);
+                for (const line of o.lines || []) {
+                    if (line.item_type !== 'product') continue;
+                    const product = findEntity('products', line.product_id);
+                    if (!product || [false,0,'0'].includes(product.is_active) ||
+                        [false,0,'0'].includes(product.active) || product.deleted_at) {
+                        fail('product_unavailable','Check this held item online before taking cash.');
+                    }
+                    if (product.price != null && Math.round(Number(product.price)*100) !== line.unit_price_cents) {
+                        fail('product_price_changed','Menu price changed. Check the original order before taking cash.');
+                    }
+                    validateRevision(line.product_revision, product, 'product');
+                    checkRecipe(o,line,product);
+                    for (const part of [...line.recipe_snapshot,...line.direct_consumption_snapshot]) {
+                        validateConsumption(part,line.quantity,checked);
+                    }
                 }
             }
             o.sale_snapshot = clone(sale);

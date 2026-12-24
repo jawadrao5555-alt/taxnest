@@ -326,9 +326,35 @@ for (const rejected of [false, true]) require('node:test')(rejected
         const frozen=api.offlineHeld.settlementFromRow(row,{});
         const payment={...sale,...frozen,offline_uuid:'pay-repeat-original',business_date:day,
             order_ref:{id,order_type:'takeaway'},table_id:null,cash_received:300};
-        const result=await api.heldOrder.settleWithSale(id,payment,{payment_method:'cash'},3);
+        const refresh=(revision, changes={})=>d.importSnapshot({schema:'local-core.snapshot.v1',scope,revision,
+            hash:crypto.createHash('sha256').update(String(revision)).digest('hex'),payload:{
+                catalog:{products:[{id:5,price:100}],ingredients:[{id:'ingredient-9',revision:2}],...changes.catalog},
+                stock:{'ingredient-9':3},recipes:changes.recipes || recipes,settings:d.snapshot().settings}});
+        const pending=d.eventStore.pending(20);
+        const pay=()=>api.heldOrder.settleWithSale(id,payment,{payment_method:'cash'},3);
+        for (const [revision, changes, reason] of [
+            [2,{catalog:{offer_starts:[{product_id:5,at_ms:Date.now()-1}]}},'offer_refresh_required'],
+            [3,{catalog:{counter_offers:[{product_id:5,percent:10}]}},'offer_refresh_required'],
+            [4,{catalog:{products:[{id:5,price:110}]}},'product_price_changed'],
+            [5,{recipes:{'5':[{...recipes['5'][0],quantity:2}]}},'recipe_conflict'],
+            [6,{catalog:{ingredients:[{id:'ingredient-9',revision:3}]}},'revision_conflict'],
+            [7,{recipes:{}},'recipe_conflict'],
+            [8,{recipes:{'5':[{...recipes['5'][0],version:3}]}},'recipe_conflict'],
+        ]) {
+            refresh(revision,changes);
+            d.close(); d=open();
+            await assert.rejects(pay,e=>e.code===reason);
+            assert.deepEqual(d.eventStore.pending(20),pending);
+            assert.equal(d.snapshot().orders[id].status,'open');
+            assert.equal(Object.keys(d.snapshot().sales).length,0);
+            assert.equal(d.snapshot().stock['ingredient-9'],0);
+            assert.equal(d.localPrintJobs().length,0);
+        }
+        refresh(9,{catalog:{counter_offers:[{product_id:8,percent:10}]}});
+        const result=await pay();
         assert.equal(result.ok,true,JSON.stringify(result));
         const paid=commands[commands.length-1];
+        refresh(10,{catalog:{counter_offers:[{product_id:5,percent:10}]}});
         assert.equal(d.execute(paid).duplicate,true);
         assert.equal(Object.keys(d.snapshot().sales).length,1);
         assert.equal(d.snapshot().stock['ingredient-9'],0);

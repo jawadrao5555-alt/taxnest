@@ -358,6 +358,14 @@
                  so "untick everything and Save" still clears the menu while a request
                  that never carried the block leaves it alone. --}}
             <input type="hidden" name="pm_present" value="1">
+            <input type="hidden" name="menu_state" value="{{ $ppMenuState }}">
+            @error('menu_product_ids') <p role="alert" class="text-red-600">{{ $message }}</p> @enderror
+            @if(count($ppUnavailable))
+                <label class="block mb-3 text-sm text-amber-700 dark:text-amber-300">
+                    <input type="checkbox" name="prune_unavailable" value="1">
+                    {{ __('pos.qr_prune_unavailable', ['count' => count($ppUnavailable)]) }}
+                </label>
+            @endif
             {{-- /Stale-form marker --}}
             <div class="flex items-center justify-between gap-4 mb-1">
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ __('pos.public_menu_items') }}</h3>
@@ -393,6 +401,8 @@
                 </div>
                 @endforeach
             </div>
+            @endif
+            @if($ppUnavailable || $ppProducts->isNotEmpty())
             <div class="flex items-center justify-end mt-4">
                 <button type="submit" class="px-6 py-2.5 bg-purple-600 text-white text-sm font-semibold rounded-lg hover:bg-purple-700 transition shadow-sm">{{ __('pos.save_menu') }}</button>
             </div>

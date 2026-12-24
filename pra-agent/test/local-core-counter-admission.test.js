@@ -621,6 +621,31 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
             saved.payload.receipt.local_bill_number);
         assert.equal(engine.eventStore.pending(100).length,count);
     }
+    if (inclusive) {
+        const q={id:43,product_id:6,percent:10,version:'offer-tax',unit_price:50,
+            valid_from_ms:Date.now()-60000,valid_before_ms:Date.now()+60000,
+            cash_proof:'a'.repeat(64),cash_lease:String(lease.lease_id),cash_tax:{basis:1600,mode:'inclusive'}};
+        refresh(5,[q]);
+        restart();
+        const row={item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,
+            is_tax_exempt:false,promotion_quote:{id:q.id,percent:10,version:q.version}};
+        const before=engine.eventStore.pending(100).length;
+        const pay=async taxAmount=>{
+            Object.assign(pos,{cart:[{...row}],lastPayTime:0,payAttemptUuid:null,showPayModal:true,submitting:false,
+                totalAmount:90,effectiveSubtotal:90,discountAmount:0,taxInclusive:true,taxAmount,cashReceived:90});
+            await pos.processPaymentManual('cash',false,true);
+        };
+        await pay(0);
+        assert.equal(pos.cart.length,1);
+        assert.equal(engine.eventStore.pending(100).length,before);
+        await pay(12.41);
+        assert.equal(pos.cart.length,0,JSON.stringify(notes.slice(-2)));
+        restart();
+        const events=engine.eventStore.pending(100).filter(e=>e.payload.sale?.counter_offer?.id===43);
+        assert.equal(events.length,1);
+        assert.equal(events[0].payload.sale.totals.tax_amount,12.41);
+        assert.equal(events[0].payload.receipt.total_amount,90);
+    }
     const frozen=engine.eventStore.pending(100);
     const cutoff=Date.now()-1;
     refresh(7,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});

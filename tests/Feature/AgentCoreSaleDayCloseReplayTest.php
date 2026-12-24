@@ -15,7 +15,14 @@ class AgentCoreSaleDayCloseReplayTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_scoped_snapshot_offer_posts_one_cash_receipt_after_offer_end_and_rejects_tampering(): void
+    public static function offerCases(): array
+    {
+        return [[true,'exclusive',0,90,90], [false,'exclusive',14,104,90],
+            [false,'inclusive',12.41,90,77.59], [false,'inclusive_card_save',12.41,90,77.59]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('offerCases')]
+    public function test_scoped_snapshot_offer_posts_one_cash_receipt_after_offer_end_and_rejects_tampering(bool $exempt, string $mode, float $tax, int $amount, float $base): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
         Http::fake();
@@ -57,9 +64,9 @@ class AgentCoreSaleDayCloseReplayTest extends TestCase
 
 
         $product=\App\Models\PosProduct::forceCreate(['company_id'=>$company->id,'name'=>'Water','price'=>50,
-            'is_active'=>true,'is_tax_exempt'=>true]);
+            'is_active'=>true,'is_tax_exempt'=>$exempt]);
         if (\Schema::hasColumn('pos_products','branch_id')) $product->forceFill(['branch_id'=>$branch])->save();
-        $company->forceFill(['is_internal_account'=>true,'business_category'=>'restaurant','inventory_enabled'=>false])->save();
+        $company->forceFill(['is_internal_account'=>true,'business_category'=>'restaurant','inventory_enabled'=>false,'pos_tax_pricing_mode'=>$mode,'pos_tax_rate_cash'=>16])->save();
         \App\Services\PosFeatureService::flushGateCaches();
         $offer=\App\Models\PosPromotion::create(['company_id'=>$company->id,'title'=>'Short offer',
             'percent'=>10,'applies_to'=>'all','product_ids'=>[],'priority'=>1,'timezone'=>'Asia/Karachi',
@@ -70,7 +77,7 @@ class AgentCoreSaleDayCloseReplayTest extends TestCase
         $lease=app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company,$actor,$branch,'synthetic-counter-a');
         DB::table('pos_agent_devices')->where('company_id',$company->id)->update(['last_seen_at'=>now()]);
         $input = new \Symfony\Component\Process\InputStream();
-        $input->write(json_encode(['lease'=>$lease,'now'=>$stamp->getTimestampMs()], JSON_THROW_ON_ERROR)."\n");
+        $input->write(json_encode(['lease'=>$lease,'now'=>$stamp->getTimestampMs(),'exempt'=>$exempt,'mode'=>$mode,'tax'=>$tax,'amount'=>$amount], JSON_THROW_ON_ERROR)."\n");
         $process = new \Symfony\Component\Process\Process(['node','tests/Fixtures/counter-offer-replay.cjs'],base_path());
         $process->setInput($input);
         $process->start();
@@ -101,20 +108,36 @@ class AgentCoreSaleDayCloseReplayTest extends TestCase
         ]);
 
         $this->travelTo($stamp->copy()->addMinutes(2));
+        foreach (['rider_id', 'rider_assignment_revision', 'rider_settlement_id', 'rider_collection_amount',
+                  'rider_partial_paid', 'delivery_credit_amount', 'delivery_status', 'assignment_ticket'] as $field) {
+            $bad = $event;
+            $bad['event_id'] = $bad['idempotency_key'] = 'invalid-dispatch-'.$field;
+            $bad['payload']['sale']['offline_uuid'] = (string) Str::uuid();
+            $bad['payload']['sale'][$field] = 1;
+            $send($bad)->assertOk()->assertJsonPath('results.0.status', 'rejected');
+        }
+        $this->assertDatabaseCount('pos_transactions', 0);
+        $this->assertDatabaseCount('pos_payments', 0);
+        $this->assertDatabaseCount('pos_print_jobs', 0);
         $first=$send($event)->assertOk()->json('results.0');
         self::assertSame('projected',$first['status'],json_encode($first));
         $send($event)->assertOk()->assertJsonPath('duplicate_count',1)->assertJsonPath('results.0',$first);
         $this->assertDatabaseHas('pos_transaction_items',['transaction_id'=>$first['transaction_id'],
             'promotion_discount'=>10,'subtotal'=>90,'quantity'=>2]);
-        $this->assertDatabaseHas('pos_payments',['transaction_id'=>$first['transaction_id'],'amount'=>90]);
+        $this->assertDatabaseHas('pos_payments',['transaction_id'=>$first['transaction_id'],'amount'=>$amount]);
+        $this->assertDatabaseHas('pos_transactions',['id'=>$first['transaction_id'],'tax_amount'=>$tax,
+            'total_amount'=>$amount,'subtotal'=>$base]);
         $wrong=$event;
         $wrong['scope']['branch_id']=(string)$otherBranch;
         $send($wrong)->assertForbidden();
-        foreach (['price','percent','product_id','cash_lease','valid_before_ms','cash_proof','time','quantity','discount'] as $key) {
+        foreach (['price','percent','product_id','cash_lease','valid_before_ms','cash_proof','tax','exemption','basis','time','quantity','discount'] as $key) {
             $bad=$event;
             $bad['event_id']=$bad['idempotency_key']='tampered-offer-'.$key;
             $bad['payload']['sale']['offline_uuid']=(string)Str::uuid();
             if ($key==='price') $bad['payload']['sale']['items'][0]['unit_price']=45;
+            elseif ($key==='tax') $bad['payload']['sale']['totals']['tax_amount']=99;
+            elseif ($key==='exemption') $bad['payload']['sale']['items'][0]['is_tax_exempt']=!$exempt;
+            elseif ($key==='basis') $bad['payload']['sale']['counter_offer']['cash_tax']['basis']=1;
             elseif ($key==='time') $bad['occurred_at']=now()->toIso8601String();
             elseif ($key==='quantity') $bad['payload']['sale']['items'][0]['quantity']=3;
             elseif ($key==='discount') $bad['payload']['sale']['discount_value']=5;

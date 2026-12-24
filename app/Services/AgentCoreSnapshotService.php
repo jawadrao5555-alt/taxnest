@@ -130,7 +130,7 @@ class AgentCoreSnapshotService
                 $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), $quotedAt
             );
             if ($offers && $journal !== null && !$company->inventory_enabled && Schema::hasColumn('pos_transaction_items', 'promotion_snapshot')) {
-                $offers = CounterOfferPrice::issue($offers, $scope, $lease, $rows['pos_products'], $payload['recipes']);
+                $offers = CounterOfferPrice::issue($company, $offers, $scope, $lease, $rows['pos_products'], $payload['recipes']);
             }
             if ($offers) $payload['catalog']['counter_offers'] = $offers;
             // Optional empty maps must be absent. PHP serializes [] as a list,

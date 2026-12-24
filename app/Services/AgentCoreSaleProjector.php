@@ -62,6 +62,14 @@ class AgentCoreSaleProjector
         if (!in_array($sale['payment_method'] ?? null, ['cash', 'card'], true) || empty($sale['offline_uuid'])) {
             throw ValidationException::withMessages(['payload.sale' => ['Unsupported payment or missing offline_uuid.']]);
         }
+        // A counter sale lease authorizes neither Rider dispatch nor collection.
+        // Do not let an immediate replay acquire those effects in storeInvoice.
+        foreach (['rider_id', 'rider_assignment_revision', 'rider_settlement_id', 'rider_collection_amount',
+                  'rider_partial_paid', 'delivery_credit_amount', 'delivery_status', 'assignment_ticket'] as $field) {
+            if (isset($sale[$field])) {
+                throw ValidationException::withMessages(['payload.sale' => ['Reconcile the original rider assignment and payment separately.']]);
+            }
+        }
         // A Local/PRA change while offline requires reconciliation. Replaying
         // facts can never select or disable the company's reporting channel.
         if (array_key_exists('counter_reporting', $sale)

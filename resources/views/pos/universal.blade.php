@@ -7024,7 +7024,7 @@ function restaurantPos() {
             if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) return false;
             const offerLine = (payload.items || []).find(item => item.promotion_quote);
             if (offerLine && (!localFirst || method !== 'cash' || payload.items.length !== 1 ||
-                !offerLine.is_tax_exempt || offerLine.item_discount_value || this.discountAmount || this.taxAmount ||
+                offerLine.item_discount_value || this.discountAmount || (offerLine.is_tax_exempt && this.taxAmount) ||
                 !Number.isInteger(this.effectiveSubtotal) || this.effectiveSubtotal <= 0)) {
                 this.showToast(this.promotionOnlineMessage, 'error'); return false;
             }
@@ -7073,7 +7073,7 @@ function restaurantPos() {
                 totals: {
                     subtotal: this.r2(this.effectiveSubtotal),
                     discount_amount: this.r2(this.discountAmount),
-                    tax_amount: this.r2(this.taxAmount),
+                    tax_amount: offerLine && !this.taxInclusive ? Math.round(this.taxAmount) : this.r2(this.taxAmount),
                     total_amount: Math.round(savedTotal || 0),
                     tax_inclusive: !!this.taxInclusive,
                 },

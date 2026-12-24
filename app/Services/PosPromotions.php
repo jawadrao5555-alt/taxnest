@@ -105,7 +105,7 @@ class PosPromotions
     {
         if ($signedHistory) return $rows;
         if ($offer = $request->attributes->get('counter_verified_offer')) {
-            if ($held || count($rows) !== 1 || empty($rows[0]['isExempt']) || ($rows[0]['type'] ?? '') !== 'product'
+            if ($held || count($rows) !== 1 || !isset($rows[0]['isExempt']) || (bool)$rows[0]['isExempt'] !== !isset($offer['cash_tax']) || ($rows[0]['type'] ?? '') !== 'product'
                 || (int)$rows[0]['item_id'] !== $offer['product_id'] || (float)$rows[0]['price'] !== (float)$offer['unit_price']
                 || !empty($rows[0]['item_discount_amount'])) self::stale();
             $rows[0]['lineTotal'] = $offer['net'];

@@ -6,7 +6,7 @@ const {createSaleAcceptance}=require('../../pra-agent/src/local-core/sale-accept
 const {counterAdmission}=require('../../pra-agent/src/local-core/counter-admission');
 async function run(){
     const input=require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
-    const {lease,now}=JSON.parse((await input.next()).value);
+    const {lease,now,exempt,mode,tax,amount}=JSON.parse((await input.next()).value);
     const {scope}=lease;
     Date.now=()=>now;
     const dataDir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'offer-replay-'));
@@ -25,10 +25,16 @@ async function run(){
         const accept=createSaleAcceptance({storeProvider:()=>domain.eventStore,leaseProvider:()=>lease,
             scopeProvider:()=>scope,isAuthorized:context=>context===lease});
         const command={scope,offline_uuid:crypto.randomUUID(),payment_method:'cash',pra_reporting_enabled:false,
-            local_first:true,business_date:day,discount_value:0,discount_type:'amount',cash_received:90,
+            local_first:true,business_date:day,discount_value:0,discount_type:'amount',cash_received:amount,
             cash_offer:{id:quote.id,version:quote.version,percent:10},
-            items:[{type:'product',item_id:quote.product_id,quantity:2,unit_price:50,is_tax_exempt:true,name:'Water',line_total:90}],
-            totals:{total_amount:90,subtotal:90,tax_amount:0,discount_amount:0}};
+            items:[{type:'product',item_id:quote.product_id,quantity:2,unit_price:50,is_tax_exempt:exempt,name:'Water',line_total:90}],
+            totals:{total_amount:amount,subtotal:90,tax_amount:tax,tax_inclusive:mode!=="exclusive",discount_amount:0}};
+        assert.equal(accept(lease,{...command,items:[{...command.items[0],is_tax_exempt:!exempt}]},true).ok,false);
+        assert.equal(accept(lease,{...command,totals:{...command.totals,tax_amount:99}},true).ok,false);
+        for (const key of ['rider_id','delivery_credit_amount','rider_collection_amount','assignment_ticket']) {
+            assert.equal(accept(lease,{...command,[key]:1},true).error,'unsupported_sale');
+        }
+        assert.equal(domain.eventStore.pending(100).length,0);
         const first=accept(lease,command,true);
         assert.equal(first.status,'accepted_local',first.error);
         domain.close();

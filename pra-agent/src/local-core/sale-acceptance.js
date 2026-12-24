@@ -65,6 +65,8 @@ function createSaleAcceptance(options) {
             if (!['cash', 'card'].includes(command.payment_method) || command.provisional ||
                 command.inventory_enabled || (!command.pra_reporting_enabled && !(admittedCash && command.pra_reporting_enabled === false && command.payment_method === 'cash')) || command.order_type || command.customer_credit ||
                 command.incoming_order_id || command.recalled_order_id || command.table_id ||
+                ['rider_id','rider_assignment_revision','rider_settlement_id','rider_collection_amount',
+                    'rider_partial_paid','delivery_credit_amount','delivery_status','assignment_ticket'].some(k=>command[k]!=null) ||
                 command.online_payment_confirmed) {
                 fail('unsupported_sale', 'sale is outside the Local Core immediate-sale slice');
             }
@@ -80,14 +82,14 @@ function createSaleAcceptance(options) {
                 const stale = () => fail('offer_refresh_required', 'Check the original offer before payment.');
                 const product = command.items[0];
                 if (!admittedCash || command.payment_method!=='cash' || command.items.length!==1 ||
-                    !product || product.type!=='product' || product._manual || product.is_tax_exempt!==true ||
+                    !product || product.type!=='product' || product._manual || typeof product.is_tax_exempt!=='boolean' ||
                     product.item_discount_value || command.discount_value || !lease || !sameScope(scope,lease.scope) ||
                     !lease.token || !lease.allowed_actions?.includes('order.settle') || !(Date.parse(lease.expires_at)>now)) stale();
                 // Lost replies recover the original grant, even after catalog refresh.
                 quote = existing ? existing.payload.sale.counter_offer :
                     fence?.cashOffers?.find(q=>String(q.product_id)===String(product.item_id));
                 if (!quote || !/^[a-f0-9]{64}$/.test(quote.cash_proof) ||
-                    String(product.item_id)!==String(quote.product_id) ||
+                    String(product.item_id)!==String(quote.product_id) || product.is_tax_exempt!==!quote.cash_tax ||
                     quote.version!==command.cash_offer.version || quote.id!==command.cash_offer.id ||
                     Number(quote.percent)!==command.cash_offer.percent || !(quote.percent>0 && quote.percent<100) ||
                     Number(product.unit_price)!==Number(quote.unit_price) || !Number.isSafeInteger(quote.valid_from_ms) ||
@@ -131,7 +133,21 @@ function createSaleAcceptance(options) {
             }
             const idHash = crypto.createHash('sha256').update(command.offline_uuid).digest('hex').slice(0, 32);
             const id = 'sale-' + idHash;
-            if (quote && (discountAmount || taxAmount || totalAmount!==subtotal)) fail('totals_mismatch','Offer totals changed.');
+            if (quote) {
+                const terms = quote.cash_tax;
+                const inclusive = !!terms && terms.mode !== 'exclusive';
+                if (terms && (!['exclusive','inclusive','inclusive_card_save'].includes(terms.mode) ||
+                    !Number.isSafeInteger(terms.basis) || terms.basis<1 || terms.basis>10000 ||
+                    !Number.isSafeInteger(subtotal*100*terms.basis) || totals.tax_inclusive!==inclusive)) {
+                    fail('offer_refresh_required','Check cash tax settings.');
+                }
+                const tax = !terms ? 0 : inclusive
+                    ? Math.round(subtotal*100*terms.basis/(10000+terms.basis))/100
+                    : Math.round(subtotal*terms.basis/10000);
+                if (discountAmount || taxAmount!==tax || totalAmount!==subtotal+(inclusive?0:tax)) {
+                    fail('totals_mismatch','Offer totals changed.');
+                }
+            }
             const sale = {
                 ...(quote ? {counter_offer:quote} : {}),
                 ...(admittedCash ? { counter_reporting: command.pra_reporting_enabled } : {}),

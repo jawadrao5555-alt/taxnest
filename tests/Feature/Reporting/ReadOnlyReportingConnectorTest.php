@@ -139,6 +139,72 @@ class ReadOnlyReportingConnectorTest extends TestCase
         return $this->withToken($token)->postJson('/api/reporting/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => $args]]);
     }
 
+    public function test_healthcare_evidence_requires_a_matching_vertical_even_for_retained_same_company_rows(): void
+    {
+        [, $tokens] = $this->connection();
+        Schema::table('companies', fn (Blueprint $t) => $t->string('erps_vertical')->nullable());
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id();
+            $t->integer('company_id');
+        });
+        DB::table('branches')->insert([['company_id' => 1], ['company_id' => 2]]);
+        Schema::create('health_bills', function (Blueprint $t) {
+            $t->id();
+            $t->integer('company_id');
+            $t->integer('branch_id');
+            $t->dateTime('created_at');
+        });
+        Schema::create('health_payments', function (Blueprint $t) {
+            $t->id();
+            $t->integer('company_id');
+            $t->integer('health_bill_id');
+        });
+        DB::table('health_bills')->insert(['company_id' => 1, 'branch_id' => 1, 'created_at' => '2026-10-13 12:00:00']);
+        DB::table('health_payments')->insert(['company_id' => 1, 'health_bill_id' => 1]);
+        $call = fn ($op, $args) => $this->toolCall($tokens['access_token'], $op, $args)->assertOk();
+        $source = $this->period() + ['source' => 'health.billing', 'branch_id' => 1];
+        $bill = ['company_name' => 'Pizza Master Test', 'bill_id' => 1];
+
+        foreach (['health', null, '', 'school', 'future'] as $vertical) {
+            DB::table('companies')->where('id', 1)->update(['product_type' => 'erps', 'erps_vertical' => $vertical]);
+            $denied = in_array($vertical, ['school', 'future'], true);
+            foreach (['get_diagnostic_source_evidence', 'export_diagnostic_source_evidence'] as $tool) {
+                $response = $call($tool, $source)->assertJsonPath('result.isError', $denied);
+                if (! $denied) {
+                    $response->assertJsonPath('result.structuredContent.rows.0.id', 1);
+                }
+            }
+            $response = $call('get_diagnostic_bill_evidence', $bill)->assertJsonPath('result.isError', $denied);
+            if (! $denied) {
+                $response->assertJsonPath('result.structuredContent.sources.payments.rows.0.id', 1);
+            }
+            $call('get_diagnostic_source_evidence', array_replace($source, ['branch_id' => 2]))
+                ->assertJsonPath('result.isError', true);
+            $call('get_diagnostic_source_evidence', $this->period() + ['source' => 'health.platform_audit'])
+                ->assertJsonPath('result.isError', false);
+        }
+    }
+
+    public function test_school_source_is_available_only_for_the_education_pilot(): void
+    {
+        [, $tokens] = $this->connection();
+        Schema::table('companies', fn (Blueprint $t) => $t->string('business_category')->nullable());
+        Schema::create('school_fee_accounts', function (Blueprint $t) {
+            $t->id();
+            $t->integer('company_id');
+            $t->dateTime('created_at');
+        });
+        DB::table('school_fee_accounts')->insert(['company_id' => 1, 'created_at' => '2026-10-13 12:00:00']);
+        foreach (['retail', 'education'] as $category) {
+            DB::table('companies')->where('id', 1)->update(['product_type' => 'fbrpos', 'business_category' => $category]);
+            $response = $this->toolCall($tokens['access_token'], 'get_diagnostic_source_evidence',
+                $this->period() + ['source' => 'fbrpos.school.accounts'])->assertJsonPath('result.isError', $category === 'retail');
+            if ($category === 'education') {
+                $response->assertJsonPath('result.structuredContent.rows.0.id', 1);
+            }
+        }
+    }
+
     public function test_incident_tool_is_scoped_redacted_audited_and_read_only(): void
     {
         Schema::create('pos_print_evidence', function (Blueprint $t) {

@@ -46,8 +46,29 @@ class PosController extends Controller
         if (!$user || !$user->is_active) {
             return response()->json(['success' => false], 401);
         }
-        $branch = app(\App\Services\BranchContextService::class)->stampBranchId();
-        if (!$branch) return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
+        $context = app(\App\Services\BranchContextService::class);
+        $selection = session(\App\Services\BranchContextService::SESSION_KEY);
+        $primary = $request->header('X-NestPOS-Head-Office') === '1'
+            && $request->header('X-NestPOS-Counter-Resume') === '1'
+            && $request->header('X-NestPOS-Device-Uid', '') !== '';
+        // A new-row fallback is not authority for a disconnected writer.
+        // Validate the original selection even if context auto-selects another outlet.
+        $enrolling = $request->header('X-NestPOS-Device-Uid', '') !== '';
+        $branch = $enrolling ? $context->getActiveBranchId() : $context->stampBranchId();
+        if ($enrolling && ($branch < 0 || ($selection !== null && (string) $selection !== (string) $branch))) {
+            return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
+        }
+        $shared = $enrolling && $request->hasHeader('X-NestPOS-Shared-Counter');
+        if ($request->hasHeader('X-NestPOS-Check-Shared') && !$shared) {
+            return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
+        }
+        if (!$branch) {
+            if ((!$primary && !$shared) || $selection !== null) {
+                return response()->json(['success' => false, 'error' => 'branch_unavailable'], 422);
+            }
+            // The lease issuer must independently prove zero recorded branches.
+            $branch = 0;
+        }
         $response = [
             'success' => true,
             'immediate_sale_allowed' => $user->isPosAdmin() || $user->isPosCashier(),
@@ -59,14 +80,41 @@ class PosController extends Controller
         // issued solely for an authenticated active user and a registered
         // company device; renderer-provided scope is never trusted.
         $deviceUid = (string) $request->header('X-NestPOS-Device-Uid', '');
+        if ($shared) {
+            try {
+                $grant = $leases->sharedRestaurant(Company::findOrFail($response['company_id']), $user,
+                    (int) $branch, $deviceUid, (string) $request->header('X-NestPOS-Shared-Counter'),
+                    $request->header('X-NestPOS-Check-Shared') ?? $request->header('X-NestPOS-Renew'),
+                    $request->hasHeader('X-NestPOS-Check-Shared'));
+                return response()->json($response + $grant)->header('Cache-Control', 'no-store');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
+            }
+        }
         if ($deviceUid !== '') {
             try {
+                $company = Company::query()->findOrFail((int) app('currentCompanyId'));
+                if ($request->hasHeader('X-NestPOS-Renew')) {
+                    $id = (string) $request->header('X-NestPOS-Renew');
+                    $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branch,
+                        'device_id' => $deviceUid, 'user_id' => (string) $user->id];
+                    if (!$primary || !\App\Http\Middleware\DesktopCounterSession::matchesEnrollment(
+                        $request, $scope, $id, (string) $request->header('X-NestPOS-Renew-Proof')
+                    )) return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
+                    $leases->assertRenewable($company, $user, (int) $branch, $deviceUid, $id);
+                    $response['renewed_from'] = $id;
+                }
                 $response['lease'] = $leases->issue(
-                    Company::query()->findOrFail((int) app('currentCompanyId')),
+                    $company,
                     $user,
                     (int) $branch,
                     $deviceUid
                 );
+                if ($request->header('X-NestPOS-Counter-Resume') === '1') {
+                    $response['desktop_resume'] = \App\Http\Middleware\DesktopCounterSession::enroll(
+                        $request, $response['lease']['scope']
+                    );
+                }
             } catch (\Illuminate\Validation\ValidationException $e) {
                 return response()->json(['success' => false, 'error' => 'scope_lease_denied'], 403);
             }
@@ -357,9 +405,11 @@ class PosController extends Controller
 
         if ($request->isMethod('post')) {
             $request->validate(array_merge(\App\Support\PosReceiptOptions::rules(), [
+                'print_section' => 'sometimes|required|in:designer,printer,delivery',
                 'rp_footer_text' => 'nullable|string|max:150',
                 'lp_footer_text' => 'nullable|string|max:150',
                 'rp_printer_size' => 'nullable|in:80mm,58mm',
+                'rp_kot_paper' => 'sometimes|required|in:58mm,80mm',
                 'rp_logo_style' => 'nullable|in:side,center',
                 'rp_receipt_theme' => 'nullable|in:' . implode(',', \App\Support\PosReceiptThemes::keys()),
                 'rp_kot_theme' => 'nullable|in:' . implode(',', \App\Support\PosKotThemes::keys()),
@@ -389,6 +439,25 @@ class PosController extends Controller
             ]), [
                 'rp_delivery_receipt_on_assign.required' => __('pos.delivery_receipt_default_invalid'),
             ]);
+            // The operational forms are independent of both display streams.
+            $section = $request->input('print_section');
+            if (in_array($section, ['printer', 'delivery'], true)) {
+                $printer = $section === 'printer';
+                $field = $printer ? 'rp_dinein_autoprint' : 'rp_delivery_receipt_on_assign';
+                $column = $printer ? 'print_on_pay_dinein' : 'delivery_receipt_print_on_assign';
+                $request->validate([$field => 'required|boolean']);
+                abort_unless(!$printer || $company->restaurant_mode, 403);
+                abort_unless(\Illuminate\Support\Facades\Schema::hasColumn('companies', $column), 422);
+                $company->setAttribute($column, $request->boolean($field));
+                $company->save();
+                return redirect()->route($printer ? 'pos.printer-settings' : 'pos.receipt-settings',
+                    $printer ? [] : ['section' => 'delivery'])->with('success', __('pos.receipt_display_settings_saved'));
+            }
+            if ($section === 'designer') {
+                abort_if($request->hasAny(['rp_dinein_autoprint', 'rp_delivery_receipt_present',
+                    'rp_delivery_receipt_on_assign', 'rider_bill_preview_present']), 422);
+            }
+
             // Stale-form guard, per display set (Task 1377 — owner 21 Aug 2026).
             // Each block below is a WHOLESALE rewrite driven by checkbox presence,
             // so a POST from an outdated copy of this page (the service worker used
@@ -404,7 +473,7 @@ class PosController extends Controller
             // A scoped optional-layout save must not materialize legacy global defaults.
             // This also makes an empty/stale settings POST a true no-op.
             $scopedKeys=['receipt_options_local','receipt_options_pra'];
-            if (array_diff(array_keys($request->except('_token')), $scopedKeys) === []) {
+            if (array_diff(array_keys($request->except(['_token', 'print_section'])), $scopedKeys) === []) {
                 if ($request->hasAny($scopedKeys)) {
                     $company->mergeJsonColumn('invoice_display_prefs', fn ($prefs) => \App\Support\PosReceiptOptions::merge($prefs, $request));
                 }
@@ -668,6 +737,39 @@ class PosController extends Controller
                 $companyUpdates['local_number_style'] = $request->input('rp_local_number_style');
             }
             // One locked UPDATE: fresh-row prefs merge + the scalar columns above.
+            if ($section === 'designer') {
+                // Preserve absent defaults and unknown preferences. Only submitted groups are dirty.
+                $mutatePrefs = static function (array $prefs) use ($request, $mutatePrefs): array {
+                    $updated = $mutatePrefs($prefs);
+                    $style = $prefs['pos_style'] ?? [];
+                    $keys = [];
+                    if ($request->has('rp_receipt_theme')) $keys = ['bold', 'logo'];
+                    if ($request->has('rp_pos_style_present')) {
+                        $keys = array_merge($keys, ['show_logo', 'logo_finals_only', 'show_menu_qr', 'pdf_paper']);
+                    }
+                    foreach (['item_text', 'font_family'] as $key) {
+                        if ($request->has('rp_'.$key)) $keys[] = $key;
+                    }
+                    if ($request->has('rp_typography_present')) $keys[] = 'wide_names';
+                    if ($keys) {
+                        $updated['pos_style'] = array_replace($style, array_intersect_key($updated['pos_style'], array_flip($keys)));
+                    } elseif (array_key_exists('pos_style', $prefs)) {
+                        $updated['pos_style'] = $prefs['pos_style'];
+                    } else {
+                        unset($updated['pos_style']);
+                    }
+                    return $updated;
+                };
+            }
+            if ($request->has('rp_kot_paper')) {
+                $applyPreferences = $mutatePrefs;
+                $mutatePrefs = static function ($prefs) use ($applyPreferences, $request) {
+                    $updated = $applyPreferences($prefs);
+                    $updated['kot_paper'] = $request->input('rp_kot_paper');
+                    return $updated;
+                };
+            }
+            if (!$request->filled('rp_printer_size')) unset($companyUpdates['receipt_printer_size']);
             $company->mergeJsonColumn('invoice_display_prefs', $mutatePrefs, $companyUpdates);
             return redirect()->route('pos.receipt-settings')->with('success', __('pos.receipt_display_settings_saved'));
         }
@@ -851,11 +953,25 @@ class PosController extends Controller
         $jobs = \App\Services\KotPrintService::actionRequiredJobs($company);
         $ms = (hrtime(true) - $started) / 1e6;
 
+        $status = \App\Services\KotPrintService::statusJobs($company, $request->integer('page', 1), $meta);
+        $open = collect($status)->where('received', false)->pluck('id');
+
         return response()->json([
-            'jobs' => $jobs,
-            'status_jobs' => \App\Services\KotPrintService::statusJobs($company),
+            'jobs' => collect($jobs)->whereIn('id', $open)->values()->all(),
+            'status_jobs' => $status, 'status_meta' => $meta,
             'failover_ms' => round($ms, 3),
         ]);
+    }
+
+    public function confirmKotSlip(Request $request)
+    {
+        $data = $request->validate([
+            'job_id' => 'required|integer|min:1', 'fingerprint' => 'required|string|size:64',
+            'slip_received' => 'required|accepted',
+        ]);
+        \App\Services\KotSlipReceipt::confirm((int) app('currentCompanyId'), (int) $data['job_id'], $data['fingerprint']);
+
+        return response()->json(['received' => true]);
     }
 
     /**
@@ -3581,9 +3697,11 @@ class PosController extends Controller
             ($item['type'] ?? 'product') === 'product'
             && \App\Services\RecipeInventoryService::itemUsesRecipe($companyId, $item)
         ));
-        $recipeBranchId = $request->filled('offline_branch_id')
+        $officeSale = $request->attributes->has('agent_core_sale_branch_id')
+            && $request->attributes->get('agent_core_sale_branch_id') === null;
+        $recipeBranchId = $officeSale ? null : ($request->filled('offline_branch_id')
             ? (int) $request->input('offline_branch_id')
-            : app(\App\Services\BranchContextService::class)->stampBranchId();
+            : app(\App\Services\BranchContextService::class)->stampBranchId());
         $recipeStockErrors = $agentCoreInventorySale ? [] : \App\Services\RecipeInventoryService::stockErrors($companyId, $recipeItemsForStock, $recipeBranchId);
         if ($recipeStockErrors) {
             return response()->json([
@@ -3675,6 +3793,13 @@ class PosController extends Controller
             $totalAmount = (float) $frozenTotals['total_amount'];
             $headerSubtotal = (float) $frozenTotals['subtotal'];
             $taxInclusive = $taxInclusiveColumnExists && (bool) ($frozenTotals['tax_inclusive'] ?? false);
+            // A signed inclusive restaurant hold freezes menu gross. The
+            // transaction header stores net just like PosTaxMath. Use the
+            // original tax, never today's tax rate or a second deduction.
+            if ($taxInclusive && isset($agentCoreInventorySale['order_id'])
+                && ($agentCoreInventorySale['payment_method'] ?? null) === 'cash') {
+                $headerSubtotal = round($headerSubtotal - $taxAmount, 2);
+            }
         }
         $taxInclusiveFields = $taxInclusiveColumnExists ? ['tax_inclusive' => $taxInclusive] : [];
         if ($menuRateColumnExists) {
@@ -3926,6 +4051,9 @@ class PosController extends Controller
         DB::beginTransaction();
         try {
             $lockedPromotionCompany = Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+            if ($officeSale) {
+                \App\Services\AgentCoreHeadOffice::assertEligible($lockedPromotionCompany, auth('pos')->user());
+            }
             $quotaContext = \App\Services\ProspectiveQuotaGuard::context((int)$companyId, false);
             if ($offlineUuidColumnExists && ($replay = $this->findSaleReplay($request, (int) $companyId, $offlineUuid, true))) {
                 DB::commit();
@@ -4049,7 +4177,7 @@ class PosController extends Controller
                     // Task 1347: stampBranchId() (not the raw currentBranchId binding)
                     // — the owner's company-wide view binds NULL, and a live bill must
                     // still land on a real branch. Offline replay keeps its own branch.
-                    'branch_id' => $offlineBranchId ?: app(\App\Services\BranchContextService::class)->stampBranchId(),
+                    'branch_id' => $officeSale ? null : ($offlineBranchId ?: app(\App\Services\BranchContextService::class)->stampBranchId()),
                     'terminal_id' => $terminalId,
                     'invoice_number' => $invoiceNumber,
                     'invoice_mode' => $invoiceMode,
@@ -4232,7 +4360,8 @@ class PosController extends Controller
             if ($agentCoreInventorySale) {
                 \App\Services\InventoryService::projectCanonicalSale(
                     (int) $companyId,
-                    (int) ($transaction->branch_id ?? $recipeBranchId),
+                    // The wire sentinel "0" is never a business row or FK.
+                    $officeSale ? null : (int) ($transaction->branch_id ?? $recipeBranchId),
                     $agentCoreInventorySale,
                     (int) $transaction->id,
                     $invoiceNumber,
@@ -5607,7 +5736,10 @@ class PosController extends Controller
                 ->orderBy('id', 'desc')
                 ->when($request->filled('delivery_before'), fn ($q) => $q->where('id', '<', $request->integer('delivery_before')))
                 ->limit(51)
-                ->get(['id', 'invoice_number', 'customer_name', 'customer_phone', 'order_type', 'delivery_address', 'total_amount', 'payment_method', 'created_at', 'rider_id', 'rider_settlement_id', 'delivery_status',
+                ->get(['id', 'company_id', 'status',
+                    ...array_values(array_filter(['branch_id', 'is_archived', 'invoice_mode', 'pra_status', 'pra_invoice_number'],
+                        fn ($col) => \Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', $col))),
+                    'invoice_number', 'customer_name', 'customer_phone', 'order_type', 'delivery_address', 'total_amount', 'payment_method', 'created_at', 'rider_id', 'rider_settlement_id', 'delivery_status',
                     ...($hasAssignmentRevision ? ['rider_assignment_revision'] : []),
                     ...(\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'delivery_credit_amount') ? ['delivery_credit_amount'] : []),
                        ...(\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'has_delivery_items') ? ['has_delivery_items', 'rider_collection_amount'] : []),
@@ -5771,6 +5903,8 @@ class PosController extends Controller
             return [
                 'id'               => $b->id,
                 'is_final'         => true,
+                'assignment_ticket' => $hasAssignmentRevision && $hasBizDate
+                    ? \App\Services\PosRiderAssignmentTicket::issue($b, $bizToday) : null,
                 'dashboard_unassigned' => $alertIds === null ? null : isset($alertIds[$b->id]),
                 'delivery_due_cents' => $b->payment_method === 'cash' && !$b->rider_settlement_id
                     ? (int) round(100 * \App\Models\PosRider::remainingAmount($b)) : 0,
@@ -5884,6 +6018,10 @@ class PosController extends Controller
                 })
                 ->values()
                 ->all();
+        }
+
+        if (!$canAssignRider) {
+            $finalData = $finalData->map(fn ($row) => array_diff_key($row, ['assignment_ticket' => true]));
         }
 
         return response()->json([
@@ -7555,7 +7693,7 @@ class PosController extends Controller
                 // (Task 647): exempt_internal is excluded regardless of mode.
                 ->tap(fn ($q) => PosTransaction::applyStreamTab($q, 'local'))
                 ->when($cashierFilter && $cashierFilter !== 'all', fn ($q) => $q->where('created_by', $cashierFilter))
-                ->with('creator')
+                ->with(['creator' => static fn ($creator) => $creator->select('id', 'name')->where('company_id', $companyId)])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->paginate(50)
@@ -7754,7 +7892,7 @@ class PosController extends Controller
             ->when($to !== null, fn ($q) => $q->where('business_date', '<=', $to))
             ->tap(fn ($q) => $this->applyReportFilters($q, $tab, null, $user))
             ->when($cashier !== 'all', fn ($q) => $q->where('created_by', $cashier))
-            ->with('creator');
+            ->with(['creator' => static fn ($creator) => $creator->select('id', 'name')->where('company_id', $companyId)]);
 
         $upper = (clone $query)->max('id');
         return $query->where('id', '<=', $upper ?? 0)
@@ -14368,6 +14506,18 @@ class PosController extends Controller
         $dcBranchId = $this->dayCloseBranchId();
         $dcBranchName = $this->dayCloseBranchName($dcBranchId);
         $dcAllBranches = $this->dayCloseAllBranchesView();
+        // Capture before reading any totals. A bill arriving during rendering
+        // must trigger a refresh too.
+        $writerDay = $dcAllBranches ? null : app(\App\Services\PosCounterWriterDay::class)
+            ->status($companyId, $dcBranchId, $date);
+        $counterPreview = $dcAllBranches ? null : app(\App\Services\PosOfflineCloseCutoff::class)
+            ->invoicePreview($companyId, $dcBranchId, $date, (int) $dayCloseUser?->id);
+        if ($counterPreview && $request->hasSession()) {
+            $request->session()->put('pos_counter_review', [
+                'scope' => [$companyId, $dcBranchId, $date, (int) $dayCloseUser?->id],
+                'revision' => $counterPreview,
+            ]);
+        }
 
         $existingReport = PosDayCloseReport::where('company_id', $companyId)
             ->forBranch($dcBranchId)
@@ -14824,7 +14974,7 @@ class PosController extends Controller
              return view('pos.day-close-summary', compact('company', 'date', 'stats', 'existingReport', 'streamSplit', 'showLocalStream', 'dcIso', 'dcBranchName', 'dcAllBranches', 'counterCashTotals', 'summary'));
          }
 
-         return view('pos.day-close', compact('dayClosePresentation', 'parkedBills', 'company', 'date', 'stats', 'existingReport', 'cashierBreakdown', 'terminalBreakdown', 'previousReports', 'transactions', 'localWash', 'washBills', 'analytics', 'riderFigures', 'dayOpening', 'openOrders', 'occupiedTables', 'openHeld', 'unclosedPriorDays', 'streamSplit', 'showLocalStream', 'pendingDeliveries', 'dcBlockersAllClearable', 'dcReturnDetail', 'dcReturnParents', 'dcIso', 'dcBranchName', 'dcAllBranches', 'dayOpeningTotal', 'counterCash', 'counterCashTotals', 'counterCashLive', 'hotelOccupancy'));
+         return view('pos.day-close', compact('counterPreview', 'writerDay', 'dayClosePresentation', 'parkedBills', 'company', 'date', 'stats', 'existingReport', 'cashierBreakdown', 'terminalBreakdown', 'previousReports', 'transactions', 'localWash', 'washBills', 'analytics', 'riderFigures', 'dayOpening', 'openOrders', 'occupiedTables', 'openHeld', 'unclosedPriorDays', 'streamSplit', 'showLocalStream', 'pendingDeliveries', 'dcBlockersAllClearable', 'dcReturnDetail', 'dcReturnParents', 'dcIso', 'dcBranchName', 'dcAllBranches', 'dayOpeningTotal', 'counterCash', 'counterCashTotals', 'counterCashLive', 'hotelOccupancy'));
     }
 
      /**
@@ -15337,6 +15487,30 @@ class PosController extends Controller
         }
         $dcBranchId = $this->dayCloseBranchId();
 
+        if ($request->has('writer_action')) {
+            $request->validate(['date' => 'required|date_format:Y-m-d', 'writer_action' => 'required|in:request,cancel,review',
+                'writer_version' => 'required|string|size:64']);
+            abort_unless($user && (int) $user->company_id === (int) $companyId, 403);
+            if ($request->input('writer_action') === 'review') {
+                abort_unless($user->role === 'company_admin' && $user->is_active, 403);
+                $request->validate(['review_key' => 'required|string|size:64', 'unserved' => 'accepted']);
+                $saved = app(\App\Services\PosCounterWriterDay::class)->review(
+                    $companyId, $dcBranchId, $date, $user->id, $request->input('writer_version'), $request->input('review_key')
+                );
+                if (!$saved) return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
+                return back()->with('success', 'Review recorded. Sync the original till. Unresolved stock, cash or printing still blocks closure.');
+            }
+            $changed = app(\App\Services\PosCounterWriterDay::class)->request(
+                $companyId, $dcBranchId, $date, $user->id, $request->input('writer_version'), $request->input('writer_action') === 'cancel'
+            );
+            if (!$changed) return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
+            return back()->with('success', 'Counter request updated. Refresh after all counters sync. No report issued.');
+        }
+
+        if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $dcBranchId, $date)) {
+            return back()->with('error', \App\Services\PosOfflineCloseCutoff::PENDING);
+        }
+
         // HARD BLOCK (owner rule 10 Aug 2026): while ANY restaurant order is still
         // open (held/preparing/ready with items), manual day-close must refuse —
         // no "close anyway" escape hatch. Un-finalized orders can never be
@@ -15460,50 +15634,76 @@ class PosController extends Controller
         $allowEmpty = $date < \App\Services\PosBusinessDay::current($companyId)
             && $this->unclosedPriorBusinessDays($companyId, null, false, $dcBranchId)->contains($date);
 
-        // THE ONE-CLICK CLEAR runs here — deliberately last. Validation, the
-        // cashier/override authority checks and the "already closed" check are
-        // all behind us, so this is the last point where the close can still be
-        // refused for a reason that has nothing to do with the blockers.
-        if ($wantsClear) {
-            if (PosDayCloseReport::where('company_id', $companyId)->forBranch($dcBranchId)->whereDate('report_date', $date)->exists()) {
-                return back()->with('error', __('pos.dayclose_report_exists'));
+        $review = $request->hasSession() ? $request->session()->get('pos_counter_review') : null;
+        if (($review['scope'] ?? null) === [$companyId, $dcBranchId, $date, (int) $user?->id]
+            && $request->input('counter_preview') !== $review['revision']) {
+            return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
+        }
+        if ($request->has('counter_preview')) {
+            $preview = $request->input('counter_preview');
+            if (!is_string($preview) || !hash_equals($preview, (string) app(\App\Services\PosOfflineCloseCutoff::class)
+                ->invoicePreview($companyId, $dcBranchId, $date, (int) $user?->id)) || $preview === '') {
+                return back()->with('error', \App\Services\PosOfflineCloseCutoff::CHANGED);
             }
-            // All-or-nothing: one row that refuses to clear rolls the WHOLE
-            // clear back, so a shop can never end up half-cleared with the day
-            // still open (some orders cancelled, some bills untouched).
-            try {
-                $cleared = DB::transaction(function () use ($companyId, $company, $date, $user, $request, $dcBranchId) {
-                    $c = $this->clearDayCloseBlockers($companyId, $company, $date, $user, $request, $dcBranchId);
-                    if (! $c['ok']) {
-                        throw new \RuntimeException($c['message']);
-                    }
-
-                    return $c;
-                });
-            } catch (\RuntimeException $e) {
-                return back()->withInput()->with('error', $e->getMessage());
-            }
-            $clearedNote = $cleared['note'];
-
-            // The hard blocks keep the last word — if anything still stands
-            // (a race with another counter), the close refuses as always.
-            $openAtClose = $this->openHeldOrdersSummary($companyId, $company);
-            if ($openAtClose->count > 0) {
-                return back()->with('error', __('pos.dayclose_blocked_open_orders', [
-                    'count' => $openAtClose->count,
-                    'tables' => $openAtClose->tableNumbers !== '' ? ' (' . __('pos.dc_open_tables_list', ['tables' => $openAtClose->tableNumbers]) . ')' : '',
-                ]));
-            }
-            $pendingDel = $this->undispatchedDeliverySummary($companyId, $company, $date);
-            if ($pendingDel->count > 0) {
-                return back()->with('error', __('pos.dayclose_blocked_undispatched', ['count' => $pendingDel->count]));
-            }
+            $actionOverride['counter_preview'] = $preview;
         }
 
-        $result = $this->performDayClose($companyId, $date, $user?->id, $request->input('notes'), $cashRecon, $allowEmpty, $actionOverride, $dcBranchId);
+        $finish = fn () => $this->performDayClose(
+            $companyId, $date, $user?->id, $request->input('notes'), $cashRecon, $allowEmpty, $actionOverride, $dcBranchId
+        );
+        if ($wantsClear) {
+            // One user action, one commit. Keep the company lock through
+            // blocker changes, void jobs, final validation and the Z report.
+            // The separate drawer-only action is deliberately outside this path.
+            [$result, $clearedNote] = DB::transaction(function () use (
+                $companyId, $company, $date, $user, $request, $dcBranchId, $finish
+            ) {
+                Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+                $refuse = static function (string $reason): never {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(back()->withInput()->with('error', $reason));
+                };
+                if (PosDayCloseReport::where('company_id', $companyId)->forBranch($dcBranchId)
+                    ->whereDate('report_date', $date)->exists()) {
+                    $refuse(__('pos.dayclose_report_exists'));
+                }
+                $cutoff = app(\App\Services\PosOfflineCloseCutoff::class);
+                if ($cutoff->pending($companyId, $dcBranchId, $date)) $refuse($cutoff::PENDING);
+                if ($request->has('counter_preview') && $request->input('counter_preview') !==
+                    $cutoff->invoicePreview($companyId, $dcBranchId, $date, (int) $user?->id)) {
+                    $refuse($cutoff::CHANGED);
+                }
 
-        // A close that fails AFTER the clear must still say what was cleared —
-        // the shop may never be left guessing which bills we touched.
+                $cleared = $this->clearDayCloseBlockers($companyId, $company, $date, $user, $request, $dcBranchId);
+                if (!$cleared['ok']) $refuse($cleared['message']);
+                $open = $this->openHeldOrdersSummary($companyId, $company);
+                if ($open->count > 0) {
+                    $refuse(__('pos.dayclose_blocked_open_orders', [
+                        'count' => $open->count,
+                        'tables' => $open->tableNumbers !== '' ? ' (' . __('pos.dc_open_tables_list', ['tables' => $open->tableNumbers]) . ')' : '',
+                    ]));
+                }
+                $pending = $this->undispatchedDeliverySummary($companyId, $company, $date);
+                if ($pending->count > 0) {
+                    $refuse(__('pos.dayclose_blocked_undispatched', ['count' => $pending->count]));
+                }
+                $closed = $finish();
+                if ($closed['status'] !== 'created') {
+                    $refuse(match ($closed['status']) {
+                        'exists' => __('pos.dayclose_report_exists'),
+                        'empty' => __('pos.dayclose_no_transactions'),
+                        default => $closed['message'] ?? __('pos.dayclose_no_transactions'),
+                    });
+                }
+                return [$closed, $cleared['note']];
+            });
+        } else {
+            $result = $finish();
+        }
+
+        if (in_array($result['status'], ['pending_counter', 'preview_changed'], true)) {
+            return back()->with('error', trim($result['message'] . ' ' . $clearedNote));
+        }
+
         if ($result['status'] === 'exists') {
             return back()->with('error', trim(__('pos.dayclose_report_exists') . ' ' . $clearedNote));
         }
@@ -15634,6 +15834,10 @@ class PosController extends Controller
             'notes' => 'nullable|string|max:500',
         ]);
 
+        if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $branchId, $date)) {
+            return back()->with('error', \App\Services\PosOfflineCloseCutoff::PENDING);
+        }
+
         // Once the Z-report exists the day is frozen — nothing more to close.
         $alreadyClosed = PosDayCloseReport::where('company_id', $companyId)
             ->forBranch($branchId)
@@ -15725,6 +15929,9 @@ class PosController extends Controller
             \App\Services\PosCounterDrawer::shopReconFromCloses($freshRows),
             false, null, $branchId
         );
+        if (($result['status'] ?? '') === 'pending_counter') {
+            return back()->with('error', $msg . ' ' . $result['message']);
+        }
         if (($result['status'] ?? '') !== 'created') {
             return back()->with('success', $msg);
         }
@@ -16730,6 +16937,7 @@ class PosController extends Controller
         // every later day, never earlier ones). Skipped dates are remembered so
         // re-passes don't double-count and the flash can say WHY they remain.
         $skippedDel = [];
+        $pendingCounters = [];
         // The detector returns at most 30 dates per query — RE-QUERY until the
         // backlog is exhausted so 31+ open days still finish in ONE click
         // ("all" must mean all). oldestFirst: pages must come CHRONOLOGICALLY
@@ -16746,7 +16954,7 @@ class PosController extends Controller
                 // Task 684: undispatched delivery bills freeze THIS day (and,
                 // cumulatively, every later one) — skip it, keep closing the
                 // rest, and log the reason (same authority as the single close).
-                if (isset($skippedDel[$day])) {
+                if (isset($skippedDel[$day]) || isset($pendingCounters[$day])) {
                     continue;
                 }
                 $pendingDel = $this->undispatchedDeliverySummary($companyId, $company, $day);
@@ -16763,6 +16971,10 @@ class PosController extends Controller
                 // a zero-figure Z-report so they finally leave the banner. Safe:
                 // every $day comes from the detector (has real bills).
                 $result = $this->performDayClose($companyId, $day, $user?->id, null, null, true, null, $dcBranchId);
+                if ($result['status'] === 'pending_counter') {
+                    $pendingCounters[$day] = true;
+                    continue;
+                }
                 if ($result['status'] === 'created') {
                     $closed++;
                     $closedThisPass++;
@@ -16800,6 +17012,10 @@ class PosController extends Controller
                 'days' => count($skippedDel),
                 'count' => array_sum($skippedDel),
             ]);
+        }
+
+        if ($pendingCounters) {
+            $msg .= ' ' . \App\Services\PosOfflineCloseCutoff::PENDING;
         }
 
         // Honest "all": if anything is somehow still pending after the capped
@@ -16879,6 +17095,18 @@ class PosController extends Controller
 
         if ($existing) {
             return ['status' => 'exists', 'report' => $existing, 'archived' => 0, 'deleted' => 0, 'report_number' => $existing->report_number];
+        }
+
+        if (app(\App\Services\PosOfflineCloseCutoff::class)->pending($companyId, $branchId, $date)) {
+            return ['status' => 'pending_counter', 'message' => \App\Services\PosOfflineCloseCutoff::PENDING];
+        }
+        if (app(\App\Services\PosCounterWriterDay::class)->status($companyId, $branchId, $date)['waiting'] ?? 0) {
+            return ['status' => 'pending_counter', 'message' => \App\Services\PosCounterWriterDay::WAIT];
+        }
+
+        if (isset($actionOverride['counter_preview']) && $actionOverride['counter_preview'] !==
+            app(\App\Services\PosOfflineCloseCutoff::class)->invoicePreview($companyId, $branchId, $date, (int) $closedBy)) {
+            return ['status' => 'preview_changed', 'message' => \App\Services\PosOfflineCloseCutoff::CHANGED];
         }
 
         // Policy resolved UP FRONT (Aug 2026): the 'finalize' sweep must run BEFORE

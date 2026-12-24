@@ -137,6 +137,27 @@ class PosRiderSettleInvariantTest extends TestCase
         return $controller->settle($request, $riderId);
     }
 
+    public function test_reconnecting_cashier_cannot_collect_a_sibling_outlet_from_a_stale_selection_or_settle_all(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+        });
+        $context = \Mockery::mock(\App\Services\BranchContextService::class)->makePartial();
+        $context->shouldReceive('getActiveBranchId')->andReturn(11);
+        $this->app->instance(\App\Services\BranchContextService::class, $context);
+        $rider = $this->makeRider();
+        $local = $this->makeBill($rider, ['branch_id' => 11]);
+        $other = $this->makeBill($rider, ['branch_id' => 12]);
+        $stale = ['bill_selection' => json_encode([$other]), 'expected_outstanding' => 500];
+        $this->assertSame(422, $this->settle($rider, $stale)->getStatusCode());
+        $this->assertDatabaseCount('pos_rider_settlements', 0);
+        $this->assertSame(200, $this->settle($rider)->getStatusCode());
+        $this->assertNotNull(DB::table('pos_transactions')->find($local)->rider_settlement_id);
+        $this->assertNull(DB::table('pos_transactions')->find($other)->rider_settlement_id);
+        $this->assertSame(422, $this->settle($rider)->getStatusCode());
+        $this->assertDatabaseCount('pos_rider_settlements', 1);
+    }
+
     public function test_compact_rider_selection_settles_over_a_thousand_bills_in_one_receipt(): void
     {
         $rider = DB::table('pos_riders')->insertGetId(['company_id' => self::COMPANY, 'name' => 'Bulk rider']);

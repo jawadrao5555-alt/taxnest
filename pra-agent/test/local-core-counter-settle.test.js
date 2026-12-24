@@ -168,6 +168,7 @@ assert.strictEqual(normalized.items[0].has_recipe, true);
     assert.strictEqual(result.ok, true, 'local cash settlement accepted: ' + JSON.stringify(result));
     const after = engine.snapshot().orders['waiter-hold-1'];
     assert.strictEqual(after.status, 'settled');
+    assert.equal(engine.snapshot().tables['4'], undefined, 'settlement releases only the matching local table');
     assert.strictEqual(engine.snapshot().stock['ingredient-9'], 38, 'recipe consumption applied on the shop PC (2 teas)');
     const pending = engine.eventStore.pending(50).map((e) => Object.assign({ type: e.type }, e.payload));
     const types = pending.filter((p) => p.aggregate_id === 'waiter-hold-1').map((p) => p.type);
@@ -218,3 +219,146 @@ assert.strictEqual(normalized.items[0].has_recipe, true);
         'tests/Fixtures/local-core-counter-settlement.json is stale — regenerate with WRITE_FIXTURE=1 and re-run the PHP projector test');
     console.log('local-core-counter-settle: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+for (const rejected of [false, true]) require('node:test')(rejected
+    ? 'Rejected addition survives restart without another print or cash action'
+    : 'Held Orders +1 with WAN hanging, three kitchen slips and a single cash journal across restart', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(),'counter-repeat-'));
+    const open = () => new LocalCoreDomain({ dataDir:dir, encryptionKey:KEY, authorityScope:scope,
+        authority:{...authority,next_sequence:1,prev_hash:'0'.repeat(64)} });
+    let d = open();
+    try {
+        const day = '2026-12-23', id = 'repeat-original';
+        const journal = d.counterJournalRequest(scope,17).counter_journal;
+        d.importSnapshot({schema:'local-core.snapshot.v1',scope,revision:1,hash:'a'.repeat(64),payload:{
+            catalog:{products:[{id:5,price:100}],ingredients:[{id:'ingredient-9',revision:2}]},
+            settings:{counter_fence:{journal,day,closed:false,restaurant:true,requests:{}},
+                allowed_actions:['order.hold','order.line.add','order.settle'],session_identity:{user_id:scope.user_id,role:'pos_cashier'},
+                print:{kot_printer:'Kitchen',silent_print_enabled:true}},stock:{'ingredient-9':3},recipes,
+        }});
+        const line = {line_id:'original-line',item_type:'product',product_id:'5',name:'Tea',quantity:1,
+            unit_price_cents:10000,tax_snapshot:{rate_basis_points:0,exempt:true},
+            recipe_snapshot:recipes['5'],has_recipe:true,deal_snapshot:[],direct_consumption_snapshot:[]};
+        const snapshot = { order_id:id,order_type:'takeaway',business_date:day,lines:[line],
+            totals:{gross_subtotal_cents:10000,subtotal_cents:10000,total_cents:10000,tax_cents:0,discount_cents:0,item_discount_cents:0} };
+        const original = {v:1,id:'original-command',type:'order.hold',scope,aggregate_id:id,expected_revision:0,at_ms:Date.now(),
+            payload:{order_snapshot:snapshot,kot_document:{kind:'kot',order_id:id,order_type:'takeaway',order_label:'L-100',
+                lines:[{line_id:line.line_id,name:'Tea',quantity:1}]}}};
+        d.execute(original);
+        const slips = [];
+        const drain = () => require('../src/local-kot').drainLocalKotQueue(d,{scope,deviceId:scope.device_id,
+            printHtml:async html=>{slips.push(html);return {success:true};}});
+        assert.equal(d.canRepeatLine(id,scope),false);
+        await drain();
+        assert.equal(d.canRepeatLine(id,scope),true);
+        assert.equal(d.snapshot().stock['ingredient-9'],2);
+        const commands = [];
+        const window = {dispatchEvent(){},addEventListener(){},nestposDesktop:{localCore:{version:1,
+            query:async q=>({ok:true,data:d.snapshot()[q.projection][q.id]}),
+            command:async c=>{const cmd=JSON.parse(JSON.stringify({...c,scope,at_ms:Date.now()}));commands.push(cmd);
+                return {ok:true,success:true,result:d.execute(cmd)};}}}};
+        const ctx = {...counterCtx,window,fetch:()=>new Promise(()=>{})};
+        vm.runInNewContext(fs.readFileSync(path.join(root,'public/js/nestpos-local-core.js'),'utf8'),ctx);
+        const api = window.NestPosLocal;
+        const read = () => api.offlineHeld.rowFromProjection({...d.snapshot().orders[id],can_repeat_line:d.canRepeatLine(id,scope)},
+            {revision:d.snapshot().revisions[id]});
+        const blade = fs.readFileSync(path.join(root,'resources/views/pos/universal.blade.php'),'utf8');
+        const handler = vm.runInNewContext('({' + blade.slice(blade.indexOf('async repeatCounterLine('),
+            blade.indexOf('async _counterAdmission(')) + '})',ctx);
+        const card = read();
+        const ui={_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}};
+        assert.equal(d.canRepeatLine(id,scope,2),true);
+        // A card from an older Agent cannot authorize a pair.
+        await handler.repeatCounterLine.call(ui,card,2);
+        assert.equal(commands.length,0);
+        assert.equal(d.snapshot().revisions[id],1);
+        await handler.repeatCounterLine.call(ui,card);
+        assert.equal(d.snapshot().revisions[id],2);
+        assert.equal(d.snapshot().stock['ingredient-9'],1);
+        assert.throws(()=>d.execute({...commands[0],id:'another-cashier'}),e=>e.code==='revision_conflict');
+        d.close(); d=open();
+        assert.equal(d.execute(commands[0]).duplicate,true);
+        if (rejected) {
+            const job = d.localPrintJobs()[0];
+            const event = d.eventStore.pending(20).find(e => e.payload.command_type === 'order.line.add');
+            d.eventStore.markRejected([event.id]);
+            d.close(); d = open();
+            assert.equal(d.snapshot().orders[id].reconciliation_required, 'hold_rejected');
+            assert.equal(d.snapshot().print_queue[job.id].parent_rejected, true);
+            assert.equal(d.localPrintJobs().length, 0);
+            await drain();
+            assert.equal(slips.length, 1);
+            assert.equal(d.snapshot().stock['ingredient-9'], 1);
+            assert.equal(Object.keys(d.snapshot().sales).length, 0);
+            return;
+        }
+        await drain(); await drain();
+        assert.equal(slips.length,2);
+        assert.ok(slips[1].includes('ADD +1'));
+        const secondCard=read();
+        assert.equal(secondCard.total_amount,200);
+        assert.equal(secondCard.can_repeat_line,true);
+        assert.equal(d.canRepeatLine(id,scope,2),false); // just one ingredient left
+        for (const quantity of [2,3,null,'2',0,-1,1.5]) {
+            assert.throws(()=>d.execute({...commands[0],id:'invalid-'+quantity,expected_revision:2,
+                payload:{...commands[0].payload,repeat_quantity:quantity}}));
+        }
+        assert.equal(d.snapshot().stock['ingredient-9'],1);
+        assert.equal(d.snapshot().revisions[id],2);
+        assert.equal(d.localPrintJobs().length,0);
+        const firstEdit=d.eventStore.pending(20).find(e=>e.payload.command_type==='order.line.add');
+        d.eventStore.markSent([firstEdit.id]);
+        await handler.repeatCounterLine.call(ui,secondCard);
+        assert.equal(d.snapshot().revisions[id],3);
+        assert.equal(d.localPrintJobs().length,1);
+        assert.equal(d.localPrintJobs()[0].hold_synced_at_ms,null);
+        assert.equal(d.canRepeatLine(id,scope),false);
+        d.close(); d=open();
+        assert.equal(d.execute(commands[1]).duplicate,true);
+        await drain(); await drain();
+        assert.equal(slips.length,3);
+        assert.equal(d.canRepeatLine(id,scope),false); // no fourth ingredient
+        const row=read();
+        assert.equal(row.total_amount,300);
+        assert.equal(new Set(row.items.map(item=>item.id)).size,3);
+        assert.equal(row.items[0].id,line.line_id);
+        assert.notEqual(row.items[1].id,line.line_id);
+        const frozen=api.offlineHeld.settlementFromRow(row,{});
+        const payment={...sale,...frozen,offline_uuid:'pay-repeat-original',business_date:day,
+            order_ref:{id,order_type:'takeaway'},table_id:null,cash_received:300};
+        const refresh=(revision, changes={})=>d.importSnapshot({schema:'local-core.snapshot.v1',scope,revision,
+            hash:crypto.createHash('sha256').update(String(revision)).digest('hex'),payload:{
+                catalog:{products:[{id:5,price:100}],ingredients:[{id:'ingredient-9',revision:2}],...changes.catalog},
+                stock:{'ingredient-9':3},recipes:changes.recipes || recipes,settings:d.snapshot().settings}});
+        const pending=d.eventStore.pending(20);
+        const pay=()=>api.heldOrder.settleWithSale(id,payment,{payment_method:'cash'},3);
+        for (const [revision, changes, reason] of [
+            [2,{catalog:{offer_starts:[{product_id:5,at_ms:Date.now()-1}]}},'offer_refresh_required'],
+            [3,{catalog:{counter_offers:[{product_id:5,percent:10}]}},'offer_refresh_required'],
+            [4,{catalog:{products:[{id:5,price:110}]}},'product_price_changed'],
+            [5,{recipes:{'5':[{...recipes['5'][0],quantity:2}]}},'recipe_conflict'],
+            [6,{catalog:{ingredients:[{id:'ingredient-9',revision:3}]}},'revision_conflict'],
+            [7,{recipes:{}},'recipe_conflict'],
+            [8,{recipes:{'5':[{...recipes['5'][0],version:3}]}},'recipe_conflict'],
+        ]) {
+            refresh(revision,changes);
+            d.close(); d=open();
+            await assert.rejects(pay,e=>e.code===reason);
+            assert.deepEqual(d.eventStore.pending(20),pending);
+            assert.equal(d.snapshot().orders[id].status,'open');
+            assert.equal(Object.keys(d.snapshot().sales).length,0);
+            assert.equal(d.snapshot().stock['ingredient-9'],0);
+            assert.equal(d.localPrintJobs().length,0);
+        }
+        refresh(9,{catalog:{counter_offers:[{product_id:8,percent:10}]}});
+        const result=await pay();
+        assert.equal(result.ok,true,JSON.stringify(result));
+        const paid=commands[commands.length-1];
+        refresh(10,{catalog:{counter_offers:[{product_id:5,percent:10}]}});
+        assert.equal(d.execute(paid).duplicate,true);
+        assert.equal(Object.keys(d.snapshot().sales).length,1);
+        assert.equal(d.snapshot().stock['ingredient-9'],0);
+        same(d.eventStore.pending(20).map(e=>e.payload.command_type),
+            ['order.hold','print.complete','print.complete','order.line.add','print.complete','order.settle']);
+    } finally { d.close(); fs.rmSync(dir,{recursive:true,force:true}); }
+});

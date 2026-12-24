@@ -36,15 +36,22 @@ class AgentCoreSaleProjector
             throw ValidationException::withMessages(['scope.user_id' => ['Cashier is not authorized.']]);
         }
         $branchId = (int) ($scope['branch_id'] ?? 0);
-        if ($branchId < 1 || !Schema::hasTable('branches') ||
+        if (($scope['branch_id'] ?? null) === '0') {
+            AgentCoreHeadOffice::assertEligible($company, $user);
+            if ((empty($scope['_office_lease_id']) && empty($scope['_lease_id']))
+                || !isset($payload['sale']['counter_reporting'])) {
+                throw ValidationException::withMessages(['scope' => ['Missing counter authority.']]);
+            }
+            $branchId = null;
+        } elseif ($branchId < 1 || !Schema::hasTable('branches') ||
             !DB::table('branches')->where('company_id', $company->id)->where('id', $branchId)->exists()) {
             throw ValidationException::withMessages(['scope.branch_id' => ['Branch scope mismatch.']]);
         }
         $role = app(\App\Services\BranchContextService::class)->effectiveRole($user);
-        if (in_array($role, ['cashier', 'employee'], true) && (int) $user->default_branch_id !== $branchId) {
+        if ($branchId !== null && in_array($role, ['cashier', 'employee'], true) && (int) $user->default_branch_id !== $branchId) {
             throw ValidationException::withMessages(['scope.branch_id' => ['Cashier is not assigned to this branch.']]);
         }
-        if ($role === 'manager') {
+        if ($branchId !== null && $role === 'manager') {
             $assigned = DB::table('branch_user')->where('user_id', $user->id)->where('branch_id', $branchId)->exists();
             if (!$assigned && (int) $user->default_branch_id !== $branchId) {
                 throw ValidationException::withMessages(['scope.branch_id' => ['Manager is not assigned to this branch.']]);
@@ -54,6 +61,14 @@ class AgentCoreSaleProjector
         $sale = (array) ($payload['sale'] ?? []);
         if (!in_array($sale['payment_method'] ?? null, ['cash', 'card'], true) || empty($sale['offline_uuid'])) {
             throw ValidationException::withMessages(['payload.sale' => ['Unsupported payment or missing offline_uuid.']]);
+        }
+        // A Local/PRA change while offline requires reconciliation. Replaying
+        // facts can never select or disable the company's reporting channel.
+        if (array_key_exists('counter_reporting', $sale)
+            && ($sale['counter_reporting'] !== $user->praReportingEnabled($company)
+                || ($sale['payment_method'] ?? null) !== 'cash'
+                || !PosFeatureService::planAllows($company, 'offline_enabled'))) {
+            throw ValidationException::withMessages(['payload.sale' => ['Counter reporting or authority changed. Review the original sale.']]);
         }
         if ($company->inventory_enabled) {
             $this->validateInventorySaleSnapshot($company, $sale);

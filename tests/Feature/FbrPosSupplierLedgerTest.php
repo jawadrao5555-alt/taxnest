@@ -477,6 +477,68 @@ class FbrPosSupplierLedgerTest extends TestCase
 
     // ── 4. Purchase return ──────────────────────────────────────────────────
 
+    public function test_explicit_batch_requires_one_matching_scoped_lot_or_whole_credit_rolls_back(): void
+    {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->boolean('pharmacy_mode')->default(false);
+            $t->json('feature_flags')->nullable();
+        });
+        Schema::create('product_batches', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->unsignedBigInteger('product_id');
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->string('batch_number');
+            $t->date('expiry_date');
+            $t->string('status')->default('active');
+            $t->decimal('quantity',12,3);
+            $t->timestamps();
+        });
+        $company=$this->makeCompany();
+        $user=$this->makeUser($company);
+        $supplier=$this->makeSupplier($company);
+        $product=$this->makeProduct($company);
+        $this->postScenarioPurchase($user,$supplier,$product)->assertSessionHas('success');
+        DB::table('companies')->where('id',$company)->update(['pharmacy_mode'=>true,'is_internal_account'=>true,
+            'feature_flags'=>json_encode(['inventory'=>true,'pharmacy'=>true,'batch_expiry'=>true])]);
+        \App\Services\PosFeatureService::flushGateCaches();
+        self::assertTrue(\App\Services\PharmacyBatchService::trackingEnabled(\App\Models\Company::find($company)));
+        $base=['company_id'=>$company,'product_id'=>$product,'branch_id'=>null,
+            'batch_number'=>'LOT','expiry_date'=>'2030-01-01','quantity'=>3];
+        $batch=fn ($fields)=>DB::table('product_batches')->insertGetId($fields+$base);
+        $id=$batch([]);
+        $other=$batch(['expiry_date'=>'2031-01-01']);
+        $line=['product_id'=>$product,'quantity'=>2,'unit_cost'=>1,
+            'purchase_order_item_id'=>DB::table('purchase_order_items')->value('id')];
+        $post=fn ($items)=>$this->actingAs($user,'fbrpos')->post('/fbr-pos/stock/returns',[
+            'purchase_order_id'=>DB::table('purchase_orders')->value('id'),'reason'=>'surplus','items'=>$items]);
+        $valid=$line+['batch_id'=>$id,'batch_number'=>'lot'];
+        foreach ([['batch_id'=>99999],['batch_id'=>0],['batch_number'=>'MISSING'],['batch_number'=>'LOT'],
+            ['batch_id'=>$id,'batch_number'=>'INVALID'],['batch_id'=>$batch(['company_id'=>$company+1])],
+            ['batch_id'=>$batch(['product_id'=>$product+1])],['batch_id'=>$batch(['branch_id'=>88])]] as $bad) {
+            $post([$valid,$bad+$line])->assertSessionHas('error',__('pos.sl_return_batch_refresh'));
+            self::assertSame(0,DB::table('purchase_returns')->count());
+            self::assertSame(0,DB::table('purchase_return_items')->count());
+            self::assertSame(0,DB::table('inventory_movements')->where('type','return_out')->count());
+            self::assertEquals(3,DB::table('product_batches')->find($id)->quantity);
+            self::assertEquals(11,DB::table('inventory_stocks')->sole()->quantity);
+        }
+        $post([$valid])->assertSessionHas('success');
+        $post([$valid])->assertSessionHas('error');
+        self::assertEquals(1,DB::table('product_batches')->find($id)->quantity);
+        self::assertEquals(3,DB::table('product_batches')->find($other)->quantity);
+        self::assertEquals(9,DB::table('inventory_stocks')->sole()->quantity);
+        self::assertEquals(163.64,SupplierLedgerService::balanceFor($company,$supplier)->returned);
+        self::assertSame(1,DB::table('purchase_returns')->count());
+        $post([$line])->assertSessionHas('success');
+        self::assertEquals(1,DB::table('product_batches')->find($id)->quantity);
+        self::assertEquals(7,DB::table('inventory_stocks')->sole()->quantity);
+        $unique=$batch(['batch_number'=>'ONLY']);
+        $post([$line+['batch_number'=>'only']])->assertSessionHas('success');
+        self::assertEquals(1,DB::table('product_batches')->find($unique)->quantity);
+        self::assertEquals(5,DB::table('inventory_stocks')->sole()->quantity);
+    }
+
     public function test_return_against_bill_moves_stock_out_and_credits_the_ledger(): void
     {
         // Keep purchase, paid-now payment, and return in the same second so

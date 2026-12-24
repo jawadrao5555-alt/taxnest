@@ -87,6 +87,17 @@ class CompanyGreetingService
 
                 return;
             }
+            // Earlier form retries have no operation identity. Preserve both
+            // profiles and their history for review before contacting anyone.
+            $siblings = DB::table('greeting_recipients')->where('company_id', $recipient->company_id)
+                ->where('id', '<>', $recipient->id)->where('email', $recipient->email)
+                ->where('name', $recipient->name)->where('event', $recipient->event)
+                ->where('event_date', $recipient->event_date);
+            if ($recipient->create_key !== null) $siblings->whereNull('create_key');
+            if ($siblings->exists()) {
+                $update(['status' => 'hold', 'reason' => 'recipient_identity_ambiguous']);
+                return;
+            }
             $transport = app(GreetingTransport::class);
             if (! $transport->available()) {
                 $update(['status' => $delivery->attempts >= 2 ? 'blocked' : 'pending', 'attempts' => $delivery->attempts + 1, 'reason' => 'provider_unavailable']);

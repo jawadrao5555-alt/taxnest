@@ -11,7 +11,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "alpinejs": "^3.4.2",
     "autoprefixer": "^10.4.2",
-    "axios": "^1.11.0",
+    "axios": "^1.22.0",
     "concurrently": "^9.0.1",
     "js-yaml": "4.3.2",
     "laravel-vite-plugin": "^2.0.0",
@@ -30,7 +30,7 @@
   "overrides": {
     "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
     "braces": "$braces",
-    "postcss-selector-parser": "7.1.6",
+    "postcss-selector-parser": "7.1.8",
     "shell-quote": "1.11.0",
     "follow-redirects": "1.16.2"
   }

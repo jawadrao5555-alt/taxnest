@@ -787,10 +787,46 @@ $presentation = $dayClosePresentation ?? \App\Services\PosReportPresentation::fo
     <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-md p-5 mb-6">
         <h3 class="font-semibold text-gray-900 dark:text-white mb-3">{{ __('pos.close_day') }}</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">{{ __('pos.close_day_hint', ['date' => \Carbon\Carbon::parse($date)->format('d M Y')]) }}</p>
+        @if(!empty($writerDay))
+        @if(auth('pos')->user()?->role === 'company_admin')
+        @foreach($writerDay['reviews'] ?? [] as $reviewKey => $original)
+        <form method="POST" action="{{ route('pos.close-day') }}" class="mb-4 break-words">
+            @csrf
+            <input type="hidden" name="date" value="{{ $date }}">
+            <input type="hidden" name="writer_version" value="{{ $writerDay['version'] }}">
+            <input type="hidden" name="review_key" value="{{ $reviewKey }}">
+            <p>Rejected Hold {{ $original['order'] }} · {{ $original['day'] }} · outlet {{ $original['outlet'] ?: 'Head office' }}
+                · operator #{{ $original['actor'] }} · original {{ $original['event'] }}</p>
+            <label><input type="checkbox" name="unserved" value="1" required>
+                I checked the original order, drawer and kitchen. No service, collection, stock use or ticket was issued.</label>
+            <button name="writer_action" value="review" class="underline" type="submit">Record unserved Hold review</button>
+        </form>
+        @endforeach
+        @endif
+        <form method="POST" action="{{ route('pos.close-day') }}" class="mb-4">
+            @csrf
+            <input type="hidden" name="date" value="{{ $date }}">
+            <input type="hidden" name="writer_version" value="{{ $writerDay['version'] }}">
+            <p role="status">Waiting for {{ $writerDay['waiting'] }} of {{ $writerDay['total'] }} enrolled journals.
+                Finish counter work before freezing. Reconnect every counter and refresh before closing.</p>
+            @if($writerDay['missing'])
+                <p>Reconnect {{ $writerDay['missing'] }} missing devices with their original journals on a compatible Desktop build.</p>
+            @endif
+            @if($writerDay['waiting'] > $writerDay['missing'])
+                <button type="submit" class="underline" name="writer_action" value="request">Freeze counters for close</button>
+            @endif
+            @if($writerDay['requested'])
+                <button type="submit" class="underline" name="writer_action" value="cancel">Resume after sync</button>
+            @endif
+        </form>
+        @endif
         <form method="POST" action="{{ route('pos.close-day') }}"
               data-local-core-command="cash.close" data-local-core-aggregate="close-{{ $date }}" data-business-date="{{ $date }}">
             @csrf
             <input type="hidden" name="date" value="{{ $date }}">
+            @if(!empty($counterPreview))
+                <input type="hidden" name="counter_preview" value="{{ $counterPreview }}">
+            @endif
             <div class="mb-4">
                 <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('pos.lbl_notes_optional') }}</label>
                 <textarea name="notes" rows="2" class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white text-sm focus:ring-purple-500 focus:border-purple-500" placeholder="{{ __('pos.ph_day_notes') }}"></textarea>

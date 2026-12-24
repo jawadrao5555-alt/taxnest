@@ -23,7 +23,73 @@ class AgentCoreScopeLeaseService
         'staff.end', 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
     ];
 
+    public function assertRenewable(Company $company, User $user, int $branchId, string $deviceUid, string $id): void
+    {
+        $lease = AgentCoreScopeLease::query()->whereKey($id)->where('company_id', $company->id)
+            ->where('user_id', $user->id)->where('branch_id', $branchId)->where('device_uid', $deviceUid)->first();
+        if (!$lease || !$company->agent_enabled || !$company->agent_core_enabled
+            || !$lease->expires_at->isFuture() || $this->needsReconciliation($lease)
+            || !PosFeatureService::planAllows($company, 'offline_enabled')
+            || !PosAccessService::localCoreActionAllowed($user, $company, 'order.settle')) {
+            throw ValidationException::withMessages(['scope' => ['Counter sign-in required.']]);
+        }
+    }
+
     public function issue(Company $company, User $user, int $branchId, string $deviceUid): array
+    {
+        return DB::transaction(function () use ($company, $user, $branchId, $deviceUid) {
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            return $this->issueLocked($company, $user, $branchId, $deviceUid);
+        });
+    }
+
+    /** Same installed journal, separate authenticated user. Never lend the
+     * secondary window the primary's token, authority or resume grant. */
+    public function sharedRestaurant(Company $company, User $cashier, int $branch, string $device, string $journal,
+        ?string $previous = null, bool $checkOnly = false): array
+    {
+        return DB::transaction(function () use ($company, $cashier, $branch, $device, $journal, $previous, $checkOnly) {
+            $company = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            if (!Str::isUuid($journal) || !$company->agent_enabled || !$company->agent_core_enabled
+                || !$company->restaurant_mode || $company->product_type !== 'pos'
+                || $company->status !== 'approved' || $company->company_status !== 'active'
+                || (!$cashier->isPosAdmin() && !$cashier->isPosCashier())
+                || !PosFeatureService::planAllows($company, 'offline_enabled')
+                || !DB::table('pos_counter_writer_days')->where('company_id', $company->id)
+                    ->where('branch_id', $branch)->where('device_uid', $device)->where('journal_id', $journal)
+                    ->where('business_date', PosBusinessDay::current($company->id))->whereNull('challenge')->exists()) {
+                throw ValidationException::withMessages(['scope' => ['Shared counter unavailable.']]);
+            }
+            $descriptor = [
+                'journal' => $journal, 'role' => (string) ($cashier->pos_role ?: $cashier->role),
+                'billing_scope' => $cashier->posBillingScopeExplicit(),
+                'pra_reporting_enabled' => $cashier->praReportingEnabled($company),
+                'check_version' => 1,
+            ];
+            if ($previous !== null || $checkOnly) {
+                if (!preg_match('/^[1-9][0-9]{0,17}$/D', (string) $previous)) {
+                    throw ValidationException::withMessages(['scope' => ['Invalid shared session.']]);
+                }
+                $prior = AgentCoreScopeLease::whereKey($previous)->where('company_id', $company->id)
+                    ->where('user_id', $cashier->id)->where('device_uid', $device)->where('branch_id', $branch)
+                    ->lockForUpdate()->first();
+                if (!$prior || $prior->allowed_actions !== ['order.hold', 'order.settle']
+                    || !PosAccessService::localCoreActionAllowed($cashier, $company, 'order.hold')
+                    || !PosAgentDevice::where('company_id', $company->id)->where('device_uid', $device)->exists()) {
+                    throw ValidationException::withMessages(['scope' => ['Shared counter unavailable.']]);
+                }
+                if ($branch === 0) AgentCoreHeadOffice::assertEligible($company, $cashier);
+                $this->assertRenewable($company, $cashier, $branch, $device, $previous);
+                // Background checks must never mint a replacement or expose chain keys.
+                if ($checkOnly) return ['current_lease' => $prior->id, 'shared_counter' => $descriptor];
+            }
+            $lease = $this->issueLocked($company, $cashier, $branch, $device, true);
+            $lease['permission_version'] = AgentCoreScopeLease::findOrFail($lease['lease_id'])->permission_version;
+            return ['lease' => $lease, 'shared_counter' => $descriptor];
+        });
+    }
+
+    private function issueLocked(Company $company, User $user, int $branchId, string $deviceUid, bool $shared = false): array
     {
         $registered = PosAgentDevice::query()->where('company_id', $company->id)
             ->where('device_uid', $deviceUid)->exists();
@@ -35,6 +101,23 @@ class AgentCoreScopeLeaseService
             self::SUPPORTED_ACTIONS,
             fn (string $action): bool => PosAccessService::localCoreActionAllowed($user, $company, $action)
         ));
+        if ($branchId < 0) throw ValidationException::withMessages(['scope' => ['Invalid branch.']]);
+        if ($branchId === 0) {
+            AgentCoreHeadOffice::assertEligible($company, $user);
+            $actions = array_values(array_intersect($actions, [
+                'order.hold', 'order.settle',
+                // Head office permits only a repeat of a printed original.
+                ...($company->restaurant_mode ? ['order.line.add'] : []),
+                'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
+            ]));
+            if (!in_array('order.settle', $actions, true)) {
+                throw ValidationException::withMessages(['scope' => ['Counter settlement is unavailable.']]);
+            }
+        }
+        if ($shared) {
+            $actions = array_values(array_intersect($actions, ['order.hold', 'order.settle']));
+            if (count($actions) !== 2) throw ValidationException::withMessages(['scope' => ['Counter permission required.']]);
+        }
         $token = Str::random(80);
         $signingSecret = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $version = hash('sha256', implode('|', [$user->updated_at?->getTimestamp(), $user->is_active, $role]));
@@ -46,7 +129,7 @@ class AgentCoreScopeLeaseService
             'signing_secret' => Crypt::encryptString($signingSecret),
             'last_sequence' => 0,
         ]);
-        return ['lease_id' => $lease->id, 'token' => $token, 'expires_at' => $lease->expires_at->toIso8601String(),
+        return [...($branchId === 0 ? ['head_office' => true] : []), 'lease_id' => $lease->id, 'token' => $token, 'expires_at' => $lease->expires_at->toIso8601String(),
             'scope' => ['company_id' => (string) $company->id, 'branch_id' => (string) $branchId,
                 'device_id' => $deviceUid, 'user_id' => (string) $user->id], 'allowed_actions' => $actions,
             'chain' => ['algorithm' => 'HMAC-SHA256', 'signing_secret' => $signingSecret,
@@ -64,6 +147,31 @@ class AgentCoreScopeLeaseService
         array &$events,
         AgentCoreEventInboxService $inbox
     ): array {
+        foreach ($events as $i => $candidate) {
+            if (($candidate['scope']['branch_id'] ?? null) !== '0') continue;
+            if (array_diff(array_keys($candidate['scope']), ['company_id','branch_id','device_id','user_id'])) {
+                $this->invalidChain();
+            }
+            if (!Schema::hasColumn('agent_core_scope_leases', 'signing_secret')
+                || !Schema::hasColumn('agent_core_events', 'projection_status')) $this->invalidChain();
+            if (str_starts_with((string) ($candidate['payload']['schema'] ?? ''), 'local-core.')) continue;
+            // Immediate sales use the existing non-domain receipt wire format.
+            // Authenticate with the counter lease, never a renderer-supplied marker.
+            if ($candidate['event_type'] !== 'sale.created'
+                || ($candidate['payload']['schema'] ?? '') !== 'pra.manual-immediate.v1') $this->invalidChain();
+            $scope = $candidate['scope'];
+            $lease = AgentCoreScopeLease::query()->whereKey((int) ($candidate['scope_lease_id'] ?? 0))
+                ->where('company_id', $company->id)->where('device_uid', $deviceUid)
+                ->where('branch_id', 0)->first();
+            if (!$lease || (string) $lease->user_id !== (string) $scope['user_id']
+                || !hash_equals($lease->token_hash, hash('sha256', (string) ($candidate['scope_lease'] ?? '')))
+                || !in_array('order.settle', $lease->allowed_actions, true)) {
+                throw ValidationException::withMessages(['scope_lease' => ['Invalid head office cash lease.']]);
+            }
+            // A delayed upload can reach the inbox after expiry, but cannot
+            // post a new sale. Projection checks the stored grant under lock.
+            $events[$i]['scope']['_office_lease_id'] = $lease->id;
+        }
         if (!Schema::hasColumn('agent_core_scope_leases', 'signing_secret')) {
             foreach ($events as &$event) {
                 if (str_starts_with((string) ($event['payload']['schema'] ?? ''), 'local-core.')) {
@@ -85,6 +193,8 @@ class AgentCoreScopeLeaseService
                 $groups[$leaseId][] = $index;
             }
 
+            // Serialize signed inbox admission with the existing Z-report lock.
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             $leaseIds = array_keys($groups);
             sort($leaseIds, SORT_NUMERIC);
             $leases = AgentCoreScopeLease::query()->where('company_id', $company->id)
@@ -168,6 +278,7 @@ class AgentCoreScopeLeaseService
             foreach ($advance as [$lease]) {
                 // The in-memory lease was advanced after every new event above;
                 // persist only its final state.
+                app(PosCounterWriterDay::class)->admit($lease);
                 $lease->save();
             }
             return $result;
@@ -223,13 +334,16 @@ class AgentCoreScopeLeaseService
     public function assertStored(Company $company, AgentCoreEvent $event): void
     {
         $scope = (array) $event->event_scope;
-        $lease = AgentCoreScopeLease::query()->whereKey((int) ($scope['_lease_id'] ?? 0))
+        $office = ($scope['branch_id'] ?? null) === '0';
+        $immediate = $office && ($event->payload['schema'] ?? '') === 'pra.manual-immediate.v1';
+        $lease = AgentCoreScopeLease::query()->whereKey((int) ($scope[$immediate ? '_office_lease_id' : '_lease_id'] ?? 0))
             ->where('company_id', $company->id)->where('device_uid', $event->device_uid)->first();
         $user = $lease ? User::query()->whereKey($lease->user_id)->where('company_id', $company->id)->first() : null;
         $version = $user ? hash('sha256', implode('|', [$user->updated_at?->getTimestamp(), $user->is_active,
             (string) ($user->pos_role ?: $user->role)])) : '';
-        $command = (string) ($event->payload['command_type'] ?? '');
-        if (!$lease || $lease->revoked_at || !$user || !$user->is_active
+        if ($office && $user) AgentCoreHeadOffice::assertEligible($company, $user);
+        $command = $immediate ? 'order.settle' : (string) ($event->payload['command_type'] ?? '');
+        if (!$lease || ($immediate && $lease->expires_at->isPast()) || $lease->revoked_at || !$user || !$user->is_active
             || !hash_equals($lease->permission_version, $version)
             || (string) $lease->branch_id !== (string) ($scope['branch_id'] ?? '')
             || (string) $lease->user_id !== (string) ($scope['user_id'] ?? '')

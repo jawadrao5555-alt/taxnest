@@ -167,7 +167,7 @@ function checkoutAddressFixture(panel, action, typed, existing) {
     }
     // Include the real helper methods called by each panel's checkout code.
     const names = [action, 'loadCustomerAddresses', 'confirmTypedDeliveryAddress', 'holdOrder', 'saveNewAddress'];
-    if (panel === 'pos') names.push('hasDeliveryPortion', 'waitForDeliveryAddress', '_selectQuickCustomer');
+    if (panel === 'pos') names.push('_counterAdmission', 'hasDeliveryPortion', 'waitForDeliveryAddress', '_selectQuickCustomer');
     for (const name of names) {
         const start = html.search(new RegExp('^        (?:async )?' + name + '\\(', 'm'));
         assert.ok(start >= 0, name);
@@ -261,7 +261,7 @@ test('PRA late phone lookup keeps the address confirmed for this sale', async ()
 
 test('PRA paying another held order never sends the open cart destination', async () => {
     const posted = [];
-    const ui = vm.runInNewContext('({' + method('payHeldOrderDirect').replace(/\{\{[^\n]*?\}\}/g, '/test') + '})');
+    const ui = vm.runInNewContext('({' + method('_counterAdmission') + method('payHeldOrderDirect').replace(/\{\{[^\n]*?\}\}/g, '/test') + '})', {window:{}});
     Object.assign(ui, {
         heldOrders: [{id: 8, order_type: 'delivery', delivery_address: null}],
         _payUuidByOrder: {}, _onlineOkByOrder: {}, selectedDeliveryAddress: 'Unrelated customer',

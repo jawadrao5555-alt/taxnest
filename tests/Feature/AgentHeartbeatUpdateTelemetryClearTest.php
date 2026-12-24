@@ -83,6 +83,26 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
         ])->assertOk();
     }
 
+    public function test_offline_64_reconnect_defers_65_even_with_an_empty_outbox(): void
+    {
+        $this->makeCompany();
+        Cache::put('taxnest_agent_latest_release', [
+            'available'=>true, 'product'=>'pra-agent', 'tag'=>'v1.13.65',
+            'source_sha'=>str_repeat('a',40), 'build_sha'=>str_repeat('b',40),
+            'compatibility'=>['min_agent_version'=>'1.7.0','max_agent_version'=>'1.13.65'],
+            'zip'=>['name'=>'agent.zip','size'=>42,'sha256'=>str_repeat('a',64),
+                'url'=>'https://github.com/jawadrao5555-alt/nestpos-releases/releases/download/v1.13.65/agent.zip'],
+        ], 600);
+        $offer = fn (array $extra) => $this->postJson('/api/agent/heartbeat', $extra + ['version'=>'1.13.64'],
+            ['Authorization'=>'Bearer test-agent-key-1209'])->assertOk()->json('agent_update');
+        $this->assertSame('1.13.65', $offer(['offline_mode'=>0])['version']);
+        $this->assertSame('1.13.65', $offer(['version'=>'1.13.63','offline_mode'=>1])['version']);
+        foreach ([[], ['offline_mode'=>1], ['offline_mode'=>1,'local_core_pending'=>0],
+            ['offline_mode'=>1,'local_core_pending'=>2], ['offline_mode'=>0,'local_kot_interrupted_order_ids'=>['old']]] as $input) {
+            $this->assertNull($offer($input));
+        }
+    }
+
     public function test_reaching_target_version_clears_stale_update_telemetry(): void
     {
         $company = $this->makeCompany();

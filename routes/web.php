@@ -929,6 +929,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         Route::post('/portal-report/preview', 'previewReport')->middleware('throttle:10,1')->name('.report.preview');
         Route::post('/portal-report/apply', 'applyReport')->middleware('throttle:6,1')->name('.report.apply');
         Route::post('/setup', 'saveIms')->middleware('throttle:6,1')->name('.save');
+        Route::post('/setup/fee-preference', 'toggleFee')->middleware('throttle:6,1')->name('.toggle-fee');
         Route::post('/setup/outlets/{branchId}/facts/{factId}/fee', 'feePreference')
             ->whereNumber(['branchId', 'factId'])->middleware('throttle:6,1')->name('.fee');
         Route::post('/setup/clear-counter', 'clearImsBinding')->middleware('throttle:6,1')->name('.clear-counter');
@@ -1225,6 +1226,8 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
         ->middleware('throttle:30,1')->name('pos.api.print-telemetry');
     Route::get('/api/kot-print-attention', [PosController::class, 'apiKotPrintAttention'])
         ->middleware('throttle:60,1')->name('pos.api.kot-print-attention');
+    Route::post('/api/kot-print-attention/slip-received', [PosController::class, 'confirmKotSlip'])
+        ->middleware('throttle:30,1')->name('pos.api.kot-slip-received');
     Route::post('/api/kot-print-attention/local-core-down', [PosController::class, 'apiKotLocalCoreDown'])
         ->middleware('throttle:30,1')->name('pos.api.kot-local-core-down');
     // One-click silent-print prompt (sale-screen banner) — controller enforces
@@ -1744,6 +1747,7 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
         ->controller(\App\Http\Controllers\SaasAdmin\AdminImsFeeReviewController::class)
         ->group(function () {
             Route::get('/', 'show')->name('saas.admin.companies.ims-fee-review');
+            Route::post('/toggle', 'toggle')->name('saas.admin.companies.ims-fee-review.toggle');
             Route::post('/outlets/{branchId}/facts/{factId}/activation', 'activation')
                 ->whereNumber(['branchId', 'factId'])->name('saas.admin.companies.ims-fee-review.activation');
             Route::post('/outlets/{branchId}', 'record')->whereNumber('branchId')->name('saas.admin.companies.ims-fee-review.record');
@@ -3235,6 +3239,7 @@ Route::prefix('api/rider-app/v1')->middleware(['throttle:120,1'])->withoutMiddle
     Route::post('/fcm-token', [\App\Http\Controllers\PosRiderTrackingController::class, 'appFcmToken'])->name('riderapp.fcmtoken');
     Route::post('/locations', [\App\Http\Controllers\PosRiderTrackingController::class, 'appLocations'])->name('riderapp.locations');
     Route::get('/me', [\App\Http\Controllers\PosRiderTrackingController::class, 'appMe'])->name('riderapp.me');
+    Route::post('/collection-receipt', [\App\Http\Controllers\PosRiderTrackingController::class, 'appCollectionReceipt'])->name('riderapp.collection-receipt');
     Route::get('/deliveries/{txnId}/preview', [\App\Http\Controllers\RiderBillPreviewController::class, 'app'])->name('riderapp.preview');
     // Task #1160: rider marks his own bill delivered from the app (additive — old APKs unaffected).
     Route::post('/deliveries/{txnId}/delivered', [\App\Http\Controllers\PosRiderTrackingController::class, 'appMarkDelivered'])->name('riderapp.delivered');

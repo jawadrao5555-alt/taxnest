@@ -269,6 +269,24 @@ $kotNoteShop=$company('Synthetic KOT Notes','kot-note-company@rc-browser.invalid
     'feature_flags'=>PosFeatureService::defaultsForCategory('restaurant'),'pos_setup_completed'=>true,
     'pos_guided_flow_enabled'=>false,'kot_show_kitchen_notes'=>false,
 ]);
+// Accommodation permits a Customize-granted cashier to use kitchen settings
+// while HotelSettingsProfile keeps the receipt designer admin-only.
+$kotLimitedShop=$company('Synthetic Hotel Kitchen','kot-limited-company@rc-browser.invalid','RCBROWSERKOTLIMIT','pos',[
+    'business_category'=>'hotel','pos_type'=>'hotel','restaurant_mode'=>true,
+    'feature_flags'=>array_replace(PosFeatureService::defaultsForCategory('hotel'), ['kitchen'=>true,'kot'=>true,'tables'=>true]),
+    'pos_integration_mode'=>'pra','pos_setup_completed'=>true,'pos_guided_flow_enabled'=>false,
+    'kot_show_kitchen_notes'=>false,
+]);
+$kotLimitedUser=$user($kotLimitedShop,'Synthetic Hotel Kitchen Staff','kot-limited@rc-browser.invalid','staff','pos_cashier');
+// pos_custom_access intentionally cannot be mass assigned. Persist this
+// synthetic user's explicit grant and check the effective role after reload.
+$kotLimitedUser->pos_custom_access = json_encode(['dashboard','customize'], JSON_THROW_ON_ERROR);
+$kotLimitedUser->saveOrFail();
+$kotLimitedUser->refresh();
+if ($kotLimitedUser->posCustomAllows('customize') !== true || $kotLimitedUser->isPosAdmin()
+    || !\App\Services\HotelSettingsProfile::isAccommodation($kotLimitedShop)) {
+    throw new RuntimeException('Invalid limited kitchen fixture permissions');
+}
 $kotNoteOwner=$user($kotNoteShop,'Synthetic Notes Owner','kot-note-owner@rc-browser.invalid','company_admin','pos_admin');
 $kotNoteOrder=RestaurantOrder::create(['company_id'=>$kotNoteShop->id,'order_number'=>'SYNTHETIC-NOTES',
     'order_type'=>'takeaway','status'=>'held','created_by'=>$kotNoteOwner->id,'kitchen_notes'=>'Pack separately',
@@ -843,6 +861,18 @@ $unitStocked = \App\Models\Ingredient::create([
     'current_stock' => 50, 'cost_per_unit' => 100, 'min_stock_level' => 0, 'is_active' => true,
 ]);
 
+// Native report pagination on the existing disposable ingredient owner.
+$kitchenRow = ['company_id'=>$unitCompany->id, 'ingredient_id'=>$unitStocked->id,
+    'created_at'=>'2026-04-02 16:00:00', 'quantity'=>-2, 'type'=>'recipe_sale'];
+DB::table('ingredient_movements')->insert(array_fill(0, 501, $kitchenRow));
+DB::table('ingredient_movements')->insert(['created_at'=>'2026-04-03 00:00:00'] + $kitchenRow);
+DB::table('recipe_consumptions')->insert([
+    ['company_id'=>$unitCompany->id, 'ingredient_id'=>$unitStocked->id, 'transaction_id'=>1,
+        'quantity'=>2, 'unit_cost'=>3, 'created_at'=>'2026-04-02 16:00:00'],
+    ['company_id'=>$unitCompany->id, 'ingredient_id'=>$unitStocked->id, 'transaction_id'=>2,
+        'quantity'=>3, 'unit_cost'=>null, 'created_at'=>'2026-04-02 16:00:00'],
+]);
+
 // Actual stored document previews: disposable fixtures, never fiscal transport.
 $previewDiCompany = $company('Synthetic Admin DI Preview', 'admin-di-preview@rc-browser.invalid', 'RCBADMINPREVIEW', 'di', ['fbr_environment'=>'sandbox']);
 $previewDi = \App\Models\Invoice::forceCreate(['company_id'=>$previewDiCompany->id,'invoice_number'=>'RC-ADMIN-DI-PREVIEW','internal_invoice_number'=>'RC-ADMIN-DI-PREVIEW','buyer_name'=>'Synthetic Preview Buyer','invoice_date'=>'2026-10-01','status'=>'draft','total_amount'=>118,'total_value_excluding_st'=>100,'total_sales_tax'=>18]);
@@ -973,12 +1003,24 @@ foreach ([['pos','/pos/login','/pos/dashboard','pos'],['di','/login','/dashboard
 
 $taxCases=[];
 $fiscalToolbarCompanies=[];
+$feeToggleCompanies=[];
 foreach([1366,390] as $width){
     $taxCompany=$company('Synthetic tax integration '.$width,'tax-integration-'.$width.'@rc-browser.invalid',str_pad('92'.$width,7,'0',STR_PAD_RIGHT),'pos',[
         'business_category'=>'restaurant','pos_type'=>'restaurant','restaurant_mode'=>true,'pos_setup_completed'=>true,
         'feature_flags'=>array_merge(PosFeatureService::defaultsForCategory('restaurant'),['inventory'=>false]),
         'inventory_enabled'=>false,'pra_reporting_enabled'=>true,'pra_environment'=>'sandbox','pra_pos_id'=>'10000',
         'province'=>'Punjab','address'=>'Synthetic integration street','receipt_printer_size'=>$width===390?'58mm':'80mm']);
+    // Isolated, synthetic registration for the one-click preference round trip.
+    // No credentials, submissions or sales. Leave the unverified fixture intact.
+    $feeCompany = $company('Synthetic fee toolbar '.$width, 'fee-toolbar-'.$width.'@rc-browser.invalid',
+        str_pad('94'.$width, 7, '0', STR_PAD_RIGHT), 'pos', ['pra_reporting_enabled' => true]);
+    $feeToggleCompanies[$width] = $feeCompany->id;
+    $at = now()->utc();
+    $posId = '71'.$width;
+    DB::table('pos_ims_profiles')->insert([
+        'company_id' => $feeCompany->id, 'enabled' => true, 'environment' => 'production',
+        'production_pos_id' => $posId, 'production_confirmed_at' => $at->copy()->subDays(4),
+    ]);
     $fiscalToolbarCompanies[$width]=$taxCompany->id;
     $taxOwner=$user($taxCompany,'Synthetic integration owner','tax-integration-owner-'.$width.'@rc-browser.invalid','company_admin','pos_admin');
     $taxBill=\App\Models\PosTransaction::forceCreate(['company_id'=>$taxCompany->id,'invoice_number'=>'SYN-TAX-'.$width,'status'=>'completed',
@@ -1437,7 +1479,7 @@ $fixture = [
             'paths'=>['/pos/riders/tracking'],'markers'=>['Synthetic Live Rider'],
             'riderRealtime'=>['id'=>$riderLive->id,'token'=>$riderLiveToken]],
         ['name'=>'admin-live-ops-readability','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/live-ops'],'markers'=>['Live Ops'],'liveOpsReadability'=>true,'liveOpsProducts'=>$liveOpsProducts],
-        ['name'=>'admin-company-directory-contrast','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies?search=Synthetic%20Contrast'],'expectedPaths'=>['/admin/companies'],'markers'=>['Synthetic Contrast Owner'],'companyDirectoryContrast'=>true,'fiscalToolbarCompanies'=>$fiscalToolbarCompanies,'contrastProofCompanyId'=>$b01Cases[1366]['companyId']],
+        ['name'=>'admin-company-directory-contrast','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies?search=Synthetic%20Contrast'],'expectedPaths'=>['/admin/companies'],'markers'=>['Synthetic Contrast Owner'],'companyDirectoryContrast'=>true,'fiscalToolbarCompanies'=>$fiscalToolbarCompanies,'feeToggleCompanies'=>$feeToggleCompanies,'contrastProofCompanyId'=>$b01Cases[1366]['companyId']],
         ['name'=>'admin-dashboard-details','login'=>$admin->email,'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/dashboard'],'markers'=>['Admin Dashboard'],'dashboardDetails'=>true,'previewDocuments'=>$adminPreviewDocuments,'invoicePreviewCsp'=>$adminPreviewCsp],
         ['name' => 'customer-amount-audit', 'login' => $amountOwner->email, 'password' => $password, 'loginPath' => '/pos/login',
             'paths' => ['/pos/customers/'.$amountCustomer->id.'/history'], 'markers' => ['Synthetic Amount Customer'],
@@ -1491,7 +1533,7 @@ $fixture = [
         ['name'=>'billing-package-selection','login'=>$billingSelectionCases[1366]['login'],'password'=>$password,'loginPath'=>'/login',
             'paths'=>[], 'billingSelection'=>$billingSelectionCases],
         ...$websiteBillingContrastJourneys,
-        ['name'=>'kot-note-visibility','login'=>$kotNoteOwner->email,'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>['Current Order'],'kotNoteVisibility'=>['orderId'=>$kotNoteOrder->id]],
+        ['name'=>'kot-note-visibility','login'=>$kotNoteOwner->email,'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>['Current Order'],'kotNoteVisibility'=>['orderId'=>$kotNoteOrder->id,'limitedLogin'=>$kotLimitedUser->email]],
         ['name'=>'reviewed-device-proof','manualOnly'=>true,'login'=>$reviewedDeviceProofCases[1366]['login'],'password'=>$password,'loginPath'=>'/admin/login','paths'=>['/admin/companies'],'markers'=>[],'reviewedDeviceProof'=>$reviewedDeviceProofCases],
         ['name'=>'cashier-online-payment-policy','manualOnly'=>true,'login'=>$cashierPolicyCases[1366]['cashier'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/invoice/create'],'markers'=>[],'cashierPolicy'=>$cashierPolicyCases],
         ['name'=>'staff-discount-approval','login'=>$staffCases[1366]['cashier'],'password'=>$password,'loginPath'=>'/pos/login','paths'=>['/pos/staff-discounts'],'markers'=>['Staff / family discount requests'],'staffDiscount'=>$staffCases],

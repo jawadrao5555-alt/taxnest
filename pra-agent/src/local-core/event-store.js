@@ -322,6 +322,10 @@ class EventStore {
                 (!Number.isInteger(state[0].generation) || state[0].generation < 0))))) {
                 throw new Error('invalid local state');
             }
+            this.counterFence = state[0]?.counter_fence ?? null;
+            if (this.counterFence && (typeof this.counterFence.blocked !== 'boolean' ||
+                !this.counterFence.company || !this.counterFence.branch ||
+                !/^\d{4}-\d{2}-\d{2}$/.test(this.counterFence.day))) throw new Error('invalid counter fence');
             this.syncBatch = state[0]?.sync_batch ?? [];
             if (!Array.isArray(this.syncBatch) || this.syncBatch.some(id => typeof id !== 'string') ||
                 new Set(this.syncBatch).size !== this.syncBatch.length) throw new Error('invalid sync batch');
@@ -505,18 +509,20 @@ class EventStore {
         });
     }
 
-    setGeneration(generation) {
+    setGeneration(generation, fence = this.counterFence) {
         return this._withMutation(() => {
             if (!Number.isInteger(generation) || generation < this.generation) throw new Error('invalid EventStore generation');
             if (generation === this.generation) return generation;
-            this._saveState(this.localSaleHighWater, generation, this.syncBatch);
+            this._saveState(this.localSaleHighWater, generation, this.syncBatch, fence);
+            this.counterFence = fence;
             this.generation = generation;
             return generation;
         });
     }
 
-    _saveState(highWater, generation, batch) {
-        this._replace(this.stateFile, [{ local_sale_high_water: highWater, generation, sync_batch: batch }]);
+    _saveState(highWater, generation, batch, fence = this.counterFence) {
+        this._replace(this.stateFile, [{ local_sale_high_water: highWater, generation, sync_batch: batch,
+            ...(fence ? { counter_fence: fence } : {}) }]);
     }
 
     // Pin only IDs in encrypted state. The journal owns immutable wire data.
@@ -576,6 +582,7 @@ class EventStore {
             for (const id of new Set((ids || []).map(String))) {
                 const prior = this.outbox.get(id);
                 if (!prior || prior.state === 'sent') continue;
+                if (prior.state === 'rejected' && this.events.get(id)?.type==='order.held') continue;
                 const next = { state: 'sent', attempts: prior.attempts + 1, updated_at_ms: this.now(),
                     sync_result: mappings[id] || prior.sync_result || null };
                 this._append(this.outboxFile,

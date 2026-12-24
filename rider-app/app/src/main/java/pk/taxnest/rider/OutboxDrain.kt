@@ -13,10 +13,10 @@ import org.json.JSONObject
  *
  * Success criteria:
  *  - 2xx → confirmed, remove from outbox.
- *  - 404/410 → bill is gone or no longer assigned, remove.
+ *  - 404/410 → preserve payment for manual receipt check.
  *  - 409 gps_not_synced → location upload has not reached the server yet, retry.
  *  - 422 GPS rejection → pause for explicit recapture with the original collection.
- *  - Other 409 and 422 → permanent revision/validation failure, remove.
+ *  - Other 409 and 422 → stop and retain collection evidence.
  *  - 401 → token gone, do not retry.
  *  - Everything else (network error, 5xx) → leave in outbox for retry.
  */
@@ -44,7 +44,7 @@ object OutboxDrain {
             val gpsError = DeliveryEvents.gpsRejection(code, body)
             when {
                 gpsError != null -> DeliveryOutbox.rejectGps(c, token, entry, gpsError)
-                code in 200..299 -> {
+                code in 200..299 && body?.optBoolean("ok") == true -> {
                     // Success — remove from outbox.
                     DeliveryOutbox.remove(c, token, entry)
                 }
@@ -55,11 +55,11 @@ object OutboxDrain {
                 code == 409 || code == 410 || code == 422 || code == 403 -> {
                     // Assignment changed, evidence is permanently invalid, the
                     // bill is gone, or the package is locked.
-                    DeliveryOutbox.remove(c, token, entry)
+                    DeliveryOutbox.stop(c, token, entry)
                 }
                 code == 404 -> {
-                    // Bill no longer assigned to this rider — permanent, remove.
-                    DeliveryOutbox.remove(c, token, entry)
+                    // Bill no longer assigned to this rider — keep any recorded collection.
+                    DeliveryOutbox.stop(c, token, entry)
                 }
                 code == 401 -> {
                     // Token rotated — stop draining entirely.

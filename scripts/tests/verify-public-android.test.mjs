@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { verifyPublicAndroid } from '../verify-public-android.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { main, verifyPublicAndroid } from '../verify-public-android.mjs';
 
 const names = [
   ['taxnest-pos.apk', 'pos'],
@@ -128,4 +131,36 @@ test('requires the server to honor a pinned generation even when stale APK bytes
       /APK response batch does not match updater URL: taxnest-fbr-pos.apk/);
     assert.equal(f.seen.length, 4);
   }
+});
+
+test('CLI binds all seven updater and download responses to the approved publication', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'android-fleet-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'beta-manifest.json');
+  const approved = manifest();
+  for (const [i, row] of approved.artifacts.entries()) {
+    row.package = 'pk.taxnest.' + (i >= 5 ? 'callerid' : names[i][1]);
+    row.version_code = i >= 5 ? 12 : i + 1;
+  }
+  await writeFile(path, JSON.stringify(approved));
+  const batch = 'c'.repeat(64);
+  const args = [path, '--expected-batch', batch];
+  const current = fixture({ suffix: () => '?batch=' + batch });
+  await main(args, current.fetcher);
+  assert.equal(current.seen.length, 14);
+  for (const suffix of ['', '?batch=' + 'd'.repeat(64)]) {
+    const old = fixture({ suffix: () => suffix });
+    await assert.rejects(main(args, old.fetcher), /approved Android batch/);
+    assert.equal(old.seen.length, 1);
+  }
+  const offline = fixture();
+  await assert.rejects(main(args.slice(0, 2), offline.fetcher), /Usage/);
+  await assert.rejects(main([path, '--expected-batch', 'invalid'], offline.fetcher), /approved batch ID/);
+  for (const change of [{ package: 'pk.taxnest.pos' }, { version_code: 0 }, { version_code: '12' }]) {
+    const invalid = structuredClone(approved);
+    Object.assign(invalid.artifacts.at(-1), change);
+    await writeFile(path, JSON.stringify(invalid));
+    await assert.rejects(main(args, offline.fetcher), /Invalid approved Android identity: taxnest-caller-plus/);
+  }
+  assert.deepEqual(offline.seen, []);
 });

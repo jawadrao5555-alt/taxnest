@@ -132,6 +132,14 @@ class PosReportsLocalTabBranchScopeTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('restaurant_orders', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->unsignedBigInteger('created_by');
+            $table->unsignedBigInteger('pos_transaction_id');
+            $table->string('source');
+            $table->string('status');
+        });
         Schema::create('pos_transaction_items', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('transaction_id');
@@ -258,6 +266,34 @@ class PosReportsLocalTabBranchScopeTest extends TestCase
         $tab = $this->localTab();
         $this->assertSame(['L-CITY', 'L-OLD'], $tab['numbers'], "Main Shop's local bill must not be listed under Gulberg");
         $this->assertSame(700.0, $tab['today']);
+    }
+
+    public function test_local_list_and_sales_csv_keep_the_bill_but_never_show_another_company_staff_name(): void
+    {
+        DB::table('companies')->where('id', $this->companyId)->update(['is_internal_account' => true]);
+        $owner = $this->makeUser();
+        $foreign = $this->makeUser();
+        DB::table('users')->where('id', $foreign->id)->update(['company_id' => $this->companyId + 1]);
+        DB::table('pos_transactions')->where('invoice_number', 'L-MAIN')->update(['created_by' => $foreign->id]);
+        DB::table('pos_transactions')->where('invoice_number', 'L-OLD')->update(['created_by' => $owner->id]);
+        $this->actAs($owner, $this->mainBranchId);
+
+        $request = Request::create('/pos/reports', 'GET', ['tab' => 'local']);
+        $bills = (new PosController())->reports($request)->getData()['localBills']->getCollection();
+        $this->assertNull($bills->firstWhere('invoice_number', 'L-MAIN')->creator);
+        $this->assertSame($owner->name, $bills->firstWhere('invoice_number', 'L-OLD')->creator->name);
+
+        $this->withoutMiddleware();
+        $csv = $this->get(route('pos.reports.csv', ['tab' => 'local']))->assertOk()->streamedContent();
+        $this->assertStringContainsString('L-MAIN', $csv);
+        $this->assertStringContainsString($owner->name, $csv);
+        $this->assertStringNotContainsString($foreign->name, $csv);
+        $this->assertStringNotContainsString('L-CITY', $csv);
+
+        $filtered = $this->get(route('pos.reports.csv', ['tab' => 'local', 'cashier' => $foreign->id]))
+            ->assertOk()->streamedContent();
+        $this->assertStringContainsString('L-MAIN', $filtered);
+        $this->assertStringNotContainsString($foreign->name, $filtered);
     }
 
     public function test_sales_csv_covers_full_selected_range_and_scoped_rows_across_chunks(): void

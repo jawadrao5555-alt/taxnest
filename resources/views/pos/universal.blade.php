@@ -587,7 +587,6 @@ window.addEventListener('popstate', function() {
      rendered shell: 60px desktop/tablet, 64px PRA phone. Auto mode picks the zoom; manual % is
      per-device via localStorage 'tn_screen_fit'. Empty string = normal 100% layout. --}}
 <div data-tn-sale-document="pra" data-tn-sale-root x-data="restaurantPos()" @wheel="handleGlobalWheel($event)" class="tn-premium-sale tn-sale-root flex flex-col overflow-hidden bg-gray-50 dark:bg-gray-950" :style="fitStyleStr">
-    @include('pos.partials.kot-action-required-banner', ['canOfferKotReprint' => true])
     @include('pos.partials.kot-status-banner')
 
     {{-- Task 127: Starter offline-locked notice — persistent (while offline), dismissible.
@@ -707,7 +706,7 @@ window.addEventListener('popstate', function() {
                  :title="offlineNeedsLogin ? window.TXT.ti_session_expired_sync : (syncStatus === 'online' ? (window.TXT.ti_auto_sync_online + ((failedBills.length + offlineQueueCount) ? ' · ' + (failedBills.length + offlineQueueCount) + window.TXT.ti_pending_click_sync : '')) : (syncStatus === 'syncing' ? window.TXT.ti_syncing_pending : window.TXT.ti_offline_auto_sync))">
                 <span class="w-2 h-2 rounded-full"
                       :class="syncStatus === 'online' ? 'bg-emerald-500' : (syncStatus === 'syncing' ? 'bg-amber-500 animate-pulse' : 'bg-red-500 animate-pulse')"></span>
-                <span class="hidden xl:inline" x-text="syncStatus === 'online' ? window.TXT.online : (syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline)"></span>
+                <span class="hidden xl:inline" role="status" x-text="connectionLabel"></span>
                 <span x-show="(failedBills.length + offlineQueueCount) > 0" class="px-1.5 rounded-full text-[9px] font-black"
                       :class="syncStatus === 'online' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'"
                       x-text="failedBills.length + offlineQueueCount"></span>
@@ -755,11 +754,11 @@ window.addEventListener('popstate', function() {
                         <span class="text-[10px] uppercase tracking-wider font-extrabold text-purple-700 dark:text-purple-300">{{ __('pos.pra_reporting') }}</span>
                         @if($praAssignedOnNav)
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wide">
-                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {{ __('pos.online') }}
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> PRA
                         </span>
                         @else
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 text-[10px] font-black uppercase tracking-wide">
-                            <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> {{ __('pos.offline') }}
+                            <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> Local
                         </span>
                         @endif
                     </div>
@@ -870,11 +869,11 @@ window.addEventListener('popstate', function() {
             <span class="text-[10px] uppercase tracking-wider font-extrabold text-purple-700 dark:text-purple-300">{{ __('pos.pra_reporting') }}</span>
             @if($praAssignedOn)
             <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wide">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {{ __('pos.online') }}
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> PRA
             </span>
             @else
             <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 text-[10px] font-black uppercase tracking-wide">
-                <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> {{ __('pos.offline') }}
+                <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> Local
             </span>
             @endif
         </div>
@@ -1206,7 +1205,7 @@ window.addEventListener('popstate', function() {
              :title="offlineNeedsLogin ? window.TXT.ti_session_expired_sync : (syncStatus === 'online' ? (window.TXT.ti_auto_sync_online + ((failedBills.length + offlineQueueCount) ? ' · ' + (failedBills.length + offlineQueueCount) + window.TXT.ti_pending_click_sync : '')) : (syncStatus === 'syncing' ? window.TXT.ti_syncing_pending : window.TXT.ti_offline_auto_sync))">
             <span class="w-2 h-2 rounded-full"
                   :class="syncStatus === 'online' ? 'bg-emerald-500' : (syncStatus === 'syncing' ? 'bg-amber-500 animate-pulse' : 'bg-red-500 animate-pulse')"></span>
-            <span x-text="syncStatus === 'online' ? window.TXT.online : (syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline)"></span>
+            <span role="status" x-text="connectionLabel"></span>
             <span x-show="(failedBills.length + offlineQueueCount) > 0" class="ml-0.5 px-1.5 rounded-full text-[9px] font-black"
                   :class="syncStatus === 'online' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'"
                   x-text="failedBills.length + offlineQueueCount"></span>
@@ -2843,6 +2842,16 @@ window.addEventListener('popstate', function() {
                             </div>
                         </div>
                         <div class="flex flex-wrap gap-2 mt-2.5">
+                            <template x-if="order.local && order.can_repeat_line && order.items?.length === order.local_revision">
+                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting"
+                                    class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
+                                    x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send KOT'"></button>
+                            </template>
+                            <template x-if="order.local && order.can_repeat_line && order.can_repeat_pair && order.items?.length === order.local_revision">
+                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting"
+                                    class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
+                                    x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send KOT'"></button>
+                            </template>
                             <button @click="recallOrder(order)" class="flex-1 py-2 text-xs font-bold text-purple-600 border border-purple-300 rounded-xl hover:bg-purple-50 transition">{{ __('pos.recall') }}</button>
                             {{-- Task 1379: reprint gate — same split as the held-order
                                  menu. The KOT link can still be a FIRST ticket, so it
@@ -3139,6 +3148,16 @@ window.addEventListener('popstate', function() {
                 </div>
             </div>
             <div class="flex-1 overflow-y-auto">
+                <div x-init="restoreRiderChoices()" aria-live="polite" class="text-xs">
+                    <template x-for="choice in riderChoices" :key="choice.id">
+                        <div class="flex flex-wrap items-center gap-2 p-2 bg-amber-100 text-amber-950">
+                            <span x-text="'Bill ID '+choice.id+' · Rider '+(deliveryRiders.find(r=>Number(r.id)===choice.rider)?.name || '#'+choice.rider)+' · Choice pending. Check before dispatch or collection.'"></span>
+                            <button type="button" class="rounded bg-slate-800 text-white px-2 py-1" :disabled="!!riderAssignBusyId || !canAssignRider"
+                                    @click="resumeRiderChoice(choice)">Check and assign online</button>
+                            <button type="button" class="underline" :disabled="!!riderAssignBusyId" @click="discardRiderChoice(choice)">Clear after review</button>
+                        </div>
+                    </template>
+                </div>
                 <div class="flex flex-wrap gap-3 p-3 text-xs" aria-live="polite">
                         <button type="button" x-show="deliveryRefreshFailed" x-cloak :disabled="localBillsLoading" @click="loadLocalBills()" class="font-bold text-red-700 dark:text-red-300 underline">{{ __('pos.delivery_board_load_failed') }} {{ __('pos.ti_refresh_list') }}</button>
                     <button type="button" x-show="deliveryBefore && finalDeliveryBills.length < 2000" :disabled="localBillsLoading || !!riderAssignBusyId"
@@ -4831,7 +4850,7 @@ window.addEventListener('popstate', function() {
             </div>
         </div>
     </div>
-@include('pos.partials.offline-queue-modal')
+@include('pos.partials.offline-queue-modal', ['showCounterHealth' => true])
 </div>
 
 @php
@@ -4964,7 +4983,7 @@ $jsEnc = function ($value, $fallback = '[]') {
 };
 @endphp
 <script src="/js/pos-phone-identity.js?v=order-customer-20261201"></script>
-<script src="/js/pos-print-attempt.js?v=20260909"></script>
+<script src="/js/pos-print-attempt.js?v=20261223"></script>
 <script src="/js/pos-deal-allocation.js?v=20261030-b02"></script>
 <script>
 // OFFLINE-FIRST BOOT (Jul 2026): server-side fingerprint of everything baked
@@ -5316,6 +5335,9 @@ function restaurantPos() {
         heldOrders: {!! $jsEnc($heldOrdersJson) !!},
         kotActionRequired: [],
         kotStatusJobs: [],
+        kotStatusMeta: {},
+        _kotStatusLoading: false,
+        _kotNextPage: null,
         _heldEtag: null,     // Task 1097: ETag from last held-orders poll (If-None-Match fast-path)
         _incomingEtag: null, // Task 1097: ETag from last incoming-orders poll
         _tableEtag: null,    // Task 1109: ETag from last table-status poll (If-None-Match fast-path)
@@ -5487,6 +5509,7 @@ function restaurantPos() {
         deliveryRiders: [],
         canAssignRider: false,
         riderAssignBusyId: null,
+        riderChoices: [],
         bulkDeliveryIds: [],
         bulkDeliveryRider: '',
         localBillsRequestId: 0,
@@ -5576,7 +5599,30 @@ function restaurantPos() {
         // _syncTimer fires every 30 sec; pings count endpoint then silently
         // retries one bill per tick (no PRA hammering on long outages).
         // _autoSyncBusy = re-entrancy guard.
-        syncStatus: navigator.onLine ? 'online' : 'offline',
+        queueStatus: navigator.onLine ? 'idle' : 'offline',
+        // Display transport separately from queue scheduling and PRA reporting.
+        // A connected LAN and a completed local query prove nothing about WAN.
+        cloudReachable: null,
+        cloudGeneration: 0,
+        cloudSessionBlocked: false,
+        counterReady: null,
+        counterSummary: null,
+        _counterProbe: 0,
+        get syncStatus() {
+            if (this.cloudReachable === false || this.queueStatus === 'offline') return 'offline';
+            if (this.cloudReachable !== true || this.queueStatus === 'syncing') return 'syncing';
+            return 'online';
+        },
+        get connectionLabel() {
+            const label = this.cloudSessionBlocked ? 'Cloud sign-in required'
+                : this.syncStatus === 'online' ? window.TXT.online
+                : this.syncStatus === 'syncing' ? window.TXT.syncing_word : window.TXT.offline;
+            if (this.counterReady === false) return 'Action Required · POS 1 not ready';
+            if (this.draftWarning) return 'Action Required · Check draft';
+            if (this.counterDraftInfo && !this.cart.length) return 'Recover draft';
+            if (this.counterSummary?.rejected || this.counterSummary?.uncertain || this.counterSummary?.failed) return 'Action Required';
+            return this.counterReady === true && this.syncStatus === 'offline' && !this.cloudSessionBlocked ? 'Offline Ready' : label;
+        },
         _syncTimer: null,
         _autoSyncBusy: false,
         // ── OFFLINE-FIRST BILLING (Jul 2026) ──
@@ -5740,6 +5786,11 @@ function restaurantPos() {
         // uuid per order id — a retry after a lost response replays the original
         // success (receipt data included) instead of a dead-end "already paid".
         _payUuidByOrder: {},
+        _counterClock: {},
+        _counterTime(key) {
+            if (!this._counterClock[key]) this._counterClock[key] = Date.now();
+            return this._counterClock[key];
+        },
         // A cloud sale can commit before connectivity drops. Its retry must
         // remain online even when the current fee preview has gone offline.
         _reviewedCloudKeys: {},
@@ -5943,7 +5994,7 @@ function restaurantPos() {
         imsFeeConfigured: {{ \App\Services\PosImsFee::quote((int)$company->id) }},
         imsOnlineReview: @json(\App\Services\PosImsOnlineFee::preview($company)),
         get onlineFeeReview() {
-            return navigator.onLine && this.syncStatus !== 'offline' && this.praEnabled && !this.editingBillId && !this.saveAsProvisional
+            return navigator.onLine && this.queueStatus !== 'offline' && this.praEnabled && !this.editingBillId && !this.saveAsProvisional
                 ? this.imsOnlineReview : null;
         },
         get imsFee() {
@@ -6206,6 +6257,9 @@ function restaurantPos() {
             // Do NOT call this.restoreCart() here without explicit product approval.
             this.$watch('cart', () => { this.saveCart(); this.recalcDiscount(); }, { deep: true });
             this.$watch('kitchenNotes', () => { this.saveCart(); });
+            for (const field of ['orderType','selectedCustomer','discountValue','staffDiscount','counterReady','bizToday','terminalId','orderCustomerName','orderCustomerPhone','selectedDeliveryAddress','deliveryCollectionMode']) {
+                this.$watch(field, () => this._saveCounterDraft());
+            }
             this.$watch('selectedCustomer', customer => { if (!customer) this.showCartCustomerDetails = false; });
             const staffResumeId = new URLSearchParams(window.location.search).get('staff_request');
             if (/^[1-9][0-9]*$/.test(staffResumeId || '')) this.$nextTick(() => this.resumeStaffRequest(staffResumeId));
@@ -6354,15 +6408,18 @@ function restaurantPos() {
         // and silently retry the OLDEST one. One bill per tick = no PRA flood.
         _startAutoSync() {
             if (this._syncTimer) return;
-            window.addEventListener('online', () => { this.syncStatus = 'online'; this._markConnectivity(true); this.offlineLockDismissed = false; this.syncOfflineBills(); this._autoSyncTick(true); });
-            window.addEventListener('offline', () => { this.syncStatus = 'offline'; this._markConnectivity(false); });
+            window.addEventListener('online', () => { this.queueStatus = 'idle'; this.syncOfflineBills(); this._autoSyncTick(true); });
+            window.addEventListener('offline', () => { this.cloudGeneration++; this.cloudReachable = false; this.queueStatus = 'offline'; this._markConnectivity(false); });
             this.refreshOfflineCount();
             // Pending walk-ins survive a reload: put them back in the searchable
             // list before anything else touches allCustomers.
             this._mergeQueuedCustomers();
             this.syncOfflineBills();
             this._autoSyncTick();
-            this._syncTimer = setInterval(() => this._autoSyncTick(), 30000);
+            // Probe the enrolled counter independently of even a permanently stalled cloud request.
+            const probe = () => { void this._counterAdmission('order.settle', null, true); };
+            probe();
+            this._syncTimer = setInterval(() => { probe(); this._autoSyncTick(); }, 30000);
             // Coming back to the tab = instant badge reconcile (background cron /
             // Desktop Agent may have synced bills while the tab slept).
             document.addEventListener('visibilitychange', () => {
@@ -6378,7 +6435,7 @@ function restaurantPos() {
             if (this._autoSyncBusy) return;
             // Respect navigator.onLine but don't trust it 100% — we still try
             // a lightweight count fetch which doubles as a connectivity probe.
-            if (!navigator.onLine) { this.syncStatus = 'offline'; this._markConnectivity(false); return; }
+            if (!navigator.onLine) { this.queueStatus = 'offline'; this._markConnectivity(false); return; }
             // Offline-first queue drains FIRST — device-local bills must reach the
             // server before failed-bill PRA retries (they're older by definition).
             if (this.offlineQueueCount > 0) await this.syncOfflineBills();
@@ -6386,15 +6443,17 @@ function restaurantPos() {
             this._autoSyncBusy = true;
             try {
                 // Lightweight refresh of pending count (also serves as ping).
-                await this.loadFailedBills();
-                if (!this.praEnabled) { this.syncStatus = 'online'; this._autoSyncBusy = false; return; }
-                if (this.failedBills.length === 0) { this.syncStatus = 'online'; this._autoSyncBusy = false; return; }
+                if (!await this.loadFailedBills()) { this._autoSyncBusy = false; return; }
+                this._markConnectivity(true);
+                this.offlineLockDismissed = false;
+                if (!this.praEnabled) { this.queueStatus = 'idle'; this._autoSyncBusy = false; return; }
+                if (this.failedBills.length === 0) { this.queueStatus = 'idle'; this._autoSyncBusy = false; return; }
                 // Pick OLDEST not-currently-retrying bill and submit silently.
                 // _queued bills already sit with the Desktop Agent — re-queueing
                 // them every 30 sec adds nothing and made the badge flicker.
                 const candidate = [...this.failedBills].reverse().find(b => !b._retrying && !b._queued);
-                if (!candidate) { this.syncStatus = 'online'; this._autoSyncBusy = false; return; }
-                this.syncStatus = 'syncing';
+                if (!candidate) { this.queueStatus = 'idle'; this._autoSyncBusy = false; return; }
+                this.queueStatus = 'syncing';
                 candidate._retrying = true;
                 const res = await fetch('{{ url('/pos/api/failed-bills') }}/' + candidate.id + '/retry', {
                     method: 'POST',
@@ -6418,10 +6477,12 @@ function restaurantPos() {
                 } else {
                     candidate._retrying = false;
                 }
-                this.syncStatus = 'online';
+                this.queueStatus = 'idle';
             } catch (e) {
+                this.cloudGeneration++;
+                this.cloudReachable = false;
                 console.warn('autoSyncTick', e);
-                this.syncStatus = navigator.onLine ? 'online' : 'offline';
+                this.queueStatus = navigator.onLine ? 'idle' : 'offline';
             }
             this._autoSyncBusy = false;
         },
@@ -6574,7 +6635,7 @@ function restaurantPos() {
                         // the bill sync never runs and the cashier would keep
                         // seeing a silent pending count with no explanation.
                         this.offlineNeedsLogin = true;
-                        this.syncStatus = 'offline';
+                        this.queueStatus = 'offline';
                         break;
                     }
                     c.tries = (c.tries || 0) + 1;
@@ -6637,6 +6698,7 @@ function restaurantPos() {
             return days + ' ' + window.TXT.offq_unit_day + (remH ? ' ' + remH + ' ' + window.TXT.offq_unit_hour : '');
         },
         async openOfflineQueue() {
+            void this._counterAdmission('order.settle', null, true);
             try {
                 this.offlineQueueList = (await this.idbAllMine())
                     .sort((a, b) => (a.queued_at || 0) - (b.queued_at || 0));
@@ -6860,7 +6922,94 @@ function restaurantPos() {
             this.clearCart();
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
-        async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false) {
+        async repeatCounterLine(order, quantity = 1) {
+            if (this.submitting || !order.local || !order.can_repeat_line) return;
+            this.submitting = true;
+            try {
+                if (!await this._counterAdmission('order.hold', order.business_date)) return;
+                const reply = await window.NestPosLocal.heldOrder.repeatLine(order, quantity);
+                if (!reply?.success) throw new Error('repeat refused');
+                order.can_repeat_line = false;
+                this.showToast('Added ' + quantity + '. Kitchen ticket queued locally.', 'success');
+            } catch (_) {
+                this.showToast('Check this Hold and its kitchen ticket before retrying.', 'error');
+            } finally {
+                this.submitting = false;
+                await this._mergeLocalCoreHeldOrders();
+            }
+        },
+        async _counterAdmission(action, businessDate, summary = false) {
+            const probe = this._counterProbe = (this._counterProbe || 0) + 1;
+            const admission = window.nestposDesktop?.localCore?.admission;
+            if (typeof admission !== 'function') return this._draftId ? false : null;
+            try {
+                const result = await admission({
+                    action, summary, company_id:String(this._offlineCompanyId), branch_id:String(this._localCoreBranchId),
+                    user_id:String(this._localCoreUserId), pra_reporting_enabled:!!this.praEnabled,
+                    business_date:businessDate || this.bizToday || new Date().toISOString().slice(0, 10),
+                });
+                if (summary && probe !== this._counterProbe) return;
+                if (result?.selected === false) {
+                    this.counterSummary = null;
+                    if (this._draftId) {
+                        this.counterReady = false;
+                        if (!summary) this.showToast('Restore POS 1 authority and reconcile the draft before continuing.', 'error');
+                        return false;
+                    }
+                    this.counterReady = null;
+                    this.counterDraftInfo = null;
+                    this.draftWarning = false;
+                    return null;
+                }
+                if (result?.selected === true && result.ready === true && this.offlineAllowed) {
+                    if (summary) this.counterSummary = result.summary || null;
+                    if (summary && !this.cart.length && !this._draftId && this._draftRequest) void this._draftRequest('status',null);
+                    this.counterReady = true;
+                    return true;
+                }
+            } catch (_) {}
+            if (summary && probe !== this._counterProbe) return;
+            this.counterSummary = null;
+            this.counterReady = false;
+            if (summary) return false;
+            this.showToast('Shop PC unavailable or authorization expired. Check Local Core and sign in again before continuing.', 'error');
+            return false;
+        },
+        _counterDeliveryHold() {
+            // This path holds one kitchen order only. Rider assignment and
+            // collection remain online operations on the mapped original.
+            return this.orderType==='delivery' && this.isRestaurantMode && this.offlineAllowed &&
+                !this.selectedTable && !this.hasMixedService() && !this.showAddrNew &&
+                !!this.selectedCustomer?.id && !!String(this.orderCustomerPhone||'').trim() &&
+                !!this.selectedDeliveryAddress?.trim() && this.selectedDeliveryAddress.length<=500 &&
+                this.selectedDeliveryAddress===this.selectedCustomer.address &&
+                (!this.deliveryCollectionMode || this.deliveryCollectionMode==='rider') &&
+                this.cart.length>0 && this.cart.every(i=>i.item_type==='product' && !i.skip_kitchen && !i.promotion_quote);
+        },
+        async _counterHold(explicitHold=false) {
+            if (this.recalledOrderId || this.incomingOrderId || this.staffDiscount || (this.orderType === 'delivery' && !(explicitHold && this._counterDeliveryHold())) || this.imsFee || this.onlineFeeReview) {
+                this.showToast('Reconcile the original order or use its online workflow.', 'error');
+                return null;
+            }
+            try {
+                const held = await this._localCoreHold();
+                if (held?.success) {
+                    delete this._counterClock[held.order.id];
+                    if (this._draftId===held.order.id) {
+                        this._draftSerial++;
+                        this._draftId=null;
+                        this.counterDraftInfo=null;
+                    }
+                    this.heldOrders = [held.order, ...this.heldOrders.filter(o => o.id !== held.order.id)];
+                    return held;
+                }
+                this.showToast(held?.message || held?.error || 'Check the order on the shop PC.', 'error');
+            } catch (_) {
+                this.showToast('Check Held Orders on the shop PC before retrying.', 'error');
+            }
+            return null;
+        },
+        async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false, localFirst = false) {
             if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) return false;
             if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
             if ((payload.items || []).some(item => item.type === 'deal')) return false;
@@ -6868,7 +7017,7 @@ function restaurantPos() {
             if (!bridge || typeof bridge.acceptImmediateSale !== 'function') return false;
             // Deliberately narrow: immediate final universal sale only. Every
             // unsupported shape returns to the established IndexedDB path.
-            if (this.imsFee > 0 || !['cash', 'card'].includes(method) || !this.praEnabled || payload.save_as_provisional ||
+            if (this.imsFee > 0 || !['cash', 'card'].includes(method) || (!this.praEnabled && !localFirst) || payload.save_as_provisional ||
                 this._localCoreInventoryEnabled || payload.incoming_order_id ||
                 payload.recalled_order_id || payload.table_id ||
                 payload.online_payment_confirmed || this.orderType === 'delivery' ||
@@ -6883,7 +7032,8 @@ function restaurantPos() {
                 occurred_at_ms: Date.now(),
                 payment_method: method,
                 provisional: false,
-                pra_reporting_enabled: true,
+                pra_reporting_enabled: !!this.praEnabled,
+                ...(localFirst ? {local_first:true, business_date:this.bizToday || new Date().toISOString().slice(0, 10)} : {}),
                 inventory_enabled: false,
                 order_type: null,
                 customer_credit: false,
@@ -6912,6 +7062,10 @@ function restaurantPos() {
             };
             let accepted;
             try { accepted = await bridge.acceptImmediateSale(command); } catch (_) { return false; }
+            if (accepted?.error === 'offer_refresh_required') {
+                this.showToast(this.promotionOnlineMessage, 'error');
+                return 'offer_refresh_required';
+            }
             if (!accepted || !accepted.ok || !accepted.receipt) return false;
             const receipt = accepted.receipt;
             const rec = {
@@ -6975,7 +7129,7 @@ function restaurantPos() {
                 else if (manual) this.showToast(window.TXT.all_bills_synced, 'success');
                 return;
             }
-            this.syncStatus = 'syncing';
+            this.queueStatus = 'syncing';
             let ok = 0, failed = 0, authStop = false, poisoned = 0;
             // Task 217: quota-full 403 with provisional_allowed → ask the cashier ONCE
             // per sync run whether to replay the queued bill(s) as PROVISIONAL (same
@@ -7045,7 +7199,7 @@ function restaurantPos() {
                     break;
                 }
             }
-            this.syncStatus = navigator.onLine ? 'online' : 'offline';
+            this.queueStatus = navigator.onLine ? 'idle' : 'offline';
             await this.refreshOfflineCount();
             if (ok > 0) {
                 // A bill reached the server: the outage is genuinely over.
@@ -7069,11 +7223,16 @@ function restaurantPos() {
                 '<tr><td>' + esc(i.name) + '<br><span class="m">' + esc(i.qty) + ' x ' + Number(i.price).toLocaleString() + '</span></td>' +
                 '<td class="r">' + Number(this.r2(i.qty * i.price)).toLocaleString() + '</td></tr>'
             ).join('');
+            // The provisional slip is browser-printed, independent of the Agent's
+            // kitchen queue. Keep the last loaded company choice while disconnected.
+            // A narrower driver still wins. Legacy unset widths remain fluid.
+            const roll = @json($company->receipt_printer_size ?? null);
+            const maxPaper = roll === '58mm' ? '48mm' : roll === '80mm' ? '72mm' : '100%';
             const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(window.TXT.offline_provisional_receipt) + '</title><style>' +
-                '@page{margin:2mm;}body{font-family:"Courier New",monospace;font-size:12px;color:#000;margin:0;padding:4px;}' +
+                '@page{margin:2mm;}body{font-family:"Courier New",monospace;font-size:12px;color:#000;margin:0;padding:4px;box-sizing:border-box;width:100%;max-width:' + maxPaper + ';overflow-wrap:anywhere;}' +
                 'h1{font-size:14px;text-align:center;margin:0 0 2px;}p{margin:2px 0;text-align:center;}' +
                 'table{width:100%;border-collapse:collapse;margin-top:4px;}td{padding:2px 0;vertical-align:top;}' +
-                '.r{text-align:right;white-space:nowrap;}.m{color:#000;font-size:11px;}' +
+                '.r{text-align:right;white-space:normal;font-variant-numeric:tabular-nums;min-width:43%;}.m{color:#000;font-size:11px;}' +
                 '.tot{border-top:2px solid #000;border-bottom:2px solid #000;font-weight:bold;font-size:14px;}' +
                 '.note{border:1px dashed #000;padding:3px;margin-top:6px;text-align:center;font-weight:bold;font-size:11px;}' +
                 // Task 1287: Urdu-script users get JNN on the offline interim slip too —
@@ -7136,8 +7295,132 @@ function restaurantPos() {
 
         get storageKey() { return 'rpos_cart_{{ auth("pos")->id() ?? 0 }}_{{ app("currentCompanyId") ?? 0 }}'; },
         get notesKey() { return 'rpos_notes_{{ auth("pos")->id() ?? 0 }}_{{ app("currentCompanyId") ?? 0 }}'; },
+        _draftId: null,
+        _draftSerial: 0,
+        counterDraftInfo: null,
+        draftWarning: false,
+        async _draftRequest(op, id, details = {}) {
+            const send=window.nestposDesktop?.localCore?.draft;
+            if (!this.isRestaurantMode || typeof send !== 'function') return null;
+            const serial=this._draftSerial=(this._draftSerial||0)+1;
+            try {
+                const result=await send({
+                    op,id,company_id:String(this._offlineCompanyId),branch_id:String(this._localCoreBranchId),
+                    user_id:String(this._localCoreUserId),terminal:String(this.terminalId||0),
+                    day:this.bizToday,reporting:!!this.praEnabled,pra_reporting_enabled:!!this.praEnabled,...details,
+                });
+                if (serial!==this._draftSerial) return null;
+                if (!result?.ok) throw Error('draft unavailable');
+                if (op!=='read') this.counterDraftInfo=result.data;
+                this.draftWarning=false;
+                return result;
+            } catch (_) {
+                if (serial===this._draftSerial) this.draftWarning=true;
+                return null;
+            }
+        },
+        async _saveCounterDraft() {
+            if (!this.isRestaurantMode || this.counterReady!==true || !this.offlineAllowed ||
+                !window.nestposDesktop?.localCore?.draft || this.submitting || this.editingBillId || this.payAttemptUuid || !this.bizToday) return;
+            const delivery=this.orderType==='delivery'||this.cart.some(i=>i.fulfillment==='delivery');
+            const charges=this.cart.filter(i=>i._delivery);
+            const products=this.cart.filter(i=>!i._delivery);
+            if (!products.length || this.recalledOrderId || this.incomingOrderId || this.payingHeldOrderId ||
+                (!delivery && (this.selectedCustomer || this.orderCustomerPhone || this.orderCustomerName)) || this.staffDiscount ||
+                charges.length>1 || charges.some(i=>!delivery||!i.skip_kitchen||i.item_type!=='manual'||i.quantity!==1||
+                    !i.is_tax_exempt||i.item_discount_value||i.item_id||i.item_name!=='Delivery Charges') ||
+                this.discountValue || this.managerOverrideActive || !['takeaway','dine_in','delivery'].includes(this.orderType) ||
+                products.some(i=>i.item_type!=='product'||!i.item_id||i.promotion_quote||i.item_discount_value||
+                    i.kot_sent_quantity||i.kot_printed_at||i.skip_kitchen)) {
+                if (this._draftId) await this._retireCounterDraft();
+                return;
+            }
+            // Allocate the actual Hold identity before the first draft write.
+            this.holdAttemptUuid ||= this._newOfflineUuid();
+            this._draftId=this.holdAttemptUuid;
+            return this._draftRequest('save',this._draftId,{kind:this.orderType,notes:this.kitchenNotes||'',
+                charge:charges[0]?.unit_price||0,collection:delivery?this.deliveryCollectionMode||null:null,
+                address:delivery?this.selectedDeliveryAddress||'':'',
+                contact:delivery && this.selectedCustomer?{id:this.selectedCustomer.id||null,
+                    name:this.orderCustomerName||'',phone:this.orderCustomerPhone||''}:null,
+                items:products.map(i=>({id:String(i.item_id),qty:Number(i.quantity),fulfillment:i.fulfillment||null,
+                    cents:Math.round(Number(i.unit_price)*100),note:i.special_notes||''}))});
+        },
+        async _retireCounterDraft() {
+            const id=this._draftId;
+            if (!id) return true;
+            const result=await this._draftRequest('clear',id);
+            if (result?.ok && this._draftId===id) this._draftId=null;
+            if (!result?.ok) this.showToast('Check the saved counter draft before using another checkout path.', 'error');
+            return !!result?.ok;
+        },
+        async _parkCounterDraft() {
+            if (this.counterReady!==true || !this.isRestaurantMode || !this.offlineAllowed || this.submitting ||
+                this.syncStatus==='online' || this.payingHeldOrderId || this.recalledOrderId || this.incomingOrderId ||
+                this.editingBillId || !this.cart.length || !(this.hasDeliveryPortion() || this.hasMixedService())) return false;
+            const saved=await this._saveCounterDraft();
+            if (this.hasMixedService()) {
+                this.showToast(saved?.ok ? 'Draft saved. Use one order type per bill. No payment or KOT.'
+                    : 'Keep this cart open. Use one order type per bill.', 'error');
+                return true;
+            }
+            this.showToast(saved?.ok ? 'Unsent draft saved. Reconnect for delivery or mixed service. No payment or KOT.'
+                : 'Check this cart before leaving. Delivery or mixed service needs online checkout.', 'error');
+            return true;
+        },
+        async recoverCounterDraft(discard=false) {
+            const id=this.counterDraftInfo?.id;
+            const busy=()=>this.cart.length || this.submitting || this.editingBillId || this.recalledOrderId ||
+                this.incomingOrderId || this.payingHeldOrderId || this.selectedTable || this.selectedCustomer ||
+                this.staffDiscount || this.discountValue || this.payAttemptUuid || this.orderCustomerPhone || this.orderCustomerName;
+            if (!id || busy()) return;
+            if (discard) {
+                if (window.confirm('Discard this unsent draft?')) await this._draftRequest('clear',id);
+                return;
+            }
+            const draft=(await this._draftRequest('read',id))?.data;
+            if (busy() || draft?.id!==id || draft.day!==this.bizToday || draft.reporting!==!!this.praEnabled) {
+                this.showToast('Draft unavailable. Check the original order, business day and menu.', 'error');
+                return;
+            }
+            const rows=draft.items.map(i=>({i,product:this.allProducts.find(p=>String(p.id)===i.id &&
+                (p.type||'product')==='product' && !p.promotion_quote && Math.round(Number(p.price)*100)===i.cents)}));
+            if (rows.some(r=>!r.product)) {
+                this.showToast('Menu changed. Check the original items before continuing.', 'error');
+                return;
+            }
+            this._draftId=this.holdAttemptUuid=id;
+            this.orderType=draft.kind;
+            this.kitchenNotes=draft.notes;
+            this.cart=rows.map(({i,product:p})=>({
+                cart_uid:this._newOfflineUuid(),item_id:p.id,item_name:p.name,item_type:'product',
+                quantity:i.qty,unit_price:i.cents/100,special_notes:i.note,fulfillment:i.fulfillment||null,
+                is_tax_exempt:!!(p.is_tax_exempt||p.is_third_schedule),is_third_schedule:!!p.is_third_schedule,
+                has_recipe:!!p.hasRecipe,recipe_snapshot:(p.recipe_snapshot||[]).map(part=>({...part})),
+                item_discount_type:'percentage',item_discount_value:0,deal_choices:[],deal_components:[],
+            }));
+            if (this.hasDeliveryPortion()) {
+                this._deliveryAddressGeneration=(this._deliveryAddressGeneration||0)+1;
+                this._deliveryAddressLoad=null;
+                this.selectedCustomer=draft.contact;
+                this.selectedDeliveryAddress=draft.address||'';
+                this.customerAddresses=draft.address?[{id:null,address:draft.address,label:null}]:[];
+                this.deliveryCollectionMode=draft.collection||null;
+                this.deliveryChargeInput=draft.charge||'';
+                if (draft.charge) this.setDeliveryCharge();
+            }
+            this.showOfflineQueue=false;
+            if (this.hasDeliveryPortion() || this.hasMixedService()) {
+                this.showToast(this.hasMixedService()
+                    ? 'Unsent draft. Use a separate bill for each order type before checkout.'
+                    : 'Unsent delivery draft. Check address and collection before continuing.', 'info');
+                return;
+            }
+            this.showToast('Draft restored. Check totals and select a table again for Dine In.', 'info');
+        },
         _saveCartTimer: null,
         saveCart() {
+            void this._saveCounterDraft();
             // EDIT MODE: never persist the loaded bill's items over the cashier's own
             // in-progress cart — after the edit (or Cancel) their cart restores intact,
             // and the edited bill's items can never resurrect as a duplicate new sale.
@@ -7158,6 +7441,7 @@ function restaurantPos() {
             } catch(e) {}
         },
         clearCartStorage() {
+            if (this._draftId) void this._retireCounterDraft();
             this.staffDiscount = null; this.staffDiscountRequest = null;
             try { localStorage.removeItem(this.storageKey); localStorage.removeItem(this.notesKey); } catch(e) {}
         },
@@ -9356,21 +9640,25 @@ function restaurantPos() {
             // (arrows/Enter/Esc) owns every keystroke — otherwise the search box
             // keeps eating keys behind the modal and the guided chain dead-ends.
             document.activeElement?.blur();
-            this.loadTableStatus();
+            const refresh = this.loadTableStatus();
             // Table-se-Bill (Jul 2026): waiter orders render inside THIS picker
             // (purple "Order Tayyar" tables + tableless counter orders) — refresh
             // the incoming list on every open so the cards are current.
-            this.loadIncoming();
+            if (!window.nestposDesktop?.localCore?.admission) this.loadIncoming();
+            else refresh.then(() => { if (this.counterReady === null) this.loadIncoming(); });
+            return refresh;
         },
         // Held waiter order sitting on this table (visibility already enforced
         // server-side: cashiers see own+unassigned, admins all). At most one
         // held waiter order per table — storeOrder rejects occupied tables.
         incomingForTable(t) {
+            if (t.local || this.counterReady === false) return null;
             // Number() dono taraf: live MySQL PDO table_id ko STRING deta hai
             // ("56"), dev int — strict === live par purple tile ko marta tha.
             return this.incomingOrders.find(o => o.table_id != null && Number(o.table_id) === Number(t.id)) || null;
         },
         tablelessIncoming() {
+            if (this.counterReady != null) return [];
             return this.incomingOrders.filter(o => !o.table_id);
         },
         // Flattened table list in visual order (floor by floor) — drives the
@@ -9398,6 +9686,7 @@ function restaurantPos() {
             }
         },
         tableStatusErrorMessage() {
+            if (this.tablesErrorKind === 'counter') return 'POS 1 not ready. Connect online, sign in and refresh Local Core before taking an order.';
             if (this.tablesErrorKind === 'auth') return window.TXT.tables_session_expired;
             if (this.tablesErrorKind === 'server') return window.TXT.tables_server_error;
             return window.TXT.tables_offline;
@@ -9405,6 +9694,45 @@ function restaurantPos() {
         // A 304 revalidates the board already on screen without parsing a body.
         async loadTableStatus() {
             const serial = ++this._tableRequestSerial;
+            const generation = this.cloudGeneration;
+            if (globalThis.window?.nestposDesktop?.localCore?.admission) {
+                const local = await this._counterAdmission('order.hold');
+                if (serial !== this._tableRequestSerial) return;
+                if (local !== null) {
+                    this.tablesLoading = false;
+                    try {
+                        if (!local) throw Error('local_core_unavailable');
+                        const [catalog,claims,orders] = await Promise.all(['catalog','tables','orders'].map(k=>window.NestPosLocal.query(k)));
+                        if (serial !== this._tableRequestSerial) return;
+                        if (!catalog.success || !Array.isArray(catalog.data?.tables) || !claims.success || !claims.data || !orders.success || !orders.data) throw Error('tables_unavailable');
+                        const groups = new Map();
+                        for (const t of catalog.data.tables) {
+                            if (!t.id || t.deleted_at || [false,0,'0'].includes(t.active) || [false,0,'0'].includes(t.is_active)) continue;
+                            const floor = (catalog.data.floors || []).find(f => String(f.id) === String(t.floor_id))?.name || 'Main';
+                            if (!groups.has(floor)) groups.set(floor,[]);
+                            const claim = claims.data[t.id];
+                            const held = claim && orders.data[claim.order_id];
+                            groups.get(floor).push({id:t.id,table_number:t.table_number,seats:t.seats,floor,
+                                revision:t.revision ?? t.version ?? null, local:true,
+                                order:held?.status === 'open' ? {id:held.order_id, source:'shop_pc',
+                                    total_amount:Number(held.totals?.total_cents || 0)/100} : null,
+                                status:claim ? 'occupied' : t.status || 'available'});
+                        }
+                        this.tableFloors = Array.from(groups, ([name,tables])=>({name,tables}));
+                        this._tableEtag = null;
+                        this.tablesError = false;
+                        this.tablesErrorKind = '';
+                        this.tablesCheckedAt = Date.now();
+                    } catch (_) {
+                        if (serial === this._tableRequestSerial) {
+                            this.tablesError = true;
+                            this.counterReady = false;
+                            this.tablesErrorKind = 'counter';
+                        }
+                    }
+                    return;
+                }
+            }
             // Keep the request deadline active while reading the response body.
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 12000);
@@ -9419,6 +9747,9 @@ function restaurantPos() {
                 } else if (!res.ok || res.redirected) {
                     this.tablesError = true;
                     this.tablesErrorKind = [401, 403, 419].includes(res.status) || res.redirected ? 'auth' : 'server';
+                    this.cloudSessionBlocked = this.tablesErrorKind === 'auth';
+                    this.cloudGeneration++;
+                    this.cloudReachable = false;
                     return;
                 } else {
                     const list = await res.json();
@@ -9434,6 +9765,10 @@ function restaurantPos() {
                     // Cache validators belong to the body we actually accepted.
                     this._tableEtag = res.headers.get('ETag') || null;
                 }
+                if (generation === this.cloudGeneration) {
+                    this.cloudSessionBlocked = false;
+                    this.cloudReachable = true;
+                }
                 this.tablesError = false;
                 this.tablesErrorKind = '';
                 this.tablesCheckedAt = Date.now();
@@ -9441,6 +9776,10 @@ function restaurantPos() {
                 if (serial === this._tableRequestSerial) {
                     this.tablesError = true;
                     this.tablesErrorKind = e instanceof TypeError || e.name === 'AbortError' ? 'network' : 'server';
+                    if (this.tablesErrorKind === 'network') {
+                        this.cloudGeneration++;
+                        this.cloudReachable = false;
+                    }
                 }
             } finally {
                 clearTimeout(timer);
@@ -9454,6 +9793,8 @@ function restaurantPos() {
         // order actively being edited (recalledOrderId) to avoid clobbering work.
         // Task 1097: If-None-Match ETag fast-path — 304 means nothing changed; skip body.
         async loadHeldOrders() {
+            const local = await this._counterAdmission('order.hold');
+            if (local !== null) return local && this._mergeLocalCoreHeldOrders();
             try {
                 const hdrs = { 'Accept': 'application/json' };
                 if (this._heldEtag) hdrs['If-None-Match'] = this._heldEtag;
@@ -9506,6 +9847,29 @@ function restaurantPos() {
         // orders; ids are the order uuids (strings) so recall/pay/delete flow
         // through the same handlers, whose network failure already routes to
         // NestPosLocal.heldOrder.settleWithSale / cancel. Never called online.
+        async _refreshSyncedHolds() {
+            const serial=this._heldRefreshSerial=(this._heldRefreshSerial||0)+1;
+            const pairs=this.counterSummary?.transferred;
+            const eligible=()=>serial===this._heldRefreshSerial && this.counterReady===true &&
+                this.syncStatus==='online' && pairs===this.counterSummary?.transferred;
+            if (!pairs?.length || !eligible()) return;
+            try {
+                const res=await this.fetchWithTimeout('/pos/restaurant/api/held-orders',{
+                    cache:'no-store',headers:{Accept:'application/json'}},5000);
+                if (!res.ok || res.redirected || !eligible()) return;
+                const fresh=await res.json();
+                if (!Array.isArray(fresh) || !eligible()) return;
+                const blocked=new Set(this.heldOrders.filter(o=>o.local).map(o=>String(o.id)));
+                const candidates=fresh.filter(o=>o.source==='agent_core' &&
+                    ['held','preparing','ready'].includes(o.status) && !blocked.has(String(o.local_order_id)) &&
+                    ![o.id,o.local_order_id].some(id=>String(id)===String(this.recalledOrderId)) &&
+                    pairs.some(pair=>pair.id===o.id && pair.local===o.local_order_id));
+                const kept=this.heldOrders.filter(o=>!o._counterMapped);
+                this.heldOrders=kept.concat(candidates.filter(o=>!kept.some(k=>String(k.id)===String(o.id)))
+                    .map(o=>({...o,_counterMapped:true})));
+                this._clampHeldCursor();
+            } catch (_) { /* A cloud timeout cannot block the next local order. */ }
+        },
         async _mergeLocalCoreHeldOrders() {
             if (!window.NestPosLocal || typeof window.NestPosLocal.query !== 'function') return;
             let orders = null, revisions = null;
@@ -9533,24 +9897,37 @@ function restaurantPos() {
                 }));
             const recalled = this.recalledOrderId ? String(this.recalledOrderId) : null;
             // Cloud rows we already know stay (stale > empty); local rows refresh.
-            const kept = this.heldOrders.filter(o => !(o && o.local === true));
+            const kept = this.heldOrders.filter(o => !o.local && (!o._counterMapped ||
+                (this.syncStatus==='online' && this.counterSummary?.transferred?.some(pair=>pair.id===o.id &&
+                    pair.local===o.local_order_id) && !orders[o.local_order_id] && orders[o.id])));
             const keptIds = new Set(kept.map(o => String(o.id)));
             this.heldOrders = kept.concat(rows.filter(r => !keptIds.has(r.id) && r.id !== recalled));
+            void this._refreshSyncedHolds?.();
             this._clampHeldCursor();
         },
-        async loadKotAttention() {
-            if (this._kotStatusLoading) return;
+        async loadKotAttention(page = null) {
+            if (this._kotStatusLoading) {
+                if (Number.isInteger(page)) this._kotNextPage = page;
+                return;
+            }
             this._kotStatusLoading = true;
             try {
-                const res = await fetch('{{ route('pos.api.kot-print-attention') }}', { headers: { 'Accept': 'application/json' } });
+                const requested = Number.isInteger(page) ? page : (this.kotStatusMeta.page || 1);
+                const res = await fetch('{{ route('pos.api.kot-print-attention') }}?page=' + requested, { headers: { 'Accept': 'application/json' } });
                 if (!res.ok) return;
                 const data = await res.json();
                 this.kotActionRequired = Array.isArray(data.jobs) ? data.jobs : [];
+                this.kotStatusMeta = data.status_meta || {};
                 this.kotStatusJobs = Array.isArray(data.status_jobs) ? data.status_jobs : [];
             } catch (e) {
                 // Keep the last confirmed snapshot during a temporary outage.
             } finally {
                 this._kotStatusLoading = false;
+                if (this._kotNextPage !== null) {
+                    const next = this._kotNextPage;
+                    this._kotNextPage = null;
+                    void this.loadKotAttention(next);
+                }
             }
         },
         async reportLocalCoreDown() {
@@ -9565,11 +9942,6 @@ function restaurantPos() {
                 this.kotActionRequired = Array.isArray(data.jobs) ? data.jobs : [];
             } catch (e) {}
         },
-        reprintKotAttention(job) {
-            const id = job && job.restaurant_order_id;
-            if (!id) return;
-            this.printKitchenTicket(id, null, true);
-        },
         async selectTable(table, opts) {
             if (this._tableSelectionBusy) return;
             this._tableSelectionBusy = true;
@@ -9582,7 +9954,38 @@ function restaurantPos() {
             // actions waiter orders ko pehle se atomic-claim karte hain, is liye
             // single-winner invariant barqarar. Agar table-status mein order abhi
             // nahi aya (poll lag) to purana direct-claim path hi chalta hai.
-            const inc = this.incomingForTable(table);
+            const local = globalThis.window?.nestposDesktop?.localCore?.admission
+                ? await this._counterAdmission('order.hold') : null;
+            if (local === false || !!table.local !== !!local) {
+                this.showToast('Refresh tables on the shop PC before selecting.', 'error');
+                return;
+            }
+            if (local) {
+                // A picker tile is a hint. Read current shop-PC claims again.
+                // The atomic hold remains the only local table reservation.
+                const check = this._tableRequestSerial + 1;
+                await this.loadTableStatus();
+                if (check !== this._tableRequestSerial) return;
+                const fresh = this.tablePickerFlat().find(t => t.local && String(t.id) === String(table.id));
+                if (this.tablesError || !fresh || this.counterReady !== true) {
+                    this.showToast('Refresh tables on the shop PC before selecting.', 'error');
+                    return;
+                }
+                table = fresh;
+            } else if (this.tablesError) {
+                this.showToast(this.tableStatusErrorMessage(), 'error');
+                return;
+            }
+            if (local && (table.status !== 'available' || this.recalledOrderId || this.incomingOrderId)) {
+                this.showToast('Check Held Orders on the shop PC before changing this table.', 'error');
+                if (!this.cart.length) {
+                    await this._mergeLocalCoreHeldOrders();
+                    this.showTablePicker = false;
+                    this.showHeldOrders = true;
+                }
+                return;
+            }
+            const inc = local ? null : this.incomingForTable(table);
             // Task 1026: cart mein USI table ka recalled/claimed order khula ho
             // to us table par click = editing RESUME — sirf picker band, koi
             // warning nahi, dobara claim nahi (order pehle se cart mein hai).
@@ -9672,7 +10075,7 @@ function restaurantPos() {
                 this.openTableSwitchPrompt({ kind: 'table', table });
                 return;
             }
-            try {
+            if (!local) try {
                 const res = await fetch('/pos/restaurant/tables/' + table.id + '/reserve', {
                     method: 'POST',
                     headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -9683,13 +10086,22 @@ function restaurantPos() {
                     this.loadTableStatus(); // refresh — someone else may have taken it
                     return;
                 }
-            } catch (e) { this.showToast(window.TXT.could_not_reserve_table_conn, 'error'); return; }
+            } catch (e) {
+                this.cloudGeneration++;
+                this.cloudReachable = false;
+                this.tablesError = true;
+                this.tablesErrorKind = 'network';
+                this.showToast(window.TXT.could_not_reserve_table_conn, 'error');
+                return;
+            }
             if (this.selectedTable && this.selectedTable.id !== table.id) this.releaseTable(this.selectedTable.id);
-            this.selectedTable = { id: table.id, table_number: table.table_number, seats: table.seats };
+            this.selectedTable = { id: table.id, table_number: table.table_number, seats: table.seats,
+                ...(local ? {local:true,revision:table.revision} : {}) };
             this.orderType = 'dine_in';
             this._dineTypeRevert = null; // table mil gaya — rollback ka koi sawal nahi
             this.showTablePicker = false;
-            this.showToast(window.TXT.table_t_prefix2 + table.table_number + window.TXT.reserved_suffix, 'success');
+            if (local) this.showToast('Table selected. Holding the order will claim it on this shop PC.', 'info');
+            else this.showToast(window.TXT.table_t_prefix2 + table.table_number + window.TXT.reserved_suffix, 'success');
             // Dine-In Auto KOT (owner, Jul 2026): with the setting ON and a filled
             // cart, table select is the LAST step — the order auto-holds, the KOT
             // auto-fires, and the bill lands in Recall. Skips when the cart is
@@ -9837,7 +10249,7 @@ function restaurantPos() {
         // is harmless after payment (already freed) or on occupied tables (held-order
         // lifecycle owns those).
         releaseTable(id) {
-            if (!id) return;
+            if (!id || (this.selectedTable?.local && String(this.selectedTable.id) === String(id))) return;
             try {
                 fetch('/pos/restaurant/tables/' + id + '/release', {
                     method: 'POST',
@@ -9936,6 +10348,7 @@ function restaurantPos() {
                 + (cashier ? ' • ' + @json(__('pos.cashier_handoff_assigned')) + ': ' + cashier : '');
         },
         boardTileSub(t) {
+            if (t.local && t.status === 'occupied' && !t.order) return 'Occupied';
             if (t.order) return this.tableOrderLine(t);
             if (t.status === 'reserved') return window.TXT.reserved_word;
             return 'Free' + (t.seats ? ' • ' + t.seats + window.TXT.sfx_seats : '');
@@ -10580,6 +10993,7 @@ function restaurantPos() {
         // open; everything else (free/reserved tiles, filled cart, flag OFF)
         // keeps the existing action-menu popup.
         boardTileClick(t) {
+            if (t?.local) return this.selectTable(t);
             if (this.tableClickDirectOpen && t && t.order && this.cart.length === 0) { this.directOpenTable(t); return; }
             this.openBoardMenu(t);
         },
@@ -11383,14 +11797,15 @@ function restaurantPos() {
             const orderId = String(this.recalledOrderId ||
                 (this.holdAttemptUuid = this.holdAttemptUuid || this._newOfflineUuid()));
             const idempotency = String(this.holdAttemptUuid || orderId);
-            const rate = Number(this.taxRules['cash'] ?? 16);
+            const rate = Number(this.taxRules['cash'] ?? this.taxRate);
+            if (!Number.isFinite(rate) || rate < 0) return {success:false, message:'Check the saved cash tax rate.'};
             const lines = this.cart.map((item, index) => {
                 const quantity = Number(item.quantity || item.qty || 1);
                 const unitPrice = Number(item.unit_price || item.price || 0);
                 const itemDiscount = Number(this.getItemDiscount(item) || 0);
                 const recipe = Array.isArray(item.recipe_snapshot)
                     ? item.recipe_snapshot.map(part => ({ stock_id: String(part.stock_id), quantity: Number(part.quantity) }))
-                    : null;
+                    : (item.has_recipe ? null : []);
                 const deal = item.item_type === 'deal' && Array.isArray(item.deal_snapshot)
                     ? item.deal_snapshot.map(component => ({
                         ...component,
@@ -11450,13 +11865,12 @@ function restaurantPos() {
             const snapshot = {
                 order_id: orderId,
                 idempotency_key: idempotency,
-                // A Local Core hold owns an immutable business date. Reusing the
-                // current screen date after midnight makes the atomic settlement
-                // fail closed and strands an otherwise valid offline order.
-                business_date: (heldOrd.local === true && heldOrd.business_date)
-                    ? heldOrd.business_date
-                    : (this.bizToday || new Date().toISOString().slice(0, 10)),
+                business_date: this.bizToday || new Date().toISOString().slice(0, 10),
                 order_type: this.orderType || 'takeaway',
+                ...(this.orderType==='delivery' && this._counterDeliveryHold() ? {
+                    delivery_handoff:'cloud_collection_v1',delivery_address:this.selectedDeliveryAddress,
+                    delivery_collection_mode:'rider',
+                } : {}),
                 customer_ref: this.selectedCustomer ? {
                     id: this.selectedCustomer.id || null,
                     name: this.orderCustomerName || null,
@@ -11473,11 +11887,13 @@ function restaurantPos() {
                     tax_cents: Math.round(Number(this.taxAmount || 0) * 100),
                     discount_cents: Math.round((Number(this.itemDiscountsTotal || 0) +
                         Number(this.discountAmount || 0)) * 100),
-                    total_cents: Math.round(Number(this.grandTotal || 0) * 100),
+                    total_cents: Math.round(Number(this.totalAmount || 0) * 100),
                     tax_inclusive: !!this.taxInclusive,
                 },
                 immutable_metadata: {
-                    occurred_at_ms: Date.now(),
+                    occurred_at_ms: this._counterTime(orderId),
+                    discount_type: this.discountType || 'amount',
+                    discount_value: Number(this.discountValue ?? this.discountAmount ?? 0),
                     kitchen_notes: this.kitchenNotes || null,
                 },
             };
@@ -11489,28 +11905,17 @@ function restaurantPos() {
             // exactly one ticket. Re-holds (recalled orders) keep the
             // cloud delta-KOT path — offline append is not designed yet.
             const kotDocument = (!this.recalledOrderId && this.silentKotPrint) ? this._localKotDocument(orderId, lines) : null;
-            let answer = await window.NestPosLocal.heldOrder.hold(orderId, snapshot, revision, kotDocument);
-            if (answer && !answer.success && answer.error === 'ingredient_not_found' &&
-                lines.some(line => line.direct_consumption_snapshot.length)) {
-                lines.forEach(line => { line.direct_consumption_snapshot = []; });
-                answer = await window.NestPosLocal.heldOrder.hold(orderId, snapshot, revision, kotDocument);
-            }
+            const answer = await window.NestPosLocal.heldOrder.hold(orderId, snapshot, revision, kotDocument);
             if (!answer || !answer.success) return answer;
-            this.loadKotAttention();
+            if (kotDocument) void this.loadKotAttention();
+
+
             return { success: true, local: true, pending: true, state: 'pending',
                 message: 'Order saved locally — sync pending',
                 kot_queued: !!kotDocument,
-                order: { id: orderId, local: true, local_order_id: orderId, local_revision: revision + 1,
-                    order_number: 'L-' + orderId.replace(/-/g, '').slice(-4).toUpperCase(), order_type: this.orderType,
-                    status: 'held', source: 'shop_pc', created_at: new Date().toISOString(),
-                    kot_sent_at: kotDocument ? new Date().toISOString() : null,
-                    kitchen_notes: this.kitchenNotes || null, priority: !!this.priorityOrder,
-                    customer_id: this.selectedCustomer?.id || null, customer_name: this.orderCustomerName || null,
-                    customer_phone: this.orderCustomerPhone || null,
-                    table: this.selectedTable || null, table_id: this.selectedTable?.id || null,
-                    items: this.cart.map((item, index) => ({ ...item, id: lines[index] ? lines[index].line_id : String(index),
-                        subtotal: Number(item.quantity || 0) * Number(item.unit_price || 0) })),
-                    total_amount: this.grandTotal } };
+                order: window.NestPosLocal.offlineHeld.rowFromProjection({
+                    ...snapshot, kot_job_id: kotDocument ? orderId : null,
+                }, {revision: revision + 1, table_number: () => this.selectedTable?.table_number}) };
         },
         _localKotDocument(orderId, lines) {
             const kitchen = lines.filter(line => !line.skip_kitchen && line.type !== 'manual');
@@ -11528,6 +11933,8 @@ function restaurantPos() {
         },
 
         async holdOrder(opts) {
+            if (this.counterReady===true && !this.submitting && (this.hasDeliveryPortion() || this.hasMixedService()) && !this._counterDeliveryHold() &&
+                await this._parkCounterDraft?.()) return;
             // Hold/F5, Send to Kitchen and save before switching all update the
             // existing waiter order. Payment is a separate action.
             if (this.incomingOrderId) {
@@ -11568,6 +11975,19 @@ function restaurantPos() {
             // lost-response retry returns the original order instead of creating
             // a twin. Cleared to null on success (below) / clearCart().
             if (!this.holdAttemptUuid) this.holdAttemptUuid = this._newOfflineUuid();
+            const localAuthority = await this._counterAdmission('order.hold');
+            if (localAuthority !== null) {
+                try {
+                    const held = localAuthority && await this._counterHold(true);
+                    if (held) {
+                        this.selectedTable = null;
+                        this.clearCart();
+                        if (this.tableBoardEnabled) void this.loadTableStatus();
+                        this.showToast(held.order.order_type==='delivery' ? 'Delivery held. Reconnect before rider assignment or collection.' : (held.kot_queued ? window.TXT.held_local_kot_queued : held.message), 'success');
+                    }
+                    return held || null;
+                } finally { this.submitting = false; }
+            }
             let result = null;
             try {
                 const res = await fetch('{{ route("pos.restaurant.orders.hold") }}', {
@@ -11894,6 +12314,8 @@ function restaurantPos() {
         },
 
         async processPayment(method) {
+            if (this.counterReady===true && !this.submitting && (this.hasDeliveryPortion() || this.hasMixedService()) &&
+                await this._parkCounterDraft?.()) return;
             if (this.stopForReviewedAttempt?.()) return false;
             if (this.submitting) return;
             if (this.hasDeliveryPortion() && await this.waitForDeliveryAddress() === false) return;
@@ -11992,6 +12414,27 @@ function restaurantPos() {
             // first attempt succeeded but lost the response mid-flight.
             if (!this.payAttemptUuid) this.payAttemptUuid = this._newOfflineUuid();
             try {
+                const localAuthority = await this._counterAdmission('order.settle');
+                if (localAuthority === false) { this.submitting = false; return; }
+                if (localAuthority && method === 'cash' && !provisional && !this.onlineFeeReview && !this.imsFee) {
+                    try {
+                        if (!await this._counterAdmission('order.hold')) return;
+                        const held = await this._counterHold();
+                        if (!held) return;
+                        this.payingHeldOrderId = held.order.id;
+                        this._payUuidByOrder[held.order.id] = this.payAttemptUuid;
+                        if (!await this.payHeldOrderDirect(held.order.id, method, this.totalAmount, false, null, skipReceipt, this.payAttemptUuid)) {
+                            this.showToast('Check the saved order before collecting payment again.', 'error');
+                            return;
+                        }
+                        this.payingHeldOrderId = null;
+                        this.showPayModal = false;
+                        this.selectedTable = null;
+                        this.clearCart();
+                        return;
+                    } finally { this.submitting = false; }
+                }
+                if (this._draftId && !await this._retireCounterDraft()) { this.submitting=false; return; }
                 const holdRequest = () => this.fetchWithTimeout('{{ route("pos.restaurant.orders.hold") }}', {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                     // billing_flow — this is the INTERNAL hold-then-pay billing pass-through
@@ -12085,6 +12528,9 @@ function restaurantPos() {
         // wantsJson() — same shape used by payHeldOrderDirect for receipt
         // modal rendering.
         async processPaymentManual(method, provisional = false, skipReceipt = false) {
+            if (this.counterReady===true && !this.submitting && (this.hasDeliveryPortion() || this.hasMixedService()) &&
+                await this._parkCounterDraft?.()) return;
+            if (this._draftId && !await this._retireCounterDraft()) return;
             if (this.stopForReviewedAttempt?.()) return false;
             const wasStaffDiscount = !!this.staffDiscount;
             const staffNeedsTransactionKot = wasStaffDiscount && this.isRestaurantMode && !this.incomingOrderId && !this.recalledOrderId && !this.payingHeldOrderId && this.cart.some(item => item.item_id && !item.skip_kitchen);
@@ -12200,6 +12646,22 @@ function restaurantPos() {
                     this.submitting = false;
                     return;
                 }
+                const localAuthority = await this._counterAdmission('order.settle');
+                if (localAuthority === false) { this.submitting = false; return; }
+                if (localAuthority && method === 'cash' && !provisional && !payload.ims_fee_revision &&
+                    !this.imsFee && !this.staffDiscount && !this.incomingOrderId) {
+                    try {
+                        const saved = await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt, true);
+                        this.showPayModal = saved !== true;
+                        if (!saved) this.showToast('Check the shop PC before retrying. This bill may require online checkout.', 'error');
+                        return;
+                    } finally { this.submitting = false; }
+                }
+                if (localAuthority && !navigator.onLine) {
+                    this.showToast('This payment requires an online connection.', 'error');
+                    this.submitting = false;
+                    return;
+                }
                 let recoveryKey = null;
                 if (payload.ims_fee_revision && payload.fbr_service_charge === 0) {
                     if (!this.staffDiscount && !payload.incoming_order_id && !payload.recalled_order_id) {
@@ -12260,7 +12722,16 @@ function restaurantPos() {
                         this.submitting = false;
                         return;
                     }
-                    if (await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt)) {
+                    if (localAuthority) {
+                        this.showToast('Check the original online payment before retrying.', 'error');
+                        this.submitting = false;
+                        return;
+                    }
+                    const localSale = await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt);
+                    if (localSale === 'offer_refresh_required') {
+                        this.submitting = false; this.showPayModal = true; return;
+                    }
+                    if (localSale) {
                         this.showPayModal = false;
                         this.submitting = false;
                         this.saveAsProvisional = false;
@@ -12426,7 +12897,7 @@ function restaurantPos() {
 
         async payHeldOrder(orderId) {
             if (this.submitting) return;
-            const order = this.heldOrders.find(o => Number(o.id) === Number(orderId));
+            const order = this.heldOrders.find(o => String(o.id) === String(orderId));
             if (order && order.online_payment_awaited_at) {
                 this.showHeldOrders = false;
                 await this.payHeldOrderDirect(orderId, 'qr_payment', order.total_amount || 0, false, order.order_type || null, false);
@@ -12445,6 +12916,7 @@ function restaurantPos() {
         heldOrderEstimate(method) {
             const o = this.heldOrders.find(x => x.id === this.payingHeldOrderId);
             if (!o) return 0;
+            if (o.local && method === 'cash') return Number(o.total_amount);
             const items = o.items || [];
             const sub = items.reduce((s, i) => s + (parseFloat(i.subtotal) || 0), 0);
             const disc = parseFloat(o.discount_amount) || 0;
@@ -12477,7 +12949,7 @@ function restaurantPos() {
         payingOrderAwaitingOnline() {
             if (this.boardConfirm?.table?.order?.online_payment_awaited_at) return true;
             if (this.payingHeldOrderId) {
-                const held = this.heldOrders.find(o => Number(o.id) === Number(this.payingHeldOrderId));
+                const held = this.heldOrders.find(o => String(o.id) === String(this.payingHeldOrderId));
                 return !!(held && held.online_payment_awaited_at);
             }
             return !!(this.recalledOrderMeta && this.recalledOrderMeta.online_payment_awaited_at);
@@ -12770,17 +13242,19 @@ function restaurantPos() {
             }
         },
 
-        async trySilentPrint(payload, _retry = true) {
+        async trySilentPrint(payload, _retry = true, singleDispatch = false) {
             // Task 779: enqueue fetch in flight = print WORK busy — tables-first
             // navigation intezar karti hai (warna fetch page-change par kat jata).
             this.printWorkInFlight++;
             try {
-                return await this._trySilentPrintInner(payload, _retry);
+                return await this._trySilentPrintInner(payload, _retry, singleDispatch);
             } finally {
                 this.printWorkInFlight--;
             }
         },
-        async _trySilentPrintInner(payload, _retry = true) {
+        async _trySilentPrintInner(payload, _retry = true, singleDispatch = false) {
+            if (singleDispatch && (!window.NestPosPrintAttempt || !payload?.print_attempt_uuid ||
+                !window.NestPosPrintAttempt.canDispatch(navigator.onLine))) return { not_dispatched: true };
             if (payload && payload.type === 'bill' && payload.print_attempt_uuid && window.NestPosPrintAttempt) {
                 if (!window.NestPosPrintAttempt.canDispatch(navigator.onLine)) {
                     const local = window.NestPosLocal && await window.NestPosLocal.printQueue.enqueue(
@@ -12795,13 +13269,20 @@ function restaurantPos() {
                 const decision = await window.NestPosPrintAttempt.run({
                     payload,
                     retryDelay: 1200,
+                    singleDispatch,
                     send: async (samePayload) => {
-                        const res = await fetch('/pos/api/print-jobs', {
+                        const send = singleDispatch ? this.fetchWithTimeout.bind(this) : fetch;
+                        const res = await send('/pos/api/print-jobs', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                             body: JSON.stringify(samePayload),
                         });
                         if (!res.ok) {
+                            if (singleDispatch) {
+                                const refusal = await res.json().catch(() => null);
+                                return res.status >= 400 && res.status < 500 && refusal?.success === false
+                                    ? { definitiveFailure: true, retryable: false } : {};
+                            }
                             // 5xx may be an upstream failure after the DB commit;
                             // only a semantic 4xx proves this attempt was rejected.
                             return res.status >= 500
@@ -12816,6 +13297,7 @@ function restaurantPos() {
                 });
                 if (decision.state === 'accepted') return decision.data;
                 if (decision.state === 'accepted_unknown') {
+                    if (singleDispatch) return { accepted_unknown: true };
                     const local = window.NestPosLocal && await window.NestPosLocal.printQueue.enqueue(
                         String(payload.transaction_id),
                         { document: payload }
@@ -13631,7 +14113,7 @@ function restaurantPos() {
         // koi naya path nahi). Success = list refresh (bill assigned-section
         // mein chala jata hai, khata rider_id follow karta hai).
         canBulkAssign(bill) {
-            return !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
+            return !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
         deliveryCashReason(bill) {
@@ -13736,14 +14218,72 @@ function restaurantPos() {
                 this.riderAssignBusyId = null;
             }
         },
-        async assignRider(bill, riderId) {
+        riderChoicePrefix() {
+            return ['tn-rider-v1',this._offlineCompanyId,this._localCoreBranchId,this._localCoreUserId,''].join(':');
+        },
+        restoreRiderChoices() {
+            const prefix = this.riderChoicePrefix();
+            const pending = [];
+            try {
+                for (let i=0; i<localStorage.length; i++) {
+                    const key=localStorage.key(i);
+                    if (!key?.startsWith(prefix)) continue;
+                    const c=JSON.parse(localStorage.getItem(key));
+                    if (Number.isSafeInteger(c?.id) && c.id>0 && Number.isSafeInteger(c.rider) && c.rider>0 &&
+                        key===prefix+c.id && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)) pending.push(c);
+                }
+                this.riderChoices=pending;
+            } catch (_) { return false; }
+            return true;
+        },
+        forgetRiderChoice(choice) {
+            try {
+                const key=this.riderChoicePrefix()+choice.id;
+                const current=JSON.parse(localStorage.getItem(key));
+                if (current?.ticket===choice.ticket && current.rider===choice.rider) localStorage.removeItem(key);
+                this.restoreRiderChoices();
+            } catch (_) { this.showToast('Check the original assignment before dispatch.', 'warning'); }
+        },
+        discardRiderChoice(choice) {
+            if (window.confirm('Checked this delivery with the counter? Clear this local reminder only. This will not cancel any server assignment.')) this.forgetRiderChoice(choice);
+        },
+        async resumeRiderChoice(choice) {
+            if (!this.canAssignRider || this.riderAssignBusyId || !this.restoreRiderChoices() ||
+                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) return;
+            await this.assignRider({id:choice.id,is_final:true,assignment_ticket:choice.ticket,
+                assignment_revision:choice.revision},choice.rider,true);
+        },
+        async assignRider(bill, riderId, recovering=false) {
             if (!bill || !riderId || this.riderAssignBusyId) return;
             if (bill.rider_id && Number(bill.rider_id) !== Number(riderId)
                 && !window.confirm(@json(__('pos.rider_word')) + ': ' + (bill.rider_name || '') + ' → '
                     + ((this.deliveryRiders.find(r => Number(r.id) === Number(riderId)) || {}).name || '') + '?')) return;
+            let choice=null;
+            if (!recovering && this.riderChoices?.some(c=>c.id===Number(bill.id))) {
+                this.showToast('Check the pending rider choice first.', 'warning');
+                return;
+            }
+            if (bill.assignment_ticket && !bill.rider_id && bill.is_final) {
+                choice={id:Number(bill.id),rider:Number(riderId),ticket:bill.assignment_ticket,revision:bill.assignment_revision||null};
+                try {
+                    const key=this.riderChoicePrefix()+choice.id;
+                    if (!recovering && !localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(choice));
+                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) {
+                        this.showToast('Check the saved rider choice first.', 'warning');
+                        return;
+                    }
+                } catch (_) {
+                    this.showToast('Could not save the rider choice. Check device storage.', 'error');
+                    return;
+                }
+                if (navigator.onLine===false) {
+                    this.showToast('Choice saved here. Confirm online before dispatch or collection.', 'warning');
+                    return;
+                }
+            }
             this.riderAssignBusyId = bill.id;
             try {
-                const res = await fetch('{{ url('/pos/deliveries') }}/' + bill.id + '/assign', {
+                const res = await this.fetchWithTimeout('{{ url('/pos/deliveries') }}/' + bill.id + '/assign', {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                     // A rider may be pre-assigned while the bill is still
@@ -13753,21 +14293,28 @@ function restaurantPos() {
                         rider_id: riderId,
                         expected_rider_id: bill.rider_id || null,
                         assignment_revision: bill.assignment_revision || null,
-                        print_receipt: !!(bill.is_final && this.deliveryPrintReceipt)
+                        ...(choice ? {assignment_ticket:choice.ticket} : {}),
+                        print_receipt: !!(!recovering && bill.is_final && this.deliveryPrintReceipt)
                     }),
                 });
                 const data = await res.json().catch(() => null);
-                if (res.ok && data && data.success) {
-                    this.showToast(@json(__('pos.rider_assign_ok')), 'success');
-                    if (data.print_receipt) this.printAssignedDeliveryReceipt(bill);
-                    await this.loadLocalBills();
+                if (res.ok && data && data.success && (!choice || Number(data.rider_id)===choice.rider)) {
+                    if (choice) this.forgetRiderChoice(choice);
+                    if (data.recovered) this.showToast('Assignment already recorded. Check current delivery status before dispatch.', 'warning');
+                    else this.showToast(@json(__('pos.rider_assign_ok')), 'success');
+                    if (!recovering && !data.recovered && data.print_receipt) this.printAssignedDeliveryReceipt(bill);
+                } else if (res.status >= 500 || !data) {
+                    this.showToast('Assignment status unknown. Check the original delivery before trying again.', 'warning');
                 } else {
-                    this.showToast((data && data.message) || @json(__('pos.rider_assign_failed')), 'error');
+                    this.showToast(data.message || @json(__('pos.rider_assign_failed')), 'error');
                 }
             } catch (e) {
-                this.showToast(window.TXT.network_error, 'error');
+                this.showToast('Assignment status unknown. Check the original delivery before trying again.', 'warning');
+            } finally {
+                this.riderAssignBusyId = null;
+                // Refresh the original assignment only. Never replay a write or a receipt on reconnect.
+                try { await this.loadLocalBills(); } catch (_) {}
             }
-            this.riderAssignBusyId = null;
         },
         // The Pending Deliveries checkbox deliberately covers BOTH finalization
         // and rider assignment. This route is the same silent-agent-first,
@@ -13780,14 +14327,16 @@ function restaurantPos() {
             const fallback = () => this._printViaIframe('print-receipt-frame', url, 'width=400,height=700');
             if (this.silentBillPrint) {
                 const printAttemptUuid = this._newPrintAttemptUuid();
-                this.trySilentPrint({ type: 'bill', transaction_id: txnId, print_attempt_uuid: printAttemptUuid }).then(ok => {
+                const reconcile = () => this.showToast('Receipt status unknown. Check the print queue and paper before reprinting.', 'warning');
+                return this.trySilentPrint({ type: 'bill', transaction_id: txnId, print_attempt_uuid: printAttemptUuid }, false, true).then(ok => {
+                    if (ok?.accepted_unknown) return reconcile();
+                    if (ok?.not_dispatched) return this.showToast('Receipt not sent. Check the connection before printing.', 'warning');
                     if (ok) {
                         this.showToast(ok.deduped ? window.TXT.bill_already_printing : window.TXT.receipt_sent_to_printer, ok.deduped ? 'info' : 'success');
                     } else {
                         fallback();
                     }
-                });
-                return;
+                }, reconcile);
             }
             fallback();
         },
@@ -14149,13 +14698,22 @@ function restaurantPos() {
             // + manual modal refresh) must never let an OLDER response overwrite a
             // NEWER list — that's how the badge "jumped back" to a stale count.
             const seq = (this._failedBillsSeq = (this._failedBillsSeq || 0) + 1);
+            const generation = this.cloudGeneration;
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 12000);
+            let sessionBlocked = false;
             try {
                 const res = await fetch('{{ route('pos.api.failed-bills') }}', {
+                    signal: controller.signal, cache: 'no-store',
                     headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                 });
-                if (!res.ok) { this.failedBillsLoading = false; return; }
+                sessionBlocked = [401,403,419].includes(res.status) || !!res.redirected;
+                if (!res.ok || sessionBlocked) throw Error('Cloud session unavailable');
                 const data = await res.json();
-                if (data && data.success && seq === this._failedBillsSeq) {
+                if (!data?.success || !Array.isArray(data.bills)) throw Error('Cloud response unavailable');
+                if (seq === this._failedBillsSeq && generation === this.cloudGeneration) {
+                    this.cloudSessionBlocked = false;
+                    this.cloudReachable = true;
                     // Carry over in-flight flags so a refresh mid-retry can't make
                     // the tick loop pick the same bill twice.
                     const prev = {};
@@ -14168,9 +14726,21 @@ function restaurantPos() {
                     if (this.activeFailedIndex >= this.failedBills.length) {
                         this.activeFailedIndex = Math.max(0, this.failedBills.length - 1);
                     }
+                    return true;
                 }
-            } catch (e) { console.warn('loadFailedBills error', e); }
-            this.failedBillsLoading = false;
+                return false;
+            } catch (e) {
+                if (seq === this._failedBillsSeq && generation === this.cloudGeneration) {
+                    this.cloudSessionBlocked = sessionBlocked;
+                    this.cloudGeneration++;
+                    this.cloudReachable = false;
+                }
+                console.warn('loadFailedBills error', e);
+                return false;
+            } finally {
+                clearTimeout(timeout);
+                if (seq === this._failedBillsSeq) this.failedBillsLoading = false;
+            }
         },
         openFailedBills() {
             this.activeFailedIndex = 0;
@@ -14440,7 +15010,8 @@ function restaurantPos() {
                 ? window.NestPosLocal.offlineHeld.settlementFromRow(heldOrd, {
                     discount_cents: Math.round(Number(heldOrd.discount_amount || 0) * 100) })
                 : null;
-            if (heldOrd.local === true && !localFrozen) return null;
+            if (heldOrd.local === true && (!localFrozen ||
+                Math.round(localFrozen.totals.total_amount * 100) !== Math.round(Number(heldOrd.total_amount) * 100))) return null;
             const rate = localFrozen ? localFrozen.tax_pricing.rate_basis_points / 100 : (method === 'card'
                 ? (this.taxRules['debit_card'] || this.taxRules['card'] || 8)
                 : (this.taxRules['cash'] || 16));
@@ -14504,8 +15075,9 @@ function restaurantPos() {
                     user_id: String(this._localCoreUserId),
                 },
                 offline_uuid: payUuid,
-                occurred_at_ms: Date.now(),
-                business_date: this.bizToday || new Date().toISOString().slice(0, 10),
+                occurred_at_ms: this._counterTime(payUuid),
+                business_date: (heldOrd.local === true && heldOrd.business_date)
+                    ? heldOrd.business_date : (this.bizToday || new Date().toISOString().slice(0, 10)),
                 payment_method: method === 'cash' ? 'cash' : 'card',
                 provisional: false,
                 pra_reporting_enabled: !!this.praEnabled,
@@ -14592,6 +15164,11 @@ function restaurantPos() {
             // falling back to the widget could mislabel a dine_in as takeaway and
             // wrongly re-trigger the auto-KOT chain.
             const heldOrd = this.heldOrders.find(o => o.id === orderId);
+            if (heldOrd?._counterMapped && (this.syncStatus!=='online' || !this.counterSummary?.transferred?.some(
+                pair=>pair.id===orderId && pair.local===heldOrd.local_order_id))) {
+                this.showToast('Refresh the synced original online before payment.', 'error');
+                return false;
+            }
             const payOrderType = orderTypeOverride || (heldOrd && heldOrd.order_type) || this.orderType || null;
             const cashTender = boardCash ? boardCash.tender : parseFloat(this.cashReceived);
             const deliveryMode = boardCash
@@ -14601,6 +15178,16 @@ function restaurantPos() {
             // uuid in; DIRECT held-order pays (held modal / table board) mint one
             // per order id and REUSE it on retry, so a lost-response retry replays
             // the original bill (with receipt data) instead of dead-ending on 409.
+            const localAuthority = await this._counterAdmission('order.settle', heldOrd?.business_date);
+            if (localAuthority === false) return false;
+            if (heldOrd?.local && heldOrd.order_type==='delivery') {
+                this.showToast('Reconnect and use the synced delivery order for rider assignment or payment.', 'error');
+                return false;
+            }
+            if (localAuthority && heldOrd?.local && (method !== 'cash' || provisional || this.imsFee || this._onlineOkByOrder[orderId])) {
+                this.showToast('Only authorized cash settlement is available on the shop PC.', 'error');
+                return false;
+            }
             const onlineReview = !provisional && !heldOrd?.local ? this.onlineFeeReview : null;
             const effPayUuid = payUuid || (this._payUuidByOrder[orderId] = this._payUuidByOrder[orderId] || this._newOfflineUuid());
             if (this._reviewedCloudKeys?.[effPayUuid] && !onlineReview) {
@@ -14666,12 +15253,17 @@ function restaurantPos() {
                     return this.applyPaySuccess(data, orderId, method, savedTotal, payOrderType, skipReceipt, provisional, heldOrd);
                 } else { if (data.stock_error) { this.stockError = data.message; this.showPayModal = true; } this.showToast(data.message || window.TXT.payment_failed, 'error'); if (res.status === 409 && this.tableBoardEnabled) this.loadTableStatus(); return false; }
             } catch (e) {
-                console.error('[payHeldOrderDirect] FAIL', e);
+                if (!heldOrd?.local) console.error('[payHeldOrderDirect] FAIL', e);
+                if (heldOrd?._counterMapped || (localAuthority && !heldOrd?.local)) {
+                    this.showToast('Check the original online order before retrying.', 'error');
+                    return false;
+                }
                 if (this._reviewedCloudKeys?.[effPayUuid]) {
                     this.showToast('Reconnect and retry this payment to confirm its reviewed fee.', 'error');
                     return false;
                 }
                 const snapshot = this.localHeldSaleSnapshot(orderId, heldOrd, method, savedTotal, effPayUuid, payOrderType, boardCash?.tender);
+                if (snapshot && localAuthority) snapshot.counter_reporting = !!this.praEnabled;
                 const totalCents = Math.round(Number(snapshot ? snapshot.totals.total_amount : (savedTotal || (heldOrd && heldOrd.total_amount) || 0)) * 100);
                 const local = window.NestPosLocal && snapshot && await window.NestPosLocal.heldOrder.settleWithSale(
                     String(orderId), snapshot, {
@@ -14688,13 +15280,34 @@ function restaurantPos() {
                         order_ref: snapshot.order_ref,
                         offline_uuid: snapshot.offline_uuid,
                         online_payment_confirmed: !!this._onlineOkByOrder[orderId],
-                    }
+                    }, heldOrd?.local ? heldOrd.local_revision : undefined
                 );
                 if (local && local.success) {
                     this.heldOrders = this.heldOrders.filter(o => o.id !== orderId);
                     delete this._reviewedCloudKeys?.[effPayUuid];
                     delete this._payUuidByOrder[orderId];
                     delete this._onlineOkByOrder[orderId];
+                    if (localAuthority) {
+                        delete this._counterClock[effPayUuid];
+                        const ref = heldOrd.order_number || String(orderId);
+                        this.lastOfflineRec = {uuid:effPayUuid, local_core:true, local_ref:ref,
+                            method, total:snapshot.totals.total_amount, queued_at:Date.now(),
+                            customer:heldOrd.customer_name || '',
+                            items:snapshot.items.map(i => ({name:i.name, qty:i.quantity, price:i.unit_price}))};
+                        this.lastIsOffline = true;
+                        this.lastInvoiceNumber = ref;
+                        this.lastTransactionId = this.lastOrderId = null;
+                        this.lastKotPending = false;
+                        this.lastTotal = snapshot.totals.total_amount;
+                        this.lastPaymentMethod = method;
+                        this.lastPraNumber = '';
+                        this.lastPraStatus = 'local_core_pending';
+                        if (this.tableBoardEnabled) void this.loadTableStatus();
+                        this.setWaBill(null);
+                        this.showReceipt = true;
+                        this.scheduleReceiptAutoClose();
+                        if (!skipReceipt && this.autoPrintEnabled) this.printOfflineReceipt();
+                    }
                     this.showToast(window.TXT.payment_saved_pending, 'success');
                     return true;
                 }

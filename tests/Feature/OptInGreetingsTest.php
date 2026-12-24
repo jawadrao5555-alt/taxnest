@@ -25,6 +25,61 @@ class OptInGreetingsTest extends TestCase
         return [$company, $user, $recipient];
     }
 
+    public function test_new_form_retry_is_once_scoped_and_never_restores_revoked_consent(): void
+    {
+        [$company,$owner] = $this->seedConsent();
+        $other = Company::create(['name'=>'Other greeting business','ntn'=>'OTHER-321']);
+        $foreign = User::factory()->create(['company_id'=>$other->id,'role'=>'company_admin']);
+        $uri='/profile/greetings/recipient';
+        $form=function ($actor) {
+            $html=$this->actingAs($actor)->get('/profile/greetings')->assertOk()->getContent();
+            self::assertSame(1,preg_match('/name="intent" value="([^"]+)"/',$html,$match));
+            return $match[1];
+        };
+        $input=['name'=>'Recipient','email'=>'new@example.test','event'=>'birthday',
+            'event_date'=>'2000-03-01','email_consent'=>1];
+        $post=$input+['intent'=>$form($owner)];
+        $this->postJson($uri,$input)->assertUnprocessable();
+        $this->actingAs($foreign)->postJson($uri,$post)->assertUnprocessable();
+        $this->actingAs($owner)->post($uri,$post)->assertSessionHasNoErrors();
+        $this->post($uri,$post)->assertSessionHasNoErrors();
+        $this->postJson($uri,['name'=>'changed']+$post)->assertUnprocessable();
+        $original=DB::table('greeting_recipients')->where('email',$input['email'])->sole();
+        $fake=new class extends GreetingTransport {
+            public int $calls=0;
+            public function available(): bool {return true;}
+            public function send(string $email,string $body): void {$this->calls++;}
+        };
+        $this->app->instance(GreetingTransport::class,$fake);
+        $service=app(CompanyGreetingService::class);
+        for ($i=0;$i<2;$i++) $service->run(CarbonImmutable::parse('2027-03-01 10:00','Asia/Karachi'));
+        self::assertSame(1,$fake->calls);
+        $this->post($uri,['id'=>$original->id,'email_consent'=>0]+$input)->assertSessionHasNoErrors();
+        $this->postJson($uri,$post)->assertUnprocessable();
+        $this->assertDatabaseHas('greeting_recipients',['id'=>$original->id,'email_consent'=>0]);
+        $this->post($uri,['name'=>'Other profile','intent'=>$form($owner)]+$input)->assertSessionHasNoErrors();
+        $ticket=$form($foreign);
+        $this->post($uri,['intent'=>$ticket]+$input)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('greeting_recipients',4);
+        $stale=$form($owner);
+        $this->travel(61)->minutes();
+        $this->postJson($uri,['intent'=>$stale]+$input)->assertUnprocessable();
+        $this->assertDatabaseCount('greeting_recipients',4);
+    }
+
+    public function test_ambiguous_historic_profiles_are_preserved_and_held(): void
+    {
+        [,, $id]=$this->seedConsent();
+        $copy=(array) DB::table('greeting_recipients')->find($id);
+        unset($copy['id']);
+        DB::table('greeting_recipients')->insert($copy);
+        $this->mock(GreetingTransport::class)->shouldNotReceive('send');
+        app(CompanyGreetingService::class)->run(CarbonImmutable::parse('2027-02-28 09:00','Asia/Karachi'));
+        $this->assertDatabaseCount('greeting_recipients',2);
+        self::assertSame(2,DB::table('greeting_deliveries')->where('status','hold')
+            ->where('reason','recipient_identity_ambiguous')->where('attempts',0)->count());
+    }
+
     public function test_welcome_is_once_on_exact_local_date_and_leap_day_is_explicit(): void
     {
         $service = app(CompanyGreetingService::class);

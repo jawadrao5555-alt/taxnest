@@ -158,6 +158,27 @@ class PosKitchenSettingsFieldCoverageTest extends TestCase
         }
     }
 
+    public function test_flow_and_barcode_only_save_preserves_the_rest_of_the_print_panel(): void
+    {
+        $company = $this->makeCompany();
+        $company->forceFill(['business_category' => 'restaurant', 'kot_compact' => true,
+            'kot_show_kitchen_notes' => true, 'kot_left_margin_mm' => 3])->save();
+        \App\Services\PosFeatureService::flushGateCaches();
+        try {
+            $this->assertFalse(\App\Services\PosFeatureService::moduleRelevant($company, 'barcode'));
+            foreach (['0', '1'] as $value) {
+                $this->saveKitchenSettings($company, ['print_on_hold' => '1', 'kot_show_barcode' => $value]);
+                $company->refresh();
+                $this->assertSame((bool) $value, (bool) $company->kot_show_barcode);
+                $this->assertTrue((bool) $company->kot_compact);
+                $this->assertTrue((bool) $company->kot_show_kitchen_notes);
+                $this->assertSame(3, (int) $company->kot_left_margin_mm);
+            }
+        } finally {
+            \App\Services\PosFeatureService::flushGateCaches();
+        }
+    }
+
     public function test_kitchen_notes_switch_survives_a_reload(): void
     {
         // The reported bug, end to end: the KOT renderer and the settings page

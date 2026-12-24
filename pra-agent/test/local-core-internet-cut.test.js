@@ -126,11 +126,13 @@ function cloud() {
         },
         stock: { '51': 5, 'ingredient-4': 5 },
         recipes: { '50': [{ stock_id: 'ingredient-4', quantity: 1 }] },
-        customers: {}, tables: {}, orders: {},
+        customers: { [holdFixture.snapshot.customer_ref.id]: holdFixture.snapshot.customer_ref },
+        tables: {}, orders: {},
         cash_days: {}, staff_sessions: {},
         settings: {
           allowed_actions: lease.allowed_actions,
           permission_version: lease.permission_version,
+          counter_fence: { journal: state.journal, day: holdFixture.snapshot.business_date, requests: [], closed: false },
           session_identity: { user_id: scope.user_id, name: 'Harness Owner', role: 'owner' },
         },
       },
@@ -162,7 +164,7 @@ function cloud() {
         // argument exactly like the sale screen / waiter page do offline.
         res.end('<!doctype html><script src="/nestpos-local-core.js"></script><script>let submitted=false;async function go(){let c=await fetch("/control").then(x=>x.json());if(c.action==="hold"&&!submitted&&window.NestPosLocal){submitted=true;let result=await window.NestPosLocal.heldOrder.hold(' +
           JSON.stringify(holdFixture.aggregate_id) + ',' + JSON.stringify(holdFixture.snapshot) + ',' +
-          JSON.stringify(holdFixture.revision) + ',' + JSON.stringify(kotDocument) + ');let replay=await window.NestPosLocal.heldOrder.hold(' +
+          JSON.stringify(holdFixture.revision) + ',' + JSON.stringify(kotDocument) + ');if(!result.success){await fetch("/renderer-report",{method:"POST",body:JSON.stringify({result})});return;}let replay=await window.NestPosLocal.heldOrder.hold(' +
           JSON.stringify(holdFixture.aggregate_id) + ',' + JSON.stringify(holdFixture.snapshot) + ',' +
           JSON.stringify(holdFixture.revision) + ',' + JSON.stringify(kotDocument) + ');let orders=await window.NestPosLocal.query("orders");let tables=await window.NestPosLocal.query("tables");let printQueue=await window.NestPosLocal.query("print_queue");' +
           // Counter side (same production client): the held-orders poll failed, so
@@ -208,9 +210,12 @@ function cloud() {
         })); return;
       }
       if (req.url === '/v2/snapshot') {
+        assert.match(payload.counter_journal, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+        if (!state.journal) state.journal = payload.counter_journal;
         assert.deepStrictEqual(payload, {
           device_uid: scope.device_id, branch_id: scope.branch_id,
           lease_id: lease.lease_id, lease_token: lease.token,
+          counter_journal: state.journal,
         }, 'snapshot request must carry the current scoped lease');
         state.snapshotRequests++; json(); res.end(JSON.stringify(snapshotEnvelope())); return;
       }
@@ -248,6 +253,7 @@ function cloud() {
           }
           assert.strictEqual(event.payload.aggregate_id, holdFixture.aggregate_id);
           if (event.event_type === 'order.held') {
+            assert.strictEqual(event.payload.data.handoff_policy, 'confirm_before_retry');
             assert.deepStrictEqual(event.payload.data.kot_document && event.payload.data.kot_document.lines.map(l => l.line_id),
               kotDocument.lines.map(l => l.line_id), 'cloud order.held must carry the KOT the shop PC is printing (cloud opens a local handoff, stamps only on the ack)');
           } else {
@@ -376,6 +382,7 @@ function launch(origin) {
     await eventually(() => mock.state.syncRequests >= 1, 'cut cloud submit');
     await stopElectron(app); app = null;
     const cutAttempts = mock.state.syncRequests;
+    const cutSnapshots = mock.state.snapshotRequests;
     for (const file of filesUnder(path.join(root, 'local-core'))) {
       const bytes = fs.readFileSync(file, 'utf8');
       assert.strictEqual(bytes.includes('Burger Combo'), false, 'plaintext held order on disk');
@@ -386,12 +393,13 @@ function launch(origin) {
     await eventually(() => mock.state.attempts >= 1, 'first post-restart cloud attempt');
     await eventually(() => mock.state.attempts >= 2, 'idempotent retry after lost response', 45000);
     await eventually(() => mock.state.projected.size === 3, 'settlement and single printer hand-back delivered', 150000);
-    await eventually(() => mock.state.snapshotRequests >= 1, 'canonical scoped snapshot sync');
+    await eventually(() => mock.state.snapshotRequests > cutSnapshots, 'same journal after restart');
     assert.strictEqual(mock.state.projected.size, 3, 'one hold, one settlement and one KOT hand-back');
     const projected = Array.from(mock.state.projected.values());
     assert.deepStrictEqual(projected.map(row => row.event_type), ['order.held', 'order.settled', 'print.requested']);
     assert.strictEqual(mock.state.syncRequests, cutAttempts + mock.state.attempts);
     assert.ok(mock.state.attempts >= 3 && mock.state.attempts <= 4, 'only the lost flight retries');
+    require('./harness/counter-rotated-session')(root);
     console.log('PASS Electron Local Core release-gate harness (incl. offline KOT: local print job + single cloud order.held + single order.settled)');
   } catch (error) {
     const detail = app ? app.output().trim() : '';

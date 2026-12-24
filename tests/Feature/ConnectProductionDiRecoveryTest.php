@@ -85,9 +85,12 @@ final class ConnectProductionDiRecoveryTest extends TestCase
             'request_payload' => json_encode(['redacted' => true, 'payload_sha256' => hash('sha256', json_encode($wire, $flags))]),
             'response_payload' => json_encode(['redacted' => true, 'invoiceNumber' => $number, 'response_sha256' => hash('sha256', 'synthetic reply')]),
         ]);
+        // GET must preserve the saved original and billing evidence, including existing rows.
+        $saved = \Tests\Support\ConnectRecoverySnapshot::capture();
         $this->getJson($url, $headers)->assertOk()
             ->assertJsonPath('status', 'accepted')->assertJsonPath('fiscal_number', $number)->assertJsonPath('qr_payload', $number)
             ->assertHeader('Referrer-Policy', 'no-referrer')->assertDontSee('Synthetic buyer');
+        $this->assertSame($saved, \Tests\Support\ConnectRecoverySnapshot::capture());
         $this->assertDatabaseCount('connect_accepted_usage', 0);
 
         $rotated = 'tn_live_'.str_repeat('c', 64);

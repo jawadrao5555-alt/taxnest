@@ -1,3 +1,24 @@
+## v1.13.67
+
+- Candidate for enrolled journal freeze, same-PC cashier isolation and scoped additional kitchen tickets. Keep the original profile and reconcile unresolved originals before closing.
+
+## v1.13.66
+
+Stage print files exclusively, retry storage once before dispatch and distinguish full storage from uncertain output.
+
+## v1.13.65
+
+- POS 1 refreshes active counter authorization in the background while connected. Keep the same signed-in account and shop PC. Expired or changed authority requires online sign-in.
+
+## v1.13.64
+
+- POS 1 can enroll online for offline cash billing at an authorized single head office with no saved branch records. Reconnect and reconcile before changing branch configuration. An updated server and a fresh online sign-in are required.
+
+## v1.13.63
+
+- New offline kitchen tickets retain the saved 58 or 80 mm roll after the shop PC receives a refreshed settings snapshot. Existing printer profiles still override document sizing. Legacy jobs retain their previous default.
+- Long names and kitchen notes can wrap on narrow tickets. Check the physical roll and driver before use.
+
 ## v1.13.62
 
 - Update the Windows packaging dependency for property lists. Existing pairing, printer settings and billing behavior are unchanged.

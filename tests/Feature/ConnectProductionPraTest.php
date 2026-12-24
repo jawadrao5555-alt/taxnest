@@ -104,8 +104,11 @@ final class ConnectProductionPraTest extends TestCase
         $accepted = $send($invoice)->assertOk()->assertJson(['status' => 'pra_accepted',
             'fiscal_number' => 'PRA-12345678', 'qr_payload' => 'PRA-12345678'])->json();
         $send($invoice)->assertExactJson($accepted);
+        // GET must preserve the saved original and billing evidence, including existing rows.
+        $saved = \Tests\Support\ConnectRecoverySnapshot::capture();
         $recover('EXT-1', $token)->assertExactJson($accepted);
         $recover('EXT-1', $token, ['X-Connect-Diagnostics' => '1'])->assertJsonPath('diagnostic.reason', 'provider_accepted');
+        $this->assertSame($saved, \Tests\Support\ConnectRecoverySnapshot::capture());
         $send($wrong)->assertConflict();
         self::assertSame(1, $requests);
         self::assertSame(1, DB::table('connect_accepted_usage')->count());

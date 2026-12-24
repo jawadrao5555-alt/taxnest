@@ -124,7 +124,7 @@
             ],
             [
                 'question' => 'What if my internet goes down mid-day?',
-                'answer' => 'Offline billing requires a configured Desktop Agent on the counter PC. In a demo, test a sample receipt and a kitchen order ticket (KOT) separately with the internet disconnected. A local printout does not confirm PRA acceptance. After reconnecting, check the saved bill and its PRA status before retrying.',
+                'answer' => 'To take eligible cash sales offline, you need an enrolled counter, valid offline access and a configured Desktop Agent. Keep the counter, host PC and any LAN equipment or printers powered on. In a demo, test a sample receipt and a kitchen order ticket (KOT) separately with the internet disconnected. A local printout does not confirm PRA acceptance. After reconnecting, check the sync queue, saved bill and PRA status before retrying.',
             ],
             [
                 'question' => 'What do the plans include?',
@@ -364,7 +364,7 @@
                 <div class="border-t-2 border-[#0A4D5C] pt-6 relative group">
                     <div class="absolute right-0 top-6 text-[#E7BF3B] opacity-20 font-serif text-8xl leading-none transition-transform group-hover:-translate-y-2">3</div>
                     <h3 class="text-2xl font-serif text-[#052730] mb-4 relative z-10">Offline billing with the Desktop Agent</h3>
-                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Set up the <a href="/download" class="font-medium text-teal-800 underline">Windows Desktop Agent</a> on the counter PC before you need offline billing. When the internet returns, review queued bills and check their PRA status before retrying.</p>
+                    <p class="text-gray-600 text-lg leading-relaxed relative z-10">Set up the <a href="/download" class="font-medium text-teal-800 underline">Windows Desktop Agent</a> and confirm counter enrollment and offline access before taking eligible cash sales offline. When the internet returns, review queued bills and check their PRA status before retrying.</p>
                 </div>
 
                 <!-- Feature 4 -->

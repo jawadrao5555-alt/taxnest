@@ -1503,7 +1503,7 @@ async function liveOpsProductDiagnostics(page, t, v) {
   pass(t.name+'/'+v.width+': product and company selection, seven diagnostic contexts, branch scope and foreign branch denial');
 }
 
-async function verifyCompanyFiscalToolbar(admin, companyId, width) {
+async function verifyCompanyFiscalToolbar(admin, companyId, width, eligibleId) {
   // Same authenticated synthetic Super Admin, separate page for an intentional 409.
   const page = await admin.context().newPage();
   const writes = [];
@@ -1515,6 +1515,7 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width) {
       const url = new URL(request.url());
       if (['GET', 'HEAD'].includes(request.method()) || !url.pathname.startsWith(path + '/')) return route.fallback();
       writes.push(url.pathname);
+      if (url.pathname === path + '/ims-fee-review/toggle' && request.postDataJSON().action === 'check') return route.fallback();
       return route.fulfill({status:409, contentType:'application/json', body:'{"message":"Synthetic conflict"}'});
     });
     const result = await page.goto(baseUrl + path, {waitUntil:'domcontentloaded'});
@@ -1531,11 +1532,13 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width) {
         || !b.label.startsWith(['PRA Reporting','FBR Reporting','IMS Fee Rs. 1'][i]))) throw Error('Missing or clipped fiscal preference');
     if (width >= 1024 && boxes.some(b => Math.abs(b.y - boxes[0].y) > 2)) throw Error('Desktop fiscal switches wrapped');
     const fee = group.locator('[data-setting=fee] .tn-toggle');
-    if (!await fee.isDisabled() || await fee.innerText() !== 'Unknown') throw Error('Unverified fee must remain blocked');
-    await group.getByRole('button',{name:'IMS Fee Rs. 1 details'}).press('Enter');
+    if (await fee.innerText() !== 'Unknown' || await group.locator('.tn-help').count()) throw Error('Wrong unconfigured fee state');
+    await fee.press('Enter');
+    await group.getByRole('status').getByText('Select one active, confirmed production POS', {exact:false}).waitFor({state:'visible'});
+    if (await fee.innerText() !== 'Unknown' || await group.getByRole('dialog').count()
+        || writes.length !== 1 || writes[0] !== path + '/ims-fee-review/toggle') throw Error('Invalid fee check');
+    writes.length = 0;
     const dialog = group.getByRole('dialog');
-    await dialog.waitFor({state:'visible'});
-    await page.keyboard.press('Escape');
     const pra = group.getByRole('switch',{name:'PRA Reporting',exact:true});
     if (await pra.getAttribute('aria-checked') !== 'true') throw Error('PRA fixture should be on');
     await pra.press('Space');
@@ -1547,7 +1550,30 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width) {
     await dialog.getByRole('button',{name:'Close'}).click();
     if (writes.length !== 1 || writes[0] !== path + '/reporting/pra'
         || await pra.getAttribute('aria-checked') !== 'true') throw Error('Failed save changed state or retried');
-    pass('Super Admin Manage Company / '+width+': three fiscal controls, unverified fee, keyboard cancel and failed save');
+    const eligiblePath = '/admin/companies/' + eligibleId;
+    const togglePath = eligiblePath + '/ims-fee-review/toggle';
+    const actions = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === togglePath && request.method() === 'POST') actions.push(request.postDataJSON().action);
+    });
+    await page.goto(baseUrl + eligiblePath, {waitUntil:'domcontentloaded'});
+    await dismiss(page);
+    for (const [action, before, after] of [['activate','On','Off'], ['stop','Off','On']]) {
+      if (await fee.innerText() !== before) throw Error('Unexpected saved fee');
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === togglePath && r.request().method() === 'POST'),
+        page.waitForEvent('domcontentloaded'),
+        fee.press('Enter'),
+      ]);
+      if (!response.ok() || new URL(page.url()).pathname !== eligiblePath || await fee.innerText() !== after
+          || actions.at(-1) !== action || await group.getByRole('dialog').count()
+          || await pra.getAttribute('aria-checked') !== 'true'
+          || await group.getByRole('switch',{name:'FBR Reporting'}).getAttribute('aria-checked') !== 'true') {
+        throw Error('One-click fee persistence or reporting isolation failed');
+      }
+    }
+    if (actions.join(',') !== 'activate,stop') throw Error('Unexpected fee submission count');
+    pass('Super Admin Manage Company / '+width+': three fiscal controls, one-click fee round trip without classification, unconfigured POS, keyboard cancel and failed save');
   } finally {
     await page.close();
   }
@@ -1746,7 +1772,7 @@ async function workflow(page,t,v,diagnostics) {
   if (t.companyDirectoryContrast) {
     await companyDirectoryContrast(page, t, v);
     await verifyAdminControlContrast(page, baseUrl, t.contrastProofCompanyId);
-    await verifyCompanyFiscalToolbar(page, t.fiscalToolbarCompanies[v.width], v.width);
+    await verifyCompanyFiscalToolbar(page, t.fiscalToolbarCompanies[v.width], v.width, t.feeToggleCompanies[v.width]);
     await verifyStandaloneAdminReporting(page, baseUrl);
     return pass(t.name+'/'+v.width+': Plans, Settings and pending payment actions contrast verified in six palettes, light/dark, keyboard and hover');
   }
@@ -1947,6 +1973,21 @@ async function ingredientUnitAudit(page,t,v) {
   await save(invalid);
   const alert=page.locator('[role="alert"]').filter({hasText:'Ingredient save nahi hua:'});
   if(!await alert.isVisible()||!(await card(unused.name).innerText()).includes('0.0000 kg'))throw new Error('invalid unit lacks visible validation feedback or changed persisted unit');
+  const report='/pos/restaurant/kitchen-report';
+  const range='?from=2026-04-02&to=2026-04-02';
+  const result=await page.goto(baseUrl+report+range,{waitUntil:'domcontentloaded'});
+  if(!result?.ok()||new URL(page.url()).pathname!==report)throw Error('Kitchen range unavailable');
+  await dismiss(page);
+  const verifyTotals=async()=>{
+    const body=await page.locator('body').innerText();
+    if(!body.includes('-1,002.0000 pcs')||!body.includes('Rs. 6.00')||!body.includes('Incomplete (1 movements without frozen cost)'))
+      throw Error('Incomplete kitchen range totals');
+  };
+  await verifyTotals();
+  const next=page.locator('a[href*="movement_page=2"]:visible').first();
+  await Promise.all([page.waitForURL(url=>url.searchParams.get('movement_page')==='2',{waitUntil:'domcontentloaded'}),next.click()]);
+  if(['from','to'].some(key=>new URL(page.url()).searchParams.get(key)!=='2026-04-02'))throw Error('Lost kitchen date filter');
+  await verifyTotals();
   pass(t.name+'/'+v.width+': real unused pcs-to-kg edit, visible stocked-unit refusal and invalid-unit rejection');
 }
 
@@ -1959,17 +2000,23 @@ async function receiptTypographyPreviewWorkflow(originalPage,t,v) {
   await page.goto(baseUrl+'/pos/receipt-settings',{waitUntil:'domcontentloaded'});
   await waitForOperationalSurface(page); await dismiss(page);
   if(await page.locator('[data-receipt-advanced]').evaluate(el=>el.open))throw new Error('Technical receipt options should start collapsed');
-  if(await page.locator('[data-printer-support]').evaluate(el=>el.open))throw new Error('Printer setup should start collapsed');
+  if(await page.locator('#rcptSettingsForm [name=rp_dinein_autoprint],#rcptSettingsForm [data-rider-preview-settings]').count())throw Error('Printer or rider preferences inside primary form');
   await b03DesignsWorkflow(page,t,v,{baseUrl,waitForOperationalSurface,dismiss,saveEvidenceScreenshot,pass});
+  await page.locator('[data-receipt-advanced] > summary').click();
+  await page.locator('[data-type-panel] > summary').click();
   await page.locator('[name="rp_font_family"]').selectOption('sans');
   await page.locator('[name="rp_item_text"]').selectOption('compact');
   await page.locator('[name="rp_wide_names"]').check();
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-tn-typography-preview] .tn-preview-items td');return e&&parseFloat(getComputedStyle(e).fontSize)<=10;});
+  const proof=async()=>{
+    const frame=page.frameLocator('[data-paper-view] iframe[data-ready=true]');
+    await frame.getByText('DESIGN PREVIEW — NOT A SALE / TAX INVOICE',{exact:true}).waitFor();
+    return frame;
+  };
+  const typography=await (await proof()).locator('.items-table td').first().evaluate(el=>getComputedStyle(el).fontSize);
+  if(parseFloat(typography)>10)throw Error('Compact text did not render');
   await saveEvidenceScreenshot(page,'receipt-typography-preview-'+v.width+'.png');
   pass(t.name+'/'+v.width+': actual receipt font/compact/wide-name controls update live preview without saving');
-  // Real optional controls: preview is read-only; explicit Save persists only the selected stream.
   const option = (stream,key) => page.locator('[name="receipt_options_'+stream+'['+key+']"]');
-  const preview = page.locator('[data-tn-typography-preview]');
   const openOptions = async stream => {
     const advanced=page.locator('[data-receipt-advanced]');
     if(!await advanced.evaluate(el=>el.open))await advanced.locator(':scope > summary').click();
@@ -1979,15 +2026,16 @@ async function receiptTypographyPreviewWorkflow(originalPage,t,v) {
   await openOptions('pra');
   await option('pra','show_terminal').selectOption('hide');
   await option('pra','total_size').selectOption('large');
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-optional-preview="terminal"]');return e&&getComputedStyle(e).display==='none';});
-  if(await preview.locator('[data-optional-total] td').first().evaluate(el=>getComputedStyle(el).fontSize)!=='20px')throw new Error('Optional TOTAL size did not update preview');
+  if((await (await proof()).locator('body').innerText()).includes('Sample terminal'))throw Error('Hidden terminal printed');
+  const paper=await page.locator('[name=rp_printer_size]').inputValue();
+  if(await (await proof()).locator('.grand-total td').first().evaluate(el=>getComputedStyle(el).fontSize)!==(paper==='58mm'?'17px':'20px'))throw Error('Optional TOTAL size did not update preview');
   await page.locator('[data-receipt-tab="local"]').click();
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-optional-preview="terminal"]');return e&&getComputedStyle(e).display!=='none';});
+  if(!(await (await proof()).locator('body').innerText()).includes('Sample terminal'))throw Error('Local terminal lost');
   await openOptions('local');
   await option('local','show_waiter').selectOption('hide');
-  await page.waitForFunction(()=>{const e=document.querySelector('[data-optional-preview="waiter"]');return e&&getComputedStyle(e).display==='none';});
+  if((await (await proof()).locator('body').innerText()).includes('Sample waiter'))throw Error('Hidden waiter printed');
   await page.reload({waitUntil:'domcontentloaded'});await waitForOperationalSurface(page);await dismiss(page);
-  if(await option('pra','show_terminal').inputValue()!=='inherit'||await option('local','show_waiter').inputValue()!=='inherit')throw new Error('Preview changed saved settings without Save');
+  if(await option('pra','show_terminal').inputValue()!=='inherit'||await option('local','show_waiter').inputValue()!=='inherit')throw Error('Preview changed saved settings without Save');
   await openOptions('pra');await openOptions('local');
   await option('pra','show_terminal').selectOption('hide');
   await option('local','show_waiter').selectOption('hide');

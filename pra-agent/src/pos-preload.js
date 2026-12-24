@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('nestposDesktop', {
   // webContents authorization; there is intentionally no arbitrary event IPC.
   localCore: Object.freeze({
     version: 1,
+    draft: (request) => ipcRenderer.invoke('local-core-counter-draft-v1', request),
+    admission: (request) => ipcRenderer.invoke('local-core-admission-v1', request),
     command: (command) => ipcRenderer.invoke('local-core-command-v1', command),
     query: (query) => ipcRenderer.invoke('local-core-query-v1', query),
   }),

@@ -956,6 +956,91 @@ class RiderAppMarkDeliveredTest extends TestCase
         $this->assertSame(31.51, $delivery['destination_lat']);
         $this->assertSame(74.35, $delivery['destination_lng']);
     }
+    public function test_offline_cash_ack_belongs_to_one_assignment_and_original_event_even_after_reconnect(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->string('status')->default('completed');
+        });
+        (require database_path('migrations/2026_11_06_000001_create_pos_delivery_accounts.php'))->up();
+        $id = $this->makeBill(['total_amount' => 500, 'invoice_mode' => 'local', 'rider_assigned_at' => now()->subMinutes(10)]);
+        $this->recordFix();
+        $original = ['received_amount' => '500.00', 'assignment_revision' => $this->assignmentRevisionFor($id)];
+        $this->assertSame(200, $this->markDeliveredWithEvidence($id, $original)->status());
+        $stamp = DB::table('pos_transactions')->find($id)->delivered_at;
+        $proof = ['txn_id' => $id, 'client_event_id' => '79bd560c-26c2-4f65-bbb2-24f85cc6e217'] + $original;
+        $verify = fn ($payload) => app(PosRiderTrackingController::class)->appCollectionReceipt(Request::create(
+            '/api/rider-app/v1/collection-receipt', 'POST', $payload, [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . self::TOKEN]
+        ));
+        foreach ([['txn_id' => $id + 1], ['received_amount' => '0'], ['assignment_revision' => 'stale'],
+            ['client_event_id' => (string) \Illuminate\Support\Str::uuid()]] as $wrong) {
+            try {
+                $verify($wrong + $proof);
+                $this->fail('Only the original assignment, event, transaction and amount can reconcile.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                $this->assertSame(409, $e->getStatusCode());
+            }
+        }
+        $this->assertSame(['recorded' => true, 'client_event_id' => $proof['client_event_id']], $verify($proof)->getData(true));
+        foreach (['another-assignment', '', null] as $revision) {
+            $wrong = $this->markDeliveredWithEvidence($id, ['assignment_revision' => $revision] + $original);
+            $this->assertSame(409, $wrong->status());
+            $this->assertSame('assignment_changed', json_decode($wrong->getContent(), true)['error']);
+        }
+        $second = $this->markDeliveredWithEvidence($id, ['client_event_id' => (string) \Illuminate\Support\Str::uuid()] + $original);
+        $this->assertSame(404, $second->status());
+        $ack = $this->markDeliveredWithEvidence($id, $original);
+        $this->assertSame(200, $ack->status());
+        $this->assertTrue(json_decode($ack->getContent(), true)['duplicate']);
+        $this->assertDatabaseCount('pos_delivery_accounts', 1);
+        $this->assertDatabaseCount('pos_delivery_completions', 1);
+        $this->assertDatabaseHas('pos_delivery_accounts', ['transaction_id' => $id, 'received_amount' => 500, 'credit_amount' => 0]);
+        $this->assertSame($stamp, DB::table('pos_transactions')->find($id)->delivered_at);
+    }
+
+    public function test_signed_choice_then_disconnected_cash_replays_original_assignment_and_collection(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->string('status')->default('completed');
+            $table->date('business_date')->nullable();
+        });
+        (require database_path('migrations/2026_11_06_000001_create_pos_delivery_accounts.php'))->up();
+        app()->instance('currentCompanyId', 1);
+        $this->actingAs(\App\Models\User::forceCreate(['company_id'=>1,'pos_role'=>'pos_admin']), 'pos');
+        $day = \App\Services\PosBusinessDay::current(1);
+        $id = $this->makeBill(['total_amount'=>500,'business_date'=>$day,'order_type'=>'delivery',
+            'rider_id'=>null,'delivery_status'=>null]);
+        $bill = \App\Models\PosTransaction::findOrFail($id);
+        $ticket = \App\Services\PosRiderAssignmentTicket::issue($bill, $day);
+        $this->assertNotNull($ticket);
+        $assign = fn () => app(PosRiderController::class)->assign(Request::create(
+            "/pos/deliveries/{$id}/assign", 'POST', ['rider_id'=>1,'expected_rider_id'=>null,
+                'assignment_revision'=>null,'assignment_ticket'=>$ticket,'print_receipt'=>false],
+            [], [], ['HTTP_ACCEPT'=>'application/json']), $id)->getData(true);
+        $this->assertTrue($assign()['success']);
+        $revision = $this->assignmentRevisionFor($id);
+        $this->assertSame($revision, $bill->fresh()->rider_assignment_revision);
+        $this->assertTrue($assign()['recovered']);
+        $this->assertDatabaseCount('pos_delivery_accounts', 0);
+        Carbon::setTestNow(now()->addSeconds(30));
+        $this->recordFix();
+        $original = ['assignment_revision'=>$revision,'received_amount'=>'500.00'];
+        $response = $this->markDeliveredWithEvidence($id, $original);
+        $this->assertSame(200, $response->status(), $response->getContent());
+        $this->assertSame(200, $this->markDeliveredWithEvidence($id, $original)->status());
+        $proof = app(PosRiderTrackingController::class)->appCollectionReceipt(Request::create(
+            '/api/rider-app/v1/collection-receipt', 'POST', $original + ['txn_id'=>$id,
+                'client_event_id'=>'79bd560c-26c2-4f65-bbb2-24f85cc6e217'], [], [],
+            ['HTTP_AUTHORIZATION'=>'Bearer '.self::TOKEN]));
+        $this->assertTrue($proof->getData(true)['recorded']);
+        $this->assertDatabaseCount('pos_delivery_completions', 1);
+        $this->assertDatabaseCount('pos_delivery_accounts', 1);
+        $this->assertDatabaseHas('pos_delivery_accounts', ['transaction_id'=>$id,'received_amount'=>500,'credit_amount'=>0]);
+        $this->assertSame($bill->pra_invoice_number, $bill->fresh()->pra_invoice_number);
+        $this->assertNull($bill->fresh()->rider_settlement_id);
+    }
+
     public function test_full_credit_cash_decision_replays_once_and_changed_payment_is_rejected(): void
     {
         Schema::table('pos_transactions', function (Blueprint $table) {

@@ -143,7 +143,7 @@ class NationwidePublicSeoTest extends TestCase
         $this->withoutVite();
         $xpath = $this->parseHtml($this->get('/pos')->assertOk()->getContent());
         $offline = $xpath->evaluate('normalize-space(//*[@id="pra-faq-answer-3"])');
-        foreach (['configured Desktop Agent', 'kitchen order ticket (KOT)', 'does not confirm PRA acceptance', 'before retrying'] as $term) {
+        foreach (['eligible cash sales', 'enrolled counter', 'valid offline access', 'powered on', 'sync queue', 'configured Desktop Agent', 'kitchen order ticket (KOT)', 'does not confirm PRA acceptance', 'before retrying'] as $term) {
             $this->assertStringContainsString($term, $offline);
         }
         $this->assertStringContainsString('on your plan', $xpath->evaluate('string(//*[@id="pra-faq-answer-2"])'));

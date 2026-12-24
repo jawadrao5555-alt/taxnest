@@ -730,15 +730,69 @@ class MainActivity : AppCompatActivity() {
 
     // A background drain can pause a collection while its card is on screen.
     // Until /me refreshes the card, never reopen a payment form on a queued tap.
+    private fun renderCollectionReviews() {
+        val button = findViewById<Button>(R.id.collectionReview)
+        button.visibility = View.GONE
+        val token = Prefs.token(this) ?: return
+        val reviews = DeliveryOutbox.reviews(this, token)
+        if (reviews.length() == 0) return
+        button.visibility = View.VISIBLE
+        button.setOnClickListener {
+            if (Prefs.token(this) != token) return@setOnClickListener
+            val entries = Array(reviews.length()) { i ->
+                val row = reviews.getJSONObject(i)
+                getString(R.string.collection_entry, row.getInt("txn_id"), row.optString("received_amount"))
+            }
+            AlertDialog.Builder(this).setTitle(R.string.collection_instructions)
+                .setItems(entries) { _, index ->
+                    val entry = reviews.getJSONObject(index)
+                    thread(name = "collection-receipt") {
+                        if (Prefs.token(this) != token) return@thread
+                        val request = JSONObject()
+                        for (key in listOf("txn_id", "client_event_id", "assignment_revision", "received_amount")) {
+                            request.put(key, entry.opt(key))
+                        }
+                        val (code, body) = ApiClient.post("/collection-receipt", request, token)
+                        val confirmed = code == 200 && body != null &&
+                            DeliveryOutbox.confirmReview(this, token, entry, body)
+                        runOnUiThread {
+                            if (Prefs.token(this) != token || isFinishing) return@runOnUiThread
+                            showMsg(getString(if (confirmed) R.string.collection_confirmed else R.string.collection_instructions))
+                            renderCollectionReviews()
+                            if (confirmed) refreshMe()
+                        }
+                    }
+                }.setNegativeButton(android.R.string.cancel, null).show()
+        }
+    }
+
     private fun refreshDeliveryActions() {
+        renderCollectionReviews()
         val token = cardsToken ?: return
         if (deliveryCards.isEmpty() || Prefs.token(this) != token) return
+        val reviews = DeliveryOutbox.reviews(this, token)
+        for (i in 0 until reviews.length()) {
+            val txn = reviews.getJSONObject(i).optInt("txn_id")
+            for ((item, button) in deliveryCards.values) {
+                if (item.optInt("id") != txn) continue
+                button.isEnabled = false
+                button.setText(R.string.collection_blocked)
+            }
+        }
         val pending = DeliveryOutbox.peek(this, token)
         for (i in 0 until pending.length()) {
             val saved = pending.getJSONObject(i)
             val key = DeliveryAssignmentSafety.identity(
                 saved.optInt("txn_id").toString(), saved.optString("assignment_revision")
             )
+            if (!saved.isNull("received_amount")) {
+                for ((otherKey, card) in deliveryCards) {
+                    if (otherKey != key && card.first.optInt("id") == saved.optInt("txn_id")) {
+                        card.second.isEnabled = false
+                        card.second.setText(R.string.collection_blocked)
+                    }
+                }
+            }
             val (item, btn) = deliveryCards[key] ?: continue
             val paused = saved.has("gps_rejection")
             btn.isEnabled = paused
@@ -1357,7 +1411,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     refreshMe()
                 }
-                code in 200..299 -> {
+                code in 200..299 && body?.optBoolean("ok") == true -> {
                     // Remove from outbox — delivered successfully.
                     if (!DeliveryOutbox.remove(this, token, entry)) {
                         refreshMe()
@@ -1378,8 +1432,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 code == 409 || code == 410 -> {
                     // Assignment changed / bill gone. Never report this as a
-                    // successful delivery; remove the stale event and resync.
-                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                    // successful delivery; hold payment evidence and resync.
+                    if (!DeliveryOutbox.stop(this, token, entry)) {
                         refreshMe()
                         return@thread
                     }
@@ -1389,7 +1443,7 @@ class MainActivity : AppCompatActivity() {
                 code == 404 && body != null -> {
                     // Bill no longer ours (reassigned / delivered elsewhere) —
                     // payload rides on the 404 too, so resync instead of erroring.
-                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                    if (!DeliveryOutbox.stop(this, token, entry)) {
                         refreshMe()
                         return@thread
                     }
@@ -1398,8 +1452,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 code == 401 -> runOnUiThread { if (Prefs.token(this) == token) sessionExpired() }
                 code == 403 -> {
-                    // Permanent plan error — remove from outbox, show message.
-                    if (!DeliveryOutbox.remove(this, token, entry)) {
+                    // Plan error — retain collection for review.
+                    if (!DeliveryOutbox.stop(this, token, entry)) {
                         refreshMe()
                         return@thread
                     }
@@ -1410,7 +1464,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 code == 422 -> {
                     // Non-location validation failed. Reload the authoritative bill.
-                    if (DeliveryOutbox.remove(this, token, entry)) {
+                    if (DeliveryOutbox.stop(this, token, entry)) {
                         runOnUiThread { showMsg(getString(R.string.delivered_failed)) }
                     }
                     refreshMe()

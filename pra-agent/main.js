@@ -568,7 +568,71 @@ let secondaryCashier = null;
 const { secondarySaleSession } = require('./src/secondary-sale-session');
 let trustedScopeGeneration = 0;
 let lastPositiveCoreHeartbeat = null;
-function clearTrustedPosScope() { trustedScopeGeneration++; trustedPosScope = null; }
+const counterResume = require('./src/local-core/counter-resume');
+let resumedPage = null;
+function clearTrustedPosScope() {
+  trustedScopeGeneration++;
+  trustedPosScope = null;
+  resumedPage = null;
+  if (!isQuitting) store.delete('counterResume');
+}
+function primarySession(ses, origin) {
+  const win = getPosWindowRef();
+  const config = withAppMeta(store.get('config') || {});
+  if (!win || win.webContents.session !== ses || !getPosSettings().offlineMode ||
+      !config.serverUrl || new URL(config.serverUrl).origin !== origin) return null;
+  return { win, config };
+}
+offlineSnapshot.setCounterHooks({
+  async saved(ses,origin,page) {
+    const generation = trustedScopeGeneration;
+    const cookies = await ses.cookies.get({url:origin+'/pos/invoice/create'});
+    const current = primarySession(ses,origin);
+    if (!current || generation !== trustedScopeGeneration || current.win.webContents !== trustedPosScope?.webContents) return;
+    const blob = counterResume.seal(safeStorage,{config:current.config,origin,cookies},
+      trustedPosScope,lastPositiveCoreHeartbeat,page);
+    if (blob) store.set('counterResume',blob);
+  },
+  active(ses,origin) {
+    return resumedPage && primarySession(ses,origin) && trustedPosScope &&
+      Date.parse(trustedPosScope.lease.expires_at)>Date.now() ? resumedPage : null;
+  },
+  async resume(ses,origin,readPage) {
+    const generation = trustedScopeGeneration;
+    const blob = store.get('counterResume');
+    if (!blob || trustedPosScope) return null;
+    const cookies = await ses.cookies.get({url:origin+'/pos/invoice/create'});
+    const current = primarySession(ses,origin);
+    if (!current) return null;
+    const {config,win} = current;
+    const data = counterResume.restore(safeStorage,{config,origin,cookies},blob);
+    if (!data) return null;
+    const response = await readPage(data.page);
+    if (!response || generation !== trustedScopeGeneration || trustedPosScope ||
+        store.get('counterResume') !== blob || primarySession(ses,origin)?.win !== win) return null;
+    // A fresh denial invalidates the sealed grant. An already live heartbeat
+    // always wins over the cached one, including its waiter lease list.
+    const heartbeat = lastPositiveCoreHeartbeat || data.heartbeat;
+    if (!heartbeatAllowsCore(config,heartbeat)) return null;
+    trustedPosScope = {...data.scope,webContents:win.webContents};
+    lastPositiveCoreHeartbeat = heartbeat;
+    try {
+      openLocalCoreRuntime(config);
+      const snapshot = coreLanDomain()?.snapshot();
+      const request = {...data.scope,action:'order.hold',pra_reporting_enabled:snapshot?.settings?.pra_reporting_enabled};
+      const ready = require('./src/local-core/counter-admission').counterAdmission(
+        currentCoreLanScope(),data.scope.lease,snapshot,request);
+      if (!ready.ready) throw Error('counter_unavailable');
+      resumedPage = data.page;
+      const lan = getLanSettings();
+      if (lan.enabled && lan.coreTlsEnabled) coreLanInstance().start().catch(()=>{});
+      return response;
+    } catch (_) {
+      stopCoreRuntime(true);
+      return null;
+    }
+  },
+});
 async function refreshTrustedPosScope(ses, origin) {
   const pw = getPosWindowRef();
   if (!pw || !ses || !origin) return null;
@@ -579,13 +643,20 @@ async function refreshTrustedPosScope(ses, origin) {
     const response = await ses.fetch(origin + '/pos/desktop/local-core-scope', { headers: {
       Accept: 'application/json',
       'X-NestPOS-Device-Uid': getDeviceUid(),
+      'X-NestPOS-Counter-Resume': '1',
+      'X-NestPOS-Head-Office': '1',
     } });
+    if (generation === trustedScopeGeneration && ([401,403,419].includes(response.status) ||
+        (response.status === 422 && trustedPosScope?.lease?.head_office === true))) {
+      clearTrustedPosScope();
+      return null;
+    }
     const data = response.ok ? await response.json() : null;
     const config = store.get('config') || {};
     if (generation !== trustedScopeGeneration || !getPosWindowRef() ||
         getPosWindowRef().webContents !== contents || config.companyId !== configAtStart.companyId ||
         !data || !data.success || String(data.company_id) !== String(config.companyId || '') ||
-        !/^[1-9]\d*$/.test(String(data.branch_id)) || !/^[1-9]\d*$/.test(String(data.user_id))) return null;
+        (!/^[1-9]\d*$/.test(String(data.branch_id)) && !(data.branch_id === '0' && data.lease?.head_office === true)) || !/^[1-9]\d*$/.test(String(data.user_id))) return null;
     const lease = data.lease;
     if (!lease || !lease.lease_id || !lease.token || !lease.chain || !lease.chain.signing_secret) return null;
     const leaseScope = lease.scope || {};
@@ -597,7 +668,7 @@ async function refreshTrustedPosScope(ses, origin) {
          String(leaseScope.device_uid) !== String(leaseScope.device_id))) return null;
     trustedPosScope = { company_id: String(data.company_id), branch_id: String(data.branch_id),
       user_id: String(data.user_id), webContents: contents, configCompanyId: String(config.companyId || ''),
-      device_uid: getDeviceUid(), lease };
+      device_uid: getDeviceUid(), lease, sessionBinding:data.desktop_resume };
     // A lease is tied to the logged-in user/branch. Never retain a domain made
     // under an older login's authority.
     if (coreRuntime && coreRuntime.domain) {
@@ -670,12 +741,15 @@ function coreEndpoint(serverUrl) {
 }
 
 function scheduleCoreSync(delay) {
-  if (!coreRuntime) return;
+  if (!coreRuntime || coreRuntime.syncing) return;
+  // A new sale or heartbeat cannot override a failed batch's retry floor.
+  delay = Math.max(delay || 0, (coreRuntime.retryAt || 0) - Date.now());
   if (coreTimer) clearTimeout(coreTimer);
   coreTimer = setTimeout(async () => {
     const runtime = coreRuntime;
     if (!runtime) return;
-    const result = await runtime.client.sync();
+    runtime.syncing = true;
+    const result = await runtime.client.sync().catch(() => ({ok:false}));
     if (runtime !== coreRuntime) return;
     if (result.ok && trustedPosScope && lastPositiveCoreHeartbeat) {
       try {
@@ -692,20 +766,45 @@ function scheduleCoreSync(delay) {
             leaseProvider: () => trustedPosScope && trustedPosScope.lease,
             heartbeatProvider: () => lastPositiveCoreHeartbeat,
             request: async (query) => {
+              const owner = trustedPosScope;
+              const stillCurrent = () => owner && owner === trustedPosScope && runtime === coreRuntime && domain === runtime.domain;
+              if (!stillCurrent()) throw new Error('snapshot_scope_changed');
               const response = await axios.post(String(config.serverUrl || '').replace(/\/+$/, '') + '/v2/snapshot', query, {
                 headers: { Authorization: 'Bearer ' + config.apiKey }, timeout: 30000,
+              }).catch(error => {
+                if (stillCurrent() && [401,403,419].includes(error.response?.status)) clearTrustedPosScope();
+                throw error;
               });
+              if (!stillCurrent()) throw new Error('snapshot_scope_changed');
               return response.data;
             },
           });
         }
-        if (runtime.snapshotClient) await runtime.snapshotClient.sync();
+        const current = trustedPosScope;
+        const snapshot = await runtime.snapshotClient?.sync();
+        if (snapshot?.ok && current && current === trustedPosScope && runtime === coreRuntime) {
+          // The second window may predate the primary journal. Never wait
+          // for its own authenticated web session on the primary sync path.
+          void secondaryCashier?.snapshotReady().catch(() => {});
+          const origin = new URL(current.webContents.getURL()).origin;
+          const session = current.webContents.session;
+          void require('./src/local-core/counter-renewal').renewCounter({
+            current, runtime, origin,
+            stillCurrent: () => runtime === coreRuntime && current === trustedPosScope &&
+              !!primarySession(session, origin) && current.webContents === getPosWindowRef()?.webContents,
+            invalidate: clearTrustedPosScope,
+            capture: () => offlineSnapshot.captureSnapshot(session, origin, origin + '/pos/invoice/create').catch(()=>{}),
+          });
+        }
       } catch (e) {
         console.log('[local-core] inbound snapshot refused:', e && e.code, e && e.message);
       }
     }
+    if (runtime !== coreRuntime) return;
+    runtime.syncing = false;
     runtime.failures = result.ok ? 0 : Math.min(runtime.failures + 1, 5);
-    scheduleCoreSync(result.ok ? 30000 : Math.min(30000 * Math.pow(2, runtime.failures), 10 * 60 * 1000));
+    runtime.retryAt = result.ok ? 0 : Date.now() + Math.min(30000 * Math.pow(2, runtime.failures - 1), 10 * 60 * 1000);
+    scheduleCoreSync(result.ok ? 30000 : 0);
   }, delay);
 }
 
@@ -794,7 +893,7 @@ function openLocalCoreRuntime(config) {
     try {
       const pw = getPosWindowRef();
       const origin = pw && new URL(pw.webContents.getURL()).origin;
-      if (pw && origin && /^https?:$/.test(new URL(origin).protocol)) refreshTrustedPosScope(pw.webContents.session, origin);
+      if (!trustedPosScope && pw && origin && /^https?:$/.test(new URL(origin).protocol)) refreshTrustedPosScope(pw.webContents.session, origin);
     } catch (e) {}
     try {
       const retained = Number(store.get('localCoreBackupMaxRetained'));
@@ -831,7 +930,7 @@ function openLocalCoreRuntime(config) {
 function applyCoreHeartbeat(config, heartbeat) {
   if (!getPosSettings().offlineMode || !heartbeatAllowsCore(config, heartbeat)) {
     lastPositiveCoreHeartbeat = null;
-    stopCoreRuntime(false);
+    stopCoreRuntime(true);
     coreStartupError = null;
     return { enabled: false };
   }
@@ -846,7 +945,8 @@ function applyCoreHeartbeat(config, heartbeat) {
 
 function applyLocalCoreSetting() {
   if (!getPosSettings().offlineMode) {
-    stopCoreRuntime(false);
+    lastPositiveCoreHeartbeat = null;
+    stopCoreRuntime(true);
     coreStartupError = null;
   } else {
     // Enabling locally does not open storage. Ask for a fresh authenticated
@@ -1718,6 +1818,7 @@ const appendCoreEventFromPos = createEventIngress({
 });
 ipcMain.handle('local-core-append-event', (event, input) => appendCoreEventFromPos(event, input));
 const acceptCoreSaleFromPos = createSaleAcceptance({
+  leaseProvider: () => trustedPosScope?.lease,
   isAuthorized: (event) => {
     const pw = getPosWindowRef();
     return !!(pw && !pw.isDestroyed() && event && event.sender === pw.webContents);
@@ -1743,10 +1844,42 @@ const acceptSecondarySale = createSaleAcceptance({
   scopeProvider: () => secondaryCashier?.scope(),
   onAccepted: () => scheduleCoreSync(0),
 });
+function primaryAdmission(event, request) {
+  if (!getPosSettings().offlineMode) return {selected:false};
+  if (isSecondaryPosPrintSender(event)) {
+    if (!secondaryCashier?.selected()) return {selected:false};
+    return sharedRestaurant(event)?.admission(request) || {selected:true,ready:false};
+  }
+  try {
+    const domain = ownedCoreDomain(event);
+    if (!domain || coreRuntime.store.readOnly || coreRuntime.store.storageFull) return {selected:true, ready:false};
+    if (request?.summary === true) return require('./src/local-core/counter-admission').counterSummary(
+      currentCoreLanScope(), trustedPosScope.lease, domain.snapshot(), request, coreRuntime.store);
+    return require('./src/local-core/counter-admission').counterAdmission(
+      currentCoreLanScope(), trustedPosScope.lease, domain.snapshot(), request);
+  } catch (_) { return {selected:true, ready:false}; }
+}
+ipcMain.handle('local-core-admission-v1', primaryAdmission);
+ipcMain.handle('local-core-counter-draft-v1',(event,request)=>{
+  try {
+    const action = {...request,action:'order.hold',summary:false,business_date:request.day};
+    const gate=primaryAdmission(event,action);
+    if (!gate.ready || !/^\d{1,16}$/.test(String(request.terminal)) ||
+        request.reporting!==request.pra_reporting_enabled) return {ok:false};
+    const domain=ownedCoreDomain(event);
+    const data=domain.counterDraft(currentCoreLanScope(),{...request,terminal:String(request.terminal)});
+    return {ok:true,data};
+  } catch (error) { return {ok:false,error:error.code || 'draft_unavailable'}; }
+});
+
 ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
   if (isSecondaryPosPrintSender(event)) {
+    if (input?.payment_method !== 'cash' || input?.local_first === true) {
+      return {ok:false,error:'secondary_requires_online'};
+    }
     const scope = secondaryCashier?.scope();
     if (!scope) return { ok: false, error: 'trusted_scope_unavailable' };
+    if (secondaryCashier.selected()) return { ok:false,error:'secondary_requires_hold' };
     return acceptSecondarySale(event, { ...input, scope: { ...input?.scope, device_id: scope.device_id } });
   }
   if (!trustedPosScope || trustedPosScope.webContents !== event.sender) return { ok: false, error: 'trusted_scope_unavailable' };
@@ -1759,11 +1892,19 @@ ipcMain.handle('local-core-accept-immediate-sale', (event, input) => {
     company_id: trustedPosScope.company_id, branch_id: trustedPosScope.branch_id,
     user_id: trustedPosScope.user_id, device_id: coreRuntime && coreRuntime.deviceUid,
   }) });
+  if (input.local_first === true || input.pra_reporting_enabled === false) {
+    const admission = primaryAdmission(event, { ...supplied, action:'order.settle',
+      pra_reporting_enabled:input.pra_reporting_enabled, business_date:input.business_date });
+    if (!admission.ready || input.payment_method !== 'cash' || !/^\d{4}-\d{2}-\d{2}$/.test(input.business_date || '')) {
+      return { ok:false, error:'local_authority_unavailable' };
+    }
+    return acceptCoreSaleFromPos(event, input, true);
+  }
   return acceptCoreSaleFromPos(event, input);
 });
 
 const POS_CORE_COMMANDS = new Set([
-  'order.hold', 'order.claim', 'order.cancel', 'order.settle',
+  'order.hold', 'order.line.add', 'order.claim', 'order.cancel', 'order.settle',
   'table.claim', 'table.release', 'stock.set', 'stock.adjust', 'customer.upsert', 'khata.debit',
   'wasooli.record', 'refund.record', 'cash.open', 'cash.expense', 'cash.close', 'staff.start',
   'staff.end', 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
@@ -1772,6 +1913,13 @@ const POS_CORE_PROJECTIONS = new Set([
   'catalog', 'orders', 'tables', 'stock', 'recipes', 'customers', 'cash_days',
   'staff_sessions', 'print_queue', 'revisions',
 ]);
+function sharedRestaurant(event) {
+  const primary = currentCoreLanScope();
+  if (!isSecondaryPosPrintSender(event) || !primary || !getPosSettings().offlineMode ||
+      trustedPosScope?.webContents !== getPosWindowRef()?.webContents ||
+      !(Date.parse(trustedPosScope?.lease?.expires_at) > Date.now())) return null;
+  return secondaryCashier?.restaurant(primary) || null;
+}
 function ownedCoreDomain(event) {
   const pw = getPosWindowRef();
   if (!event || !pw || pw.isDestroyed() || event.sender !== pw.webContents ||
@@ -1781,7 +1929,8 @@ function ownedCoreDomain(event) {
 }
 ipcMain.handle('local-core-command-v1', (event, input) => {
   try {
-    const domain = ownedCoreDomain(event);
+    const shared = sharedRestaurant(event);
+    const domain = shared || ownedCoreDomain(event);
     if (!domain) return { ok: false, success: false, state: 'rejected', error: 'trusted_scope_unavailable' };
     if (!input || input.v !== 1 || !POS_CORE_COMMANDS.has(input.type)) {
       return { ok: false, success: false, state: 'rejected', error: 'command_not_supported' };
@@ -1800,14 +1949,28 @@ ipcMain.handle('local-core-command-v1', (event, input) => {
 });
 ipcMain.handle('local-core-query-v1', (event, input) => {
   try {
-    const domain = ownedCoreDomain(event);
+    const shared = sharedRestaurant(event);
+    const domain = shared || ownedCoreDomain(event);
     if (!domain) return { ok: false, success: false, state: 'rejected', error: 'trusted_scope_unavailable' };
     const projection = input && input.v === 1 && input.projection;
     if (!POS_CORE_PROJECTIONS.has(projection)) {
       return { ok: false, success: false, state: 'rejected', error: 'query_not_supported' };
     }
+    if (shared) {
+      const rows = shared.query(projection);
+      if (!rows) return { ok:false,success:false,error:'query_not_supported' };
+      const data = input.id == null ? rows : Object.hasOwn(rows, String(input.id)) ? rows[String(input.id)] : null;
+      return { ok:true,success:true,local:true,pending:false,state:'local',data };
+    }
     const snapshot = domain.snapshot();
     let data = snapshot[projection];
+    if (projection === 'orders' && data) {
+      for (const [id, order] of Object.entries(data)) {
+        if (domain.canRepeatLine?.(id, currentCoreLanScope())) order.can_repeat_line = true;
+        else delete order.can_repeat_line;
+        order.can_repeat_pair = !!order.can_repeat_line && domain.canRepeatLine(id, currentCoreLanScope(), 2);
+      }
+    }
     if (input.id != null && data && typeof data === 'object') data = data[String(input.id)] || null;
     return { ok: true, success: true, local: true, pending: false, state: 'local',
       sequence: snapshot.sequence, data };

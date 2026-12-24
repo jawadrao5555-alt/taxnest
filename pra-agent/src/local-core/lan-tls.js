@@ -253,6 +253,11 @@ function createLocalCoreLanTls(options) {
         }
         if (url.pathname === '/query' && req.method === 'POST') {
             const input = await body(req);
+            if (input.query === 'counter-scope' && device.kind === 'waiter') {
+                const ready = ['company_id','branch_id','user_id'].every(k =>
+                    !!device.scope[k] && String(device.scope[k]) === String(input[k]));
+                return send(res, 200, {ok:true, result:{ready}, next_device_token:rotateCredential(auth)});
+            }
             if (input.query === 'events') {
                 let result = domain.events(Number(input.after) || 0, Math.min(Number(input.limit) || 100, 500));
                 if (device.kind === 'waiter') result = result.filter((event) =>

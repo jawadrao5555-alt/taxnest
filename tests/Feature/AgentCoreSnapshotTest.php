@@ -168,6 +168,98 @@ class AgentCoreSnapshotTest extends TestCase
         \App\Services\PosFeatureService::flushGateCaches();
     }
 
+    public function test_secondary_counter_cannot_inherit_a_fallback_outlet_from_a_reporting_view_or_removed_selection(): void
+    {
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->boolean('is_active')->default(true);
+            $t->string('name'); $t->boolean('is_head_office')->default(false); $t->softDeletes();
+        });
+        DB::table('branches')->insert(['id' => 11, 'company_id' => 1, 'name' => 'Shop']);
+        $this->actingAs(\App\Models\User::findOrFail(1), 'pos');
+        app()->instance('currentCompanyId', 1);
+        $this->withoutMiddleware();
+        $url = '/pos/desktop/local-core-scope';
+        $headers = ['X-NestPOS-Device-Uid' => 'device-1'];
+        $before = DB::table('agent_core_scope_leases')->count();
+        foreach (['all', 99] as $invalid) {
+            $this->withSession([\App\Services\BranchContextService::SESSION_KEY => $invalid])
+                ->getJson($url, $headers)->assertStatus(422)->assertJsonMissingPath('lease');
+        }
+        $this->assertSame($before, DB::table('agent_core_scope_leases')->count());
+        $this->withSession([\App\Services\BranchContextService::SESSION_KEY => 11])
+            ->getJson($url, $headers)->assertOk()->assertJsonPath('lease.scope.branch_id', '11')
+            ->assertJsonPath('lease.scope.user_id', '1')->assertJsonMissingPath('desktop_resume');
+    }
+
+    public function test_snapshot_limits_active_offer_to_selected_outlet_products_and_refreshes_on_revocation(): void
+    {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->string('product_type')->default('pos');
+            $t->boolean('is_internal_account')->default(true);
+        });
+        Schema::create('pos_products', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->unsignedBigInteger('branch_id');
+            $t->string('name'); $t->decimal('price', 12, 2); $t->boolean('is_active')->default(true);
+        });
+        (require database_path('migrations/2026_12_21_000005_add_pos_scheduled_promotions.php'))->up();
+        foreach ([11, 12] as $branch) {
+            DB::table('pos_products')->insert(['id' => $branch, 'company_id' => 1, 'branch_id' => $branch,
+                'name' => 'Sample', 'price' => 50]);
+        }
+        \App\Services\PosFeatureService::flushGateCaches();
+        $offer = \App\Models\PosPromotion::create(['company_id' => 1, 'title' => 'Sample offer', 'percent' => 10,
+            'applies_to' => 'all', 'product_ids' => [], 'priority' => 1, 'timezone' => 'Asia/Karachi',
+            'starts_at' => now('UTC')->subHour()->format('Y-m-d H:i:s'),
+            'ends_at' => now('UTC')->addHour()->format('Y-m-d H:i:s'), 'is_active' => true]);
+        $fetch = fn () => $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+            'device_uid' => 'device-1', 'branch_id' => 11, 'lease_id' => 1, 'lease_token' => 'token-1',
+        ])->assertOk();
+        $first = $fetch()->assertJsonCount(1, 'payload.catalog.counter_offers')
+            ->assertJsonPath('payload.catalog.counter_offers.0.product_id', 11)
+            ->assertJsonPath('payload.catalog.counter_offers.0.version', $offer->fresh()->version())->json();
+        $start = now('UTC')->addMinute()->startOfSecond();
+        $offer->update(['starts_at' => $start->format('Y-m-d H:i:s')]);
+        $fetch()->assertJsonMissingPath('payload.catalog.counter_offers')
+            ->assertJsonCount(1, 'payload.catalog.offer_starts')
+            ->assertJsonPath('payload.catalog.offer_starts.0.product_id', 11)
+            ->assertJsonPath('payload.catalog.offer_starts.0.at_ms', $start->timestamp * 1000);
+        $offer->update(['is_active' => false]);
+        $next = $fetch()->assertJsonMissingPath('payload.catalog.counter_offers')->assertJsonMissingPath('payload.catalog.offer_starts')->json();
+        $this->assertGreaterThan($first['revision'], $next['revision']);
+        \App\Services\PosFeatureService::flushGateCaches();
+    }
+
+    public function test_ambiguous_direct_product_balance_is_unavailable_instead_of_summed(): void
+    {
+        DB::table('inventory_stocks')->insert(['company_id'=>1,'branch_id'=>11,'product_id'=>5,'quantity'=>70]);
+        $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+            'device_uid'=>'device-1', 'branch_id'=>11, 'lease_id'=>1, 'lease_token'=>'token-1',
+        ])->assertOk()->assertJsonPath('payload.stock.5', 0);
+    }
+
+    public function test_counter_recipe_cannot_reserve_a_sibling_outlets_ingredient_balance(): void
+    {
+        Schema::create('ingredient_stocks', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->unsignedBigInteger('ingredient_id');
+            $t->unsignedBigInteger('branch_id'); $t->decimal('quantity', 15, 4); $t->timestamps();
+        });
+        $read = fn () => $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+            'device_uid' => 'device-1', 'branch_id' => 11, 'lease_id' => 1, 'lease_token' => 'token-1',
+        ])->assertOk()->json();
+        $row = ['ingredient_id' => 3, 'branch_id' => 12, 'quantity' => 12.5];
+        DB::table('ingredient_stocks')->insert(['company_id' => 2] + $row);
+        $original = $read();
+        $this->assertSame(12.5, $original['payload']['stock']['ingredient-3']);
+        DB::table('ingredient_stocks')->insert(['company_id' => 1] + $row);
+        $missing = $read();
+        $this->assertSame(0, $missing['payload']['stock']['ingredient-3']);
+        $this->assertGreaterThan($original['revision'], $missing['revision']);
+        DB::table('ingredient_stocks')->insert(['company_id' => 1, 'branch_id' => 11, 'quantity' => 3.5] + $row);
+        $this->assertSame(3.5, $read()['payload']['stock']['ingredient-3']);
+        DB::table('ingredients')->where('id', 3)->update(['current_stock' => 1.5]);
+        $this->assertSame(1.5, $read()['payload']['stock']['ingredient-3']);
+    }
+
     public function test_snapshot_is_hash_authenticated_and_company_branch_scoped(): void
     {
         $response = $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [

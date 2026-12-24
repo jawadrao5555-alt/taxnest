@@ -50,6 +50,13 @@
                 android:lineSpacingExtra="4dp"
                 android:textColor="@color/tn_text" />
 
+            <Button
+                android:id="@+id/collectionReview"
+                android:visibility="gone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/collection_review" />
+
             <!-- Update banner -->
             <LinearLayout
                 android:id="@+id/updateRow"

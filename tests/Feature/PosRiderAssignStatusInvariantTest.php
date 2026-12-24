@@ -220,6 +220,46 @@ class PosRiderAssignStatusInvariantTest extends TestCase
 
     // ── 1. assign: fiscal identity unchanged, only rider_id/delivery_status ─
 
+    public function test_disconnected_choice_rechecks_exact_final_bill_and_recovers_one_assignment_without_paper(): void
+    {
+        $this->actAs();
+        Schema::table('pos_transactions', fn (Blueprint $t) => $t->date('business_date')->nullable());
+        $day = \App\Services\PosBusinessDay::current(self::COMPANY);
+        $bill = $this->makeBill(null, ['business_date' => $day, 'total_amount' => 500]);
+        $other = $this->makeBill(null, ['business_date' => $day, 'total_amount' => 500]);
+        $rider = $this->makeRider();
+        $ticket = \App\Services\PosRiderAssignmentTicket::issue(\App\Models\PosTransaction::findOrFail($bill), $day);
+        $this->assertNotNull($ticket);
+        $payload = ['rider_id' => $rider, 'assignment_ticket' => $ticket, 'expected_rider_id' => null,
+            'assignment_revision' => null, 'print_receipt' => true];
+        $send = function ($id, $input) {
+            $request = Request::create('/pos/deliveries/'.$id.'/assign', 'POST', $input, [], [], ['HTTP_ACCEPT' => 'application/json']);
+            $request->setLaravelSession(app('session.store'));
+            return $this->controller()->assign($request, $id);
+        };
+        $expired = \App\Services\PosRiderAssignmentTicket::issue(\App\Models\PosTransaction::findOrFail($bill), $day, now()->timestamp-43200);
+        $this->assertSame(422, $send($bill, ['assignment_ticket'=>$expired]+$payload)->getStatusCode());
+        $this->assertSame(422, $send($other, $payload)->getStatusCode());
+        $this->assertNull($this->tx($other)->rider_id);
+        DB::table('pos_transactions')->where('id', $bill)->update(['total_amount' => 501]);
+        $this->assertSame(422, $send($bill, $payload)->getStatusCode());
+        DB::table('pos_transactions')->where('id', $bill)->update(['total_amount' => 500]);
+        $this->assertTrue($send($bill, $payload)->getData(true)['print_receipt']);
+        $saved = $this->tx($bill);
+        $this->assertSame($rider, (int) $saved->rider_id);
+        $this->assertNotEmpty($saved->rider_assignment_revision);
+        $this->assertSame(422, $send($bill, ['rider_id' => $this->makeRider()] + $payload)->getStatusCode());
+        $replay = $send($bill, $payload)->getData(true);
+        $this->assertTrue($replay['recovered']);
+        $this->assertFalse($replay['print_receipt']);
+        $this->assertEquals($saved, $this->tx($bill));
+        $this->assertSame(200, $send($bill, ['rider_id'=>null,'expected_rider_id'=>$rider,
+            'assignment_revision'=>$saved->rider_assignment_revision])->getStatusCode());
+        $this->assertSame(422, $send($bill, $payload)->getStatusCode());
+        $this->assertNull($this->tx($bill)->rider_id);
+        $this->assertNull($this->tx($bill)->rider_settlement_id);
+    }
+
     public function test_large_json_assignment_keeps_exact_selection_and_leaves_cash_open(): void
     {
         $this->actAs();
@@ -319,6 +359,40 @@ class PosRiderAssignStatusInvariantTest extends TestCase
         $this->assertFiscalIdentityUnchanged($before, $bill);
         $this->assertNull($this->tx($bill)->rider_id);
         $this->assertNull($this->tx($bill)->delivery_status);
+    }
+
+    public function test_reconnecting_single_card_obeys_the_same_outlet_and_partial_collection_guard_as_bulk(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->decimal('rider_partial_paid', 12, 2)->default(0);
+        });
+        $context = \Mockery::mock(\App\Services\BranchContextService::class)->makePartial();
+        $context->shouldReceive('getActiveBranchId')->andReturn(11);
+        $this->app->instance(\App\Services\BranchContextService::class, $context);
+        $original = $this->makeRider();
+        $next = $this->makeRider();
+        $card = ['rider_id' => $next, 'expected_rider_id' => $original, 'assignment_revision' => 'rev-one'];
+        $bill = $this->makeBill($original, ['branch_id' => 12, 'rider_assignment_revision' => 'rev-one']);
+        try {
+            $this->assignJson($bill, $card);
+            $this->fail('A stale assignment crossed outlets.');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            $this->assertSame($original, (int) $this->tx($bill)->rider_id);
+        }
+        try {
+            $this->updateStatusJson($bill, 'delivered');
+            $this->fail('A stale delivery crossed outlets.');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            $this->assertNotSame('delivered', $this->tx($bill)->delivery_status);
+        }
+        DB::table('pos_transactions')->where('id', $bill)->update(['branch_id' => 11, 'rider_partial_paid' => 1]);
+        $this->assertSame(422, $this->assignJson($bill, $card)->getStatusCode());
+        $this->assertSame('rev-one', $this->tx($bill)->rider_assignment_revision);
+        DB::table('pos_transactions')->where('id', $bill)->update(['rider_partial_paid' => 0]);
+        $this->assertSame(200, $this->assignJson($bill, $card)->getStatusCode());
+        $this->assertSame(422, $this->assignJson($bill, $card)->getStatusCode());
+        $this->assertSame($next, (int) $this->tx($bill)->rider_id);
     }
 
     public function test_stale_pos_card_cannot_overwrite_a_newer_rider_assignment(): void

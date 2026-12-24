@@ -274,7 +274,7 @@ class InventoryService
      * accepted by the authoritative offline policy.
      */
     public static function projectCanonicalSale(
-        int $companyId, int $branchId, array $sale, int $transactionId,
+        int $companyId, ?int $branchId, array $sale, int $transactionId,
         string $invoiceNumber, ?int $userId = null
     ): array {
         ProspectiveQuotaGuard::lockCompanyForWrite($companyId);
@@ -313,8 +313,12 @@ class InventoryService
                 $skipped['products'][$productId] = 'product_deleted_during_projection';
                 continue;
             }
-            $stock = InventoryStock::where('company_id', $companyId)->where('product_id', $productId)
-                ->where('branch_id', $branchId)->lockForUpdate()->first();
+            $balances = InventoryStock::where('company_id', $companyId)->where('product_id', $productId)
+                ->where('branch_id', $branchId)->limit(2)->lockForUpdate()->get();
+            if ($balances->count() > 1) {
+                throw ValidationException::withMessages(['stock' => ['Reconcile duplicate product balances for this outlet.']]);
+            }
+            $stock = $balances->first();
             if (!$stock) {
                 $stock = InventoryStock::create([
                     'company_id' => $companyId, 'product_id' => $productId, 'branch_id' => $branchId,
@@ -341,13 +345,20 @@ class InventoryService
                 continue;
             }
             $ingredient = $lockedIngredients[$ingredientId];
+            $row = null;
+            if (Schema::hasTable('ingredient_stocks')) {
+                $balances = DB::table('ingredient_stocks')->where('company_id', $companyId)
+                    ->where('ingredient_id', $ingredientId)->where('branch_id', $branchId)->limit(2)->lockForUpdate()->get();
+                if ($balances->count() > 1) {
+                    throw ValidationException::withMessages(['stock' => ['Reconcile duplicate ingredient balances for this outlet.']]);
+                }
+                $row = $balances->first();
+            }
             $requirement = $consumptions['ingredients'][$ingredientId];
             $qty = (float) $requirement['quantity'];
             $after = round((float) $ingredient->current_stock - $qty, 4);
             $ingredient->update(['current_stock' => $after]);
             if (Schema::hasTable('ingredient_stocks')) {
-                $row = DB::table('ingredient_stocks')->where('company_id', $companyId)
-                    ->where('ingredient_id', $ingredientId)->where('branch_id', $branchId)->lockForUpdate()->first();
                 if ($row) {
                     DB::table('ingredient_stocks')->where('id', $row->id)
                         ->update(['quantity' => round((float) $row->quantity - $qty, 4), 'updated_at' => now()]);

@@ -309,7 +309,7 @@
         <script defer src="/vendor/chart.umd.min.js?v=4.4.0"></script>
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <link rel="stylesheet" href="{{ asset('css/taxnest-ui.css?v=1.1') }}">
-        <script src="{{ asset('js/nestpos-local-core.js') }}?v=10" defer></script>
+        <script src="{{ asset('js/nestpos-local-core.js') }}?v=12" defer></script>
         @include('partials.alpine-runtime-loader')
         <script>document.documentElement.style.colorScheme=document.documentElement.classList.contains('dark')?'dark':'light';</script>
         <style>

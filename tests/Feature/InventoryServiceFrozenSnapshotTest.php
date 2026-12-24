@@ -44,6 +44,38 @@ class InventoryServiceFrozenSnapshotTest extends TestCase
         ]]];
     }
 
+    public function test_head_office_recipe_consumes_only_the_original_nullable_balance_once(): void
+    {
+        Schema::create('ingredient_stocks', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->unsignedBigInteger('ingredient_id');
+            $t->unsignedBigInteger('branch_id')->nullable(); $t->decimal('quantity', 12, 4); $t->timestamps();
+        });
+        DB::table('pos_products')->insert(['id'=>10,'company_id'=>1,'name'=>'Meal']);
+        DB::table('ingredients')->insert(['id'=>3,'company_id'=>1,'name'=>'Rice','current_stock'=>10]);
+        DB::table('ingredient_stocks')->insert([
+            ['company_id'=>1,'ingredient_id'=>3,'branch_id'=>null,'quantity'=>3],
+            ['company_id'=>2,'ingredient_id'=>3,'branch_id'=>null,'quantity'=>77],
+        ]);
+        $sale = $this->sale(10, [['stock_id'=>'ingredient-3','quantity'=>1.25,'company_id'=>1]]);
+        foreach ([false,true] as $replayed) {
+            $result = InventoryService::projectCanonicalSale(1, null, $sale, 15, 'L-15');
+            $this->assertSame($replayed, $result['idempotent']);
+            $this->assertSame(8.75, (float) DB::table('ingredients')->value('current_stock'));
+            $this->assertSame(1.75, (float) DB::table('ingredient_stocks')->where('company_id',1)->sole()->quantity);
+            $this->assertSame(77.0, (float) DB::table('ingredient_stocks')->where('company_id',2)->sole()->quantity);
+            $this->assertNull(DB::table('inventory_movements')->sole()->branch_id);
+        }
+        DB::table('ingredient_stocks')->insert(['company_id'=>1,'ingredient_id'=>3,'branch_id'=>null,'quantity'=>4]);
+        try {
+            InventoryService::projectCanonicalSale(1, null, $sale, 16, 'L-16');
+            $this->fail('Duplicate ingredient balances must stop consumption.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('stock', $error->errors());
+        }
+        $this->assertSame(8.75, (float) DB::table('ingredients')->value('current_stock'));
+        $this->assertDatabaseCount('inventory_movements', 1);
+    }
+
     public function test_deleted_signed_product_is_skipped_without_orphan_inventory_rows(): void
     {
         $result = InventoryService::projectCanonicalSale(1, 1, $this->sale(99), 1, 'L-1');

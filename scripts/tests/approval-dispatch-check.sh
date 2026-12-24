@@ -32,6 +32,10 @@ binding = dict(approval_request_id="11111111-1111-4111-a111-111111111111", pull_
                dispatch_lease_id="22222222-2222-4222-b222-222222222222")
 rc, out, err = run(json.dumps(dict(claims=[binding])))
 assert rc == 0 and out == binding["approval_request_id"]+"\t1\t"+"b"*40+"\t"+binding["dispatch_lease_id"]+"\n"
+old = binding.copy()
+del old["dispatch_lease_id"]
+rc, out, err = run(json.dumps(dict(claims=[old])))
+assert rc != 0 and out == ""
 for bad in (None, "", "x\ty", "x\nz"):
     rc, out, err = run(json.dumps(dict(claims=[dict(binding, dispatch_lease_id=bad)])))
     assert rc != 0 and out == ""

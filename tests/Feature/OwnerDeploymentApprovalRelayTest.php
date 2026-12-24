@@ -209,6 +209,72 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         });
     }
 
+    private function delayedRelayPickup(): array
+    {
+        $this->freezeSecond();
+        $this->mockWorkflowIdentities();
+        $this->github();
+        $start = now()->copy();
+        $row = $this->row(['status' => 'pending']);
+        $row = app(OwnerDeploymentApprovalService::class)->approve($row, $row->requested_admin_id);
+        $this->assertTrue($row->approved_at->equalTo($start));
+        $this->assertTrue($row->expires_at->equalTo($start->copy()->addMinutes(30)));
+        $this->travelTo($start->copy()->addSeconds(20 * 60 + 17));
+        $repo = ['repository' => $row->repository];
+        $path = '/api/deployment-approval/v1/';
+        $binding = $this->postJson($path.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
+        $this->postJson($path.'dispatch-queued', $binding)->assertOk();
+        $this->travelTo($start->copy()->addSeconds(24 * 60 + 58));
+        $this->postJson($path.'dispatch-queued', $binding)->assertOk();
+        $this->postJson($path.'dispatch-claims', $repo)->assertJsonPath('claims', []);
+        $this->assertSame($binding['dispatch_lease_id'], $row->fresh()->dispatch_lease_id);
+        $this->assertTrue($row->fresh()->dispatch_lease_expires_at->equalTo($start->copy()->addMinutes(25)));
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+
+        return [$start, $row, $binding, $path];
+    }
+
+    public function test_owner_to_relay_20m17s_then_worker_14m06s_cannot_use_expired_approval(): void
+    {
+        [$start, $row, $binding, $path] = $this->delayedRelayPickup();
+        $this->travelTo($start->copy()->addSeconds(34 * 60 + 23));
+        $this->postJson($path.'approval-claims', $binding)->assertConflict()->assertExactJson(['code' => 'approval_expired']);
+        $this->postJson($path.'dispatch-queued', $binding)->assertConflict();
+        $this->postJson($path.'dispatch-claims', ['repository' => $row->repository])->assertJsonPath('claims', []);
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        $this->assertNull($row->fresh()->claimed_at);
+        $this->assertNull($row->fresh()->merge_sha);
+    }
+
+    public function test_delayed_pickup_still_allows_exactly_one_claim_at_24m59s(): void
+    {
+        [$start, $row, $binding, $path] = $this->delayedRelayPickup();
+        $this->travelTo($start->copy()->addSeconds(24 * 60 + 59));
+        $this->postJson($path.'approval-claims', $binding)->assertOk();
+        $this->postJson($path.'approval-claims', $binding)->assertConflict()->assertExactJson(['code' => 'not_dispatching']);
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+    }
+
+    public function test_old_worker_without_generation_is_refused_and_unacknowledged_queue_drains(): void
+    {
+        $this->freezeSecond();
+        $this->mockWorkflowIdentities();
+        Http::fake();
+        $row = $this->row(['expires_at' => now()->addMinutes(30)]);
+        $repo = ['repository' => $row->repository];
+        $path = '/api/deployment-approval/v1/';
+        $legacy = $this->postJson($path.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
+        unset($legacy['dispatch_lease_id']);
+        $this->postJson($path.'approval-claims', $legacy)->assertUnprocessable()->assertJsonValidationErrors('dispatch_lease_id');
+        $this->postJson($path.'dispatch-queued', $legacy)->assertUnprocessable()->assertJsonValidationErrors('dispatch_lease_id');
+        $this->assertTrue($row->fresh()->dispatch_lease_expires_at->equalTo(now()->addMinutes(2)));
+        $this->travel(30)->minutes();
+        $this->postJson($path.'dispatch-claims', $repo)->assertJsonPath('claims', []);
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        Http::assertNothingSent();
+    }
+
     public function test_queued_workflow_claim_after_fourteen_minutes_keeps_fixed_owner_cutoff_and_single_receipt(): void
     {
         $this->freezeSecond();

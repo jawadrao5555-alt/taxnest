@@ -94,12 +94,13 @@ upgrade(){
     # The upgrade fixture is fictional and must match before and after each DDL phase.
     local entitlement=database/migrations/2027_01_01_000047_create_scoped_product_entitlements.php
     local distribution=database/migrations/2027_01_01_000051_create_distribution_stock_ledger.php
+    local purchases=database/migrations/2027_01_13_090000_create_distribution_purchase_documents.php
     local sale_replay=database/migrations/2027_01_01_000052_create_pos_sale_replays.php
-    clean_php php artisan migrate:rollback --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay"
+    clean_php php artisan migrate:rollback --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay" --path="$purchases"
     [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 0 ]] || fail bulk-additive-rollback-did-not-remove-tables
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
-    clean_php php artisan migrate --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay"
-    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 8 ]] || fail bulk-additive-reapplication-missing-tables
+    clean_php php artisan migrate --force --no-interaction --path="$entitlement" --path="$distribution" --path="$sale_replay" --path="$purchases"
+    [[ "$(mysql -N "$UPGRADE_DB" -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND (TABLE_NAME IN ('scoped_product_entitlements','pos_sale_replays') OR TABLE_NAME LIKE 'distribution\_%')")" == 9 ]] || fail bulk-additive-reapplication-missing-tables
     clean_php php "$ROOT/tests/native/rc_mariadb_upgrade_fixture.php" verify
     printf '%s\n' "PASS: native additive entitlement and Distribution rollback and reapply preserve legacy data"
     # The commercial and portal migrations have no real records on this disposable

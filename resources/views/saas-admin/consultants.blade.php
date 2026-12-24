@@ -126,7 +126,9 @@
                         <td class="px-4 py-3 text-gray-400 text-xs">{{ $c->description }} · base {{ number_format((float) $c->base_amount) }} @ {{ rtrim(rtrim(number_format((float) $c->rate_percent, 2), '0'), '.') }}%</td>
                         <td class="px-4 py-3 text-xs">
                             @php($pp = $profilesByUser->get($c->consultant_user_id))
-                            @if($pp && $pp->hasPayoutDetails())
+                            @if(!$canManageBilling)
+                                <span class="text-gray-500">Restricted to billing administrators</span>
+                            @elseif($pp && $pp->hasPayoutDetails())
                                 <p class="text-gray-300 font-medium">{{ $pp->payoutMethodLabel() }}@if($pp->payout_method === 'bank' && $pp->payout_bank_name) · {{ $pp->payout_bank_name }}@endif</p>
                                 <p class="text-gray-500">{{ $pp->payout_account_title }}</p>
                                 <p class="text-gray-400 font-mono">{{ $pp->payout_account_number }}</p>

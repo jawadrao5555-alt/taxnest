@@ -92,7 +92,7 @@
                             && $v->video_url === '/videos/tutorials/lan-mode.mp4';
                         $hasLanTutorial = $hasLanTutorial || $lanTutorial;
                     @endphp
-                    <div @if($lanTutorial) id="lan-mode-tutorial" tabindex="-1" @endif class="scroll-mt-20 bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                    <div @if($lanTutorial) id="lan-mode-tutorial" tabindex="-1" @endif class="scroll-mt-24 bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
                         <video class="tut-video tut-lazy" controls preload="none" playsinline data-src="{{ $v->video_url }}" aria-label="{{ $v->title }}">@if($v->hasAvailableCaptions())<track kind="captions" src="{{ $v->caption_path }}" srclang="{{ $v->caption_language }}" label="{{ $v->caption_language }}">@endif</video>
                         @include('tutorials._metadata')
                         <div class="p-4 sm:p-5">

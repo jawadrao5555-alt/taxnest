@@ -211,6 +211,54 @@ class ReadOnlyReportingConnectorTest extends TestCase
         $this->toolCall($tokens['access_token'], 'get_diagnostic_source_evidence', $args)->assertUnauthorized();
     }
 
+    public function test_connector_keeps_future_registry_metrics_unknown_and_selects_receipts_by_time_then_id(): void
+    {
+        [, $tokens] = $this->connection();
+        (require base_path('database/migrations/2026_12_10_040000_create_diagnostic_source_observations.php'))->up();
+        Schema::create('pra_logs', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->dateTime('created_at');
+        });
+        DB::table('pra_logs')->insert([
+            ['company_id' => 2, 'created_at' => '2026-10-13 07:00:00'],
+            ['company_id' => 1, 'created_at' => '2026-10-13 08:00:00'],
+        ]);
+        $version = \App\Services\Reporting\DiagnosticSourceEvidence::REGISTRY_VERSION;
+        $insert = static function (int $company, string $time, int $schema, int $count): void {
+            DB::table('diagnostic_source_observations')->insert([
+                'company_id' => $company, 'source' => 'pra.fiscal', 'business_date' => '2026-10-13',
+                'run_id' => (string) \Illuminate\Support\Str::uuid(), 'registry_version' => $schema,
+                'collected_at' => '2026-10-13 '.$time, 'status' => 'OBSERVED', 'retained_rows' => $count,
+                'first_source_at' => '2026-10-13 08:00:00', 'last_source_at' => '2026-10-13 09:00:00',
+            ]);
+        };
+        $read = fn () => $this->toolCall($tokens['access_token'], 'get_diagnostic_source_evidence',
+            $this->period() + ['source' => 'pra.fiscal'])->assertJsonPath('result.isError', false)
+            ->assertJsonCount(1, 'result.structuredContent.rows')
+            ->assertJsonPath('result.structuredContent.rows.0.id', 2)
+            ->json('result.structuredContent.collection_observation');
+
+        $insert(1, '11:00:00', $version, 4);
+        $insert(1, '10:00:00', $version, 2);
+        $insert(2, '12:00:00', $version, 999);
+        $current = $read();
+        $this->assertSame(4, $current['retained_rows']);
+        $this->assertSame(4, $current['daily_coverage']['days'][0]['retained_rows']);
+
+        $insert(1, '11:00:00', $version + 1, 5);
+        $future = $read();
+        $this->assertSame('INCOMPATIBLE_REGISTRY', $future['status']);
+        $this->assertSame($version + 1, $future['registry_version']);
+        $this->assertNull($future['retained_rows']);
+        $this->assertNull($future['first_source_at']);
+        $this->assertNull($future['last_source_at']);
+        $this->assertSame('INCOMPATIBLE_REGISTRY', $future['daily_coverage']['days'][0]['status']);
+        $this->assertNull($future['daily_coverage']['days'][0]['retained_rows']);
+        $this->assertFalse($future['daily_coverage']['all_dates_measured']);
+        $this->assertFalse($future['complete_collection_proven']);
+    }
+
     public function test_bill_links_reuse_oauth_scope_audit_and_revocation_without_business_writes(): void
     {
         [, $tokens] = $this->connection();

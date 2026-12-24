@@ -1,6 +1,6 @@
 # CX-0028 · Restaurant continuity after #707
 
-Stacked on #707 at 9d90129622e32325c6ac480aa60bb6249d2f0665. Keep Draft until protected deployment, callback and official modern 1.13.67 publication are verified. Reconcile the incremental changes against the deployed squash before review. Modern candidate 1.13.68 only.
+Aligned with the protected #707 squash ad93da86 after production callback and public 1.13.67 verification. Modern candidate 1.13.68 only. No legacy publication.
 
 | Journey | Acceptance before rollout |
 | --- | --- |
@@ -23,3 +23,10 @@ The additive lease migration preserves client and ticket bindings during rollbac
 Two Node processes exercise TLS over loopback, encrypted Local Core, Desktop IPC, the POS page builders and browser adapter. They use synthetic authentication responses and key storage. A second test passes the Agent’s actual enrollment headers through the Laravel endpoint and returns the issued grants. It drives takeaway Hold, one simulated KOT, cash and two identical sync batches through a real snapshot and cloud projectors. On each outlet type, the final report stays blocked before reconciliation. After the primary restarts and receives the original acknowledgements it seals once. The owner closes once with Rs 270 cash, Rs 251.38 net and Rs 18.62 tax. Each product loses one unit. See PosOfflineReplayDayCloseTest and cashier-lan.test.js.
 
 Installed Electron login, actual key storage and LAN, hardware, paper and live reporting remain unverified. Neither test contacts a provider.
+
+
+## Scheduled cash offer boundary
+
+A primary enrolled counter may settle one tax-exempt catalogue product for cash without inventory or a recipe. The amount after the scheduled discount must be positive and in whole rupees. The authenticated journal receives a server-signed price tied to the device, actor, company, outlet and lease. The Agent compares the displayed offer against this record using its own clock. The server checks the original event time, lease, product, quantity and amount before posting. A lost acknowledgement reuses the original ID. Changes in authority, product or reporting require reconciliation. Never re-enter an uncertain sale.
+
+Taxable, mixed, stock or recipe-backed offers, secondary clients, discounts on top of an offer and held restaurant offers remain unavailable offline. No fiscal acceptance, offline card authority or customer rollout is implied.

@@ -7011,7 +7011,12 @@ function restaurantPos() {
         },
         async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false, localFirst = false) {
             if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) return false;
-            if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
+            const offerLine = (payload.items || []).find(item => item.promotion_quote);
+            if (offerLine && (!localFirst || method !== 'cash' || payload.items.length !== 1 ||
+                !offerLine.is_tax_exempt || offerLine.item_discount_value || this.discountAmount || this.taxAmount ||
+                !Number.isInteger(this.effectiveSubtotal) || this.effectiveSubtotal <= 0)) {
+                this.showToast(this.promotionOnlineMessage, 'error'); return false;
+            }
             if ((payload.items || []).some(item => item.type === 'deal')) return false;
             const bridge = window.nestposDesktop;
             if (!bridge || typeof bridge.acceptImmediateSale !== 'function') return false;
@@ -7046,9 +7051,11 @@ function restaurantPos() {
                 customer_name: payload.customer_name,
                 customer_id: payload.customer_id || null,
                 customer_phone: payload.customer_phone,
+                ...(offerLine ? {cash_offer:{id:offerLine.promotion_quote.id, version:offerLine.promotion_quote.version,
+                    percent:Number(offerLine.promotion_quote.percent)}} : {}),
                 items: payload.items.map((item) => ({
                     name: item.name, quantity: Number(item.quantity), unit_price: Number(item.unit_price),
-                    line_total: this.r2(Number(item.quantity) * Number(item.unit_price)),
+                    line_total: offerLine ? this.effectiveSubtotal : this.r2(Number(item.quantity) * Number(item.unit_price)),
                     type: item.type, item_id: item.item_id, is_tax_exempt: !!item.is_tax_exempt,
                     _manual: !!item._manual,
                 })),

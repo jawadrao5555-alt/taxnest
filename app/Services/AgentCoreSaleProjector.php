@@ -90,6 +90,9 @@ class AgentCoreSaleProjector
         $request = Request::create('/pos/invoice/store', 'POST', $requestData);
         $request->headers->set('Accept', 'application/json');
         $request->attributes->set('agent_core_sale_branch_id', $branchId);
+        if (isset($sale['counter_offer'])) {
+            $request->attributes->set('counter_verified_offer', CounterOfferPrice::verify($company, $user, $event));
+        }
         $saleFacts = array_diff_key($sale, array_flip([
             'offline_queued_at', 'offline_queued_by', 'offline_branch_id', 'save_as_provisional',
         ]));

@@ -156,7 +156,10 @@ class AgentCoreScopeLeaseService
         AgentCoreEventInboxService $inbox
     ): array {
         foreach ($events as $i => $candidate) {
-            if (($candidate['scope']['branch_id'] ?? null) !== '0') continue;
+            $office = ($candidate['scope']['branch_id'] ?? null) === '0';
+            $offer = isset($candidate['payload']['sale']['counter_offer']);
+            if (!$office && !$offer) continue;
+            if ($offer && ($candidate['payload']['schema'] ?? '') !== 'pra.manual-immediate.v1') $this->invalidChain();
             if (array_diff(array_keys($candidate['scope']), ['company_id','branch_id','device_id','user_id'])) {
                 $this->invalidChain();
             }
@@ -170,15 +173,15 @@ class AgentCoreScopeLeaseService
             $scope = $candidate['scope'];
             $lease = AgentCoreScopeLease::query()->whereKey((int) ($candidate['scope_lease_id'] ?? 0))
                 ->where('company_id', $company->id)->where('device_uid', $deviceUid)
-                ->where('branch_id', 0)->first();
+                ->where('branch_id', $office ? 0 : (int) ($scope['branch_id'] ?? -1))->first();
             if (!$lease || (string) $lease->user_id !== (string) $scope['user_id']
                 || !hash_equals($lease->token_hash, hash('sha256', (string) ($candidate['scope_lease'] ?? '')))
                 || !in_array('order.settle', $lease->allowed_actions, true)) {
-                throw ValidationException::withMessages(['scope_lease' => ['Invalid head office cash lease.']]);
+                throw ValidationException::withMessages(['scope_lease' => [$office ? 'Invalid head office cash lease.' : 'Invalid counter cash lease.']]);
             }
             // A delayed upload can reach the inbox after expiry, but cannot
             // post a new sale. Projection checks the stored grant under lock.
-            $events[$i]['scope']['_office_lease_id'] = $lease->id;
+            $events[$i]['scope'][$office ? '_office_lease_id' : '_offer_lease_id'] = $lease->id;
         }
         if (!Schema::hasColumn('agent_core_scope_leases', 'signing_secret')) {
             foreach ($events as &$event) {

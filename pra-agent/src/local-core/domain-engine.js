@@ -228,6 +228,7 @@ class LocalCoreDomain {
             // Both cashiers share the authenticated catalog, even if a
             // suspended renderer hasn't refreshed its own menu yet.
             offerStarts: state.catalog?.offer_starts || [],
+            cashOffers: (state.catalog?.counter_offers || []).filter(q=>q.cash_proof),
             offerProducts: (state.catalog?.counter_offers || []).map(q => String(q.product_id)) };
     }
 

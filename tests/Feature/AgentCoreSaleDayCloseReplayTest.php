@@ -15,6 +15,117 @@ class AgentCoreSaleDayCloseReplayTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_scoped_snapshot_offer_posts_one_cash_receipt_after_offer_end_and_rejects_tampering(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
+        Http::fake();
+        $company = Company::create([
+            'name' => 'Synthetic Agent replay shop', 'ntn' => Str::random(12),
+            'email' => Str::uuid().'@shop.test', 'status' => 'approved',
+            'company_status' => 'active', 'product_type' => 'pos',
+            'is_internal_account' => true, 'pra_reporting_enabled' => false,
+        ]);
+        $company->forceFill([
+            'agent_api_key' => 'synthetic-day-close-key', 'agent_enabled' => true,
+            'agent_core_enabled' => true,
+            'pos_dayclose_provisional_action' => 'delete', 'pos_dayclose_final_local_action' => 'delete',
+        ])->save();
+        $stamp = now();
+        $branch = DB::table('branches')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Synthetic counter branch', 'is_active' => true,
+            'created_at' => $stamp, 'updated_at' => $stamp,
+        ]);
+        $otherBranch = DB::table('branches')->insertGetId([
+            'company_id' => $company->id, 'name' => 'Synthetic other branch', 'is_active' => true,
+            'created_at' => $stamp, 'updated_at' => $stamp,
+        ]);
+        $actor = User::factory()->create([
+            'company_id' => $company->id, 'role' => 'company_admin', 'pos_role' => 'pos_admin',
+            'default_branch_id' => $branch, 'is_active' => true,
+        ]);
+        DB::table('subscriptions')->insert([
+            'company_id' => $company->id, 'active' => true, 'start_date' => $stamp->toDateString(),
+            'override_type' => 'lifetime', 'created_at' => $stamp, 'updated_at' => $stamp,
+        ]);
+        foreach (['synthetic-counter-a', 'synthetic-counter-b'] as $device) {
+            DB::table('pos_agent_devices')->insert([
+                'company_id' => $company->id, 'device_uid' => $device,
+                'created_at' => $stamp, 'updated_at' => $stamp,
+            ]);
+        }
+        DB::table('saas_local_bill_retention')->insert(['company_id' => $company->id, 'retain' => false]);
+
+
+        $product=\App\Models\PosProduct::forceCreate(['company_id'=>$company->id,'name'=>'Water','price'=>50,
+            'is_active'=>true,'is_tax_exempt'=>true]);
+        if (\Schema::hasColumn('pos_products','branch_id')) $product->forceFill(['branch_id'=>$branch])->save();
+        $company->forceFill(['is_internal_account'=>true,'business_category'=>'restaurant','inventory_enabled'=>false])->save();
+        \App\Services\PosFeatureService::flushGateCaches();
+        $offer=\App\Models\PosPromotion::create(['company_id'=>$company->id,'title'=>'Short offer',
+            'percent'=>10,'applies_to'=>'all','product_ids'=>[],'priority'=>1,'timezone'=>'Asia/Karachi',
+            'starts_at'=>now('UTC')->subMinute()->format('Y-m-d H:i:s'),
+            'ends_at'=>now('UTC')->addMinute()->format('Y-m-d H:i:s'),'is_active'=>true]);
+        self::assertTrue(\App\Services\PosPromotions::enabled($company));
+        self::assertCount(1,\App\Services\PosPromotions::quotes($company,[$product]));
+        $lease=app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company,$actor,$branch,'synthetic-counter-a');
+        DB::table('pos_agent_devices')->where('company_id',$company->id)->update(['last_seen_at'=>now()]);
+        $input = new \Symfony\Component\Process\InputStream();
+        $input->write(json_encode(['lease'=>$lease,'now'=>$stamp->getTimestampMs()], JSON_THROW_ON_ERROR)."\n");
+        $process = new \Symfony\Component\Process\Process(['node','tests/Fixtures/counter-offer-replay.cjs'],base_path());
+        $process->setInput($input);
+        $process->start();
+        try {
+            $hello = '';
+            $process->waitUntil(function ($type,$bytes) use (&$hello) {
+                if ($type === 'out') $hello .= $bytes;
+                return str_contains($hello,"\n");
+            });
+            self::assertNotEmpty($hello,$process->getErrorOutput());
+            $snapshot=$this->withToken('synthetic-day-close-key')->postJson('/api/agent/v2/snapshot',[
+                'device_uid'=>'synthetic-counter-a','branch_id'=>$branch,'lease_id'=>$lease['lease_id'],
+                'lease_token'=>$lease['token'],
+            ]+json_decode($hello,true,512,JSON_THROW_ON_ERROR))->assertOk()->assertJsonCount(1,'payload.catalog.counter_offers')->json();
+            $quote=$snapshot['payload']['catalog']['counter_offers'][0];
+            self::assertSame((string)$lease['lease_id'],$quote['cash_lease']);
+            self::assertSame(64,strlen($quote['cash_proof']));
+            $input->write(json_encode($snapshot,JSON_THROW_ON_ERROR)."\n");
+            $input->close();
+            $process->wait();
+            self::assertTrue($process->isSuccessful(),$process->getErrorOutput());
+            $event=json_decode(substr($process->getOutput(),strlen($hello)),true,512,JSON_THROW_ON_ERROR);
+        } finally {
+            if ($process->isRunning()) $process->stop(1);
+        }
+        $send = fn (array $event) => $this->withToken('synthetic-day-close-key')->postJson('/api/agent/v2/events', [
+            'version' => 1, 'device_uid' => $event['scope']['device_id'], 'events' => [$event],
+        ]);
+
+        $this->travelTo($stamp->copy()->addMinutes(2));
+        $first=$send($event)->assertOk()->json('results.0');
+        self::assertSame('projected',$first['status'],json_encode($first));
+        $send($event)->assertOk()->assertJsonPath('duplicate_count',1)->assertJsonPath('results.0',$first);
+        $this->assertDatabaseHas('pos_transaction_items',['transaction_id'=>$first['transaction_id'],
+            'promotion_discount'=>10,'subtotal'=>90,'quantity'=>2]);
+        $this->assertDatabaseHas('pos_payments',['transaction_id'=>$first['transaction_id'],'amount'=>90]);
+        $wrong=$event;
+        $wrong['scope']['branch_id']=(string)$otherBranch;
+        $send($wrong)->assertForbidden();
+        foreach (['price','percent','product_id','cash_lease','valid_before_ms','cash_proof','time','quantity','discount'] as $key) {
+            $bad=$event;
+            $bad['event_id']=$bad['idempotency_key']='tampered-offer-'.$key;
+            $bad['payload']['sale']['offline_uuid']=(string)Str::uuid();
+            if ($key==='price') $bad['payload']['sale']['items'][0]['unit_price']=45;
+            elseif ($key==='time') $bad['occurred_at']=now()->toIso8601String();
+            elseif ($key==='quantity') $bad['payload']['sale']['items'][0]['quantity']=3;
+            elseif ($key==='discount') $bad['payload']['sale']['discount_value']=5;
+            else $bad['payload']['sale']['counter_offer'][$key]='altered';
+            $send($bad)->assertOk()->assertJsonPath('results.0.status','rejected');
+        }
+        self::assertDatabaseCount('pos_transactions',1);
+        self::assertDatabaseCount('pos_payments',1);
+        Http::assertNothingSent();
+    }
+
     public function test_agent_lost_ack_and_equivalent_retry_do_not_recreate_a_day_closed_bill(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));

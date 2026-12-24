@@ -46,7 +46,8 @@ function createSaleAcceptance(options) {
                 fail('scope_mismatch', 'sale scope does not match the authenticated desktop session');
             }
             const office = scope.branch_id === '0';
-            const lease = office ? opts.leaseProvider?.() : null;
+            const offered = !!command.cash_offer;
+            const lease = office || offered ? opts.leaseProvider?.() : null;
             if (office && (!admittedCash || command.payment_method !== 'cash' || lease?.head_office !== true ||
                 !sameScope(scope,lease.scope) || !lease.token || !lease.lease_id ||
                 !lease.allowed_actions?.includes('order.settle') || !(Date.parse(lease.expires_at) > Date.now()))) {
@@ -70,6 +71,31 @@ function createSaleAcceptance(options) {
             if (!Array.isArray(command.items) || !command.items.length || command.items.length > 200) {
                 fail('invalid_sale', 'sale items are required');
             }
+            const idempotencyKey = 'sale:' + command.offline_uuid;
+            const existing = store.findByIdempotency(idempotencyKey);
+            const fence = store.counterFence;
+            const now = Date.now();
+            let quote;
+            if (offered) {
+                const stale = () => fail('offer_refresh_required', 'Check the original offer before payment.');
+                const product = command.items[0];
+                if (!admittedCash || command.payment_method!=='cash' || command.items.length!==1 ||
+                    !product || product.type!=='product' || product._manual || product.is_tax_exempt!==true ||
+                    product.item_discount_value || command.discount_value || !lease || !sameScope(scope,lease.scope) ||
+                    !lease.token || !lease.allowed_actions?.includes('order.settle') || !(Date.parse(lease.expires_at)>now)) stale();
+                // Lost replies recover the original grant, even after catalog refresh.
+                quote = existing ? existing.payload.sale.counter_offer :
+                    fence?.cashOffers?.find(q=>String(q.product_id)===String(product.item_id));
+                if (!quote || !/^[a-f0-9]{64}$/.test(quote.cash_proof) ||
+                    String(product.item_id)!==String(quote.product_id) ||
+                    quote.version!==command.cash_offer.version || quote.id!==command.cash_offer.id ||
+                    Number(quote.percent)!==command.cash_offer.percent || !(quote.percent>0 && quote.percent<100) ||
+                    Number(product.unit_price)!==Number(quote.unit_price) || !Number.isSafeInteger(quote.valid_from_ms) ||
+                    !Number.isSafeInteger(quote.valid_before_ms) ||
+                    (!existing && (String(lease.lease_id)!==quote.cash_lease || quote.valid_from_ms>now ||
+                    quote.valid_before_ms<=now || require('./counter-admission').offerBlocks(fence.offerStarts, now)
+                        .includes(String(quote.product_id))))) stale();
+            }
             const items = command.items.map((line) => {
                 if (!object(line) || typeof line.name !== 'string' || !line.name.trim() || line.name.length > 255 ||
                     !Number.isInteger(Number(line.quantity)) || Number(line.quantity) < 1 || Number(line.quantity) > 9999) {
@@ -78,7 +104,11 @@ function createSaleAcceptance(options) {
                 const unitPrice = money(line.unit_price);
                 const lineTotal = money(line.line_total);
                 if (line.type === 'deal') fail('unsupported_sale', 'deal sales are not supported offline');
-                if (Math.abs(lineTotal - Math.round(unitPrice * Number(line.quantity) * 100) / 100) > 0.001) {
+                const gross = Math.round(unitPrice * Number(line.quantity) * 100);
+                const reduction = quote ? Math.round(gross * Math.round(quote.percent*100) / 10000) : 0;
+                if (quote && (!Number.isSafeInteger(gross * Math.round(quote.percent*100)) ||
+                    reduction<=0 || lineTotal<=0 || !Number.isInteger(lineTotal))) fail('offer_refresh_required','Unsupported offer amount.');
+                if (Math.abs(lineTotal - (gross-reduction)/100) > 0.001) {
                     fail('totals_mismatch', 'line snapshot does not add up');
                 }
                 return {
@@ -101,8 +131,9 @@ function createSaleAcceptance(options) {
             }
             const idHash = crypto.createHash('sha256').update(command.offline_uuid).digest('hex').slice(0, 32);
             const id = 'sale-' + idHash;
-            const idempotencyKey = 'sale:' + command.offline_uuid;
+            if (quote && (discountAmount || taxAmount || totalAmount!==subtotal)) fail('totals_mismatch','Offer totals changed.');
             const sale = {
+                ...(quote ? {counter_offer:quote} : {}),
                 ...(admittedCash ? { counter_reporting: command.pra_reporting_enabled } : {}),
                 offline_uuid: command.offline_uuid, payment_method: command.payment_method,
                 items, totals, discount_type: command.discount_type,
@@ -114,7 +145,6 @@ function createSaleAcceptance(options) {
                 customer_name: typeof command.customer_name === 'string' ? command.customer_name.slice(0, 255) : null,
                 customer_phone: typeof command.customer_phone === 'string' ? command.customer_phone.slice(0, 40) : null,
             };
-            const existing = store.findByIdempotency(idempotencyKey);
             if (existing) {
                 if (existing.id !== id || !sameScope(existing.scope, scope) ||
                     ((admittedCash || existing.payload.sale?.counter_reporting !== undefined) &&
@@ -126,7 +156,6 @@ function createSaleAcceptance(options) {
             }
             // Replay the original receipt above, but never allocate a second
             // number from either cashier window while the journal is sealed.
-            const fence = store.counterFence;
             if (fence && (fence.blocked || !require('./counter-admission').tradingWindowOpen(fence, Date.now()) ||
                 fence.company !== String(scope.company_id) ||
                 fence.branch !== String(scope.branch_id) ||
@@ -135,7 +164,7 @@ function createSaleAcceptance(options) {
             }
             // Never let a stale full-price cart bypass an offer. An expired
             // snapshot still needs refresh. Replays above retain their price.
-            if (fence?.offerProducts?.length || fence?.offerStarts?.length) {
+            if (!quote && (fence?.offerProducts?.length || fence?.offerStarts?.length)) {
                 const offers = new Set([...(fence.offerProducts || []),
                     ...require('./counter-admission').offerBlocks(fence.offerStarts, Date.now())]);
                 if (items.some(line => line.type === 'product' && offers.has(String(line.item_id)))) {
@@ -147,16 +176,16 @@ function createSaleAcceptance(options) {
             const receipt = {
                 local_bill_number: 'DL-' + deviceFragment + '-' + String(next).padStart(6, '0'),
                 total_amount: totalAmount, payment_method: command.payment_method,
-                accepted_at: new Date(Number(command.occurred_at_ms) || Date.now()).toISOString(),
+                accepted_at: new Date(quote ? now : Number(command.occurred_at_ms) || Date.now()).toISOString(),
                 label: admittedCash && !command.pra_reporting_enabled ? 'LOCAL / SYNC PENDING' : 'LOCAL / PRA PENDING',
             };
             const result = store.append({
-                ...(office ? {scope_lease_id:lease.lease_id, scope_lease:lease.token} : {}),
+                ...(office || quote ? {scope_lease_id:lease.lease_id, scope_lease:lease.token} : {}),
                 v: 1, id, idempotency_key: idempotencyKey, scope: {
                     company_id: String(scope.company_id), branch_id: String(scope.branch_id),
                     device_id: String(scope.device_id), user_id: String(scope.user_id),
                 },
-                type: 'sale.created', at_ms: Number(command.occurred_at_ms) || Date.now(),
+                type: 'sale.created', at_ms: quote ? now : Number(command.occurred_at_ms) || Date.now(),
                 payload: { schema: 'pra.manual-immediate.v1', sale, receipt, local_sequence: next },
             });
             if (typeof opts.onAccepted === 'function') opts.onAccepted(result);

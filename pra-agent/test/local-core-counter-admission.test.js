@@ -590,9 +590,40 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     refresh(4,[],{},[{product_id:6,at_ms:boundary+3600000},{product_id:99,at_ms:boundary}]);
     const accepted=accept(counterWindow,nextSale,true);
     assert.equal(accepted.status,'accepted_local');
+    if (!inclusive) {
+        const q={id:42,product_id:6,percent:10,version:'offer-a',unit_price:50,
+            valid_from_ms:Date.now()-60000,valid_before_ms:Date.now()+60000,
+            cash_proof:'b'.repeat(64),cash_lease:String(lease.lease_id)};
+        refresh(5,[q]);
+        restart();
+        Object.assign(pos,{cart:[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,
+                is_tax_exempt:true,promotion_quote:{id:42,percent:10,version:q.version}}],
+            lastPayTime:0,payAttemptUuid:null,showPayModal:true,submitting:false,
+            totalAmount:90,effectiveSubtotal:90,discountAmount:0,taxAmount:0,cashReceived:90});
+        await pos.processPaymentManual('cash',false,true);
+        assert.equal(pos.cart.length,0,JSON.stringify(notes.slice(-2)));
+        const original=JSON.parse(JSON.stringify(lastImmediate));
+        const saved=engine.eventStore.pending(100).find(e=>e.payload.sale?.counter_offer);
+        assert.equal(saved.payload.sale.items[0].line_total,90);
+        assert.equal(saved.payload.sale.counter_offer.cash_proof,q.cash_proof);
+        assert.equal(saved.scope_lease_id,lease.lease_id);
+        assert.equal(saved.payload.receipt.total_amount,90);
+        const count=engine.eventStore.pending(100).length;
+        const fresh={...original,scope,offline_uuid:'test-offer-alternate'};
+        for(const change of [{cash_offer:{...original.cash_offer,percent:20}},{discount_value:1},
+            {items:[{...original.items[0],quantity:3}]},{items:[{...original.items[0],is_tax_exempt:false}]}]) {
+            assert.equal(accept(counterWindow,{...fresh,...change},true).ok,false);
+        }
+        refresh(6,[{...q,valid_before_ms:Date.now()-1}]);
+        restart();
+        assert.equal(accept(counterWindow,fresh,true).error,'offer_refresh_required');
+        assert.equal((await counterWindow.nestposDesktop.acceptImmediateSale(original)).receipt.local_bill_number,
+            saved.payload.receipt.local_bill_number);
+        assert.equal(engine.eventStore.pending(100).length,count);
+    }
     const frozen=engine.eventStore.pending(100);
     const cutoff=Date.now()-1;
-    refresh(5,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});
+    refresh(7,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});
     restart();
     assert.equal(accept(counterWindow,nextSale,true).receipt.local_bill_number,accepted.receipt.local_bill_number);
     assert.equal(accept(counterWindow,{...nextSale,offline_uuid:'after-cutoff-0001',occurred_at_ms:cutoff-1},true).error,'counter_frozen');

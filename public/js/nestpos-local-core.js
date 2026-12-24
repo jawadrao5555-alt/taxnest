@@ -355,6 +355,8 @@
         var billDiscount = Math.max(0, Number(totals.discount_cents || 0) - itemDiscount) / 100;
         var tableId = order.table_id == null ? null : order.table_id;
         return {
+            can_repeat_line: order.can_repeat_line === true,
+            can_repeat_pair: order.can_repeat_pair === true,
             id: id, local: true, local_order_id: id, local_revision: Number(opts.revision || 0),
             business_date: order.business_date || null,
             order_number: 'L-' + id.replace(/-/g, '').slice(-4).toUpperCase(),
@@ -470,6 +472,19 @@
         normalizeHeldSaleSnapshot: normalizeHeldSaleSnapshot,
         normalizeSettlementSnapshot: normalizeHeldSaleSnapshot,
         heldOrder: {
+            repeatLine: function (order, quantity) {
+                if (!order || !order.local || !order.can_repeat_line || !Number.isInteger(order.local_revision) || order.local_revision < 1 ||
+                    !order.items || order.items.length !== order.local_revision) return Promise.resolve(reject('repeat_unavailable', 'Refresh this held order.'));
+                if (quantity === undefined) quantity = 1;
+                if (quantity !== 1 && !(quantity === 2 && order.can_repeat_pair === true)) {
+                    return Promise.resolve(reject('repeat_unavailable', 'Refresh this held order.'));
+                }
+                var addition = {
+                    repeat_line_id: String(order.items[0].id), business_date: order.business_date,
+                };
+                if (quantity === 2) addition.repeat_quantity = 2;
+                return command('order.line.add', String(order.id), addition, order.local_revision, 'repeat-line:' + order.id + ':' + (order.local_revision + 1));
+            },
             hold: holdOrder, open: flow('order.open'), addLine: flow('order.line.add'),
             consumeLine: flow('order.line.consume'), claim: flow('order.claim'),
             settle: flow('order.settle'), settleWithSale: settleHeldOrder,
@@ -546,7 +561,10 @@
                 if (type === 'stock.set') payload = { quantity: number(values.quantity) };
                 if (type === 'cash.open') payload = { business_date: form.getAttribute('data-business-date'), opening_cents: cents(values.opening_cash) };
                 if (type === 'cash.expense') payload = { business_date: form.getAttribute('data-business-date'), amount_cents: cents(values.amount), note: values.note || '' };
-                if (type === 'cash.close') payload = { business_date: form.getAttribute('data-business-date'), counted_cents: cents(values.counted_cash || values.cash_in_hand || 0) };
+                if (type === 'cash.close') {
+                    payload = { business_date: form.getAttribute('data-business-date'), counted_cents: cents(values.counted_cash || values.cash_in_hand || 0) };
+                    if (values.counter_preview) payload.counter_preview = values.counter_preview;
+                }
                 if (type === 'refund.record') {
                     var amount = 0, lines = [];
                     form.querySelectorAll('[data-local-refund-line]').forEach(function (input) {
@@ -561,5 +579,5 @@
             });
         });
     }
-    document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(badge); bindMarkedForms(); });
+    document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(badge); if (!desktop.localCore.counterOnly) bindMarkedForms(); });
 }(window, document));

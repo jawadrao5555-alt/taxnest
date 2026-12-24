@@ -2842,6 +2842,16 @@ window.addEventListener('popstate', function() {
                             </div>
                         </div>
                         <div class="flex flex-wrap gap-2 mt-2.5">
+                            <template x-if="order.local && order.can_repeat_line && order.items?.length === order.local_revision">
+                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting"
+                                    class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
+                                    x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send KOT'"></button>
+                            </template>
+                            <template x-if="order.local && order.can_repeat_line && order.can_repeat_pair && order.items?.length === order.local_revision">
+                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting"
+                                    class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
+                                    x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send KOT'"></button>
+                            </template>
                             <button @click="recallOrder(order)" class="flex-1 py-2 text-xs font-bold text-purple-600 border border-purple-300 rounded-xl hover:bg-purple-50 transition">{{ __('pos.recall') }}</button>
                             {{-- Task 1379: reprint gate — same split as the held-order
                                  menu. The KOT link can still be a FIRST ticket, so it
@@ -3138,6 +3148,16 @@ window.addEventListener('popstate', function() {
                 </div>
             </div>
             <div class="flex-1 overflow-y-auto">
+                <div x-init="restoreRiderChoices()" aria-live="polite" class="text-xs">
+                    <template x-for="choice in riderChoices" :key="choice.id">
+                        <div class="flex flex-wrap items-center gap-2 p-2 bg-amber-100 text-amber-950">
+                            <span x-text="'Bill ID '+choice.id+' · Rider '+(deliveryRiders.find(r=>Number(r.id)===choice.rider)?.name || '#'+choice.rider)+' · Choice pending. Check before dispatch or collection.'"></span>
+                            <button type="button" class="rounded bg-slate-800 text-white px-2 py-1" :disabled="!!riderAssignBusyId || !canAssignRider"
+                                    @click="resumeRiderChoice(choice)">Check and assign online</button>
+                            <button type="button" class="underline" :disabled="!!riderAssignBusyId" @click="discardRiderChoice(choice)">Clear after review</button>
+                        </div>
+                    </template>
+                </div>
                 <div class="flex flex-wrap gap-3 p-3 text-xs" aria-live="polite">
                         <button type="button" x-show="deliveryRefreshFailed" x-cloak :disabled="localBillsLoading" @click="loadLocalBills()" class="font-bold text-red-700 dark:text-red-300 underline">{{ __('pos.delivery_board_load_failed') }} {{ __('pos.ti_refresh_list') }}</button>
                     <button type="button" x-show="deliveryBefore && finalDeliveryBills.length < 2000" :disabled="localBillsLoading || !!riderAssignBusyId"
@@ -4963,7 +4983,7 @@ $jsEnc = function ($value, $fallback = '[]') {
 };
 @endphp
 <script src="/js/pos-phone-identity.js?v=order-customer-20261201"></script>
-<script src="/js/pos-print-attempt.js?v=20260909"></script>
+<script src="/js/pos-print-attempt.js?v=20261223"></script>
 <script src="/js/pos-deal-allocation.js?v=20261030-b02"></script>
 <script>
 // OFFLINE-FIRST BOOT (Jul 2026): server-side fingerprint of everything baked
@@ -5489,6 +5509,7 @@ function restaurantPos() {
         deliveryRiders: [],
         canAssignRider: false,
         riderAssignBusyId: null,
+        riderChoices: [],
         bulkDeliveryIds: [],
         bulkDeliveryRider: '',
         localBillsRequestId: 0,
@@ -6901,6 +6922,22 @@ function restaurantPos() {
             this.clearCart();
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
+        async repeatCounterLine(order, quantity = 1) {
+            if (this.submitting || !order.local || !order.can_repeat_line) return;
+            this.submitting = true;
+            try {
+                if (!await this._counterAdmission('order.hold', order.business_date)) return;
+                const reply = await window.NestPosLocal.heldOrder.repeatLine(order, quantity);
+                if (!reply?.success) throw new Error('repeat refused');
+                order.can_repeat_line = false;
+                this.showToast('Added ' + quantity + '. Kitchen ticket queued locally.', 'success');
+            } catch (_) {
+                this.showToast('Check this Hold and its kitchen ticket before retrying.', 'error');
+            } finally {
+                this.submitting = false;
+                await this._mergeLocalCoreHeldOrders();
+            }
+        },
         async _counterAdmission(action, businessDate, summary = false) {
             const probe = this._counterProbe = (this._counterProbe || 0) + 1;
             const admission = window.nestposDesktop?.localCore?.admission;
@@ -7025,6 +7062,10 @@ function restaurantPos() {
             };
             let accepted;
             try { accepted = await bridge.acceptImmediateSale(command); } catch (_) { return false; }
+            if (accepted?.error === 'offer_refresh_required') {
+                this.showToast(this.promotionOnlineMessage, 'error');
+                return 'offer_refresh_required';
+            }
             if (!accepted || !accepted.ok || !accepted.receipt) return false;
             const receipt = accepted.receipt;
             const rec = {
@@ -12611,7 +12652,7 @@ function restaurantPos() {
                     !this.imsFee && !this.staffDiscount && !this.incomingOrderId) {
                     try {
                         const saved = await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt, true);
-                        this.showPayModal = !saved;
+                        this.showPayModal = saved !== true;
                         if (!saved) this.showToast('Check the shop PC before retrying. This bill may require online checkout.', 'error');
                         return;
                     } finally { this.submitting = false; }
@@ -12686,7 +12727,11 @@ function restaurantPos() {
                         this.submitting = false;
                         return;
                     }
-                    if (await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt)) {
+                    const localSale = await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt);
+                    if (localSale === 'offer_refresh_required') {
+                        this.submitting = false; this.showPayModal = true; return;
+                    }
+                    if (localSale) {
                         this.showPayModal = false;
                         this.submitting = false;
                         this.saveAsProvisional = false;
@@ -13197,17 +13242,19 @@ function restaurantPos() {
             }
         },
 
-        async trySilentPrint(payload, _retry = true) {
+        async trySilentPrint(payload, _retry = true, singleDispatch = false) {
             // Task 779: enqueue fetch in flight = print WORK busy — tables-first
             // navigation intezar karti hai (warna fetch page-change par kat jata).
             this.printWorkInFlight++;
             try {
-                return await this._trySilentPrintInner(payload, _retry);
+                return await this._trySilentPrintInner(payload, _retry, singleDispatch);
             } finally {
                 this.printWorkInFlight--;
             }
         },
-        async _trySilentPrintInner(payload, _retry = true) {
+        async _trySilentPrintInner(payload, _retry = true, singleDispatch = false) {
+            if (singleDispatch && (!window.NestPosPrintAttempt || !payload?.print_attempt_uuid ||
+                !window.NestPosPrintAttempt.canDispatch(navigator.onLine))) return { not_dispatched: true };
             if (payload && payload.type === 'bill' && payload.print_attempt_uuid && window.NestPosPrintAttempt) {
                 if (!window.NestPosPrintAttempt.canDispatch(navigator.onLine)) {
                     const local = window.NestPosLocal && await window.NestPosLocal.printQueue.enqueue(
@@ -13222,13 +13269,20 @@ function restaurantPos() {
                 const decision = await window.NestPosPrintAttempt.run({
                     payload,
                     retryDelay: 1200,
+                    singleDispatch,
                     send: async (samePayload) => {
-                        const res = await fetch('/pos/api/print-jobs', {
+                        const send = singleDispatch ? this.fetchWithTimeout.bind(this) : fetch;
+                        const res = await send('/pos/api/print-jobs', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                             body: JSON.stringify(samePayload),
                         });
                         if (!res.ok) {
+                            if (singleDispatch) {
+                                const refusal = await res.json().catch(() => null);
+                                return res.status >= 400 && res.status < 500 && refusal?.success === false
+                                    ? { definitiveFailure: true, retryable: false } : {};
+                            }
                             // 5xx may be an upstream failure after the DB commit;
                             // only a semantic 4xx proves this attempt was rejected.
                             return res.status >= 500
@@ -13243,6 +13297,7 @@ function restaurantPos() {
                 });
                 if (decision.state === 'accepted') return decision.data;
                 if (decision.state === 'accepted_unknown') {
+                    if (singleDispatch) return { accepted_unknown: true };
                     const local = window.NestPosLocal && await window.NestPosLocal.printQueue.enqueue(
                         String(payload.transaction_id),
                         { document: payload }
@@ -14058,7 +14113,7 @@ function restaurantPos() {
         // koi naya path nahi). Success = list refresh (bill assigned-section
         // mein chala jata hai, khata rider_id follow karta hai).
         canBulkAssign(bill) {
-            return !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
+            return !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
         deliveryCashReason(bill) {
@@ -14163,14 +14218,72 @@ function restaurantPos() {
                 this.riderAssignBusyId = null;
             }
         },
-        async assignRider(bill, riderId) {
+        riderChoicePrefix() {
+            return ['tn-rider-v1',this._offlineCompanyId,this._localCoreBranchId,this._localCoreUserId,''].join(':');
+        },
+        restoreRiderChoices() {
+            const prefix = this.riderChoicePrefix();
+            const pending = [];
+            try {
+                for (let i=0; i<localStorage.length; i++) {
+                    const key=localStorage.key(i);
+                    if (!key?.startsWith(prefix)) continue;
+                    const c=JSON.parse(localStorage.getItem(key));
+                    if (Number.isSafeInteger(c?.id) && c.id>0 && Number.isSafeInteger(c.rider) && c.rider>0 &&
+                        key===prefix+c.id && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)) pending.push(c);
+                }
+                this.riderChoices=pending;
+            } catch (_) { return false; }
+            return true;
+        },
+        forgetRiderChoice(choice) {
+            try {
+                const key=this.riderChoicePrefix()+choice.id;
+                const current=JSON.parse(localStorage.getItem(key));
+                if (current?.ticket===choice.ticket && current.rider===choice.rider) localStorage.removeItem(key);
+                this.restoreRiderChoices();
+            } catch (_) { this.showToast('Check the original assignment before dispatch.', 'warning'); }
+        },
+        discardRiderChoice(choice) {
+            if (window.confirm('Checked this delivery with the counter? Clear this local reminder only. This will not cancel any server assignment.')) this.forgetRiderChoice(choice);
+        },
+        async resumeRiderChoice(choice) {
+            if (!this.canAssignRider || this.riderAssignBusyId || !this.restoreRiderChoices() ||
+                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) return;
+            await this.assignRider({id:choice.id,is_final:true,assignment_ticket:choice.ticket,
+                assignment_revision:choice.revision},choice.rider,true);
+        },
+        async assignRider(bill, riderId, recovering=false) {
             if (!bill || !riderId || this.riderAssignBusyId) return;
             if (bill.rider_id && Number(bill.rider_id) !== Number(riderId)
                 && !window.confirm(@json(__('pos.rider_word')) + ': ' + (bill.rider_name || '') + ' → '
                     + ((this.deliveryRiders.find(r => Number(r.id) === Number(riderId)) || {}).name || '') + '?')) return;
+            let choice=null;
+            if (!recovering && this.riderChoices?.some(c=>c.id===Number(bill.id))) {
+                this.showToast('Check the pending rider choice first.', 'warning');
+                return;
+            }
+            if (bill.assignment_ticket && !bill.rider_id && bill.is_final) {
+                choice={id:Number(bill.id),rider:Number(riderId),ticket:bill.assignment_ticket,revision:bill.assignment_revision||null};
+                try {
+                    const key=this.riderChoicePrefix()+choice.id;
+                    if (!recovering && !localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(choice));
+                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) {
+                        this.showToast('Check the saved rider choice first.', 'warning');
+                        return;
+                    }
+                } catch (_) {
+                    this.showToast('Could not save the rider choice. Check device storage.', 'error');
+                    return;
+                }
+                if (navigator.onLine===false) {
+                    this.showToast('Choice saved here. Confirm online before dispatch or collection.', 'warning');
+                    return;
+                }
+            }
             this.riderAssignBusyId = bill.id;
             try {
-                const res = await fetch('{{ url('/pos/deliveries') }}/' + bill.id + '/assign', {
+                const res = await this.fetchWithTimeout('{{ url('/pos/deliveries') }}/' + bill.id + '/assign', {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                     // A rider may be pre-assigned while the bill is still
@@ -14180,21 +14293,28 @@ function restaurantPos() {
                         rider_id: riderId,
                         expected_rider_id: bill.rider_id || null,
                         assignment_revision: bill.assignment_revision || null,
-                        print_receipt: !!(bill.is_final && this.deliveryPrintReceipt)
+                        ...(choice ? {assignment_ticket:choice.ticket} : {}),
+                        print_receipt: !!(!recovering && bill.is_final && this.deliveryPrintReceipt)
                     }),
                 });
                 const data = await res.json().catch(() => null);
-                if (res.ok && data && data.success) {
-                    this.showToast(@json(__('pos.rider_assign_ok')), 'success');
-                    if (data.print_receipt) this.printAssignedDeliveryReceipt(bill);
-                    await this.loadLocalBills();
+                if (res.ok && data && data.success && (!choice || Number(data.rider_id)===choice.rider)) {
+                    if (choice) this.forgetRiderChoice(choice);
+                    if (data.recovered) this.showToast('Assignment already recorded. Check current delivery status before dispatch.', 'warning');
+                    else this.showToast(@json(__('pos.rider_assign_ok')), 'success');
+                    if (!recovering && !data.recovered && data.print_receipt) this.printAssignedDeliveryReceipt(bill);
+                } else if (res.status >= 500 || !data) {
+                    this.showToast('Assignment status unknown. Check the original delivery before trying again.', 'warning');
                 } else {
-                    this.showToast((data && data.message) || @json(__('pos.rider_assign_failed')), 'error');
+                    this.showToast(data.message || @json(__('pos.rider_assign_failed')), 'error');
                 }
             } catch (e) {
-                this.showToast(window.TXT.network_error, 'error');
+                this.showToast('Assignment status unknown. Check the original delivery before trying again.', 'warning');
+            } finally {
+                this.riderAssignBusyId = null;
+                // Refresh the original assignment only. Never replay a write or a receipt on reconnect.
+                try { await this.loadLocalBills(); } catch (_) {}
             }
-            this.riderAssignBusyId = null;
         },
         // The Pending Deliveries checkbox deliberately covers BOTH finalization
         // and rider assignment. This route is the same silent-agent-first,
@@ -14207,14 +14327,16 @@ function restaurantPos() {
             const fallback = () => this._printViaIframe('print-receipt-frame', url, 'width=400,height=700');
             if (this.silentBillPrint) {
                 const printAttemptUuid = this._newPrintAttemptUuid();
-                this.trySilentPrint({ type: 'bill', transaction_id: txnId, print_attempt_uuid: printAttemptUuid }).then(ok => {
+                const reconcile = () => this.showToast('Receipt status unknown. Check the print queue and paper before reprinting.', 'warning');
+                return this.trySilentPrint({ type: 'bill', transaction_id: txnId, print_attempt_uuid: printAttemptUuid }, false, true).then(ok => {
+                    if (ok?.accepted_unknown) return reconcile();
+                    if (ok?.not_dispatched) return this.showToast('Receipt not sent. Check the connection before printing.', 'warning');
                     if (ok) {
                         this.showToast(ok.deduped ? window.TXT.bill_already_printing : window.TXT.receipt_sent_to_printer, ok.deduped ? 'info' : 'success');
                     } else {
                         fallback();
                     }
-                });
-                return;
+                }, reconcile);
             }
             fallback();
         },

@@ -59,6 +59,10 @@
             return { state: 'rejected', fallbackAllowed: true, data: first.data };
         }
 
+        // A rider handoff cannot safely transfer an unknown physical outcome
+        // to a second queue or print path.
+        if (options.singleDispatch === true) return { state: 'accepted_unknown', fallbackAllowed: false };
+
         await wait(retryDelay);
         var second = await once();
         if (second.state === 'accepted') return second;

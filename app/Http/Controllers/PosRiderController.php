@@ -116,9 +116,12 @@ class PosRiderController extends Controller
         return auth('pos')->user()?->posBillingScopeExplicit() ?? 'both';
     }
 
-    /** Constrain a pos_transactions query to the current user's stream. */
+    /** Keep the board, combined balance and reconnecting writes in the same outlet. */
     private function applyStreamScope($q)
     {
+        if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+            app(\App\Services\BranchContextService::class)->applyToQuery($q);
+        }
         return self::scopeBillingStream($q, $this->billingScope());
     }
 
@@ -1136,15 +1139,47 @@ class PosRiderController extends Controller
 
     public function assign(Request $request, $txnId)
     {
+        // A reconnecting single card must obey the same branch and locking
+        // rules as bulk assignment. Serialize collection and reassignment.
+        return DB::transaction(fn () => $this->assignLocked($request, $txnId));
+    }
+
+    private function assignLocked(Request $request, $txnId)
+    {
         $companyId = app('currentCompanyId');
-        $txn = PosTransaction::withoutGlobalScope('hide_archived')
-            ->where('company_id', $companyId)->findOrFail($txnId);
+        $query = PosTransaction::withoutGlobalScope('hide_archived')->where('company_id', $companyId);
+        if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+            app(\App\Services\BranchContextService::class)->applyToQuery($query);
+        }
+        $txn = $query->lockForUpdate()->findOrFail($txnId);
 
         $hasAssignmentRevision = Schema::hasColumn('pos_transactions', 'rider_assignment_revision');
         $expectsAssignmentRevision = $hasAssignmentRevision && $request->has('assignment_revision');
         $expectedAssignmentRevision = $expectsAssignmentRevision && filled($request->input('assignment_revision'))
             ? (string) $request->input('assignment_revision')
             : null;
+
+        $ticketRevision = null;
+        if ($request->has('assignment_ticket')) {
+            $ticket = $request->input('assignment_ticket');
+            $chosen = filter_var($request->input('rider_id'), FILTER_VALIDATE_INT);
+            if (!$this->streamScopeAllowsTxn($txn)) abort(403);
+            if (!$hasAssignmentRevision || !$expectsAssignmentRevision || !$request->expectsJson()
+                || !$request->has('expected_rider_id') || filled($request->input('expected_rider_id'))
+                || !is_string($ticket) || strlen($ticket) !== 75 || !$chosen || $chosen < 1) {
+                return $this->statusError($request, 'Refresh the original delivery before assigning.');
+            }
+            $ticketRevision = \App\Services\PosRiderAssignmentTicket::revision($txn, $chosen, $ticket);
+            // Recheck an interrupted ACK before stale-card handling. Never
+            // re-dispatch a rider, reset the clock, or repeat a receipt.
+            if ((int) $txn->rider_id === $chosen && hash_equals((string) $txn->rider_assignment_revision, $ticketRevision)) {
+                return response()->json(['success' => true, 'rider_id' => $chosen, 'recovered' => true,
+                    'delivery_status' => $txn->delivery_status, 'print_receipt' => false]);
+            }
+            if (!\App\Services\PosRiderAssignmentTicket::matches($txn, $ticket)) {
+                return $this->statusError($request, 'Delivery changed or expired. Reconcile the original bill.');
+            }
+        }
 
         // Sale-screen cards are long-lived and can be open on several tills.
         // When the caller supplies its observed rider, refuse to overwrite a
@@ -1219,10 +1254,12 @@ class PosRiderController extends Controller
         }
         if ($hasAssignmentRevision) {
             if (!$riderId) {
-                $upd['rider_assignment_revision'] = null;
+                // Keep a version on removal too. A previous unassigned
+                // card cannot be used after an assign → unassign cycle.
+                $upd['rider_assignment_revision'] = (string) Str::uuid();
             } elseif ((int) $txn->rider_id !== (int) $riderId
                 || !$txn->rider_assignment_revision) {
-                $upd['rider_assignment_revision'] = (string) Str::uuid();
+                $upd['rider_assignment_revision'] = $ticketRevision ?? (string) Str::uuid();
             }
         }
         // CAS the write for JSON/mobile-panel callers. Besides preventing two
@@ -1321,8 +1358,11 @@ class PosRiderController extends Controller
         $companyId = app('currentCompanyId');
         $request->validate(['delivery_status' => 'required|in:assigned,dispatched,delivered,returned']);
 
-        $txn = PosTransaction::withoutGlobalScope('hide_archived')
-            ->where('company_id', $companyId)->findOrFail($txnId);
+        $query = PosTransaction::withoutGlobalScope('hide_archived')->where('company_id', $companyId);
+        if (Schema::hasColumn('pos_transactions', 'branch_id')) {
+            app(\App\Services\BranchContextService::class)->applyToQuery($query);
+        }
+        $txn = $query->findOrFail($txnId);
 
         if ($txn->has_delivery_items) $txn->loadMissing('items');
 

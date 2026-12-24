@@ -284,9 +284,19 @@ final class AgentCoreCashDayProjector
             $data['note'] ?? $data['notes'] ?? null,
             $recon,
             false,
-            null,
+            array_key_exists('counter_preview', $data) ? ['counter_preview' => $data['counter_preview'] ?? false] : null,
             $scope['branch_id'],
         );
+        if (($result['status'] ?? null) === 'preview_changed') {
+            // An authorized owner must review the updated values. On the next
+            // original replay the existing-report check above acknowledges it.
+            return new AgentCoreProjectionOutcome('reconciliation-required', [
+                'event_id' => $event->event_id, 'status' => 'reconciliation-required', 'dependency' => 'counter-review',
+            ], PosOfflineCloseCutoff::CHANGED, 'counter-review');
+        }
+        if (($result['status'] ?? null) === 'pending_counter') {
+            return $this->retryable($event, PosOfflineCloseCutoff::PENDING, 'offline-counter:' . $date);
+        }
         if (!in_array($result['status'] ?? null, ['created', 'exists'], true) || empty($result['report'])) {
             return $this->rejected($event, 'The business day could not be closed.');
         }

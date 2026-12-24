@@ -20,3 +20,35 @@ test('thermal report renders a readable continuous roll at desktop/mobile withou
     }
   } finally { await browser.close(); }
 });
+
+test('owner close keeps the rendered invoice revision when the network disappears', async () => {
+  const source = readFileSync(new URL('../../public/js/nestpos-local-core.js', import.meta.url), 'utf8');
+  const stamp = '5'.repeat(64);
+  const {browser} = await launchLocalBrowser();
+  try {
+    for (const width of [1366, 390]) {
+      const page = await browser.newPage({viewport: {width, height:844}});
+      await page.setContent(`<form method="post" action="/pos/day-close" data-local-core-command="cash.close"
+          data-local-core-aggregate="close-2026-11-29" data-business-date="2026-11-29">
+          <input type="hidden" name="counter_preview" value="${stamp}">
+          <input name="counted_cash" value="500.25"><button>Close</button></form>`);
+      await page.evaluate(() => {
+        window.sent = [];
+        window.fetch = async () => { throw new TypeError('WAN unavailable'); };
+        window.nestposDesktop = {localCore: {version:1,
+          query: async () => ({data:0}),
+          command: async value => { window.sent.push(value); return {state:'pending'}; },
+        }};
+      });
+      await page.addScriptTag({content:source});
+      await page.evaluate(() => document.dispatchEvent(new Event('DOMContentLoaded')));
+      await page.getByRole('button', {name:'Close'}).click();
+      await page.locator('#tn-local-core-state').filter({hasText:'PENDING'}).waitFor({timeout:3000});
+      const commands = await page.evaluate(() => window.sent);
+      assert.equal(commands.length, 1);
+      assert.equal(commands[0].type, 'cash.close');
+      assert.deepEqual(commands[0].payload, {business_date:'2026-11-29', counted_cents:50025, counter_preview:stamp});
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});

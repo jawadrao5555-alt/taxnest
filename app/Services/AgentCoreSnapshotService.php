@@ -17,9 +17,11 @@ use Illuminate\Validation\ValidationException;
  */
 class AgentCoreSnapshotService
 {
-    public function build(Company $company, int $branchId, string $deviceUid, int $leaseId, string $token): array
+    public function build(Company $company, int $branchId, string $deviceUid, int $leaseId, string $token,
+        ?string $journal = null, ?array $proof = null): array
     {
-        return DB::transaction(function () use ($company, $branchId, $deviceUid, $leaseId, $token): array {
+        return DB::transaction(function () use ($company, $branchId, $deviceUid, $leaseId, $token, $journal, $proof): array {
+            if ($journal !== null) Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             // Serialize reads per enrolled PC before loading any mutable settings.
             // A branch/login change shares that PC's monotonic revision floor.
             $device = PosAgentDevice::query()->where('company_id', $company->id)
@@ -82,7 +84,7 @@ class AgentCoreSnapshotService
                     'tables' => array_values($rows['restaurant_tables']),
                     'floors' => array_values($rows['restaurant_floors']),
                 ],
-                'stock' => $this->quantities($rows['inventory_stocks'], $rows['ingredients'], $rows['ingredient_stocks']),
+                'stock' => $this->quantities((int) $company->id, $rows['inventory_stocks'], $rows['ingredients'], $rows['ingredient_stocks']),
                 'recipes' => $this->recipes($rows['product_recipes']),
                 'customers' => $this->customers($rows['customer_profiles'], $rows['pos_customers'], $rows['customer_ledgers']),
                 'tables' => $this->tableClaims($rows['restaurant_tables'], $rows['restaurant_orders']),
@@ -106,6 +108,28 @@ class AgentCoreSnapshotService
             ];
             $scope = ['company_id' => (string) $company->id, 'branch_id' => (string) $branchId,
                 'device_id' => $deviceUid, 'user_id' => (string) $lease->user_id];
+            if ($journal !== null) {
+                $fence = app(PosCounterWriterDay::class)->exchange($lease, $journal, $proof);
+                $terminals = PosCounterDrawer::counters($company->id)->keys();
+                // Drawer closures apply company-wide even on another branch.
+                $closed = Schema::hasTable('pos_counter_closes')
+                    ? \App\Models\PosCounterClose::where('company_id', $company->id)
+                        ->whereDate('business_date', $fence['day'])->pluck('terminal_id')
+                    : collect();
+                $payload['settings']['counter_fence'] = $fence + [
+                    'restaurant' => (bool) $company->restaurant_mode,
+                    'open_terminals' => $terminals->isEmpty() ? null : $terminals->diff($closed)->map(fn ($id) => (string) $id)->values()->all(),
+                ];
+            }
+            $quotedAt = \Carbon\CarbonImmutable::now('UTC');
+            $starts = PosPromotions::counterOfferStarts(
+                $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), $quotedAt
+            );
+            if ($starts) $payload['catalog']['offer_starts'] = $starts;
+            $offers = PosPromotions::counterQuotes(
+                $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), $quotedAt
+            );
+            if ($offers) $payload['catalog']['counter_offers'] = $offers;
             // Optional empty maps must be absent. PHP serializes [] as a list,
             // which installed v1 readers correctly reject for keyed projections.
             $payload = array_filter($payload, static fn ($value) => $value !== []);
@@ -173,22 +197,38 @@ class AgentCoreSnapshotService
     /**
      * Stock keyed exactly as the clients reference it in frozen consumption
      * parts: 'ingredient-<id>' for ingredients (their live balance lives on
-     * ingredients.current_stock; an optional ingredient_stocks row wins when
+     * ingredients.current_stock; an optional ingredient_stocks row limits it when
      * present) and the bare product id for direct product consumption.
      */
-    private function quantities(array $inventoryStocks, array $ingredients, array $ingredientStocks): array
+    private function quantities(int $companyId, array $inventoryStocks, array $ingredients, array $ingredientStocks): array
     {
         $out = [];
         foreach ($inventoryStocks as $row) {
             if (!isset($row['product_id'])) continue;
-            $out[(string) $row['product_id']] = ($out[(string) $row['product_id']] ?? 0) + (float) ($row['quantity'] ?? 0);
+            // Projection debits a single scoped row. A nullable unique key
+            // can leave multiple head-office balances after an older import.
+            $key = (string) $row['product_id'];
+            $out[$key] = isset($out[$key]) ? 0.0 : (float) ($row['quantity'] ?? 0);
         }
-        foreach ($ingredients as $row) {
-            $out['ingredient-'.$row['id']] = (float) ($row['current_stock'] ?? $row['quantity'] ?? 0);
-        }
+        // Once an ingredient has any branch allocation, the company total
+        // cannot serve as an unallocated outlet's supply. Query only the
+        // existence of allocations, never another outlet's quantity.
+        $allocated = Schema::hasTable('ingredient_stocks') && Schema::hasColumn('ingredient_stocks', 'branch_id')
+            ? DB::table('ingredient_stocks')->where('company_id', $companyId)
+                ->distinct()->pluck('ingredient_id')->flip()->all()
+            : [];
+        $local = [];
         foreach ($ingredientStocks as $row) {
             if (!isset($row['ingredient_id'])) continue;
-            $out['ingredient-'.$row['ingredient_id']] = (float) ($row['quantity'] ?? 0);
+            $id = $row['ingredient_id'];
+            // Ambiguous zero/null head-office rows require reconciliation.
+            $local[$id] = isset($local[$id]) ? 0.0 : (float) ($row['quantity'] ?? 0);
+        }
+        foreach ($ingredients as $row) {
+            $id = $row['id'];
+            $total = (float) ($row['current_stock'] ?? $row['quantity'] ?? 0);
+            // Projection consumes both the company and outlet balances.
+            $out['ingredient-'.$id] = isset($allocated[$id]) ? min($total, $local[$id] ?? 0.0) : $total;
         }
         return $out;
     }

@@ -152,4 +152,9 @@
     <string name="delivery_amount_unavailable">رقم دستیاب نہیں</string>
     <string name="delivery_cash_hint">وصول شدہ رقم (روپے)\nپوری رقم درج کریں یا مکمل ادھار کے لیے 0 لکھیں۔</string>
     <string name="delivery_collection_pending">نئی تصدیق محفوظ نہیں ہوئی۔ زیر التوا وصولی چیک کریں اور دوبارہ کوشش سے پہلے انٹرنیٹ سے جڑیں۔</string>
+    <string name="collection_review">غیر تصدیق شدہ وصولیاں دیکھیں</string>
+    <string name="collection_entry">بل نمبر %1$d · روپے %2$s</string>
+    <string name="collection_instructions">محفوظ رسید آن لائن چیک کریں۔ تصدیق نہ ہونے پر کاؤنٹر سے حساب ملائیں۔ دوبارہ رقم نہ لیں۔</string>
+    <string name="collection_confirmed">رسید کی تصدیق ہو گئی</string>
+    <string name="collection_blocked">وصولی چیک کریں</string>
 </resources>

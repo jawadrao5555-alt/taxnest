@@ -135,6 +135,100 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertSame('kot_unavailable', $requested->result['code']);
     }
 
+    public function test_head_office_repeats_never_accept_an_arbitrary_line_or_client_price(): void
+    {
+        $scope = ['company_id' => '1', 'branch_id' => '0', 'user_id' => '10', '_lease_id' => 'prime'];
+        $this->company->restaurant_mode = true;
+        $repeat = ['business_date' => '2026-10-06', 'repeat_line_id' => 'original'];
+        foreach ([['line_id' => 'new'], $repeat + ['unit_price_cents' => 1],
+            $repeat + ['product_id' => '51'], $repeat + ['quantity' => 2]] as $i => $data) {
+            $outcome = $this->projectCommand('office-add-'.$i, 'order.line.add', 2, $data, $scope);
+            $this->assertSame('rejected', $outcome->status);
+            $this->assertSame('repeat_conflict', $outcome->result['code']);
+        }
+        $this->company->restaurant_mode = false;
+        $this->assertSame('repeat_conflict', $this->projectCommand('no-restaurant', 'order.line.add', 2, $repeat, $scope)->result['code']);
+        $this->assertDatabaseCount('restaurant_order_items', 0);
+    }
+
+    public function test_recalled_single_unit_is_added_once_with_its_own_delta_ticket(): void
+    {
+        $this->enableCloudKot();
+        $scope = ['company_id' => '1', 'branch_id' => '3', 'user_id' => '10', '_lease_id' => 'prime'];
+        $aggregate = 'repeat-original';
+        $line = ['line_id' => 'original-line', 'item_type' => 'product', 'product_id' => '50', 'name' => 'Burger',
+            'quantity' => 1, 'unit_price_cents' => 500, 'tax_snapshot' => ['rate_basis_points' => 0, 'exempt' => true],
+            'recipe_snapshot' => [], 'has_recipe' => false, 'deal_snapshot' => [], 'direct_consumption_snapshot' => []];
+        $snapshot = ['order_id' => $aggregate, 'order_type' => 'takeaway', 'business_date' => '2026-10-06',
+            'lines' => [$line], 'totals' => ['gross_subtotal_cents' => 500, 'subtotal_cents' => 500,
+                'total_cents' => 500, 'tax_cents' => 0, 'discount_cents' => 0, 'item_discount_cents' => 0]];
+        $hold = $this->projectCommand('initial', 'order.hold', 1, [
+            'order_snapshot' => $snapshot, 'handoff_policy' => 'confirm_before_retry',
+            'kot_document' => ['kind' => 'kot', 'order_id' => $aggregate, 'order_type' => 'takeaway',
+                'lines' => [['line_id' => 'original-line', 'name' => 'Burger', 'quantity' => 1]]],
+        ], $scope, $aggregate);
+        $this->assertSame('projected', $hold->status, json_encode($hold->result));
+        $orderId = $hold->result['order_id'];
+        $items = fn () => DB::table('restaurant_order_items')->where('order_id', $orderId)->orderBy('id')->get();
+        $original = $items()->first()->id;
+        $data = ['business_date' => '2026-10-06', 'repeat_line_id' => 'original-line'];
+        $this->assertSame('rejected', $this->projectCommand('missing-ack', 'order.line.add', 2, $data, $scope, $aggregate)->status);
+        $this->assertDatabaseCount('pos_print_jobs', 1);
+        $this->assertSame('projected', $this->projectPrintAck('original-print', 'print.complete', 1, $aggregate)->status);
+        $source = DB::table('restaurant_order_items')->where('id', $original);
+        foreach (['item_id'=>51, 'unit_price'=>6, 'special_notes'=>'Edited after Hold'] as $field=>$changed) {
+            $saved = $items()->first()->$field;
+            $source->update([$field=>$changed]);
+            $this->assertSame('rejected', $this->projectCommand('drift-'.$field, 'order.line.add', 2, $data, $scope, $aggregate)->status);
+            $this->assertCount(1, $items());
+            $this->assertDatabaseCount('pos_print_jobs', 1);
+            $source->update([$field=>$saved]);
+        }
+        foreach ([null, '2', true, -1, 0, 1.5, 3] as $key => $quantity) {
+            $invalid = $this->projectCommand('invalid-count-'.$key, 'order.line.add', 2,
+                $data + ['repeat_quantity'=>$quantity], $scope, $aggregate);
+            $this->assertSame('rejected', $invalid->status);
+            $this->assertCount(1, $items());
+            $this->assertDatabaseCount('pos_print_jobs', 1);
+        }
+        $added = $this->projectCommand('additional', 'order.line.add', 2, $data, $scope, $aggregate);
+        $this->assertSame('projected', $added->status, json_encode($added->result));
+        $this->assertSame('rejected', $this->projectCommand('stale', 'order.line.add', 2, $data, $scope, $aggregate)->status);
+        $this->assertSame([$original, $added->result['order_item_id']], $items()->pluck('id')->all());
+        $this->assertNotNull($items()->first()->kot_printed_at);
+        $this->assertNull($items()->last()->kot_printed_at);
+        $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|2'), 0, 32);
+        $ack = $this->projectPrintAck('additional-print', 'print.complete', 1, $ticket);
+        $this->assertSame('projected', $ack->status, json_encode($ack->result));
+        $this->assertNotNull($items()->last()->kot_printed_at);
+        $this->assertEquals(10, DB::table('restaurant_orders')->where('id', $orderId)->value('total_amount'));
+        $this->assertDatabaseCount('pos_print_jobs', 2);
+    }
+
+    public function test_signed_recalled_delta_cannot_skip_a_blocked_prior_edit_or_replay_a_printed_line(): void
+    {
+        $scope = ['company_id' => '1', 'branch_id' => '3', 'user_id' => '10', '_lease_id' => 12];
+        $order = 'recalled-branch-3';
+        $opened = $this->projectCommand('first', 'order.open', 1, [
+            'business_date' => '2026-10-06',
+            'lines' => [['line_id' => 501, 'item_type' => 'product', 'item_id' => 50, 'quantity' => 2]],
+        ], $scope, $order);
+        $id = $opened->result['order_id'];
+        $original = DB::table('restaurant_order_items')->where('order_id', $id)->first();
+        DB::table('restaurant_order_items')->where('id', $original->id)->update(['kot_printed_at' => now()]);
+        $line = ['line_id' => 'extra', 'product_id' => 50, 'name' => 'Burger', 'quantity' => 1,
+            'unit_price_cents' => 500, 'tax_snapshot' => [], 'recipe_snapshot' => []];
+        $this->assertSame('projected', $this->projectCommand('second', 'order.line.add', 2, $line, $scope, $order)->status);
+        $this->assertSame(1, DB::table('restaurant_order_items')->where('order_id', $id)->whereNull('kot_printed_at')->count());
+        $this->assertSame('already_exists', $this->projectCommand('repeat', 'order.line.add', 3, $line, $scope, $order)->result['code']);
+        AgentCoreEvent::where('event_id', 'repeat')->update(['projection_status' => 'reconciliation-required']);
+        $late = $this->projectCommand('late', 'order.line.add', 4, ['line_id' => 'another'] + $line, $scope, $order);
+        $this->assertSame('retryable', $late->status);
+        $this->assertSame('aggregate-revision:counter:'.$order.':3', $late->dependency);
+        $this->assertSame(2, DB::table('restaurant_order_items')->where('order_id', $id)->count());
+        $this->assertSame(1, DB::table('restaurant_order_items')->where('order_id', $id)->whereNotNull('kot_printed_at')->count());
+    }
+
     public function test_node_shaped_string_aggregate_maps_across_delta_revisions(): void
     {
         $aggregate = 'order-local-01HZX9QK';
@@ -439,6 +533,42 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         return DB::table('pos_print_jobs')->where('restaurant_order_id', $orderId)
             ->where('type', 'kot')->whereIn('status', ['pending', 'printing', 'done'])
             ->whereNull('claim_token')->orderBy('id')->get();
+    }
+
+    public function test_delayed_ack_after_handoff_cleanup_never_stamps_recalled_addition_or_prints_original_twice(): void
+    {
+        $this->enableCloudKot();
+        $aggregate = 'recall-original';
+        $hold = $this->offlineKotHold($aggregate);
+        $orderId = $hold['outcome']->result['order_id'];
+        $original = DB::table('restaurant_order_items')->where('order_id', $orderId)->orderBy('id')->pluck('id')->all();
+        $added = $this->projectThroughRegistry('recalled-line', 'order.line.add', 2, [
+            'line_id' => 'delta-burger', 'product_id' => 50, 'name' => 'Burger',
+            'quantity' => 2, 'unit_price_cents' => 500, 'tax_snapshot' => [], 'recipe_snapshot' => [],
+        ], $aggregate);
+        $this->assertSame('projected', $added->status);
+        $delta = $added->result['order_item_id'];
+        $this->assertNotContains($delta, $original);
+        // The cloud spool can be cleaned up before the shop PC reconnects.
+        DB::table('pos_print_jobs')->where('claim_token', 'ac:kot:'.$aggregate)->delete();
+        $pending = KotPrintService::enqueueForOrder($this->company, \App\Models\RestaurantOrder::findOrFail($orderId), 10, true);
+        $this->assertCount(1, $pending['job_ids']);
+        $this->assertEqualsCanonicalizing([...$original, $delta], json_decode(DB::table('pos_print_jobs')->find($pending['job_ids'][0])->printed_item_ids, true));
+        $ack = $this->projectPrintAck('original-ticket', 'print.complete', 1, $aggregate);
+        $this->assertSame('projected', $ack->status);
+        $this->assertSame([$delta], json_decode(DB::table('pos_print_jobs')->find($pending['job_ids'][0])->printed_item_ids, true));
+        $this->assertEqualsCanonicalizing($original, $ack->result['printed_line_ids']);
+        $again = $this->projectPrintAck('original-ticket-again', 'print.complete', 2, $aggregate);
+        $this->assertSame([], $again->result['printed_line_ids']);
+        $this->assertDatabaseHas('restaurant_order_items', ['id' => $delta, 'kot_printed_at' => null]);
+        $order = \App\Models\RestaurantOrder::findOrFail($orderId);
+        $job = KotPrintService::enqueueForOrder($this->company, $order, 10, true);
+        $this->assertCount(1, $job['job_ids']);
+        $this->assertSame([$delta], json_decode(DB::table('pos_print_jobs')->find($job['job_ids'][0])->printed_item_ids, true));
+        // Idempotent dispatch returns the existing queue identity.
+        DB::table('pos_print_jobs')->where('id', $job['job_ids'][0])->update(['status' => 'printing']);
+        $this->assertSame($job['job_ids'], KotPrintService::enqueueForOrder($this->company, $order, 10, true)['job_ids']);
+        $this->assertSame(1, DB::table('pos_print_jobs')->where('restaurant_order_id', $orderId)->count());
     }
 
     public function test_hold_with_kot_document_opens_a_local_handoff_and_stamps_nothing_until_the_shop_pc_acks(): void

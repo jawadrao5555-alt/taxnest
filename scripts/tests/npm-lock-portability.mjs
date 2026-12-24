@@ -78,12 +78,14 @@ import { fileURLToPath } from 'node:url';
 // address GHSA-68fv-2mgg-jv7q / GHSA-rj75-hqrm-r3gf. All other
 // graph entries, local-fork hashes and registry/integrity checks stay pinned.
 // Pin the reviewed picomatch security fork for GHSA-fc5q-39xc-vjpf.
+// GHSA-26pv-57r2-4g6r: Axios 1.22.0 uses the existing follow-redirects
+// 1.16.2 and drops its sole proxy-from-env edge in both affected locks.
 const LOCKS = [
   {
     lock: 'package-lock.json',
-    packages: 244,
-    resolved: 237,
-    graph: 'f7249d72b5d41715850bf270d481c30bb64fe0e0752acb72a2a1340f2f06d8d2',
+    packages: 243,
+    resolved: 236,
+    graph: '924b5c079b12019c7ea0c8f0a2536daba2837ad69bf79cd993806b34b8a913f2',
   },
   {
     lock: 'agent-realtime-gateway/package-lock.json',
@@ -100,10 +102,10 @@ const LOCKS = [
   {
     lock: 'pra-agent/package-lock.json',
     // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
-    packages: 285,
-    resolved: 284,
-    // 1.13.66 advances only the two root version fields from 1.13.65.
-    graph: '11374060e0d0da0177fa9cd0da5c2402f0853a1d6e390579d8f52e88e44ddde4',
+    packages: 284,
+    resolved: 283,
+    // 1.13.67 also includes the reviewed Axios graph above.
+    graph: '05234b2982ae202f7bd4b7e5701335f25225b015dcb217378f911c7bcba81112',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

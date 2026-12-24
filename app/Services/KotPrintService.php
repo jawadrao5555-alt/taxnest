@@ -200,18 +200,23 @@ class KotPrintService
      *
      * @return array{printed_line_ids: int[], local_handoff: ?string, voided_job_ids: int[], trimmed_job_ids: int[]}
      */
-    public static function acknowledgeLocalHandoff(Company $company, RestaurantOrder $order, string $orderAggregate, $printedAt = null): array
+    public static function acknowledgeLocalHandoff(Company $company, RestaurantOrder $order, string $orderAggregate, $printedAt = null, ?array $original = null): array
     {
         $printedAt = $printedAt ?: now();
         $handoff = null;
         if (\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) {
             $handoff = PosPrintJob::where('company_id', $company->id)
+                ->where('restaurant_order_id', $order->id)
                 ->where('claim_token', self::localHandoffToken($orderAggregate))
                 ->orderByDesc('id')->lockForUpdate()->first();
         }
+        // A late original ACK cannot include lines added on recall. The
+        // original mapping outlives spool cleanup and bounds the handoff.
         $candidates = $handoff && !empty($handoff->printed_item_ids)
             ? array_map('intval', (array) $handoff->printed_item_ids)
-            : \App\Support\PosKitchenLines::scope($order->items())->pluck('id')->map(fn ($id) => (int) $id)->all();
+            : ($original ?? []);
+        if ($original !== null) $candidates = array_intersect($candidates, $original);
+        if (!$candidates) return ['reconcile_original' => true];
         $stampIds = \App\Models\RestaurantOrderItem::where('order_id', $order->id)->whereIn('id', $candidates)
             ->whereNull('kot_printed_at')->lockForUpdate()->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         if ($stampIds) {
@@ -234,7 +239,7 @@ class KotPrintService
 
         $voided = [];
         $trimmed = [];
-        if ($handoff && $candidates) {
+        if ($candidates && \Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) {
             $pending = PosPrintJob::where('company_id', $company->id)->where('type', 'kot')
                 ->where('restaurant_order_id', $order->id)->where('status', 'pending')
                 ->where(fn ($q) => $q->whereNull('claim_token')->orWhere('claim_token', 'not like', 'ac:kot:%'))

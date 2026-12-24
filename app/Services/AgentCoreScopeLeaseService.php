@@ -37,6 +37,60 @@ class AgentCoreScopeLeaseService
 
     public function issue(Company $company, User $user, int $branchId, string $deviceUid): array
     {
+        return DB::transaction(function () use ($company, $user, $branchId, $deviceUid) {
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            return $this->issueLocked($company, $user, $branchId, $deviceUid);
+        });
+    }
+
+    /** Same installed journal, separate authenticated user. Never lend the
+     * secondary window the primary's token, authority or resume grant. */
+    public function sharedRestaurant(Company $company, User $cashier, int $branch, string $device, string $journal,
+        ?string $previous = null, bool $checkOnly = false): array
+    {
+        return DB::transaction(function () use ($company, $cashier, $branch, $device, $journal, $previous, $checkOnly) {
+            $company = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            if (!Str::isUuid($journal) || !$company->agent_enabled || !$company->agent_core_enabled
+                || !$company->restaurant_mode || $company->product_type !== 'pos'
+                || $company->status !== 'approved' || $company->company_status !== 'active'
+                || (!$cashier->isPosAdmin() && !$cashier->isPosCashier())
+                || !PosFeatureService::planAllows($company, 'offline_enabled')
+                || !DB::table('pos_counter_writer_days')->where('company_id', $company->id)
+                    ->where('branch_id', $branch)->where('device_uid', $device)->where('journal_id', $journal)
+                    ->where('business_date', PosBusinessDay::current($company->id))->whereNull('challenge')->exists()) {
+                throw ValidationException::withMessages(['scope' => ['Shared counter unavailable.']]);
+            }
+            $descriptor = [
+                'journal' => $journal, 'role' => (string) ($cashier->pos_role ?: $cashier->role),
+                'billing_scope' => $cashier->posBillingScopeExplicit(),
+                'pra_reporting_enabled' => $cashier->praReportingEnabled($company),
+                'check_version' => 1,
+            ];
+            if ($previous !== null || $checkOnly) {
+                if (!preg_match('/^[1-9][0-9]{0,17}$/D', (string) $previous)) {
+                    throw ValidationException::withMessages(['scope' => ['Invalid shared session.']]);
+                }
+                $prior = AgentCoreScopeLease::whereKey($previous)->where('company_id', $company->id)
+                    ->where('user_id', $cashier->id)->where('device_uid', $device)->where('branch_id', $branch)
+                    ->lockForUpdate()->first();
+                if (!$prior || $prior->allowed_actions !== ['order.hold', 'order.settle']
+                    || !PosAccessService::localCoreActionAllowed($cashier, $company, 'order.hold')
+                    || !PosAgentDevice::where('company_id', $company->id)->where('device_uid', $device)->exists()) {
+                    throw ValidationException::withMessages(['scope' => ['Shared counter unavailable.']]);
+                }
+                if ($branch === 0) AgentCoreHeadOffice::assertEligible($company, $cashier);
+                $this->assertRenewable($company, $cashier, $branch, $device, $previous);
+                // Background checks must never mint a replacement or expose chain keys.
+                if ($checkOnly) return ['current_lease' => $prior->id, 'shared_counter' => $descriptor];
+            }
+            $lease = $this->issueLocked($company, $cashier, $branch, $device, true);
+            $lease['permission_version'] = AgentCoreScopeLease::findOrFail($lease['lease_id'])->permission_version;
+            return ['lease' => $lease, 'shared_counter' => $descriptor];
+        });
+    }
+
+    private function issueLocked(Company $company, User $user, int $branchId, string $deviceUid, bool $shared = false): array
+    {
         $registered = PosAgentDevice::query()->where('company_id', $company->id)
             ->where('device_uid', $deviceUid)->exists();
         if (!$registered || (int) $user->company_id !== (int) $company->id || !$user->is_active) {
@@ -51,11 +105,18 @@ class AgentCoreScopeLeaseService
         if ($branchId === 0) {
             AgentCoreHeadOffice::assertEligible($company, $user);
             $actions = array_values(array_intersect($actions, [
-                'order.hold', 'order.settle', 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
+                'order.hold', 'order.settle',
+                // Head office permits only a repeat of a printed original.
+                ...($company->restaurant_mode ? ['order.line.add'] : []),
+                'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
             ]));
             if (!in_array('order.settle', $actions, true)) {
                 throw ValidationException::withMessages(['scope' => ['Counter settlement is unavailable.']]);
             }
+        }
+        if ($shared) {
+            $actions = array_values(array_intersect($actions, ['order.hold', 'order.settle']));
+            if (count($actions) !== 2) throw ValidationException::withMessages(['scope' => ['Counter permission required.']]);
         }
         $token = Str::random(80);
         $signingSecret = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
@@ -132,6 +193,8 @@ class AgentCoreScopeLeaseService
                 $groups[$leaseId][] = $index;
             }
 
+            // Serialize signed inbox admission with the existing Z-report lock.
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             $leaseIds = array_keys($groups);
             sort($leaseIds, SORT_NUMERIC);
             $leases = AgentCoreScopeLease::query()->where('company_id', $company->id)
@@ -215,6 +278,7 @@ class AgentCoreScopeLeaseService
             foreach ($advance as [$lease]) {
                 // The in-memory lease was advanced after every new event above;
                 // persist only its final state.
+                app(PosCounterWriterDay::class)->admit($lease);
                 $lease->save();
             }
             return $result;

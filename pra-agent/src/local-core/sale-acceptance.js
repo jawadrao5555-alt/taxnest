@@ -124,6 +124,24 @@ function createSaleAcceptance(options) {
                 return { ok: true, status: 'duplicate', duplicate: true, event_id: existing.id,
                     receipt: existing.payload.receipt };
             }
+            // Replay the original receipt above, but never allocate a second
+            // number from either cashier window while the journal is sealed.
+            const fence = store.counterFence;
+            if (fence && (fence.blocked || !require('./counter-admission').tradingWindowOpen(fence, Date.now()) ||
+                fence.company !== String(scope.company_id) ||
+                fence.branch !== String(scope.branch_id) ||
+                (command.business_date && command.business_date !== fence.day))) {
+                fail('counter_frozen', 'Counter requires a current, open trading day.');
+            }
+            // Never let a stale full-price cart bypass an offer. An expired
+            // snapshot still needs refresh. Replays above retain their price.
+            if (fence?.offerProducts?.length || fence?.offerStarts?.length) {
+                const offers = new Set([...(fence.offerProducts || []),
+                    ...require('./counter-admission').offerBlocks(fence.offerStarts, Date.now())]);
+                if (items.some(line => line.type === 'product' && offers.has(String(line.item_id)))) {
+                    fail('offer_refresh_required', 'Refresh the offer online before payment.');
+                }
+            }
             const next = store.allocateLocalSaleSequence();
             const deviceFragment = crypto.createHash('sha256').update(String(scope.device_id)).digest('hex').slice(0, 8).toUpperCase();
             const receipt = {

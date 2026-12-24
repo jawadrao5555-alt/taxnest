@@ -1,3 +1,7 @@
+## v1.13.67
+
+- Candidate for enrolled journal freeze, same-PC cashier isolation and scoped additional kitchen tickets. Keep the original profile and reconcile unresolved originals before closing.
+
 ## v1.13.66
 
 Stage print files exclusively, retry storage once before dispatch and distinguish full storage from uncertain output.

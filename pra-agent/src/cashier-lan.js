@@ -134,6 +134,19 @@ function host({storage,context,wake}) {
     const credential=hash(key), ctx=context();
     if (!ctx) denied();
     if(action==='pair') {
+      // Only the identical one-use request may read back a lost pairing ACK.
+      // Do not issue a lease here, or return even this receipt without an
+      // authenticated online check of the original grant.
+      const prior=read();
+      if(prior && prior.credential===credential && prior.link.nonce===input?.nonce &&
+          prior.ticket===input.ticket && prior.link.until>Date.now()) {
+        const epoch=generation;
+        getView(ctx,prior);
+        const verified=await authorize(ctx,prior,'check');
+        if(epoch!==generation || prior.link.until<=Date.now() || !matches(verified,prior)) denied();
+        getView(context(),prior);
+        return {ok:true,client:prior.client,expires:prior.expires,scope:prior.lease.scope};
+      }
       if(!offer || offer.link.until<=Date.now() || input?.nonce!==offer.link.nonce ||
           typeof input.ticket!=='string' || !input.ticket || input.ticket.length>4096) denied();
       const record={...offer,credential,ticket:input.ticket};
@@ -168,6 +181,10 @@ function host({storage,context,wake}) {
     wake();
     return {ok:true,success:true,local:true,pending:true,state:'pending',duplicate:result.duplicate};
   }
+  function matches(result,record) {
+    return result.current_lease===record.lease.lease_id &&
+      ['journal','role','billing_scope','pra_reporting_enabled'].every(k=>result.shared_counter?.[k]===record.descriptor[k]);
+  }
   async function check() {
     if(checking || Date.now()<nextCheck) return;
     const record=read(), ctx=context(),epoch=generation;
@@ -175,24 +192,30 @@ function host({storage,context,wake}) {
     checking=true;nextCheck=Date.now()+60000;
     try {
       const result=await authorize(ctx,record,'check');
-      if(epoch===generation && (result.current_lease!==record.lease.lease_id ||
-        ['journal','role','billing_scope','pra_reporting_enabled'].some(k=>result.shared_counter?.[k]!==record.descriptor[k]))) revoke();
+      if(epoch===generation && !matches(result,record)) revoke();
     } catch(e) {if(e.denied && epoch===generation) revoke();}
     finally {checking=false;}
   }
   return {route,invite,revoke,check,paired:()=>!!read()};
 }
 
-async function pair(link, session, origin, config) {
+async function prepare(link, session, origin, config) {
   const key=secret();
   if(config.deviceUid===link.host || link.until<=Date.now()) denied();
   const result=await cloud(session,origin,config.deviceUid,'request',headers(link,hash(key)));
   if(!result.cashier_ticket || !result.desktop_resume || String(config.companyId)!==result.company_id) denied();
+  return {link,key,result,client:config.deviceUid};
+}
+async function redeem({link,key,result,client},config) {
+  if(link.until<=Date.now() || client!==config.deviceUid || String(config.companyId)!==result.company_id) denied();
   const answer=await send(link,key,'pair',{ticket:result.cashier_ticket,nonce:link.nonce});
   if(!answer?.ok || answer.client!==config.deviceUid || answer.scope?.device_id!==link.host ||
       !['company_id','branch_id','user_id'].every(k=>result[k]===answer.scope[k]) ||
       !Number.isSafeInteger(answer.expires) || answer.expires<=Date.now() || answer.expires>Date.now()+ttl) denied();
   return {link,key,scope:answer.scope,client:answer.client,expires:answer.expires,sessionBinding:result.desktop_resume};
+}
+async function pair(link,session,origin,config) {
+  return redeem(await prepare(link,session,origin,config),config);
 }
 async function request(record,action,input) {
   try {
@@ -200,4 +223,4 @@ async function request(record,action,input) {
     return await send(record.link,record.key,action,input);
   } catch (_) {return blocked();}
 }
-module.exports={vault,host,pair,decode,request,blocked};
+module.exports={vault,host,pair,prepare,redeem,decode,request,blocked};

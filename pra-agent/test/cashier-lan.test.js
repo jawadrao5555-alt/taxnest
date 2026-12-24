@@ -59,10 +59,10 @@ if (process.argv[2]==='satellite') {
   const pos=vm.runInNewContext('({'+['_counterTime','_localCoreHold','_localKotDocument','localHeldSaleSnapshot']
     .map(method).join('\n')+'})',{window});
   process.on('message',async ({code,action,input})=>{
-    if(code) {
+    if(code || action==='recover') {
       connected=true;
       branch=input;
-      satellite.configure(code);
+      if(code) satellite.configure(code);
       await satellite.refresh(session,origin);
       connected=false;
       process.send({ok:!!storage.read('client')?.key,hasLease:!!storage.read('client')?.lease});
@@ -127,9 +127,16 @@ if (process.argv[2]==='satellite') {
     auth.expires_at=lease.expires_at;
     auth.chain={signing_secret:auth.signing_secret};
     const storage={read:k=>storage[k],save:(k,v)=>{storage[k]=v;}};
-    let online=true;
+    let online=true,redemptions=0,checks=0,dropPair=branch==='0';
     const session={fetch:async (_,opt)=>{
-      assert.equal(online,true);
+      if(!online) throw Error('WAN unavailable');
+      if(opt.headers['X-NestPOS-Cashier']==='check') {
+        checks++;
+        assert.equal(opt.headers['X-NestPOS-Previous'],'2');
+        return {ok:true,json:async()=>({success:true,current_lease:lease.lease_id,
+          shared_counter:{journal,role:'pos_cashier',billing_scope:'both',pra_reporting_enabled:true}})};
+      }
+      redemptions++;
       assert.equal(opt.headers['X-NestPOS-Cashier'],'redeem');
       assert.equal(opt.headers['X-NestPOS-Ticket'],'one-use');
       return {ok:true,json:async()=>({success:true,client_uid:'visitor',lease,
@@ -142,6 +149,7 @@ if (process.argv[2]==='satellite') {
       const identity=loadOrCreateTlsIdentity({dataDir:root,protector:{protect:b=>b,unprotect:b=>b}});
       server=createLocalCoreLanTls({dataDir:root,identity,port,listenHost:'127.0.0.1',cashier:{route:async(...args)=>{
           const response=await host.route(...args);
+          if(dropPair && args[1].action==='pair') {dropPair=false;throw Error('lost enrollment reply');}
           if(beforeReply && response.success) await beforeReply();
           if(loseReply && args[1].input?.type==='order.settle' && response.success) {loseReply=false;throw Error('original response lost');}
           return response;
@@ -161,7 +169,20 @@ if (process.argv[2]==='satellite') {
     const {host,status,identity}=await start(0);
     const code=host.invite({...status,urls:['https://127.0.0.1:'+status.port]},identity.cert,'3');
     client=spawn();
-    assert.deepEqual(await call('pair',branch,code),{ok:true,hasLease:false});
+    if(dropPair) {
+      assert.deepEqual(await call('pair',branch,code),{ok:false,hasLease:false});
+      assert.ok(host.paired());
+      client.kill();
+      client=spawn();
+      assert.equal((await call('admission',{...scope,action:'order.hold',business_date:day,pra_reporting_enabled:true})).ready,false);
+      online=false;
+      assert.deepEqual(await call('recover',branch),{ok:false,hasLease:false});
+      assert.equal(checks,0);
+      online=true;
+      assert.deepEqual(await call('recover',branch),{ok:true,hasLease:false});
+      assert.equal(checks,1);
+    } else assert.deepEqual(await call('pair',branch,code),{ok:true,hasLease:false});
+    assert.equal(redemptions,1);
     online=false;
     const api={command:data=>call('command',data),admission:data=>call('admission',data)};
     const request = { ...scope,action:'order.hold',business_date:day,pra_reporting_enabled:true };

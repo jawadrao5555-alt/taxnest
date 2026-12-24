@@ -46,9 +46,16 @@ function cashierClient({storage, current, heartbeat, capture}) {
         if(!await validate(session,origin,saved) && start===epoch) clear();
         return;
       }
-      const record=await lan.pair(saved.link,session,origin,config);
+      if ((saved.pending?.link || saved.link)?.until<=Date.now()) {clear();return;}
+      const pending=saved.pending || await lan.prepare(saved.link,session,origin,config);
       const cookies=await session.cookies.get({url:origin+'/pos/invoice/create'});
-      record.binding=binding(config,origin,cookies,Date.now(),record.sessionBinding);
+      const proof=binding(config,origin,cookies,Date.now(),pending.result.desktop_resume);
+      if (!proof || start!==epoch || (saved.pending && saved.binding!==proof)) return;
+      // Keep the short-lived envelope OS-protected before the host can
+      // commit. No admission is possible with this pending record.
+      storage.save(slot,{pending,binding:proof});
+      const record=await lan.redeem(pending,config);
+      record.binding=proof;
       record.heartbeat=heartbeat();
       if (!record.binding || start!==epoch || !await validate(session,origin,record) || start!==epoch) return;
       storage.save(slot,record);

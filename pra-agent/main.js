@@ -1226,7 +1226,10 @@ function openPos(slotNumber = 1) {
         if (/\/pos\/(login|logout)(?:[/?#]|$)/.test(String(url))) {
           clearTrustedPosScope();
           if(getPosSettings().cashierClient && store.get('cashierLanClient')) {
-            try { if (cashierVault.read('cashierLanClient')?.key) satellite.clear(); } catch (_) {satellite.clear();}
+            try {
+              const client=cashierVault.read('cashierLanClient');
+              if (client?.key || client?.pending) satellite.clear();
+            } catch (_) {satellite.clear();}
           } else cashierHost.revoke();
         }
       });

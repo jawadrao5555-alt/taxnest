@@ -1481,9 +1481,9 @@ class FbrPosStockController extends Controller
                 $r->margin = ($r->profit !== null && $r->costed_sale_value > 0)
                     ? round($r->profit / $r->costed_sale_value * 100, 1) : null;
                 return $r;
-            })
-            ->filter(fn ($r) => abs($r->qty) > 0.0001 || abs($r->sale_value) > 0.009)
-            ->values();
+            });
+        // Retain offsetting sales and returns in detail and totals. Zero net
+        // quantity and revenue tell us nothing about cost coverage or profit.
 
         // Header-level reductions (bill discounts + loyalty point redemptions)
         // reduce what was actually collected — net profit subtracts their

@@ -284,27 +284,18 @@ class MISController extends Controller
 
         if ($type === 'monthly') {
             $statusLabel = $status !== 'all' ? ' (' . ucfirst($status) . ')' : '';
-            $reportTitle = 'Monthly Invoice Report' . $statusLabel . ' - ' . now()->format('F Y');
-            $query = Invoice::where('company_id', $companyId)
-                ->whereMonth('created_at', now()->month)
-                ->whereYear('created_at', now()->year);
-
-            if ($status !== 'all') {
-                $dbStatus = $this->resolveDbStatus($status);
-                $query->where('status', $dbStatus);
-            }
-
-            $invoices = $query->orderBy('created_at')->get();
-
-            $partyGroups = null;
-            if ($viewType === 'partywise') {
-                $partyGroups = $invoices->groupBy('buyer_name');
-            }
-
+            $request->validate([
+                'view' => ['sometimes', 'in:whole,partywise'],
+                'status' => ['sometimes', 'in:production,draft,all'],
+            ]);
+            [$month, $invoices, $totals, $printPart] = $this->monthlyInvoicePart($request, $companyId, $status, $viewType);
+            $reportTitle = 'Monthly Invoice Report' . $statusLabel . ' - ' . $month->format('F Y');
+            $partyGroups = $viewType === 'partywise' ? $invoices->groupBy('buyer_name') : null;
             $statusSuffix = $status !== 'all' ? '_' . $status : '';
-            $pdf = Pdf::loadView('reports.mis-pdf', compact('company', 'title', 'reportTitle', 'type', 'invoices', 'viewType', 'partyGroups'));
+            $suffix = $printPart ? '_part_'.$printPart['number'] : '';
+            $pdf = Pdf::loadView('reports.mis-pdf', compact('company', 'title', 'reportTitle', 'type', 'invoices', 'viewType', 'partyGroups', 'totals', 'printPart'));
             $pdf->setPaper('a4', 'landscape');
-            return $pdf->download('MIS_Monthly' . $statusSuffix . '_' . now()->format('Y-m') . '_' . $viewType . '.pdf');
+            return $pdf->download('MIS_Monthly' . $statusSuffix . '_' . $month->format('Y-m') . '_' . $viewType . $suffix . '.pdf');
 
         } elseif ($type === 'tax') {
             $reportTitle = 'Tax Collection Summary (Last 6 Months)';
@@ -360,5 +351,59 @@ class MISController extends Controller
         }
 
         return back()->with('error', 'Invalid export type.');
+    }
+
+    private function monthlyInvoicePart(Request $request, int $companyId, string $status, string $view): array
+    {
+        $actor = $request->user();
+        abort_unless($actor && $actor->is_active && (int) $actor->company_id === $companyId, 403);
+
+        $scope = hash('sha256', json_encode([$companyId, $actor->id, $actor->role, $status, $view], JSON_THROW_ON_ERROR));
+        $continued = $request->hasAny(['part', 'month', 'ceiling', 'snapshot', 'scope', 'signature']);
+        if ($continued) {
+            abort_unless($request->hasValidSignature() && $request->query('scope') === $scope, 403);
+            $request->validate([
+                'part' => ['required', 'integer', 'min:2'],
+                'month' => ['required', 'date_format:Y-m-d'],
+                'ceiling' => ['required', 'integer', 'min:1'],
+                'snapshot' => ['required', 'string', 'size:64'],
+            ]);
+        }
+        $month = $continued ? Carbon::parse($request->query('month'))->startOfMonth() : now()->startOfMonth();
+        $query = Invoice::where('company_id', $companyId)
+            ->where('created_at', '>=', $month)->where('created_at', '<', $month->copy()->addMonth());
+        if ($status !== 'all') {
+            $query->where('status', $this->resolveDbStatus($status));
+        }
+        if ($continued) {
+            $query->where('id', '<=', $request->integer('ceiling'));
+        }
+
+        return \App\Services\PosFinancialHistory::consistentReportRead(function () use ($query, $month, $request, $status, $view, $scope, $continued) {
+            $limit = 100;
+            $number = $request->integer('part', 1);
+            $offset = ($number - 1) * $limit;
+            $totals = (clone $query)->toBase()->selectRaw('COUNT(*) AS invoices, MAX(id) AS ceiling, MAX(updated_at) AS last_edit,
+                COALESCE(SUM(COALESCE(total_value_excluding_st, total_amount - total_sales_tax)), 0) AS subtotal,
+                COALESCE(SUM(total_sales_tax), 0) AS sales_tax, COALESCE(SUM(wht_amount), 0) AS wht,
+                COALESCE(SUM(total_amount), 0) AS billed')->first();
+            $snapshot = hash('sha256', json_encode([$scope, $totals], JSON_THROW_ON_ERROR));
+            if ($continued) {
+                abort_unless(hash_equals($snapshot, $request->query('snapshot')), 409,
+                    'Invoice scope or totals changed. Restart the monthly report.');
+            }
+            if ($view === 'partywise' && $totals->invoices > $limit) {
+                $query->orderByRaw("COALESCE(buyer_name, '') ASC");
+            }
+            $rows = $query->orderBy('created_at')->orderBy('id')->offset($offset)->limit($limit)->get();
+            $last = $offset + $rows->count();
+            $next = $last < $totals->invoices ? \Illuminate\Support\Facades\URL::temporarySignedRoute('mis.pdf', now()->addMinutes(30), [
+                'type' => 'monthly', 'status' => $status, 'view' => $view, 'month' => $month->toDateString(),
+                'scope' => $scope, 'ceiling' => $totals->ceiling, 'part' => $number + 1, 'snapshot' => $snapshot,
+            ]) : null;
+            $part = $totals->invoices > $limit ? ['number' => $number, 'first' => $offset + 1, 'last' => $last, 'next' => $next] : null;
+
+            return [$month, $rows, $totals, $part];
+        });
     }
 }

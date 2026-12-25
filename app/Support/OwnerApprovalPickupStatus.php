@@ -15,7 +15,7 @@ use Illuminate\Support\Collection;
  */
 final class OwnerApprovalPickupStatus
 {
-    public const WAITING_STATUSES = ['approved', 'dispatching'];
+    public const WAITING_STATUSES = ['approved', 'dispatching', 'v2_retry', 'v2_dispatching'];
 
     public static function delayWarnMinutes(): int
     {
@@ -70,14 +70,14 @@ final class OwnerApprovalPickupStatus
                 'tone' => 'amber',
                 'message' => 'Enter your current admin password once. Do not start any GitHub workflow yourself.',
             ],
-            'approved' => [
+            'approved', 'v2_retry' => [
                 'label' => $recoveryNeeded ? 'Pickup delayed' : 'Queued for automatic pickup',
                 'tone' => $recoveryNeeded ? 'amber' : 'cyan',
                 'message' => $recoveryNeeded
                     ? 'The poller heartbeat is stale. Do not approve again. Use GitHub Actions → Approval Relay Dispatch → Run workflow.'
                     : 'Waiting for the next GitHub scheduled Approval Relay. Do not approve again.',
             ],
-            'dispatching' => [
+            'dispatching', 'v2_dispatching' => [
                 'label' => $leaseExpired ? 'Stale lease — next poller will retry' : 'Relay leased',
                 'tone' => $leaseExpired || $recoveryNeeded ? 'amber' : 'cyan',
                 'message' => $leaseExpired

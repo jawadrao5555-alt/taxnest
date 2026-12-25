@@ -3380,6 +3380,11 @@ Route::prefix('admin/deployment-approval')->middleware(['admin.auth'])->group(fu
         ->middleware(['signed', 'throttle:10,1'])->name('saas.admin.deployment-approval.review');
     Route::post('/{requestId}/approve', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'approve'])->name('saas.admin.deployment-approval.approve');
 });
+Route::prefix('api/deployment-approval/v2')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
+    Route::post('/dispatch-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'recoveryDispatch']);
+    Route::post('/dispatch-queued', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'dispatchQueued']);
+    Route::post('/approval-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'recoveryClaim']);
+});
 Route::prefix('api/deployment-approval/v1')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
     Route::post('/dispatch-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'dispatchClaims']);
     Route::post('/approval-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'claim']);

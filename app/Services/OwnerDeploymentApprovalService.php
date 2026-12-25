@@ -88,7 +88,7 @@ class OwnerDeploymentApprovalService
             ->where('repository', self::REPOSITORY)
             ->where('pull_request_number', $number)
             ->where('head_sha', $sha)
-            ->whereIn('status', ['pending', 'approved', 'dispatching', 'claimed', 'merged', 'deploy_registered', 'deploying'])
+            ->whereIn('status', ['pending', 'approved', 'dispatching', 'v2_retry', 'v2_dispatching', 'claimed', 'merged', 'deploy_registered', 'deploying'])
             ->where('expires_at', '>', now())
             ->latest()
             ->first();
@@ -136,7 +136,17 @@ class OwnerDeploymentApprovalService
         return $row;
     }
 
-    public function requestMergedRelease(int $number, string $mergeSha, int $adminId): OwnerDeploymentApprovalRequest
+    // Only the password-confirmed Release History action enters this path.
+    // The runner uses approve() even when create() discovers a previous merge.
+    public function approveHistoryRecovery(int $number, string $mergeSha): OwnerDeploymentApprovalRequest
+    {
+        $actor = AdminUser::requireSuperAdministrator();
+        $row = $this->requestMergedRelease($number, $mergeSha, $actor->id);
+
+        return $this->recordApproval($row, $actor->id, strtolower($mergeSha));
+    }
+
+    private function requestMergedRelease(int $number, string $mergeSha, int $adminId): OwnerDeploymentApprovalRequest
     {
         $mergeSha = strtolower($mergeSha);
         if (!preg_match('/^[a-f0-9]{40}$/', $mergeSha)) {
@@ -161,7 +171,7 @@ class OwnerDeploymentApprovalService
                     $query->where('status', 'succeeded')
                         ->orWhereIn('status', ['deploy_registered', 'deploying'])
                         ->orWhere(fn ($active) => $active
-                            ->whereIn('status', ['pending', 'approved', 'dispatching', 'claimed', 'merged'])
+                            ->whereIn('status', ['pending', 'approved', 'dispatching', 'v2_retry', 'v2_dispatching', 'claimed', 'merged'])
                             ->where('expires_at', '>', now()));
                 })
                 ->exists();
@@ -193,13 +203,25 @@ class OwnerDeploymentApprovalService
 
     public function approve(OwnerDeploymentApprovalRequest $row, int $adminId): OwnerDeploymentApprovalRequest
     {
+        return $this->recordApproval($row, $adminId, null);
+    }
+
+    private function recordApproval(OwnerDeploymentApprovalRequest $row, int $adminId, ?string $ownerRecoverySha): OwnerDeploymentApprovalRequest
+    {
         $this->validatePullRequest($row->pull_request_number, $row->head_sha, $row->merge_sha);
 
-        $row = DB::transaction(function () use ($row, $adminId) {
+        $row = DB::transaction(function () use ($row, $adminId, $ownerRecoverySha) {
             $locked = OwnerDeploymentApprovalRequest::lockForUpdate()->findOrFail($row->request_id);
 
             if (!$locked->isUnexpired()) {
                 throw new \InvalidArgumentException('This approval request has expired.');
+            }
+            if ($ownerRecoverySha !== null && ($locked->status !== 'pending'
+                || (int) $locked->requested_admin_id !== $adminId
+                || $locked->merge_sha !== $ownerRecoverySha
+                || $locked->head_sha !== $row->head_sha
+                || $locked->pull_request_number !== $row->pull_request_number)) {
+                throw new \InvalidArgumentException('Release History approval changed. Reconcile the original request.');
             }
             if ($locked->status === 'approved') {
                 return $locked;
@@ -208,6 +230,8 @@ class OwnerDeploymentApprovalService
                 throw new \InvalidArgumentException("A {$locked->status} request cannot be approved.");
             }
 
+            // Not mass assignable. Persist the human decision in the same locked write.
+            $locked->owner_recovery_sha = $ownerRecoverySha;
             $locked->update([
                 'status' => 'approved',
                 'approved_admin_id' => $adminId,
@@ -219,6 +243,7 @@ class OwnerDeploymentApprovalService
         });
 
         AdminAuditLog::log($adminId, 'owner_deployment_approved', self::class, null, [
+            'owner_recovery_sha' => $row->owner_recovery_sha,
             'request_id' => $row->request_id,
             'repository' => $row->repository,
             'pull_request_number' => $row->pull_request_number,
@@ -263,16 +288,34 @@ class OwnerDeploymentApprovalService
         return $row;
     }
 
-    public function leaseApprovedRequests(): array
+    // During the server-first window, only Release History recovery of the
+    // signed workflow's exact merged tip may enter v2. The protocol survives
+    // worker failure. Distinct waiting states keep old v1 pollers off v2 work.
+    public function leaseApprovedRequests(?string $recoverySha = null, ?string $legacySha = null): array
     {
-        return DB::transaction(function (): array {
+        return DB::transaction(function () use ($recoverySha, $legacySha): array {
             $now = now();
+            $recovery = $recoverySha !== null;
+            $protocol = $recovery ? 'v2' : 'v1';
+            $status = $recovery ? 'v2_dispatching' : 'dispatching';
             $rows = OwnerDeploymentApprovalRequest::query()
+                ->where(fn ($q) => $q->whereNull('dispatch_protocol')->orWhere('dispatch_protocol', $protocol))
+                ->whereNull('provenance_receipt_hash')
+                ->when($recovery, fn ($q) => $q
+                    ->where('merge_sha', $recoverySha)
+                    ->where('owner_recovery_sha', $recoverySha)
+                    ->whereColumn('requested_admin_id', 'approved_admin_id')
+                    ->whereNotNull('approved_admin_id')->whereNotNull('approved_at')
+                    ->where(fn ($q) => $q->where('dispatch_protocol', 'v2')
+                        ->orWhere(fn ($q) => $q->where('status', 'approved')->whereNull('dispatch_lease_id')
+                            ->whereNull('failure_summary'))))
+                ->when($legacySha !== null, fn ($q) => $q->where(fn ($q) => $q
+                    ->whereNull('merge_sha')->orWhere('merge_sha', $legacySha)))
                 ->where('expires_at', '>', $now->copy()->addMinutes((int) config('deployment_approval.handoff_min_remaining_minutes', 5)))
-                ->where(function ($query) use ($now) {
-                    $query->where('status', 'approved')
-                        ->orWhere(function ($retry) use ($now) {
-                            $retry->where('status', 'dispatching')
+                ->where(function ($query) use ($now, $status, $recovery) {
+                    $query->whereIn('status', $recovery ? ['approved', 'v2_retry'] : ['approved'])
+                        ->orWhere(function ($retry) use ($now, $status) {
+                            $retry->where('status', $status)
                                 ->where('dispatch_lease_expires_at', '<=', $now);
                         });
                 })
@@ -281,9 +324,10 @@ class OwnerDeploymentApprovalService
                 ->limit(10)
                 ->get();
 
-            return $rows->map(function (OwnerDeploymentApprovalRequest $row): array {
+            return $rows->map(function (OwnerDeploymentApprovalRequest $row) use ($protocol, $status): array {
                 $row->update([
-                    'status' => 'dispatching',
+                    'status' => $status,
+                    'dispatch_protocol' => $protocol,
                     'dispatch_lease_id' => (string) Str::uuid(),
                     'dispatch_lease_expires_at' => now()->addMinutes(
                         (int) config('deployment_approval.dispatch_lease_minutes', 10)
@@ -292,6 +336,7 @@ class OwnerDeploymentApprovalService
 
                 return [
                     'approval_request_id' => $row->request_id,
+                    'dispatch_lease_id' => $row->dispatch_lease_id,
                     'pull_number' => $row->pull_request_number,
                     'expected_head_sha' => $row->head_sha,
                 ];
@@ -299,43 +344,53 @@ class OwnerDeploymentApprovalService
         });
     }
 
-    public function claimForMerge(array $input, array $claims = []): array
+    // Relay acknowledges only a successful workflow dispatch. The queue deadline
+    // is fixed by the original approval. Duplicate ACKs cannot slide it forward.
+    public function acknowledgeDispatch(array $input, array $claims): void
+    {
+        DB::transaction(function () use ($input, $claims): void {
+            $row = OwnerDeploymentApprovalRequest::lockForUpdate()->findOrFail($input['approval_request_id']);
+            $this->assertClaimable($row, $input, $claims, true);
+            $deadline = $row->expires_at->copy()->subMinutes((int) config('deployment_approval.handoff_min_remaining_minutes', 5));
+            if (!$row->dispatch_lease_expires_at->equalTo($deadline)) {
+                $row->update(['dispatch_lease_expires_at' => $deadline]);
+            }
+        });
+    }
+
+    private function assertClaimable(OwnerDeploymentApprovalRequest $row, array $input, array $claims, bool $recovery): void
+    {
+        abort_unless($input['repository'] === $row->repository
+            && (int) $input['pull_number'] === $row->pull_request_number
+            && hash_equals(strtolower($row->head_sha), strtolower($input['expected_head_sha'])), 409, 'binding_mismatch');
+        abort_unless($row->dispatch_protocol === ($recovery ? 'v2' : 'v1'), 409, 'stale_dispatch');
+        if ($recovery) {
+            abort_unless($row->approved_admin_id && $row->approved_at && $row->merge_sha
+                && (int) $row->requested_admin_id === (int) $row->approved_admin_id
+                && $row->owner_recovery_sha === $row->merge_sha
+                && hash_equals($row->merge_sha, (string) ($claims['workflow_sha'] ?? '')), 409, 'binding_mismatch');
+        }
+        abort_unless($row->status === ($recovery ? 'v2_dispatching' : 'dispatching') && !$row->provenance_receipt_hash, 409, 'not_dispatching');
+        $now = now();
+        abort_unless($row->expires_at?->greaterThan($now), 409, 'approval_expired');
+        abort_unless($row->expires_at->greaterThan($now->copy()->addMinutes(
+            (int) config('deployment_approval.handoff_min_remaining_minutes', 5)
+        )), 409, 'handoff_window_closed');
+        abort_unless($row->dispatch_lease_id && hash_equals($row->dispatch_lease_id, (string) ($input['dispatch_lease_id'] ?? '')),
+            409, 'stale_dispatch');
+        abort_unless($row->dispatch_lease_expires_at?->greaterThan($now), 409, 'dispatch_expired');
+    }
+
+    public function claimForMerge(array $input, array $claims = [], bool $recovery = false): array
     {
         $row = OwnerDeploymentApprovalRequest::findOrFail($input['approval_request_id']);
-
-        if (
-            $input['repository'] !== $row->repository
-            || (int) $input['pull_number'] !== $row->pull_request_number
-            || !hash_equals(strtolower($row->head_sha), strtolower($input['expected_head_sha']))
-        ) {
-            abort(409, 'Approval binding mismatch.');
-        }
-
-        // Reject a stale lease before consuming GitHub quota. The locked
-        // check below remains authoritative if state changes during validation.
-        abort_unless(
-            $row->status === 'dispatching'
-            && $row->expires_at->greaterThan(now()->addMinutes((int) config('deployment_approval.handoff_min_remaining_minutes', 5)))
-            && $row->dispatch_lease_expires_at?->isFuture()
-            && !$row->provenance_receipt_hash,
-            409,
-            'Approval request is not claimable. Refresh the approval status; expired approvals need a new owner decision.'
-        );
-
+        $this->assertClaimable($row, $input, $claims, $recovery);
         $this->validatePullRequest($row->pull_request_number, $row->head_sha, $row->merge_sha);
         $receipt = bin2hex(random_bytes(32));
 
-        DB::transaction(function () use ($row, $receipt, $claims): void {
+        DB::transaction(function () use ($row, $receipt, $claims, $input, $recovery): void {
             $locked = OwnerDeploymentApprovalRequest::lockForUpdate()->findOrFail($row->request_id);
-
-            abort_unless(
-                $locked->status === 'dispatching'
-                && $locked->expires_at->greaterThan(now()->addMinutes((int) config('deployment_approval.handoff_min_remaining_minutes', 5)))
-                && $locked->dispatch_lease_expires_at?->isFuture()
-                && !$locked->provenance_receipt_hash,
-                409,
-                'Approval request is not claimable.'
-            );
+            $this->assertClaimable($locked, $input, $claims, $recovery);
 
             $locked->update([
                 'status' => 'claimed',
@@ -407,7 +462,7 @@ class OwnerDeploymentApprovalService
             $recoverable = $row->isUnexpired() && $recovery['recoverable'];
 
             $row->update([
-                'status' => $recoverable ? 'approved' : 'failed',
+                'status' => $recoverable ? ($row->dispatch_protocol === 'v2' ? 'v2_retry' : 'approved') : 'failed',
                 'dispatch_lease_id' => null,
                 'dispatch_lease_expires_at' => null,
                 'claimed_at' => null,

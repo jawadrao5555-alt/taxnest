@@ -484,11 +484,91 @@ const assert = (cond, msg) => { if (!cond) { console.error('FAIL: ' + msg); proc
     assert(fetchCalls[1].headers['If-None-Match'] === '"waiter-etag-1"', 'next poll must send If-None-Match');
     assert(app.tables === liveTables, '304 must preserve the existing table data');
 
+    // Exercise the real paired Android adapter with a synthetic read-only counter.
+    __WAITER_BRIDGE__
+    let mode = 'local', cloudReads = 0, snapshots = 0, writes = 0;
+    app._waiterUserId = 19;
+    app._counterScope = {company_id:41, branch_id:7, user_id:19};
+    window.TaxNestLocalCore = {
+        query(raw) {
+            const query = JSON.parse(raw);
+            if (query.query === 'counter-scope') {
+                assert(query.company_id === 41 && query.branch_id === 7 && query.user_id === 19, 'wrong waiter scope');
+                if (mode === 'cloud') return JSON.stringify({ok:false,error:'Local Core is not paired'});
+                return JSON.stringify({ok:true,result:{ready:mode === 'local'}});
+            }
+            snapshots++;
+            const hold = {status:'open', held_at_ms:1, table_id:88, held_by_user_id:19, lines:[]};
+            return JSON.stringify({ok:true,result:{
+                catalog:{tables:[{id:88,table_number:'9'},{id:89,table_number:'10'}]},
+                orders:{original:hold, other:{...hold,table_id:89,held_by_user_id:24}},
+            }});
+        },
+        command() { writes++; },
+    };
+    app._fetchWithTimeout = async (url, opts) => {
+        if (opts.method === 'POST') writes++;
+        cloudReads++;
+        return {ok:true, status:200, headers:new Map(), json:async()=>liveTables};
+    };
+    app.openMyOrders();
+    assert(!app.myOrdersLoading && app.myOrdersLocal && app.myOrders.length === 1 &&
+        app.myOrders[0].id === 'original', 'local My Orders must finish and show only this waiter');
+    await app.openTables();
+    assert(!app.tablesLoading && app.tablesLocal && app.tables[0].status === 'occupied' &&
+        app._tableEtag === null && cloudReads === 0, 'paired picker must read the journal');
+    document.hidden = false;
+    app.loadKotAttention = () => {};
+    await app.refreshLiveLists();
+    assert(app.tablesLocal && cloudReads === 0, 'WAN reconnect cannot replace the paired board');
+
+    app.showToast = () => {};
+    await app.startShift({id:11,table_id:88});
+    assert(!app.shiftTablesLoading && !app.shiftFor && cloudReads === 0, 'paired shift cannot select a cloud destination');
+    app.shiftFor = {id:11,table_id:88};
+    await app.doShift({id:89});
+    assert(!app.shiftFor && writes === 0, 'pairing after the shift picker opened must prevent a cloud write');
+
+    mode = 'blocked';
+    const before = snapshots;
+    app.openMyOrders();
+    await app.retryTables();
+    assert(!app.myOrdersLoading && app.myOrdersError && app.tablesError && snapshots === before &&
+        cloudReads === 0, 'blocked scope must expose retry without reading either list');
+    assert(!app.tables.length && !app.myOrders.length, 'blocked counter cannot leave selectable records');
+    mode = 'local';
+    app.retryMyOrders();
+    await app.retryTables();
+    assert(!app.myOrdersError && !app.tablesError && app.myOrdersLocal && app.tablesLocal, 'paired retry');
+
+    // Unpaired cloud responses must lose to pairing even while parsing JSON.
+    mode = 'cloud';
+    let finishOrders, finishTables;
+    app._fetchWithTimeout = async url => ({ok:true,status:200,headers:new Map([['ETag','obsolete']]),
+        json:()=>new Promise(resolve=>{ if (url.endsWith('orders')) finishOrders=resolve; else finishTables=resolve; })});
+    const ordersRead = app.loadMyOrders(), tablesRead = app.reloadTablesQuiet();
+    await Promise.resolve();
+    mode = 'local';
+    finishOrders([]);
+    finishTables(liveTables);
+    await Promise.all([ordersRead, tablesRead]);
+    assert(app.myOrdersLocal && app.myOrders[0].id === 'original' &&
+        app.tablesLocal && app.tables[0].status === 'occupied' && app._tableEtag === null, 'late cloud overwrite');
+    mode = 'cloud';
+    app._fetchWithTimeout = async (url, opts) => {
+        assert(!opts.headers['If-None-Match'], 'counter data has no valid cloud validator');
+        return {ok:true,status:200,headers:new Map([['ETag','current']]),json:async()=>liveTables};
+    };
+    await app.refreshLiveLists();
+    assert(!app.myOrdersLocal && !app.tablesLocal && app._tableEtag === 'current', 'explicitly unpaired cloud recovery');
+    assert(writes === 0, 'list refresh must never dispatch a command');
+
     console.log('ALL_OK');
 })().catch((e) => { console.error('FAIL: ' + (e && e.stack || e)); process.exit(1); });
 JS;
 
         $script = str_replace('__WAITER_APP__', $js, $harness);
+        $script = str_replace('__WAITER_BRIDGE__', file_get_contents(public_path('js/waiter-local-core.js')), $script);
         $tmp = tempnam(sys_get_temp_dir(), 'waiterapp_') . '.js';
         file_put_contents($tmp, $script);
         try {

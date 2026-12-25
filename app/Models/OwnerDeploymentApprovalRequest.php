@@ -22,6 +22,7 @@ class OwnerDeploymentApprovalRequest extends Model
         'approved_at',
         'expires_at',
         'dispatch_lease_id',
+        'dispatch_protocol',
         'dispatch_lease_expires_at',
         'claimed_at',
         'provenance_receipt_hash',

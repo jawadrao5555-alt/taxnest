@@ -225,4 +225,53 @@ class LiveOpsAuthorizationTest extends LiveOpsTestCase
         $this->assertStringNotContainsString('BETA-ONLY-SECRET-ERROR', $json);
         $this->assertStringNotContainsString('7777', $json);
     }
+
+    public function test_retained_report_is_original_redacted_read_only_and_super_admin_only(): void
+    {
+        $company=$this->makeCompany('Earlier kitchen');
+        $admin=$this->makeAdmin('retained@example.invalid','super_admin');
+        $saved=app(LiveOpsDiagnosticsService::class)->run('COMPANY_HEALTH',[
+            'company_id'=>$company,'requester'=>'operator','admin_id'=>$admin->id,
+        ]);
+        $reports=fn()=>DB::table('live_ops_diagnostic_reports');
+        $row=$reports()->where('report_id',$saved['report_id'])->sole();
+        DB::table('companies')->where('id',$company)->update(['name'=>'Current kitchen']);
+        $url=route('saas.admin.live-ops.retained',$row->id);
+        $this->get($url)->assertRedirect('/admin/login');
+        $this->actingAs($this->makeAdmin('limited@example.invalid','support'),'admin');
+        $this->get($url)->assertForbidden();
+        $this->get($url.'?download=1')->assertForbidden();
+        $this->actingAs($admin,'admin');
+        $this->get('/admin/live-ops/reports/999999')->assertNotFound();
+        $this->get('/admin/live-ops')->assertOk()->assertSee($url);
+        $before=$reports()->count();
+        $audit=DB::table('live_ops_audit_events')->count();
+        $this->get($url)->assertOk()->assertSee('Earlier kitchen')->assertDontSee('Current kitchen');
+        $download=$this->get($url.'?download=1&company_id=999')->assertOk()
+            ->assertDownload("diagnostic-{$row->id}.json")
+            ->assertJsonPath('stored_payload_comparison','matches')
+            ->assertJsonPath('stored_artifact_sha256',$saved['artifact_digest'])
+            ->assertJsonPath('scope.company_id',$company)
+            ->assertJsonPath('scope.product_types',null)
+            ->assertJsonPath('data.company.name','Earlier kitchen');
+        self::assertSame(hash('sha256',$download->getContent()),$download->headers->get('X-Export-SHA256'));
+        self::assertEquals($row,$reports()->where('id',$row->id)->sole());
+        self::assertSame($before,$reports()->count());
+        self::assertSame($audit,DB::table('live_ops_audit_events')->count());
+        self::assertSame('Current kitchen',DB::table('companies')->where('id',$company)->value('name'));
+        $reports()->where('id',$row->id)->update(['payload'=>json_encode([
+            'job_coverage'=>['truncated'=>true,'omitted'=>8],'api_key'=>'fictional-key',
+            'note'=>'<script>alert(123)</script> Bearer synthetic-token',
+        ])]);
+        $this->get($url)->assertOk()->assertSee('mismatch')->assertDontSee('<script>alert(123)',false)
+            ->assertDontSee('fictional-key')->assertDontSee('synthetic-token');
+        $this->get($url.'?download=1')->assertOk()->assertJsonPath('coverage.omitted',8)
+            ->assertJsonPath('stored_payload_comparison','mismatch')->assertJsonPath('data.api_key','[REDACTED]')
+            ->assertDontSee('synthetic-token');
+        $reports()->where('id',$row->id)->update(['payload'=>null,'date_from'=>null]);
+        $this->get($url.'?download=1')->assertJsonPath('stored_payload_comparison','unverifiable')
+            ->assertJsonPath('scope.date_from',null)->assertJsonPath('coverage',null);
+        $reports()->where('id',$row->id)->update(['payload'=>json_encode([str_repeat('x',1048577)])]);
+        $this->get($url.'?download=1')->assertStatus(413);
+    }
 }

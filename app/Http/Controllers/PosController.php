@@ -14331,14 +14331,15 @@ class PosController extends Controller
         $ppSettings = \App\Http\Controllers\PublicProfileController::settingsFor($company);
         $ppUrl = \App\Http\Controllers\PublicProfileController::publicUrlFor($company);
         $ppQr = $ppUrl ? \App\Support\QrImage::dataUri($ppUrl) : null;
-        $ppSelectedIds = \App\Models\PosMenuItem::where('company_id', $company->id)
-            ->orderBy('sort_order')->pluck('pos_product_id')->map(fn ($v) => (int) $v)->all();
+        $pins = \App\Models\PosMenuItem::where('company_id', $company->id)
+            ->orderBy('sort_order')->orderBy('id')->get();
         $ppProducts = \App\Models\PosProduct::where('company_id', $company->id)
             ->where('is_active', true)
             ->orderBy('category')->orderBy('name')
             ->get(['id', 'name', 'category', 'price']);
 
-        return view('pos.business-profile', compact('company', 'ppSettings', 'ppUrl', 'ppQr', 'ppSelectedIds', 'ppProducts'));
+        return view('pos.business-profile', compact('company', 'ppSettings', 'ppUrl', 'ppQr', 'ppProducts')
+            + PublicProfileController::menuSelection($company->id, $pins, $ppProducts->pluck('id')));
     }
 
     public function userProfile(Request $request)

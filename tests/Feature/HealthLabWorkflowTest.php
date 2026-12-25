@@ -1236,6 +1236,14 @@ class HealthLabWorkflowTest extends TestCase
             'expected_revision' => 0,
             'expected_version' => 0,
         ];
+        // A retained verification timestamp cannot substitute for the source item's specimen.
+        $sourceSample = $items['A']->specimens()->sole();
+        $sourceResult = DB::table('health_lab_results')->where('id', $items['A']->results()->sole()->id);
+        $sourceResult->update(['health_lab_specimen_id' => $items['102']->specimens()->sole()->id]);
+        $this->postJson($formulaRoute, $calculation)->assertUnprocessable()->assertJsonValidationErrors('formula');
+        $this->assertFalse($formulaItem->results()->exists());
+        $sourceResult->update(['health_lab_specimen_id' => $sourceSample->id]);
+
         $this->post($formulaRoute, $calculation)->assertRedirect();
         $formula = $formulaItem->results()->sole();
         $this->assertSame('7.00', $formula->value);
@@ -1250,6 +1258,15 @@ class HealthLabWorkflowTest extends TestCase
         ]))->assertRedirect();
         $this->assertSame(1, $formulaItem->results()->count());
         $this->assertSame(1, $formula->fresh()->version);
+
+        // Recheck the inputs at independent verification, even when the frozen value is unchanged.
+        $retainedSample = DB::table('health_lab_specimens')->where('id', $sourceSample->id);
+        $retainedSample->update(['transport_sent_at' => now()]);
+        $this->actingAs($verifier, 'health')->postJson(route('health.lab.orders.verify', [$order, $formulaItem]), [
+            'result_id' => $formula->id, 'result_version' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors('formula');
+        $this->assertNull($formula->fresh()->verified_at);
+        $retainedSample->update(['transport_received_at' => now()]);
 
         $this->actingAs($verifier, 'health')->post(route('health.lab.orders.verify', [$order, $formulaItem]), [
             'result_id' => $formula->id, 'result_version' => 1,

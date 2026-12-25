@@ -1770,6 +1770,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
 
     // Live Ops console (NestPOS PRA diagnostics + owner-approved remediation)
     Route::get('/live-ops', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'index'])->name('saas.admin.live-ops');
+    Route::get('/live-ops/reports/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'retainedReport'])
+        ->whereNumber('id')->name('saas.admin.live-ops.retained');
     Route::post('/live-ops/diagnose', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'diagnose'])->name('saas.admin.live-ops.diagnose');
     Route::get('/live-ops/company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'showCompany'])->name('saas.admin.live-ops.company');
     Route::get('/live-ops/product-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'productCompany'])

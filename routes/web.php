@@ -1770,6 +1770,8 @@ Route::prefix('admin')->middleware(['admin.auth'])->group(function () {
 
     // Live Ops console (NestPOS PRA diagnostics + owner-approved remediation)
     Route::get('/live-ops', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'index'])->name('saas.admin.live-ops');
+    Route::get('/live-ops/reports/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'retainedReport'])
+        ->whereNumber('id')->name('saas.admin.live-ops.retained');
     Route::post('/live-ops/diagnose', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'diagnose'])->name('saas.admin.live-ops.diagnose');
     Route::get('/live-ops/company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'showCompany'])->name('saas.admin.live-ops.company');
     Route::get('/live-ops/product-company/{id}', [\App\Http\Controllers\SaasAdmin\AdminLiveOpsController::class, 'productCompany'])
@@ -3378,7 +3380,6 @@ Route::prefix('admin/deployment-approval')->middleware(['admin.auth'])->group(fu
         ->middleware(['signed', 'throttle:10,1'])->name('saas.admin.deployment-approval.review');
     Route::post('/{requestId}/approve', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'approve'])->name('saas.admin.deployment-approval.approve');
 });
-// A v1 server ignores unknown generation fields. Never offer it a queued claim.
 Route::prefix('api/deployment-approval/v2')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
     Route::post('/dispatch-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'dispatchClaims']);
     Route::post('/dispatch-queued', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'dispatchQueued']);

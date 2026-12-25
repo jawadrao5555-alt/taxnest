@@ -3547,6 +3547,8 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'qr_search_products' => 'Products talash karein',
     'qr_select_all_matching' => 'Matching products sab select karein',
     'qr_clear_matching' => 'Matching products clear karein',
+    'qr_prune_unavailable' => ':count ghair dastiyab ya chhupi entries rahengi. Save par hatane ke liye tick karein.',
+    'qr_retained_limit' => 'Kul 300 entries rakh sakte hain. Ghair dastiyab entries hataein ya kam products chunein.',
     'qr_selection_limit' => 'Zyada se zyada 300 products',
     'public_page' => 'Public Page',
     'public_page_hint' => 'Apne business page ka private QR link lene ke liye ise on karein.',

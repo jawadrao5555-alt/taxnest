@@ -76,14 +76,20 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
 
     private function row(array $extra = []): OwnerDeploymentApprovalRequest
     {
-        if (($extra['status'] ?? '') === 'dispatching') {
-            $extra += ['dispatch_protocol' => 'v1', 'dispatch_lease_id' => (string) \Illuminate\Support\Str::uuid()];
+        if (($extra['status'] ?? null) === 'v2_dispatching') {
+            $extra['dispatch_protocol'] ??= 'v2';
+            $extra['dispatch_lease_id'] ??= (string) \Illuminate\Support\Str::uuid();
+        }
+
+        $admin = $this->admin();
+        if (($extra['status'] ?? 'approved') !== 'pending') {
+            $extra += ['approved_at' => now(), 'approved_admin_id' => $admin->id];
         }
 
         return OwnerDeploymentApprovalRequest::create(array_merge([
             'pull_request_number' => 17, 'head_sha' => self::SHA,
             'repository' => config('deployment_approval.repository'), 'status' => 'approved',
-            'requested_admin_id' => $this->admin()->id, 'expires_at' => now()->addHour(),
+            'requested_admin_id' => $admin->id, 'expires_at' => now()->addHour(),
         ], $extra));
     }
 
@@ -200,6 +206,251 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $this->assertSame('pending', $fresh->status);
     }
 
+    private function mockWorkflowIdentities(): void
+    {
+        $this->mock(GitHubActionsOidcVerifier::class, function ($mock) {
+            $mock->shouldReceive('verify')->andReturnUsing(function ($request, $workflow) {
+                $owner = $request->is('*/approval-claims');
+                $this->assertSame($owner ? 'owner-merge-and-deploy.yml' : 'approval-dispatch.yml', $workflow);
+
+                return ['run_id' => $owner ? 701 : 38, 'run_attempt' => 1, 'workflow_sha' => self::OWNER_SHA];
+            });
+        });
+    }
+
+    public function test_legacy_queue_requests_cannot_consume_or_rotate_a_generation_during_cutover(): void
+    {
+        $this->mockWorkflowIdentities();
+        Http::fake();
+        $row = $this->row(['expires_at' => now()->addMinutes(30)]);
+        $repo = ['repository' => $row->repository];
+        $legacy = '/api/deployment-approval/v1/';
+        $queue = '/api/deployment-approval/v2/';
+        $this->postJson($legacy.'dispatch-claims', $repo)->assertNotFound();
+        $this->assertSame('approved', $row->fresh()->status);
+        $binding = $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
+        $deadline = $row->fresh()->dispatch_lease_expires_at;
+        $this->postJson($legacy.'dispatch-queued', $binding)->assertNotFound();
+        $this->postJson($legacy.'approval-claims', $binding)->assertNotFound();
+        unset($binding['dispatch_lease_id']);
+        $this->postJson($legacy.'approval-claims', $binding)->assertNotFound();
+        $this->postJson($queue.'approval-claims', $binding)->assertUnprocessable()->assertJsonValidationErrors('dispatch_lease_id');
+        $this->assertTrue($row->fresh()->dispatch_lease_expires_at->equalTo($deadline));
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        Http::assertNothingSent();
+    }
+
+    public function test_interrupted_merge_recovers_only_with_fresh_history_approval_and_matching_protocol(): void
+    {
+        $this->freezeSecond();
+        $this->github(true, self::MERGE);
+        $admin = $this->admin();
+        $old = $this->row([
+            'status' => 'failed', 'merge_sha' => self::MERGE, 'expires_at' => now()->subMinute(),
+            'provenance_receipt_hash' => hash('sha256', str_repeat('z', 64)),
+        ]);
+        $this->actingAs($admin, 'admin')->post('/admin/deployment-approval', [
+            'pull_request_number' => 17, 'merge_sha' => self::MERGE, 'password' => 'correct-password',
+        ])->assertRedirect()->assertSessionHas('success');
+        $fresh = OwnerDeploymentApprovalRequest::where('status', 'approved')->sole();
+        $this->assertNotSame($old->request_id, $fresh->request_id);
+        $this->assertSame(self::MERGE, $fresh->merge_sha);
+        $this->mock(GitHubActionsOidcVerifier::class, function ($mock) {
+            $mock->shouldReceive('verify')->andReturnUsing(function ($request, $workflow) {
+                $run = match ($workflow) {
+                    'approval-dispatch.yml' => 38,
+                    'owner-merge-and-deploy.yml' => 701,
+                    'deploy-production.yml' => 999,
+                };
+
+                return ['run_id' => $run, 'run_attempt' => 1, 'workflow_sha' => self::MERGE];
+            });
+        });
+
+        $repo = ['repository' => $fresh->repository];
+        $queue = '/api/deployment-approval/v2/';
+        $callback = '/api/deployment-approval/v1/';
+        $input = $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
+        $this->assertSame($fresh->request_id, $input['approval_request_id']);
+        $this->postJson($queue.'dispatch-queued', $input)->assertOk();
+        $this->travel(142)->seconds();
+        $receipt = $this->postJson($queue.'approval-claims', $input)->assertOk()->json('provenance_receipt');
+        $this->postJson($queue.'approval-claims', $input)->assertConflict();
+        $record = $repo + [
+            'approval_request_id' => $fresh->request_id, 'provenance_receipt' => $receipt, 'merge_sha' => self::MERGE,
+        ];
+        $this->postJson($callback.'merge-complete', ['provenance_receipt' => str_repeat('z', 64)] + $record)->assertConflict();
+        $this->postJson($callback.'merge-complete', $record)->assertOk();
+        $this->postJson($callback.'deploy-run', $record + [
+            'deployment_run_id' => 999, 'deployment_run_attempt' => 1, 'handoff_nonce' => self::NONCE,
+        ])->assertOk();
+        $run = ['approval_request_id' => $fresh->request_id, 'handoff_nonce' => self::NONCE, 'run_id' => 999, 'run_attempt' => 1];
+        $verify = $repo + $run + ['target_sha' => self::MERGE];
+        $this->postJson($callback.'provenance/verify', ['run_attempt' => 2] + $verify)->assertConflict();
+        $this->postJson($callback.'provenance/verify', $verify)->assertOk();
+        $this->postJson($callback.'status', $run + ['outcome' => 'success', 'deployed_sha' => self::MERGE])->assertOk();
+        $this->assertSame('succeeded', $fresh->fresh()->status);
+        $this->assertTrue($fresh->fresh()->expires_at->equalTo($fresh->expires_at));
+        $this->assertSame('failed', $old->fresh()->status);
+        $this->assertTrue($old->fresh()->expires_at->equalTo($old->expires_at));
+    }
+
+    private function delayedRelayPickup(): array
+    {
+        $this->freezeSecond();
+        $this->mockWorkflowIdentities();
+        $this->github();
+        $start = now()->copy();
+        $row = $this->row(['status' => 'pending']);
+        $row = app(OwnerDeploymentApprovalService::class)->approve($row, $row->requested_admin_id);
+        $this->assertTrue($row->approved_at->equalTo($start));
+        $this->assertTrue($row->expires_at->equalTo($start->copy()->addMinutes(30)));
+        $this->travelTo($start->copy()->addSeconds(20 * 60 + 17));
+        $repo = ['repository' => $row->repository];
+        $path = '/api/deployment-approval/v2/';
+        $binding = $this->postJson($path.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
+        $this->postJson($path.'dispatch-queued', $binding)->assertOk();
+        $this->travelTo($start->copy()->addSeconds(24 * 60 + 58));
+        $this->postJson($path.'dispatch-queued', $binding)->assertOk();
+        $this->postJson($path.'dispatch-claims', $repo)->assertJsonPath('claims', []);
+        $this->assertSame($binding['dispatch_lease_id'], $row->fresh()->dispatch_lease_id);
+        $this->assertTrue($row->fresh()->dispatch_lease_expires_at->equalTo($start->copy()->addMinutes(25)));
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+
+        return [$start, $row, $binding, $path];
+    }
+
+    public function test_owner_to_relay_20m17s_then_worker_14m06s_cannot_use_expired_approval(): void
+    {
+        [$start, $row, $binding, $path] = $this->delayedRelayPickup();
+        $this->travelTo($start->copy()->addSeconds(34 * 60 + 23));
+        $this->postJson($path.'approval-claims', $binding)->assertConflict()->assertExactJson(['code' => 'approval_expired']);
+        $this->postJson($path.'dispatch-queued', $binding)->assertConflict();
+        $this->postJson($path.'dispatch-claims', ['repository' => $row->repository])->assertJsonPath('claims', []);
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        $this->assertNull($row->fresh()->claimed_at);
+        $this->assertNull($row->fresh()->merge_sha);
+    }
+
+    public function test_delayed_pickup_still_allows_exactly_one_claim_at_24m59s(): void
+    {
+        [$start, $row, $binding, $path] = $this->delayedRelayPickup();
+        $this->travelTo($start->copy()->addSeconds(24 * 60 + 59));
+        $this->postJson($path.'approval-claims', $binding)->assertOk();
+        $this->postJson($path.'approval-claims', $binding)->assertConflict()->assertExactJson(['code' => 'not_dispatching']);
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+    }
+
+    public function test_old_worker_without_generation_is_refused_and_unacknowledged_queue_drains(): void
+    {
+        $this->freezeSecond();
+        $this->mockWorkflowIdentities();
+        Http::fake();
+        $row = $this->row(['expires_at' => now()->addMinutes(30)]);
+        $repo = ['repository' => $row->repository];
+        $path = '/api/deployment-approval/v2/';
+        $legacy = $this->postJson($path.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
+        unset($legacy['dispatch_lease_id']);
+        $this->postJson($path.'approval-claims', $legacy)->assertUnprocessable()->assertJsonValidationErrors('dispatch_lease_id');
+        $this->postJson($path.'dispatch-queued', $legacy)->assertUnprocessable()->assertJsonValidationErrors('dispatch_lease_id');
+        $this->assertTrue($row->fresh()->dispatch_lease_expires_at->equalTo(now()->addMinutes(2)));
+        $this->travel(30)->minutes();
+        $this->postJson($path.'dispatch-claims', $repo)->assertJsonPath('claims', []);
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        Http::assertNothingSent();
+    }
+
+    public function test_queued_workflow_claim_after_fourteen_minutes_keeps_fixed_owner_cutoff_and_single_receipt(): void
+    {
+        $this->freezeSecond();
+        $this->mockWorkflowIdentities();
+        $this->github();
+        $row = $this->row(['expires_at' => now()->addMinutes(30)]);
+        $repo = ['repository' => $row->repository];
+        $path = '/api/deployment-approval/v2/';
+        $binding = $this->postJson($path.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
+        $this->assertTrue($row->fresh()->dispatch_lease_expires_at->equalTo(now()->addMinutes(2)));
+        $this->postJson($path.'dispatch-queued', $binding)->assertExactJson(['ok' => true]);
+        $deadline = $row->expires_at->copy()->subMinutes(5);
+        $this->travel(14)->minutes();
+        $this->travel(6)->seconds();
+        $this->postJson($path.'dispatch-queued', $binding)->assertOk();
+        $this->assertTrue($row->fresh()->dispatch_lease_expires_at->equalTo($deadline));
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+        $this->postJson($path.'dispatch-claims', $repo)->assertJsonPath('claims', []);
+        $this->postJson($path.'approval-claims', ['pull_number' => 18] + $binding)
+            ->assertConflict()->assertExactJson(['code' => 'binding_mismatch']);
+        $receipt = $this->postJson($path.'approval-claims', $binding)->assertOk()->json('provenance_receipt');
+        $this->assertSame(hash('sha256', $receipt), $row->fresh()->provenance_receipt_hash);
+        $this->postJson($path.'approval-claims', $binding)->assertConflict()->assertExactJson(['code' => 'not_dispatching']);
+        $this->postJson($path.'dispatch-queued', $binding)->assertConflict();
+        $this->assertSame(hash('sha256', $receipt), $row->fresh()->provenance_receipt_hash);
+    }
+
+    public function test_unacknowledged_dispatch_expires_and_old_worker_cannot_borrow_the_next_lease(): void
+    {
+        $this->freezeSecond();
+        $this->mockWorkflowIdentities();
+        Http::fake();
+        $row = $this->row(['expires_at' => now()->addMinutes(30)]);
+        $repo = ['repository' => $row->repository];
+        $path = '/api/deployment-approval/v2/';
+        $old = $this->postJson($path.'dispatch-claims', $repo)->json('claims.0') + $repo;
+        $this->travel(2)->minutes();
+        $this->postJson($path.'dispatch-queued', $old)->assertConflict();
+        $this->postJson($path.'approval-claims', $old)->assertConflict()->assertExactJson(['code' => 'dispatch_expired']);
+        $next = $this->postJson($path.'dispatch-claims', $repo)->json('claims.0') + $repo;
+        $this->assertNotSame($old['dispatch_lease_id'], $next['dispatch_lease_id']);
+        $this->postJson($path.'dispatch-queued', $old)->assertConflict();
+        $this->postJson($path.'approval-claims', $old)->assertConflict()->assertExactJson(['code' => 'stale_dispatch']);
+        $this->postJson($path.'dispatch-queued', $next)->assertOk();
+        $this->travel(23)->minutes();
+        $this->postJson($path.'approval-claims', $next)->assertConflict()->assertExactJson(['code' => 'handoff_window_closed']);
+        $this->postJson($path.'dispatch-queued', $next)->assertConflict();
+        $this->travel(5)->minutes();
+        $this->postJson($path.'approval-claims', $next)->assertConflict()->assertExactJson(['code' => 'approval_expired']);
+        $this->postJson($path.'dispatch-queued', $next)->assertConflict();
+        $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        Http::assertNothingSent();
+    }
+
+    public function test_rotation_during_github_validation_refuses_receipt_under_row_lock(): void
+    {
+        $this->mockWorkflowIdentities();
+        $row = $this->row();
+        $binding = app(OwnerDeploymentApprovalService::class)->leaseApprovedRequests()[0] + ['repository' => $row->repository];
+        $other = (string) \Illuminate\Support\Str::uuid();
+        Http::fake(function ($request) use ($row, $other) {
+            if (str_contains($request->url(), '/check-runs')) {
+                $row->update(['dispatch_lease_id' => $other]);
+
+                return Http::response(['check_runs' => [
+                    ['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success'],
+                ]]);
+            }
+
+            return Http::response([
+                'number' => 17, 'title' => 'Synthetic', 'state' => 'open', 'draft' => false,
+                'head' => ['ref' => 'codex/test', 'sha' => self::SHA, 'repo' => ['full_name' => $row->repository]],
+                'base' => ['ref' => 'main', 'repo' => ['full_name' => $row->repository]],
+            ]);
+        });
+        $this->postJson('/api/deployment-approval/v2/approval-claims', $binding)
+            ->assertConflict()->assertExactJson(['code' => 'stale_dispatch']);
+        $this->assertSame($other, $row->fresh()->dispatch_lease_id);
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+    }
+
+    public function test_queue_ack_requires_relay_identity(): void
+    {
+        $this->mock(GitHubActionsOidcVerifier::class, fn ($m) => $m->shouldReceive('verify')
+            ->with(\Mockery::any(), 'approval-dispatch.yml')->once()
+            ->andThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 403));
+        $this->postJson('/api/deployment-approval/v2/dispatch-queued', [])->assertForbidden();
+    }
+
     public function test_dispatch_lease_is_idempotent_until_expiry_and_retries_after_expiry(): void
     {
         $service = app(OwnerDeploymentApprovalService::class);
@@ -224,14 +475,16 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
 
         $this->assertSame([], $service->leaseApprovedRequests());
         $row->refresh()->update([
-            'status' => 'dispatching', 'dispatch_protocol' => 'v1', 'dispatch_lease_id' => (string) \Illuminate\Support\Str::uuid(),
+            'status' => 'v2_dispatching', 'dispatch_protocol' => 'v2',
+            'dispatch_lease_id' => (string) \Illuminate\Support\Str::uuid(),
             'dispatch_lease_expires_at' => now()->addMinute(),
         ]);
         $this->github();
 
         try {
             $service->claimForMerge([
-                'approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+                'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+                'approval_request_id' => $row->request_id,
                 'repository' => $row->repository,
                 'pull_number' => 17,
                 'expected_head_sha' => self::SHA,
@@ -241,7 +494,7 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             $this->assertSame(409, $exception->getStatusCode());
         }
 
-        $this->assertSame('dispatching', $row->fresh()->status);
+        $this->assertSame('v2_dispatching', $row->fresh()->status);
         $this->assertNull($row->fresh()->provenance_receipt_hash);
         Http::assertNothingSent();
     }
@@ -254,7 +507,8 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
 
         $this->assertCount(1, $service->leaseApprovedRequests());
         $claim = $service->claimForMerge([
-            'approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'approval_request_id' => $row->request_id,
             'repository' => $row->repository,
             'pull_number' => 17,
             'expected_head_sha' => self::SHA,
@@ -275,7 +529,7 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             ]);
         });
 
-        $response = $this->postJson('/api/deployment-approval/v1/dispatch-claims', [
+        $response = $this->postJson('/api/deployment-approval/v2/dispatch-claims', [
             'repository' => config('deployment_approval.repository'),
         ])->assertOk()->assertJson([
             'claims' => [],
@@ -296,7 +550,7 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             403
         ));
 
-        $this->postJson('/api/deployment-approval/v1/dispatch-claims', [
+        $this->postJson('/api/deployment-approval/v2/dispatch-claims', [
             'repository' => config('deployment_approval.repository'),
         ])->assertForbidden();
 
@@ -314,10 +568,10 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             ]);
         });
 
-        $first = $this->postJson('/api/deployment-approval/v1/dispatch-claims', [
+        $first = $this->postJson('/api/deployment-approval/v2/dispatch-claims', [
             'repository' => config('deployment_approval.repository'),
         ])->assertOk()->json('claims');
-        $second = $this->postJson('/api/deployment-approval/v1/dispatch-claims', [
+        $second = $this->postJson('/api/deployment-approval/v2/dispatch-claims', [
             'repository' => config('deployment_approval.repository'),
         ])->assertOk()->json('claims');
 
@@ -329,14 +583,14 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
     public function test_stale_leased_request_is_reclaimed_without_a_second_admin_approval(): void
     {
         $row = $this->row([
-            'status' => 'dispatching',
+            'status' => 'v2_dispatching',
             'dispatch_lease_expires_at' => now()->subMinute(),
         ]);
         $retry = app(OwnerDeploymentApprovalService::class)->leaseApprovedRequests();
 
         $this->assertCount(1, $retry);
         $this->assertSame($row->request_id, $retry[0]['approval_request_id']);
-        $this->assertSame('dispatching', $row->fresh()->status);
+        $this->assertSame('v2_dispatching', $row->fresh()->status);
         $this->assertTrue($row->fresh()->dispatch_lease_expires_at->isFuture());
     }
 
@@ -378,29 +632,31 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
 
     public function test_wrong_oidc_workflow_is_denied_at_each_machine_boundary(): void
     {
-        $row = $this->row(['status' => 'dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
+        $row = $this->row(['status' => 'v2_dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
         $this->mock(GitHubActionsOidcVerifier::class, fn ($m) => $m->shouldReceive('verify')->once()->andThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 403));
-        $this->postJson('/api/deployment-approval/v1/approval-claims', [
-            'approval_request_id' => $row->dispatch_lease_id, 'repository' => config('deployment_approval.repository'),
+        $this->postJson('/api/deployment-approval/v2/approval-claims', [
+            'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'approval_request_id' => $row->request_id, 'repository' => config('deployment_approval.repository'),
             'pull_number' => 17, 'expected_head_sha' => self::SHA,
         ])->assertForbidden();
     }
 
     public function test_upstream_github_failure_is_a_safe_503_without_claiming_or_mutating_approval(): void
     {
-        $row = $this->row(['status' => 'dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
+        $row = $this->row(['status' => 'v2_dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
         $this->mock(GitHubActionsOidcVerifier::class, fn ($m) => $m->shouldReceive('verify')->once()->andReturn([
             'workflow_sha' => self::OWNER_SHA, 'run_id' => 701, 'run_attempt' => 1,
         ]));
         Http::fake(['*' => Http::response(['message' => 'secret-upstream-body'], 403, ['Retry-After' => '120'])]);
-        $response = $this->postJson('/api/deployment-approval/v1/approval-claims', [
-            'approval_request_id' => $row->dispatch_lease_id, 'repository' => $row->repository,
+        $response = $this->postJson('/api/deployment-approval/v2/approval-claims', [
+            'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'approval_request_id' => $row->request_id, 'repository' => $row->repository,
             'pull_number' => 17, 'expected_head_sha' => self::SHA,
         ])->assertStatus(503)->assertHeader('Retry-After', '120')->assertJson([
             'code' => 'github_validation_unavailable', 'stage' => 'pull_request', 'upstream_status' => 403,
         ]);
         $this->assertStringNotContainsString('secret-upstream-body', $response->getContent());
-        $this->assertSame('dispatching', $row->fresh()->status);
+        $this->assertSame('v2_dispatching', $row->fresh()->status);
         $this->assertNull($row->fresh()->provenance_receipt_hash);
         $this->assertNull($row->fresh()->claimed_at);
         $this->assertNull($row->fresh()->merge_sha);
@@ -409,16 +665,17 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
 
     public function test_stale_head_is_an_ineligible_409_without_claiming_approval(): void
     {
-        $row = $this->row(['status' => 'dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
+        $row = $this->row(['status' => 'v2_dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
         $this->github(false);
         $this->mock(GitHubActionsOidcVerifier::class, fn ($m) => $m->shouldReceive('verify')->once()->andReturn([
             'workflow_sha' => self::OWNER_SHA, 'run_id' => 701, 'run_attempt' => 1,
         ]));
-        $this->postJson('/api/deployment-approval/v1/approval-claims', [
-            'approval_request_id' => $row->dispatch_lease_id, 'repository' => $row->repository,
+        $this->postJson('/api/deployment-approval/v2/approval-claims', [
+            'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'approval_request_id' => $row->request_id, 'repository' => $row->repository,
             'pull_number' => 17, 'expected_head_sha' => self::SHA,
         ])->assertStatus(409)->assertJson(['code' => 'deployment_ineligible']);
-        $this->assertSame('dispatching', $row->fresh()->status);
+        $this->assertSame('v2_dispatching', $row->fresh()->status);
         $this->assertNull($row->fresh()->provenance_receipt_hash);
     }
 
@@ -426,9 +683,10 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
     {
         $this->github();
         $service = app(OwnerDeploymentApprovalService::class);
-        $row = $this->row(['status' => 'dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
+        $row = $this->row(['status' => 'v2_dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
         $claim = $service->claimForMerge([
-            'approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'repository' => $row->repository,
+            'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'approval_request_id' => $row->request_id, 'repository' => $row->repository,
             'pull_number' => 17, 'expected_head_sha' => strtoupper(self::SHA),
         ]);
         $this->assertSame(64, strlen($claim['provenance_receipt']));
@@ -436,21 +694,21 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $this->assertNotSame($claim['provenance_receipt'], $stored->provenance_receipt_hash);
         $this->assertSame(hash('sha256', $claim['provenance_receipt']), $stored->provenance_receipt_hash);
         $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
-        $service->claimForMerge(['approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'repository' => $row->repository, 'pull_number' => 17, 'expected_head_sha' => self::SHA]);
+        $service->claimForMerge(['dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'approval_request_id' => $row->request_id, 'repository' => $row->repository, 'pull_number' => 17, 'expected_head_sha' => self::SHA]);
     }
 
     public function test_duplicate_claim_wrong_binding_merge_binding_and_provenance_replay_are_rejected(): void
     {
         $this->github();
         $service = app(OwnerDeploymentApprovalService::class);
-        $row = $this->row(['status' => 'dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
-        $claim = $service->claimForMerge(['approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'repository' => $row->repository, 'pull_number' => 17, 'expected_head_sha' => self::SHA]);
+        $row = $this->row(['status' => 'v2_dispatching', 'dispatch_lease_expires_at' => now()->addMinute()]);
+        $claim = $service->claimForMerge(['dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'approval_request_id' => $row->request_id, 'repository' => $row->repository, 'pull_number' => 17, 'expected_head_sha' => self::SHA]);
         try {
-            $service->claimForMerge(['approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'repository' => $row->repository, 'pull_number' => 99, 'expected_head_sha' => self::SHA]);
+            $service->claimForMerge(['dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'approval_request_id' => $row->request_id, 'repository' => $row->repository, 'pull_number' => 99, 'expected_head_sha' => self::SHA]);
             $this->fail();
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { $this->assertSame(409, $e->getStatusCode()); }
         try {
-            $service->claimForMerge(['approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'repository' => $row->repository, 'pull_number' => 17, 'expected_head_sha' => self::SHA]);
+            $service->claimForMerge(['dispatch_lease_id' => $row->fresh()->dispatch_lease_id, 'approval_request_id' => $row->request_id, 'repository' => $row->repository, 'pull_number' => 17, 'expected_head_sha' => self::SHA]);
             $this->fail('A claimed request must not be claimed twice.');
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             $this->assertSame(409, $e->getStatusCode());
@@ -522,7 +780,7 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $this->github();
         $originalExpiry = now()->addHour()->startOfSecond();
         $row = $this->row([
-            'status' => 'claimed',
+            'status' => 'claimed', 'dispatch_protocol' => 'v2',
             'expires_at' => $originalExpiry,
             'provenance_receipt_hash' => hash('sha256', 'old-receipt'),
             'owner_workflow_sha' => self::OWNER_SHA,
@@ -545,7 +803,7 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             'failure_summary' => 'Dispatch did not complete.',
         ], $claims);
 
-        $this->assertSame('approved', $released->status);
+        $this->assertSame('v2_retry', $released->status);
         $this->assertNull($released->provenance_receipt_hash);
         $this->assertNull($released->owner_workflow_run_id);
         $this->assertSame('Dispatch did not complete.', $released->failure_summary);
@@ -615,7 +873,7 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $this->github();
         $originalExpiry = now()->addHour()->startOfSecond();
         $row = $this->row([
-            'status' => 'claimed',
+            'status' => 'claimed', 'dispatch_protocol' => 'v2',
             'expires_at' => $originalExpiry,
             'provenance_receipt_hash' => hash('sha256', 'first-receipt'),
             'owner_workflow_sha' => self::OWNER_SHA,
@@ -632,7 +890,8 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
 
         $service->leaseApprovedRequests();
         $service->claimForMerge([
-            'approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
+            'approval_request_id' => $row->request_id,
             'repository' => $row->repository,
             'pull_number' => 17,
             'expected_head_sha' => self::SHA,
@@ -643,11 +902,11 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             ['workflow_sha' => self::OWNER_SHA, 'run_id' => 701, 'run_attempt' => 1]
         );
 
-        $this->assertSame('approved', $row->fresh()->status);
+        $this->assertSame('v2_retry', $row->fresh()->status);
         $this->assertTrue($originalExpiry->equalTo($row->fresh()->expires_at));
     }
 
-    public function test_merged_owner_failure_can_retry_only_at_same_main_tip(): void
+    public function test_legacy_merged_owner_failure_requires_new_authority(): void
     {
         $service = app(OwnerDeploymentApprovalService::class);
         $this->github(true, self::MERGE);
@@ -666,32 +925,17 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             'run_attempt' => 1,
         ]);
         $this->assertSame(self::MERGE, $row->fresh()->merge_sha);
-        $service->leaseApprovedRequests();
-        $this->assertSame(self::MERGE, $row->fresh()->merge_sha);
-
-        $claim = $service->claimForMerge([
-            'approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
-            'repository' => $row->repository,
-            'pull_number' => 17,
-            'expected_head_sha' => self::SHA,
-        ], ['workflow_sha' => self::OWNER_SHA, 'run_id' => 701, 'run_attempt' => 1]);
-        $service->recordMerge(
-            $row->request_id,
-            $claim['provenance_receipt'],
-            self::MERGE,
-            ['workflow_sha' => self::OWNER_SHA, 'run_id' => 701, 'run_attempt' => 1]
-        );
-
-        $this->assertSame('merged', $row->fresh()->status);
-        $this->assertNotSame(hash('sha256', 'old-receipt'), $row->fresh()->provenance_receipt_hash);
+        $this->assertSame('failed', $row->fresh()->status);
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        $this->assertSame([], $service->leaseApprovedRequests(self::MERGE));
     }
 
-    public function test_owner_failure_after_github_merge_discovers_merge_sha_before_retry(): void
+    public function test_open_v2_failure_after_github_merge_requires_new_history_decision(): void
     {
         $service = app(OwnerDeploymentApprovalService::class);
         $this->github(true, self::MERGE);
         $row = $this->row([
-            'status' => 'claimed',
+            'status' => 'claimed', 'dispatch_protocol' => 'v2',
             'merge_sha' => null,
             'provenance_receipt_hash' => hash('sha256', 'old-receipt'),
             'owner_workflow_sha' => self::OWNER_SHA,
@@ -703,18 +947,10 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             'outcome' => 'failure',
         ], ['workflow_sha' => self::OWNER_SHA, 'run_id' => 700, 'run_attempt' => 1]);
 
-        $this->assertSame('approved', $released->status);
+        $this->assertSame('failed', $released->status);
         $this->assertSame(self::MERGE, $released->merge_sha);
         $this->assertNull($released->provenance_receipt_hash);
-        $this->assertCount(1, $service->leaseApprovedRequests());
-
-        $claim = $service->claimForMerge([
-            'approval_request_id' => $row->request_id, 'dispatch_lease_id' => $row->fresh()->dispatch_lease_id,
-            'repository' => $row->repository,
-            'pull_number' => 17,
-            'expected_head_sha' => self::SHA,
-        ], ['workflow_sha' => self::OWNER_SHA, 'run_id' => 701, 'run_attempt' => 1]);
-        $this->assertSame(64, strlen($claim['provenance_receipt']));
+        $this->assertSame([], $service->leaseApprovedRequests(self::MERGE));
     }
 
     public function test_registered_run_can_record_failure_before_provenance_gate_succeeds(): void
@@ -777,14 +1013,9 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $this->assertNull($fresh->approved_at);
         $approved = $service->approve($fresh, $admin->id);
         $this->assertSame('approved', $approved->status);
-        $this->assertCount(1, $service->leaseApprovedRequests());
-        $claim = $service->claimForMerge([
-            'approval_request_id' => $fresh->request_id, 'dispatch_lease_id' => $fresh->fresh()->dispatch_lease_id,
-            'repository' => $fresh->repository,
-            'pull_number' => 17,
-            'expected_head_sha' => self::SHA,
-        ], ['workflow_sha' => self::OWNER_SHA, 'run_id' => 701, 'run_attempt' => 1]);
-        $this->assertSame(64, strlen($claim['provenance_receipt']));
+        $this->assertNull($approved->owner_recovery_sha);
+        $this->assertSame([], $service->leaseApprovedRequests(self::MERGE));
+        $this->assertNull($approved->fresh()->provenance_receipt_hash);
     }
 
     public function test_index_renders_requester_approver_result_and_run_link(): void
@@ -940,35 +1171,6 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             'paths' => ['database/migrations/2026_01_01_drop.php', 'app/Services/PosTaxMath.php'],
         ]);
     }
-
-    public function test_only_fresh_merged_owner_decisions_can_enter_recovery_and_legacy_retries_stay_legacy(): void
-    {
-        $this->freezeSecond();
-        $this->machineIdentity(self::MERGE);
-        $this->github(true, self::MERGE);
-        $legacy = '/api/deployment-approval/v1/';
-        $queue = '/api/deployment-approval/v2/';
-        $row = $this->row(['merge_sha' => self::MERGE]);
-        $repo = ['repository' => $row->repository];
-        $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        $row->update(['approved_admin_id' => $row->requested_admin_id, 'approved_at' => now()]);
-        $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        $first = $this->postJson($legacy.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
-        $this->travel(121)->seconds();
-        $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        $this->postJson($legacy.'approval-claims', $first)->assertConflict();
-        $next = $this->postJson($legacy.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
-        $this->postJson($legacy.'approval-claims', $next)->assertOk();
-        $this->postJson($legacy.'owner-status', ['approval_request_id' => $next['approval_request_id'], 'outcome' => 'failure'])->assertOk();
-        $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        $this->assertSame('approved', $row->fresh()->status);
-        $this->assertSame('v1', $row->fresh()->dispatch_protocol);
-        $this->postJson($legacy.'dispatch-claims', $repo)->assertOk()->assertJsonCount(1, 'claims');
-        $this->postJson($legacy.'approval-claims', $next)->assertConflict();
-        $this->assertNull($row->fresh()->provenance_receipt_hash);
-    }
-
-
     public function test_safe_auto_approval_of_a_failed_merge_is_not_owner_recovery_authority(): void
     {
         $this->freezeSecond();
@@ -1024,104 +1226,77 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $this->assertTrue($row->fresh()->expires_at->equalTo($row->expires_at));
     }
 
-    public function test_server_phase_recovers_interrupted_release_with_fresh_owner_approval(): void
+    public function test_legacy_handles_are_callback_only_and_cannot_rotate_into_v2(): void
     {
         $this->freezeSecond();
-        $this->github(true, self::MERGE);
-        $admin = $this->admin();
-        $old = $this->row([
-            'status' => 'failed', 'merge_sha' => self::MERGE, 'expires_at' => now()->subMinute(),
-            'provenance_receipt_hash' => hash('sha256', str_repeat('z', 64)),
-        ]);
-        $this->actingAs($admin, 'admin')->post('/admin/deployment-approval', [
-            'pull_request_number' => 17, 'merge_sha' => self::MERGE, 'password' => 'correct-password',
-        ])->assertRedirect()->assertSessionHas('success');
-        $fresh = OwnerDeploymentApprovalRequest::where('status', 'approved')->sole();
-        $this->assertNotSame($old->request_id, $fresh->request_id);
-        $this->assertSame(self::MERGE, $fresh->merge_sha);
-        $this->mock(GitHubActionsOidcVerifier::class, function ($mock) {
-            $mock->shouldReceive('verify')->andReturnUsing(function ($request, $workflow) {
-                $run = match ($workflow) {
-                    'approval-dispatch.yml' => 38,
-                    'owner-merge-and-deploy.yml' => 701,
-                    'deploy-production.yml' => 999,
-                };
-
-                return ['run_id' => $run, 'run_attempt' => 1, 'workflow_sha' => self::MERGE];
-            });
-        });
-
-        $repo = ['repository' => $fresh->repository];
-        $queue = '/api/deployment-approval/v2/';
-        $callback = '/api/deployment-approval/v1/';
-        $input = $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
-        $this->assertSame($fresh->request_id, $input['approval_request_id']);
-        $this->postJson($queue.'dispatch-queued', $input)->assertOk();
-        $this->travel(142)->seconds();
-        $this->postJson($callback.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        $this->postJson($callback.'approval-claims', $input)->assertUnprocessable();
-        $legacy = $input;
-        unset($legacy['dispatch_lease_id']);
-        $this->postJson($callback.'approval-claims', $legacy)->assertConflict();
-        $this->postJson($callback.'approval-claims', ['approval_request_id' => $input['dispatch_lease_id']] + $legacy)->assertConflict();
-        $receipt = $this->postJson($queue.'approval-claims', $input)->assertOk()->json('provenance_receipt');
-        $this->postJson($queue.'approval-claims', $input)->assertConflict();
-        $record = $repo + [
-            'approval_request_id' => $fresh->request_id, 'provenance_receipt' => $receipt, 'merge_sha' => self::MERGE,
-        ];
-        $this->postJson($callback.'merge-complete', ['provenance_receipt' => str_repeat('z', 64)] + $record)->assertConflict();
-        $this->postJson($callback.'merge-complete', $record)->assertOk();
-        $this->postJson($callback.'deploy-run', $record + [
-            'deployment_run_id' => 999, 'deployment_run_attempt' => 1, 'handoff_nonce' => self::NONCE,
-        ])->assertOk();
-        $run = ['approval_request_id' => $fresh->request_id, 'handoff_nonce' => self::NONCE, 'run_id' => 999, 'run_attempt' => 1];
-        $verify = $repo + $run + ['target_sha' => self::MERGE];
-        $this->postJson($callback.'provenance/verify', ['run_attempt' => 2] + $verify)->assertConflict();
-        $this->postJson($callback.'provenance/verify', $verify)->assertOk();
-        $this->postJson($callback.'status', $run + ['outcome' => 'success', 'deployed_sha' => self::MERGE])->assertOk();
-        $this->assertSame('succeeded', $fresh->fresh()->status);
-        $this->assertTrue($fresh->fresh()->expires_at->equalTo($fresh->expires_at));
-        $this->assertSame('failed', $old->fresh()->status);
-        $this->assertTrue($old->fresh()->expires_at->equalTo($old->expires_at));
-    }
-
-
-    public function test_unchanged_v1_wire_rejects_previous_worker_then_finishes_exact_callbacks(): void
-    {
-        $this->freezeSecond();
-        $this->github();
-        $row = $this->row();
         $this->machineIdentity(self::OWNER_SHA);
+        $this->github();
+        $handle = (string) \Illuminate\Support\Str::uuid();
+        $row = $this->row([
+            'status' => 'dispatching', 'dispatch_protocol' => 'v1',
+            'dispatch_lease_id' => $handle, 'dispatch_lease_expires_at' => now()->addMinutes(2),
+        ]);
         $repo = ['repository' => $row->repository];
-        $path = '/api/deployment-approval/v1/';
         $queue = '/api/deployment-approval/v2/';
-        $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        $first = $this->postJson($path.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
-        $this->assertArrayNotHasKey('dispatch_lease_id', $first);
-        $this->assertSame($row->fresh()->dispatch_lease_id, $first['approval_request_id']);
+        $path = '/api/deployment-approval/v1/';
+        foreach ([$handle, $row->request_id] as $id) {
+            $binding = $repo + ['approval_request_id' => $id, 'dispatch_lease_id' => $handle,
+                'pull_number' => 17, 'expected_head_sha' => self::SHA];
+            $this->postJson($queue.'dispatch-queued', $binding)->assertConflict();
+            $this->postJson($queue.'approval-claims', $binding)->assertConflict();
+        }
         $this->travel(121)->seconds();
-        $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        $current = $this->postJson($path.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
-        $this->assertNotSame($first['approval_request_id'], $current['approval_request_id']);
-        $this->postJson($path.'approval-claims', $first)->assertConflict();
-        $this->postJson($path.'approval-claims', ['approval_request_id' => $row->request_id] + $current)->assertConflict();
-        $wrong = ['approval_request_id' => $row->request_id, 'dispatch_lease_id' => $current['approval_request_id']] + $current;
-        $this->postJson($queue.'dispatch-queued', $wrong)->assertConflict();
-        $this->postJson($queue.'approval-claims', $wrong)->assertConflict();
+        $this->postJson($queue.'dispatch-claims', $repo)->assertJsonPath('claims', []);
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        $this->assertSame($handle, $row->fresh()->dispatch_lease_id);
+        $this->assertSame('Reconciliation required', OwnerApprovalPickupStatus::forRequest($row, [])['label']);
         Http::assertNothingSent();
-        $receipt = $this->postJson($path.'approval-claims', $current)->assertOk()->json('provenance_receipt');
-        $this->postJson($path.'approval-claims', $current)->assertConflict();
-        $id = ['approval_request_id' => $current['approval_request_id']];
+
+        // A second release already claimed on phase A completes with its opaque handle.
+        $receipt = str_repeat('a', 64);
+        $claimed = $this->row([
+            'status' => 'claimed', 'dispatch_protocol' => 'v1',
+            'dispatch_lease_id' => (string) \Illuminate\Support\Str::uuid(),
+            'provenance_receipt_hash' => hash('sha256', $receipt),
+            'owner_workflow_sha' => self::OWNER_SHA, 'owner_workflow_run_id' => 701,
+            'owner_workflow_run_attempt' => 1,
+        ]);
+        $id = ['approval_request_id' => $claimed->dispatch_lease_id];
         $merge = $repo + $id + ['provenance_receipt' => $receipt, 'merge_sha' => self::MERGE];
+        $this->postJson($path.'merge-complete', ['approval_request_id' => $claimed->request_id] + $merge)->assertConflict();
         $this->postJson($path.'merge-complete', $merge)->assertOk();
         $this->postJson($path.'deploy-run', $merge + [
             'deployment_run_id' => 999, 'deployment_run_attempt' => 1, 'handoff_nonce' => self::NONCE,
         ])->assertOk();
         $run = $id + ['handoff_nonce' => self::NONCE, 'run_id' => 999, 'run_attempt' => 1];
         $this->postJson($path.'provenance/verify', $run + $repo + ['target_sha' => self::MERGE])->assertOk();
-        $this->postJson($path.'status', $run + ['outcome' => 'success', 'deployed_sha' => self::MERGE])->assertOk();
-        $this->assertSame('succeeded', $row->fresh()->status);
-        $this->assertSame(1, OwnerDeploymentApprovalRequest::count());
+        $result = $run + ['outcome' => 'success', 'deployed_sha' => self::MERGE];
+        $this->postJson($path.'status', ['approval_request_id' => $claimed->request_id] + $result)->assertConflict();
+        $this->postJson($path.'status', ['run_attempt' => 2] + $result)->assertConflict();
+        $this->postJson($path.'status', $result)->assertOk();
+        $this->postJson($path.'status', $result)->assertOk();
+        $this->assertSame('succeeded', $claimed->fresh()->status);
+        $this->assertSame(2, OwnerDeploymentApprovalRequest::count());
+    }
+
+    public function test_phase_a_owner_failure_resolves_only_the_original_handle_and_never_requeues(): void
+    {
+        $this->machineIdentity(self::OWNER_SHA);
+        $row = $this->row([
+            'status' => 'merged', 'merge_sha' => self::MERGE, 'dispatch_protocol' => 'v1',
+            'dispatch_lease_id' => (string) \Illuminate\Support\Str::uuid(),
+            'provenance_receipt_hash' => hash('sha256', 'old'),
+            'owner_workflow_sha' => self::OWNER_SHA, 'owner_workflow_run_id' => 701,
+            'owner_workflow_run_attempt' => 1,
+        ]);
+        $url = '/api/deployment-approval/v1/owner-status';
+        $failure = ['outcome' => 'failure', 'approval_request_id' => $row->dispatch_lease_id];
+        $this->postJson($url, ['approval_request_id' => $row->request_id] + $failure)->assertConflict();
+        $this->postJson($url, $failure)->assertOk()->assertJsonPath('request_id', $row->request_id);
+        $this->postJson($url, $failure)->assertOk()->assertJsonPath('status', 'failed');
+        $this->assertSame(self::MERGE, $row->fresh()->merge_sha);
+        $this->assertNull($row->fresh()->provenance_receipt_hash);
+        $this->assertSame([], app(OwnerDeploymentApprovalService::class)->leaseApprovedRequests(self::MERGE));
     }
 
     private function machineIdentity(string $sha): void
@@ -1156,13 +1331,12 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $queue = '/api/deployment-approval/v2/';
         $legacy = '/api/deployment-approval/v1/';
         $this->machineIdentity(self::OWNER_SHA);
-        foreach ([$legacy, $queue] as $path) {
-            $this->postJson($path.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
-        }
+        $this->postJson($legacy.'dispatch-claims', $repo)->assertNotFound();
+        $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
         $this->machineIdentity(self::MERGE);
         $first = $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
         $this->travel(121)->seconds();
-        $this->postJson($legacy.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
+        $this->postJson($legacy.'dispatch-claims', $repo)->assertNotFound();
         $next = $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
         $this->assertNotSame($first['dispatch_lease_id'], $next['dispatch_lease_id']);
         $this->postJson($queue.'dispatch-queued', $first)->assertConflict();
@@ -1175,7 +1349,7 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
         $this->postJson($queue.'approval-claims', $next)->assertOk();
         $this->postJson($legacy.'owner-status', ['approval_request_id' => $row->request_id, 'outcome' => 'failure'])->assertOk();
         $this->assertSame('v2_retry', $row->fresh()->status);
-        $this->postJson($legacy.'dispatch-claims', $repo)->assertOk()->assertJsonPath('claims', []);
+        $this->postJson($legacy.'dispatch-claims', $repo)->assertNotFound();
         $this->travelTo($start->copy()->addMinutes(20));
         $last = $this->postJson($queue.'dispatch-claims', $repo)->assertOk()->json('claims.0') + $repo;
         $this->postJson($queue.'dispatch-queued', $last)->assertOk();

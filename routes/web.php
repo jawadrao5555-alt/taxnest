@@ -3381,13 +3381,12 @@ Route::prefix('admin/deployment-approval')->middleware(['admin.auth'])->group(fu
     Route::post('/{requestId}/approve', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'approve'])->name('saas.admin.deployment-approval.approve');
 });
 Route::prefix('api/deployment-approval/v2')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
-    Route::post('/dispatch-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'recoveryDispatch']);
-    Route::post('/dispatch-queued', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'dispatchQueued']);
-    Route::post('/approval-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'recoveryClaim']);
-});
-Route::prefix('api/deployment-approval/v1')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
     Route::post('/dispatch-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'dispatchClaims']);
+    Route::post('/dispatch-queued', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'dispatchQueued']);
     Route::post('/approval-claims', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'claim']);
+});
+// Already claimed releases must retain their exact receipt, run and nonce bindings across cutover.
+Route::prefix('api/deployment-approval/v1')->middleware('throttle:30,1')->withoutMiddleware($statelessMachine)->group(function () {
     Route::post('/merge-complete', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'mergeComplete']);
     Route::post('/owner-status', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'ownerStatus']);
     Route::post('/deploy-run', [\App\Http\Controllers\SaasAdmin\OwnerDeploymentApprovalController::class, 'deployRun']);

@@ -140,18 +140,11 @@ class OwnerDeploymentApprovalController extends Controller
         return back()->with('success', 'Exact PR and HEAD SHA approved. Do not approve again. Wait for the scheduled Approval Relay, or use GitHub Actions → Approval Relay Dispatch → Run workflow if the poller heartbeat is stale.');
     }
 
-    public function dispatchClaims(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service)
-    {
-        return $this->pickup($request, $oidc, $service, false);
-    }
-
-    public function recoveryDispatch(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service)
-    {
-        return $this->pickup($request, $oidc, $service, true);
-    }
-
-    private function pickup(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service, bool $recovery)
-    {
+    public function dispatchClaims(
+        Request $request,
+        GitHubActionsOidcVerifier $oidc,
+        OwnerDeploymentApprovalService $service
+    ) {
         $claims = $oidc->verify($request, 'approval-dispatch.yml');
         $request->validate(['repository' => ['required', 'in:'.config('deployment_approval.repository')]]);
 
@@ -163,20 +156,9 @@ class OwnerDeploymentApprovalController extends Controller
 
         $sha = (string) ($claims['workflow_sha'] ?? '');
         abort_unless(preg_match('/^[0-9a-f]{40}$/D', $sha) === 1, 403);
-        $leases = $recovery ? $service->leaseApprovedRequests($sha) : $service->leaseApprovedRequests(null, $sha);
-        if (!$recovery) {
-            // The unchanged v1 worker forwards exactly one UUID. Give it the unique
-            // generation handle, never a stable key that could claim a later retry.
-            $leases = array_map(static function (array $lease): array {
-                $lease['approval_request_id'] = $lease['dispatch_lease_id'];
-                unset($lease['dispatch_lease_id']);
-
-                return $lease;
-            }, $leases);
-        }
 
         return response()->json([
-            'claims' => $leases,
+            'claims' => $service->leaseApprovedRequests($sha),
             'run_id' => (int) ($claims['run_id'] ?? 0),
             'run_attempt' => (int) ($claims['run_attempt'] ?? 0),
             'polled_at' => $polledAt->toIso8601String(),
@@ -186,48 +168,37 @@ class OwnerDeploymentApprovalController extends Controller
     public function dispatchQueued(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service)
     {
         $claims = $oidc->verify($request, 'approval-dispatch.yml');
-        $service->acknowledgeDispatch($this->dispatchBinding($request, true), $claims);
+        $service->acknowledgeDispatch($this->dispatchBinding($request), $claims);
 
         return response()->json(['ok' => true]);
     }
 
-    private function dispatchBinding(Request $request, bool $recovery): array
+    private function dispatchBinding(Request $request): array
     {
-        return $request->validate([
+        $binding = $request->validate([
             'approval_request_id' => ['required', 'uuid'],
-            'dispatch_lease_id' => $recovery ? ['required', 'uuid'] : ['missing'],
+            'dispatch_lease_id' => ['required', 'uuid'],
             'repository' => ['required', 'in:'.config('deployment_approval.repository')],
             'pull_number' => ['required', 'integer', 'min:1'],
             'expected_head_sha' => ['required', 'regex:/^[0-9a-fA-F]{40}$/'],
         ]);
+        // Authenticate first. Even a valid phase-A handle must never claim
+        // or acknowledge a v2 lease. The service enforces the protocol pin.
+        $binding['approval_request_id'] = $this->canonicalId($binding['approval_request_id']);
+
+        return $binding;
     }
 
-    public function claim(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service)
-    {
-        return $this->consume($request, $oidc, $service, false);
-    }
-
-    public function recoveryClaim(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service)
-    {
-        return $this->consume($request, $oidc, $service, true);
-    }
-
-    private function consume(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service, bool $recovery)
-    {
+    public function claim(
+        Request $request,
+        GitHubActionsOidcVerifier $oidc,
+        OwnerDeploymentApprovalService $service
+    ) {
         $claims = $oidc->verify($request, 'owner-merge-and-deploy.yml');
-        $input = $this->dispatchBinding($request, $recovery);
+        $input = $this->dispatchBinding($request);
 
         try {
-            if (!$recovery) {
-                $input['dispatch_lease_id'] = $input['approval_request_id'];
-                $input['approval_request_id'] = $this->canonicalId($input['dispatch_lease_id'], true);
-            }
-            $receipt = $service->claimForMerge($input, $claims, $recovery);
-            if (!$recovery) {
-                $receipt['approval_request_id'] = $input['dispatch_lease_id'];
-            }
-
-            return response()->json($receipt);
+            return response()->json($service->claimForMerge($input, $claims));
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
             if ($exception->getStatusCode() !== 409) {
                 throw $exception;
@@ -254,9 +225,9 @@ class OwnerDeploymentApprovalController extends Controller
         }
     }
 
-    // Called only after workflow authentication. Existing pre-cutover and v2
-    // downstream callbacks use the canonical UUID. Neither can claim through v1.
-    private function canonicalId(string $id, bool $legacyClaim = false): string
+    // A phase-A worker carries its lease UUID through all five callbacks.
+    // Pre-phase-A and v2 workers use the stable Admin UUID.
+    private function canonicalId(string $id): string
     {
         $matches = OwnerDeploymentApprovalRequest::query()
             ->where('request_id', $id)->orWhere('dispatch_lease_id', $id)->limit(2)->get();
@@ -265,7 +236,7 @@ class OwnerDeploymentApprovalController extends Controller
         if ($row->dispatch_protocol === 'v1') {
             abort_unless($row->dispatch_lease_id === $id && $row->request_id !== $id, 409, 'stale_dispatch');
         } else {
-            abort_unless(!$legacyClaim && $row->request_id === $id, 409, 'stale_dispatch');
+            abort_unless($row->request_id === $id, 409, 'stale_dispatch');
         }
 
         return $row->request_id;

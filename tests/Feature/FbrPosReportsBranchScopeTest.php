@@ -122,6 +122,7 @@ class FbrPosReportsBranchScopeTest extends TestCase
 
     protected function tearDown(): void
     {
+        \App\Services\BranchStockService::flushMemo();
         session()->forget(BranchContextService::SESSION_KEY);
         Auth::guard('fbrpos')->logout();
         parent::tearDown();

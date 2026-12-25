@@ -2015,10 +2015,7 @@ ipcMain.handle('local-core-query-v1', (event, input) => {
       return { ok: false, success: false, state: 'rejected', error: 'query_not_supported' };
     }
     if (shared) {
-      const rows = shared.query(projection);
-      if (!rows) return { ok:false,success:false,error:'query_not_supported' };
-      const data = input.id == null ? rows : Object.hasOwn(rows, String(input.id)) ? rows[String(input.id)] : null;
-      return { ok:true,success:true,local:true,pending:false,state:'local',data };
+      return shared.queryReply(projection, input.id) || { ok:false,success:false,error:'query_not_supported' };
     }
     const snapshot = domain.snapshot();
     let data = snapshot[projection];

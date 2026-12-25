@@ -168,19 +168,7 @@ function host({storage,context,wake}) {
     const view=getView(ctx,record);
     if(action==='admission') return view.admission(input);
     if(action==='query' && input?.v===1 && ['orders','revisions','catalog','tables'].includes(input.projection)) {
-      const data=view.query(input.projection);
-      if(!data) denied();
-      // Both lists come from this view's immutable snapshot. Compare only
-      // this drawer's visible revisions, never expose activity on other tills.
-      if(input.id==null && ['orders','revisions'].includes(input.projection)) {
-        const revisions=input.projection==='revisions'?data:view.query('revisions');
-        if(!revisions) denied();
-        const sequence=hash(JSON.stringify([record.lease.lease_id,record.link.terminal,
-          record.link.journal,Object.keys(revisions).sort().map(id=>[id,revisions[id]])]));
-        return {ok:true,success:true,local:true,pending:false,state:'local',sequence,data};
-      }
-      return {ok:true,success:true,local:true,pending:false,state:'local',data:input.id==null?data:
-        (Object.prototype.hasOwnProperty.call(data,input.id)?data[input.id]:null)};
+      return view.queryReply(input.projection,input.id) || denied();
     }
     if(action!=='command' || input?.v!==1 || !['order.hold','order.settle'].includes(input.type)) denied();
     const doc=input.type==='order.hold'?input.payload?.order_snapshot:input.payload?.sale_snapshot;

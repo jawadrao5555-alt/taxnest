@@ -72,6 +72,23 @@ function sharedRestaurantCounter(runtime, primary, lease, grant, active) {
       if (name === 'orders' || name === 'revisions') return Object.fromEntries(ids.map(id => [id, state[name][id]]));
       return null;
     },
+    queryReply(name, id) {
+      const rows = this.query(name);
+      if (!rows) return null;
+      const data = id == null ? rows : Object.hasOwn(rows, String(id)) ? rows[String(id)] : null;
+      const reply = { ok:true, success:true, local:true, pending:false, state:'local', data };
+      // Both projections use this immutable view. Other tills' activity and
+      // the global journal sequence must never be observable by a cashier.
+      if (id == null && (name === 'orders' || name === 'revisions')) {
+        const revisions = name === 'revisions' ? rows : this.query('revisions');
+        if (!revisions) return null;
+        reply.sequence = require('node:crypto').createHash('sha256').update(JSON.stringify([
+          lease.lease_id, grant.clientDrawer ?? null, grant.journal,
+          Object.keys(revisions).sort().map(key => [key, revisions[key]]),
+        ])).digest('hex');
+      }
+      return reply;
+    },
     execute(input) {
       if (!actions.includes(input.type) || !allowed(input.type)) throw new Error('Cashier action unavailable');
       const data = input.payload || {};

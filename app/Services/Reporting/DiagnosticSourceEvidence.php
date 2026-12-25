@@ -3,6 +3,7 @@
 namespace App\Services\Reporting;
 
 use App\Models\Company;
+use App\Support\NestErps;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -80,6 +81,42 @@ final class DiagnosticSourceEvidence
         'health.pharmacy_sales' => ['erps', 'health_pharmacy_sales', 'created_at'],
     ];
 
+    /** Older databases predate the ERP discriminator and some pilot fields. */
+    public static function companyColumns(): array
+    {
+        return array_merge(['id', 'product_type'], array_intersect(
+            [NestErps::VERTICAL_COLUMN, 'pos_type', 'business_category'], Schema::getColumnListing('companies')
+        ));
+    }
+
+    /** Shared by scoped reads, direct capture and scheduled source selection. */
+    public static function appliesTo(object $company, string $source): bool
+    {
+        if (! isset(self::SOURCES[$source])) {
+            return false;
+        }
+        $product = NestErps::canonicalProductType($company->product_type);
+        if ($product !== self::SOURCES[$source][0]) {
+            return false;
+        }
+        if ($product === NestErps::PRODUCT_TYPE) {
+            // These shared sources predate School ERP and retain their original IDs.
+            if (in_array($source, ['health.platform_audit', 'health.notifications', 'health.branches',
+                'health.support_cases', 'health.live_ops', 'health.backup_evidence'], true)) {
+                return true;
+            }
+            // Never normalize an explicit unknown vertical to the default Healthcare adapter.
+            return in_array($company->{NestErps::VERTICAL_COLUMN} ?? null, [null, '', NestErps::HEALTH], true);
+        }
+        if (str_starts_with($source, 'fbrpos.school.') || str_starts_with($source, 'fbrpos.hospital.')) {
+            $pilot = $company instanceof Company ? $company : (new Company)->setRawAttributes((array) $company);
+
+            return str_starts_with($source, 'fbrpos.school.') ? $pilot->isSchoolFeePilot() : $pilot->isHospitalCollectionPilot();
+        }
+
+        return true;
+    }
+
     public function read(array $args, ?array $allowed): array
     {
         return $this->readScope($args, $allowed);
@@ -88,6 +125,11 @@ final class DiagnosticSourceEvidence
     /** Internal caller has already resolved and authorized this exact company. */
     public function forCompany(Company $company, array $args): array
     {
+        // A partial model must not make an explicit vertical look like a legacy null.
+        if (array_diff(self::companyColumns(), array_keys($company->getAttributes()))) {
+            $company = Company::withoutGlobalScopes()->findOrFail($company->id);
+        }
+
         return $this->readScope($args, null, $company);
     }
 
@@ -121,7 +163,7 @@ final class DiagnosticSourceEvidence
             if (isset($v['company_id'])) {
                 $companies->where('id', $v['company_id']);
             }
-            $matches = $companies->limit(2)->get(['id', 'name', 'product_type']);
+            $matches = $companies->limit(2)->get([...self::companyColumns(), 'name']);
             if ($matches->count() !== 1) {
                 throw ValidationException::withMessages(['company_name' => 'Exact company is ambiguous, unavailable or outside this connection scope.']);
             }
@@ -135,18 +177,13 @@ final class DiagnosticSourceEvidence
                 throw ValidationException::withMessages(['branch_id' => 'Branch is unavailable or outside the selected company.']);
             }
         }
-        [$product, $table, $stamp] = self::SOURCES[$v['source']];
+        [, $table, $stamp] = self::SOURCES[$v['source']];
         $fixed = self::SOURCES[$v['source']][3] ?? [];
         $unavailableReason = self::SOURCES[$v['source']][4] ?? null;
         $safeColumns = self::SOURCES[$v['source']][5] ?? [];
         $returnedFields = array_merge(['id', 'event_at'], $safeColumns);
-        if (\App\Support\NestErps::canonicalProductType($company->product_type) !== $product) {
-            throw ValidationException::withMessages(['source' => 'This source does not apply to the selected product.']);
-        }
-        if (str_starts_with($v['source'],'fbrpos.school.') || str_starts_with($v['source'],'fbrpos.hospital.')) {
-            $localCompany = $resolvedCompany ?? Company::withoutGlobalScopes()->findOrFail($company->id);
-            $matchesCategory=str_starts_with($v['source'],'fbrpos.school.') ? $localCompany->isSchoolFeePilot() : $localCompany->isHospitalCollectionPilot();
-            if (!$matchesCategory) throw ValidationException::withMessages(['source'=>'Local ledger source does not apply to this company category.']);
+        if (! self::appliesTo($company, $v['source'])) {
+            throw ValidationException::withMessages(['source' => 'This source does not apply to the selected company.']);
         }
         $meta = ['company' => ['id' => (int) $company->id, 'name' => $company->name, 'product' => $company->product_type],
             'branch' => $branchId === null ? null : ['id' => $branchId, 'scope' => 'exact'],

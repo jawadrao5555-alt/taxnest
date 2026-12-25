@@ -10,6 +10,29 @@ class TutorialAccessibilityMetadataTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_public_offline_guidance_links_only_a_visible_available_lan_tutorial(): void
+    {
+        $video = TutorialVideo::where('slug', 'lan-mode')->sole();
+        $video->update(['controls_applied'=>true, 'is_published'=>true, 'show_public'=>true, 'superseded'=>false]);
+        $page = $this->get('/tutorials')->assertOk();
+        $page->assertSee('bijli chahiye')->assertSee('sync queue aur PRA status')
+            ->assertDontSee('bijli ya internet band')->assertDontSee('Is ki video jald')
+            ->assertSee('href="#lan-mode-tutorial"', false)->assertSee('id="lan-mode-tutorial"', false);
+        foreach (['en'=>['enrolled', 'powered on', 'cash', 'PRA status'],
+            'rur'=>['register', 'bijli', 'cash', 'PRA status'], 'ur'=>['رجسٹرڈ', 'بجلی', 'نقد', 'PRA کی حالت']] as $locale=>$terms) {
+            $copy = trans('pos.tutorials_pub_offline', [], $locale, false);
+            foreach ($terms as $term) $this->assertStringContainsString($term, $copy);
+            $this->assertNotSame('pos.tutorials_pub_lan_link', trans('pos.tutorials_pub_lan_link', [], $locale, false));
+        }
+        $this->get('/tutorials?q=nonmatching-synthetic-458')->assertOk()->assertDontSee('#lan-mode-tutorial');
+        foreach ([['show_public'=>false], ['superseded'=>true], ['is_published'=>false],
+            ['video_url'=>'/videos/tutorials/unavailable-458.mp4']] as $change) {
+            $video->update($change + ['show_public'=>true, 'superseded'=>false, 'is_published'=>true]);
+            $this->get('/tutorials')->assertOk()->assertSee('bijli chahiye')
+                ->assertDontSee('#lan-mode-tutorial')->assertDontSee('id="lan-mode-tutorial"', false);
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

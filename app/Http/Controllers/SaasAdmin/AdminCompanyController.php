@@ -336,7 +336,7 @@ class AdminCompanyController extends Controller
         // Lazily lock any company whose date-based grant has expired (cron-safe).
         \App\Services\SubscriptionAccessService::reconcileExpiredGrants();
 
-        $query = Company::query()->with(['franchise', 'activeSubscription', 'requestedPlan']);
+        $query = Company::query()->with(['franchise', 'activeSubscription' => fn ($q) => $q->orderByDesc('id'), 'requestedPlan']);
 
         if ($request->filled('product_type')) {
             // storedTypesFor(): a Nest ERPS filter must also match any row still
@@ -358,7 +358,8 @@ class AdminCompanyController extends Controller
             });
         }
 
-        $companies = $query->orderBy('created_at', 'desc')->paginate(20)->appends($request->all());
+        \App\Services\CompanyLifecycleFilter::apply($query, $request->query('lifecycle'));
+        $companies = $query->orderBy('created_at', 'desc')->orderByDesc('id')->paginate(20)->appends($request->all());
         $deletionRequests = [];
         if (\Illuminate\Support\Facades\Schema::hasTable('company_deletion_requests')) {
             $deletionRequests = DB::table('company_deletion_requests')

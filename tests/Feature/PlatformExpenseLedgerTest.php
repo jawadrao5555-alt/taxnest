@@ -66,6 +66,28 @@ class PlatformExpenseLedgerTest extends TestCase
         $this->get('/admin/platform-expenses?reference=OTHER')->assertOk()->assertSee('Net recorded expenses: PKR 10.00');
         $this->get('/admin/platform-expenses')->assertHeader('Cache-Control','must-revalidate, no-cache, no-store, private')->assertSee('not cash or bank balances');
     }
+    public function test_exact_zero_reference_filters_rows_reversals_and_pagination_while_blank_includes_all(): void
+    {
+        $this->owner();
+        for ($i = 0; $i < 26; $i++) {
+            $entry = PlatformExpenseLedger::record($this->data(['reference' => '0', 'amount' => '1.10']));
+        }
+        PlatformExpenseLedger::record(['request_id' => (string) Str::uuid(), 'entry_date' => '2026-11-16', 'reference' => '0'], $entry->id);
+        PlatformExpenseLedger::record($this->data(['reference' => 'OTHER-REF', 'amount' => '20.00']));
+
+        $first = $this->get('/admin/platform-expenses?reference=0')->assertOk();
+        $entries = $first->viewData('entries');
+        $this->assertSame(27, $entries->total());
+        $this->assertStringContainsString('reference=0', $entries->nextPageUrl());
+        $second = $this->get($entries->nextPageUrl())->assertOk();
+        $this->assertCount(2, $second->viewData('entries'));
+        foreach ([$first, $second] as $page) {
+            $page->assertDontSee('OTHER-REF')->assertSee('Net recorded expenses: PKR 27.50');
+            $this->assertSame(['expenses' => '28.60', 'reversals' => '1.10', 'net' => '27.50'], $page->viewData('totals'));
+        }
+        $this->get('/admin/platform-expenses?reference=')->assertOk()->assertSee('OTHER-REF')->assertSee('Net recorded expenses: PKR 47.50');
+    }
+
     public function test_audit_failure_rolls_back_entry_and_same_request_can_retry(): void
     {
         $this->owner();$data=$this->data();

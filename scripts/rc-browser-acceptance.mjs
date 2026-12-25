@@ -1622,7 +1622,7 @@ async function companyDirectoryContrast(page,t,v) {
       await checkUsability(page,t,'/admin/companies',v);
       const search=page.getByRole('textbox',{name:'Search companies',exact:true});
       await search.focus();
-      for(const name of ['Company product type','Company status','Filter']) {
+      for(const name of ['Company product type','Subscription dates and grants','Company status','Filter']) {
         await page.keyboard.press('Tab');
         const focused=page.getByRole(name==='Filter'?'button':'combobox',{name,exact:true});
         if(!await focused.evaluate(el=>document.activeElement===el))throw new Error('Directory keyboard order lost '+name);

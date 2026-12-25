@@ -513,6 +513,30 @@ class DiWhtReportStreamingTest extends TestCase
                 }
             }
 
+            // A same-length storage error must not be served with the original strong validator.
+            $downloads = [
+                [route('reports.archive.download', $id), $archive::file($id), $report->sha256],
+                [route('reports.archive.download', [$id, 1]), $archive::file($id, 1), $manifest['parts'][0]['sha256']],
+            ];
+            foreach (['xlsx', 'zip'] as $format) {
+                $path = \Illuminate\Support\Facades\Storage::disk('local')->path(
+                    $archive::packageDirectory($id, $report->package_lease).'/reconciliation.'.$format
+                );
+                $downloads[] = [route('reports.archive.package.download', [$id, $format]), $path, $manifest['package_files'][$format]['sha256']];
+            }
+            foreach ($downloads as [$url, $path, $digest]) {
+                $originalBytes = file_get_contents($path);
+                $headers = ['Range' => 'bytes=0-31', 'If-Range' => '"'.$digest.'"'];
+                $damaged = $originalBytes;
+                $damaged[5] = chr(ord($damaged[5]) ^ 1);
+                $this->assertSame(strlen($originalBytes), file_put_contents($path, $damaged));
+                $this->getJson($url, $headers)->assertStatus(409)->assertHeaderMissing('ETag')->assertHeaderMissing('Content-Range');
+                $this->getJson($url)->assertStatus(409)->assertHeaderMissing('ETag');
+                file_put_contents($path, $originalBytes);
+                $restored = $this->get($url, $headers)->assertStatus(206)->assertHeader('ETag', '"'.$digest.'"');
+                $this->assertSame(substr($originalBytes, 0, 32), $body($restored));
+            }
+
             // A once-valid resume URL/ETag cannot outlive actor authority.
             DB::table('users')->where('id', 7)->update(['is_active' => false]);
             $this->actingAs(\App\Models\User::findOrFail(7), 'web');

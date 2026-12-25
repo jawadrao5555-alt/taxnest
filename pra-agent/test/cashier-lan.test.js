@@ -227,10 +227,26 @@ if (process.argv[2]==='satellite') {
 
     // Simulate a dropped ACK at the client boundary. No response is
     // delivered to the renderer before both processes restart.
+    // One background poll straddles the only granted modification to
+    // this cashier's open order. A lost cash reply must invalidate the pair.
+    const readList=projection=>call('query',{v:1,projection});
+    const before=await readList('orders');
+    assert.equal(before.data['new-2'].status,'open');
+    assert.match(before.sequence,/^[a-f0-9]{64}$/);
+    assert.equal((await readList('revisions')).sequence,before.sequence);
+    assert.equal((await readList('tables')).sequence,undefined);
+    assert.equal((await call('raw',{...hold,type:'order.line.add'})).success,false);
     loseReply=true;
     const lost=await call('pay');
     assert.equal(lost.success,false);
     assert.equal(loseReply,false);
+    const after=await readList('revisions');
+    assert.equal(after.data['new-2'],2);
+    assert.notEqual(before.sequence,after.sequence);
+    const fresh=await readList('orders');
+    assert.equal(fresh.sequence,after.sequence);
+    assert.equal(fresh.data['new-2'].status,'settled');
+    assert.equal((await readList('revisions')).sequence,fresh.sequence);
     assert.equal(Object.keys(domain.snapshot().sales).length,1);
     client.kill();
     await server.stop();
@@ -249,6 +265,9 @@ if (process.argv[2]==='satellite') {
     assert.equal(statusAfter.summary.queued,1);
     const original=await call('query',{v:1,projection:'orders',id:'new-2'});
     assert.equal(original.success,true);
+    assert.equal(original.sequence,undefined);
+    assert.equal((await readList('orders')).sequence,after.sequence);
+    assert.equal((await readList('revisions')).sequence,after.sequence);
     assert.equal(original.data.order_id,'new-2');
     assert.equal(original.data.status,'settled');
     assert.equal(original.data.sale_snapshot.offline_uuid,'original-2');
@@ -260,6 +279,8 @@ if (process.argv[2]==='satellite') {
     assert.equal((await api.admission(request)).ready,false);
     auth.expires_at=expiry;
     restarted.host.revoke();
+    assert.equal((await readList('orders')).success,false);
+    assert.equal((await readList('revisions')).sequence,undefined);
     assert.equal((await api.admission(request)).ready,false);
     assert.equal((await call('raw',cash)).success,false);
     assert.equal(Object.keys(domain.snapshot().sales).length,1);

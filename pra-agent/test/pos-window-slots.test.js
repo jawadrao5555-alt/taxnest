@@ -228,6 +228,7 @@ for (const branch of ['0', '7']) test('POS 2 shared journal, scoped Hold and cas
     contents.session.fetch = () => new Promise(()=>{});
     void secondaryCashier.refresh();
     const handlers = {};
+    let dropCashReply=false;
     const sender = {sender:contents};
     const primaryWindow = { webContents:{} };
     const mainFile = path.resolve(__dirname,'../main.js');
@@ -241,7 +242,15 @@ for (const branch of ['0', '7']) test('POS 2 shared journal, scoped Hold and cas
     let api;
     vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/pos-print-preload.js'),'utf8'),{
       require:()=>({contextBridge:{exposeInMainWorld:(_,exposed)=>{api=exposed.localCore;}},
-        ipcRenderer:{invoke:async(k,data)=>handlers[k](sender,data)}}),
+        ipcRenderer:{invoke:async(k,data)=>{
+          const response=await handlers[k](sender,data);
+          if(dropCashReply && k==='local-core-command-v1' && data.type==='order.settle') {
+            dropCashReply=false;
+            assert.equal(response.success,true);
+            throw Error('lost ACK');
+          }
+          return response;
+        }}}),
     });
     const request = { ...scope,action:'order.hold',business_date:day,pra_reporting_enabled:true };
     assert.equal((await api.admission(request)).ready,true);
@@ -274,8 +283,25 @@ for (const branch of ['0', '7']) test('POS 2 shared journal, scoped Hold and cas
       assert.equal((await api.command({...cash,payload:{sale_snapshot:{...cash.payload.sale_snapshot,...bad}}})).success,false);
     }
     assert.equal(domain.eventStore.pending(10).length,1);
-    const paid = await api.command(cash);
-    assert.equal(paid.success,true, JSON.stringify(paid));
+    // A second-window board poll spans a committed payment whose IPC
+    // reply is lost. Never pair the old open row with the new revision.
+    const read = projection => api.query({v:1, projection});
+    const before = await read('orders');
+    assert.equal(before.data['new-2'].status,'open');
+    assert.match(before.sequence,/^[a-f0-9]{64}$/);
+    assert.equal((await read('revisions')).sequence,before.sequence);
+    assert.equal((await read('tables')).sequence,undefined);
+    assert.equal((await api.query({v:1,projection:'orders',id:'new-2'})).sequence,undefined);
+    dropCashReply=true;
+    await assert.rejects(api.command(cash),/lost ACK/);
+    const after = await read('revisions');
+    assert.equal(after.data['new-2'],2);
+    assert.notEqual(before.sequence,after.sequence);
+    const fresh = await read('orders');
+    assert.equal(fresh.sequence,after.sequence);
+    assert.equal((await read('revisions')).sequence,fresh.sequence);
+    assert.equal(fresh.data['new-2'].status,'settled');
+    assert.equal(Object.keys(domain.snapshot().print_queue).length,1);
     assert.equal((await api.command(cash)).result.duplicate,true);
     assert.equal(domain.snapshot().tables['7'],undefined);
     assert.equal(Object.keys(domain.snapshot().sales).length,1);
@@ -291,6 +317,7 @@ for (const branch of ['0', '7']) test('POS 2 shared journal, scoped Hold and cas
       role:'pos_cashier',owner:false,allowed_actions:lease.allowed_actions,permissions:lease.allowed_actions,
       allow_rotation:true,expires_at_ms:Date.parse(lease.expires_at)});
     rotate();
+    assert.equal((await read('orders')).sequence,undefined);
     assert.throws(()=>queued.execute(later),/unavailable/);
     assert.equal((await api.admission(request)).ready,false);
     assert.equal((await api.command(later)).success,false);

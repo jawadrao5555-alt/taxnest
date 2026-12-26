@@ -4,6 +4,7 @@ namespace App\Support;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -15,20 +16,22 @@ final class LegacyPraAgentDownload
     private const FRESH = 60;
     private const MAX_AGE = 600;
     private const RETRY = 10;
+    private const MAX_RETRY = 3600;
+    private const RETRY_KEY = self::KEY.':retry-not-before';
 
     public static function current(): ?array
     {
         $cached = self::cached();
-        if ($cached && $cached['retry_at'] > now()->timestamp) {
-            return $cached['download'];
+        if (self::deferRefresh($cached)) {
+            return $cached['download'] ?? null;
         }
 
         try {
             // Serialize refresh so a slow failure cannot resurrect a withdrawn listing.
             return Cache::lock(self::KEY.':refresh', 10)->block(3, static function () {
                 $cached = self::cached();
-                if ($cached && $cached['retry_at'] > now()->timestamp) {
-                    return $cached['download'];
+                if (self::deferRefresh($cached)) {
+                    return $cached['download'] ?? null;
                 }
 
                 try {
@@ -40,9 +43,10 @@ final class LegacyPraAgentDownload
 
                 if ($response->serverError() || in_array($response->status(), [408, 429], true)
                     || ($response->status() === 403 && $response->header('X-RateLimit-Remaining') === '0')) {
-                    return self::transientFailure();
+                    return self::transientFailure($response);
                 }
 
+                Cache::forget(self::RETRY_KEY);
                 $release = $response->ok() ? $response->json() : null;
                 $download = self::validateRelease($release);
                 if (!$download) {
@@ -54,7 +58,6 @@ final class LegacyPraAgentDownload
                 Cache::put(self::KEY, [
                     'download' => $download,
                     'verified_at' => now()->timestamp,
-                    'retry_at' => now()->timestamp + self::FRESH,
                 ], self::MAX_AGE);
 
                 return $download;
@@ -64,17 +67,44 @@ final class LegacyPraAgentDownload
         }
     }
 
-    private static function transientFailure(): ?array
+    private static function deferRefresh(?array $cached): bool
     {
-        // Refresh failures never renew the original verification deadline.
-        $cached = self::cached();
-        if (!$cached) {
-            return null;
+        $now = now()->timestamp;
+        if ($cached && $cached['verified_at'] + self::FRESH > $now) {
+            return true;
         }
-        $cached['retry_at'] = now()->timestamp + self::RETRY;
-        Cache::put(self::KEY, $cached, $cached['verified_at'] + self::MAX_AGE - now()->timestamp);
 
-        return $cached['download'];
+        $retryAt = Cache::get(self::RETRY_KEY);
+
+        return is_int($retryAt) && $retryAt > $now && $retryAt <= $now + self::MAX_RETRY;
+    }
+
+    private static function transientFailure(?Response $response = null): ?array
+    {
+        $now = now()->timestamp;
+        $delay = self::RETRY;
+        $after = trim((string) $response?->header('Retry-After'));
+        if (ctype_digit($after)) {
+            $delay = max($delay, (int) $after);
+        } elseif (strlen($after) === 29) {
+            $date = \DateTimeImmutable::createFromFormat(DATE_RFC7231, $after, new \DateTimeZone('UTC'));
+            if ($date && $date->format(DATE_RFC7231) === $after) {
+                $delay = max($delay, $date->getTimestamp() - $now);
+            }
+        }
+
+        // GitHub also sends reset on ordinary responses with quota remaining.
+        $reset = trim((string) $response?->header('X-RateLimit-Reset'));
+        $remaining = $response?->header('X-RateLimit-Remaining');
+        if (ctype_digit($reset) && ($remaining === '0' || ($response->status() === 429 && !$remaining))) {
+            $delay = max($delay, (int) $reset - $now);
+        }
+
+        // A cold or expired listing shares the cooldown but never gains a new lease.
+        $delay = min(self::MAX_RETRY, $delay);
+        Cache::put(self::RETRY_KEY, $now + $delay, $delay);
+
+        return self::cached()['download'] ?? null;
     }
 
     private static function cached(): ?array
@@ -82,7 +112,7 @@ final class LegacyPraAgentDownload
         $entry = Cache::get(self::KEY);
         $download = $entry['download'] ?? null;
         if (!is_array($entry) || !is_array($download) || !is_int($entry['verified_at'] ?? null)
-            || !is_int($entry['retry_at'] ?? null) || $entry['verified_at'] > now()->timestamp
+            || $entry['verified_at'] > now()->timestamp
             || $entry['verified_at'] + self::MAX_AGE <= now()->timestamp
             || !is_string($download['version'] ?? null)
             || !preg_match('/\A\d+\.\d+\.\d+\z/', $download['version'])

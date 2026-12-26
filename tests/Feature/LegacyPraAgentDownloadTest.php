@@ -57,12 +57,16 @@ final class LegacyPraAgentDownloadTest extends TestCase
         Http::assertSentCount(4);
     }
 
-    public function test_cold_outage_is_unavailable_and_null_does_not_hide_recovery(): void
+    public function test_cold_outage_coalesces_requests_then_retries_until_recovery(): void
     {
         $this->setupPage();
         Http::fake([self::API => Http::sequence()->push([], 503)->push([], 502)->push($this->release())]);
         $this->get(self::DOWNLOAD)->assertStatus(503);
         $this->get(self::PAGE)->assertOk()->assertDontSee('id="pra-agent-legacy"', false);
+        Http::assertSentCount(1);
+        $this->travel(10)->seconds();
+        $this->get(self::DOWNLOAD)->assertStatus(503);
+        $this->travel(10)->seconds();
         $this->get(self::DOWNLOAD)->assertHeader('X-Agent-Version', '7.1.1');
         Http::assertSentCount(3);
     }
@@ -78,6 +82,9 @@ final class LegacyPraAgentDownloadTest extends TestCase
             $this->get(self::DOWNLOAD)->assertHeader('X-Agent-Version', '7.1.1');
         }
         $this->travel(1)->second();
+        $this->get(self::DOWNLOAD)->assertStatus(503);
+        Http::assertSentCount(4);
+        $this->travel(9)->seconds();
         $this->get(self::DOWNLOAD)->assertStatus(503);
         Http::assertSentCount(5);
     }
@@ -105,6 +112,7 @@ final class LegacyPraAgentDownloadTest extends TestCase
             $this->travel(61)->seconds();
             $this->get(self::DOWNLOAD)->assertStatus(503);
             $this->get(self::DOWNLOAD)->assertStatus(503);
+            $this->travel(10)->seconds();
         }
     }
 
@@ -117,5 +125,64 @@ final class LegacyPraAgentDownloadTest extends TestCase
         $entry['download']['url'] = 'https://example.invalid/installer.exe';
         cache()->put('pra_legacy_download_v2', $entry, 600);
         $this->get(self::DOWNLOAD)->assertStatus(503);
+    }
+
+    public function test_expired_metadata_stays_unavailable_during_reset_and_recovers_once(): void
+    {
+        $this->setupPage();
+        Http::fake([self::API => Http::sequence()->push($this->release())
+            ->push([], 403, ['X-RateLimit-Remaining' => '0', 'X-RateLimit-Reset' => (string) (now()->timestamp + 720)])
+            ->push($this->release('7.1.2'))->push([], 404)->pushFailedConnection()]);
+        $this->get(self::DOWNLOAD)->assertStatus(302);
+        $this->travel(600)->seconds();
+        $this->get(self::DOWNLOAD)->assertStatus(503);
+        $this->travel(119)->seconds();
+        $this->get(self::PAGE)->assertOk()->assertDontSee('id="pra-agent-legacy"', false);
+        $this->get(self::DOWNLOAD)->assertStatus(503);
+        Http::assertSentCount(2);
+        $this->travel(1)->second();
+        $this->get(self::DOWNLOAD)->assertHeader('X-Agent-Version', '7.1.2');
+        $this->travel(60)->seconds();
+        $this->get(self::DOWNLOAD)->assertStatus(503);
+        $this->get(self::DOWNLOAD)->assertStatus(503);
+        Http::assertSentCount(5);
+    }
+
+    public function test_rate_limit_retry_survives_metadata_expiry_without_extending_it(): void
+    {
+        $this->setupPage();
+        Http::fake([self::API => Http::sequence()->push($this->release())
+            ->push([], 429, ['Retry-After' => '120'])->push($this->release('7.1.2'))]);
+        $this->get(self::DOWNLOAD)->assertStatus(302);
+        $this->travel(540)->seconds();
+        $this->get(self::DOWNLOAD)->assertHeader('X-Agent-Version', '7.1.1');
+        $this->travel(59)->seconds();
+        $this->get(self::DOWNLOAD)->assertHeader('X-Agent-Version', '7.1.1');
+        $this->travel(1)->second();
+        $this->get(self::DOWNLOAD)->assertStatus(503);
+        Http::assertSentCount(2);
+        $this->travel(60)->seconds();
+        $this->get(self::DOWNLOAD)->assertHeader('X-Agent-Version', '7.1.2');
+        Http::assertSentCount(3);
+    }
+
+    public function test_cold_retry_after_date_and_invalid_or_extreme_headers_have_bounded_delays(): void
+    {
+        $this->setupPage();
+        Http::fake([self::API => Http::sequence()
+            ->push([], 429, ['Retry-After' => gmdate(DATE_RFC7231, now()->timestamp + 45)])
+            ->push([], 403, ['X-RateLimit-Remaining' => '0', 'Retry-After' => '90'])
+            ->push([], 429, ['Retry-After' => 'tomorrow', 'X-RateLimit-Reset' => '1'])
+            ->push([], 429, ['Retry-After' => str_repeat('9', 30)])
+            ->push($this->release())]);
+        foreach ([45, 90, 10, 3600] as $i => $seconds) {
+            $this->get(self::DOWNLOAD)->assertStatus(503);
+            $this->travel($seconds - 1)->seconds();
+            $this->get(self::DOWNLOAD)->assertStatus(503);
+            Http::assertSentCount($i + 1);
+            $this->travel(1)->second();
+        }
+        $this->get(self::DOWNLOAD)->assertStatus(302);
+        Http::assertSentCount(5);
     }
 }

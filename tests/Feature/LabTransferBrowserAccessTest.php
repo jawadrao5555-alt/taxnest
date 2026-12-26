@@ -131,4 +131,74 @@ final class LabTransferBrowserAccessTest extends TestCase
 
         return [$owner, $branch];
     }
+
+    public function test_confirmation_rechecks_persisted_owner_and_capability_after_approval(): void
+    {
+        [$owner, $branch] = $this->workspace('Synthetic Revocation');
+        $this->actingAs($owner, 'health');
+        config(['switch.lab_rehearsal_browser' => true]);
+        $fields = [
+            'branch' => $branch, 'source' => 'synthetic-vendor', 'authorization' => 'QA-2',
+            'dataset' => 'tests', 'expected_records' => 1, 'delimiter' => 'comma',
+            'paste' => "source_id,source_date,source_revision,test_code,name,amount_paisa\nT2,2026-11-29,1,FAKE02,Fictional,12345\n",
+        ];
+        $route = route('health.lab.transfer.submit');
+        $target = route('health.lab.transfer.catalogue');
+        $this->post($route, $fields + ['action' => 'preview'])->assertOk();
+        $result = $this->post($route, $fields + ['action' => 'apply', 'approved' => '1'])
+            ->assertOk()->viewData('result');
+        $data = ['intent' => $result['intent'], 'confirm_inactive' => '1'];
+
+        // Keep the guard's already-loaded principal, simulating a revocation
+        // after authentication but before the native catalogue write.
+        $account = DB::table('users')->where('id', $owner->id);
+        $account->update(['health_role' => 'health_admin']);
+        $this->post($target, $data)->assertForbidden();
+        $account->update(['health_role' => HealthAccessService::ROLE_OWNER, 'is_active' => false]);
+        $this->post($target, $data)->assertForbidden();
+        $account->update(['is_active' => true]);
+        DB::table('companies')->where('id', $owner->company_id)->update(['health_modules' => '[]']);
+        try {
+            $this->post($target, $data)->assertForbidden();
+        } finally {
+            \App\Services\HealthModuleService::forget($owner->company_id);
+        }
+
+        $this->assertDatabaseCount('health_lab_tests', 0);
+        $this->assertDatabaseCount('switch_catalogue_receipts', 0);
+        $this->assertDatabaseCount('switch_lab_batches', 1);
+    }
+
+    public function test_single_reference_rehearsal_requires_exact_owner_intent_and_never_activates_or_overwrites(): void
+    {
+        [$owner, $branch] = $this->workspace('Synthetic Catalogue');
+        $this->actingAs($owner, 'health');
+        config(['switch.lab_rehearsal_browser' => true]);
+        $fields = [
+            'branch' => $branch, 'source' => 'synthetic-vendor', 'authorization' => 'QA-1',
+            'dataset' => 'tests', 'expected_records' => 1, 'delimiter' => 'comma',
+            'paste' => "source_id,source_date,source_revision,test_code,name,amount_paisa\nT1,2026-11-29,1,FAKE01,Private-Fiction,12345\n",
+        ];
+        $route = route('health.lab.transfer.submit');
+        $target = route('health.lab.transfer.catalogue');
+        $this->post($route, $fields + ['action' => 'preview'])->assertOk();
+        $response = $this->post($route, $fields + ['action' => 'apply', 'approved' => '1'])
+            ->assertOk()->assertSee('Create one inactive test')->assertDontSee('Private-Fiction');
+        $intent = $response->viewData('result')['intent'];
+        $data = ['intent' => $intent, 'confirm_inactive' => '1'];
+        $this->post($target, ['intent' => $intent])->assertForbidden();
+        $this->post($target, ['intent' => 'stale'] + $data)->assertForbidden();
+        $this->assertDatabaseCount('health_lab_tests', 0);
+        $this->post($target, $data)->assertOk()->assertSee('One inactive catalogue test');
+        $this->post($target, $data)->assertOk()->assertSee('Original inactive test verified');
+        $this->assertDatabaseHas('health_lab_tests', ['company_id' => $owner->company_id, 'code' => 'FAKE01',
+            'is_active' => false, 'price_paisa' => 12345]);
+        DB::table('health_lab_tests')->where('company_id', $owner->company_id)->update(['price_paisa' => 23456]);
+        $this->post($target, $data)->assertUnprocessable();
+        $this->assertDatabaseHas('health_lab_tests', ['price_paisa' => 23456]);
+        $this->assertDatabaseCount('switch_catalogue_receipts', 1);
+        $this->assertDatabaseCount('health_lab_tests', 1);
+        $this->assertDatabaseCount('health_lab_orders', 0);
+        $this->assertDatabaseCount('fbr_pos_transactions', 0);
+    }
 }

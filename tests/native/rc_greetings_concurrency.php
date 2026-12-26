@@ -25,6 +25,13 @@ Http::preventStrayRequests();
 
 function greetingRequest(array $fixture, string $action, array $payload): array
 {
+    if ($action==='create') {
+        $request=Request::create('/profile/greetings/recipient','POST',$payload);
+        $request->setUserResolver(fn()=>User::findOrFail($fixture['owner']));
+        $response=app(\App\Http\Controllers\GreetingPreferencesController::class)->recipient($request);
+        if (!$response->isRedirect()) throw new RuntimeException('Recipient creation failed');
+        return ['status'=>302];
+    }
     $transport = new class($fixture['calls'], $fixture['unknown']) extends \App\Services\GreetingTransport {
         public function __construct(private string $calls, private bool $unknown) {}
         public function available(): bool { return true; }
@@ -106,11 +113,16 @@ function greetingRace(array $fixture, array $jobs): array
 foreach ([false, true] as $unknown) {
     $suffix = bin2hex(random_bytes(6));
     $company = Company::create(['name'=>'Synthetic greeting '.$suffix,'ntn'=>'SYNGR'.$suffix,'product_type'=>'di']);
-    $recipient = DB::table('greeting_recipients')->insertGetId(['company_id'=>$company->id,'name'=>'Synthetic recipient','email'=>'synthetic@example.invalid','event'=>'birthday','event_date'=>'2000-02-29','email_consent'=>true,'recorded_by'=>0,'created_at'=>now(),'updated_at'=>now()]);
+    $owner=User::factory()->create(['company_id'=>$company->id,'role'=>'company_admin','is_active'=>true]);
+    $payload=['name'=>'Synthetic recipient','email'=>'synthetic@example.invalid','event'=>'birthday',
+        'event_date'=>'2000-02-29','email_consent'=>true,
+        'intent'=>\App\Http\Controllers\GreetingPreferencesController::creationIntent($company->id,$owner->id)];
     DB::table('greeting_preferences')->insert(['company_id'=>$company->id,'enabled'=>true,'timezone'=>'Asia/Karachi','templates'=>json_encode(['birthday'=>'Hello {name}']),'updated_by'=>0,'created_at'=>now(),'updated_at'=>now()]);
     $calls = dirname($socket).'/greeting-calls-'.$suffix;
-    $fixture = ['calls'=>$calls,'unknown'=>$unknown];
+    $fixture = ['owner'=>$owner->id,'calls'=>$calls,'unknown'=>$unknown];
     try {
+        greetingRace($fixture,array_fill(0,2,['action'=>'create','payload'=>$payload]));
+        if (DB::table('greeting_recipients')->where('company_id',$company->id)->count()!==1) throw new RuntimeException('Repeated creation');
         greetingRace($fixture,[['action'=>'run','payload'=>[]],['action'=>'run','payload'=>[]]]);
         greetingRequest($fixture,'retry',[]);
         $rows = DB::table('greeting_deliveries')->where('company_id',$company->id)->get();
@@ -122,6 +134,7 @@ foreach ([false, true] as $unknown) {
         DB::table('greeting_preferences')->where('company_id',$company->id)->delete();
         DB::table('greeting_recipients')->where('company_id',$company->id)->delete();
         DB::table('greeting_deliveries')->where('company_id',$company->id)->delete();
+        $owner->delete();
         $company->delete();
     }
 }

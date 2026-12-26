@@ -57,6 +57,43 @@ class MisInvoiceRangeCsvTest extends TestCase
 
         $summary = $this->get(route('mis.export', $params + ['format' => 'summary']))->assertOk()->streamedContent();
         $this->assertStringContainsString('2024-01-01,2025-12-31,production,502,50090.00,8515.30,1001.80,58605.30', $summary);
+        $this->get(route('mis.index'))->assertOk()
+            ->assertSee('formaction="'.route('mis.pdf').'" name="format" value="summary"', false);
+
+        $this->travelTo(now()->setDate(2026, 3, 10));
+        $reports = [];
+        view()->composer('reports.mis-invoice-summary', function ($view) use (&$reports) {
+            $reports[] = $view->getData();
+        });
+        $retrieved = 0;
+        \App\Models\Invoice::retrieved(function () use (&$retrieved) {
+            $retrieved++;
+        });
+        $pdf = $this->get(route('mis.pdf', $params + ['format' => 'summary', 'view' => 'partywise']))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf')
+            ->assertDownload('mis_invoices_production_summary_2024-01-01_to_2025-12-31.pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+        $this->assertSame(0, $retrieved, 'The summary must not hydrate invoice detail.');
+        $this->assertSame($company->id, $reports[0]['company']->id);
+        $totals = $reports[0]['totals'];
+        $this->assertSame(502, (int) $totals->invoices);
+        $this->assertSame([50090.0, 8515.30, 1001.80, 58605.30], array_map(
+            fn ($amount) => round((float) $amount, 2),
+            [$totals->subtotal, $totals->sales_tax, $totals->wht, $totals->billed]
+        ));
+
+        $this->get(route('mis.pdf', array_replace($params, ['format' => 'summary', 'status' => 'draft'])))
+            ->assertOk();
+        $this->assertSame(1, (int) $reports[1]['totals']->invoices);
+        $this->assertSame(117.0, (float) $reports[1]['totals']->billed);
+        $this->get(route('mis.pdf', ['type' => 'monthly', 'format' => 'summary']))
+            ->assertDownload('mis_invoices_all_summary_2026-03-01_to_2026-03-31.pdf');
+        $this->assertSame(0, (int) $reports[2]['totals']->invoices);
+        $this->get(route('mis.pdf', ['type' => 'monthly', 'status' => 'production']))
+            ->assertDownload('MIS_Monthly_production_2026-03_whole.pdf');
+        $this->getJson(route('mis.pdf', ['type' => 'monthly', 'format' => 'summary',
+            'from' => '2025-12-31', 'to' => '2024-01-01', 'status' => 'invalid']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['to', 'status']);
         $this->getJson(route('mis.export', ['type' => 'monthly', 'from' => '2025-12-31', 'to' => '2024-01-01']))
             ->assertUnprocessable()->assertJsonValidationErrors('to');
     }

@@ -21,10 +21,7 @@
         // (helper validates + falls back to the legacy bool if the column is missing).
         $taxMode   = $company->posTaxPricingMode();
         $cashRate  = \App\Models\PosTaxRule::getRateForMethod('cash', $company);
-        $cardRate  = \App\Models\PosTaxRule::getRateForMethod('card', $company);
-        // Card-save example figures for the option card (Rs 590 menu price).
-        $csBase590 = 590 * 100 / (100 + $cashRate);
-        $csCard590 = round($csBase590 * (1 + $cardRate / 100));
+        $cardRate  = \App\Models\PosTaxRule::getRateForMethod('debit_card', $company);
 
         // Card sections — every POS feature reachable from this one hub.
         $sections = [
@@ -104,7 +101,19 @@
         $onFancy = array_key_exists($curStyle, $fancyStyles);
     @endphp
 
-    <div x-data="{ currentTheme: '{{ $company->pos_theme ?? 'purple' }}', guidedOn: {{ ($company->pos_guided_flow_enabled ?? true) ? 'true' : 'false' }}, savingGuided: false, quickOn: {{ ($company->pos_quick_type_enabled ?? false) ? 'true' : 'false' }}, savingQuick: false, cashRecvOn: {{ ($company->pos_cash_received_enabled ?? false) ? 'true' : 'false' }}, savingCashRecv: false, invOn: {{ $invOn ? 'true' : 'false' }}, savingInv: false, restockOn: {{ ($company->pos_restock_on_void ?? true) ? 'true' : 'false' }}, savingRestock: false, autoDaycloseOn: {{ ($company->pos_auto_dayclose_24h ?? false) ? 'true' : 'false' }}, savingDayclose: false, cashierDcOn: {{ ($company->pos_cashier_dayclose ?? false) ? 'true' : 'false' }}, savingCdc: false, cashierOcOn: {{ ($company->pos_cashier_order_cancel ?? false) ? 'true' : 'false' }}, savingCoc: false, kdsAutoOn: {{ ($company->pos_kds_auto_print ?? false) ? 'true' : 'false' }}, savingKdsAuto: false, wCancelOn: {{ ($company->pos_waiter_cancel_enabled ?? false) ? 'true' : 'false' }}, savingWCancel: false, wTakeawayOn: {{ ($company->pos_waiter_takeaway_enabled ?? true) ? 'true' : 'false' }}, savingWTakeaway: false, saveWaiterPerm(perm) { const isCancel = perm === 'cancel'; const on = isCancel ? this.wCancelOn : this.wTakeawayOn; const saving = isCancel ? 'savingWCancel' : 'savingWTakeaway'; this[saving] = true; fetch('/pos/settings/waiter-permission', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({permission:perm, enabled:on})}).then(r=>r.json()).then(d=>{ if (!d || d.success !== true) { if (isCancel) { this.wCancelOn = !on; } else { this.wTakeawayOn = !on; } alert((d && d.message) || {{ Js::from(__('pos.setting_save_failed')) }}); } }).catch(()=>{ if (isCancel) { this.wCancelOn = !on; } else { this.wTakeawayOn = !on; } alert({{ Js::from(__('pos.setting_save_failed')) }}); }).finally(()=>{ this[saving] = false; }); }, lbFinal: '{{ in_array($company->pos_dayclose_final_local_action ?? 'save', ['save','delete'], true) ? ($company->pos_dayclose_final_local_action ?? 'save') : 'save' }}', lbProv: '{{ in_array($company->pos_dayclose_provisional_action ?? 'save', ['save','delete','carry','finalize'], true) ? ($company->pos_dayclose_provisional_action ?? 'save') : 'save' }}', lbPersist: {{ ($company->pos_customer_spend_persist ?? true) ? 'true' : 'false' }}, savingLB: false, rcSecs: {{ (int) ($company->pos_receipt_autoclose_seconds ?? 10) }}, savingRc: false, setRc(s) { if (this.rcSecs === s || this.savingRc) return; const prev = this.rcSecs; this.rcSecs = s; this.savingRc = true; fetch('/pos/settings/receipt-autoclose', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({seconds:s})}).then(r=>r.json()).then(d=>{ if (!d || d.success !== true) { this.rcSecs = prev; alert((d && d.message) || {{ Js::from(__('pos.setting_save_failed')) }}); } }).catch(()=>{ this.rcSecs = prev; alert({{ Js::from(__('pos.setting_save_failed')) }}); }).finally(()=>{ this.savingRc = false; }); }, taxMode: '{{ $taxMode }}', savingTaxInc: false, calcPrice: 590, cashRate: {{ (float) $cashRate }}, cardRate: {{ (float) $cardRate }}, get taxInc() { return this.taxMode !== 'exclusive'; }, calc(rate) { const p = parseFloat(this.calcPrice) || 0; if (this.taxMode === 'inclusive_card_save') { const base = p * 100 / (100 + this.cashRate); const tax = base * rate / 100; return { base: base, tax: tax, total: Math.round(base + tax) }; } if (this.taxInc) { const tax = p * rate / (100 + rate); return { base: p - tax, tax: tax, total: Math.round(p) }; } const tax = p * rate / 100; return { base: p, tax: tax, total: Math.round(p + tax) }; }, fmt(n) { return 'Rs ' + (Math.round(n * 100) / 100).toLocaleString(); }, setTaxMode(mode) { if (this.taxMode === mode || this.savingTaxInc) return; const prev = this.taxMode; this.taxMode = mode; this.savingTaxInc = true; fetch('/pos/settings/tax-pricing-mode', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({mode:mode})}).then(r=>r.json()).then(d=>{ if (!d || d.success !== true) { this.taxMode = prev; alert((d && d.message) || {{ Js::from(__('pos.setting_save_failed')) }}); } }).catch(()=>{ this.taxMode = prev; alert({{ Js::from(__('pos.setting_save_failed')) }}); }).finally(()=>{ this.savingTaxInc = false; }); }, saveLB() { this.savingLB = true; fetch('/pos/settings/local-billing', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({final_action:this.lbFinal, provisional_action:this.lbProv, spend_persist:this.lbPersist})}).then(r=>r.json()).catch(()=>{}).finally(()=>{ this.savingLB=false; }) } }"
+    <div x-data="{ currentTheme: '{{ $company->pos_theme ?? 'purple' }}', guidedOn: {{ ($company->pos_guided_flow_enabled ?? true) ? 'true' : 'false' }}, savingGuided: false, quickOn: {{ ($company->pos_quick_type_enabled ?? false) ? 'true' : 'false' }}, savingQuick: false, cashRecvOn: {{ ($company->pos_cash_received_enabled ?? false) ? 'true' : 'false' }}, savingCashRecv: false, invOn: {{ $invOn ? 'true' : 'false' }}, savingInv: false, restockOn: {{ ($company->pos_restock_on_void ?? true) ? 'true' : 'false' }}, savingRestock: false, autoDaycloseOn: {{ ($company->pos_auto_dayclose_24h ?? false) ? 'true' : 'false' }}, savingDayclose: false, cashierDcOn: {{ ($company->pos_cashier_dayclose ?? false) ? 'true' : 'false' }}, savingCdc: false, cashierOcOn: {{ ($company->pos_cashier_order_cancel ?? false) ? 'true' : 'false' }}, savingCoc: false, kdsAutoOn: {{ ($company->pos_kds_auto_print ?? false) ? 'true' : 'false' }}, savingKdsAuto: false, wCancelOn: {{ ($company->pos_waiter_cancel_enabled ?? false) ? 'true' : 'false' }}, savingWCancel: false, wTakeawayOn: {{ ($company->pos_waiter_takeaway_enabled ?? true) ? 'true' : 'false' }}, savingWTakeaway: false, saveWaiterPerm(perm) { const isCancel = perm === 'cancel'; const on = isCancel ? this.wCancelOn : this.wTakeawayOn; const saving = isCancel ? 'savingWCancel' : 'savingWTakeaway'; this[saving] = true; fetch('/pos/settings/waiter-permission', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({permission:perm, enabled:on})}).then(r=>r.json()).then(d=>{ if (!d || d.success !== true) { if (isCancel) { this.wCancelOn = !on; } else { this.wTakeawayOn = !on; } alert((d && d.message) || {{ Js::from(__('pos.setting_save_failed')) }}); } }).catch(()=>{ if (isCancel) { this.wCancelOn = !on; } else { this.wTakeawayOn = !on; } alert({{ Js::from(__('pos.setting_save_failed')) }}); }).finally(()=>{ this[saving] = false; }); }, lbFinal: '{{ in_array($company->pos_dayclose_final_local_action ?? 'save', ['save','delete'], true) ? ($company->pos_dayclose_final_local_action ?? 'save') : 'save' }}', lbProv: '{{ in_array($company->pos_dayclose_provisional_action ?? 'save', ['save','delete','carry','finalize'], true) ? ($company->pos_dayclose_provisional_action ?? 'save') : 'save' }}', lbPersist: {{ ($company->pos_customer_spend_persist ?? true) ? 'true' : 'false' }}, savingLB: false, rcSecs: {{ (int) ($company->pos_receipt_autoclose_seconds ?? 10) }}, savingRc: false, setRc(s) { if (this.rcSecs === s || this.savingRc) return; const prev = this.rcSecs; this.rcSecs = s; this.savingRc = true; fetch('/pos/settings/receipt-autoclose', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({seconds:s})}).then(r=>r.json()).then(d=>{ if (!d || d.success !== true) { this.rcSecs = prev; alert((d && d.message) || {{ Js::from(__('pos.setting_save_failed')) }}); } }).catch(()=>{ this.rcSecs = prev; alert({{ Js::from(__('pos.setting_save_failed')) }}); }).finally(()=>{ this.savingRc = false; }); }, taxMode: '{{ $taxMode }}', savingTaxInc: false, calcPrice: 590, cashRate: {{ (float) $cashRate }}, cardRate: {{ (float) $cardRate }}, get taxInc() { return this.taxMode !== 'exclusive'; }, calc(rate) {
+            const cents = Math.max(0, Math.round(Number(this.calcPrice || 0) * 100));
+            const price = cents / 100;
+            if (!this.taxInc) {
+                const tax = Math.round(cents * Math.round(rate * 100) / 1000000);
+                return { base: price, tax, total: Math.round(price + tax) };
+            }
+            const reprice = this.taxMode === 'inclusive_card_save' && this.cashRate > 0 && Math.abs(this.cashRate - rate) >= 0.005;
+            const divisor = 10000 + Math.round((reprice ? this.cashRate : rate) * 100);
+            const tax = Math.round(cents * Math.round(rate * 100) / divisor);
+            const base = reprice ? Math.round(cents * 10000 / divisor) : cents - tax;
+            return { base: base / 100, tax: tax / 100, total: Math.round((base + tax) / 100) };
+        }, fmt(n) { return 'Rs ' + (Math.round(n * 100) / 100).toLocaleString(); }, setTaxMode(mode) { if (this.taxMode === mode || this.savingTaxInc) return; const prev = this.taxMode; this.taxMode = mode; this.savingTaxInc = true; fetch('/pos/settings/tax-pricing-mode', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({mode:mode})}).then(r=>r.json()).then(d=>{ if (!d || d.success !== true) { this.taxMode = prev; alert((d && d.message) || {{ Js::from(__('pos.setting_save_failed')) }}); } }).catch(()=>{ this.taxMode = prev; alert({{ Js::from(__('pos.setting_save_failed')) }}); }).finally(()=>{ this.savingTaxInc = false; }); }, saveLB() { this.savingLB = true; fetch('/pos/settings/local-billing', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({final_action:this.lbFinal, provisional_action:this.lbProv, spend_persist:this.lbPersist})}).then(r=>r.json()).catch(()=>{}).finally(()=>{ this.savingLB=false; }) } }"
          class="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
 
         {{-- ═══════════ HERO ═══════════ --}}
@@ -684,6 +693,12 @@
                     </div>
                     <span class="shrink-0 text-[10px] font-semibold text-gray-400" x-show="savingTaxInc" x-cloak>{{ __('pos.saving_ellipsis') }}</span>
                 </div>
+                <p class="text-xs text-gray-600 dark:text-gray-300">
+                    {{ __('pos.cash_word') }} {{ $cashRate }}% ({{ __('pos.'.($company->pos_tax_rate_cash === null ? 'preview_default_rate' : 'preview_company_rate')) }})
+                    · {{ __('pos.card_word') }} {{ $cardRate }}% ({{ __('pos.'.($company->pos_tax_rate_card === null ? 'preview_default_rate' : 'preview_company_rate')) }})
+                    · <a class="underline" href="{{ route('pos.features') }}">{{ __('pos.sales_tax_rates_pra') }}</a>
+                    <span class="block mt-1">{{ __('pos.preview_saves_mode') }}</span>
+                </p>
 
                 <div class="grid sm:grid-cols-3 gap-3">
                     {{-- Option 1: Standard (tax add-on) --}}
@@ -695,7 +710,6 @@
                             <span x-show="taxMode === 'exclusive'" x-cloak class="px-2 py-0.5 rounded-full bg-teal-600 text-white text-[10px] font-bold">{{ __('pos.active_badge') }}</span>
                         </div>
                         <p class="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed">{{ __('pos.tax_mode_exclusive_desc') }}</p>
-                        <p class="text-[11px] font-semibold text-gray-700 dark:text-gray-300 mt-2">{!! __('pos.tax_mode_exclusive_example_html', ['rate' => e(rtrim(rtrim(number_format($cashRate, 2), '0'), '.')), 'total' => '<span class="font-extrabold">Rs ' . e(number_format(round(500 + 500 * $cashRate / 100))) . '</span>']) !!}</p>
                     </button>
 
                     {{-- Option 2: Tax-Inclusive (Menu-Rate-Final — same total on cash & card) --}}
@@ -707,7 +721,6 @@
                             <span x-show="taxMode === 'inclusive'" x-cloak class="px-2 py-0.5 rounded-full bg-teal-600 text-white text-[10px] font-bold">{{ __('pos.active_badge') }}</span>
                         </div>
                         <p class="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed">{{ __('pos.tax_mode_inclusive_desc') }}</p>
-                        <p class="text-[11px] font-semibold text-gray-700 dark:text-gray-300 mt-2">{!! __('pos.tax_mode_inclusive_example_html', ['cash' => '<span class="font-extrabold">Rs 590</span>', 'card' => '<span class="font-extrabold">Rs 590</span>']) !!}</p>
                     </button>
 
                     {{-- Option 3: Card-save (menu inclusive at CASH rate; card = base + card tax) --}}
@@ -719,7 +732,6 @@
                             <span x-show="taxMode === 'inclusive_card_save'" x-cloak class="px-2 py-0.5 rounded-full bg-teal-600 text-white text-[10px] font-bold">{{ __('pos.active_badge') }}</span>
                         </div>
                         <p class="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed">{{ __('pos.tax_mode_card_save_desc') }}</p>
-                        <p class="text-[11px] font-semibold text-gray-700 dark:text-gray-300 mt-2">{!! __('pos.tax_mode_card_save_example_html', ['cash' => '<span class="font-extrabold">Rs 590</span>', 'card' => '<span class="font-extrabold">Rs ' . e(number_format($csCard590)) . '</span>']) !!}</p>
                     </button>
                 </div>
 
@@ -729,13 +741,13 @@
                         <p class="text-[12px] font-bold text-gray-800 dark:text-gray-200 uppercase tracking-wide">{{ __('pos.live_calculator') }}</p>
                         <div class="flex items-center gap-2">
                             <label class="text-[11px] font-semibold text-gray-500 dark:text-gray-400">{{ __('pos.menu_price_label') }}</label>
-                            <input type="number" min="0" step="1" x-model="calcPrice"
+                            <input type="number" min="0" step="0.01" x-model="calcPrice"
                                 autocomplete="off" name="tax_calc_price_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore
                                 class="w-28 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-bold text-gray-900 dark:text-white focus:ring-2 focus:ring-teal-500 focus:border-teal-500">
                         </div>
                     </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <template x-for="m in [{label: {{ Js::from(__('pos.cash_word')) }}, rate: cashRate}, {label: {{ Js::from(__('pos.card_digital_word')) }}, rate: cardRate}]" :key="m.label">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <template x-for="m in [{label: {{ Js::from(__('pos.cash_word')) }}, rate: cashRate}, {label: {{ Js::from(__('pos.card_word')) }}, rate: cardRate}]" :key="m.label">
                             <div class="rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 p-3">
                                 <p class="text-[11px] font-extrabold text-gray-900 dark:text-white mb-2" x-text="m.label + ' (' + m.rate + {{ Js::from('% ' . __('pos.tax_word') . ')') }}"></p>
                                 <div class="space-y-1 text-[11px]">
@@ -747,7 +759,10 @@
                         </template>
                     </div>
                     <p class="text-[10px] text-gray-400 dark:text-gray-500 mt-2" x-show="taxMode === 'inclusive'" x-cloak>{{ __('pos.tax_inclusive_note') }}</p>
-                    <p class="text-[10px] text-gray-400 dark:text-gray-500 mt-2" x-show="taxMode === 'inclusive_card_save'" x-cloak>{{ __('pos.tax_card_save_note') }}</p>
+                    <p class="mt-2 text-xs font-semibold text-gray-700 dark:text-gray-200" aria-live="polite"
+                       x-text="calc(cardRate).total === calc(cashRate).total ? {{ Js::from(__('pos.preview_card_equal')) }}
+                         : (calc(cardRate).total &lt; calc(cashRate).total ? {{ Js::from(__('pos.preview_card_lower')) }} : {{ Js::from(__('pos.preview_card_higher')) }})
+                            + ' ' + fmt(Math.abs(calc(cardRate).total - calc(cashRate).total))"></p>
                 </div>
 
                 {{-- New-bills-only warning --}}

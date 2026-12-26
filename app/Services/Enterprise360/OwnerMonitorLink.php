@@ -6,6 +6,7 @@ namespace App\Services\Enterprise360;
 
 use App\Models\Company;
 use App\Models\User;
+use App\Services\ConsultantService;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -96,6 +97,7 @@ final class OwnerMonitorLink
     {
         $actor = auth()->user();
         $this->require(app()->environment(['local', 'testing']) && $actor instanceof User && $actor->exists
+            && ! session()->has('impersonation') && ! session()->has(ConsultantService::SESSION_KEY)
             && (! app()->bound('currentCompanyId') || (int) app('currentCompanyId') === (int) $actor->company_id));
         return $this->owner((int) $actor->company_id, $actor->id);
     }

@@ -25,6 +25,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: android-website-publish
+    outputs:
+      approved_cards: ${{ steps.activate.outputs.cards }}
     permissions:
       actions: read
       contents: read
@@ -87,6 +89,7 @@ jobs:
             {source_sha:$source,build_run_id:$run,apps:(map({key:.app,value:del(.app,.name)})|from_entries)} end
           ' "$directory/activation-entries.jsonl" > "$directory/activate.json"
       - name: Stage immutable APKs then activate one manifest
+        id: activate
         run: |
           set -euo pipefail
           directory="$RUNNER_TEMP/website-android"
@@ -121,3 +124,31 @@ jobs:
               | sha256sum | cut -d ' ' -f1)"
             test "$downloaded" = "$sha256"
           done < "$directory/upload-rows.tsv"
+
+          # Capture only the already verified batch and independently approved rows.
+          jq -cr --arg batch "$batch" '"cards=" + ({batch:$batch,artifacts:[.artifacts[]|{name,version}]} | tojson)' "$directory/beta-manifest.json" >> "$GITHUB_OUTPUT"
+
+  public-cards:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify all seven rendered public cards after normal cache propagation
+        env:
+          APPROVED_CARDS: ${{ needs.publish.outputs.approved_cards }}
+        run: |
+          set -euo pipefail
+          jq -e 'select(.batch | test("^[a-f0-9]{64}$"))' <<< "$APPROVED_CARDS" > "$RUNNER_TEMP/approved-cards.json"
+          for attempt in {1..11}; do
+            if curl --fail --silent --show-error --max-time 15 --max-filesize 4194304 https://taxnest.pk/download \
+                | php scripts/verify-android-cards.php "$RUNNER_TEMP/approved-cards.json"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 11 ]]; then exit 1; fi
+            sleep 45
+          done

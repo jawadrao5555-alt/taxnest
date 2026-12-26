@@ -200,6 +200,40 @@ final class Enterprise360NativePraMonitorPreviewTest extends TestCase
         $this->denied(fn () => $links->accept($id));
     }
 
+    public function test_delegated_sessions_cannot_supply_either_owners_consent_or_read_or_revoke(): void
+    {
+        $source = $this->company('Source');
+        $viewer = $this->company('Viewer');
+        $owner = $this->user($source);
+        $reader = $this->user($viewer);
+        $this->report($source, '42.03');
+        $links = app(\App\Services\Enterprise360\OwnerMonitorLink::class);
+        $invite = fn () => $links->invite($viewer->id, $reader->id, self::BUSINESS_DATE, now()->addHour());
+
+        foreach (['impersonation', \App\Services\ConsultantService::SESSION_KEY] as $key) {
+            $this->actingAs($owner);
+            session()->put($key, ['readonly' => false]);
+            $this->denied($invite);
+            session()->forget($key);
+            $id = $invite();
+            $this->actingAs($reader);
+            session()->put($key, ['readonly' => false]);
+            $this->denied(fn () => $links->accept($id));
+            $this->assertDatabaseHas('enterprise_monitor_links', ['id' => $id, 'accepted_at' => null]);
+            session()->forget($key);
+            $links->accept($id);
+            session()->put($key, ['readonly' => true]);
+            $this->denied(fn () => $links->read($id));
+            $this->denied(fn () => $links->revoke($id));
+            session()->forget($key);
+            self::assertSame('4203', $links->read($id)['net_paisa']);
+            $this->actingAs($owner);
+            $links->revoke($id);
+            $this->actingAs($reader);
+            $this->denied(fn () => $links->read($id));
+        }
+    }
+
     private function denied(callable $operation): void
     {
         try {

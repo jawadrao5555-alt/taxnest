@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Company;
+use App\Models\ConsultantCommission;
+use App\Models\ConsultantProfile;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\PricingPlan;
@@ -22,6 +24,34 @@ class AdminBillingCapabilityTest extends TestCase
     {
         return AdminUser::create(['name' => 'Fictional '.$role, 'email' => uniqid('billing').'@example.invalid',
             'password' => 'Synthetic123!', 'role' => $role]);
+    }
+
+    public function test_consultant_destinations_require_current_billing_access_even_after_a_cached_downgrade(): void
+    {
+        $company = Company::create(['name' => 'Synthetic affiliate', 'ntn' => 'TEST-PAYOUT', 'product_type' => 'di']);
+        $user = User::create(['company_id' => $company->id, 'name' => 'Test consultant',
+            'email' => 'affiliate@example.test', 'password' => 'synthetic', 'role' => 'company_admin']);
+        ConsultantProfile::create(['user_id' => $user->id, 'referral_code' => 'TESTABC', 'status' => 'active',
+            'commission_rate' => 10, 'payout_method' => 'bank', 'payout_bank_name' => 'SYNTHETIC-BANK',
+            'payout_account_number' => 'SYNTHETIC-ACCOUNT', 'payout_account_title' => 'SYNTHETIC-TITLE']);
+        ConsultantCommission::create(['consultant_user_id' => $user->id, 'company_name' => 'Fictional payer',
+            'base_amount' => 100, 'rate_percent' => 10, 'amount' => 10, 'status' => 'pending']);
+
+        foreach (['admin', 'super_admin'] as $role) {
+            $actor = $this->admin($role);
+            $this->actingAs($actor, 'admin')->get('/admin/consultants')->assertOk()
+                ->assertSee('SYNTHETIC-BANK')->assertSee('SYNTHETIC-ACCOUNT')->assertSee('SYNTHETIC-TITLE');
+
+            DB::table('admin_users')->where('id', $actor->id)->update(['role' => 'support']);
+            $page = $this->get('/admin/consultants')->assertOk()->assertSee('Fictional payer')
+                ->assertSee('Restricted to billing administrators')->assertSee('payout history is read-only')
+                ->assertDontSee('SYNTHETIC-BANK')->assertDontSee('SYNTHETIC-ACCOUNT')->assertDontSee('SYNTHETIC-TITLE');
+            $this->assertTrue($page->headers->hasCacheControlDirective('no-store'));
+            $profile = $page->viewData('profilesByUser')->get($user->id);
+            foreach (['payout_method', 'payout_account_title', 'payout_account_number', 'payout_bank_name', 'payout_notes'] as $column) {
+                $this->assertArrayNotHasKey($column, $profile->getAttributes());
+            }
+        }
     }
 
     private function paid(): Subscription

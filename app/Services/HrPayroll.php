@@ -81,7 +81,7 @@ final class HrPayroll
         $this->access->membership($organizationId, $actorId, 'payroll.approve');
         $data = validator($input, ['version' => ['required', 'integer', 'min:1']])->validate();
 
-        DB::transaction(function () use ($organizationId, $actorId, $periodId, $data) {
+        DB::transaction(function () use ($organizationId, $actorId, $periodId, $data, $input) {
             $workspace = $this->access->membership($organizationId, $actorId, 'payroll.approve', lock: true)->organization;
             $period = $workspace->payrollPeriods()->lockForUpdate()->findOrFail($periodId);
             $version = (int) $data['version'];
@@ -92,6 +92,7 @@ final class HrPayroll
             if (!$period->lines()->exists()) {
                 throw ValidationException::withMessages(['version' => 'Add an employee payroll line before approving.']);
             }
+            app(HrDastakPayroll::class)->assertReady($workspace, $period, $input);
             $period->update(['approved_at_utc' => now('UTC')->toDateTimeString(), 'approved_by' => $actorId]);
         }, 3);
     }

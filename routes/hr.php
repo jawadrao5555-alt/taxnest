@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Hr\DastakController;
 use App\Http\Controllers\Hr\HrAttendanceCorrectionController;
 use App\Http\Controllers\Hr\HrAuthController;
 use App\Http\Controllers\Hr\HrEmployeeInvitationController;
@@ -36,6 +37,10 @@ Route::prefix('hr')->name('hr.')->group(function () {
             });
             Route::post('shifts', 'assignShift')->name('shifts.store');
             Route::post('shifts/{shift}/punch', 'punch')->whereNumber('shift')->middleware('throttle:hr-attendance')->name('attendance.punch');
+            Route::get('dastak', [DastakController::class, 'index'])->name('dastak.index');
+            Route::post('dastak/outings/{outing}', [DastakController::class, 'decide'])
+                ->whereNumber('outing')->middleware('throttle:60,1,dastak-decision')->name('dastak.decide');
+            Route::post('dastak/export', [DastakController::class, 'export'])->middleware('throttle:10,1,dastak-export')->name('dastak.export');
             Route::get('terminal-evidence', [HrTerminalEvidenceController::class, 'index'])->name('terminal-evidence.index');
             Route::get('attendance-corrections', [HrAttendanceCorrectionController::class, 'index'])->name('attendance-corrections.index');
             Route::get('shifts/{shift}/correction', [HrAttendanceCorrectionController::class, 'create'])->whereNumber('shift')->name('attendance-corrections.create');
@@ -56,6 +61,7 @@ Route::prefix('hr')->name('hr.')->group(function () {
                     Route::get('/', 'show')->name('show');
                     Route::post('lines', 'saveLine')->name('lines.store');
                     Route::delete('lines/{line}', 'removeLine')->whereNumber('line')->name('lines.remove');
+                    Route::post('dastak/{employee}', 'resolveDastak')->whereNumber('employee')->name('dastak.resolve');
                     Route::post('approve', 'approve')->name('approve');
                     Route::get('payslips/{line}', 'payslip')->whereNumber('line')->name('payslip');
                     Route::get('export', 'export')->name('export');

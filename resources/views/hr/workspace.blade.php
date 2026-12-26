@@ -7,6 +7,9 @@
     <h1>{{ $membership->organization->name }}</h1>
     <p>{{ $membership->organization->timezone }}</p>
     <div class="actions">
+        @if ($allows('attendance.approve') && $allows('leave.approve') && config("dastak.profiles.{$organization}"))
+            <a href="{{ route('hr.dastak.index', compact('organization')) }}">Dastak attendance</a>
+        @endif
         @if ($allows('policy.read'))
             <a href="{{ route('hr.policy.show', compact('organization')) }}">Workspace policies</a>
         @endif

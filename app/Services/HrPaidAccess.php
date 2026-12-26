@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 /** Independently reviewed HR evidence; existing POS/DI subscription state supplies no authority. */
 final class HrPaidAccess
 {
-    private const GATED_WRITES = ['employee.write', 'employee.invite', 'policy.write'];
+    private const GATED_WRITES = ['employee.write', 'employee.invite', 'policy.write', 'dastak.write'];
 
     public function requireForProtectedWrite(HrOrganization $organization, string $capability): void
     {

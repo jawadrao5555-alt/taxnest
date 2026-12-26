@@ -1915,6 +1915,12 @@ class FbrPosController extends Controller
         abort_if($company?->isSchoolFeePilot(), 422, __('pos.school_use_fee_desk'));
         abort_if($company?->isHospitalCollectionPilot(), 422, __('pos.hospital_use_collection_desk'));
 
+        // The universal cart and its queued copies call a fixed PKR discount "amount".
+        // Normalize only the order-level name before validation and persistence.
+        if ($request->input('discount_type') === 'amount') {
+            $request->merge(['discount_type' => 'fixed']);
+        }
+
         // 🧹 Server-side empty-row scrub — defense-in-depth in case JS cleanEmptyItems missed any
         $rawItems = $request->input('items', []);
         if (is_array($rawItems)) {

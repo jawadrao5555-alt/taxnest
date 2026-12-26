@@ -481,7 +481,7 @@
              FBR are never affected (mirrors the PRA show_tax rule). --}}
         @if($rd['show_tax'] ?? true)
         <tr>
-            <td class="tot-label">{{ __('pos.receipt_tax') }} ({{ number_format($transaction->tax_rate, 0) }}%):</td>
+            <td class="tot-label">@include('fbr-pos.partials.tax-total-label'):</td>
             <td class="tot-value">PKR {{ number_format($transaction->tax_amount, 2) }}</td>
         </tr>
         @endif

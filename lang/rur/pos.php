@@ -3921,6 +3921,7 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'rr_locked_title' => 'Rider performance report — Unlimited package',
     'rr_locked_body' => 'Har rider ke kilometer, duty time, deliveries aur ausat delivery waqt dekhein — best rider ranking ke saath. Hasil karne ke liye Unlimited par upgrade karein.',
     'rr_day_tab' => 'Din',
+    'rr_date_fallback' => 'Report ki tareekh durust nahin. Aaj ki report (:date) dikhai ja rahi hai.',
     'rr_7_tab' => 'Pichhle 7 din',
     'rr_30_tab' => 'Pichhle 30 din',
     'rr_col_km' => 'Fasla',

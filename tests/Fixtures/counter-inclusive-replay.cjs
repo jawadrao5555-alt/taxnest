@@ -67,6 +67,7 @@ async function replay(){
         if (repeat) {
             await drain();
             assert.equal(domain.canRepeatLine(id,scope),true);
+            const beforeAddition=domain.snapshot();
             const handler=vm.runInNewContext('({'+method('repeatCounterLine')+'})',ctx);
             await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read(),extra);
             assert.equal(domain.snapshot().revisions[id],2);
@@ -74,6 +75,54 @@ async function replay(){
             domain.close();
             domain=new LocalCoreDomain(options);
             await drain();
+            // Return the original lines and the post-restart revision on separate
+            // IPC reads, just as a background poll spanning the add can observe.
+            const board=vm.runInNewContext('({'+method('loadHeldOrders')+method('_mergeLocalCoreHeldOrders')+'})',ctx);
+            const bridge=ctx.window.nestposDesktop.localCore;
+            const originalQuery=bridge.query;
+            ctx.window.TXT={held_local_shop_pc:'Shop PC'};
+            board.heldOrders=[{id:'cloud'}];
+            board._clampHeldCursor=()=>{};
+            const answer=(state,key)=>({success:true,data:state[key],sequence:state.sequence});
+            let reads=0;
+            bridge.query=async q=>answer(++reads===1 ? beforeAddition : domain.snapshot(),q.projection);
+            await board._mergeLocalCoreHeldOrders();
+            const current=()=>board.heldOrders.find(row=>row.id===id);
+            assert.equal(current()?.items.length,2,'never attach revision two to the original ticket');
+            assert.equal(current().local_revision,2);
+            assert.equal(reads,4,'retry the pair once');
+            let release;
+            bridge.query=async q=>q.projection==='orders' ? answer(beforeAddition,'orders') :
+                new Promise(resolve=>{release=()=>resolve(answer(beforeAddition,'revisions'));});
+            const slow=board._mergeLocalCoreHeldOrders();
+            await new Promise(resolve=>setImmediate(resolve));
+            bridge.query=async q=>answer(domain.snapshot(),q.projection);
+            await board._mergeLocalCoreHeldOrders();
+            release();
+            await slow;
+            assert.equal(current().local_revision,2,'late poll must not replace a newer revision');
+            bridge.query=async q=>q.projection==='orders' ? answer(domain.snapshot(),'orders') :
+                {success:false,error:'trusted_scope_unavailable'};
+            await board._mergeLocalCoreHeldOrders();
+            assert.equal(current(),undefined,'denied revision read must leave no selectable local hold');
+            assert.equal(board.heldOrders[0].id,'cloud');
+            bridge.query=async q=>answer(domain.snapshot(),q.projection);
+            await board._mergeLocalCoreHeldOrders();
+            assert.equal(current().local_revision,2);
+            board._counterAdmission=async()=>false;
+            bridge.query=async()=>{throw Error('denied operator must never read');};
+            await board.loadHeldOrders();
+            assert.equal(current(),undefined);
+            board._counterAdmission=async()=>true;
+            reads=0;
+            bridge.query=async q=>answer(++reads%2 ? beforeAddition : domain.snapshot(),q.projection);
+            await board.loadHeldOrders();
+            assert.equal(reads,4);
+            assert.equal(current(),undefined,'persistent journal churn cannot publish mixed records');
+            bridge.query=async q=>({success:true,data:domain.snapshot()[q.projection]});
+            await board.loadHeldOrders();
+            assert.equal(current()?.local_revision,2,'legacy sequence-free pair remains readable');
+            bridge.query=originalQuery;
             assert.equal(slips.length,2);
             assert.ok(slips[1].includes('ADD +'+extra));
             await handler.repeatCounterLine.call({_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}},read());

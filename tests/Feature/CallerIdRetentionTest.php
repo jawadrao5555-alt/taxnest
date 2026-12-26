@@ -101,6 +101,29 @@ final class CallerIdRetentionTest extends TestCase
         }
     }
 
+    public function test_sparse_windows_advance_across_holes_and_wrap_even_with_new_inserts(): void
+    {
+        $this->freezeSecond();
+        $company = Company::create(['name' => 'Window', 'product_type' => 'pos', 'ntn' => 'FAKE-WIN']);
+        $insert = function ($id, $age) use ($company) {
+            DB::table(self::EVENTS)->insert(['id' => $id, 'company_id' => $company->id,
+                'ring_at' => $age, 'created_at' => now()]);
+        };
+        $insert(1, now());
+        $insert(5000, now()->subDays(3));
+        $insert(5001, now()->subDays(3));
+        $insert(900000, now()->subDays(3));
+        $this->artisan('caller-id:prune')->expectsOutput('Removed 1 rings and 0 callbacks.')->assertSuccessful();
+        $this->assertDatabaseMissing(self::EVENTS, ['id' => 5000]);
+        $this->assertDatabaseHas(self::EVENTS, ['id' => 5001]);
+        $insert(900001, now()->subDays(3));
+        DB::table(self::EVENTS)->where('id', 1)->update(['ring_at' => now()->subDays(3)]);
+        foreach ([5001, 900000, 1, 900001] as $id) {
+            $this->artisan('caller-id:prune')->expectsOutput('Removed 1 rings and 0 callbacks.')->assertSuccessful();
+            $this->assertDatabaseMissing(self::EVENTS, ['id' => $id]);
+        }
+    }
+
     public function test_missing_tables_and_legacy_occurrence_fallback(): void
     {
         if (DB::connection()->getDatabaseName() !== ':memory:') {

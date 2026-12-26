@@ -20,6 +20,7 @@ final class PosDineInAmountTypographyTest extends TestCase
             $pattern = '~<span\b[^>]*\bx-text="'.preg_quote($binding, '~').'"[^>]*>~';
             $this->assertSame(1, preg_match_all($pattern, $view, $matches), $binding);
             $span = $matches[0][0];
+            $this->assertStringContainsString('style="overflow-wrap:anywhere;"', $span, $binding);
             if ($binding === 'boardTileSub(t)') {
                 $this->assertMatchesRegularExpression(
                     "~:class=\"t\.order \? '([^']+)' : 'text-\[10px\] truncate font-medium opacity-90'\"~",
@@ -27,7 +28,7 @@ final class PosDineInAmountTypographyTest extends TestCase
                 );
                 $span = explode("'", $span)[1];
             }
-            foreach (['text-sm', 'font-bold', 'tabular-nums', 'whitespace-normal', '[overflow-wrap:anywhere]'] as $style) {
+            foreach (['text-sm', 'font-bold', 'tabular-nums', 'whitespace-normal'] as $style) {
                 $this->assertStringContainsString($style, $span, $binding);
             }
             $this->assertStringNotContainsString('truncate', $span, $binding);

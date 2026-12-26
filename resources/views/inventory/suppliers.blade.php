@@ -43,7 +43,11 @@
                         <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                             @forelse($suppliers as $sup)
                                 <tr class="{{ $loop->even ? 'bg-gray-50/50 dark:bg-gray-800/50' : '' }}">
-                                    <td class="px-4 py-3 font-medium text-gray-900 dark:text-gray-100">{{ $sup->name }}</td>
+                                    <td class="px-4 py-3 font-medium text-gray-900 dark:text-gray-100">{{ $sup->name }}
+                                        @if(app()->environment(['local', 'testing']) && auth()->user()->role === 'company_admin' && !session()->has('impersonation') && !session()->has('consultant_console'))
+                                            <a class="block text-emerald-700 underline" href="{{ route('distribution.purchase', ['supplier' => $sup->id, 'currency' => 'PKR']) }}">Distribution rehearsal</a>
+                                        @endif
+                                    </td>
                                     <td class="px-4 py-3 font-mono text-xs text-gray-600 dark:text-gray-400">{{ $sup->ntn ?: '-' }}</td>
                                     <td class="px-4 py-3 text-gray-600 dark:text-gray-400">{{ $sup->phone ?: '-' }}</td>
                                     <td class="px-4 py-3 text-gray-600 dark:text-gray-400">{{ $sup->city ?: '-' }}</td>

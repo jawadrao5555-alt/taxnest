@@ -53,6 +53,56 @@ class DistributionStockLedgerTest extends TestCase
         self::assertDatabaseMissing('suppliers', ['id' => $unused->id]);
     }
 
+    public function test_operator_rehearsal_posts_and_reconciles_only_the_selected_supplier(): void
+    {
+        [$owner, $warehouse, $item, $units] = $this->tenant('OP');
+        [$other] = $this->tenant('OTHER');
+        $supplier = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Operator supplier', 'is_active' => true]);
+        $second = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Second', 'is_active' => true]);
+        $url = route('distribution.purchase', $supplier->id);
+        $page = $url.'?currency=PKR';
+        $this->actingAs($other)->getJson($page)->assertNotFound();
+        $this->actingAs($owner)->get(route('suppliers.index'))->assertOk()->assertSee($page);
+        $screen = $this->get($page)->assertOk()->assertSee('Create purchase order')->assertSee('Payable 0 PKR');
+        self::assertSame(1, preg_match('/name="key" value="([^"]+)"/', $screen->getContent(), $matches));
+        $order = ['kind' => 'order', 'warehouse' => $warehouse, 'unit' => $units['pack'], 'quantity' => '1',
+            'amount' => '125', 'currency' => 'PKR', 'reference' => 'PO-X', 'key' => $matches[1]];
+        $this->post($url, $order)->assertRedirect($page);
+        $id = fn ($ref) => DB::table('distribution_purchase_documents')->where('reference', $ref)->value('id');
+        $invoice = ['kind' => 'receipt', 'parent' => $id('PO-X'), 'quantity' => '1', 'damaged' => '0.5',
+            'amount' => '375', 'currency' => 'PKR', 'reference' => 'INV-X', 'key' => (string) Str::uuid()];
+        $this->get($page)->assertOk()->assertSee('Receive against this order');
+        $this->postJson(route('distribution.purchase', $second->id), $invoice)->assertNotFound();
+        $this->postJson($url, ['currency' => 'USD'] + $invoice)->assertNotFound();
+        $this->postJson($url, ['amount' => '376'] + $invoice)->assertUnprocessable();
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+        $this->post($url, $invoice)->assertRedirect($page);
+        $this->post($url, $invoice)->assertRedirect($page);
+        $this->get($page)->assertOk()->assertSee('Return against this receipt')->assertSee('Payable 375 PKR');
+        $credit = ['kind' => 'credit', 'parent' => $id('INV-X'), 'quantity' => '2', 'amount' => '250',
+            'currency' => 'PKR', 'reference' => 'CR-X', 'key' => (string) Str::uuid()];
+        $this->postJson($url, ['quantity' => '2.5'] + $credit)->assertUnprocessable();
+        $this->post($url, $credit)->assertRedirect($page);
+        $this->post($url, $credit)->assertRedirect($page);
+        $this->get($page)->assertOk()->assertSee('Payable 125 PKR')->assertSee('CR-X')->assertSee('INV-X');
+        $this->get($url.'?currency=USD')->assertOk()->assertSee('Payable 0 USD')->assertDontSee('INV-X');
+        $this->app->instance('env', 'production');
+        try {
+            $this->getJson($page)->assertNotFound();
+            $this->postJson($url, ['_token' => session()->token()] + $order)->assertNotFound();
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+        $admin = \App\Models\AdminUser::create(['name' => 'Synthetic supervisor', 'role' => 'super_admin',
+            'email' => 'supervisor@example.test', 'password' => Str::random(32)]);
+        $this->actingAs($admin, 'admin')->actingAs($owner, 'web')->withSession(['impersonation' => [
+            'guard' => 'web', 'admin_id' => $admin->id, 'company_id' => $owner->company_id, 'readonly' => false,
+        ]])->postJson($url, $credit)->assertForbidden();
+        $this->assertDatabaseCount('distribution_purchase_documents', 3);
+        $this->assertDatabaseCount('distribution_stock_movements', 2);
+        $this->assertDatabaseHas('distribution_stock_balances', ['item_id' => $item, 'quantity_base_units' => 1]);
+    }
+
     public function test_interrupted_receipt_and_credit_reconcile_after_retry(): void
     {
         [$actor, $warehouse, $item, $units] = $this->tenant('RECOVER');

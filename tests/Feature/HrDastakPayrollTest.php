@@ -112,6 +112,70 @@ final class HrDastakPayrollTest extends TestCase
         return ['dastak_token' => $data['token'], 'version' => $this->office->payrollPeriods()->sole()->version];
     }
 
+    public function test_december_rollover_needs_matching_extension_and_both_fresh_sweeps_for_one_payslip(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-31 23:59:59', 'Asia/Karachi'));
+        $heartbeat = fn () => $this->postJson('/api/hr/dastak/v1/sync', $this->header() + ['events' => []],
+            ['Authorization' => 'Bearer '.$this->movement]);
+        HrShiftAssignment::create([
+            'organization_id' => $this->office->id, 'employee_id' => $this->employee->id,
+            'work_date' => '2026-12-30', 'starts_at_utc' => '2026-12-30 04:00:00',
+            'ends_at_utc' => '2026-12-30 12:00:00', 'timezone' => 'Asia/Karachi',
+            'grace_minutes' => 5, 'absent_after_minutes' => 30,
+        ]);
+        $day = $this->profile['bindings'][0] + ['day' => '2026-12-30', 'voided' => false];
+        $this->postJson('/api/hr/dastak/v1/sync', $this->header() + ['events' => [
+            $day + ['direction' => 'IN', 'clock' => '08:59:00', 'action_id' => 3],
+            $day + ['direction' => 'OUT', 'clock' => '17:04:00', 'action_id' => 4],
+        ]], ['Authorization' => 'Bearer '.$this->movement])->assertOk();
+        $salary = ['period' => '2026-12'] + $this->item();
+        $complete = ['kind' => 'salary_complete'];
+        $heartbeat()->assertOk();
+        $this->assertDatabaseCount('hr_attendance_punches', 4);
+        $this->sendItem($complete)->assertOk();
+        $this->sendItem($salary)->assertUnprocessable();
+
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 00:00:00', 'Asia/Karachi'));
+        $heartbeat()->assertForbidden();
+        $this->sendItem($salary)->assertForbidden();
+        $old = $this->profile;
+        $this->profile['until'] = '2027-01-31';
+        $extended = $this->profile;
+        // Only the worker has changed its mapping.
+        $heartbeat()->assertConflict();
+        $this->sendItem($salary)->assertConflict();
+        $this->configure();
+        // Only HR has the extended window.
+        $this->profile = $old;
+        $heartbeat()->assertConflict();
+        $this->sendItem($salary)->assertConflict();
+        $this->profile = $extended;
+        $this->sendItem($salary)->assertConflict();
+        $this->assertDatabaseCount('hr_dastak_salaries', 0);
+        $this->assertSame(0, $this->office->payrollPeriods()->count());
+
+        $heartbeat()->assertOk();
+        $this->assertNull(DB::table('hr_dastak_sources')->sole()->salary_complete_utc);
+        $this->sendItem($salary)->assertOk();
+        $this->sendItem($salary)->assertOk();
+        $period = $this->office->payrollPeriods()->sole();
+        $this->assertSame('2026-12-01', $period->month->toDateString());
+        $this->assertFalse($period->isApproved());
+        $line = $period->lines()->sole();
+        $this->actingAs($this->admin, 'hr');
+        $slip = $this->path().'/payslips/'.$line->id;
+        $this->getJson($slip)->assertNotFound();
+        $approval = $this->reviewed() + ['dastak_checked' => '1'];
+        $this->postJson($this->path().'/approve', $approval)->assertUnprocessable();
+        $this->sendItem($complete)->assertOk();
+        $this->post($this->path().'/approve', $approval)->assertSessionHasNoErrors()->assertRedirect($this->path());
+        $this->assertTrue($period->refresh()->isApproved());
+        $this->sendItem($salary)->assertOk();
+        $this->assertDatabaseCount('hr_dastak_salaries', 1);
+        $this->assertSame($line->id, $this->office->payrollPeriods()->sole()->lines()->sole()->id);
+        $this->get($slip)->assertOk()->assertSee('53200.00');
+    }
+
     public function test_closed_month_prepares_once_requires_fresh_attestation_and_preserves_locked_payroll(): void
     {
         $this->assertDatabaseCount('hr_attendance_punches', 2);

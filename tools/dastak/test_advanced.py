@@ -23,6 +23,9 @@ class HR(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         env = self.server
+        if hasattr(env, 'expected_mapping') and payload['mapping_hash'] != env.expected_mapping:
+            self.send_error(409)
+            return
         item = payload.pop('item', None)
         token = env.movement
         if item:
@@ -181,6 +184,64 @@ class AdvancedTests(unittest.TestCase):
             with self.assertRaises(sync.Blocked):
                 self.run_once()
             self.assertIsNone(self.db.execute('SELECT decision FROM exit_requests').fetchone()[0])
+
+    def test_december_rollover_requires_both_end_dates_and_keeps_the_checkpoint(self):
+        self.args.payroll = True
+        self.mapping['until'] = '2026-12-31'
+
+        def save_mapping():
+            self.args.config.write_text(json.dumps({'hr_check': self.mapping}))
+
+        def set_time(now):
+            self.clock.return_value = now
+            clock = patch.object(sync, 'datetime', wraps=datetime)
+            clock.start().now.return_value = now.replace(tzinfo=sync.PKT)
+            self.addCleanup(clock.stop)
+
+        save_mapping()
+        self.hr.expected_mapping = sync.mapping_hash(self.mapping)
+        set_time(datetime(2026, 12, 31, 23, 59))
+        self.l.movement(self.db, 1, self.day, '17:00', 'OUT', 'QR')
+        december = self.l.report(self.db, '2026-12')
+        staff = next(e for e in december['team'] if e['id'] == 1)
+        dates = [day['dt'] for day in staff['days'] if day['scheduled'] and day['dt'] != self.day]
+        for date in dates:
+            self.l.movement(self.db, 1, date, '09:00', 'IN', 'QR')
+            self.l.movement(self.db, 1, date, '17:00', 'OUT', 'QR')
+        self.assertEqual(self.run_once(), 4 + 2 * len(dates))
+        self.assertEqual(self.hr.calls, [{'kind': 'salary_complete'}])
+        self.assertEqual(self.hr.batches[-1], [])
+        report, visits = self.app.attendance(self.db, '2026-12')
+        emp = next(e for e in report['team'] if e['id'] == 1)
+        self.assertFalse(self.pay.summary(self.db, report, emp, visits)['can_approve'])
+
+        set_time(datetime(2027, 1, 1, 10))
+        report, visits = self.app.attendance(self.db, '2026-12')
+        emp = next(e for e in report['team'] if e['id'] == 1)
+        version = self.pay.summary(self.db, report, emp, visits)['version']
+        self.pay.decide(self.db, report, emp, visits, version, True, 'Synthetic review')
+        self.l.movement(self.db, 1, '2027-01-01', '09:00', 'IN', 'QR')
+        before = self.args.state.read_bytes()
+        with self.assertRaisesRegex(sync.Blocked, 'outside its effective dates'):
+            self.run_once()
+        self.mapping['until'] = '2027-01-31'
+        save_mapping()
+        with self.assertRaisesRegex(sync.Blocked, 'HTTP 409'):
+            self.run_once()
+        self.assertEqual(self.args.state.read_bytes(), before)
+        self.assertEqual(len(self.hr.batches), 2)
+        self.assertEqual(len(self.hr.calls), 1)
+
+        self.hr.expected_mapping = sync.mapping_hash(self.mapping)
+        self.assertEqual(self.run_once(), 1)
+        self.assertEqual([e['day'] for e in self.hr.batches[-2]], ['2027-01-01'])
+        self.assertEqual(self.hr.batches[-1], [])
+        self.assertEqual(self.run_once(), 0)
+        self.assertEqual([i['kind'] for i in self.hr.calls],
+                         ['salary_complete', 'salary', 'salary_complete', 'salary_complete'])
+        self.assertEqual(self.hr.calls[1]['period'], '2026-12')
+        self.assertEqual(self.hr.calls[1]['state'], 'approved')
+        self.assertEqual(self.hr.calls[1]['net'], emp['net'])
 
     def test_salary_only_closed_signed_month_then_reopen_change_void(self):
         self.args.payroll = True

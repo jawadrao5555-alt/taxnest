@@ -22,7 +22,7 @@ Do not start a second copy of Dastak or keep two attendance databases. This dire
     "linked_company_id": 38,
     "site": "TEST-01",
     "from": "2026-11-01",
-    "until": "2026-12-31",
+    "until": "2027-01-31",
     "bindings": [
       {"person": 1, "code": "RS-101", "employee_id": 801, "number": "HR-0049"}
     ]
@@ -85,6 +85,15 @@ Only --approvals needs a writable office ledger and SQLite journal directory. It
 3. In Dastak review the complete closed month, attendance corrections, unpaid minutes, leave and adjustments. Resolve open reviews and sign off each salary. Only mapped, fully covered months are sent. The connector checks the latest sign-off against the current local calculation. Basic pay, allowance, overtime, bonus and approved deductions are whole PKR. Deductions combine attendance reduction, advance and other deductions. A changed or reopened sign-off sends a withdrawal.
 4. In HR → Payroll select that month. New signed records populate draft lines. A conflicting manual line, changed roster or attendance and unresolved office decisions require review. The owner can choose office or HR amounts with a reason. A withdrawal requires a fresh sign-off or removal of the stale draft line. The normal HR approver confirms the latest figures and locks the period. Both movement and salary checks must be less than three minutes old. Approved pay is never rewritten or paid out by the connector. Issue one payslip in HR. Avoid disbursing the standalone estimate again.
 5. Test reconnect and repeat delivery. Decisions, salary changes and cancellations are linked to the source and employee. Advanced channel outages retry separately from the movement loop. The exchange omits biometric data and coordinates. It does send request reasons, decisions and, when enabled, salary amounts to the enrolled HR workspace. Restrict access accordingly. Retain the checkpoint with the original office database. Stop the worker before changing source identity. Reconcile outstanding requests and drafts before disabling a channel.
+
+## December to January payroll check
+
+The example assumes approval through 31 January 2027. The closing date is inclusive in Pakistan time. December salary can first be signed and sent on 1 January, after the full month closes. A mapping ending on 31 December stops the worker at midnight, even if all December movements were acknowledged.
+
+1. Before expiry, confirm the approved window covers the January sign-off, retries and HR review. Without an approved extension, leave the worker stopped at expiry and keep the draft on hold.
+2. For an existing fictional window ending on 31 December, pause the worker and change only `until` to `2027-01-31` in both the worker's `hr_check` and the matching HR profile. Refresh the server configuration. Retain `from`, site, workspace, source ID, employee bindings, credentials, ledger and checkpoint. A one-sided change causes a mapping mismatch. Correct the dates and retry with the same checkpoint.
+3. After month-end, resolve any attendance reviews and sign December in Dastak. Run a full cycle. Confirm January movements and a fresh final empty movement batch, followed by December's signed draft and a completed salary sweep. Both sweeps must be under three minutes old at approval.
+4. Repeat the cycle and check that the same December draft line remains. The HR approver reviews and locks it once. Open the one HR payslip for that line. The connector never authorizes a second payment.
 
 ## Delivery and recovery
 

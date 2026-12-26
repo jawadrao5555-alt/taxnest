@@ -97,4 +97,64 @@ class MisInvoiceRangeCsvTest extends TestCase
         $this->getJson(route('mis.export', ['type' => 'monthly', 'from' => '2025-12-31', 'to' => '2024-01-01']))
             ->assertUnprocessable()->assertJsonValidationErrors('to');
     }
+
+    public function test_month_end_continuation_and_fresh_csv_recovery(): void
+    {
+        $company = Company::create([
+            'name' => 'MIS Report Fixture', 'ntn' => '2500123', 'email' => 'mis-fixture@example.test',
+            'product_type' => 'di', 'company_status' => 'active', 'status' => 'approved',
+            'onboarding_completed' => true, 'is_internal_account' => true,
+        ]);
+        $other = Company::create([
+            'name' => 'Foreign MIS Fixture', 'ntn' => '2500124', 'email' => 'mis-foreign@example.test',
+            'product_type' => 'di', 'company_status' => 'active', 'status' => 'approved',
+            'onboarding_completed' => true, 'is_internal_account' => true,
+        ]);
+        $actor = User::factory()->create(['company_id' => $company->id, 'role' => 'company_admin', 'is_active' => true]);
+        $this->actingAs($actor, 'web');
+
+        $this->travelTo(now()->setDate(2025, 12, 31)->setTime(23, 55));
+        $row = ['company_id' => $company->id, 'status' => 'locked', 'buyer_name' => 'Example',
+            'buyer_ntn' => '0012345', 'invoice_date' => '2025-12-01', 'created_at' => '2025-12-01 00:00:00',
+            'updated_at' => '2025-12-01 00:00:00', 'total_value_excluding_st' => 100,
+            'total_sales_tax' => 17, 'wht_amount' => 2, 'total_amount' => 117];
+        foreach (array_chunk(range(1, 101), 30) as $batch) {
+            DB::table('invoices')->insert(array_map(fn ($n) => $row + ['invoice_number' => 'DEC-'.$n], $batch));
+        }
+        $parts = [];
+        view()->composer('reports.mis-pdf', function ($view) use (&$parts) {
+            $parts[] = $view->getData()['printPart'];
+        });
+        $params = ['type' => 'monthly', 'status' => 'production', 'view' => 'whole'];
+        $this->get(route('mis.pdf', $params))->assertDownload('MIS_Monthly_production_2025-12_whole_part_1.pdf');
+        $next = $parts[0]['next'];
+        $this->travel(10)->minutes();
+        $this->get($next)->assertDownload('MIS_Monthly_production_2025-12_whole_part_2.pdf');
+        $this->get(route('mis.pdf', $params))->assertDownload('MIS_Monthly_production_2026-01_whole.pdf');
+
+        DB::table('invoices')->where('company_id', $company->id)->where('invoice_number', 'DEC-1')
+            ->update(['updated_at' => now()]);
+        $this->getJson($next)->assertStatus(409)->assertJsonFragment([
+            'message' => 'Invoice scope or totals changed. Restart the PDF only if the printed month is still current. Otherwise use Full invoice CSV for the printed month with the same company, status and detail order. The CSV reads current records.',
+        ]);
+        $this->travel(21)->minutes();
+        $this->get($next)->assertForbidden();
+
+        DB::table('invoices')->insert([
+            array_replace($row, ['invoice_number' => 'LATE-CREDIT', 'created_at' => '2025-12-31 23:59:59',
+                'total_value_excluding_st' => -10, 'total_sales_tax' => -1.70, 'wht_amount' => -.20, 'total_amount' => -11.70]),
+            array_replace($row, ['invoice_number' => 'EXCLUDED-JAN', 'created_at' => '2026-01-01 00:00:00']),
+            array_replace($row, ['invoice_number' => 'EXCLUDED-DRAFT', 'status' => 'draft']),
+            array_replace($row, ['invoice_number' => 'EXCLUDED-OTHER', 'company_id' => $other->id]),
+        ]);
+        foreach (['whole', 'partywise'] as $view) {
+            $csv = $this->get(route('mis.export', array_replace($params, [
+                'from' => '2025-12-01', 'to' => '2025-12-31', 'format' => 'detail', 'view' => $view,
+            ])))->assertOk()->streamedContent();
+            $this->assertSame(101, substr_count($csv, 'DEC-'));
+            $this->assertStringContainsString('LATE-CREDIT', $csv);
+            $this->assertStringContainsString(',-10.00,-1.70,-0.20,-11.70,production', $csv);
+            $this->assertStringNotContainsString('EXCLUDED-', $csv);
+        }
+    }
 }

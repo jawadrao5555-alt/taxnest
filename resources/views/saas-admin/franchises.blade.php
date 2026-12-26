@@ -2,22 +2,39 @@
 <div class="p-4 sm:p-6 max-w-7xl mx-auto">
     <h1 class="text-2xl font-bold text-white mb-6">Franchises</h1>
 
-    @if(auth('admin')->user()?->isSuperAdmin() && \Illuminate\Support\Facades\Route::has('connect.reseller.admin') && (\App\Services\TaxNestConnect\ResellerAccess::enabled() || \App\Services\TaxNestConnect\ResellerAccess::hasProfiles()))
+    @php
+        $franchiseActor = auth('admin')->user();
+        $canManageFranchises = $franchiseActor instanceof \App\Models\AdminUser
+            && $franchiseActor->isSuperAdmin() && $franchiseActor->fresh()?->isSuperAdmin();
+    @endphp
+    @if($canManageFranchises && \Illuminate\Support\Facades\Route::has('connect.reseller.admin') && (\App\Services\TaxNestConnect\ResellerAccess::enabled() || \App\Services\TaxNestConnect\ResellerAccess::hasProfiles()))
         <a class="inline-block mb-4 underline" href="{{ route('connect.reseller.admin') }}">{{ app()->isProduction() ? 'Manage Connect resellers' : 'Manage Connect sandbox resellers' }}</a>
     @endif
-    @if(auth('admin')->user()?->isSuperAdmin())
-    <div id="create-franchise" class="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-6" x-data="{ showForm: window.location.hash === '#create-franchise' }">
+    @if($canManageFranchises)
+    @php
+        $retryFranchise = old('_franchise_create') === '1' && $errors->any();
+        $contactValue = static fn ($field) => $retryFranchise && is_string(old($field)) ? old($field) : '';
+    @endphp
+    <div id="create-franchise" class="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-6" x-data="{ showForm: {{ $retryFranchise ? 'true' : 'false' }} || window.location.hash === '#create-franchise' }">
         <div class="flex items-center justify-between mb-3">
             <h3 class="text-sm font-semibold text-white">Create Franchise</h3>
             <button @click="showForm = !showForm" class="text-xs text-indigo-400 hover:underline" x-text="showForm ? 'Hide' : 'New Franchise'"></button>
         </div>
         <form x-show="showForm" method="POST" action="{{ route('saas.admin.franchises.store') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
             @csrf
-            <input type="text" name="name" placeholder="Franchise Name" required class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
-            <input type="email" name="email" placeholder="Email" required class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
-            <input type="text" name="phone" placeholder="Phone" class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
+            <input type="hidden" name="_franchise_create" value="1">
+            @if($retryFranchise)
+                <ul role="alert" class="col-span-full text-sm text-red-300">
+                    @foreach($errors->all() as $message)
+                        <li>{{ $message }}</li>
+                    @endforeach
+                </ul>
+            @endif
+            <input type="text" name="name" value="{{ $contactValue('name') }}" placeholder="Franchise Name" required class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
+            <input type="email" name="email" value="{{ $contactValue('email') }}" placeholder="Email" required class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
+            <input type="text" name="phone" value="{{ $contactValue('phone') }}" placeholder="Phone" class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
             <input type="number" name="commission_rate" placeholder="Commission Rate %" step="0.01" required class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
-            <input type="password" name="password" placeholder="Password" required class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
+            <input type="password" name="password" autocomplete="new-password" placeholder="Password" required class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
             <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition">Create</button>
         </form>
     </div>
@@ -52,7 +69,7 @@
                         <td class="px-4 py-3 text-right text-white">PKR {{ number_format((float) ($balances[$f->id] ?? 0), 2) }}</td>
                         <td class="px-4 py-3 text-center">
                             <a href="{{ route('saas.admin.franchises.statement', $f->id) }}" class="text-xs text-indigo-400 mr-3">Statement</a>
-                            @if(auth('admin')->user()?->isSuperAdmin())<form method="POST" action="{{ route('saas.admin.franchises.toggle', $f->id) }}" class="inline">@csrf
+                            @if($canManageFranchises)<form method="POST" action="{{ route('saas.admin.franchises.toggle', $f->id) }}" class="inline">@csrf
                                 <button class="text-xs {{ $f->status === 'active' ? 'text-red-400' : 'text-emerald-400' }}">{{ $f->status === 'active' ? 'Suspend' : 'Activate' }}</button>
                             </form>@endif
                         </td>

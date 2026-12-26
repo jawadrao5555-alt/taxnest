@@ -35,8 +35,8 @@
                         <td class="px-4 py-3 text-gray-300 font-mono text-xs">{{ $p->referral_code }}</td>
                         <td class="px-4 py-3 text-center text-gray-300">{{ $activeLinks[$p->user_id] ?? 0 }}</td>
                         <td class="px-4 py-3 text-center text-gray-300">{{ $referred[$p->user_id] ?? 0 }}</td>
-                        <td class="px-4 py-3 text-right text-amber-400">{{ number_format((float) optional($pSums->firstWhere('status', 'pending'))->total) }}</td>
-                        <td class="px-4 py-3 text-right text-emerald-400">{{ number_format((float) optional($pSums->firstWhere('status', 'paid'))->total) }}</td>
+                        <td class="px-4 py-3 text-right text-amber-400">{{ number_format((float) optional($pSums->firstWhere('status', 'pending'))->total, 2) }}</td>
+                        <td class="px-4 py-3 text-right text-emerald-400">{{ number_format((float) optional($pSums->firstWhere('status', 'paid'))->total, 2) }}</td>
                         <td class="px-4 py-3 text-center">
                             @if($canManageBilling)
                             <form method="POST" action="{{ route('saas.admin.consultants.rate', $p->id) }}" class="inline-flex items-center gap-1">
@@ -87,7 +87,7 @@
                 @else
                 <span class="text-xs text-gray-500">Min payout Rs {{ number_format((float) ($minPayout ?? 0)) }}</span>
                 @endif
-                <span class="text-xs text-gray-500">Rs {{ number_format((float) $pendingCommissions->sum('amount')) }} total</span>
+                <span class="text-xs text-gray-500">Rs {{ number_format((float) $pendingCommissions->sum('amount'), 2) }} total</span>
             </div>
         </div>
         <div class="overflow-x-auto">
@@ -112,7 +112,7 @@
                         <td class="px-4 py-3">
                             <p class="text-white">{{ $c->consultant->name ?? '—' }}</p>
                             <p class="text-xs {{ $belowMin ? 'text-gray-500' : 'text-emerald-400' }}">
-                                Pending total Rs {{ number_format($consultantPending) }}
+                                Pending total Rs {{ number_format($consultantPending, 2) }}
                                 @if(($minPayout ?? 0) > 0)
                                     @if($belowMin)
                                         <span class="inline-flex ml-1 px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 text-[11px] font-medium" title="Below Rs {{ number_format((float) $minPayout) }} minimum — balance carries over">below minimum — carries over</span>
@@ -123,10 +123,12 @@
                             </p>
                         </td>
                         <td class="px-4 py-3 text-gray-300">{{ $c->company_name ?? '—' }}</td>
-                        <td class="px-4 py-3 text-gray-400 text-xs">{{ $c->description }} · base {{ number_format((float) $c->base_amount) }} @ {{ rtrim(rtrim(number_format((float) $c->rate_percent, 2), '0'), '.') }}%</td>
+                        <td class="px-4 py-3 text-gray-400 text-xs">{{ $c->description }} · base {{ number_format((float) $c->base_amount, 2) }} @ {{ rtrim(rtrim(number_format((float) $c->rate_percent, 2), '0'), '.') }}%</td>
                         <td class="px-4 py-3 text-xs">
                             @php($pp = $profilesByUser->get($c->consultant_user_id))
-                            @if($pp && $pp->hasPayoutDetails())
+                            @if(!$canManageBilling)
+                                <span class="text-gray-500">Restricted to billing administrators</span>
+                            @elseif($pp && $pp->hasPayoutDetails())
                                 <p class="text-gray-300 font-medium">{{ $pp->payoutMethodLabel() }}@if($pp->payout_method === 'bank' && $pp->payout_bank_name) · {{ $pp->payout_bank_name }}@endif</p>
                                 <p class="text-gray-500">{{ $pp->payout_account_title }}</p>
                                 <p class="text-gray-400 font-mono">{{ $pp->payout_account_number }}</p>
@@ -134,7 +136,7 @@
                                 <span class="text-gray-600">Not provided</span>
                             @endif
                         </td>
-                        <td class="px-4 py-3 text-right text-amber-400 font-semibold">{{ number_format((float) $c->amount) }}</td>
+                        <td class="px-4 py-3 text-right text-amber-400 font-semibold">{{ number_format((float) $c->amount, 2) }}</td>
                         <td class="px-4 py-3 text-right">
                             @if($canManageBilling)
                             <form method="POST" action="{{ route('saas.admin.consultants.mark-paid', $c->id) }}" class="inline-flex items-center gap-1 justify-end">
@@ -220,7 +222,7 @@
                             <td class="px-4 py-3 text-gray-400 text-xs">{{ $c->paid_at?->format('d M Y') ?? '—' }}</td>
                             <td class="px-4 py-3 text-white text-xs">{{ $c->consultant->name ?? '—' }}</td>
                             <td class="px-4 py-3 text-gray-300 text-xs">{{ $c->company_name ?? '—' }}</td>
-                            <td class="px-4 py-3 text-right text-emerald-400 font-semibold">{{ number_format((float) $c->amount) }}</td>
+                            <td class="px-4 py-3 text-right text-emerald-400 font-semibold">{{ number_format((float) $c->amount, 2) }}</td>
                             <td class="px-4 py-3 text-gray-500 text-xs">{{ $c->payout_reference ?? '—' }}</td>
                         </tr>
                         @empty

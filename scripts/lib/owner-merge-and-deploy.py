@@ -175,20 +175,24 @@ def decide(payload: dict) -> dict:
                 "dispatch_sha": None,
             }
 
-    checks = payload.get("check_runs") or []
+    # Same exact-head latest checks as Admin. Never collapse separate suites by name.
+    checks = payload.get("check_runs")
+    count = payload.get("check_run_count")
+    if not isinstance(checks, list) or type(count) is not int or count != len(checks):
+        return {"action": "reject", "reason": "incomplete GitHub check list", "dispatch_sha": None}
     validate_ok = False
     for run in checks:
-        name = (run.get("name") or "").strip()
-        conclusion = (run.get("conclusion") or "").lower()
-        status = (run.get("status") or "").lower()
-        if status not in ("completed", "") and conclusion not in ("success", "skipped", "neutral"):
-            if status in ("in_progress", "queued", "pending"):
-                return {
-                    "action": "reject",
-                    "reason": f"check '{name}' is not complete",
-                    "dispatch_sha": None,
-                }
-        if conclusion in ("failure", "timed_out", "cancelled", "startup_failure", "stale", "action_required"):
+        if (not isinstance(run, dict) or not isinstance(run.get("head_sha"), str)
+                or run["head_sha"].lower() != expected):
+            return {"action": "reject", "reason": "GitHub check HEAD mismatch", "dispatch_sha": None}
+        name = run.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return {"action": "reject", "reason": "missing GitHub check name", "dispatch_sha": None}
+        name = name.strip()
+        if run.get("status") != "completed":
+            return {"action": "reject", "reason": f"check '{name}' is not complete", "dispatch_sha": None}
+        conclusion = run.get("conclusion")
+        if conclusion not in ("success", "skipped", "neutral"):
             return {
                 "action": "reject",
                 "reason": f"failed checks rejected ({name}={conclusion})",
@@ -253,7 +257,8 @@ def _self_test() -> int:
         "owner": "jawadrao5555-alt",
         "repo": "taxnest",
         "origin_main_sha": main,
-        "check_runs": [{"name": "validate", "conclusion": "success", "status": "completed"}],
+        "check_run_count": 1,
+        "check_runs": [{"head_sha": sha, "name": "validate", "conclusion": "success", "status": "completed"}],
         "pr": dict(base_pr),
         "successful_deploy_shas": [],
     }
@@ -307,10 +312,28 @@ def _self_test() -> int:
     )
     check("changed SHA rejected", moved, "reject")
 
+    passed = good["check_runs"][0]
+    browser = dict(passed, name="Browser acceptance at desktop and 390px mobile", check_suite={"id": 2})
+    older = dict(browser, check_suite={"id": 1})
+    for status, conclusion in [("in_progress", None), ("waiting", None), ("completed", None),
+                               ("completed", "failure"), ("completed", "cancelled")]:
+        duplicate = dict(older, status=status, conclusion=conclusion)
+        check(f"older suite blocks {status}/{conclusion}",
+              dict(good, check_runs=[passed, browser, duplicate], check_run_count=3), "reject")
+    check("both suites complete", dict(good, check_runs=[passed, browser, older], check_run_count=3),
+          "merge_and_dispatch")
+    # A retried suite appears once in GitHub's latest response.
+    check("successful replacement attempt", dict(good, check_runs=[passed, browser], check_run_count=2),
+          "merge_and_dispatch")
+    check("truncated checks", dict(good, check_run_count=2), "reject")
+    check("missing count", dict(good, check_run_count=None), "reject")
+    check("wrong check head", dict(good, check_runs=[dict(passed, head_sha=sha2)]), "reject")
+    check("missing check head", dict(good, check_runs=[dict(passed, head_sha=None)]), "reject")
+
     failed = dict(
         good,
         check_runs=[
-            {"name": "validate", "conclusion": "failure", "status": "completed"},
+            {"head_sha": sha, "name": "validate", "conclusion": "failure", "status": "completed"},
         ],
     )
     check("failed checks rejected", failed, "reject")
@@ -318,7 +341,7 @@ def _self_test() -> int:
     validate_alias = dict(
         good,
         check_runs=[
-            {"name": "PR checks / validate", "conclusion": "success", "status": "completed"},
+            {"head_sha": sha, "name": "PR checks / validate", "conclusion": "success", "status": "completed"},
         ],
     )
     check("validate check name alias accepted", validate_alias, "merge_and_dispatch")
@@ -332,7 +355,7 @@ def _self_test() -> int:
     unknown_mergeable = dict(good, pr={**base_pr, "mergeable_state": "unknown", "mergeable": None})
     check("unknown mergeability rejected", unknown_mergeable, "reject")
 
-    missing_validate = dict(good, check_runs=[])
+    missing_validate = dict(good, check_runs=[], check_run_count=0)
     check("missing validate rejected", missing_validate, "reject")
 
     dirty = dict(good, pr={**base_pr, "mergeable": False, "mergeable_state": "dirty"})

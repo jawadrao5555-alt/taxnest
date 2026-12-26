@@ -61,13 +61,16 @@ class SmartDeploymentApprovalTest extends TestCase
     public static function blockedChecks(): array
     {
         $green = ['head_sha' => self::SHA, 'status' => 'completed', 'conclusion' => 'success'];
-        $browser = ['name' => self::BROWSER] + $green;
+        $browser = ['name' => self::BROWSER, 'check_suite' => ['id' => 2]] + $green;
+        $older = ['check_suite' => ['id' => 1]] + $browser;
         $passed = [['name' => 'validate'] + $green, $browser];
 
         return [
-            'older running' => [[...$passed, ['status' => 'in_progress', 'conclusion' => null] + $browser], self::BROWSER.' (in_progress)'],
-            'failed first' => [[['conclusion' => 'failure'] + $browser, ...$passed], self::BROWSER.' (failure)'],
-            'cancelled' => [[...$passed, ['conclusion' => 'cancelled'] + $browser], self::BROWSER.' (cancelled)'],
+            'older running' => [[...$passed, ['status' => 'in_progress', 'conclusion' => null] + $older], self::BROWSER.' (in_progress)'],
+            'waiting' => [[...$passed, ['status' => 'waiting', 'conclusion' => null] + $older], self::BROWSER.' (waiting)'],
+            'missing conclusion' => [[...$passed, ['conclusion' => null] + $older], self::BROWSER.' (unknown)'],
+            'failed first' => [[['conclusion' => 'failure'] + $older, ...$passed], self::BROWSER.' (failure)'],
+            'cancelled' => [[...$passed, ['conclusion' => 'cancelled'] + $older], self::BROWSER.' (cancelled)'],
             'missing validate' => [[$browser], 'validate check is not green'],
             'wrong head' => [[...$passed, ['head_sha' => str_repeat('b', 40)] + $browser], 'HEAD mismatch'],
             'missing head' => [[...$passed, ['head_sha' => null] + $browser], 'HEAD mismatch'],
@@ -113,15 +116,26 @@ class SmartDeploymentApprovalTest extends TestCase
     public function test_owner_password_approval_binds_exact_github_head_sha_in_one_step(): void
     {
         Mail::fake();
+        $base = 'https://api.github.com/repos/jawadrao5555-alt/taxnest/';
+        $passed = ['head_sha' => self::SHA, 'status' => 'completed', 'conclusion' => 'success'];
+        $browser = ['name' => self::BROWSER, 'check_suite' => ['id' => 2]] + $passed;
+        $latest = [
+            ['name' => 'validate'] + $passed,
+            $browser,
+            ['check_suite' => ['id' => 1]] + $browser,
+        ];
+        // Only filter=all includes the failed attempt replaced within suite 2.
         Http::fake([
-            'https://api.github.com/repos/jawadrao5555-alt/taxnest/pulls/55' => Http::response($this->eligiblePr(), 200),
-            'https://api.github.com/repos/jawadrao5555-alt/taxnest/commits/'.self::SHA.'/check-runs*' => Http::response([
-                'total_count' => 3, 'check_runs' => [
-                    ['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'success'],
-                    ['head_sha' => self::SHA, 'name' => self::BROWSER, 'status' => 'completed', 'conclusion' => 'success'],
-                    ['head_sha' => self::SHA, 'name' => self::BROWSER, 'status' => 'completed', 'conclusion' => 'success'],
-                ],
-            ], 200),
+            $base.'pulls/55' => Http::response($this->eligiblePr()),
+            $base.'commits/'.self::SHA.'/check-runs*' => function ($request) use ($latest, $browser) {
+                parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $query);
+                $runs = $latest;
+                if (($query['filter'] ?? 'latest') === 'all') {
+                    $runs[] = ['conclusion' => 'failure'] + $browser;
+                }
+
+                return Http::response(['total_count' => count($runs), 'check_runs' => $runs]);
+            },
         ]);
 
         $owner = AdminUser::query()->create([

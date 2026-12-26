@@ -41,6 +41,10 @@ on:
         description: "Full 40-char PR head SHA that must still match (from the PR)"
         required: true
         type: string
+      dispatch_lease_id:
+        description: "Current relay dispatch generation"
+        required: true
+        type: string
       approval_request_id:
         description: "Single-use approval request ID issued by the production approval relay"
         required: true
@@ -72,6 +76,7 @@ jobs:
           OWNER_APPROVAL_RELAY_URL: https://taxnest.pk
           OWNER_PULL_NUMBER: ${{ inputs.pull_number }}
           OWNER_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          OWNER_DISPATCH_LEASE_ID: ${{ inputs.dispatch_lease_id }}
           OWNER_APPROVAL_REQUEST_ID: ${{ inputs.approval_request_id }}
         run: |
           bash scripts/owner-merge-and-deploy.sh \

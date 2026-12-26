@@ -115,7 +115,10 @@ fi
 grep -q 'approval_request_id' "$SH" && grep -q 'ACTIONS_ID_TOKEN_REQUEST_URL' "$SH" \
   && ok "owner script claims approval through GitHub OIDC relay" \
   || bad "owner script must use OIDC relay approval claim"
-grep -q '/api/deployment-approval/v1/approval-claims' "$SH" \
+if grep -q '/api/deployment-approval/v1/approval-claims' "$SH"; then
+  bad "a generation-bound claim must never fall back to a v1 server"
+fi
+grep -q '/api/deployment-approval/v2/approval-claims' "$SH" \
   && grep -q '/api/deployment-approval/v1/merge-complete' "$SH" \
   && grep -q '/api/deployment-approval/v1/owner-status' "$OM" \
   && ok "owner workflow uses claim, merge-complete, and failure-release endpoints" \

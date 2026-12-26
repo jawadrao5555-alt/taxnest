@@ -20,7 +20,9 @@
                 <option value="inactive" @selected(request('status') === 'inactive')>Inactive</option>
             </select>
         </label>
-        <button type="submit" class="rounded-lg border border-gray-700 px-4 py-2 text-sm text-white">Apply filters</button>
+        <input name="search" value="{{ request('search') }}" placeholder="Company, owner, NTN or ID" aria-label="Search companies" class="rounded-lg bg-gray-800 text-sm">
+        @include('saas-admin.lifecycle-filter')
+        <button type="submit"  class="rounded-lg border border-gray-700 px-4 py-2 text-sm text-white">Apply filters</button>
     </form>
 
     @if($canManageBilling)
@@ -134,7 +136,12 @@
                     @endphp
                     <tr class="hover:bg-gray-800/50">
                         <td class="px-4 py-3 text-white font-medium">
-                            {{ $company->name }}@if($company->trashed()) <span class="text-xs text-gray-400">(archived)</span>@endif
+                            @if($company->trashed())
+                                {{ $company->name }} <span class="text-xs text-gray-400">(archived)</span>
+                            @else
+                                <a class="underline" href="{{ route('saas.admin.companies.show', $company->id) }}">{{ $company->name }}</a>
+                                @include('saas-admin.lifecycle-dates', ['term' => $sub?->active ? $sub : null])
+                            @endif
                             <span class="block text-xs text-gray-400">{{ \App\Services\CompanyProductId::display($company) }} · {{ \App\Support\ProductCatalog::label($company->product_type, $company->erps_vertical) }}</span>
                         </td>
                         <td class="px-4 py-3 text-gray-300">{{ $displayPlan?->name ?? '—' }}</td>

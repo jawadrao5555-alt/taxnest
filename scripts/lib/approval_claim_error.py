@@ -19,6 +19,11 @@ def describe(status, payload):
             result += "; retry after " + str(delay) + " seconds"
     elif payload.get("code") == "deployment_ineligible":
         result += "; exact PR/SHA/CI eligibility rejected"
+    elif status == "409" and isinstance(payload.get("code"), str) and payload["code"] in (
+        "binding_mismatch", "not_dispatching", "approval_expired", "handoff_window_closed",
+        "stale_dispatch", "dispatch_expired", "claim_conflict",
+    ):
+        result += "; " + payload["code"]
     return result
 
 

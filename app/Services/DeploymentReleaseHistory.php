@@ -70,7 +70,7 @@ class DeploymentReleaseHistory
                 && $row->deploy_result === 'success' && $row->deployed_sha === $pr['merge_sha'] && $row->deployment_run_id);
             $latest = $matching->first();
             $active = $history->contains(fn ($row) => in_array($row->status, ['deploy_registered', 'deploying'], true)
-                || (in_array($row->status, ['pending', 'approved', 'dispatching', 'claimed', 'merged'], true)
+                || (in_array($row->status, ['pending', 'approved', 'dispatching', 'v2_retry', 'v2_dispatching', 'claimed', 'merged'], true)
                     && $row->isUnexpired()));
             $deployment = match (true) {
                 $verified !== null => 'verified',

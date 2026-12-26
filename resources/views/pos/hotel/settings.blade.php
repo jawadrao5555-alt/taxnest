@@ -141,17 +141,24 @@
                 </details>
                 @endif
                 <a href="{{ route('pos.pra-settings') }}" class="block underline">{{ __('pos.hotel_settings_tax_compliance') }}</a>
-                <p>{{ __('pos.hotel_settings_configured_tax', ['cash' => \App\Models\PosTaxRule::getRateForMethod('cash', $company), 'card' => \App\Models\PosTaxRule::getRateForMethod('card', $company)]) }}</p>
                 @php
                     $sample = 1000;
-                    $sampleCashRate = (float) \App\Models\PosTaxRule::getRateForMethod('cash', $company);
-                    $sampleCardRate = (float) \App\Models\PosTaxRule::getRateForMethod('card', $company);
+                    $cashRate = (float) \App\Models\PosTaxRule::getRateForMethod('cash', $company);
+                    $cardRate = (float) \App\Models\PosTaxRule::getRateForMethod('card', $company);
+                    $example = static fn (string $mode, float $rate) =>
+                        \App\Support\PosTaxCardPreview::total($sample, $mode, $cashRate, $rate);
                     $taxCards = [
-                        'exclusive' => ['label' => __('pos.hotel_settings_tax_exclusive'), 'cash' => $sample * (1 + $sampleCashRate / 100), 'card' => $sample * (1 + $sampleCardRate / 100)],
-                        'inclusive' => ['label' => __('pos.hotel_settings_tax_inclusive'), 'cash' => $sample, 'card' => $sample],
-                        'inclusive_card_save' => ['label' => __('pos.hotel_settings_tax_card_save'), 'cash' => $sample, 'card' => $sample / (1 + $sampleCashRate / 100) * (1 + $sampleCardRate / 100)],
+                        'exclusive' => ['label' => __('pos.hotel_settings_tax_exclusive'), 'cash' => $example('exclusive', $cashRate), 'card' => $example('exclusive', $cardRate)],
+                        'inclusive' => ['label' => __('pos.hotel_settings_tax_inclusive'), 'cash' => $example('inclusive', $cashRate), 'card' => $example('inclusive', $cardRate)],
+                        'inclusive_card_save' => ['label' => __('pos.hotel_settings_tax_card_save'), 'cash' => $example('inclusive_card_save', $cashRate), 'card' => $example('inclusive_card_save', $cardRate)],
                     ];
                 @endphp
+                <p class="text-xs text-gray-600 dark:text-gray-300">
+                    {{ __('pos.cash_word') }} {{ $cashRate }}% ({{ __('pos.'.($company->pos_tax_rate_cash === null ? 'preview_default_rate' : 'preview_company_rate')) }})
+                    · {{ __('pos.card_word') }} {{ $cardRate }}% ({{ __('pos.'.($company->pos_tax_rate_card === null ? 'preview_default_rate' : 'preview_company_rate')) }})
+                    · <a class="underline" href="{{ route('pos.features') }}">{{ __('pos.sales_tax_rates_pra') }}</a>
+                    <span class="block mt-1">{{ __('pos.preview_saves_mode') }}</span>
+                </p>
                 <fieldset data-hotel-tax-cards="1">
                     <legend class="font-semibold">{{ __('pos.hotel_settings_tax_price') }}</legend>
                     <p class="mb-2 text-xs text-gray-500">{{ __('hotel_reporting.example') }}</p>
@@ -165,6 +172,8 @@
                             <span class="block font-semibold">{{ $card['label'] }} <span x-show="values.taxMode === @js($mode)" aria-hidden="true">✓</span></span>
                             <span class="mt-2 block text-xs">{{ __('hotel_reporting.sample_cash', ['amount' => number_format($card['cash'], 2)]) }}</span>
                             <span class="mt-1 block text-xs">{{ __('hotel_reporting.sample_card', ['amount' => number_format($card['card'], 2)]) }}</span>
+                            <span class="mt-1 block text-xs">{{ $card['card'] == $card['cash'] ? __('pos.preview_card_equal')
+                                : __($card['card'] < $card['cash'] ? 'pos.preview_card_lower' : 'pos.preview_card_higher').' Rs '.number_format(abs($card['card'] - $card['cash'])) }}</span>
                         </button>
                         @endforeach
                     </div>

@@ -86,6 +86,16 @@
                     <strong>GitHub eligibility unavailable.</strong> {{ $eligibilityWarning }}
                 </div>
             @endif
+            @if(!empty($checkBlockers))
+                <details class="mb-6 rounded-xl border border-amber-400/30 px-4 py-3 text-sm text-amber-100">
+                    <summary class="cursor-pointer">Blocked by GitHub checks ({{ count($checkBlockers) }})</summary>
+                    <ul class="mt-2 space-y-1 break-words">
+                        @foreach($checkBlockers as $number => $reason)
+                            <li>PR #{{ $number }} — {{ $reason }}</li>
+                        @endforeach
+                    </ul>
+                </details>
+            @endif
             @if($errors->any())
                 <div role="alert" class="mb-6 rounded-xl border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">
                     <p class="font-semibold">We could not complete that action.</p>

@@ -9,11 +9,19 @@ class EligibleDeploymentPullRequestService
 {
     private const REPOSITORY = OwnerDeploymentApprovalService::REPOSITORY;
 
-    private const CACHE_KEY = 'deployment-eligibility:v2:'.self::REPOSITORY;
+    private const CACHE_KEY = 'deployment-eligibility:v3:'.self::REPOSITORY;
 
     private ?string $availabilityWarning = null;
 
     private int $cacheSeconds = 60;
+
+    private array $blockers = [];
+
+    /** @return array<int, string> */
+    public function blockers(): array
+    {
+        return $this->blockers;
+    }
 
     /** @return list<array{number:int,title:string,head_sha:string,head_ref:string,url:string}> */
     public function eligible(): array
@@ -21,15 +29,18 @@ class EligibleDeploymentPullRequestService
         $snapshot = Cache::get(self::CACHE_KEY);
         if (is_array($snapshot)) {
             $this->availabilityWarning = $snapshot['warning'];
+            $this->blockers = $snapshot['blockers'];
 
             return $snapshot['pull_requests'];
         }
         $this->availabilityWarning = null;
+        $this->blockers = [];
         $this->cacheSeconds = 60;
         $pullRequests = $this->fetchEligible();
         // This cache is display-only. resolve() always rechecks GitHub before approval.
         Cache::put(self::CACHE_KEY, [
             'pull_requests' => $pullRequests,
+            'blockers' => $this->blockers,
             'warning' => $this->availabilityWarning,
         ], $this->cacheSeconds);
 
@@ -52,7 +63,11 @@ class EligibleDeploymentPullRequestService
                 try {
                     // The list already contains the exact branch/repository/HEAD binding.
                     return $this->checkedCandidate($pr);
-                } catch (\InvalidArgumentException) {
+                } catch (\InvalidArgumentException $e) {
+                    if ($this->availabilityWarning === null) {
+                        $this->blockers[(int) $pr['number']] = $e->getMessage();
+                    }
+
                     return null;
                 }
             })
@@ -94,12 +109,7 @@ class EligibleDeploymentPullRequestService
             $this->availabilityWarning = $e->getMessage();
             throw $e;
         }
-        $validate = collect($checks->json('check_runs', []))->firstWhere('name', 'validate');
-        if (! $validate
-            || ($validate['status'] ?? null) !== 'completed'
-            || ($validate['conclusion'] ?? null) !== 'success') {
-            throw new \InvalidArgumentException('The required validate check is not green yet.');
-        }
+        DeploymentCheckPreflight::assertGreen($checks, $sha);
 
         return [
             'number' => (int) $pr['number'],

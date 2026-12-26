@@ -28,6 +28,11 @@ class OwnerDeploymentApprovalService
 
     public function validatePullRequest(int $number, string $sha, ?string $expectedMergeSha = null): array
     {
+        return $this->verifyBinding($number, $sha, $expectedMergeSha, preflight: true);
+    }
+
+    private function verifyBinding(int $number, string $sha, ?string $expectedMergeSha, bool $preflight): array
+    {
         if (!preg_match('/^[0-9a-f]{40}$/i', $sha)) {
             throw new \InvalidArgumentException('HEAD SHA must be exactly 40 hexadecimal characters.');
         }
@@ -64,6 +69,14 @@ class OwnerDeploymentApprovalService
         }
 
         $checks = $github->get('commits/'.$sha.'/check-runs?per_page=100', 'check_runs');
+        if ($preflight) {
+            DeploymentCheckPreflight::assertGreen($checks, $sha);
+
+            return $data;
+        }
+
+        // Already-authorized claims and callback reconciliation retain their
+        // existing binding check. The worker independently gates the merge.
         $runs = collect($checks->json('check_runs', []));
 
         $validate = $runs->firstWhere('name', 'validate');
@@ -381,7 +394,7 @@ class OwnerDeploymentApprovalService
     {
         $row = OwnerDeploymentApprovalRequest::findOrFail($input['approval_request_id']);
         $this->assertClaimable($row, $input, $claims);
-        $this->validatePullRequest($row->pull_request_number, $row->head_sha, $row->merge_sha);
+        $this->verifyBinding($row->pull_request_number, $row->head_sha, $row->merge_sha, preflight: false);
         $receipt = bin2hex(random_bytes(32));
 
         DB::transaction(function () use ($row, $receipt, $claims, $input): void {
@@ -533,7 +546,7 @@ class OwnerDeploymentApprovalService
         }
 
         try {
-            $this->validatePullRequest($row->pull_request_number, $row->head_sha, $mergeSha);
+            $this->verifyBinding($row->pull_request_number, $row->head_sha, $mergeSha, preflight: false);
         } catch (\InvalidArgumentException) {
             return ['recoverable' => false, 'merge_sha' => $mergeSha];
         }

@@ -1814,6 +1814,25 @@ class PosRiderTrackingController extends Controller
     // Below this the delay reads in minutes; at/above it, in hours.
     private const REPORT_LAG_HOUR_SECS = 90 * 60;
 
+    /** @return array{0: Carbon, 1: bool} Calendar day and whether a supplied date was rejected. */
+    private static function riderReportDay(Request $request, Carbon $today): array
+    {
+        $query = $request->query();
+        if (!array_key_exists('date', $query)) {
+            return [$today, false];
+        }
+
+        $date = $query['date'];
+        if (!is_string($date)
+            || !preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/', $date, $parts)
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])
+            || $date > $today->toDateString()) {
+            return [$today, true];
+        }
+
+        return [Carbon::createFromFormat('!Y-m-d', $date, $today->getTimezone()), false];
+    }
+
     /**
      * GET /pos/riders/report — per-rider, per-day performance report.
      * Same Unlimited gates + locked-card upsell as the tracking page.
@@ -1841,15 +1860,9 @@ class PosRiderTrackingController extends Controller
             $range = 'day';
         }
 
+        $dateWarning = false;
         if ($range === 'day') {
-            try {
-                $day = Carbon::createFromFormat('Y-m-d', (string) $request->query('date'))->startOfDay();
-            } catch (\Throwable $e) {
-                $day = now()->startOfDay();
-            }
-            if ($day->gt(now())) {
-                $day = now()->startOfDay();
-            }
+            [$day, $dateWarning] = self::riderReportDay($request, Carbon::today());
             $from = $day->copy()->startOfDay();
             $to = $day->copy()->endOfDay();
         } else {
@@ -1892,6 +1905,7 @@ class PosRiderTrackingController extends Controller
 
         return view('pos.rider-report', [
             'locked' => false,
+            'dateWarning' => $dateWarning,
             'range'  => $range,
             'date'   => $range === 'day' ? $from->format('Y-m-d') : $day->format('Y-m-d'),
             'from'   => $from->format('Y-m-d'),

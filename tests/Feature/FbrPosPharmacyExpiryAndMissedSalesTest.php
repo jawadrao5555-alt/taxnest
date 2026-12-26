@@ -225,6 +225,32 @@ class FbrPosPharmacyExpiryAndMissedSalesTest extends TestCase
         $this->actingAs($this->admin, 'fbrpos')->postJson('/fbr-pos/pharmacy/missed-sales', ['term' => 'Brufen 400'])->assertStatus(403);
     }
 
+    public function test_batch_filter_and_chip_match_the_shop_expiry_report_window(): void
+    {
+        $this->travelTo(now()->startOfDay());
+        $product = $this->product('Example');
+        foreach ([-1, 0, 45, 46, 120, 121] as $days) {
+            $this->batch($product, 'Lot'.$days, now()->addDays($days)->toDateString(), 1, 2, 3);
+        }
+
+        $url = '/fbr-pos/pharmacy/batches?filter=near';
+        $cashier = $this->makeUser('pos_cashier', 'fixture@example.test');
+        $this->actingAs($cashier, 'fbrpos')->get($url)->assertForbidden();
+        $this->actingAs($this->admin, 'fbrpos');
+        foreach ([45 => ['Lot0', 'Lot45'], 120 => ['Lot0', 'Lot45', 'Lot46', 'Lot120']] as $days => $expected) {
+            $this->setFlags(['near_expiry_days' => $days]);
+            $report = $this->get('/fbr-pos/pharmacy/reports?report=near_expiry')->assertOk();
+            $this->assertSame($expected, $report->viewData('rows')->pluck('batch_number')->all());
+            $page = $this->get($url)->assertOk();
+            $this->assertSame($expected, $page->viewData('batches')->pluck('batch_number')->all());
+            $this->assertSame($days, $page->viewData('nearDays'));
+            $this->assertSame(count($expected), $page->viewData('counts')['near']);
+            $page->assertSee(__('pos.ph_filter_near', ['days' => $days]));
+            $search = $this->get($url.'&q=Lot45')->assertOk();
+            $this->assertSame(['Lot45'], $search->viewData('batches')->pluck('batch_number')->all());
+        }
+    }
+
     public function test_missed_sales_report_groups_terms_and_is_manager_only(): void
     {
         $cashier = $this->makeUser('pos_cashier', 'cashier@ph.pk');
@@ -429,6 +455,8 @@ class FbrPosPharmacyExpiryAndMissedSalesTest extends TestCase
             $t->string('name');
             $t->string('generic_name')->nullable();
             $t->string('strength')->nullable();
+            $t->string('dosage_form')->nullable();
+            $t->string('uom')->nullable();
             $t->boolean('is_active')->default(true);
             $t->timestamps();
         });
@@ -440,6 +468,12 @@ class FbrPosPharmacyExpiryAndMissedSalesTest extends TestCase
             $t->unsignedBigInteger('branch_id')->nullable();
             $t->decimal('quantity', 15, 4)->default(0);
             $t->timestamps();
+        });
+
+        Schema::create('suppliers', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->string('name');
         });
 
         Schema::create('product_batches', function (Blueprint $t) {

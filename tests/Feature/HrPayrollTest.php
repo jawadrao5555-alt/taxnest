@@ -70,6 +70,38 @@ final class HrPayrollTest extends TestCase
         $this->assertSame($frozenLine, $line->refresh()->getRawOriginal());
     }
 
+    public function test_rejected_payroll_input_is_only_restored_on_the_submitted_draft_version(): void
+    {
+        $workspace = $this->workspace('Fictional payroll workspace');
+        $owner = $this->member($workspace, 'owner');
+        $employee = $workspace->employees()->create(['employee_number' => 'S1', 'full_name' => 'Fictional employee']);
+        $base = '/hr/workspaces/'.$workspace->id.'/payroll';
+        $this->actingAs($owner, 'hr')->post($base, ['month' => '2026-11'])->assertRedirect();
+        $period = HrPayrollPeriod::query()->sole();
+        $path = $base.'/'.$period->id;
+        $input = ['employee_id' => (string) $employee->id, 'version' => '1', 'basic' => '51000.25',
+            'allowances' => '0', 'overtime' => '0', 'deductions' => '0', 'bonus' => '0'];
+        $this->post($path.'/lines', $input)->assertRedirect($path);
+
+        $stale = array_replace($input, ['basic' => '12345.67']);
+        $this->from($path)->post($path.'/lines', $stale)
+            ->assertRedirect($path)->assertSessionHasErrors('version');
+        $this->get($path)->assertOk()
+            ->assertSee('name="version" value="2"', false)
+            ->assertSee('value="51000.25"', false)
+            ->assertDontSee('value="12345.67"', false)
+            ->assertDontSee('option value="'.$employee->id.'" selected', false);
+
+        $invalid = array_replace($input, ['version' => '2', 'basic' => '41234.56', 'deductions' => '60000']);
+        $this->from($path)->post($path.'/lines', $invalid)
+            ->assertRedirect($path)->assertSessionHasErrors('deductions');
+        $this->get($path)->assertOk()
+            ->assertSee('value="41234.56"', false)
+            ->assertSee('option value="'.$employee->id.'" selected', false);
+        $this->assertSame(2, (int) $period->refresh()->version);
+        $this->assertSame(5100025, (int) $period->lines()->sole()->basic_minor);
+    }
+
     public function test_only_the_approved_recipient_can_read_their_payslip_and_ids_never_cross_workspaces(): void
     {
         $first = $this->workspace('First fictional workspace');

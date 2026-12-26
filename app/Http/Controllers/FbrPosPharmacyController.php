@@ -123,7 +123,8 @@ class FbrPosPharmacyController extends Controller
         $this->scopeBranch($query, $companyId);
 
         $today = now()->toDateString();
-        $soon = now()->addDays(PharmacyBatchService::NEAR_EXPIRY_DAYS)->toDateString();
+        $nearDays = PharmacyExpirySummaryService::windowDays($this->company());
+        $soon = now()->addDays($nearDays)->toDateString();
 
         match ($filter) {
             'expired' => $query->whereNotNull('expiry_date')->where('expiry_date', '<', $today)
@@ -176,7 +177,7 @@ class FbrPosPharmacyController extends Controller
             'filter' => $filter,
             'search' => $search,
             'suppliers' => $suppliers,
-            'nearDays' => PharmacyBatchService::NEAR_EXPIRY_DAYS,
+            'nearDays' => $nearDays,
         ]));
     }
 

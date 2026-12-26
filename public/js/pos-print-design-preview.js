@@ -90,6 +90,24 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     mount.replaceChildren(frame);
   };
+  // Native constraint validation runs before submit. Reveal only the first
+  // invalid margin so a second invalid panel cannot steal its focus.
+  form.addEventListener('invalid', event => {
+    const field = event.target;
+    if (!['rp_left_margin_mm', 'rp_kot_left_margin_mm'].includes(field.name)) return;
+    const panel = field.closest('details[data-for-kind]');
+    const advanced = panel?.closest('details[data-receipt-advanced]');
+    if (!advanced) return;
+    if (form.querySelector('input:invalid, select:invalid, textarea:invalid') !== field) {
+      event.preventDefault(); // Suppress only the secondary native tooltip.
+      return;
+    }
+    kind = panel.dataset.forKind;
+    advanced.open = true;
+    panel.open = true;
+    show();
+    field.focus();
+  }, true);
   form.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button) return;

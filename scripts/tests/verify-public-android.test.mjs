@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main, verifyPublicAndroid } from '../verify-public-android.mjs';
@@ -133,6 +133,18 @@ test('requires the server to honor a pinned generation even when stale APK bytes
   }
 });
 
+test('publication uses the dispatch revision verifier and the activation response before card proof', async () => {
+  const workflow = await readFile(new URL('../../.github/workflows/publish-android-website.yml', import.meta.url), 'utf8');
+  const step = workflow.split('id: activate')[1].split('  public-cards:')[0];
+  const verifier = step.indexOf('git show "$GITHUB_SHA:scripts/verify-public-android.mjs" > "$RUNNER_TEMP/verify-public-android.mjs"');
+  const stage = step.indexOf('"$api/stage/$app"');
+  const activation = step.indexOf('batch="$(curl');
+  const check = step.indexOf('node "$RUNNER_TEMP/verify-public-android.mjs" "$directory/beta-manifest.json" --expected-batch "$batch"');
+  const cards = step.indexOf('>> "$GITHUB_OUTPUT"');
+  assert.ok(verifier >= 0 && verifier < stage, 'load the protected verifier before staging');
+  assert.ok(stage < activation && activation < check && check < cards, 'verify the returned batch before card proof');
+});
+
 test('CLI binds all seven updater and download responses to the approved publication', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'android-fleet-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -148,6 +160,14 @@ test('CLI binds all seven updater and download responses to the approved publica
   const current = fixture({ suffix: () => '?batch=' + batch });
   await main(args, current.fetcher);
   assert.equal(current.seen.length, 14);
+  for (const responseBatch of [null, 'd'.repeat(64)]) {
+    const stale = fixture({
+      suffix: () => '?batch=' + batch,
+      responseBatch: (name, requested) => name === 'taxnest-caller-plus.apk' ? responseBatch : requested,
+    });
+    await assert.rejects(main(args, stale.fetcher), /APK response batch does not match updater URL: taxnest-caller-plus.apk/);
+    assert.equal(stale.seen.length, 14);
+  }
   for (const suffix of ['', '?batch=' + 'd'.repeat(64)]) {
     const old = fixture({ suffix: () => suffix });
     await assert.rejects(main(args, old.fetcher), /approved Android batch/);

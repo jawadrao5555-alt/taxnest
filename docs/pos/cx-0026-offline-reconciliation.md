@@ -40,3 +40,16 @@ On the first authenticated writer snapshot the encrypted Local Core journal reco
 Use Day Close → Freeze counters for close only after staff finish their work. Reconnect each device with its original encrypted profile. The next authenticated snapshot parks new writes for the reviewed day under the local journal lock. The subsequent poll signs the challenge against the exact lease chain after the queue drains. A pending close may await its own report. Rejected events require reconciliation. Refresh and check amounts again before the existing close action. Resume after sync cancels the request under the same authorization and records the actor. Wait for a fresh counter snapshot before entering another bill. Drawer-only counting remains independent.
 
 The additive writer table retains history on rollback. Never downgrade a frozen counter or delete a journal to unblock a close. All-legacy dates have no enrolled roster. Old installations cannot supply a journal proof. Enroll the original profiles online before relying on this protection. A missing historical profile or a rejected original needs manual investigation. End-to-end deployed polling, real devices, a restored backup and simultaneous InnoDB writers still need controlled evidence. No physical, fiscal or installation acceptance follows from the synthetic tests.
+
+## Waiter reconnect and the separate #710 candidate
+
+The paired Waiter reads My Orders and table occupancy from the shop PC while the existing counter scope matches the company, outlet and waiter. A reconnect alone does not transfer authority. On denied scope, retry after restoring the original pairing. A table shift needs the cloud path. Refreshing a list sends no order, settlement, shift or print command.
+
+The following correction applies **only** to [#710 at ff3f673a](https://github.com/jawadrao5555-alt/taxnest/tree/ff3f673a3c290681d0eb3315edb1f6509acb8591). Keep it with the scheduled cash offer matrix when that candidate is realigned. This Waiter change grants no offer authority.
+
+| #710 journey | Evidence and outstanding checks |
+|---|---|
+| Immediate scheduled cash | AgentCoreSaleDayCloseReplayTest covers one eligible signed product on the primary counter, without inventory or a recipe. The exempt case pays 90. The taxable exclusive case pays 104 including 14 tax. The inclusive and inclusive_card_save configurations pay 90 including 12.41 tax. All payments are cash. The original event replays once after expiry and rejects altered evidence. |
+| Unsupported offers | Keep mixed lines, inventory, recipes, held orders, secondary clients, stacked discounts and card payments outside that grant. |
+| Cashier and close | The paired client shares the primary journal. Loopback processes exercise lost replies and restart. The owner must reconcile every enrolled writer and original acknowledgment before closing. Verify separate installed PCs, actual key storage, network loss and printer outcomes in the field. |
+| Rider and recalled orders | A saved Rider choice still needs authenticated confirmation before dispatch or collection. Only the eligible repeat of the original line has a tested incremental kitchen ticket. Broader edits and disconnected collection remain separate work. |

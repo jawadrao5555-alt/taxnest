@@ -17,6 +17,8 @@ class SmartDeploymentApprovalTest extends TestCase
 
     private const SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
+    private const BROWSER = 'Browser acceptance at desktop and 390px mobile';
+
     public function test_owner_sees_check_lookup_failure_instead_of_no_green_pr_message(): void
     {
         Http::fake([
@@ -36,14 +38,104 @@ class SmartDeploymentApprovalTest extends TestCase
             ->assertDontSee('No eligible green cursor/* or replit/* PR is currently available.');
     }
 
+    public function test_check_api_failure_cannot_authorize_submission(): void
+    {
+        $base = 'https://api.github.com/repos/jawadrao5555-alt/taxnest/';
+        Http::fake([
+            $base.'pulls/55' => Http::response($this->eligiblePr()),
+            $base.'commits/'.self::SHA.'/check-runs*' => Http::response(['message' => 'private-detail'], 403),
+        ]);
+        $owner = AdminUser::query()->create([
+            'name' => 'Owner', 'email' => 'owner@example.test',
+            'password' => 'secret-password', 'role' => 'super_admin',
+        ]);
+        $this->actingAs($owner, 'admin')->post('/admin/deployment-approval', [
+            'pull_request_number' => 55, 'password' => 'secret-password',
+        ])->assertSessionHasErrors('pull_request_number');
+        $message = session('errors')->first('pull_request_number');
+        $this->assertStringContainsString('check_runs, HTTP 403', $message);
+        $this->assertStringNotContainsString('private-detail', $message);
+        $this->assertSame(0, OwnerDeploymentApprovalRequest::count());
+    }
+
+    public static function blockedChecks(): array
+    {
+        $green = ['head_sha' => self::SHA, 'status' => 'completed', 'conclusion' => 'success'];
+        $browser = ['name' => self::BROWSER, 'check_suite' => ['id' => 2]] + $green;
+        $older = ['check_suite' => ['id' => 1]] + $browser;
+        $passed = [['name' => 'validate'] + $green, $browser];
+
+        return [
+            'older running' => [[...$passed, ['status' => 'in_progress', 'conclusion' => null] + $older], self::BROWSER.' (in_progress)'],
+            'waiting' => [[...$passed, ['status' => 'waiting', 'conclusion' => null] + $older], self::BROWSER.' (waiting)'],
+            'missing conclusion' => [[...$passed, ['conclusion' => null] + $older], self::BROWSER.' (unknown)'],
+            'failed first' => [[['conclusion' => 'failure'] + $older, ...$passed], self::BROWSER.' (failure)'],
+            'cancelled' => [[...$passed, ['conclusion' => 'cancelled'] + $older], self::BROWSER.' (cancelled)'],
+            'missing validate' => [[$browser], 'validate check is not green'],
+            'wrong head' => [[...$passed, ['head_sha' => str_repeat('b', 40)] + $browser], 'HEAD mismatch'],
+            'missing head' => [[...$passed, ['head_sha' => null] + $browser], 'HEAD mismatch'],
+            'truncated' => [$passed, 'Incomplete GitHub check list', 3],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('blockedChecks')]
+    public function test_blocking_check_prevents_new_and_pending_owner_approval(array $runs, string $reason, ?int $count = null): void
+    {
+        $base = 'https://api.github.com/repos/jawadrao5555-alt/taxnest/';
+        Http::fake([
+            $base.'pulls/55' => Http::response($this->eligiblePr()),
+            $base.'pulls*' => Http::response([$this->eligiblePr()]),
+            $base.'commits/'.self::SHA.'/check-runs*' => Http::response([
+                'total_count' => $count ?? count($runs), 'check_runs' => $runs,
+            ]),
+        ]);
+        $owner = AdminUser::query()->create([
+            'name' => 'Owner', 'email' => 'owner@example.test',
+            'password' => 'secret-password', 'role' => 'super_admin',
+        ]);
+        $url = '/admin/deployment-approval';
+        $form = ['pull_request_number' => 55, 'password' => 'secret-password'];
+        $this->actingAs($owner, 'admin')->post($url, $form)
+            ->assertSessionHasErrors('pull_request_number');
+        $this->assertSame(0, OwnerDeploymentApprovalRequest::count());
+        $this->get($url)->assertOk()->assertSee('PR #55')->assertSee($reason)
+            ->assertViewHas('eligiblePullRequests', []);
+
+        $row = OwnerDeploymentApprovalRequest::create([
+            'pull_request_number' => 55, 'head_sha' => self::SHA,
+            'repository' => 'jawadrao5555-alt/taxnest', 'status' => 'pending',
+            'requested_admin_id' => $owner->id, 'expires_at' => now()->addMinutes(30),
+        ]);
+        $this->post(route('saas.admin.deployment-approval.approve', $row->request_id), $form)
+            ->assertSessionHasErrors('password');
+        $this->assertStringContainsString($reason, session('errors')->first('password'));
+        $this->assertSame('pending', $row->fresh()->status);
+        $this->assertTrue($row->expires_at->startOfSecond()->equalTo($row->fresh()->expires_at));
+    }
+
     public function test_owner_password_approval_binds_exact_github_head_sha_in_one_step(): void
     {
         Mail::fake();
+        $base = 'https://api.github.com/repos/jawadrao5555-alt/taxnest/';
+        $passed = ['head_sha' => self::SHA, 'status' => 'completed', 'conclusion' => 'success'];
+        $browser = ['name' => self::BROWSER, 'check_suite' => ['id' => 2]] + $passed;
+        $latest = [
+            ['name' => 'validate'] + $passed,
+            $browser,
+            ['check_suite' => ['id' => 1]] + $browser,
+        ];
+        // Only filter=all includes the failed attempt replaced within suite 2.
         Http::fake([
-            'https://api.github.com/repos/jawadrao5555-alt/taxnest/pulls/55' => Http::response($this->eligiblePr(), 200),
-            'https://api.github.com/repos/jawadrao5555-alt/taxnest/commits/'.self::SHA.'/check-runs*' => Http::response([
-                'check_runs' => [['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']],
-            ], 200),
+            $base.'pulls/55' => Http::response($this->eligiblePr()),
+            $base.'commits/'.self::SHA.'/check-runs*' => function ($request) use ($latest, $browser) {
+                parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $query);
+                $runs = $latest;
+                if (($query['filter'] ?? 'latest') === 'all') {
+                    $runs[] = ['conclusion' => 'failure'] + $browser;
+                }
+
+                return Http::response(['total_count' => count($runs), 'check_runs' => $runs]);
+            },
         ]);
 
         $owner = AdminUser::query()->create([
@@ -135,7 +227,7 @@ class SmartDeploymentApprovalTest extends TestCase
                 200
             ),
             'https://api.github.com/repos/jawadrao5555-alt/taxnest/commits/'.self::SHA.'/check-runs*' => Http::response([
-                'check_runs' => [['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']],
+                'total_count' => 1, 'check_runs' => [['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']],
             ], 200),
         ]);
         $owner = AdminUser::query()->create([
@@ -185,7 +277,7 @@ class SmartDeploymentApprovalTest extends TestCase
         Http::fake([
             'https://api.github.com/repos/jawadrao5555-alt/taxnest/pulls/55' => Http::response($this->eligiblePr(), 200),
             'https://api.github.com/repos/jawadrao5555-alt/taxnest/commits/'.self::SHA.'/check-runs*' => Http::response([
-                'check_runs' => [['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']],
+                'total_count' => 1, 'check_runs' => [['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']],
             ], 200),
         ]);
         $owner = AdminUser::query()->create([
@@ -230,7 +322,7 @@ class SmartDeploymentApprovalTest extends TestCase
             $base.'pulls/55' => Http::response($pr),
             $base.'commits/main' => Http::response(['sha' => $merge]),
             $base.'commits/'.self::SHA.'/check-runs*' => Http::response([
-                'check_runs' => [['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']],
+                'total_count' => 1, 'check_runs' => [['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']],
             ]),
         ]);
         $owner = AdminUser::query()->create([

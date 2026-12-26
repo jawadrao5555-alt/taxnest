@@ -556,6 +556,13 @@ class HealthLabWorkflow
             if (!$result || !$result->verified_at) {
                 $this->invalid('formula', 'formula_dependency_unverified');
             }
+            // A verified input must still belong to its own current, collected specimen.
+            $specimens = $source->specimens()->where('company_id', $order->company_id);
+            $specimen = ($lock ? $specimens->lockForUpdate() : $specimens)->first();
+            if (!$specimen || (int) $result->health_lab_specimen_id !== (int) $specimen->id
+                || $specimen->status !== HealthLabSpecimen::COLLECTED || $specimen->inTransit()) {
+                $this->invalid('formula', 'formula_dependency_unverified');
+            }
             $values[$dependency['code']] = $result->value;
             $snapshot[] = [
                 'code' => $dependency['code'],

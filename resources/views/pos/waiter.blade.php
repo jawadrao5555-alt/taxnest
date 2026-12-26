@@ -1247,11 +1247,19 @@ function waiterApp() {
         },
 
         async loadMyOrders() {
-            const authority = globalThis.window?.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
-            if (authority && authority !== 'cloud') {
+            // A phone may pair or lose its grant while a cloud request is in flight.
+            const readCounter = () => {
+                const authority = globalThis.window?.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
+                if (!authority || authority === 'cloud') return false;
                 this.myOrdersError = authority !== 'local' || !this._myOrdersFromLocalCore();
-                return !this.myOrdersError;
-            }
+                if (this.myOrdersError) {
+                    this.myOrders = [];
+                    this.myOrdersLocal = false;
+                }
+                this.myOrdersLoading = false;
+                return true;
+            };
+            if (readCounter()) return !this.myOrdersError;
             if (this._myOrdersRequest) return this._myOrdersRequest;
             this._myOrdersRequest = (async () => {
                 try {
@@ -1259,6 +1267,7 @@ function waiterApp() {
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     const orders = await res.json();
                     if (!Array.isArray(orders)) throw new Error('Invalid orders response');
+                    if (readCounter()) return !this.myOrdersError;
                     this.myOrders = orders;
                     this.myOrdersError = false;
                     this.myOrdersLocal = false;
@@ -1268,7 +1277,8 @@ function waiterApp() {
                     // timed-out poll is a connection problem, not proof that
                     // the waiter has no open orders. Shop PC first, then the
                     // honest error state.
-                    if (this._myOrdersFromLocalCore()) return true;
+                    if (readCounter()) return !this.myOrdersError;
+                    if (!globalThis.window?.TaxNestWaiterLocalCore?.authority && this._myOrdersFromLocalCore()) return true;
                     this.myOrdersError = true;
                     return false;
                 }
@@ -1431,35 +1441,25 @@ function waiterApp() {
             this.shiftFor = o;
             this.showMyOrders = false;
             this.shiftTablesLoading = true;
-            // Same serial as every other table read: a shift fetch that comes back
-            // late must not overwrite a fresher list from the background poll.
-            const requestSerial = ++this._tableRequestSerial;
-            const authority = globalThis.window?.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
-            if (authority && authority !== 'cloud') {
-                this.tablesError = authority !== 'local' || !this._tablesFromLocalCore();
-                return;
-            }
             try {
-                const headers = { 'Accept': 'application/json' };
-                if (this._tableEtag) headers['If-None-Match'] = this._tableEtag;
-                const res = await this._fetchWithTimeout('/pos/waiter/api/tables', { headers });
-                if (requestSerial !== this._tableRequestSerial) return;
-                if (res.status !== 304 && res.ok) {
-                    const tables = await res.json();
-                    if (requestSerial !== this._tableRequestSerial || !Array.isArray(tables)) return;
-                    this._tableEtag = res.headers.get('ETag');
-                    this.tables = tables;
-                    this.tablesLocal = false;
-                    this.tablesError = false;
+                await this.reloadTablesQuiet();
+                if (this.tablesLocal || this.tablesError) {
+                    this.shiftFor = null;
+                    this.showToast('Check shop PC, pairing and original order before retrying.', 'error');
                 }
-            } catch (e) { /* silent — grid shows "koi khali table nahi" */ }
-            finally { this.shiftTablesLoading = false; }
+            } finally { this.shiftTablesLoading = false; }
         },
         shiftFreeTables() {
             return this.tables.filter(t => t.status === 'available' && !(t.active_orders > 0) && !(this.shiftFor && Number(t.id) === Number(this.shiftFor.table_id)));
         },
         async doShift(t) {
-            if (this.shiftBusy || !this.shiftFor) return;
+            if (this.shiftBusy || !this.shiftFor || this.shiftTablesLoading) return;
+            const authority = globalThis.window?.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
+            if ((authority && authority !== 'cloud') || this.tablesLocal || this.tablesError || this.shiftFor.local) {
+                this.shiftFor = null;
+                this.showToast('Check shop PC, pairing and original order before retrying.', 'error');
+                return;
+            }
             this.shiftBusy = true;
             try {
                  const res = await this._fetchWithTimeout('/pos/waiter/orders/' + this.shiftFor.id + '/shift-table', {
@@ -1724,25 +1724,38 @@ function waiterApp() {
         // showTables modal (used by the buttons-style poll and post-send reset).
         async reloadTablesQuiet() {
             const requestSerial = ++this._tableRequestSerial;
+            const readCounter = () => {
+                const authority = globalThis.window?.TaxNestWaiterLocalCore?.authority?.(this._counterScope);
+                if (!authority || authority === 'cloud') return false;
+                this.tablesError = authority !== 'local' || !this._tablesFromLocalCore();
+                if (this.tablesError) {
+                    this.tables = [];
+                    this.tablesLocal = false;
+                    this._tableEtag = null;
+                }
+                return true;
+            };
+            if (readCounter()) return;
             try {
                 const headers = { 'Accept': 'application/json' };
                 if (this._tableEtag) headers['If-None-Match'] = this._tableEtag;
                 const res = await this._fetchWithTimeout('/pos/waiter/api/tables', { headers });
-                if (requestSerial !== this._tableRequestSerial) return;
+                if (requestSerial !== this._tableRequestSerial || readCounter()) return;
                 if (res.status === 304 && headers['If-None-Match']) {
                     this.tablesError = false;
                     return;
                 }
-                if (!res.ok) { if (!this._tablesFromLocalCore()) this.tablesError = true; return; }
+                if (!res.ok) throw new Error('HTTP ' + res.status);
                 const tables = await res.json();
-                if (requestSerial !== this._tableRequestSerial) return;
+                if (requestSerial !== this._tableRequestSerial || readCounter()) return;
                 if (!Array.isArray(tables)) throw new Error('Invalid table list');
                 this._tableEtag = res.headers.get('ETag');
                 this.tables = tables;
                 this.tablesError = false;
                 this.tablesLocal = false;
             } catch (e) {
-                if (requestSerial === this._tableRequestSerial && !this._tablesFromLocalCore()) this.tablesError = true;
+                if (requestSerial !== this._tableRequestSerial || readCounter()) return;
+                if (globalThis.window?.TaxNestWaiterLocalCore?.authority || !this._tablesFromLocalCore()) this.tablesError = true;
                 /* stale data stays until next poll */
             }
         },

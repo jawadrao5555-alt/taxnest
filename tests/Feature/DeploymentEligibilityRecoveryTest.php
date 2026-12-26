@@ -66,7 +66,7 @@ class DeploymentEligibilityRecoveryTest extends TestCase
         $head = self::SHA;
         Http::fake(function ($request) use (&$head) {
             if (str_contains($request->url(), '/commits/')) {
-                return Http::response($head === self::SHA ? $this->green() : ['check_runs' => []], 200);
+                return Http::response($head === self::SHA ? $this->green() : ['total_count' => 0, 'check_runs' => []], 200);
             }
 
             return Http::response(str_contains($request->url(), '/pulls/55')
@@ -87,7 +87,7 @@ class DeploymentEligibilityRecoveryTest extends TestCase
             self::BASE.'/pulls/55' => Http::response($this->pr(), 200),
             self::BASE.'/pulls/56' => Http::response($this->pr(56), 200),
             self::BASE.'/pulls*' => Http::response([$this->pr()], 200),
-            self::BASE.'/commits/*' => Http::response(['check_runs' => [['name' => 'validate', 'status' => 'completed', 'conclusion' => 'failure']]], 200),
+            self::BASE.'/commits/*' => Http::response(['total_count' => 1, 'check_runs' => [['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'failure']]], 200),
         ]);
         $service = new EligibleDeploymentPullRequestService;
         $this->assertSame([], $service->eligible());
@@ -125,7 +125,7 @@ class DeploymentEligibilityRecoveryTest extends TestCase
 
     private function green(): array
     {
-        return ['check_runs' => [['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']]];
+        return ['total_count' => 1, 'check_runs' => [['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'success']]];
     }
 
     private function pr(int $number = 55): array

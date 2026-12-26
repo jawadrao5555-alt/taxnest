@@ -93,6 +93,9 @@ jobs:
         run: |
           set -euo pipefail
           directory="$RUNNER_TEMP/website-android"
+          # The approved beta can predate the verifier. Use the exact protected
+          # workflow revision fetched by checkout, before any publication write.
+          git show "$GITHUB_SHA:scripts/verify-public-android.mjs" > "$RUNNER_TEMP/verify-public-android.mjs"
           api='https://taxnest.pk/api/download-publication/v2/android'
           token() {
             curl --fail --silent --show-error \
@@ -115,15 +118,8 @@ jobs:
             -H "Authorization: Bearer $bearer" -H 'Content-Type: application/json' -H 'Accept: application/json' \
             --data-binary "@$directory/activate.json" "$api/activate" \
             | jq -er 'select(.status == "published" or .status == "already_current") | .batch | select(test("^[a-f0-9]{64}$"))')"
-          while IFS=$'\t' read -r app name version code sha256; do
-            apk_url="https://taxnest.pk/downloads/$name?batch=$batch"
-            curl --fail --silent --show-error "https://taxnest.pk/api/app-version?app=$app" \
-              | jq -e --arg version "$version" --arg url "$apk_url" \
-                '.ok and .latest == $version and .apk_url == $url' >/dev/null
-            downloaded="$(curl --fail --silent --show-error --max-time 90 "$apk_url" \
-              | sha256sum | cut -d ' ' -f1)"
-            test "$downloaded" = "$sha256"
-          done < "$directory/upload-rows.tsv"
+          # Identical APKs may span releases. Check each response generation too.
+          node "$RUNNER_TEMP/verify-public-android.mjs" "$directory/beta-manifest.json" --expected-batch "$batch"
 
           # Capture only the already verified batch and independently approved rows.
           jq -cr --arg batch "$batch" '"cards=" + ({batch:$batch,artifacts:[.artifacts[]|{name,version}]} | tojson)' "$directory/beta-manifest.json" >> "$GITHUB_OUTPUT"

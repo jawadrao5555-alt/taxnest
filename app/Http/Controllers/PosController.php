@@ -8111,8 +8111,7 @@ class PosController extends Controller
         abort_unless(isset($manifest[$format]), 404);
         $base = \App\Services\PosReconciliationArchive::packageDirectory($archive, $report->package_lease);
         $path = \Illuminate\Support\Facades\Storage::disk('local')->path($base.'/reconciliation.'.$format);
-        clearstatcache(true, $path);
-        abort_unless(is_file($path) && filesize($path) === (int) $manifest[$format]['bytes'], 409, 'Package is unavailable or incomplete.');
+        $this->verifyArchiveDownload($path, (int) $manifest[$format]['bytes'], $manifest[$format]['sha256'] ?? null);
         return response()->download($path, (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', 'hotel-folio' => 'Hotel-Invoices-', 'di-wht' => 'DI-WHT-', 'di-annual' => 'DI-Annual-Tax-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to.'.'.$format, [
             'Content-Type' => $format === 'zip' ? 'application/zip'
                 : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -8129,14 +8128,22 @@ class PosController extends Controller
         $path = \App\Services\PosReconciliationArchive::file($archive, $part);
         $size = $part === null ? $report->size : $parts[$part - 1]['bytes'];
         $sha = $part === null ? $report->sha256 : $parts[$part - 1]['sha256'];
-        clearstatcache(true, $path);
-        abort_unless(is_file($path) && filesize($path) === (int) $size, 409, 'Archive copy is unavailable or incomplete.');
+        $this->verifyArchiveDownload($path, (int) $size, $sha);
         $name = (match ($report->source) { 'sales' => 'POS-Sales-', 'pra-tax' => 'POS-Tax-', 'fbr-sales' => 'FBR-Sales-', 'fbr-tax' => 'FBR-Tax-Summary-', 'hotel-folio' => 'Hotel-Invoices-', 'di-wht' => 'DI-WHT-', 'di-annual' => 'DI-Annual-Tax-', default => 'POS-Reconciliation-' }).$report->date_from.'-to-'.$report->date_to
             .($part === null ? '' : '-part-'.$part).'.csv';
         // BinaryFileResponse supports byte ranges and If-Range. The immutable
         // artifact has an ETag over all bytes and is never publicly cacheable.
         return response()->download($path, $name, ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store'])
             ->setPrivate()->setEtag($sha);
+    }
+
+    private function verifyArchiveDownload(string $path, int $bytes, ?string $sha): void
+    {
+        // A resume must never splice a same-size damaged file into a verified download.
+        // Read the sealed file with bounded memory before issuing its strong ETag.
+        clearstatcache(true, $path);
+        abort_unless($sha !== null && is_file($path) && is_readable($path) && filesize($path) === $bytes
+            && @hash_file('sha256', $path) === $sha, 409, 'Archive copy is unavailable or incomplete.');
     }
 
     private function reconciliationArchiveActor(): array

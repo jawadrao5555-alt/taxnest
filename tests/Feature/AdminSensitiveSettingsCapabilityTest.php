@@ -12,6 +12,29 @@ class AdminSensitiveSettingsCapabilityTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_rejected_madadgar_settings_never_flash_the_key_but_keep_errors_and_normal_input(): void
+    {
+        $admin = AdminUser::create([
+            'name' => 'Synthetic administrator',
+            'email' => 'validation@example.test',
+            'password' => bcrypt('SyntheticOnly123!'),
+            'role' => 'super_admin',
+        ]);
+        $this->actingAs($admin, 'admin');
+
+        foreach (['api_key' => [str_repeat('x', 301), 'local'], 'mode' => ['synthetic-placeholder', 'invalid']] as $error => [$key, $mode]) {
+            $this->from('/admin/madadgar-chats')->post('/admin/madadgar-settings', [
+                'enabled' => '1',
+                'mode' => $mode,
+                'api_key' => $key,
+            ])->assertRedirect('/admin/madadgar-chats')->assertSessionHasErrors($error);
+
+            $this->assertFalse(session()->hasOldInput('api_key'));
+            $this->assertSame('1', session()->getOldInput('enabled'));
+            $this->assertSame($mode, session()->getOldInput('mode'));
+        }
+    }
+
     public function test_cached_role_downgrade_hides_values_and_refuses_every_sensitive_settings_write(): void
     {
         Mail::fake();

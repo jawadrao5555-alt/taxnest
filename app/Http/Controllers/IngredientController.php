@@ -43,6 +43,8 @@ class IngredientController extends Controller
         $companyId = (int) app('currentCompanyId');
         $from = $request->input('from');
         $to = $request->input('to');
+        $movementTotals = collect();
+        $foodCostTotal = $wastageValue = $unknownCostCount = 0;
         $movements = collect();
         $prepared = collect();
         $wastage = collect();
@@ -62,7 +64,11 @@ class IngredientController extends Controller
                 ->select('im.*', 'i.name as ingredient_name', 'i.unit');
             if ($from) $query->whereDate('im.created_at', '>=', $from);
             if ($to) $query->whereDate('im.created_at', '<=', $to);
-            $movements = $query->orderByDesc('im.created_at')->limit(500)->get();
+            $movementTotals = (clone $query)->select('im.type', 'i.unit')
+                ->selectRaw('SUM(im.quantity) AS quantity, COUNT(*) AS entries')
+                ->groupBy('im.type', 'i.unit')->orderBy('i.unit')->get();
+            $movements = $query->orderByDesc('im.created_at')->orderByDesc('im.id')
+                ->paginate(50, ['*'], 'movement_page')->withQueryString();
         }
 
         if (Schema::hasTable('prepared_returns')) {
@@ -73,7 +79,8 @@ class IngredientController extends Controller
                 })
                 ->where('pr.company_id', $companyId)
                 ->select('pr.*', 'p.name as product_name')
-                ->orderByDesc('pr.created_at')->limit(500)->get();
+                ->orderByDesc('pr.created_at')->orderByDesc('pr.id')
+                ->paginate(50, ['*'], 'prepared_page')->withQueryString();
         }
 
         if (Schema::hasTable('ingredients')) {
@@ -81,30 +88,34 @@ class IngredientController extends Controller
                 ->where('is_active', true)
                 ->whereColumn('current_stock', '<=', 'min_stock_level')
                 ->orderBy('current_stock')
-                ->limit(500)->get();
+                ->orderBy('id')->paginate(50, ['*'], 'low_page')->withQueryString();
         }
 
         if (Schema::hasTable('recipe_consumptions') && Schema::hasTable('ingredients')) {
             $frozenCost = Schema::hasColumn('recipe_consumptions', 'unit_cost') ? 'rc.unit_cost' : 'NULL';
             $query = DB::table('recipe_consumptions as rc')
-                ->join('ingredients as i', function ($join) {
+                ->leftJoin('ingredients as i', function ($join) {
                     $join->on('i.id', '=', 'rc.ingredient_id')
                         ->on('i.company_id', '=', 'rc.company_id');
                 })
                 ->where('rc.company_id', $companyId)
                 ->where('rc.ingredient_id', '>', 0)
-                ->select('i.name as ingredient_name', 'i.unit', 'i.cost_per_unit',
+                ->select('rc.ingredient_id', 'i.name as ingredient_name', 'i.unit',
                     DB::raw('SUM(rc.quantity) as quantity'),
                     DB::raw("SUM(rc.quantity * {$frozenCost}) as cost"),
                     DB::raw("SUM(CASE WHEN {$frozenCost} IS NULL THEN 1 ELSE 0 END) AS unknown_cost_count"))
-                ->groupBy('i.id', 'i.name', 'i.unit', 'i.cost_per_unit')
-                ->orderByDesc('cost');
+                ->groupBy('rc.ingredient_id', 'i.name', 'i.unit')
+                ->orderByDesc('cost')->orderBy('rc.ingredient_id');
             if ($from) $query->whereDate('rc.created_at', '>=', $from);
             if ($to) $query->whereDate('rc.created_at', '<=', $to);
             if (Schema::hasColumn('recipe_consumptions', 'reversed_at')) {
                 $query->whereNull('rc.reversed_at');
             }
-            $foodCost = $query->limit(500)->get();
+            $summary = DB::query()->fromSub((clone $query)->reorder(), 'costs')
+                ->selectRaw('SUM(cost) AS known_cost, SUM(unknown_cost_count) AS missing')->first();
+            $foodCostTotal = $summary->known_cost;
+            $unknownCostCount = (int) $summary->missing;
+            $foodCost = $query->paginate(50, ['*'], 'cost_page')->withQueryString();
         }
 
         if (Schema::hasTable('pos_transaction_items') && Schema::hasColumn('pos_transaction_items', 'return_disposition')) {
@@ -116,7 +127,9 @@ class IngredientController extends Controller
                 ->select('ri.item_name', 'ri.quantity', 'ri.subtotal', 'ri.created_at', 'rt.invoice_number');
             if ($from) $query->whereDate('ri.created_at', '>=', $from);
             if ($to) $query->whereDate('ri.created_at', '<=', $to);
-            $wastage = $query->orderByDesc('ri.created_at')->limit(500)->get();
+            $wastageValue = (clone $query)->sum('ri.subtotal');
+            $wastage = $query->orderByDesc('ri.created_at')->orderByDesc('ri.id')
+                ->paginate(50, ['*'], 'waste_page')->withQueryString();
 
             if (Schema::hasColumn('pos_transactions', 'transaction_type')) {
                 $returnSummary = DB::table('pos_transaction_items as ri')
@@ -124,6 +137,8 @@ class IngredientController extends Controller
                     ->where('rt.company_id', $companyId)
                     ->where('rt.transaction_type', 'return')
                     ->whereNotNull('ri.return_disposition')
+                    ->when($from, fn ($q) => $q->whereDate('ri.created_at', '>=', $from))
+                    ->when($to, fn ($q) => $q->whereDate('ri.created_at', '<=', $to))
                     ->select('ri.return_disposition', DB::raw('SUM(ri.quantity) as quantity'), DB::raw('SUM(ri.subtotal) as subtotal'))
                     ->groupBy('ri.return_disposition')
                     ->orderBy('ri.return_disposition')->get();
@@ -134,24 +149,24 @@ class IngredientController extends Controller
             && Schema::hasColumn('pos_transactions', 'transaction_type')
             && Schema::hasColumn('pos_transactions', 'parent_transaction_id')) {
             $praReturns = DB::table('pos_transactions as rt')
-                ->leftJoin('pos_transactions as parent', 'parent.id', '=', 'rt.parent_transaction_id')
+                ->leftJoin('pos_transactions as parent', fn ($join) => $join
+                    ->on('parent.id', '=', 'rt.parent_transaction_id')->on('parent.company_id', '=', 'rt.company_id'))
+                ->when($from, fn ($q) => $q->whereDate('rt.created_at', '>=', $from))
+                ->when($to, fn ($q) => $q->whereDate('rt.created_at', '<=', $to))
                 ->where('rt.company_id', $companyId)
                 ->where('rt.transaction_type', 'return')
                 ->select('rt.id', 'rt.invoice_number', 'rt.pra_status', 'rt.pra_invoice_number',
                     'rt.total_amount', 'rt.created_at', 'parent.invoice_number as parent_invoice_number')
-                ->orderByDesc('rt.created_at')->limit(500)->get();
+                ->orderByDesc('rt.created_at')->orderByDesc('rt.id')
+                ->paginate(50, ['*'], 'pra_page')->withQueryString();
         }
 
-        $consumedQty = $movements->where('type', 'recipe_sale')->sum('quantity');
-        $returnedQty = $movements->where('type', 'recipe_return')->sum('quantity');
-        $wastageValue = $wastage->sum('subtotal');
-        $foodCostTotal = $foodCost->sum('cost');
         $returnTotal = $returnSummary->sum('quantity');
 
         return view('pos.restaurant.kitchen-report', compact(
             'movements', 'prepared', 'wastage', 'praReturns',
             'foodCost', 'foodCostTotal', 'returnSummary', 'returnTotal', 'lowStock',
-            'consumedQty', 'returnedQty', 'wastageValue', 'from', 'to'
+            'movementTotals', 'unknownCostCount', 'wastageValue', 'from', 'to'
         ));
     }
 

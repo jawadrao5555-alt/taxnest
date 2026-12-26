@@ -17,7 +17,7 @@
 <h2 class="font-bold">{{ __('greetings.recipients') }}</h2>
 @foreach($recipients->concat([null]) as $recipient)
 <form method="POST" action="{{ route('greetings.recipient') }}" class="border p-3 space-y-2">@csrf
-@if($recipient)<input type="hidden" name="id" value="{{ $recipient->id }}">@endif
+@if($recipient)<input type="hidden" name="id" value="{{ $recipient->id }}">@else<input type="hidden" name="intent" value="{{ $intent }}">@endif
 <label class="block">{{ __('greetings.name') }}<input name="name" value="{{ $recipient?->name }}" required maxlength="120"></label>
 <label class="block">{{ __('greetings.email') }}<input type="email" name="email" value="{{ $recipient?->email }}" required></label>
 <label class="block" for="greeting-event-{{ $recipient?->id ?? 'new' }}">{{ __('greetings.event') }}</label><select id="greeting-event-{{ $recipient?->id ?? 'new' }}" name="event">@foreach(\App\Services\CompanyGreetingService::EVENTS as $event)<option value="{{ $event }}" @selected($recipient?->event===$event)>{{ __('greetings.'.$event) }}</option>@endforeach</select>

@@ -752,8 +752,17 @@
                                 @else bg-gray-100 text-gray-800 dark:text-gray-100 @endif">
                                 FBR: {{ $fiscalLabel ?? ($invoice->fbr_status === 'production' ? 'Production' : ($invoice->fbr_status === 'validation_failed' ? 'Validation Failed' : ucfirst($invoice->fbr_status ?? ''))) }}
                             </span>
-                            @if($invoice->status === 'locked' && $invoice->integrity_hash)
-                            <p class="text-xs text-green-600 mt-1">SHA256 Protected</p>
+                            @if($invoice->status === 'locked')
+                            @php
+                                [$proofLabel, $proofClass] = match ($proofStatus) {
+                                    'verified_current' => ['Current proof verified', 'text-emerald-800 bg-emerald-50'],
+                                    'verified_legacy_v3', 'verified_legacy_v2' => ['Legacy proof only · limited coverage', 'text-amber-900 bg-amber-50'],
+                                    'missing' => ['Original proof missing', 'text-gray-800 bg-gray-100'],
+                                    default => ['Integrity check FAILED', 'text-red-800 bg-red-50'],
+                                };
+                            @endphp
+                            <p class="text-xs mt-1">Editing locked</p>
+                            <span data-integrity-status="{{ $proofStatus }}" class="inline-block text-xs font-semibold rounded px-2 py-1 {{ $proofClass }}">{{ $proofLabel }}</span>
                             @endif
                         </div>
                     </div>

@@ -59,6 +59,7 @@ jobs:
           python3 scripts/tests/release-audience-check.py
           node --test scripts/tests/admin-announcement-preview.test.mjs
           node --test scripts/tests/verify-public-android.test.mjs scripts/tests/verify-android-upgrade.test.mjs
+          php scripts/tests/verify-agent-website.php
       - name: Mandatory PR-check DAG contract
         run: bash scripts/tests/rc-ci-gates-check.sh
       - name: MariaDB container and evidence contract

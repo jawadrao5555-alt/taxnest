@@ -359,6 +359,7 @@ concurrency(){
     clean_php php "$ROOT/tests/native/rc_survey_company_response.php"
     clean_php php "$ROOT/tests/native/rc_distribution_stock_concurrency.php" | tee "$EVIDENCE_DIR/distribution-stock-concurrency.log"
     grep -Fqx "PASS: native Distribution competing transfers preserve exact stock and replay the original movement pair" "$EVIDENCE_DIR/distribution-stock-concurrency.log" || fail distribution-stock-missing-native-proof
+    grep -Fqx "PASS: native Distribution interrupted receipt and credit reconcile after retry" "$EVIDENCE_DIR/distribution-stock-concurrency.log" || fail distribution-purchase-missing-native-proof
     clean_php php "$ROOT/tests/native/rc_b03_customer_identity.php" | tee "$EVIDENCE_DIR/b03-customer-identity.log"
     grep -Fqx "PASS: six simultaneous actual customer-store controller workers share one canonical identity; native SQL phone variants, foreign country and second tenant preserved" "$EVIDENCE_DIR/b03-customer-identity.log" || fail b03-customer-identity-missing-success-proof
     clean_php php "$ROOT/tests/native/rc_b01_company_state.php" | tee "$EVIDENCE_DIR/b01-company-state.log"

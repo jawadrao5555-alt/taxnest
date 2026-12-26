@@ -161,7 +161,7 @@ class MISController extends Controller
     }
 
     /** Bound application memory without changing the report's original created-at and stored-money contract. */
-    private function streamInvoiceExport(Request $request, int $companyId)
+    private function invoiceRange(Request $request, int $companyId): array
     {
         abort_unless($companyId > 0, 403);
         $filters = $request->validate([
@@ -179,6 +179,21 @@ class MISController extends Controller
         $query = Invoice::query()->where('company_id', $companyId)
             ->where('created_at', '>=', $from)->where('created_at', '<', $to->copy()->addDay());
         if ($status !== 'all') $query->where('status', $this->resolveDbStatus($status));
+
+        return [$query, $status, $from, $to, $party, $summary];
+    }
+
+    private function invoiceTotals(\Illuminate\Database\Eloquent\Builder $query): object
+    {
+        return (clone $query)->toBase()->selectRaw('COUNT(*) as invoices,
+            COALESCE(SUM(COALESCE(total_value_excluding_st, total_amount - total_sales_tax)), 0) as subtotal,
+            COALESCE(SUM(total_sales_tax), 0) as sales_tax, COALESCE(SUM(wht_amount), 0) as wht,
+            COALESCE(SUM(total_amount), 0) as billed')->first();
+    }
+
+    private function streamInvoiceExport(Request $request, int $companyId)
+    {
+        [$query, $status, $from, $to, $party, $summary] = $this->invoiceRange($request, $companyId);
         $filename = 'mis_invoices_'.$status.'_'.($summary ? 'summary' : ($party ? 'partywise' : 'whole'))
             .'_'.$from->toDateString().'_to_'.$to->toDateString().'.csv';
         $connection = $query->getModel()->getConnection();
@@ -192,10 +207,7 @@ class MISController extends Controller
                 };
                 $read = function () use ($query, $party, $summary, $status, $from, $to, $write) {
                     if ($summary) {
-                        $totals = (clone $query)->toBase()->selectRaw('COUNT(*) as invoices,
-                            COALESCE(SUM(COALESCE(total_value_excluding_st, total_amount - total_sales_tax)), 0) as subtotal,
-                            COALESCE(SUM(total_sales_tax), 0) as sales_tax, COALESCE(SUM(wht_amount), 0) as wht,
-                            COALESCE(SUM(total_amount), 0) as billed')->first();
+                        $totals = $this->invoiceTotals($query);
                         $write(['From (created date)', 'To (created date)', 'Scope', 'Invoice Count', 'Subtotal', 'Sales Tax', 'WHT', 'Total']);
                         $write([$from->toDateString(), $to->toDateString(), $status, (int) $totals->invoices,
                             self::misMoney($totals->subtotal), self::misMoney($totals->sales_tax), self::misMoney($totals->wht), self::misMoney($totals->billed)]);
@@ -283,6 +295,15 @@ class MISController extends Controller
         $title = 'MIS Report';
 
         if ($type === 'monthly') {
+            if ($request->input('format') === 'summary') {
+                [$query, $status, $from, $to] = $this->invoiceRange($request, $companyId);
+                $totals = $this->invoiceTotals($query);
+                $filename = 'mis_invoices_'.$status.'_summary_'.$from->toDateString().'_to_'.$to->toDateString().'.pdf';
+
+                return Pdf::loadView('reports.mis-invoice-summary', compact('company', 'status', 'from', 'to', 'totals'))
+                    ->setPaper('a4', 'portrait')->download($filename);
+            }
+
             $statusLabel = $status !== 'all' ? ' (' . ucfirst($status) . ')' : '';
             $reportTitle = 'Monthly Invoice Report' . $statusLabel . ' - ' . now()->format('F Y');
             $query = Invoice::where('company_id', $companyId)

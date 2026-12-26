@@ -3,7 +3,6 @@
 namespace App\Console\Commands;
 
 use App\Services\Reporting\{DiagnosticSourceCollection, DiagnosticSourceEvidence};
-use App\Support\NestErps;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\{DB, Schema};
 use Illuminate\Support\Str;
@@ -22,11 +21,11 @@ class CollectDiagnosticSourceObservations extends Command
         $run = (string) Str::uuid();
         $day = now(config('reporting_connector.timezone', 'Asia/Karachi'))->subDay()->toDateString();
         $failures = 0;
-        $query = DB::table('companies')->select(['id', 'product_type']);
+        $query = DB::table('companies')->select(DiagnosticSourceEvidence::companyColumns());
         if (Schema::hasColumn('companies', 'deleted_at')) $query->whereNull('deleted_at');
         $query->orderBy('id')->chunkById(100, function ($companies) use ($collector, $day, $run, &$failures) {
-            foreach ($companies as $company) foreach (DiagnosticSourceEvidence::SOURCES as $id => $definition) {
-                if (NestErps::canonicalProductType($company->product_type) !== $definition[0]) continue;
+            foreach ($companies as $company) foreach (array_keys(DiagnosticSourceEvidence::SOURCES) as $id) {
+                if (!DiagnosticSourceEvidence::appliesTo($company, $id)) continue;
                 try { if ($collector->capture((int) $company->id, $id, $day, $run) === 'SOURCE_QUERY_FAILED') $failures++; }
                 catch (\Throwable) { $failures++; }
             }

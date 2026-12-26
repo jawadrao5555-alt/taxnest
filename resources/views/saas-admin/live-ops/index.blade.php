@@ -159,7 +159,7 @@
             <h2 class="text-sm font-semibold text-white mb-3">Recent diagnostics</h2>
             <ul class="space-y-2 text-xs text-gray-300">
                 @forelse($recentReports as $r)
-                    <li>#{{ $r->id }} {{ $r->operation }} company={{ $r->company_id ?? '-' }} <span class="text-gray-500">{{ $r->created_at }}</span></li>
+                    <li><a class="underline" href="{{ route('saas.admin.live-ops.retained',$r->id) }}">#{{ $r->id }} {{ $r->operation }}</a> company={{ $r->company_id ?? '-' }} <span class="text-gray-500">{{ $r->created_at }}</span></li>
                 @empty
                     @if(data_get($historyCoverage, 'reports.omitted') === null)
                         <li class="text-amber-300">History unavailable. The number of records is unknown.</li>

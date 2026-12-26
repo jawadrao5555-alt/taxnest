@@ -53,6 +53,12 @@ class DistributionStockLedgerTest extends TestCase
         self::assertDatabaseMissing('suppliers', ['id' => $unused->id]);
     }
 
+    public function test_interrupted_receipt_and_credit_reconcile_after_retry(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('RECOVER');
+        \Tests\Support\DistributionPurchaseRecovery::verify($actor, $warehouse, $item, $units['piece']);
+    }
+
     public function test_partial_invoice_receipt_and_original_credit_replay_exact_amounts_once(): void
     {
         [$owner,$warehouse,$item,$units]=$this->tenant('POST');

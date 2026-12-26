@@ -53,6 +53,10 @@ if grep -Ev '^pra-agent/test/' "$TMP/pr-files.txt" | grep -E '^pra-agent/|^\.git
   AGENT_RELEASE_NEEDED=true
 fi
 MAIN_SHA=$(gh api "repos/${REPO}/commits/main" --jq .sha)
+if [[ "$MAIN_SHA" != "${GITHUB_SHA:?missing workflow base}" ]]; then
+  echo "Protected main moved while queued. Refresh the release review." >&2
+  exit 1
+fi
 HEAD_SHA=$(python3 -c 'import json; print(json.load(open("'"$TMP"'/pr.json"))["head"]["sha"])')
 gh api "repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100" > "$TMP/checks.json"
 gh run list --repo "$REPO" --workflow 'Deploy Production' --status success --limit 20 \
@@ -67,14 +71,14 @@ OIDC_TOKEN=$(curl --fail --silent --show-error \
   "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=owner-approval-relay" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
 RELAY_URL="${OWNER_APPROVAL_RELAY_URL%/}"
 jq -n --arg id "$APPROVAL_REQUEST_ID" --arg repo "$REPO" \
-  --argjson pull "$PULL" --arg sha "$EXPECTED" \
-  '{approval_request_id:$id,repository:$repo,pull_number:$pull,expected_head_sha:$sha}' > "$TMP/claim-request.json"
+  --argjson pull "$PULL" --arg sha "$EXPECTED" --arg lease "${OWNER_DISPATCH_LEASE_ID:?missing dispatch lease}" \
+  '{approval_request_id:$id,dispatch_lease_id:$lease,repository:$repo,pull_number:$pull,expected_head_sha:$sha}' > "$TMP/claim-request.json"
 CLAIM_HTTP=$(curl --silent --show-error \
   -H "Authorization: Bearer ${OIDC_TOKEN}" -H "Content-Type: application/json" \
   -H "Accept: application/json" \
   --data-binary @"$TMP/claim-request.json" \
   -o "$TMP/claim.json" -w '%{http_code}' \
-  "${RELAY_URL}/api/deployment-approval/v1/approval-claims")
+  "${RELAY_URL}/api/deployment-approval/v2/approval-claims")
 if [[ "$CLAIM_HTTP" != 2?? ]]; then
   # Do not print raw upstream bodies: they may contain secrets or HTML debug pages.
   python3 "$ROOT/scripts/lib/approval_claim_error.py" "$CLAIM_HTTP" "$TMP/claim.json" >&2

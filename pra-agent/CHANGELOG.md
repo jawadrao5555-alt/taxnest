@@ -1,7 +1,7 @@
 ## v1.13.69
 
 - With automatic updates enabled, a verified newer Windows ZIP can be saved while you work. Installation waits for an idle Agent, clear queues and a fresh release offer. Hidden POS windows and active LAN hosts still count as busy.
-- Keep automatic updates off to prevent automatic downloads and installation. Use a quiet maintenance window for the first upgrade from older versions.
+- Only an explicitly saved ON enables automatic downloads and installation. Missing or invalid settings stay OFF. Use a quiet maintenance window for the first upgrade from older versions.
 
 ## v1.13.67
 

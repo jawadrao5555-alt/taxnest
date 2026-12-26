@@ -98,6 +98,7 @@
         </label>
         <button name="format" value="detail" class="rounded bg-emerald-700 px-3 py-2 text-white">Full invoice CSV</button>
         <button name="format" value="summary" class="rounded bg-slate-700 px-3 py-2 text-white">Invoice totals CSV</button>
+        <button formaction="{{ route('mis.pdf') }}" name="format" value="summary" class="rounded bg-indigo-700 px-3 py-2 text-white">Invoice totals PDF (A4)</button>
     </form>
 
     <div class="py-8">

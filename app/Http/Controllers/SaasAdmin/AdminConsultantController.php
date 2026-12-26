@@ -23,7 +23,11 @@ class AdminConsultantController extends Controller
     {
         $currentAdmin = auth('admin')->user()?->fresh();
         $canManageBilling = (bool) $currentAdmin?->canManageBilling();
+        // Only billing staff need the encrypted payout destination on this page.
         $profiles = ConsultantProfile::with('user')
+            ->when(!$canManageBilling, fn ($query) => $query->select([
+                'id', 'user_id', 'referral_code', 'status', 'commission_rate',
+            ]))
             ->orderByDesc('id')
             ->get();
 
@@ -66,7 +70,7 @@ class AdminConsultantController extends Controller
             ->limit(50)
             ->get();
 
-        return view('saas-admin.consultants', [
+        return response()->view('saas-admin.consultants', [
             'profiles' => $profiles,
             'profilesByUser' => $profiles->keyBy('user_id'),
             'minPayout' => (float) \App\Models\SystemSetting::get('consultant_min_payout', 0),
@@ -78,7 +82,7 @@ class AdminConsultantController extends Controller
             'paidCommissions' => $paidCommissions,
             'links' => $links,
             'canManageBilling' => $canManageBilling,
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     /** Enable/disable a consultant. Disabled: no console, no switches, no NEW commissions. */

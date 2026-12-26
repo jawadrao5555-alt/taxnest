@@ -298,6 +298,7 @@ function createLanServer(options) {
         server: null,
         port: normalizePort(opts.port, DEFAULT_PORT),
         starting: false,
+        closing: 0,
         devices: loadDevices(devicesFile),             // token hash -> { name, kind, paired_at, last_seen }
         pairCode: makePairCode(),
         pairFails: {},                                  // ip -> { count, until }
@@ -685,7 +686,14 @@ function createLanServer(options) {
             const server = state.server;
             if (!server) { resolve(); return; }
             state.server = null;
-            try { server.close(function () { resolve(); }); } catch (e) { resolve(); }
+            // The UI timeout below is not proof that every connection closed.
+            state.closing++;
+            try {
+                server.close(function (error) {
+                    if (!error) state.closing--;
+                    resolve();
+                });
+            } catch (e) { resolve(); } // unknown until process restart
             // close() waits for keep-alive sockets; the shop should not.
             setTimeout(resolve, 1500);
         });
@@ -695,6 +703,7 @@ function createLanServer(options) {
         const buffer = callerBuffer(eventsFile);
         return {
             running: !!state.server,
+            transitioning: state.starting || state.closing !== 0,
             port: state.port,
             addresses: localAddresses(),
             urls: localAddresses().map(function (ip) { return 'http://' + ip + ':' + state.port; }),

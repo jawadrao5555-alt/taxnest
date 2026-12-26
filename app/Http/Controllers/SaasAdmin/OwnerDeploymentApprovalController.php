@@ -85,8 +85,8 @@ class OwnerDeploymentApprovalController extends Controller
 
         try {
             if (!empty($input['merge_sha'])) {
-                $approval = $service->requestMergedRelease(
-                    (int) $input['pull_request_number'], $input['merge_sha'], $actor->id
+                $approval = $service->approveHistoryRecovery(
+                    (int) $input['pull_request_number'], $input['merge_sha']
                 );
             } else {
                 $candidate = $github->resolve((int) $input['pull_request_number']);
@@ -94,8 +94,8 @@ class OwnerDeploymentApprovalController extends Controller
                     'pull_request_number' => $candidate['number'],
                     'head_sha' => $candidate['head_sha'],
                 ], $actor->id);
+                $approval = $service->approve($approval, $actor->id);
             }
-            $approval = $service->approve($approval, $actor->id);
             $immediateDispatch->dispatch($approval);
         } catch (\InvalidArgumentException $exception) {
             return back()->withErrors(['pull_request_number' => $exception->getMessage()])->withInput($request->only('pull_request_number', 'merge_sha'));
@@ -154,12 +154,39 @@ class OwnerDeploymentApprovalController extends Controller
             (int) ($claims['run_attempt'] ?? 0)
         );
 
+        $sha = (string) ($claims['workflow_sha'] ?? '');
+        abort_unless(preg_match('/^[0-9a-f]{40}$/D', $sha) === 1, 403);
+
         return response()->json([
-            'claims' => $service->leaseApprovedRequests(),
+            'claims' => $service->leaseApprovedRequests($sha),
             'run_id' => (int) ($claims['run_id'] ?? 0),
             'run_attempt' => (int) ($claims['run_attempt'] ?? 0),
             'polled_at' => $polledAt->toIso8601String(),
         ]);
+    }
+
+    public function dispatchQueued(Request $request, GitHubActionsOidcVerifier $oidc, OwnerDeploymentApprovalService $service)
+    {
+        $claims = $oidc->verify($request, 'approval-dispatch.yml');
+        $service->acknowledgeDispatch($this->dispatchBinding($request), $claims);
+
+        return response()->json(['ok' => true]);
+    }
+
+    private function dispatchBinding(Request $request): array
+    {
+        $binding = $request->validate([
+            'approval_request_id' => ['required', 'uuid'],
+            'dispatch_lease_id' => ['required', 'uuid'],
+            'repository' => ['required', 'in:'.config('deployment_approval.repository')],
+            'pull_number' => ['required', 'integer', 'min:1'],
+            'expected_head_sha' => ['required', 'regex:/^[0-9a-fA-F]{40}$/'],
+        ]);
+        // Authenticate first. Even a valid phase-A handle must never claim
+        // or acknowledge a v2 lease. The service enforces the protocol pin.
+        $binding['approval_request_id'] = $this->canonicalId($binding['approval_request_id']);
+
+        return $binding;
     }
 
     public function claim(
@@ -168,15 +195,20 @@ class OwnerDeploymentApprovalController extends Controller
         OwnerDeploymentApprovalService $service
     ) {
         $claims = $oidc->verify($request, 'owner-merge-and-deploy.yml');
-        $input = $request->validate([
-            'approval_request_id' => ['required', 'uuid'],
-            'repository' => ['required', 'in:'.config('deployment_approval.repository')],
-            'pull_number' => ['required', 'integer', 'min:1'],
-            'expected_head_sha' => ['required', 'regex:/^[0-9a-fA-F]{40}$/'],
-        ]);
+        $input = $this->dispatchBinding($request);
 
         try {
             return response()->json($service->claimForMerge($input, $claims));
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            if ($exception->getStatusCode() !== 409) {
+                throw $exception;
+            }
+            $reason = $exception->getMessage();
+
+            return response()->json(['code' => in_array($reason, [
+                'binding_mismatch', 'not_dispatching', 'approval_expired', 'handoff_window_closed',
+                'stale_dispatch', 'dispatch_expired',
+            ], true) ? $reason : 'claim_conflict'], 409);
         } catch (DeploymentGitHubUnavailable $exception) {
             return response()->json([
                 'code' => 'github_validation_unavailable',
@@ -193,6 +225,23 @@ class OwnerDeploymentApprovalController extends Controller
         }
     }
 
+    // A phase-A worker carries its lease UUID through all five callbacks.
+    // Pre-phase-A and v2 workers use the stable Admin UUID.
+    private function canonicalId(string $id): string
+    {
+        $matches = OwnerDeploymentApprovalRequest::query()
+            ->where('request_id', $id)->orWhere('dispatch_lease_id', $id)->limit(2)->get();
+        abort_unless($matches->count() === 1, 409, 'stale_dispatch');
+        $row = $matches->first();
+        if ($row->dispatch_protocol === 'v1') {
+            abort_unless($row->dispatch_lease_id === $id && $row->request_id !== $id, 409, 'stale_dispatch');
+        } else {
+            abort_unless($row->request_id === $id, 409, 'stale_dispatch');
+        }
+
+        return $row->request_id;
+    }
+
     public function mergeComplete(
         Request $request,
         GitHubActionsOidcVerifier $oidc,
@@ -206,6 +255,7 @@ class OwnerDeploymentApprovalController extends Controller
             'merge_sha' => ['required', 'regex:/^[0-9a-fA-F]{40}$/'],
         ]);
 
+        $input['approval_request_id'] = $this->canonicalId($input['approval_request_id']);
         $service->recordMerge(
             $input['approval_request_id'],
             $input['provenance_receipt'],
@@ -227,6 +277,7 @@ class OwnerDeploymentApprovalController extends Controller
             'failure_summary' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        $input['approval_request_id'] = $this->canonicalId($input['approval_request_id']);
         $approval = $service->recordOwnerWorkflowFailure(
             $input['approval_request_id'],
             $input,
@@ -254,6 +305,7 @@ class OwnerDeploymentApprovalController extends Controller
             'run_id' => ['required','integer','min:1'],
             'run_attempt' => ['required','integer','min:1'],
         ]);
+        $input['approval_request_id'] = $this->canonicalId($input['approval_request_id']);
         $service->verifyRegistered($input, $claims);
 
         return response()->json(['valid' => true]);
@@ -271,6 +323,7 @@ class OwnerDeploymentApprovalController extends Controller
             'deployment_run_attempt' => ['required', 'integer', 'min:1'],
             'handoff_nonce' => ['required','regex:/^[0-9a-f]{32}$/'],
         ]);
+        $input['approval_request_id'] = $this->canonicalId($input['approval_request_id']);
         $service->registerDeployRun($input, $claims);
         return response()->json(['ok'=>true]);
     }
@@ -292,6 +345,7 @@ class OwnerDeploymentApprovalController extends Controller
             'failure_summary' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        $input['approval_request_id'] = $this->canonicalId($input['approval_request_id']);
         $approval = $service->recordDeploymentResult($input['approval_request_id'], $input, $claims);
 
         return response()->json([

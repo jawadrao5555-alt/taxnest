@@ -145,6 +145,51 @@ class AdminLiveOpsController extends Controller
         ];
     }
 
+    public function retainedReport(Request $request, int $id, \App\Services\LiveOps\LiveOpsRedactor $redactor)
+    {
+        $this->gate();
+        if (!Schema::hasTable('live_ops_diagnostic_reports')) return response('Report unavailable', 404);
+        // Never hydrate an unbounded legacy payload. Read metadata and payload in one snapshot.
+        $row = LiveOpsDiagnosticReport::query()
+            ->select(['id','report_id','operation','company_id','date_from','date_to','created_at','result_count','artifact_digest'])
+            ->selectRaw('CASE WHEN LENGTH(payload) <= 1048576 THEN payload END AS payload')
+            ->selectRaw('LENGTH(payload) AS payload_bytes')
+            ->find($id);
+        if (!$row) return response('Report unavailable', 404);
+        abort_if($row->payload_bytes > 1048576, 413, 'Retained diagnostic exceeds the 1 MiB viewer limit.');
+
+        $original = $row->payload;
+        $digest = $row->artifact_digest;
+        $validDigest = is_string($digest) && preg_match('/^[a-f0-9]{64}$/D', $digest);
+        $state = !$validDigest || !is_array($original) ? 'unverifiable'
+            : (hash_equals($digest, $redactor->artifactDigest($original)) ? 'matches' : 'mismatch');
+        $safe = is_array($original) ? $redactor->redact($original) : null;
+        $report = [
+            'report_id' => $redactor->redactString($row->report_id),
+            'operation' => $redactor->redactString($row->operation),
+            'recorded_at' => $row->created_at?->toIso8601String(),
+            'scope' => ['company_id'=>$row->company_id,'date_from'=>$row->date_from?->toDateString(),
+                'date_to'=>$row->date_to?->toDateString(),'product_types'=>null,'invoice_reference'=>null],
+            'result_count' => $row->result_count,
+            'coverage' => $safe['coverage'] ?? $safe['job_coverage'] ?? null,
+            'stored_artifact_sha256' => $validDigest ? $digest : null,
+            'stored_payload_comparison' => $state,
+            'export_payload_sha256' => $safe === null ? null : $redactor->artifactDigest($safe),
+            'data' => $safe,
+        ];
+        $json = json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        abort_if(strlen($json)>1048576, 413, 'Redacted diagnostic exceeds the 1 MiB export limit.');
+        $headers = ['Cache-Control'=>'private, no-store', 'X-Content-Type-Options'=>'nosniff'];
+        if ($request->boolean('download')) {
+            return response($json, 200, $headers + [
+                'Content-Type'=>'application/json; charset=UTF-8',
+                'Content-Disposition'=>'attachment; filename="diagnostic-'.$id.'.json"',
+                'X-Export-SHA256'=>hash('sha256', $json),
+            ]);
+        }
+        return response()->view('saas-admin.live-ops.retained', compact('report','id'), 200, $headers);
+    }
+
     public function diagnose(
         Request $request,
         LiveOpsDiagnosticsService $diagnostics,

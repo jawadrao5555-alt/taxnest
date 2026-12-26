@@ -96,14 +96,14 @@ function agent(root, real = {}) {
   const load = createRequire(file);
   const handlers = {};
   const state = {http:0, install:0, busy:false, print:false, epoch:1, idle:180, locks:[], stopped:false};
-  const settings = new Map();
+  const settings = new Map([['autoUpdateEnabled', true]]);
   const context = {
     app:{getVersion:()=>current,getPath:()=>root,isPackaged:true},
     os:{tmpdir:()=>root},path,fs,crypto,process:{platform:'win32',execPath:path.join(root,'app.exe'),pid:12},
     console:{log(){}},AbortController,DOWNLOAD_URL:'unused', BUILD_TIMESTAMP:current,validateUpdateInfo,
     ...load('./src/update-install-result'), ...load('./src/update-retry'),
     getPosWindowRef:n=>state.slot === n, trustedPosScope:null, isQuitting:false,
-    connectLocalMode:false, getLanSettings:()=>({enabled:state.lan}),coreLanTls:null,lanServer:null,
+    connectLocalMode:false, getLanSettings:()=>({enabled:state.lan ?? false}),coreLanTls:null,lanServer:real.lanServer || null,
     coreStartupError:null,coreRuntime:null,localKotBusy:false,getPosSettings:()=>({offlineMode:false}),
     require(name) {
       if (name === 'electron') return {powerMonitor:{getSystemIdleTime:()=>state.idle}};
@@ -114,6 +114,8 @@ function agent(root, real = {}) {
         idleForUpdate:()=>!state.print,fencePrinter:v=>state.locks.push(['printer',v])};
       return load(name);
     },
+    getStatus:()=>({running:true,connected:true}),heartbeat:async()=>{},
+    dialog:{showMessageBox:async()=>({response:state.answer})},
     mainWindow:{webContents:{}},ipcMain:{handle:(k,fn)=>{handlers[k]=fn;}},
     canWriteUpdateDestination:()=>true,store:settings,
     axios:{get:async()=>{ state.http++; if (state.error) throw new Error(state.error); return {data:Readable.from([zip])}; }},
@@ -139,10 +141,11 @@ function agent(root, real = {}) {
   };
   const fragment = (start,end) => code.slice(code.indexOf(start),code.indexOf(end, code.indexOf(start)));
   vm.runInNewContext(fragment('let updateInfo =','function sendUpdateState()') +
-    fragment("ipcMain.handle('set-auto-update'","ipcMain.handle('check-update'") +
+    fragment("ipcMain.handle('set-auto-update'","ipcMain.handle('open-download'") +
     fragment('function openPos(slotNumber','function nestposIconPath') +
     ';globalThis.view=()=>updateInfo;',context);
   return Object.assign(state,{settings,handle:context.handleAgentUpdate,offer:(release=info)=>context.handleAgentUpdate(release,false,state.epoch),
+    check:interactive=>handlers['check-update']({sender:context.mainWindow.webContents},interactive),
     toggle:value=>handlers['set-auto-update']({sender:context.mainWindow.webContents},value),
     open:()=>context.openPos(1),view:context.view});
 }
@@ -412,4 +415,87 @@ test('LAN reader retries failed expiry safely and delayed acknowledgements canno
   assert.equal((await request('/lan/caller/events?after=9')).last_id,10);
   lan.markSynced([10]);
   assert.equal(lan.status().pending_events,0);
+});
+
+test('missing or malformed opt-in cannot start a transfer or consume cached bytes', async t => {
+  const root = directory(t);
+  for (const value of [undefined, null, 'false', 1, false]) {
+    const session = agent(root);
+    session.settings.set('autoUpdateEnabled', value);
+    await session.offer();
+    assert.equal(session.http, 0);
+    assert.equal(session.install, 0);
+  }
+  const enabled = agent(root);
+  enabled.slot = 1;
+  await enabled.offer();
+  assert.equal(enabled.http, 1);
+  const restart = agent(root);
+  restart.settings.delete('autoUpdateEnabled');
+  await restart.offer();
+  assert.equal(restart.install, 0);
+  restart.toggle(true);
+  await restart.offer();
+  assert.equal(restart.http, 0);
+  assert.equal(restart.install, 1);
+});
+
+test('late activity during asynchronous recovery registration releases the fence without replacing files', async t => {
+  for (const [field, value] of [['idle', 0], ['idle', Infinity], ['print', true], ['busy', true], ['slot', 2], ['lan', true]]) {
+    const session = agent(directory(t));
+    session.onFence = () => { session[field] = value; };
+    await session.offer();
+    assert.equal(session.install, 0, field);
+    assert.equal(session.stopped, false);
+    assert.equal(session.settings.has('updateHandoffState'), false);
+    assert.deepEqual(session.locks.slice(-2), [['agent', false], ['printer', false]]);
+  }
+});
+
+test('LAN startup, draining connections and unknown listener state defer installation', async t => {
+  const root = directory(t);
+  const socket = new EventEmitter();
+  let listening, drained;
+  socket.listen = (port, host, cb) => { listening = cb; };
+  socket.close = cb => { drained = cb; };
+  t.mock.method(require('node:http'), 'createServer', () => socket);
+  const lanServer = require('../src/lan-server').createLanServer({dataDir:root, log(){}});
+  const starting = lanServer.start();
+  const during = agent(root, {lanServer});
+  await during.offer();
+  assert.equal(during.install, 0);
+  listening();
+  await starting;
+  const stopping = lanServer.stop();
+  const closing = agent(root, {lanServer});
+  await closing.offer();
+  assert.equal(closing.install, 0);
+  drained();
+  await stopping;
+  const unknown = agent(root, {lanServer:{status:()=>({})}});
+  await unknown.offer();
+  assert.equal(unknown.install, 0);
+  const clear = agent(root, {lanServer});
+  await clear.offer();
+  assert.equal(clear.install, 1);
+});
+
+test('Auto Update OFF requires an interactive confirmation and never overrides a hidden counter', async t => {
+  const session = agent(directory(t));
+  session.toggle(false);
+  await session.offer();
+  session.answer = 1;
+  await session.check(true);
+  session.answer = 0;
+  await session.check(false);
+  assert.equal(session.http, 0);
+  session.slot = 2;
+  await session.check(true);
+  for (let n = 0; n < 100 && !session.view().deferred; n++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(session.http, 1);
+  assert.equal(session.view().deferred, 'counter');
+  assert.equal(session.install, 0);
+  assert.equal(session.settings.get('autoUpdateEnabled'), false);
 });

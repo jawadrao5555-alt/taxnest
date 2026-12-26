@@ -135,6 +135,8 @@ let transfer = null;
 let stagedKey = null;
 let nextExtractionAt = 0;
 let externalCounter = false;
+let lanTransitions = 0;
+let uncertainListener = false;
 const staging = require('./src/update-stage');
 const agentWork = require('./src/agent');
 const printerWork = require('./src/printer');
@@ -146,10 +148,14 @@ function updateBlocker(manual) {
     if (isQuitting || getPosWindowRef(1) || getPosWindowRef(2) ||
         require('./src/pos-window').getFbrWindowRef() || externalCounter || trustedPosScope) return 'counter';
     const lan = lanServer?.status();
-    if (connectLocalMode || getLanSettings().enabled || coreLanTls || lan?.running ||
-        lan?.pending_events || lan?.error) return 'lan';
+    if (connectLocalMode || getLanSettings().enabled !== false || coreLanTls ||
+        lanTransitions || uncertainListener || (lanServer && (lan?.running !== false ||
+        lan.transitioning !== false || lan.pending_events !== 0 || lan.error !== null))) return 'lan';
     if (require('./src/lan-server').hasPendingCallerEvents(app.getPath('userData'))) return 'lan';
-    if (!manual && !(require('electron').powerMonitor.getSystemIdleTime() >= 120)) return 'active';
+    if (!manual) {
+      const seconds = require('electron').powerMonitor.getSystemIdleTime();
+      if (!Number.isFinite(seconds) || seconds < 120) return 'active';
+    }
     if (localKotBusy || coreStartupError) return 'journal';
     if (!agentWork.idleForUpdate()) return 'sync';
     return staging.coreBlocker(path.join(app.getPath('userData'), 'local-core'), coreRuntime, getPosSettings().offlineMode);
@@ -163,7 +169,7 @@ function fenceHandoff(value) {
 }
 
 function autoUpdateEnabled() {
-  return store.get('autoUpdateEnabled') !== false;
+  return store.get('autoUpdateEnabled') === true;
 }
 
 async function handleAgentUpdate(info, manual = false, generation = offeredGeneration, unavailable = false) {
@@ -417,6 +423,13 @@ async function handleAgentUpdate(info, manual = false, generation = offeredGener
     if (!stillOffered()) {
       fenceHandoff(false);
       return defer('offer');
+    }
+    // Registering Windows recovery can take up to 30 seconds. Input may
+    // resume and even a previously empty fiscal or printer poll can expire.
+    const lateBlocker = updateBlocker(manual);
+    if (lateBlocker || !printerWork.idleForUpdate()) {
+      fenceHandoff(false);
+      return defer(lateBlocker || 'printer');
     }
     fs.writeFileSync(resultPath, 'preparing');
 
@@ -1202,10 +1215,16 @@ function lanInstance() {
 // Restart the listener to match the saved settings. Always stop first so a
 // port change actually moves the server instead of leaving the old one up.
 async function applyLanSettings() {
+  lanTransitions++;
+  try { return await transitionLanSettings(); }
+  finally { lanTransitions--; }
+}
+
+async function transitionLanSettings() {
   const s = getLanSettings();
   const srv = lanInstance();
-  try { await srv.stop(); } catch (e) {}
-  try { if (coreLanTls) await coreLanTls.stop(); } catch (e) {}
+  try { await srv.stop(); } catch (e) { uncertainListener = true; }
+  try { if (coreLanTls) await coreLanTls.stop(); } catch (e) { uncertainListener = true; }
   // Recreate so a changed base port moves the TLS listener as well. The
   // certificate remains the same per-install identity in safeStorage.
   coreLanTls = null;

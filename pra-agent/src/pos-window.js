@@ -507,4 +507,4 @@ function closeFbrWindow() {
   }
 }
 
-module.exports = { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, closePosWindow, openFbrPosWindow, closeFbrWindow, isSecondaryPosPrintSender };
+module.exports = { getFbrWindowRef, openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, closePosWindow, openFbrPosWindow, closeFbrWindow, isSecondaryPosPrintSender };

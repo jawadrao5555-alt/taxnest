@@ -1,13 +1,13 @@
-// Proposed offline browser regression. Run from the repository root with
+// Offline browser regression. Run from the repository root with
 // existing Playwright and Chromium. All requests and actual submits are blocked.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
-const { chromium } = require('playwright');
 
 test('Save reveals hidden margins in validation order without losing edits', async () => {
   const script = readFileSync('public/js/pos-print-design-preview.js', 'utf8');
-  const browser = await chromium.launch({ headless: true });
+  const { launchLocalBrowser } = await import('../../scripts/lib/local-browser.mjs');
+  const { browser } = await launchLocalBrowser();
   try {
     const page = await browser.newPage({ serviceWorkers: 'block' });
     await page.route('**/*', route => route.abort());

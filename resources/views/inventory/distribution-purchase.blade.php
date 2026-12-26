@@ -29,28 +29,28 @@
                 @php($kind = !$doc ? 'order' : ($doc->kind === 'order' ? 'receipt' : 'credit'))
                 <details>
                     <summary class="cursor-pointer font-semibold text-emerald-800">{{ ['order'=>'Create purchase order','receipt'=>'Receive against this order','credit'=>'Return against this receipt'][$kind] }}</summary>
-                    <form method="post" action="{{ route('distribution.purchase', $vendor->id) }}" class="mt-3 grid gap-3 sm:grid-cols-2 [&_input]:block [&_input]:w-full [&_select]:w-full">
+                    <form method="post" action="{{ route('distribution.purchase', $vendor->id) }}" class="mt-3 grid gap-3 sm:grid-cols-2">
                         @csrf
                         <input type="hidden" name="currency" value="{{ $currency }}">
                         <input type="hidden" name="key" value="{{ Illuminate\Support\Str::uuid() }}">
                         <input type="hidden" name="kind" value="{{ $kind }}">
                         @if(!$doc)
-                            <label>Warehouse <select name="warehouse" required>
+                            <label>Warehouse <select class="block w-full" name="warehouse" required>
                                 @foreach($warehouses as $warehouse)<option value="{{ $warehouse->id }}">{{ $warehouse->name }}</option>@endforeach
                             </select></label>
-                            <label>Item and unit <select name="unit" required>
+                            <label>Item and unit <select class="block w-full" name="unit" required>
                                 @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->sku }} · {{ $unit->name }} · {{ $unit->code }} × {{ $unit->base_units_per_unit }}</option>@endforeach
                             </select></label>
                         @else
                             <input type="hidden" name="parent" value="{{ $doc->id }}">
                         @endif
-                        <label>{{ ['order'=>'Order number','receipt'=>'Invoice number','credit'=>'Credit note number'][$kind] }} <input name="reference" required maxlength="64"></label>
-                        <label>{{ ['order'=>'Ordered quantity','receipt'=>'Received including damage (× '.($doc?->factor).' base units)','credit'=>'Returned base units'][$kind] }} <input name="quantity" required inputmode="decimal"></label>
+                        <label>{{ ['order'=>'Order number','receipt'=>'Invoice number','credit'=>'Credit note number'][$kind] }} <input class="block w-full" name="reference" required maxlength="64"></label>
+                        <label>{{ ['order'=>'Ordered quantity','receipt'=>'Received including damage (× '.($doc?->factor).' base units)','credit'=>'Returned base units'][$kind] }} <input class="block w-full" name="quantity" required inputmode="decimal"></label>
                         @if($kind === 'receipt')
-                            <label>Damaged quantity in order units <input name="damaged" required value="0"></label>
-                            <label>Expiry (optional) <input type="date" name="expiry"></label>
+                            <label>Damaged quantity in order units <input class="block w-full" name="damaged" required value="0"></label>
+                            <label>Expiry (optional) <input class="block w-full" type="date" name="expiry"></label>
                         @endif
-                        <label>{{ ['order'=>'Price per base unit','receipt'=>'Invoice total for accepted units','credit'=>'Credit total'][$kind] }} ({{ $currency }} minor units) <input name="amount" required inputmode="numeric" pattern="[0-9]+"></label>
+                        <label>{{ ['order'=>'Price per base unit','receipt'=>'Invoice total for accepted units','credit'=>'Credit total'][$kind] }} ({{ $currency }} minor units) <input class="block w-full" name="amount" required inputmode="numeric" pattern="[0-9]+"></label>
                         <button class="bg-emerald-700 rounded-lg text-white p-2">Post {{ $kind }}</button>
                     </form>
                 </details>

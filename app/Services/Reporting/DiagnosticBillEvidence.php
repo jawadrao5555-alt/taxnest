@@ -27,12 +27,15 @@ final class DiagnosticBillEvidence
         if (isset($v['company_id'])) {
             $q->where('id', $v['company_id']);
         }
-        $companies = $q->limit(2)->get(['id', 'name', 'product_type']);
+        $companies = $q->limit(2)->get([...DiagnosticSourceEvidence::companyColumns(), 'name']);
         if ($companies->count() !== 1) {
             throw ValidationException::withMessages(['company_name' => 'Exact company is ambiguous, unavailable or outside this connection scope.']);
         }
         $company = $companies->sole();
         $product = \App\Support\NestErps::canonicalProductType($company->product_type);
+        if ($product === \App\Support\NestErps::PRODUCT_TYPE && ! DiagnosticSourceEvidence::appliesTo($company, 'health.billing')) {
+            throw ValidationException::withMessages(['bill_id' => 'Bill evidence is unavailable for this ERP vertical.']);
+        }
         $root = match ($product) {
             'pos' => 'pos_transactions', 'di' => 'invoices', 'fbrpos' => 'fbr_pos_transactions', 'erps' => 'health_bills',
             default => null,

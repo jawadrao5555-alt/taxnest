@@ -87,6 +87,8 @@ class ProspectiveSubscriptionPolicyTest extends TestCase
         $d = Policy::display($paid);
         self::assertSame($trialEnd, $d['paid_starts_at']);
         self::assertSame('trial', $d['phase']);
+        $this->get('/admin/subscriptions?lifecycle=trial')->assertOk()
+            ->assertViewHas('companiesPage', fn ($rows) => $rows->sole()->is($c));
         self::assertSame(-1, $paid->entitlementPlan()->invoice_limit);
         $this->post(route('saas.admin.payment-proofs.approve', $proof->id), $input)->assertRedirect();
         self::assertSame(2, Subscription::where('company_id', $c->id)->count());
@@ -98,12 +100,16 @@ class ProspectiveSubscriptionPolicyTest extends TestCase
         self::assertFalse($paid->isTrialExpired());
         $this->travelTo(Carbon::parse($d['paid_ends_at']));
         self::assertSame('grace', Policy::display($paid)['phase']);
+        $this->get('/admin/subscriptions?lifecycle=grace')->assertOk()
+            ->assertViewHas('companiesPage', fn ($rows) => $rows->sole()->is($c));
         self::assertTrue(SubscriptionAccessService::hasAccess($c)['allowed']);
         $this->travelTo(Carbon::parse($d['grace_ends_at'])->subSecond());
         self::assertTrue(SubscriptionAccessService::hasAccess($c)['allowed']);
         $this->travelTo(Carbon::parse($d['grace_ends_at']));
         self::assertFalse(SubscriptionAccessService::hasAccess($c)['allowed']);
         self::assertTrue($paid->isExpired());
+        $this->get('/admin/subscriptions?lifecycle=overdue')->assertOk()
+            ->assertViewHas('companiesPage', fn ($rows) => $rows->sole()->is($c));
         $owner = \App\Models\User::create(['name' => 'Synthetic expired owner', 'email' => 'expired-policy@example.invalid', 'password' => bcrypt('Synthetic123!'), 'company_id' => $c->id, 'role' => 'company_admin', 'is_active' => true]);
         $invoice = SubscriptionInvoice::where('payment_proof_id', $proof->id)->sole();
         $receipt = $invoice->payments()->sole();

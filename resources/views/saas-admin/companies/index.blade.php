@@ -1,5 +1,5 @@
 <x-admin-layout>
-@php $canManageCompanyLifecycle = (bool) auth('admin')->user()?->fresh()?->canManageCompanyLifecycle(); @endphp
+@php $directoryAdmin = auth('admin')->user()?->fresh(); $canManageCompanyLifecycle = (bool) $directoryAdmin?->canManageCompanyLifecycle(); @endphp
 <div class="p-4 sm:p-6 max-w-7xl mx-auto tn-company-directory" data-company-directory>
     <div class="flex items-center justify-between mb-6">
         <h1 class="text-2xl font-bold text-white">Companies</h1>
@@ -43,7 +43,7 @@
     @endif
 
     <div class="tn-directory-filters bg-gray-900 border border-gray-800 rounded-xl p-4 mb-6">
-        <form method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <form method="GET" class="grid grid-cols-1 sm:grid-cols-5 gap-3">
             <input type="text" name="search" aria-label="Search companies" value="{{ is_string(request('search')) ? request('search') : '' }}" placeholder="Search name, Company ID, account code, NTN, owner..." class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-4 py-2 focus:ring-2 focus:ring-indigo-500">
             <select name="product_type" aria-label="Company product type" class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-4 py-2 focus:ring-2 focus:ring-indigo-500">
                 <option value="">All Types</option>
@@ -52,7 +52,8 @@
                 <option value="fbrpos" {{ request('product_type') === 'fbrpos' ? 'selected' : '' }}>TaxNest FBR POS</option>
                 <option value="{{ \App\Support\NestErps::PRODUCT_TYPE }}" {{ \App\Support\NestErps::isProductType(request('product_type')) ? 'selected' : '' }}>{{ \App\Support\NestErps::LABEL }}</option>
             </select>
-            <select name="status" aria-label="Company status" class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-4 py-2 focus:ring-2 focus:ring-indigo-500">
+            @include('saas-admin.lifecycle-filter')
+            <select name="status"  aria-label="Company status" class="bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-4 py-2 focus:ring-2 focus:ring-indigo-500">
                 <option value="">All Statuses</option>
                 <option value="pending" {{ request('status') === 'pending' ? 'selected' : '' }}>Pending</option>
                 <option value="approved" {{ request('status') === 'approved' ? 'selected' : '' }}>Approved</option>
@@ -85,6 +86,7 @@
                     <tr class="hover:bg-gray-800/50">
                         <td class="px-4 py-3">
                             <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="text-white font-medium hover:text-indigo-400 transition">{{ $company->name }}</a>
+                            @include('saas-admin.lifecycle-dates', ['term' => $company->activeSubscription])
                             @if($company->product_company_id ?? null)
                                 <span class="block font-mono text-xs text-gray-300" aria-label="Company ID {{ $company->product_company_id }}">{{ $company->product_company_id }}</span>
                             @endif
@@ -133,7 +135,7 @@
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}#company-access-actions" class="px-2 py-1 bg-emerald-600/20 text-emerald-400 text-xs rounded hover:bg-emerald-600/40 transition">Activate</a>
                                 @endif
                                 @endif
-                                @if(auth('admin')->user()?->fresh()?->isSuperAdmin())
+                                @if($directoryAdmin?->isSuperAdmin())
                                 <a href="{{ route('saas.admin.device-proofs.index', $company->id) }}" class="px-2 py-1 bg-indigo-600/20 text-indigo-400 text-xs rounded">Device evidence</a>
                                 @endif
                                 <a href="{{ route('saas.admin.companies.show', $company->id) }}" class="px-2 py-1 bg-indigo-600/20 text-indigo-400 text-xs rounded hover:bg-indigo-600/40 transition">View</a>

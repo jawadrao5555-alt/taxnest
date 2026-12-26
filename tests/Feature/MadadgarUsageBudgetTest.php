@@ -1,6 +1,6 @@
 <?php
 namespace Tests\Feature;
-use App\Models\{Company,User,AdminUser,SystemSetting};
+use App\Models\{Company,User,AdminUser,SystemSetting,FeatureSuggestion};
 use App\Services\{MadadgarUsage,MadadgarService};
 use App\Http\Controllers\MadadgarUsageController;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -12,6 +12,32 @@ class MadadgarUsageBudgetTest extends TestCase {
  private Company $company;
  protected function setUp():void{parent::setUp();Http::preventStrayRequests();$this->company=Company::create(['name'=>'Synthetic AI company','ntn'=>'AI-TEST','product_type'=>'pos','status'=>'approved']);}
  private function policy(?string $budget='0.001000',?string $input='1.000000',?string $output='1.000000'):void{DB::table('madadgar_budget_policies')->insert(['company_id'=>$this->company->id,'model'=>MadadgarUsage::MODEL,'currency'=>'USD','input_per_million'=>$input,'output_per_million'=>$output,'monthly_budget'=>$budget,'configured_by'=>1,'created_at'=>now(),'updated_at'=>now()]);}
+ public function test_usage_and_confirmed_escalations_share_utc_boundaries_and_display_times(): void
+ {
+     $admin = AdminUser::create(['name'=>'Synthetic admin','email'=>'utc@example.test','password'=>'synthetic','role'=>'super_admin']);
+     $ids = [];
+     foreach (['2026-11-01 04:59:59', '2026-11-01 05:00:00', '2026-12-01 04:59:59', '2026-12-01 05:00:00'] as $local) {
+         $this->travelTo(\Carbon\Carbon::parse($local, 'Asia/Karachi'));
+         MadadgarUsage::local($this->company, 'local', 3);
+         $ids[] = FeatureSuggestion::create(['company_id'=>$this->company->id, 'user_id'=>1001, 'product'=>'pos',
+             'source'=>'madadgar', 'title'=>'Private synthetic question', 'status'=>'pending'])->id;
+     }
+     $this->travelBack();
+     $other = Company::create(['name'=>'Other', 'ntn'=>'AI-OTHER', 'product_type'=>'pos']);
+     foreach ([[$other->id, 'madadgar'], [$this->company->id, 'user']] as [$companyId, $source]) {
+         $this->travelTo(\Carbon\Carbon::parse('2026-11-15 12:00:00', 'Asia/Karachi'));
+         FeatureSuggestion::create(['company_id'=>$companyId, 'user_id'=>1002, 'product'=>'pos',
+             'source'=>$source, 'title'=>'Excluded', 'status'=>'pending']);
+     }
+     $this->travelBack();
+     $page = $this->actingAs($admin, 'admin')->get('/admin/companies/'.$this->company->id.'/ai-usage?month=2026-11')->assertOk();
+     $this->assertSame([$ids[2], $ids[1]], $page->viewData('escalations')->pluck('id')->all());
+     $this->assertCount(2, $page->viewData('events'));
+     $page->assertSee('<td>2026-11-01 00:00:00</td>', false)->assertSee('<td>2026-11-30 23:59:59</td>', false)
+         ->assertSeeText('Ref #'.$ids[2].' · pending · 2026-11-30 23:59:59 (updated 2026-11-30 23:59:59)')
+         ->assertDontSee('Private synthetic question')->assertDontSee('2026-12-01 04:59:59');
+     Http::assertNothingSent();
+ }
  public function test_admin_usage_uses_local_assets_and_targetable_operational_content():void {
   $this->withoutVite();
   $admin=AdminUser::create(['name'=>'Synthetic admin','email'=>'usage-layout@example.test','password'=>'synthetic','role'=>'super_admin']);

@@ -127,7 +127,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['sandbox_token', 'production_token', 'fbr_pos_token', 'fbr_access_code', 'developer_code', 'developer_email', 'workspace_id']);
+        $exceptions->dontFlash(['api_key', 'sandbox_token', 'production_token', 'fbr_pos_token', 'fbr_access_code', 'developer_code', 'developer_email', 'workspace_id']);
         // ── DB unreachable (shared-host MySQL blips) → friendly fail-fast page ──
         // ONLY connection failures are intercepted (DatabaseDown gate); every
         // ordinary query error returns null here and keeps default handling.

@@ -15,7 +15,7 @@ use Illuminate\Support\Collection;
  */
 final class OwnerApprovalPickupStatus
 {
-    public const WAITING_STATUSES = ['approved', 'dispatching'];
+    public const WAITING_STATUSES = ['approved', 'v2_retry', 'v2_dispatching'];
 
     public static function delayWarnMinutes(): int
     {
@@ -31,6 +31,7 @@ final class OwnerApprovalPickupStatus
         $waiting = Collection::make($requests)
             ->filter(fn ($row) => $row instanceof OwnerDeploymentApprovalRequest
                 && in_array($row->status, self::WAITING_STATUSES, true)
+                && !self::requiresReconciliation($row)
                 && $row->isUnexpired());
         $delayed = $last === null || ($age !== null && $age >= self::delayWarnMinutes());
         $recoveryNeeded = $delayed && $waiting->isNotEmpty();
@@ -57,6 +58,13 @@ final class OwnerApprovalPickupStatus
         ];
     }
 
+    private static function requiresReconciliation(OwnerDeploymentApprovalRequest $row): bool
+    {
+        return $row->status === 'dispatching'
+            || ($row->status === 'approved' && ($row->dispatch_protocol === 'v1'
+                || ($row->merge_sha !== null && $row->owner_recovery_sha !== $row->merge_sha)));
+    }
+
     public static function forRequest(OwnerDeploymentApprovalRequest $row, array $poller): array
     {
         $status = strtolower((string) $row->status);
@@ -64,20 +72,28 @@ final class OwnerApprovalPickupStatus
             && $row->dispatch_lease_expires_at->isPast();
         $recoveryNeeded = (bool) ($poller['recovery_needed'] ?? false);
 
+        if (self::requiresReconciliation($row)) {
+            return [
+                'label' => 'Reconciliation required',
+                'tone' => 'amber',
+                'message' => 'This approval cannot enter the current queue. Check existing runs and callbacks before a fresh decision.',
+            ];
+        }
+
         return match ($status) {
             'pending' => [
                 'label' => 'Password approval needed',
                 'tone' => 'amber',
                 'message' => 'Enter your current admin password once. Do not start any GitHub workflow yourself.',
             ],
-            'approved' => [
+            'approved', 'v2_retry' => [
                 'label' => $recoveryNeeded ? 'Pickup delayed' : 'Queued for automatic pickup',
                 'tone' => $recoveryNeeded ? 'amber' : 'cyan',
                 'message' => $recoveryNeeded
                     ? 'The poller heartbeat is stale. Do not approve again. Use GitHub Actions → Approval Relay Dispatch → Run workflow.'
                     : 'Waiting for the next GitHub scheduled Approval Relay. Do not approve again.',
             ],
-            'dispatching' => [
+            'v2_dispatching' => [
                 'label' => $leaseExpired ? 'Stale lease — next poller will retry' : 'Relay leased',
                 'tone' => $leaseExpired || $recoveryNeeded ? 'amber' : 'cyan',
                 'message' => $leaseExpired
@@ -103,7 +119,7 @@ final class OwnerApprovalPickupStatus
                 'label' => 'Failed',
                 'tone' => 'rose',
                 'message' => $row->isUnexpired()
-                    ? 'See the failure summary. A recoverable request returns to approved for the next poller. Do not invent a second approval unless this request expired.'
+                    ? 'Check the failure summary and reconcile the current run before a fresh decision. For a merged tip use Release History.'
                     : 'This approval expired. A fresh TaxNest Admin approval is required for the same PR and current HEAD SHA.',
             ],
             default => [

@@ -411,7 +411,7 @@ class MISController extends Controller
             $snapshot = hash('sha256', json_encode([$scope, $totals], JSON_THROW_ON_ERROR));
             if ($continued) {
                 abort_unless(hash_equals($snapshot, $request->query('snapshot')), 409,
-                    'Invoice scope or totals changed. Restart the monthly report.');
+                    'Invoice scope or totals changed. Restart the PDF only if the printed month is still current. Otherwise use Full invoice CSV for the printed month with the same company, status and detail order. The CSV reads current records.');
             }
             if ($view === 'partywise' && $totals->invoices > $limit) {
                 $query->orderByRaw("COALESCE(buyer_name, '') ASC");

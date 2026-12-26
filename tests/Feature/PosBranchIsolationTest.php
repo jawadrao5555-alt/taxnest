@@ -1336,6 +1336,71 @@ class PosBranchIsolationTest extends TestCase
         $this->assertSame(770.0, (float) $screen['stats']['sum'], '550 + 220 legacy — never Main Shop 1100');
     }
 
+    public function test_archive_filtered_export_includes_every_page_within_viewer_scope(): void
+    {
+        [$companyId, $mainId, $cityId] = $this->seedTwoBranchPortalShop();
+        $viewer = $this->makeUser($companyId, [
+            'role' => 'employee', 'pos_role' => 'archive_viewer', 'default_branch_id' => $cityId,
+        ]);
+        $cashier = $this->makeUser($companyId, ['role' => 'employee', 'pos_role' => 'pos_cashier']);
+        $day = PosBusinessDay::current($companyId);
+        $report = DB::table('pos_day_close_reports')->insertGetId([
+            'company_id' => $companyId, 'branch_id' => $cityId,
+            'report_date' => $day, 'report_number' => 'CITY-A',
+        ]);
+        $match = [
+            'customer_name' => 'Buyer 0', 'created_by' => $cashier->id,
+            'archived_by_report_id' => $report, 'business_date' => $day,
+        ];
+        $expected = [];
+        foreach (range(1, 51) as $i) {
+            $number = sprintf('MATCH-%02d', $i);
+            $expected[] = $number;
+            $id = $this->makeArchivedBill($companyId, $number, 10, $cityId);
+            DB::table('pos_transactions')->where('id', $id)->update($match);
+        }
+        // Each distractor fails exactly one predicate, including the branch lock.
+        foreach ([
+            'A-MAIN' => [],
+            'A-CITY' => ['customer_name' => 'Other'],
+            'A-OLD' => ['created_by' => null],
+            'NO-REPORT' => ['archived_by_report_id' => null],
+            'EARLY' => ['business_date' => '2001-01-01'],
+            'LATE' => ['business_date' => '2099-01-01'],
+        ] as $number => $override) {
+            if (!str_starts_with($number, 'A-')) {
+                $this->makeArchivedBill($companyId, $number, 10, $cityId);
+            }
+            DB::table('pos_transactions')->where('company_id', $companyId)
+                ->where('invoice_number', $number)->update($override + $match);
+        }
+
+        $filters = [
+            'q' => '0', 'cashier' => $cashier->id, 'report' => $report,
+            'from' => $day, 'to' => $day, 'page' => 2,
+        ];
+        $this->actingAs($viewer, 'pos')->withSession([BranchContextService::SESSION_KEY => $mainId]);
+        $screen = $this->get(route('pos.archive.index', $filters))->assertOk();
+        $this->assertSame(51, $screen->viewData('bills')->total());
+        $this->assertCount(1, $screen->viewData('bills')->items());
+        $this->assertSame(561.0, (float) $screen->viewData('stats')['sum']);
+        $export = route('pos.archive.export', $filters);
+        $header = route('pos.archive.export');
+        $screen->assertSee('href="'.e($export).'"', false)->assertSee('href="'.e($header).'"', false);
+        $csv = $this->csvRows($this->get($export)->assertOk()->baseResponse);
+        $this->assertSame($expected, $csv['numbers']);
+        $this->assertSame(561.0, $csv['total']);
+
+        $all = $this->csvRows($this->get($header)->assertOk()->baseResponse);
+        $this->assertCount(56, $all['numbers']);
+        $this->assertContains('A-OLD', $all['numbers']);
+        $this->assertNotContains('A-MAIN', $all['numbers']);
+
+        $this->actingAs($cashier, 'pos');
+        $this->get($export)->assertNotFound();
+        $this->get($header)->assertNotFound();
+    }
+
     public function test_archive_csv_export_carries_exactly_what_the_screen_shows(): void
     {
         [$companyId, , $cityId] = $this->seedTwoBranchPortalShop();

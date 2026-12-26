@@ -1836,6 +1836,23 @@ class HealthAuditWorkspaceTest extends TestCase
         }
     }
 
+    public function test_trail_search_keeps_a_single_zero_as_a_filter(): void
+    {
+        foreach (['DESK-A0', 'DESK-B'] as $label) {
+            HealthAuditRecorder::record('access.desk', [
+                'company_id' => $this->companyId(),
+                'actor' => $this->owner,
+                'category' => 'access',
+                'entity_label' => $label,
+            ]);
+        }
+
+        foreach ([$this->owner, $this->auditor] as $reader) {
+            $this->actingAs($reader, 'health')->get('/health/audit/trail?q=0')
+                ->assertOk()->assertSee('DESK-A0')->assertDontSee('DESK-B');
+        }
+    }
+
     public function test_the_trail_search_is_not_an_oracle_for_the_words_of_a_reason(): void
     {
         HealthAuditRecorder::record('billing.charge.reversed', [

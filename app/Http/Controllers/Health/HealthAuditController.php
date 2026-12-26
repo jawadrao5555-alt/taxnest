@@ -381,7 +381,8 @@ class HealthAuditController extends HealthPanelController
         if ($actor = $request->query('actor_user_id')) {
             $query->where('actor_user_id', (int) $actor);
         }
-        if ($search = trim((string) $request->query('q', ''))) {
+        $search = trim((string) $request->query('q', ''));
+        if ($search !== '') {
             // Structured columns only. The free-text reason is never searched:
             // a "does any reason mention X?" box would let a reader who is
             // shown the reason's length guess its words one name at a time.

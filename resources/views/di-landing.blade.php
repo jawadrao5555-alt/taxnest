@@ -7,10 +7,10 @@
     <link rel="icon" type="image/svg+xml" href="/images/brand/taxnest-mark.svg">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <title>FBR Digital Invoicing Software Pakistan | TaxNest</title>
-    <meta name="description" content="Prepare, import, validate and track FBR digital sales tax invoices in Pakistan. Review FBR references, test with Sandbox and submit through your configured integration.">
+    <meta name="description" content="Compare FBR digital invoicing prices in Pakistan. See how to import sales from Excel, connect an ERP on an API-enabled plan and review drafts before submission.">
     @include('partials.meta-og', [
         'ogTitle'       => 'FBR Digital Invoicing Software Pakistan | TaxNest',
-        'ogDescription' => 'Prepare, import and validate FBR digital invoices, test with Sandbox and track acknowledgements through your configured integration.',
+        'ogDescription' => 'Compare TaxNest Digital Invoice plans, see a sample Excel import and learn how to create drafts through the API on eligible plans.',
         'ogUrl'         => 'https://taxnest.pk/digital-invoice',
     ])
     <link rel="canonical" href="https://taxnest.pk/digital-invoice">
@@ -179,7 +179,7 @@
         "name": "TaxNest Digital Invoice",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Web",
-        "description": "FBR-compliant digital invoicing platform for Pakistani businesses — submit, track, and manage sales tax invoices with automated HS code assistance and sandbox testing.",
+        "description": "Prepare and track FBR digital invoices in Pakistan. Import sales from Excel, create drafts via the API on eligible plans and test invoices in Sandbox.",
         "url": "https://taxnest.pk/digital-invoice",
         "publisher": {
             "@@type": "Organization",
@@ -199,7 +199,7 @@
                 "name": "Can I test invoices before sending them to FBR?",
                 "acceptedAnswer": {
                     "@@type": "Answer",
-                    "text": "Yes. Every invoice is validated against FBR's rules before submission, and a sandbox environment lets you verify the full payload safely before anything touches production."
+                    "text": "Yes. Use Sandbox to test a sample invoice. Review the response and correct any errors before submitting a live invoice through your configured connection."
                 }
             },
             {
@@ -215,7 +215,7 @@
                 "name": "I don't know my HS codes. Does the system help?",
                 "acceptedAnswer": {
                     "@@type": "Answer",
-                    "text": "Yes. As you type an item, the HS intelligence engine suggests matching codes and checks them against the correct tax schedule — for your review before submission. Your company remains responsible for the selected classification and rate."
+                    "text": "Yes. Search for a suggested HS code and review the references for the item. Confirm the classification and rate for your sale before submitting the invoice."
                 }
             },
             {
@@ -223,7 +223,7 @@
                 "name": "Can I import invoices in bulk instead of typing them one by one?",
                 "acceptedAnswer": {
                     "@@type": "Answer",
-                    "text": "Yes. Upload an Excel sheet and TaxNest converts the rows into draft invoices in one batch, each validated against FBR rules before submission. You can also paste rough invoice text and let the AI parser extract buyer, items, and amounts into a structured draft."
+                    "text": "Yes. Upload the Excel template or map the columns in your sales export. Check the preview, correct any errors and import valid rows as drafts. Submitting to FBR is a separate step."
                 }
             },
             {
@@ -312,7 +312,7 @@
                 </button>
                 <div class="text-center pt-2">
                     <p class="text-sm text-white/50">
-                        No account? <a href="/register" class="font-semibold text-[#2EA0B3] hover:text-white transition">Start 3-Day Trial</a>
+                        No account? <a href="/register" class="font-semibold text-[#2EA0B3] hover:text-white transition">Create an account</a>
                     </p>
                 </div>
             </form>
@@ -336,7 +336,7 @@
                 </div>
                 <div class="flex items-center space-x-4">
                     <button @click="showLoginModal = true" class="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors px-3 py-2 hidden sm:inline-block">Log In</button>
-                    <a href="/register" class="btn-solid btn-dark hidden sm:inline-flex">Start Free Trial</a>
+                    <a href="/register" class="btn-solid btn-dark hidden sm:inline-flex">Sign up</a>
                     <button @click="mobileOpen = !mobileOpen" class="md:hidden p-2 text-gray-800" aria-label="Menu">
                         <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
                     </button>
@@ -363,13 +363,17 @@
                     FBR digital invoicing <br>for Pakistani businesses.
                 </h1>
                 <p class="text-lg text-gray-600 mb-10 leading-relaxed max-w-2xl mx-auto">
-                    Create a draft, search FBR tax references and review each line before submission. Test buyer scenarios in Sandbox and follow the saved status of your invoice.
+                    Import sales from Excel or connect your ERP through the API on an eligible plan. Review invoice lines, test in Sandbox and track each submission.
                 </p>
                 <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
                     <a href="/register" class="w-full sm:w-auto px-8 py-3.5 btn-solid btn-dark text-base shadow-lg">
-                        Open the Ledger
+                        Create an account
                     </a>
-                    <a href="#how-it-works" class="text-sm font-medium text-gray-600 hover:text-gray-900 transition underline underline-offset-4">Read the details</a>
+                    <a href="#pricing" class="text-sm font-medium text-gray-600 hover:text-gray-900 transition underline underline-offset-4">Compare Digital Invoice pricing</a>
+                </div>
+                <div class="mt-5 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm font-medium text-[#0A4D5C]">
+                    <a href="#excel-import" class="underline underline-offset-4">Excel import example</a>
+                    <a href="#invoice-api" class="underline underline-offset-4">API integration guide</a>
                 </div>
             </div>
 
@@ -382,7 +386,7 @@
                     <div class="flex flex-col sm:flex-row justify-between items-start mb-8 gap-6 border-b border-gray-100 pb-8">
                         <div>
                             <h2 class="text-2xl font-serif font-bold text-[#052730] mb-1">SALES TAX INVOICE</h2>
-                            <p class="text-sm text-gray-500">Duplicate (For FBR Records)</p>
+                            <p class="text-sm text-gray-500">Sample invoice</p>
                             
                             <div class="mt-4">
                                 <p class="text-sm font-bold">Bismillah Kiryana & Traders</p>
@@ -462,7 +466,7 @@
                 <!-- Verified Badge floating on artifact -->
                 <div class="absolute -right-4 -bottom-4 bg-[#052730] text-white px-4 py-2 rounded shadow-xl text-xs flex items-center gap-2 border border-[#0A4D5C]">
                     <svg class="w-4 h-4 text-[#2EA0B3]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                    Accepted by FBR
+                    Example only
                 </div>
             </div>
             
@@ -474,14 +478,14 @@
         <div class="max-w-[1200px] mx-auto px-4 py-16 sm:px-6 lg:px-8">
             <div class="grid grid-cols-1 md:grid-cols-3 gap-12 text-center md:text-left divide-y md:divide-y-0 md:divide-x divide-gray-100">
                 <div class="reveal-on-scroll">
-                    <p class="text-[3.5rem] font-serif font-bold text-[#0A4D5C] leading-none mb-2">100%</p>
-                    <p class="text-sm font-semibold text-gray-900 uppercase tracking-widest mb-1">Payloads Validated</p>
+                    <p class="text-[3.5rem] font-serif font-bold text-[#0A4D5C] leading-none mb-2">Check</p>
+                    <p class="text-sm font-semibold text-gray-900 uppercase tracking-widest mb-1">Invoice references</p>
                     <p class="text-sm text-gray-500">Enable reference checking on a line to verify its FBR references before submission.</p>
                 </div>
                 <div class="reveal-on-scroll md:pl-12" style="transition-delay: 100ms;">
                     <p class="text-[3.5rem] font-serif font-bold text-[#0A4D5C] leading-none mb-2">3-Step</p>
                     <p class="text-sm font-semibold text-gray-900 uppercase tracking-widest mb-1">Invoice Lifecycle</p>
-                    <p class="text-sm text-gray-500">Draft, verify, locked — a simple flow your staff learns in one afternoon.</p>
+                    <p class="text-sm text-gray-500">Review the draft, submit it when ready and check the saved response.</p>
                 </div>
                 <div class="reveal-on-scroll md:pl-12" style="transition-delay: 200ms;">
                     <p class="text-[3.5rem] font-serif font-bold text-[#0A4D5C] leading-none mb-2">Daily</p>
@@ -496,9 +500,9 @@
     <section id="pricing" class="py-24 bg-[var(--paper)] border-b border-gray-200">
         <div class="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8">
             <div class="text-center mb-16 reveal-on-scroll">
-                <h2 class="text-sm font-bold tracking-widest uppercase text-gray-500 mb-4">Investment</h2>
-                <h3 class="text-3xl sm:text-4xl font-serif text-[#052730] mb-6">Simple, predictable pricing.</h3>
-                <p class="text-lg text-gray-600 max-w-2xl mx-auto font-light">Choose an available billing period at its configured total. All plans include a 3-day free trial.</p>
+                <h2 class="text-sm font-bold tracking-widest uppercase text-gray-500 mb-4">Digital Invoice pricing</h2>
+                <h3 class="text-3xl sm:text-4xl font-serif text-[#052730] mb-6">Which plan fits your monthly invoice volume?</h3>
+                <p class="text-lg text-gray-600 max-w-2xl mx-auto font-light">Check the monthly invoice allowance, user accounts and branches. If you use an ERP, look for Public API access. Choose a billing period by its total price in PKR.</p>
             </div>
 
             @php
@@ -540,6 +544,8 @@
                         </div></div>
                     @endforeach
                 </section>
+                @else
+                    <p class="text-center"><a href="/contact" class="font-medium text-[#0A4D5C] underline underline-offset-4">Contact TaxNest for current plans and pricing</a></p>
                 @endif
             </div>
         </div>
@@ -549,8 +555,8 @@
     <section id="how-it-works" class="py-24 bg-[var(--paper)] border-b border-gray-200">
         <div class="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-8">
             <div class="mb-16 reveal-on-scroll">
-                <h2 class="text-sm font-bold tracking-widest uppercase text-gray-500 mb-4">The Process</h2>
-                <h3 class="text-3xl sm:text-4xl font-serif text-[#052730] mb-6">Designed for Pakistani business realities.</h3>
+                <h2 class="text-sm font-bold tracking-widest uppercase text-gray-500 mb-4">FBR digital invoice workflow</h2>
+                <h3 class="text-3xl sm:text-4xl font-serif text-[#052730] mb-6">From a sales record to a reviewed invoice</h3>
                 <p class="text-lg text-gray-600 font-light max-w-2xl">We abandoned generic layouts to build tools that actually understand load shedding, complex rate lists, and strict compliance schedules.</p>
             </div>
 
@@ -562,7 +568,7 @@
                     </div>
                     <div>
                         <h4 class="text-2xl font-serif text-[#052730] mb-3">Pre-Flight Validation</h4>
-                        <p class="text-gray-600 leading-relaxed mb-4">Nothing causes more anxiety than a rejected submission. Our engine reviews your invoice against exact tax-schedule rules before hitting the PRAL API. It flags missing NTNs, invalid ST rates, and calculation mismatches while they are still just drafts.</p>
+                        <p class="text-gray-600 leading-relaxed mb-4">Review the buyer details, item codes and tax amounts in your draft. Correct highlighted fields before submission and check the saved response for the result.</p>
                     </div>
                 </div>
 
@@ -588,20 +594,39 @@
                     </div>
                     <div>
                         <h4 class="text-2xl font-serif text-[#052730] mb-3">Sandbox to Production</h4>
-                        <p class="text-gray-600 leading-relaxed mb-4">Train your accounting staff without risking formal FBR penalties. TaxNest provides a complete Sandbox mode where you can test workflows and verify PDF outputs, then switch to Production with a single click when ready.</p>
+                        <p class="text-gray-600 leading-relaxed mb-4">Use sample invoices to practise in Sandbox. Before sending live invoices, confirm your production connection and check the selected environment.</p>
                     </div>
                 </div>
 
                 <div class="w-full h-px bg-gray-200"></div>
 
                 <!-- Point 04 -->
-                <div class="flex flex-col md:flex-row gap-8 reveal-on-scroll items-start">
+                <div id="excel-import" class="scroll-mt-24 flex flex-col md:flex-row gap-8 reveal-on-scroll items-start">
                     <div class="w-16 flex-shrink-0 pt-1">
                         <span class="font-serif text-4xl text-[#0A4D5C] opacity-30 font-bold">04</span>
                     </div>
-                    <div>
+                    <div class="min-w-0 w-full">
                         <h4 class="text-2xl font-serif text-[#052730] mb-3">Bulk Excel Import</h4>
-                        <p class="text-gray-600 leading-relaxed mb-4">Already keeping your sales in spreadsheets? Upload an Excel file and TaxNest turns entire batches of rows into draft invoices in one go — each row mapped, validated against FBR rules, and queued for review. Rows that fail get AI-suggested fixes you can apply in one click, subject to your plan's AI allowance. No more retyping hundreds of invoices by hand at month end.</p>
+                        <p class="text-gray-600 leading-relaxed mb-4 break-words">Use the Excel template or map the columns in your sales export. Enter one item per row. For this example, use the same buyer, invoice date, branch and document type on both rows. Repeat the same <code>source_invoice_number</code> (for example, INV-104) on each line of this sale. Use a different number for the next sale.</p>
+                        <figure class="rounded-lg border border-gray-200 bg-white p-4 mb-4">
+                            <figcaption class="font-semibold text-[#052730] mb-3">One sale, two lines in Excel</figcaption>
+                            <table class="w-full text-left text-sm text-gray-700">
+                                <thead class="font-mono text-xs text-[#0A4D5C]">
+                                    <tr>
+                                        <th scope="col" class="py-2">description</th>
+                                        <th scope="col" class="py-2 text-right">quantity</th>
+                                        <th scope="col" class="py-2 text-right">price</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="border-t border-gray-200"><td class="py-2">Notebook</td><td class="text-right">4</td><td class="text-right">250</td></tr>
+                                    <tr class="border-t border-gray-200"><td class="py-2">Pen</td><td class="text-right">10</td><td class="text-right">50</td></tr>
+                                </tbody>
+                            </table>
+                            <p class="mt-3 text-sm text-gray-600">The two lines total PKR 1,500 before tax and discounts. This example shows three columns from the full template. Use <code>price</code> for the unit price and <code>tax</code> for the whole line’s tax in PKR. Include the buyer details and each item’s <code>hs_code</code>.</p>
+                        </figure>
+                        <p class="text-gray-600 leading-relaxed mb-4">If the preview flags a missing HS code for the pen, correct that row and preview again. Check both items and totals in the imported draft before submitting it to FBR.</p>
+                        <a href="#pricing" class="text-sm font-semibold text-[#0A4D5C] underline underline-offset-4">Compare monthly invoice limits and prices</a>
                     </div>
                 </div>
 
@@ -647,13 +672,19 @@
                 <div class="w-full h-px bg-gray-200"></div>
 
                 <!-- Point 08 -->
-                <div class="flex flex-col md:flex-row gap-8 reveal-on-scroll items-start">
+                <div id="invoice-api" class="scroll-mt-24 flex flex-col md:flex-row gap-8 reveal-on-scroll items-start">
                     <div class="w-16 flex-shrink-0 pt-1">
                         <span class="font-serif text-4xl text-[#0A4D5C] opacity-30 font-bold">08</span>
                     </div>
-                    <div>
-                        <h4 class="text-2xl font-serif text-[#052730] mb-3">Consultant Console &amp; API</h4>
-                        <p class="text-gray-600 leading-relaxed mb-4">Tax consultants get a dedicated console: link client companies, watch each one's filing health from a single dashboard, and earn referral commissions on clients you bring in. Building your own software? Kaarobar and Unlimited include a REST API to push invoices into TaxNest programmatically with a secure API key.</p>
+                    <div class="min-w-0">
+                        <h4 class="text-2xl font-serif text-[#052730] mb-3">Connect your ERP to the TaxNest Digital Invoice API</h4>
+                        <p class="text-gray-600 leading-relaxed mb-4">Choose a plan that includes <a href="#pricing" class="font-medium text-[#0A4D5C] underline underline-offset-4">Public API access</a>. Your developer can use the API documentation in your company account and keep the company API key on your server.</p>
+                        <ol class="list-decimal pl-5 space-y-3 text-gray-600 leading-relaxed break-words">
+                            <li>Give each invoice a unique <code>client_reference</code> from your ERP.</li>
+                            <li>To create a draft for review, include <code>"mode": "draft"</code> in the request to <code>POST /api/di/v1/invoices</code>. <strong>If you omit the mode, TaxNest attempts to submit the invoice to FBR.</strong></li>
+                            <li>After a timeout, check <code>GET /api/di/v1/invoices/status</code> with the same <code>client_reference</code> before retrying. Keep the original reference on any retry.</li>
+                        </ol>
+                        <p class="mt-4 text-gray-600 leading-relaxed">Tax advisers can also review linked companies through the Consultant Console.</p>
                     </div>
                 </div>
             </div>
@@ -689,7 +720,7 @@
                         <span class="font-bold text-gray-900 text-sm uppercase tracking-wide">Can I test invoices before sending them to FBR?</span>
                         <svg aria-hidden="true" class="tn-disclosure-indicator w-5 h-5 transition-transform flex-shrink-0 ml-4" :class="open === 1 ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                     </button>
-                    <div id="di-faq-answer-1" x-show="open === 1" x-collapse class="px-2 pb-6 text-sm text-gray-600 leading-relaxed">Yes. Every invoice is validated against FBR's rules before submission, and a sandbox environment lets you verify the full payload safely before anything touches production.</div>
+                    <div id="di-faq-answer-1" x-show="open === 1" x-collapse class="px-2 pb-6 text-sm text-gray-600 leading-relaxed">Yes. Use Sandbox to test a sample invoice. Review the response and correct any errors before submitting a live invoice through your configured connection.</div>
                 </div>
                 <div class="bg-white">
                     <button type="button" @click="open = (open === 2 ? null : 2)" :aria-expanded="open === 2" aria-controls="di-faq-answer-2" class="tn-public-control w-full flex items-center justify-between py-6 text-left hover:bg-gray-50 px-2 transition-colors">
@@ -703,14 +734,14 @@
                         <span class="font-bold text-gray-900 text-sm uppercase tracking-wide">I don't know my HS codes. Does the system help?</span>
                         <svg aria-hidden="true" class="tn-disclosure-indicator w-5 h-5 transition-transform flex-shrink-0 ml-4" :class="open === 3 ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                     </button>
-                    <div id="di-faq-answer-3" x-show="open === 3" x-collapse class="px-2 pb-6 text-sm text-gray-600 leading-relaxed">Yes. As you type an item, the HS intelligence engine suggests matching codes and checks them against the correct tax schedule — for your review before submission. Your company remains responsible for the selected classification and rate.</div>
+                    <div id="di-faq-answer-3" x-show="open === 3" x-collapse class="px-2 pb-6 text-sm text-gray-600 leading-relaxed">Yes. Search for a suggested HS code and review the references for the item. Confirm the classification and rate for your sale before submitting the invoice.</div>
                 </div>
                 <div class="bg-white">
                     <button type="button" @click="open = (open === 5 ? null : 5)" :aria-expanded="open === 5" aria-controls="di-faq-answer-5" class="tn-public-control w-full flex items-center justify-between py-6 text-left hover:bg-gray-50 px-2 transition-colors">
                         <span class="font-bold text-gray-900 text-sm uppercase tracking-wide">Can I import invoices in bulk instead of typing them one by one?</span>
                         <svg aria-hidden="true" class="tn-disclosure-indicator w-5 h-5 transition-transform flex-shrink-0 ml-4" :class="open === 5 ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                     </button>
-                    <div id="di-faq-answer-5" x-show="open === 5" x-collapse class="px-2 pb-6 text-sm text-gray-600 leading-relaxed">Yes. Upload an Excel sheet and TaxNest converts the rows into draft invoices in one batch, each validated against FBR rules before submission. You can also paste rough invoice text and let the AI parser extract buyer, items, and amounts into a structured draft.</div>
+                    <div id="di-faq-answer-5" x-show="open === 5" x-collapse class="px-2 pb-6 text-sm text-gray-600 leading-relaxed">Yes. Upload the Excel template or map the columns in your sales export. Check the preview, correct any errors and import valid rows as drafts. Submitting to FBR is a separate step.</div>
                 </div>
                 <div class="bg-white">
                     <button type="button" @click="open = (open === 4 ? null : 4)" :aria-expanded="open === 4" aria-controls="di-faq-answer-4" class="tn-public-control w-full flex items-center justify-between py-6 text-left hover:bg-gray-50 px-2 transition-colors">
@@ -729,7 +760,7 @@
             <h2 class="text-4xl font-serif font-bold text-white mb-6">Ready to issue compliant invoices?</h2>
             <p class="text-lg text-white/70 mb-10 max-w-2xl mx-auto font-light">Join the manufacturers and traders trusting TaxNest for their FBR submissions. Create your first formal invoice today.</p>
             <a href="/register" class="btn-solid btn-gold text-[#052730] font-bold text-base px-10 py-4">
-                Start Trial Account
+                Create a Digital Invoice account
             </a>
         </div>
     </section>

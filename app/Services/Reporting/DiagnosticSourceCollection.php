@@ -2,7 +2,6 @@
 
 namespace App\Services\Reporting;
 
-use App\Support\NestErps;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -26,12 +25,12 @@ final class DiagnosticSourceCollection
         if (Schema::hasColumn('companies', 'deleted_at')) {
             $company->whereNull('deleted_at');
         }
-        $company = $company->first(['id', 'product_type']);
-        [$product, $table, $stamp] = DiagnosticSourceEvidence::SOURCES[$source];
+        $company = $company->first(DiagnosticSourceEvidence::companyColumns());
+        [, $table, $stamp] = DiagnosticSourceEvidence::SOURCES[$source];
         $fixed = DiagnosticSourceEvidence::SOURCES[$source][3] ?? [];
         $unavailableReason = DiagnosticSourceEvidence::SOURCES[$source][4] ?? null;
         $safeColumns = DiagnosticSourceEvidence::SOURCES[$source][5] ?? [];
-        if (! $company || NestErps::canonicalProductType($company->product_type) !== $product) {
+        if (! $company || ! DiagnosticSourceEvidence::appliesTo($company, $source)) {
             throw new \InvalidArgumentException('Source does not apply to company.');
         }
         $identity = ['company_id' => $companyId, 'source' => $source, 'business_date' => $day, 'run_id' => $run];
@@ -109,10 +108,7 @@ final class DiagnosticSourceCollection
                 'registry_version', 'collected_at', 'status', 'retained_rows', 'first_source_at', 'last_source_at'])) {
                 return ['status' => 'COLLECTION_READ_FAILED', 'complete_collection_proven' => false];
             }
-            $coverage = $this->dailyCoverage($companyId, $source, $from, $to);
-            $r = DB::table('diagnostic_source_observations')->where('company_id', $companyId)->where('source', $source)
-                ->whereBetween('business_date', [$from, $to])->orderByDesc('collected_at')->orderByDesc('id')
-                ->first(['business_date', 'registry_version', 'collected_at', 'status', 'retained_rows', 'first_source_at', 'last_source_at']);
+            [$r, $coverage] = $this->receiptSnapshot($companyId, $source, $from, $to);
             if (! $r) {
                 return ['status' => 'NOT_OBSERVED', 'complete_collection_proven' => false, 'daily_coverage' => $coverage];
             }
@@ -128,7 +124,7 @@ final class DiagnosticSourceCollection
     }
 
     /** Latest receipt per date, never a claim that original events were all collected. */
-    private function dailyCoverage(int $companyId, string $source, string $from, string $to): array
+    private function receiptSnapshot(int $companyId, string $source, string $from, string $to): array
     {
         $start = Carbon::createFromFormat('!Y-m-d', $from);
         $end = Carbon::createFromFormat('!Y-m-d', $to);
@@ -136,13 +132,26 @@ final class DiagnosticSourceCollection
             || $start->gt($end) || $start->diffInDays($end) > 6) {
             throw new \InvalidArgumentException('At most seven calendar dates are supported.');
         }
-        $latestIds = DB::table('diagnostic_source_observations')
+        // Read both views in one statement so a concurrent capture cannot split the result.
+        $rows = DB::table('diagnostic_source_observations as receipt')
             ->where('company_id', $companyId)->where('source', $source)
             ->whereBetween('business_date', [$from, $to])
-            ->selectRaw('MAX(id)')->groupBy('business_date');
-        $rows = DB::table('diagnostic_source_observations')->whereIn('id', $latestIds)
-            ->get(['business_date', 'registry_version', 'collected_at', 'status', 'retained_rows'])
+            ->where('receipt.id', '=', function ($query) {
+                $query->select('candidate.id')->from('diagnostic_source_observations as candidate')
+                    ->whereColumn('candidate.company_id', 'receipt.company_id')
+                    ->whereColumn('candidate.source', 'receipt.source')
+                    ->whereColumn('candidate.business_date', 'receipt.business_date')
+                    ->orderByDesc('candidate.collected_at')->orderByDesc('candidate.id')->limit(1);
+            })
+            ->orderByDesc('collected_at')->orderByDesc('id')
+            ->get(['business_date', 'registry_version', 'collected_at', 'status', 'retained_rows', 'first_source_at', 'last_source_at'])
             ->keyBy('business_date');
+        foreach ($rows as $receipt) {
+            if ((int) $receipt->registry_version !== DiagnosticSourceEvidence::REGISTRY_VERSION) {
+                $receipt->status = 'INCOMPATIBLE_REGISTRY';
+                $receipt->retained_rows = $receipt->first_source_at = $receipt->last_source_at = null;
+            }
+        }
         $days = [];
         $measured = [];
         $missing = [];
@@ -150,8 +159,7 @@ final class DiagnosticSourceCollection
         for ($day = $start->copy(); $day->lte($end); $day->addDay()) {
             $date = $day->format('Y-m-d');
             $row = $rows->get($date);
-            $status = $row ? ((int) $row->registry_version === DiagnosticSourceEvidence::REGISTRY_VERSION
-                ? $row->status : 'INCOMPATIBLE_REGISTRY') : 'NOT_OBSERVED';
+            $status = $row?->status ?? 'NOT_OBSERVED';
             $days[] = ['business_date' => $date, 'status' => $status,
                 'registry_version' => $row ? (int) $row->registry_version : null,
                 'collected_at' => $row?->collected_at,
@@ -165,9 +173,11 @@ final class DiagnosticSourceCollection
             }
         }
 
-        return ['version' => 1, 'days' => $days, 'measured_dates' => $measured,
+        $coverage = ['version' => 1, 'days' => $days, 'measured_dates' => $measured,
             'missing_dates' => $missing, 'unavailable_or_failed_dates' => $failed,
             'all_dates_measured' => count($measured) === count($days),
             'complete_collection_proven' => false];
+
+        return [$rows->first(), $coverage];
     }
 }

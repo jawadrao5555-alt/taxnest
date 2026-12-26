@@ -6422,7 +6422,9 @@ class FbrPosController extends Controller
         $company = Company::find($companyId);
 
         [$from, $to] = $this->resolveFbrReportRange($request);
-        $analytics = $this->buildFbrReportRangeAnalytics($companyId, $from, $to, Auth::guard('fbrpos')->user());
+        $user = Auth::guard('fbrpos')->user();
+        $branchScope = $this->fbrReportBranchScope($request, $user);
+        $analytics = $this->buildFbrReportRangeAnalytics($companyId, $from, $to, $user, $branchScope);
 
         return $this->renderReportPdf(
             'fbr-pos.reports-analytics-pdf',

@@ -39,6 +39,14 @@ class AdminSubscriptionController extends Controller
             }
         }
 
+        $search = trim($request->string('search')->toString());
+        if ($search !== '') {
+            $like = \App\Helpers\DbCompat::like();
+            $query->where(fn ($q) => $q->where('name', $like, "%{$search}%")
+                ->orWhere('ntn', $like, "%{$search}%")->orWhere('owner_name', $like, "%{$search}%")
+                ->orWhere(fn ($companies) => \App\Services\CompanyProductId::matching($companies, $search)));
+        }
+        \App\Services\CompanyLifecycleFilter::apply($query, $request->query('lifecycle'));
         $companiesPage = $query
             ->addSelect(['latest_subscription_id' => Subscription::select('id')
                 ->whereColumn('company_id', 'companies.id')->orderByDesc('id')->limit(1)])

@@ -7,10 +7,11 @@ HTML / non-object payloads fail closed.
 from __future__ import annotations
 
 import json
+import re
 import sys
 
 
-def rows_from_body(raw: str) -> list[tuple[str, str, str]]:
+def rows_from_body(raw: str) -> list[tuple[str, str, str, str]]:
     text = (raw or "").strip()
     if text == "":
         return []
@@ -29,7 +30,7 @@ def rows_from_body(raw: str) -> list[tuple[str, str, str]]:
     else:
         raise ValueError("relay body must be a JSON object or list")
 
-    out: list[tuple[str, str, str]] = []
+    out: list[tuple[str, str, str, str]] = []
     for item in claims:
         if not isinstance(item, dict):
             raise ValueError("each claim must be an object")
@@ -38,7 +39,12 @@ def rows_from_body(raw: str) -> list[tuple[str, str, str]]:
         sha = str(item.get("expected_head_sha") or "").strip()
         if not request:
             continue
-        out.append((request, pull, sha))
+        lease = item.get("dispatch_lease_id")
+        if not (isinstance(lease, str) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", lease)
+                and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", request)
+                and re.fullmatch(r"[1-9][0-9]*", pull) and re.fullmatch(r"[0-9a-f]{40}", sha)):
+            raise ValueError("invalid dispatch binding")
+        out.append((request, pull, sha, lease))
     return out
 
 
@@ -49,12 +55,9 @@ def main(argv: list[str]) -> int:
         rows = rows_from_body(raw)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
-        snippet = (raw or "").strip()[:180]
-        if snippet:
-            print("body_prefix:", snippet.replace("\n", " "), file=sys.stderr)
         return 1
-    for request, pull, sha in rows:
-        print(f"{request}\t{pull}\t{sha}")
+    for request, pull, sha, lease in rows:
+        print(f"{request}\t{pull}\t{sha}\t{lease}")
     return 0
 
 

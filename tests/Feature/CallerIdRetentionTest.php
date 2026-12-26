@@ -17,8 +17,40 @@ final class CallerIdRetentionTest extends TestCase
     private const EVENTS = 'pos_caller_events';
     private const DIAL = 'pos_caller_dial_requests';
 
+    public function test_deployment_alone_cannot_prune_even_if_invoked_directly(): void
+    {
+        $company = Company::create(['name' => 'Synthetic opt-in', 'product_type' => 'pos', 'ntn' => 'FAKE-OFF']);
+        $old = now()->subDays(4);
+        DB::table(self::EVENTS)->insert(['company_id' => $company->id, 'created_at' => $old, 'ring_at' => $old]);
+        $this->insertCallback($company->id, ['created_at' => $old, 'expires_at' => $old]);
+        $event = collect(app(Schedule::class)->events())->sole(
+            fn ($event) => str_contains($event->command ?? '', 'caller-id:prune')
+        );
+        $passes = $event->filtersPass(app());
+        if ($passes) {
+            $this->artisan('caller-id:prune')->assertSuccessful();
+        }
+        $this->assertDatabaseCount(self::EVENTS, 1);
+        $this->assertDatabaseCount(self::DIAL, 1);
+        $this->assertFalse($passes);
+        $this->assertFalse(config('features.enable_caller_id_pruning'));
+        foreach ([false, null, 'false', 'yes', 1] as $value) {
+            config(['features.enable_caller_id_pruning' => $value]);
+            $this->assertFalse($event->filtersPass(app()));
+            $this->artisan('caller-id:prune')->expectsOutput('Caller ID pruning disabled.')->assertSuccessful();
+            $this->assertDatabaseCount(self::EVENTS, 1);
+            $this->assertDatabaseCount(self::DIAL, 1);
+        }
+        config(['features.enable_caller_id_pruning' => true]);
+        $this->assertTrue($event->filtersPass(app()));
+        $this->artisan('caller-id:prune')->expectsOutput('Removed 1 rings and 1 callbacks.')->assertSuccessful();
+        $this->assertDatabaseCount(self::EVENTS, 0);
+        $this->assertDatabaseCount(self::DIAL, 0);
+    }
+
     public function test_idle_schedule_ages_handset_rings_from_occurrence_and_callbacks_from_creation(): void
     {
+        config(['features.enable_caller_id_pruning' => true]);
         Http::preventStrayRequests();
         $event = collect(app(Schedule::class)->events())->sole(
             fn ($event) => str_contains($event->command ?? '', 'caller-id:prune')
@@ -68,6 +100,7 @@ final class CallerIdRetentionTest extends TestCase
 
     public function test_bounded_repeatable_batches_keep_fresh_and_active_rows_across_companies(): void
     {
+        config(['features.enable_caller_id_pruning' => true]);
         $this->freezeSecond();
         $old = now()->subDays(3);
         $companies = [
@@ -103,6 +136,7 @@ final class CallerIdRetentionTest extends TestCase
 
     public function test_sparse_windows_advance_across_holes_and_wrap_even_with_new_inserts(): void
     {
+        config(['features.enable_caller_id_pruning' => true]);
         $this->freezeSecond();
         $company = Company::create(['name' => 'Window', 'product_type' => 'pos', 'ntn' => 'FAKE-WIN']);
         $insert = function ($id, $age) use ($company) {
@@ -126,6 +160,7 @@ final class CallerIdRetentionTest extends TestCase
 
     public function test_missing_tables_and_legacy_occurrence_fallback(): void
     {
+        config(['features.enable_caller_id_pruning' => true]);
         if (DB::connection()->getDatabaseName() !== ':memory:') {
             $this->markTestSkipped('Legacy schema fixture requires in-memory SQLite.');
         }

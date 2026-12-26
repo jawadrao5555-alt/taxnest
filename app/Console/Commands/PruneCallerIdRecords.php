@@ -16,6 +16,12 @@ final class PruneCallerIdRecords extends Command
 
     public function handle(): int
     {
+        if (config('features.enable_caller_id_pruning') !== true) {
+            $this->info('Caller ID pruning disabled.');
+
+            return self::SUCCESS;
+        }
+
         $limit = min(500, max(0, (int) $this->option('limit')));
         if (!$limit) {
             $this->info('Removed 0 rings and 0 callbacks.');

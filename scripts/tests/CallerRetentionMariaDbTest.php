@@ -13,6 +13,7 @@ final class CallerRetentionMariaDbTest extends TestCase
 {
     public function test_caller_windows_and_writer_lock_in_disposable_mariadb(): void
     {
+        config(['features.enable_caller_id_pruning' => true]);
         $database = getenv('TAXNEST_MARIADB_TEST_DATABASE');
         $this->assertSame('1', getenv('TAXNEST_REQUIRE_MARIADB_SCHEMA'));
         $this->assertSame('127.0.0.1', getenv('TAXNEST_MARIADB_TEST_HOST'));

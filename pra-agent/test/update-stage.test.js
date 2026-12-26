@@ -106,6 +106,14 @@ function agent(root, real = {}) {
     connectLocalMode:false, getLanSettings:()=>({enabled:state.lan ?? false}),coreLanTls:null,lanServer:real.lanServer || null,
     coreStartupError:null,coreRuntime:null,localKotBusy:false,getPosSettings:()=>({offlineMode:false}),
     require(name) {
+      if (name === './src/update-space') {
+        const space = load(name);
+        return {...space, plan: opts => space.plan(opts, {
+          archiveSizes: async () => [8192n],
+          directorySizes: async () => [16384n],
+          volume: stage => real.volume ? real.volume(stage) : {id:1n, block:4096n, free:2n**32n},
+        })};
+      }
       if (name === 'electron') return {powerMonitor:{getSystemIdleTime:()=>state.idle}};
       if (name === './src/pos-window') return {getFbrWindowRef:()=>state.fbr};
       if (name === './src/agent') return real.worker || {idleForUpdate:()=>!state.busy,updateGeneration:()=>state.epoch,
@@ -498,4 +506,123 @@ test('Auto Update OFF requires an interactive confirmation and never overrides a
   assert.equal(session.view().deferred, 'counter');
   assert.equal(session.install, 0);
   assert.equal(session.settings.get('autoUpdateEnabled'), false);
+});
+
+test('verified cache on restart cannot bypass low TEMP, recovery or install capacity', async t => {
+  for (const stage of ['temp', 'recovery', 'install']) {
+    const root = directory(t);
+    const first = agent(root);
+    first.slot = 1;
+    await first.offer();
+    assert.equal(first.http, 1);
+    const session = agent(root, {volume: name => ({
+      id: {temp:1n,recovery:2n,install:3n}[name], block:4096n, free:name === stage ? 0n : 2n**32n,
+    })});
+    const prior = {target:current, attempts:1};
+    session.settings.set('updateHandoffState', prior);
+    let extracted = 0;
+    session.beforeExpand = () => { extracted++; };
+    await session.offer();
+    await session.offer();
+    assert.equal(extracted, 0, stage);
+    assert.equal(session.http, 0);
+    assert.equal(session.install, 0);
+    assert.equal(session.stopped, false);
+    assert.equal(session.settings.get('updateHandoffState'), prior);
+    assert.equal(session.view().deferred, 'space_' + stage);
+    assert.deepEqual(fs.readFileSync(path.join(root,'agent-stage','verified.zip')), zip);
+  }
+});
+
+test('shared volume accumulates backup and replacement and preserves one reserve', async t => {
+  const root = directory(t);
+  const reserve = 128n * 1024n ** 2n;
+  const session = agent(root, {volume: () => ({id:9n,block:4096n,free:reserve+24576n})});
+  await session.offer();
+  assert.equal(session.install, 0);
+  assert.equal(session.view().deferred, 'space_install');
+  const enough = agent(root, {volume: () => ({id:9n,block:4096n,free:reserve+32768n})});
+  await enough.offer();
+  assert.equal(enough.http, 0);
+  assert.equal(enough.install, 1);
+});
+
+test('unknown free space and capacity lost during registration leave Agent and journal intact', async t => {
+  for (const late of [false,true]) {
+    let free = late ? 2n**32n : undefined;
+    const session = agent(directory(t), {volume: () => ({id:4n,block:4096n,free})});
+    session.onFence = () => { free = 0n; };
+    await session.offer();
+    assert.equal(session.install, 0);
+    assert.equal(session.stopped, false);
+    assert.equal(session.settings.has('updateHandoffState'), false);
+    assert.equal(session.view().deferred, late ? 'space_recovery' : 'space_temp_unknown');
+  }
+});
+
+test('physical tree sizes include nested files and reject unreadable sources and links', async t => {
+  const {directorySizes, plan, volume} = require('../src/update-space');
+  const root = directory(t);
+  const nested = path.join(root,'resources');
+  fs.mkdirSync(nested);
+  fs.writeFileSync(path.join(root,'app.exe'), '1234');
+  fs.writeFileSync(path.join(nested,'app.asar'), '12345');
+  assert.deepEqual((await directorySizes(root)).sort(), [4n,5n]);
+  assert.equal(volume('recovery',path.join(root,'future','backup')).id,volume('install',root).id);
+  const opts = {temp:root, install:path.join(root,'missing'), recovery:root, extracted:root};
+  assert.equal((await plan(opts))(), 'space_recovery_unknown');
+  assert.equal((await plan({...opts,install:root,extracted:opts.install}))(), 'space_install_unknown');
+  fs.symlinkSync(root,path.join(nested,'loop'),process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(directorySizes(root), /Unmeasured/);
+});
+
+test('budget rounds each file on its destination and never counts extracted TEMP twice', async () => {
+  const {plan} = require('../src/update-space');
+  const io = {
+    archiveSizes: async () => [1n,1n],
+    directorySizes: async () => [1n,1n],
+    volume: () => ({id:2n,block:4096n,free:128n*1024n**2n+16384n}),
+  };
+  assert.equal((await plan({},io))(), 'space_install');
+  assert.equal((await plan({extracted:'actual'},io))(), null);
+  io.volume = () => ({id:undefined,block:4096n,free:2n**32n});
+  assert.equal((await plan({},io))(), 'space_temp_unknown');
+  io.archiveSizes = async () => { throw new Error('invalid ZIP'); };
+  assert.equal((await plan({},io))(), 'space_temp_unknown');
+});
+
+test('Windows reads actual uncompressed ZIP lengths and per-volume capacity', {skip:process.platform !== 'win32'}, async t => {
+  const {archiveSizes,plan} = require('../src/update-space');
+  const root = directory(t);
+  const install = path.join(root,'old');
+  fs.mkdirSync(install);
+  fs.writeFileSync(path.join(install,'app.exe'), Buffer.alloc(65536));
+  const file = path.join(root,"Agent's zip.zip");
+  const quote = s => "'" + s.replace(/'/g,"''") + "'";
+  require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    'Compress-Archive -LiteralPath ' + quote(install) + ' -DestinationPath ' + quote(file) + ' -ErrorAction Stop']);
+  assert.ok(fs.statSync(file).size < 65536);
+  assert.ok((await archiveSizes(file)).includes(65536n));
+  const check = await plan({zip:file, temp:root, recovery:path.join(root,'backup'), install});
+  assert.equal(check(),null);
+});
+
+test('lost backup capacity after expansion defers without pruning or persisting a new journal', async t => {
+  const root = directory(t);
+  const sentinel = path.join(root, 'prior-backup');
+  fs.writeFileSync(sentinel, 'keep');
+  let expanded = 0;
+  const session = agent(root, {volume: stage => ({
+    id: 4n, block:4096n, free: expanded && stage === 'recovery' ? 0n : 2n**32n,
+  })});
+  session.beforeExpand = () => { expanded++; };
+  await session.offer();
+  await session.offer();
+  assert.equal(expanded, 1);
+  assert.equal(session.view().deferred, 'space_recovery');
+  assert.equal(session.install, 0);
+  assert.equal(session.stopped, false);
+  assert.equal(session.settings.has('updateHandoffState'), false);
+  assert.equal(fs.readFileSync(sentinel,'utf8'), 'keep');
+  assert.deepEqual(fs.readdirSync(root).sort(), ['agent-stage','prior-backup']);
 });

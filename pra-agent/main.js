@@ -138,6 +138,7 @@ let externalCounter = false;
 let lanTransitions = 0;
 let uncertainListener = false;
 const staging = require('./src/update-stage');
+const updateSpace = require('./src/update-space');
 const agentWork = require('./src/agent');
 const printerWork = require('./src/printer');
 
@@ -284,7 +285,8 @@ async function handleAgentUpdate(info, manual = false, generation = offeredGener
       }
       updateInfo = { available: true, latestBuild: info.version, currentBuild: app.getVersion(),
         staged: true, deferred: reason, manual: !autoUpdateEnabled() };
-      lastUpdateAttempt = {target:info.version, stage:'staged', error:null, at:new Date().toISOString()};
+      const space = reason.startsWith('space_');
+      lastUpdateAttempt = {target:info.version, stage:space ? reason : 'staged', error:space ? reason : null, at:new Date().toISOString()};
       sendUpdateState();
     };
     // Avoid rereading a large ZIP every heartbeat during a shift. The actual
@@ -321,6 +323,16 @@ async function handleAgentUpdate(info, manual = false, generation = offeredGener
     if (beforeExtract || !printerWork.idleForUpdate()) return defer(beforeExtract || 'printer');
     // Do not repeatedly expand a large archive when work resumes mid-extraction.
     nextExtractionAt = Date.now() + 5 * 60000;
+
+    const installKey = crypto.createHash('sha256').update(destDir.toLowerCase()).digest('hex').slice(0, 20);
+    const recoveryRoot = path.join(app.getPath('userData'), 'update-recovery', installKey);
+    const paths = {zip:zipPath, temp:os.tmpdir(), recovery:recoveryRoot, install:destDir};
+    const beforeExpand = await updateSpace.plan(paths);
+    if (!stillOffered()) return defer('offer');
+    const capacity = beforeExpand();
+    if (capacity) return defer(capacity);
+    const resumed = updateBlocker(manual);
+    if (resumed || !printerWork.idleForUpdate()) return defer(resumed || 'printer');
 
     // UNIQUE per-attempt workDir (v1.9.1). The old fixed name was a trap: the
     // apply-update.cmd relaunched the new exe with CWD *inside* the workDir, so
@@ -380,18 +392,19 @@ async function handleAgentUpdate(info, manual = false, generation = offeredGener
       throw new Error('Agent package version does not match release');
     }
 
+    const handoffSpace = await updateSpace.plan({...paths, extracted:srcDir});
     // Never cancel a possible cloud print claim. Re-check all admissions
     // after extraction/poll, then fence synchronously before the next await.
     await printerWork.afterEmptyPoll();
     if (!stillOffered()) return defer('offer');
     const changed = updateBlocker(manual);
     if (changed || !printerWork.idleForUpdate()) return defer(changed || 'printer');
+    const shortage = handoffSpace();
+    if (shortage) return defer(shortage);
     fenceHandoff(true);
     updStage = 'handoff';
     // Do not put the only rollback copy in TEMP: Windows cleanup or the next
     // download's sweep may remove it after an interrupted installation.
-    const installKey = crypto.createHash('sha256').update(destDir.toLowerCase()).digest('hex').slice(0, 20);
-    const recoveryRoot = path.join(app.getPath('userData'), 'update-recovery', installKey);
     // This runs only after the pending-handoff guard above. Never delete a
     // pending/failed backup or the copy referenced by the durable journal.
     pruneCompletedRecovery(recoveryRoot, priorHandoff.recoveryPath);
@@ -426,7 +439,7 @@ async function handleAgentUpdate(info, manual = false, generation = offeredGener
     }
     // Registering Windows recovery can take up to 30 seconds. Input may
     // resume and even a previously empty fiscal or printer poll can expire.
-    const lateBlocker = updateBlocker(manual);
+    const lateBlocker = handoffSpace(recoveryDir) || updateBlocker(manual);
     if (lateBlocker || !printerWork.idleForUpdate()) {
       fenceHandoff(false);
       return defer(lateBlocker || 'printer');

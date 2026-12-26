@@ -701,6 +701,12 @@
       } else if (info.staged) {
         $('updateBtn').style.display = 'none';
         const reason = {
+          space_temp: 'TEMP drive par files kholne ki jagah kam hai.',
+          space_recovery: 'Agent backup ke liye jagah kam hai. Purana backup delete na karein.',
+          space_install: 'Agent ki installation drive par jagah kam hai.',
+          space_temp_unknown: 'TEMP drive ya ZIP ka size check nahi ho saka.',
+          space_recovery_unknown: 'Agent backup ke liye jagah check nahi ho saki.',
+          space_install_unknown: 'Installation drive ki jagah check nahi ho saki.',
           counter: 'POS band karne se window sirf chhupti hai. Kaam aur sync mukammal karein. Agar “Open POS screen automatically” ON hai, owner farigh waqt mein isay OFF karke sirf Agent dobara shuru karein. Update ke baad pehli setting wapas kar dein.',
           lan: 'LAN ya Connect ka kaam rukne ka yaqeen nahi. Update ke liye maintenance ka waqt rakhein.',
           journal: 'Offline records aur pending bills pehle check karein.',

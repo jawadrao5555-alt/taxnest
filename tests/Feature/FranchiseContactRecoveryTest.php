@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AdminUser;
+use App\Models\Franchise;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -41,17 +42,23 @@ class FranchiseContactRecoveryTest extends TestCase
             'name' => 'Fixture', 'role' => 'super_admin',
             'email' => 'fixture@example.test', 'password' => 'SyntheticOnly!839',
         ]);
-        $this->actingAs($actor, 'admin');
+        $row = Franchise::create([
+            'name' => 'Demo', 'email' => 'row@example.test', 'phone' => null,
+            'commission_rate' => 0, 'status' => 'active', 'password' => 'SyntheticOnly!839',
+        ]);
+        $index = route('saas.admin.franchises');
+        $toggle = route('saas.admin.franchises.toggle', $row->id);
+        $this->actingAs($actor, 'admin')->get($index)->assertOk()
+            ->assertSee('row@example.test')
+            ->assertSee('id="create-franchise"', false)
+            ->assertSee($toggle, false);
+
         AdminUser::whereKey($actor->id)->update(['role' => 'support']);
         $this->assertTrue($actor->isSuperAdmin());
-        $row = (object) [
-            'id' => 91, 'name' => 'Demo', 'email' => 'row@example.test', 'phone' => null,
-            'commission_rate' => 0, 'companies_count' => 0, 'status' => 'active',
-        ];
-        $this->view('saas-admin.franchises', [
-            'franchises' => collect([$row]), 'balances' => [], 'approvals' => collect(),
-        ])->assertSee('row@example.test')
+        $this->assertFalse($actor->fresh()->isSuperAdmin());
+        $this->actingAs($actor, 'admin')->get($index)->assertOk()
+            ->assertSee('row@example.test')
             ->assertDontSee('id="create-franchise"', false)
-            ->assertDontSee(route('saas.admin.franchises.toggle', 91), false);
+            ->assertDontSee($toggle, false);
     }
 }

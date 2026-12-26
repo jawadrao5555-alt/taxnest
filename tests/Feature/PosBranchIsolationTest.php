@@ -1397,8 +1397,13 @@ class PosBranchIsolationTest extends TestCase
         $this->assertNotContains('A-MAIN', $all['numbers']);
 
         $this->actingAs($cashier, 'pos');
-        $this->get($export)->assertNotFound();
-        $this->get($header)->assertNotFound();
+        // PosAuth aborts with 404. The POS exception renderer redirects HTML clients.
+        foreach ([$export, $header] as $url) {
+            $this->getJson($url)->assertNotFound()
+                ->assertExactJson(['error' => 'Resource not found.']);
+            $this->get($url)->assertRedirect('/pos/dashboard')
+                ->assertSessionHas('error', 'Page not found or has been deleted.');
+        }
     }
 
     public function test_archive_csv_export_carries_exactly_what_the_screen_shows(): void

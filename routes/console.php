@@ -23,6 +23,9 @@ Schedule::command('agent:refresh-download')->everyMinute()->withoutOverlapping(2
 
 // Optional support copies: expiry reads deny immediately; cleanup uses bounded idempotent batches.
 Schedule::command('local-support-copies:cleanup --limit=100')->everyFiveMinutes()->withoutOverlapping(5);
+Schedule::command('caller-id:prune')->everyFiveMinutes()
+    ->when(fn () => config('features.enable_caller_id_pruning') === true)
+    ->withoutOverlapping(5);
 Schedule::command('audit-packs:prune --limit=100')->everyFiveMinutes()->withoutOverlapping(5);
 Schedule::call(function () {
     if (\Illuminate\Support\Facades\Schema::hasTable(\App\Services\PosReconciliationArchive::TABLE)) {

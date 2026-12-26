@@ -43,9 +43,9 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             }
             if (str_contains($url, '/check-runs')) {
                 return Http::response([
-                    'check_runs' => [
-                        ['name' => 'lint', 'status' => 'completed', 'conclusion' => 'success'],
-                        ['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success'],
+                    'total_count' => 2, 'check_runs' => [
+                        ['head_sha' => self::SHA, 'name' => 'lint', 'status' => 'completed', 'conclusion' => 'success'],
+                        ['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'success'],
                     ],
                 ]);
             }
@@ -426,8 +426,8 @@ class OwnerDeploymentApprovalRelayTest extends TestCase
             if (str_contains($request->url(), '/check-runs')) {
                 $row->update(['dispatch_lease_id' => $other]);
 
-                return Http::response(['check_runs' => [
-                    ['name' => 'validate', 'status' => 'completed', 'conclusion' => 'success'],
+                return Http::response(['total_count' => 1, 'check_runs' => [
+                    ['head_sha' => self::SHA, 'name' => 'validate', 'status' => 'completed', 'conclusion' => 'success'],
                 ]]);
             }
 

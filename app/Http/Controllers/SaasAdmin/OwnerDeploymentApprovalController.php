@@ -57,6 +57,7 @@ class OwnerDeploymentApprovalController extends Controller
             'historyWarning' => $historyWarning,
             'historyFilters' => $historyFilters,
             'eligiblePullRequests' => $eligiblePullRequests,
+            'checkBlockers' => $showHistory ? [] : $github->blockers(),
             'eligibilityWarning' => $github->availabilityWarning(),
             'immediateDispatch' => OwnerApprovalImmediateDispatch::status(),
             'poller' => $poller,

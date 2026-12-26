@@ -5338,6 +5338,7 @@ function restaurantPos() {
         kotStatusMeta: {},
         _kotStatusLoading: false,
         _kotNextPage: null,
+        _localHeldRead: 0,
         _heldEtag: null,     // Task 1097: ETag from last held-orders poll (If-None-Match fast-path)
         _incomingEtag: null, // Task 1097: ETag from last incoming-orders poll
         _tableEtag: null,    // Task 1109: ETag from last table-status poll (If-None-Match fast-path)
@@ -9794,7 +9795,7 @@ function restaurantPos() {
         // Task 1097: If-None-Match ETag fast-path — 304 means nothing changed; skip body.
         async loadHeldOrders() {
             const local = await this._counterAdmission('order.hold');
-            if (local !== null) return local && this._mergeLocalCoreHeldOrders();
+            if (local !== null) return this._mergeLocalCoreHeldOrders(local);
             try {
                 const hdrs = { 'Accept': 'application/json' };
                 if (this._heldEtag) hdrs['If-None-Match'] = this._heldEtag;
@@ -9870,22 +9871,50 @@ function restaurantPos() {
                 this._clampHeldCursor();
             } catch (_) { /* A cloud timeout cannot block the next local order. */ }
         },
-        async _mergeLocalCoreHeldOrders() {
-            if (!window.NestPosLocal || typeof window.NestPosLocal.query !== 'function') return;
-            let orders = null, revisions = null;
+        async _mergeLocalCoreHeldOrders(admitted = true) {
+            const read = this._localHeldRead = (this._localHeldRead || 0) + 1;
+            const unavailable = () => {
+                if (read !== this._localHeldRead) return;
+                this._heldRefreshSerial = (this._heldRefreshSerial || 0) + 1;
+                this.heldOrders = this.heldOrders.filter(o => !o.local && !o._counterMapped);
+                this._clampHeldCursor();
+            };
+            const core = window.NestPosLocal;
+            if (!admitted || typeof core?.query !== 'function') return unavailable();
+            let orders, revisions;
             try {
-                const answer = await window.NestPosLocal.query('orders');
-                if (!answer || !answer.success || !answer.data || typeof answer.data !== 'object') return;
-                orders = answer.data;
-                const rev = await window.NestPosLocal.query('revisions').catch(() => null);
-                revisions = rev && rev.success && rev.data && typeof rev.data === 'object' ? rev.data : {};
-            } catch (e) { this.reportLocalCoreDown(); return; }
+                // The primary exposes its journal sequence on both projections.
+                // A kitchen addition between reads invalidates the pair. Retry
+                // once, without issuing another command or guessing a revision.
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    const answer = await core.query('orders');
+                    if (read !== this._localHeldRead) return;
+                    if (!answer?.success || !answer.data || typeof answer.data !== 'object') return unavailable();
+                    const rev = await core.query('revisions');
+                    if (read !== this._localHeldRead) return;
+                    if (!rev?.success || !rev.data || typeof rev.data !== 'object') return unavailable();
+                    // Shared cashier reads omit sequence on both replies.
+                    if (answer.sequence !== rev.sequence) continue;
+                    orders = answer.data;
+                    revisions = rev.data;
+                    break;
+                }
+            } catch (e) {
+                if (read !== this._localHeldRead) return;
+                unavailable();
+                this.reportLocalCoreDown();
+                return;
+            }
+            if (!orders) return unavailable();
             const tableNumber = (id) => {
                 if (id == null) return null;
                 const t = this.tablePickerFlat().find(x => String(x.id) === String(id));
                 return t ? t.table_number : String(id);
             };
-            const rows = Object.values(orders).filter(o => o && o.status === 'open').map(o =>
+            const rows = Object.values(orders).filter(o => {
+                const revision = o && revisions[String(o.order_id || o.id)];
+                return o?.status === 'open' && Number.isSafeInteger(revision) && revision > 0;
+            }).map(o =>
                 // Pure mapper (nestpos-local-core.js): keeps the COMPLETE immutable
                 // domain line on each item (local_line) so settlement can carry
                 // it verbatim — the cloud rejects a sale whose lines differ from

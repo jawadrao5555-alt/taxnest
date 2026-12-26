@@ -7,29 +7,36 @@
     </div>
 
     @if($type === 'monthly')
+        @if($printPart)
+            <p><strong>Part {{ $printPart['number'] }} · Invoices {{ $printPart['first'] }}–{{ $printPart['last'] }} of {{ $totals->invoices }}</strong>
+                @if($printPart['next']) · <a href="{{ $printPart['next'] }}">Open next PDF part (sign in within 30 minutes)</a> @endif
+                <br>Summary totals cover the full month. Party subtotals cover this part only.
+                Restart after edits or use the full CSV for one consistent export.
+            </p>
+        @endif
         <table class="summary-table">
             <tr>
                 <td style="width:25%; padding:4px;">
                     <div class="summary-card highlight">
-                        <div class="value">{{ count($invoices) }}</div>
+                        <div class="value">{{ $totals->invoices }}</div>
                         <div class="label">Total Invoices</div>
                     </div>
                 </td>
                 <td style="width:25%; padding:4px;">
                     <div class="summary-card">
-                        <div class="value">PKR {{ number_format($invoices->sum('total_amount'), 2) }}</div>
+                        <div class="value">PKR {{ number_format($totals->billed, 2) }}</div>
                         <div class="label">Total Revenue</div>
                     </div>
                 </td>
                 <td style="width:25%; padding:4px;">
                     <div class="summary-card highlight">
-                        <div class="value">PKR {{ number_format($invoices->sum('total_sales_tax'), 2) }}</div>
+                        <div class="value">PKR {{ number_format($totals->sales_tax, 2) }}</div>
                         <div class="label">Sales Tax</div>
                     </div>
                 </td>
                 <td style="width:25%; padding:4px;">
                     <div class="summary-card warning">
-                        <div class="value">PKR {{ number_format($invoices->sum('wht_amount'), 2) }}</div>
+                        <div class="value">PKR {{ number_format($totals->wht, 2) }}</div>
                         <div class="label">WHT</div>
                     </div>
                 </td>
@@ -40,7 +47,7 @@
             @foreach($partyGroups as $party => $rows)
             <div class="party-header">
                 <h3>{{ $party }}</h3>
-                <div class="detail">Invoices: {{ count($rows) }} | Total: PKR {{ number_format($rows->sum('total_amount'), 2) }}</div>
+                <div class="detail">{{ $printPart ? 'Invoices in this part' : 'Invoices' }}: {{ count($rows) }} | Total: PKR {{ number_format($rows->sum('total_amount'), 2) }}</div>
             </div>
             <table class="data-table">
                 <thead>
@@ -71,7 +78,7 @@
                 </tbody>
                 <tfoot>
                     <tr>
-                        <td colspan="3">Subtotal</td>
+                        <td colspan="3">{{ $printPart ? 'Subtotal in this part' : 'Subtotal' }}</td>
                         <td class="right">PKR {{ number_format($rows->sum(fn($i) => $i->total_value_excluding_st ?? ($i->total_amount - $i->total_sales_tax)), 2) }}</td>
                         <td class="right">PKR {{ number_format($rows->sum('total_sales_tax'), 2) }}</td>
                         <td class="right">PKR {{ number_format($rows->sum('wht_amount'), 2) }}</td>
@@ -116,11 +123,11 @@
                 @if(count($invoices) > 0)
                 <tfoot>
                     <tr>
-                        <td colspan="4">Grand Total</td>
-                        <td class="right">PKR {{ number_format($invoices->sum(fn($i) => $i->total_value_excluding_st ?? ($i->total_amount - $i->total_sales_tax)), 2) }}</td>
-                        <td class="right">PKR {{ number_format($invoices->sum('total_sales_tax'), 2) }}</td>
-                        <td class="right">PKR {{ number_format($invoices->sum('wht_amount'), 2) }}</td>
-                        <td class="right">PKR {{ number_format($invoices->sum('total_amount'), 2) }}</td>
+                        <td colspan="4">{{ $printPart ? 'Month total' : 'Grand Total' }}</td>
+                        <td class="right">PKR {{ number_format($totals->subtotal, 2) }}</td>
+                        <td class="right">PKR {{ number_format($totals->sales_tax, 2) }}</td>
+                        <td class="right">PKR {{ number_format($totals->wht, 2) }}</td>
+                        <td class="right">PKR {{ number_format($totals->billed, 2) }}</td>
                         <td></td>
                     </tr>
                 </tfoot>

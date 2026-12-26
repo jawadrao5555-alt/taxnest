@@ -58,6 +58,7 @@ if [[ "$MAIN_SHA" != "${GITHUB_SHA:?missing workflow base}" ]]; then
   exit 1
 fi
 HEAD_SHA=$(python3 -c 'import json; print(json.load(open("'"$TMP"'/pr.json"))["head"]["sha"])')
+# GitHub's default latest keeps independent suites but excludes superseded attempts.
 gh api "repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100" > "$TMP/checks.json"
 gh run list --repo "$REPO" --workflow 'Deploy Production' --status success --limit 20 \
   --json headSha,conclusion --jq '[.[] | select(.conclusion=="success") | .headSha] | unique' \
@@ -110,6 +111,7 @@ payload = {
     "repo": repo,
     "origin_main_sha": main_sha,
     "check_runs": checks,
+    "check_run_count": checks_raw.get("total_count") if isinstance(checks_raw, dict) else None,
     "successful_deploy_shas": success,
     "pr": {
         "draft": pr_obj.get("draft"),

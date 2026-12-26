@@ -1381,6 +1381,40 @@ class PosBranchIsolationTest extends TestCase
         $this->assertSame(770.0, (float) $screen['stats']['today_sum']);
     }
 
+    public function test_local_bills_filtered_download_matches_branch_viewer_screen(): void
+    {
+        [$companyId, $mainId, $cityId] = $this->seedTwoBranchPortalShop();
+        $viewer = $this->makeUser($companyId, [
+            'role' => 'employee', 'pos_role' => 'local_viewer', 'default_branch_id' => $cityId,
+        ]);
+        $cashier = $this->makeUser($companyId, ['role' => 'employee', 'pos_role' => 'pos_cashier']);
+        $this->makeLocalBill($companyId, 'L-0', 100, $cityId);
+        DB::table('pos_transactions')->whereIn('invoice_number', ['L-CITY', 'L-MAIN', 'L-0'])
+            ->update(['created_by' => $cashier->id]);
+        DB::table('pos_transactions')->whereIn('invoice_number', ['L-CITY', 'L-MAIN', 'L-OLD'])
+            ->update(['customer_name' => 'Exact']);
+        $this->actingAs($viewer, 'pos')->withSession([BranchContextService::SESSION_KEY => $mainId]);
+        $day = PosBusinessDay::current($companyId);
+        foreach ([
+            [['q' => 'Exact'], ['L-CITY', 'L-OLD'], 770.0],
+            [['cashier' => $cashier->id], ['L-0', 'L-CITY'], 660.0],
+            [['q' => '0'], ['L-0'], 110.0],
+            [['from' => '2099-12-31'], [], 0.0],
+            [['q' => 'Exact', 'cashier' => $cashier->id, 'from' => $day, 'to' => $day], ['L-CITY'], 550.0],
+        ] as [$filters, $expected, $sum]) {
+            $page = $this->get(route('pos.local.index', $filters))->assertOk();
+            $export = route('pos.local.export', $filters);
+            $page->assertSee('href="'.e($export).'"', false);
+            $list = $page->viewData('bills')->pluck('invoice_number')->sort()->values()->all();
+            $csv = $this->csvRows($this->get($export)->assertOk()->baseResponse);
+            $this->assertSame($expected, $list);
+            $this->assertSame($expected, $csv['numbers']);
+            $this->assertSame($sum, $csv['total']);
+            $this->assertSame($sum, (float) $page->viewData('stats')['sum']);
+            $this->assertSame(880.0, (float) $page->viewData('stats')['today_sum']);
+        }
+    }
+
     public function test_local_bills_csv_export_carries_exactly_what_the_screen_shows(): void
     {
         [$companyId, , $cityId] = $this->seedTwoBranchPortalShop();

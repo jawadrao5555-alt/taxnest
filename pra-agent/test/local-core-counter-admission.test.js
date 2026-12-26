@@ -138,7 +138,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     counterCtx.console=console;
     counterCtx.navigator={onLine:true};
     const names=['_refreshSyncedHolds','_counterDeliveryHold','_parkCounterDraft','hasMixedService','hasDeliveryPortion','setDeliveryCharge','_saveCounterDraft','_retireCounterDraft','_draftRequest','recoverCounterDraft','_counterTime','_counterAdmission','_counterHold','_localCoreHold','_localKotDocument','holdOrder',
-        'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','acceptLocalCoreSale','loadTableStatus','selectTable','processPayment','setOrderType','openTablePicker','_autoSyncTick','loadFailedBills','tableStatusErrorMessage'];
+        'localHeldSaleSnapshot','payHeldOrderDirect','printOfflineReceipt','loadHeldOrders','_mergeLocalCoreHeldOrders','processPaymentManual','reserveOfferUnits','acceptLocalCoreSale','loadTableStatus','selectTable','processPayment','setOrderType','openTablePicker','_autoSyncTick','loadFailedBills','tableStatusErrorMessage'];
     const indicators=blade.match(/        get syncStatus\(\) \{[\s\S]*?get connectionLabel\(\) \{[\s\S]*?\n        \},/)[0];
     const pos=vm.runInNewContext('({'+indicators+names.map(name => method(name, roll)).join('\n')+'})',counterCtx);
     const notes=[];
@@ -590,9 +590,155 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/nestpos-local-core
     refresh(4,[],{},[{product_id:6,at_ms:boundary+3600000},{product_id:99,at_ms:boundary}]);
     const accepted=accept(counterWindow,nextSale,true);
     assert.equal(accepted.status,'accepted_local');
+    if (!inclusive) {
+        const q={id:42,product_id:6,percent:10,version:'offer-a',unit_price:50,
+            valid_from_ms:Date.now()-60000,valid_before_ms:Date.now()+60000,
+            cash_proof:'b'.repeat(64),cash_lease:String(lease.lease_id)};
+        refresh(5,[q]);
+        restart();
+        Object.assign(pos,{cart:[{item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,
+                is_tax_exempt:true,promotion_quote:{id:42,percent:10,version:q.version}}],
+            lastPayTime:0,payAttemptUuid:null,showPayModal:true,submitting:false,
+            totalAmount:90,effectiveSubtotal:90,discountAmount:0,taxAmount:0,cashReceived:90});
+        await pos.processPaymentManual('cash',false,true);
+        assert.equal(pos.cart.length,0,JSON.stringify(notes.slice(-2)));
+        const original=JSON.parse(JSON.stringify(lastImmediate));
+        const saved=engine.eventStore.pending(100).find(e=>e.payload.sale?.counter_offer);
+        assert.equal(saved.payload.sale.items[0].line_total,90);
+        assert.equal(saved.payload.sale.counter_offer.cash_proof,q.cash_proof);
+        assert.equal(saved.scope_lease_id,lease.lease_id);
+        assert.equal(saved.payload.receipt.total_amount,90);
+        const count=engine.eventStore.pending(100).length;
+        const fresh={...original,scope,offline_uuid:'test-offer-alternate'};
+        for(const change of [{cash_offer:{...original.cash_offer,percent:20}},{discount_value:1},
+            {items:[{...original.items[0],quantity:3}]},{items:[{...original.items[0],is_tax_exempt:false}]}]) {
+            assert.equal(accept(counterWindow,{...fresh,...change},true).ok,false);
+        }
+        refresh(6,[{...q,valid_before_ms:Date.now()-1}]);
+        restart();
+        assert.equal(accept(counterWindow,fresh,true).error,'offer_refresh_required');
+        assert.equal((await counterWindow.nestposDesktop.acceptImmediateSale(original)).receipt.local_bill_number,
+            saved.payload.receipt.local_bill_number);
+        assert.equal(engine.eventStore.pending(100).length,count);
+        if (!office) {
+            lease.allowed_actions=[...allowed_actions,'order.line.add'];
+            const lots=[6,7].map(id=>({...q,product_id:id,lot:id,journal,day,units:2}));
+            refresh(7,lots);
+            restart();
+            Object.assign(pos,{_localCoreInventoryEnabled:true,
+                cart:lots.map(l=>({item_id:l.product_id,item_type:'product',item_name:'Water',unit_price:50,quantity:2,
+                    is_tax_exempt:true,promotion_quote:{id:42,percent:10,version:q.version}})),
+                lastPayTime:0,payAttemptUuid:null,showPayModal:true,submitting:false,
+                totalAmount:180,effectiveSubtotal:180,discountAmount:0,taxAmount:0,cashReceived:180});
+            await pos.processPaymentManual('cash',false,true);
+            assert.equal(pos.cart.length,0,JSON.stringify(notes.slice(-2)));
+            const pair=JSON.parse(JSON.stringify(lastImmediate));
+            assert.equal(engine.eventStore.pending(100).length,count+1);
+            restart();
+            assert.equal(accept(counterWindow,{...pair,scope,offline_uuid:'alternate-mixed-sale'},true).error,'offer_refresh_required');
+            assert.equal(engine.eventStore.pending(100).length,count+1);
+            pos._localCoreInventoryEnabled=false;
+        }
+    }
+    if (inclusive) {
+        const q={id:43,product_id:6,percent:10,version:'offer-tax',unit_price:50,
+            valid_from_ms:Date.now()-60000,valid_before_ms:Date.now()+60000,
+            cash_proof:'a'.repeat(64),cash_lease:String(lease.lease_id),cash_tax:{basis:1600,mode:'inclusive'}};
+        refresh(5,[q]);
+        restart();
+        const row={item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,
+            is_tax_exempt:false,promotion_quote:{id:q.id,percent:10,version:q.version}};
+        const before=engine.eventStore.pending(100).length;
+        const pay=async taxAmount=>{
+            Object.assign(pos,{cart:[{...row}],lastPayTime:0,payAttemptUuid:null,showPayModal:true,submitting:false,
+                totalAmount:90,effectiveSubtotal:90,discountAmount:0,taxInclusive:true,taxAmount,cashReceived:90});
+            await pos.processPaymentManual('cash',false,true);
+        };
+        await pay(0);
+        assert.equal(pos.cart.length,1);
+        assert.equal(engine.eventStore.pending(100).length,before);
+        await pay(12.41);
+        assert.equal(pos.cart.length,0,JSON.stringify(notes.slice(-2)));
+        restart();
+        const events=engine.eventStore.pending(100).filter(e=>e.payload.sale?.counter_offer?.id===43);
+        assert.equal(events.length,1);
+        assert.equal(events[0].payload.sale.totals.tax_amount,12.41);
+        assert.equal(events[0].payload.receipt.total_amount,90);
+    }
+    if (!office) {
+        lease.allowed_actions=[...allowed_actions,'order.line.add'];
+        const mode=inclusive?'inclusive':'exclusive';
+        const common={journal,day,units:2,unit_price:50,stock_mode:mode,
+            valid_from_ms:Date.now()-60000,valid_before_ms:Date.now()+60000,
+            cash_proof:'c'.repeat(64),cash_lease:String(lease.lease_id)};
+        const promo={...common,id:44,version:'offer-mixed',percent:10,lot:18,product_id:6,cash_tax:{basis:1600,mode}};
+        const plain={...common,id:0,version:'regular-v1',percent:0,lot:19,product_id:7};
+        refresh(8,[promo,plain]);
+        restart();
+        const before=engine.eventStore.pending(100).length;
+        const pay=async taxAmount=>{
+            const totalAmount=inclusive?190:190+taxAmount;
+            Object.assign(pos,{_localCoreInventoryEnabled:true,
+                cart:[{item_id:7,item_type:'product',item_name:'Tea',unit_price:50,quantity:2,is_tax_exempt:true},
+                    {item_id:6,item_type:'product',item_name:'Water',unit_price:50,quantity:2,
+                        is_tax_exempt:false,promotion_quote:{id:44,percent:10,version:promo.version}}],
+                lastPayTime:0,payAttemptUuid:null,showPayModal:true,submitting:false,
+                totalAmount,effectiveSubtotal:190,discountAmount:0,taxInclusive:inclusive,taxAmount,cashReceived:Math.round(totalAmount)});
+            await pos.processPaymentManual('cash',false,true);
+        };
+        await pay(0);
+        assert.equal(pos.cart.length,2);
+        const reserve=[];
+        counterCtx.confirm=()=>true;
+        counterCtx.document.querySelector=()=>({content:'synthetic-token'});
+        counterWindow.nestposDesktop.localCore.reserveOfferStock=async row=>{reserve.push(row);return true;};
+        await pos.reserveOfferUnits(pos.cart[0]);
+        await pos.reserveOfferUnits(pos.cart[1]);
+        assert.deepEqual(reserve.map(r=>[r.product_id,r.units,r.price,r.version,r.percent]),
+            [[7,2,50,'regular-v1',0],[6,2,50,'offer-mixed',10]]);
+        const math=vm.runInNewContext('({'+blade.slice(blade.indexOf('        getItemDiscount(item) {'),
+            blade.indexOf('        imsFeeConfigured:'))+'})',counterCtx);
+        Object.assign(math,{cart:pos.cart,taxRate:16,discountAmount:0,taxInclusive:inclusive,
+            cardSaveMode:()=>false,_safeQty:Number,r2:pos.r2});
+        assert.equal(math.effectiveSubtotal,190);
+        assert.equal(math.taxableSubtotal,90);
+        assert.equal(math.taxAmount,inclusive?12.41:14.4);
+        assert.equal(engine.eventStore.pending(100).length,before);
+        await pay(math.taxAmount);
+        assert.equal(pos.cart.length,0,JSON.stringify(notes.slice(-3)));
+        restart();
+        const saved=engine.eventStore.pending(100).at(-1);
+        assert.equal(saved.payload.sale.totals.tax_amount,inclusive?12.41:14);
+        assert.equal(saved.payload.sale.items[0].line_total,100);
+        assert.equal(saved.payload.sale.items[1].line_total,90);
+        assert.equal(saved.payload.receipt.total_amount,inclusive?190:204);
+        assert.equal(engine.eventStore.pending(100).length,before+1);
+        // A fresh five-unit grant can fund two two-unit bills. The previous
+        // exact grant and a partial grant must never substitute for each other.
+        const parts=[{stock_id:'ingredient-9',version:3,quantity:0.25}];
+        const batch=[{...promo,lot:28,units:5},{...plain,lot:29,units:5,recipe:parts}];
+        refresh(9,batch);
+        await pay(math.taxAmount);
+        assert.equal(pos.cart.length,2);
+        assert.equal(engine.eventStore.pending(100).length,before+1);
+        refresh(10,batch.map(q=>({...q,partial_allowed:true})));
+        for (let i=0;i<2;i++) {
+            restart();
+            await pay(math.taxAmount);
+            assert.equal(pos.cart.length,0,JSON.stringify(notes.slice(-3)));
+            const paid=engine.eventStore.pending(100).at(-1).payload.sale;
+            assert.deepEqual(paid.items[0].recipe_snapshot,parts);
+            assert.equal(paid.items[0].has_recipe,true);
+        }
+        restart();
+        await pay(math.taxAmount);
+        assert.equal(pos.cart.length,2);
+        assert.equal(engine.eventStore.pending(100).length,before+3);
+        pos._localCoreInventoryEnabled=false;
+    }
     const frozen=engine.eventStore.pending(100);
     const cutoff=Date.now()-1;
-    refresh(5,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});
+    refresh(11,[],{opens_ms:cutoff-86400000,cutoff_ms:cutoff});
     restart();
     assert.equal(accept(counterWindow,nextSale,true).receipt.local_bill_number,accepted.receipt.local_bill_number);
     assert.equal(accept(counterWindow,{...nextSale,offline_uuid:'after-cutoff-0001',occurred_at_ms:cutoff-1},true).error,'counter_frozen');

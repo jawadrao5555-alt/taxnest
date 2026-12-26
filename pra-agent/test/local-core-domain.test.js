@@ -107,6 +107,8 @@ function heldSnapshot(orderId, businessDate, lines, extras) {
             'a local kitchen slip never becomes an outbox event');
         const claimed = engine.claimLocalPrint('kot:kot-order', 'dev-1');
         assert.strictEqual(claimed.status, 'claimed');
+        expect('kot_lines_immutable', () => engine.execute(command('order.cancel', 'kot-order', 1)));
+        assert.strictEqual(engine.snapshot().stock.milk, 9);
         assert.strictEqual(engine.localPrintJobs().length, 0, 'claimed jobs leave the drain list');
         expect('claim_conflict', () => engine.finishLocalPrint('kot:kot-order', 'wrong-token', true));
         const requeued = engine.finishLocalPrint('kot:kot-order', claimed.claim_token, false, 'printer offline');
@@ -118,7 +120,9 @@ function heldSnapshot(orderId, businessDate, lines, extras) {
         assert.strictEqual(engine.finishLocalPrint('kot:kot-order', again.claim_token, true).status, 'completed');
         assert.strictEqual(engine.eventStore.pending(50).some((e) => e.payload.aggregate_id === 'kot:kot-order'), false);
         assert.strictEqual(engine.snapshot().print_queue['kot:kot-order'].status, 'completed');
-        engine.execute(command('order.cancel', 'kot-order', 1));
+        expect('kot_lines_immutable', () => engine.execute(command('order.cancel', 'kot-order', 1)));
+        assert.strictEqual(engine.snapshot().stock.milk, 9);
+        assert.strictEqual(engine.snapshot().orders['kot-order'].status, 'open');
         assert.strictEqual(engine.snapshot().orders['order-1'].lines[0].tax_snapshot.rate_basis_points, 1600);
 
         engine.execute(command('customer.upsert', 'customer-1', 0, { name: 'A' }));

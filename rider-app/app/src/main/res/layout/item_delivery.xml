@@ -151,6 +151,13 @@
             android:visibility="gone" />
     </LinearLayout>
 
+    <Button
+        android:id="@+id/offlineDispatchBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:textAllCaps="false" />
+
     <!-- Opens review only. The dialog keeps the final handover decision. -->
     <Button
         android:id="@+id/deliveredBtn"

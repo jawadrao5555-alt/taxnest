@@ -195,7 +195,12 @@
         var lineSubtotal = items.reduce(function (sum, line) { return sum + line.unit_price_cents * line.quantity; }, 0);
         if (subtotal !== lineSubtotal || discount > subtotal) invalid('subtotal or discount is inconsistent with immutable lines');
         if (!totalsIn.tax_inclusive && total !== subtotal - discount + tax) invalid('exclusive totals are inconsistent');
-        if (totalsIn.tax_inclusive) {
+        if (items.length > 1 && items.some(item => item.held_offer)) {
+            const checked = basketTotals(items,input.business_date,true);
+            if (!checked || checked.tax_inclusive !== totalsIn.tax_inclusive || checked.subtotal_cents !== subtotal ||
+                checked.discount_cents !== discount || checked.tax_cents !== tax || checked.total_cents !== total)
+                invalid('held offer totals are inconsistent');
+        } else if (totalsIn.tax_inclusive) {
             var pricing = input.tax_pricing;
             if (!pricing || !Number.isInteger(pricing.rate_basis_points)) invalid('inclusive tax pricing snapshot is required');
             var menuBasis = Number.isInteger(pricing.menu_rate_basis_points)
@@ -319,6 +324,78 @@
     // lines differ from the frozen hold (sale_snapshot_conflict) and the
     // settlement normalizer needs explicit recipe applicability on every line.
     function plainClone(value) { return JSON.parse(JSON.stringify(value == null ? null : value)); }
+    // The Agent checks the authenticated catalog, scope, lot balance and time. The server verifies signatures.
+    // This preview never creates a quote from the editable shopping cart.
+    function offerLine(q, quantity, lineId, notes, day, mixed = false, frozen = false) {
+        const regular = mixed && q?.id === 0 && q.percent === 0 && q.version === 'regular-v1';
+        const signed = mixed ? q?.basket_rule === 'allocated-mix-v1' && /^[a-f0-9]{64}$/.test(q.basket_proof)
+            : q?.held_rule === 'allocated-v1' && /^[a-f0-9]{64}$/.test(q.held_proof);
+        if (!signed || q.partial_allowed !== true ||
+            !/^[a-f0-9]{64}$/.test(q.cash_proof) ||
+            !Number.isSafeInteger(q.lot) || !Number.isSafeInteger(quantity) || quantity < 1 ||
+            !Number.isSafeInteger(q.units) || quantity > q.units || q.day !== day || !q.product_name ||
+            (!frozen && !(q.valid_from_ms <= Date.now() && Date.now() < q.valid_before_ms)) ||
+            (!regular && !(q.id > 0 && q.percent > 0 && q.percent < 100))) return null;
+        const unit = Math.round(Number(q.unit_price) * 100);
+        const gross = unit * quantity;
+        const scaled = gross * Math.round(q.percent * 100);
+        const discount = Math.round(scaled / 10000);
+        const net = gross - discount;
+        const basis = q.cash_tax?.basis ?? 0;
+        const inclusive = q.stock_mode !== 'exclusive';
+        if (!Number.isSafeInteger(scaled) || (!regular && discount < 1) || net < 100 || net % 100 ||
+            !Number.isSafeInteger(net * basis) || !Number.isSafeInteger(basis)) return null;
+        const tax = inclusive ? Math.round(net * basis / (10000 + basis)) : 100 * Math.round(net * basis / 1000000);
+        const recipe = plainClone(q.recipe || []);
+        return {
+            line: {
+                line_id:lineId, type:'product', item_type:'product', product_id:String(q.product_id), item_id:q.product_id,
+                name:q.product_name, quantity, special_notes:notes || null,
+                unit_price_cents:unit, line_subtotal_cents:gross, net_line_cents:net,
+                item_discount:{type:'percentage', value:0, amount_cents:0},
+                held_offer:plainClone(q), skip_kitchen:false, has_recipe:recipe.length > 0,
+                recipe_snapshot:recipe, direct_consumption_snapshot:[], deal_snapshot:[],
+                tax_snapshot:{exempt:!q.cash_tax, rate_basis_points:basis, inclusive,
+                    menu_rate_basis_points:q.stock_mode === 'inclusive_card_save' ? q.cash_tax?.basis ?? null : null}
+            },
+            totals:{gross_subtotal_cents:gross, subtotal_cents:gross, item_discount_cents:0, discount_cents:discount,
+                tax_cents:tax, total_cents:net + (inclusive ? 0 : tax), tax_inclusive:inclusive}
+        };
+    }
+    // Round tax once on taxable net. A proportional bill discount would shift
+    // part of an exempt product's promotion onto taxable lines.
+    function basketTotals(lines, day, frozen = false) {
+        if (lines.length < 2 || lines.length > 200 || (!frozen &&
+            encodeURIComponent(JSON.stringify(lines.map(({consumed, ...line}) => line))).replace(/%[0-9A-F]{2}/g, 'x').length > 6144)) return null;
+        const products = new Set(), lots = new Set(), identities = new Set();
+        const mode = lines[0].held_offer?.stock_mode;
+        if (!['exclusive','inclusive','inclusive_card_save'].includes(mode)) return null;
+        let subtotal = 0, discount = 0, taxable = 0, basis = 0;
+        for (const line of lines) {
+            const q = line.held_offer;
+            const part = offerLine(q,line.quantity,line.line_id,line.special_notes,day,true,frozen);
+            if (!part || products.has(String(q.product_id)) || lots.has(q.lot) || identities.has(line.line_id) ||
+                !line.line_id || String(q.product_id) !== String(line.product_id) || q.stock_mode !== mode ||
+                line.unit_price_cents !== part.line.unit_price_cents || line.name !== q.product_name ||
+                line.tax_snapshot?.exempt !== !q.cash_tax) return null;
+            products.add(String(q.product_id));
+            lots.add(q.lot);
+            identities.add(line.line_id);
+            subtotal += part.totals.subtotal_cents;
+            discount += part.totals.discount_cents;
+            if (q.cash_tax) {
+                if (q.cash_tax.mode !== mode || q.cash_tax.basis <= 0 || q.cash_tax.basis > 10000 ||
+                    (basis && q.cash_tax.basis !== basis)) return null;
+                basis = q.cash_tax.basis;
+                taxable += part.line.net_line_cents;
+            }
+        }
+        if (!discount || !Number.isSafeInteger(subtotal) || !Number.isSafeInteger(taxable * basis)) return null;
+        const inclusive = mode !== 'exclusive';
+        const tax = inclusive ? Math.round(taxable * basis / (10000 + basis)) : 100 * Math.round(taxable * basis / 1000000);
+        return {subtotal_cents:subtotal, gross_subtotal_cents:subtotal, discount_cents:discount, item_discount_cents:0,
+            tax_inclusive:inclusive, tax_cents:tax, total_cents:subtotal-discount+(inclusive ? 0 : tax)};
+    }
     function heldRowFromProjection(order, opts) {
         opts = opts || {};
         var id = String(order.order_id || order.id);
@@ -330,6 +407,8 @@
             var type = line.item_type || line.type || 'product';
             return {
                 id: String(line.line_id),
+                offer_replacements: order.can_edit_offer ? plainClone(order.line_replacements?.find(
+                    choices => choices.line_id === line.line_id)?.choices || []) : [],
                 item_id: line.item_id == null ? (line.product_id == null ? null : Number(line.product_id)) : line.item_id,
                 item_type: type, item_name: line.name || '',
                 quantity: qty, unit_price: price, subtotal: Math.round(qty * price * 100) / 100,
@@ -355,7 +434,27 @@
         var billDiscount = Math.max(0, Number(totals.discount_cents || 0) - itemDiscount) / 100;
         var tableId = order.table_id == null ? null : order.table_id;
         return {
+            delegated_elsewhere: items.some(item => {
+                const d = item.local_line?.held_offer?.delegate;
+                return d && (d.user_id !== opts.user_id || d.drawer !== opts.drawer);
+            }),
+            mixed_offer: !!order.lines?.[0]?.held_offer && items.length > 1,
+            held_promo: !!order.lines?.[0]?.held_offer,
+            frozen_offer_totals: order.lines?.[0]?.held_offer ? plainClone(totals) : null,
+            offer_replacements: plainClone(order.offer_replacements || []),
+            offer_missing_tickets: plainClone(order.offer_missing_tickets || []),
+            stop_ticket: order.stop_ticket, replacement_ticket: order.replacement_ticket,
+            can_confirm_offer: order.can_confirm_offer === true,
+            can_edit_offer: order.can_edit_offer === true,
+            can_void_kot: order.can_void_kot === true,
+            kitchen_pending: order.kitchen_pending === true || (!!order.lines?.[0]?.held_offer &&
+                opts.revision !== 1 && !(opts.revision === 3 && order.offer_received === true)),
+            void_ticket: order.void_ticket || null,
+            can_confirm_void: order.can_confirm_void === true,
+            can_reduce_pair: order.can_reduce_pair === true,
+            can_reduce_partial: order.can_reduce_partial === true,
             can_repeat_line: order.can_repeat_line === true,
+            can_repeat_note: order.can_repeat_note === true,
             can_repeat_pair: order.can_repeat_pair === true,
             id: id, local: true, local_order_id: id, local_revision: Number(opts.revision || 0),
             business_date: order.business_date || null,
@@ -370,7 +469,7 @@
             items: items,
             total_amount: Number((order.totals && order.totals.total_cents) || 0) / 100,
             discount_type: billDiscount ? (meta.discount_type || 'amount') : null,
-            discount_value: billDiscount ? Number(meta.discount_value ?? billDiscount) : 0,
+            discount_value: order.lines?.[0]?.held_offer ? billDiscount : (billDiscount ? Number(meta.discount_value ?? billDiscount) : 0),
             discount_amount: billDiscount,
             kitchen_notes: order.kitchen_notes || meta.kitchen_notes || null,
             priority: !!(order.priority || meta.priority),
@@ -415,6 +514,7 @@
                 recipe_snapshot: recipe,
                 deal_snapshot: type === 'deal' && Array.isArray(line.deal_snapshot) ? plainClone(line.deal_snapshot) : null,
                 direct_consumption_snapshot: Array.isArray(line.direct_consumption_snapshot) ? plainClone(line.direct_consumption_snapshot) : [],
+                ...(line.held_offer ? {held_offer:plainClone(line.held_offer)} : {}),
                 tax_snapshot: plainClone(line.tax_snapshot),
             };
         });
@@ -437,6 +537,19 @@
             return sum + Math.round(Number((line.item_discount && line.item_discount.amount_cents) || 0));
         }, 0);
         var discount = Math.max(0, Math.min(subtotal, Math.round(Number(opts.discount_cents || 0)) + frozenItemDiscount));
+        if (items[0].held_offer) {
+            const frozen = heldRow.frozen_offer_totals;
+            if (items.length > 1) {
+                const checked = basketTotals(items,heldRow.business_date,true);
+                if (!checked || checked.tax_cents !== frozen?.tax_cents || checked.total_cents !== frozen?.total_cents) return null;
+            }
+            const pricing = items.find(item => !item.tax_snapshot.exempt)?.tax_snapshot || first;
+            if (heldRow.kitchen_pending || !frozen || frozen.subtotal_cents !== subtotal ||
+                frozen.discount_cents !== discount || frozen.tax_inclusive !== inclusive) return null;
+            return {items, totals:{subtotal:subtotal/100, discount_amount:discount/100,
+                tax_amount:frozen.tax_cents/100, total_amount:frozen.total_cents/100, tax_inclusive:inclusive},
+                tax_pricing:{inclusive, rate_basis_points:pricing.rate_basis_points, menu_rate_basis_points:pricing.menu_rate_basis_points}};
+        }
         var taxableGross = items.reduce(function (sum, item) {
             return sum + (item.tax_snapshot.exempt ? 0 : item.unit_price_cents * item.quantity);
         }, 0);
@@ -468,11 +581,64 @@
     }
     var api = {
         version: 1, available: true, request: cloudFirst, command: command, query: query,
-        offlineHeld: { rowFromProjection: heldRowFromProjection, settlementFromRow: settlementFromHeldRow },
+        offlineHeld: { basketTotals:basketTotals, offerLine:offerLine, rowFromProjection: heldRowFromProjection, settlementFromRow: settlementFromHeldRow },
         normalizeHeldSaleSnapshot: normalizeHeldSaleSnapshot,
         normalizeSettlementSnapshot: normalizeHeldSaleSnapshot,
         heldOrder: {
-            repeatLine: function (order, quantity) {
+            voidKitchen: function (order, confirmed) {
+                if (confirmed !== true || !order?.local || order.items?.length !== 1)
+                    return Promise.resolve(reject('void_pending','Check the original ticket.'));
+                if (order.void_ticket && order.can_confirm_void && order.local_revision === 2)
+                    return command('order.cancel', String(order.id), {
+                        business_date:order.business_date, void_ticket:order.void_ticket, kitchen_received:true, prepared_quantity:0,
+                    }, 2, 'void-confirm:' + order.id);
+                if (!order.void_ticket && order.can_void_kot && order.local_revision === 1 && order.voidReason?.trim())
+                    return command('order.line.correct', String(order.id), {
+                        business_date:order.business_date, repeat_line_id:String(order.items[0].id), reduce_by:order.items[0].quantity,
+                        confirmed_unprepared:true, prepared_quantity:0, void_reason:order.voidReason.trim(),
+                    }, 1, 'void-request:' + order.id);
+                return Promise.resolve(reject('void_pending','Check the kitchen stop.'));
+            },
+            offerAction: function (order, action, ticket, reference, lineId) {
+                const rejectEdit = () => Promise.resolve(reject('offer_unavailable','Refresh the original held order.'));
+                if (!order?.local || !order.held_promo) return rejectEdit();
+                const day = order.business_date;
+                if (action === 'evidence' && order.offer_missing_tickets.includes(ticket) &&
+                    typeof reference === 'string' && reference.trim().length >= 3 && reference.trim().length <= 80)
+                    return command('print.complete', 'kot:' + ticket, {kind:'kot', order_id:ticket, kitchen_received:true,
+                        receipt_reference:reference.trim()}, 0, 'offer-print:' + ticket);
+                if (action === 'confirm' && order.local_revision === 2 && order.can_confirm_offer && order.stop_ticket &&
+                    !order.offer_missing_tickets.length)
+                    return command('order.line.correct', String(order.id), {business_date:day, kitchen_received:true,
+                        stop_ticket:order.stop_ticket, ...(order.replacement_ticket ? {replacement_ticket:order.replacement_ticket} : {})},
+                        2, 'offer-received:' + order.id);
+                if (action !== 'swap' || order.local_revision !== 1 || !order.can_edit_offer) return rejectEdit();
+                const old = order.mixed_offer ? order.items.find(item => item.id === lineId) : order.items[0];
+                if (!old) return rejectEdit();
+                const q = (order.mixed_offer ? old.offer_replacements : order.offer_replacements).find(row => row.lot === ticket);
+                const next = offerLine(q, old.quantity, 'swap-' + order.id, old.special_notes, day,order.mixed_offer);
+                if (!next || q.lot === old.local_line.held_offer.lot || order.items.some(i=>String(i.item_id)===String(q.product_id)) ||
+                    (order.mixed_offer && !basketTotals(order.items.map(i=>i.id===lineId ?
+                        {...next.line,line_id:'swap-'+'0'.repeat(32),line_uid:'swap-'+'0'.repeat(32)} : i.local_line),day))) return rejectEdit();
+                return command('order.line.correct', String(order.id), {business_date:day, repeat_line_id:String(old.id),
+                    confirmed_unprepared:true, replacement_line:next.line}, 1, 'offer-swap:' + order.id + ':' + q.lot);
+            },
+            reducePair: function (order, confirmedUnprepared, reduceBy = 1, lineId) {
+                const item = order?.mixed_offer ? order.items.find(i => i.id === lineId) : order?.items?.[0];
+                const original = item?.quantity;
+                if (confirmedUnprepared !== true || !order?.local || order.local_revision !== 1 ||
+                    !(order.mixed_offer ? order.can_edit_offer : (original === 2 ? order.can_reduce_pair : order.can_reduce_partial)) ||
+                    !Number.isSafeInteger(original) || !Number.isSafeInteger(reduceBy) ||
+                    reduceBy < 1 || reduceBy >= original ||
+                    (order.mixed_offer ? !basketTotals(order.items.map(i=>i.id===lineId ?
+                        {...i.local_line, quantity:original-reduceBy} : i.local_line),order.business_date) : order.items?.length !== 1)) {
+                    return Promise.resolve(reject('correction_unavailable', 'Review the printed quantity.'));
+                }
+                return command('order.line.correct', String(order.id), {
+                    repeat_line_id:String(item.id), business_date:order.business_date, reduce_by:reduceBy, confirmed_unprepared:true,
+                }, 1, 'reduce-pair:' + order.id + ':2');
+            },
+            repeatLine: function (order, quantity, note) {
                 if (!order || !order.local || !order.can_repeat_line || !Number.isInteger(order.local_revision) || order.local_revision < 1 ||
                     !order.items || order.items.length !== order.local_revision) return Promise.resolve(reject('repeat_unavailable', 'Refresh this held order.'));
                 if (quantity === undefined) quantity = 1;
@@ -482,6 +648,16 @@
                 var addition = {
                     repeat_line_id: String(order.items[0].id), business_date: order.business_date,
                 };
+                if (note !== undefined) {
+                    if (!order.can_repeat_note || typeof note !== 'string' || !note.trim()) {
+                        return Promise.resolve(reject('repeat_unavailable', 'Check the extra item instructions.'));
+                    }
+                    const original = order.items[0].special_notes;
+                addition.addition_note = (original ? original + ', ' : '') + note.trim();
+                if (Array.from(addition.addition_note).length > 80) {
+                    return Promise.resolve(reject('repeat_unavailable', 'Keep combined instructions within 80 characters.'));
+                }
+                }
                 if (quantity === 2) addition.repeat_quantity = 2;
                 return command('order.line.add', String(order.id), addition, order.local_revision, 'repeat-line:' + order.id + ':' + (order.local_revision + 1));
             },

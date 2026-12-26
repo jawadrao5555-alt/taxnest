@@ -47,6 +47,27 @@ function setSafeRestartHandler(fn) {
 // and nothing woke the agent after PC sleep / Wi-Fi drop. These guards keep
 // ticks from overlapping, retry a failed beat quickly with jitter, and expose
 // wakeAgent() so main.js can fire an immediate beat+sync on resume/reconnect.
+let updateFence = false;
+let commandFlights = 0;
+let confirmedEmptyFor = null;
+let wakeDeferred = false;
+function fenceAgent(value) {
+  updateFence = value;
+  if (!value && wakeDeferred) {
+    wakeDeferred = false;
+    setTimeout(() => wakeAgent('deferred reconnect'), 0);
+  }
+}
+function idleForUpdate() {
+  const age = Date.now() - Date.parse(status.lastFiscalCheck);
+  if (confirmedEmptyFor !== runGen || !status.running || !status.connected || status.fiscalConnectivity !== 'reachable' ||
+      !(age >= 0 && age < 20000) || status.pendingCount !== 0 || commandFlights ||
+      heartbeatInFlight || syncInFlight || flushInFlight || lanFlushInFlight ||
+      sampleCallbackQueue().pending_callbacks !== 0) return false;
+  try {
+    return !fs.readdirSync(QUEUE_DIR).some(name => /^pra-ims-result-.*\.json/.test(name));
+  } catch (e) { return e.code === 'ENOENT'; }
+}
 let heartbeatInFlight = false;
 let syncInFlight = false;
 let flushInFlight = false;
@@ -283,6 +304,7 @@ function scheduleHeartbeatRetry() {
 }
 
 async function heartbeat() {
+  if (updateFence) return;
   if (!currentConfig) return;
   // Overlap guard: a slow beat (10s timeout) must never stack with the next
   // tick or a wake/retry-triggered beat.
@@ -324,6 +346,7 @@ async function heartbeat() {
       `${requestConfig.serverUrl}/heartbeat`,
       {
         version: requestConfig.appVersion || '1.0.0',
+        update_guard: 'idle-v1',
         build: requestConfig.appBuild || null,
         company_id: requestConfig.companyId,
         // Per-counter routing (v1.9.0): persistent device identity so the
@@ -357,8 +380,14 @@ async function heartbeat() {
     }
     // Self-update: the server piggybacks the latest release info on every
     // heartbeat; main.js decides whether it is actually newer.
+    // A custom endpoint may serve a private installation, but must never
+    // authorize a public executable update. Reject redirected heartbeats.
+    const updateOrigin = requestConfig.serverUrl === 'https://taxnest.pk/api/agent' &&
+      requestConfig.apiKey && res.data.ok === true && requestConfig.companyId &&
+      String(res.data.company?.id) === String(requestConfig.companyId) &&
+      res.request?.res?.responseUrl === requestConfig.serverUrl + '/heartbeat';
     if (updateCallback) {
-      try { updateCallback(res.data.agent_update); } catch (e) {}
+      try { updateCallback(updateOrigin && !flight.stockChanged ? res.data.agent_update : null, false, runGen); } catch (e) {}
     }
 
     const healed = res.data.healed || 0;
@@ -368,6 +397,7 @@ async function heartbeat() {
 
     // Live Ops pending commands (allow-listed). Background — never block beats.
     if (Array.isArray(res.data.pending_commands) && res.data.pending_commands.length > 0) {
+      commandFlights++;
       try {
         const liveOps = require('./live-ops-commands');
         liveOps.processPendingCommands({
@@ -405,13 +435,13 @@ async function heartbeat() {
             }
             return false;
           },
-        }).catch(() => {});
-      } catch (e) {}
+        }).catch(() => {}).finally(() => { commandFlights--; });
+      } catch (e) { commandFlights--; }
     }
 
     // Force-update advertise (server sets force_update after owner-approved remediation).
     if (res.data.force_update && updateCallback && res.data.agent_update) {
-      try { updateCallback(res.data.agent_update); } catch (e) {}
+      try { updateCallback(updateOrigin ? res.data.agent_update : null, false, runGen); } catch (e) {}
     }
 
     // Phase 4 — replay any callbacks that previously failed. Runs in the
@@ -432,6 +462,8 @@ async function heartbeat() {
   } catch (e) {
     if (!stillCurrent()) return;
     status.connected = false;
+    // A later successful invoice poll does not reauthorize an offer.
+    try { updateCallback?.(null, false, runGen, true); } catch (_) {}
     status.lastError = `Heartbeat failed: ${e.message}`;
     log('Heartbeat failed:', e.message);
     scheduleHeartbeatRetry();
@@ -443,6 +475,7 @@ async function heartbeat() {
 }
 
 async function syncOnce() {
+  if (updateFence) return;
   if (!currentConfig) return;
   // Overlap guard: a shop with a slow PRA endpoint (30s/invoice) must never
   // stack 5s-tick sweeps — that caused duplicate submits of the same pending
@@ -458,6 +491,7 @@ async function syncOnce() {
 }
 
 async function syncOnceInner() {
+  const startedAt = runGen;
   try {
     const res = await axios.get(`${currentConfig.serverUrl}/pending-invoices`, {
       headers: { Authorization: `Bearer ${currentConfig.apiKey}` },
@@ -471,6 +505,7 @@ async function syncOnceInner() {
     });
 
     const { invoices, pra_endpoint, pra_token, pra_mode, pra_environment, count, fiscal_product } = res.data;
+    confirmedEmptyFor = count === 0 && Array.isArray(invoices) && !invoices.length ? startedAt : null;
     status.fiscalConnectivity = 'reachable';
     status.lastFiscalCheck = new Date().toISOString();
     status.pendingCount = count;
@@ -672,6 +707,10 @@ async function reportResult(txnId, success, praInvoiceNumber, response, error, o
 // to call at any time; a stopped agent ignores it.
 function wakeAgent(reason) {
   if (!currentConfig || !status.running) return;
+  // A network change invalidates the last empty poll even if registration
+  // has temporarily fenced the heartbeat and sync loops.
+  confirmedEmptyFor = null;
+  if (updateFence) { wakeDeferred = true; return; }
   log(`Wake trigger (${reason || 'unknown'}) — immediate heartbeat + sync`);
   heartbeatRetryCount = 0;
   clearHeartbeatRetry();
@@ -743,6 +782,10 @@ function getLocalConnectState(scope) {
 }
 
 module.exports = {
+  idleForUpdate, fenceAgent, updateGeneration: () => runGen,
+  invalidateStockOffer() {
+    if (heartbeatInFlight) heartbeatInFlight.stockChanged = true;
+  },
   startAgent,
   stopAgent,
   getStatus,

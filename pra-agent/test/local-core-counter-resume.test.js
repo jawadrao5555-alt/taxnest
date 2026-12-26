@@ -93,7 +93,7 @@ test('new local work cannot cancel an uncertain batch backoff or start a second 
     const fragment=code.slice(code.indexOf('function scheduleCoreSync(delay)'),code.indexOf('function openLocalCoreRuntime'));
     let timer, clock=1, finish, count=0;
     const runtime={failures:0,client:{sync(){count++;return new Promise(resolve=>{finish=resolve;});}}};
-    const ctx={coreRuntime:runtime,coreTimer:null,trustedPosScope:null,Date:{now:()=>clock},
+    const ctx={updateHandoff:false,coreRuntime:runtime,coreTimer:null,trustedPosScope:null,Date:{now:()=>clock},
         setTimeout:(fn,delay)=>(timer={fn,delay}),clearTimeout:()=>{}};
     vm.runInNewContext(fragment,ctx);
     ctx.scheduleCoreSync(0);

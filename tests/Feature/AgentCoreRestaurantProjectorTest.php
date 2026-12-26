@@ -58,6 +58,22 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertDatabaseHas('restaurant_tables', ['id' => 70, 'status' => 'available', 'occupied_since' => null]);
     }
 
+    public function test_printed_pair_cannot_be_replaced_by_ordinary_amendment_or_whole_cancel(): void
+    {
+        $line = ['line_id'=>501, 'item_type'=>'product', 'item_id'=>50, 'quantity'=>2];
+        $this->assertSame('projected', $this->projectCommand('open', 'order.opened', 1, [
+            'business_date'=>'2026-10-06', 'table_id'=>70, 'lines'=>[$line],
+        ])->status);
+        $this->assertSame([501], $this->projectCommand('printed', 'kot.printed', 2)->result['printed_line_ids']);
+        $line['quantity'] = 1;
+        $amend = $this->projectCommand('replace', 'order.amended', 3, ['lines'=>[$line]]);
+        $this->assertSame('kot_lines_immutable', $amend->result['code']);
+        $cancel = $this->projectCommand('whole', 'order.cancelled', 4);
+        $this->assertSame('kot_lines_immutable', $cancel->result['code'] ?? $cancel->status);
+        $this->assertDatabaseHas('restaurant_order_items', ['id'=>501,'quantity'=>2]);
+        $this->assertDatabaseHas('restaurant_tables', ['id'=>70,'status'=>'occupied']);
+    }
+
     public function test_shift_is_tenant_scoped_and_preserves_occupied_timer(): void
     {
         $this->projectCommand('open', 'order.opened', 1, ['business_date' => '2026-10-06', 'table_id' => 70,
@@ -151,7 +167,13 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertDatabaseCount('restaurant_order_items', 0);
     }
 
-    public function test_recalled_single_unit_is_added_once_with_its_own_delta_ticket(): void
+    public static function originalInstructions(): array
+    {
+        return [[null], ['No nuts']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('originalInstructions')]
+    public function test_recalled_single_unit_is_added_once_with_its_own_delta_ticket(?string $instructions): void
     {
         $this->enableCloudKot();
         $scope = ['company_id' => '1', 'branch_id' => '3', 'user_id' => '10', '_lease_id' => 'prime'];
@@ -159,13 +181,22 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $line = ['line_id' => 'original-line', 'item_type' => 'product', 'product_id' => '50', 'name' => 'Burger',
             'quantity' => 1, 'unit_price_cents' => 500, 'tax_snapshot' => ['rate_basis_points' => 0, 'exempt' => true],
             'recipe_snapshot' => [], 'has_recipe' => false, 'deal_snapshot' => [], 'direct_consumption_snapshot' => []];
+        if ($instructions !== null) $line['special_notes'] = $instructions;
         $snapshot = ['order_id' => $aggregate, 'order_type' => 'takeaway', 'business_date' => '2026-10-06',
             'lines' => [$line], 'totals' => ['gross_subtotal_cents' => 500, 'subtotal_cents' => 500,
                 'total_cents' => 500, 'tax_cents' => 0, 'discount_cents' => 0, 'item_discount_cents' => 0]];
+        foreach (['counter_offer','held_offer_policy','promotion_snapshot','promotion_quote','replacement_line'] as $i=>$field) {
+            $invalid = $snapshot;
+            $invalid['lines'][0][$field] = ['cash_proof'=>'cash-only','valid_before_ms'=>now()->addMinute()->getTimestampMs()];
+            $denied = $this->projectCommand('no-held-grant-'.$i,'order.hold',1,['order_snapshot'=>$invalid],$scope,$aggregate);
+            $this->assertSame('held_terms_unavailable',$denied->result['code']);
+            $this->assertDatabaseCount('restaurant_orders',0);
+            $this->assertDatabaseCount('pos_print_jobs',0);
+        }
         $hold = $this->projectCommand('initial', 'order.hold', 1, [
             'order_snapshot' => $snapshot, 'handoff_policy' => 'confirm_before_retry',
             'kot_document' => ['kind' => 'kot', 'order_id' => $aggregate, 'order_type' => 'takeaway',
-                'lines' => [['line_id' => 'original-line', 'name' => 'Burger', 'quantity' => 1]]],
+                'lines' => [['line_id' => 'original-line', 'name' => 'Burger', 'quantity' => 1, 'special_notes' => $instructions]]],
         ], $scope, $aggregate);
         $this->assertSame('projected', $hold->status, json_encode($hold->result));
         $orderId = $hold->result['order_id'];
@@ -175,6 +206,14 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertSame('rejected', $this->projectCommand('missing-ack', 'order.line.add', 2, $data, $scope, $aggregate)->status);
         $this->assertDatabaseCount('pos_print_jobs', 1);
         $this->assertSame('projected', $this->projectPrintAck('original-print', 'print.complete', 1, $aggregate)->status);
+        foreach (['replacement_product_id'=>51,'unit_price_cents'=>1,'tax_snapshot'=>[],
+            'substitution'=>['replacement'=>51],'counter_offer'=>['cash_proof'=>'cash-only'],
+            'held_offer_policy'=>['signed'=>true]] as $key=>$value) {
+            $denied=$this->projectCommand('not-a-repeat-'.$key,'order.line.add',2,$data+[$key=>$value],$scope,$aggregate);
+            $this->assertSame('repeat_conflict',$denied->result['code']);
+            $this->assertCount(1,$items());
+            $this->assertDatabaseCount('pos_print_jobs',1);
+        }
         $source = DB::table('restaurant_order_items')->where('id', $original);
         foreach (['item_id'=>51, 'unit_price'=>6, 'special_notes'=>'Edited after Hold'] as $field=>$changed) {
             $saved = $items()->first()->$field;
@@ -191,14 +230,42 @@ class AgentCoreRestaurantProjectorTest extends TestCase
             $this->assertCount(1, $items());
             $this->assertDatabaseCount('pos_print_jobs', 1);
         }
+        foreach (["Bad\nline", '<tag>', '', str_repeat('a', 81), true] as $index => $note) {
+            $this->assertSame('rejected', $this->projectCommand('invalid-note-'.$index, 'order.line.add', 2,
+                $data + ['addition_note' => $note], $scope, $aggregate)->status);
+            $this->assertCount(1, $items());
+            $this->assertDatabaseCount('pos_print_jobs', 1);
+        }
+        if ($instructions !== null) {
+            $this->assertSame('rejected', $this->projectCommand('replace-note', 'order.line.add', 2,
+                $data + ['addition_note' => 'No salt'], $scope, $aggregate)->status);
+            $this->assertDatabaseCount('pos_print_jobs', 1);
+        }
+        $data['addition_note'] = $instructions === null ? 'No salt' : $instructions.', No salt';
         $added = $this->projectCommand('additional', 'order.line.add', 2, $data, $scope, $aggregate);
         $this->assertSame('projected', $added->status, json_encode($added->result));
         $this->assertSame('rejected', $this->projectCommand('stale', 'order.line.add', 2, $data, $scope, $aggregate)->status);
         $this->assertSame([$original, $added->result['order_item_id']], $items()->pluck('id')->all());
         $this->assertNotNull($items()->first()->kot_printed_at);
         $this->assertNull($items()->last()->kot_printed_at);
+        $this->assertSame($data['addition_note'], $items()->last()->special_notes);
+        $this->assertSame($instructions, $items()->first()->special_notes);
         $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|2'), 0, 32);
+        $mapping = fn ($type,$key)=>\App\Models\AgentCoreAggregateMapping::where('local_type',$type)
+            ->where('local_aggregate_id',$key)->sole()->metadata;
+        $frozen = $mapping('restaurant_order',$aggregate)['amended_snapshot'];
+        $sale = ['items'=>$frozen['lines'],'order_id'=>$aggregate,'payment_method'=>'cash',
+            'business_date'=>$frozen['business_date'],'totals'=>$frozen['totals']];
+        $pending = $this->projectCommand('partial-print','order.settle',3,['sale_snapshot'=>$sale,
+            'business_date'=>$sale['business_date']],$scope,$aggregate);
+        $this->assertSame('sale_snapshot_conflict',$pending->result['code']);
+        $this->assertDatabaseCount('pos_transactions',0);
+        $this->assertNull($mapping('restaurant_addition',$ticket)['print_ack_event']);
         $ack = $this->projectPrintAck('additional-print', 'print.complete', 1, $ticket);
+        $this->assertSame('additional-print',$mapping('restaurant_addition',$ticket)['print_ack_event']);
+        $this->assertSame('projected',$this->projectPrintAck('additional-confirmed-again','print.complete',2,$ticket)->status);
+        $this->assertSame('additional-print',$mapping('restaurant_addition',$ticket)['print_ack_event']);
+        $this->assertSame($snapshot,$mapping('restaurant_order',$aggregate)['order_snapshot']);
         $this->assertSame('projected', $ack->status, json_encode($ack->result));
         $this->assertNotNull($items()->last()->kot_printed_at);
         $this->assertEquals(10, DB::table('restaurant_orders')->where('id', $orderId)->value('total_amount'));
@@ -571,6 +638,23 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         $this->assertSame(1, DB::table('pos_print_jobs')->where('restaurant_order_id', $orderId)->count());
     }
 
+    public function test_uncertain_local_handoff_denies_both_ordinary_replacement_and_cancellation(): void
+    {
+        $this->enableCloudKot();
+        $hold = $this->offlineKotHold('pending-pair');
+        $orderId = $hold['outcome']->result['order_id'];
+        $before = DB::table('restaurant_order_items')->where('order_id',$orderId)->orderBy('id')->get();
+        $this->assertNotEmpty($before);
+        $this->assertNull($before->first()->kot_printed_at);
+        $replace = $this->projectCommand('replace', 'order.amended', 2, [
+            'lines'=>[['item_type'=>'product','item_id'=>50,'quantity'=>1]],
+        ],null,'pending-pair');
+        $this->assertSame('kot_lines_immutable', $replace->result['code'] ?? $replace->status);
+        $cancel = $this->projectCommand('whole', 'order.cancelled', 3, [], null, 'pending-pair');
+        $this->assertSame('kot_lines_immutable', $cancel->result['code'] ?? $cancel->status);
+        $this->assertEquals($before,DB::table('restaurant_order_items')->where('order_id',$orderId)->orderBy('id')->get());
+    }
+
     public function test_hold_with_kot_document_opens_a_local_handoff_and_stamps_nothing_until_the_shop_pc_acks(): void
     {
         $this->enableCloudKot();
@@ -860,7 +944,7 @@ class AgentCoreRestaurantProjectorTest extends TestCase
         // (has_recipe/recipe_snapshot consistency, canonical tax_snapshot,
         // totals) must pass for the client-built settlement.
         $validate = new \ReflectionMethod(AgentCoreSaleProjector::class, 'validateInventorySaleSnapshot');
-        $validate->invoke(app(AgentCoreSaleProjector::class), $this->company, $sale);
+        $validate->invoke(app(AgentCoreSaleProjector::class), $this->company, $sale, []);
 
         $sales = Mockery::mock(AgentCoreSaleProjector::class);
         $sales->shouldReceive('project')->once()->withArgs(function ($company, $device, $wire) use ($sale, $hold): bool {

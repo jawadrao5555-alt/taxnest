@@ -1,3 +1,7 @@
+## v1.13.68
+
+- Draft restaurant LAN cashier candidate. Requires protected host and cashier enrollment. No legacy installer or publication.
+
 ## v1.13.67
 
 - Candidate for enrolled journal freeze, same-PC cashier isolation and scoped additional kitchen tickets. Keep the original profile and reconcile unresolved originals before closing.

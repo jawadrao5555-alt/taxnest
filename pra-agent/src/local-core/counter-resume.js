@@ -63,4 +63,4 @@ function restore(storage, context, blob, now=Date.now()) {
         return valid(data,context,now) ? data : null;
     } catch (_) {return null;}
 }
-module.exports={digest,seal,restore};
+module.exports={digest,seal,restore,binding};

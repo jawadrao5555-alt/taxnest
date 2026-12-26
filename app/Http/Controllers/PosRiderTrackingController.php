@@ -638,6 +638,18 @@ class PosRiderTrackingController extends Controller
         return response()->json(['recorded' => true, 'client_event_id' => $data['client_event_id']])->header('Cache-Control', 'no-store');
     }
 
+    public function appOfflineGrant(Request $request, $txnId)
+    {
+        $rider = $this->riderFromToken($request);
+        $data = $request->validate([
+            'assignment_revision' => 'required|uuid',
+            'offline_key' => 'required|uuid',
+            'amount_cents' => 'required|integer|min:1',
+        ]);
+        return response()->json(\App\Services\PosOfflineRider::reserve($rider, (int)$txnId,
+            $data['assignment_revision'], $data['offline_key'], (int)$data['amount_cents']));
+    }
+
     /** GET /api/rider-app/v1/me — app home screen summary. */
     public function appMe(Request $request)
     {
@@ -756,6 +768,7 @@ class PosRiderTrackingController extends Controller
                    ...($hasCustomerId ? ['customer_id'] : []),
                    ...($hasDestination ? ['customer_lat', 'customer_lng'] : []),
                    ...($hasPlaceLink ? ['customer_place_id'] : []),
+                   ...(\App\Services\PosOfflineRider::enabled() ? ['offline_rider_claim', 'pra_status', 'pra_invoice_number'] : []),
                    ...($hasAssignmentRevision ? ['rider_assignment_revision'] : [])]);
 
         // Verified customer places are private, company-scoped suggestions.
@@ -825,6 +838,10 @@ class PosRiderTrackingController extends Controller
                 'customer_phone' => $b->customer_phone,
                 'address'        => $b->delivery_address,
                 'amount'         => \App\Models\PosRider::collectionAmount($b),
+                'offline_reserved' => $b->offline_rider_claim !== null,
+                'offline_eligible' => $b->delivery_status === 'assigned' && $b->payment_method === 'cash'
+                    && $b->pra_status === 'submitted' && filled($b->pra_invoice_number)
+                    && filled($b->rider_assignment_revision) && $b->rider_collection_amount === null,
                 'delivery_cash_entry' => !$isPrepaid && \App\Services\PosDeliveryAccount::ready(),
                 'bill_total_amount' => (float) $b->total_amount,
                 'delivery_items' => $b->rider_collection_amount !== null ? $b->items->where('fulfillment', 'delivery')->filter(fn ($i) => !$i->skip_kitchen)->map(fn ($i) => ['name' => $i->item_name, 'quantity' => (float) $i->quantity])->values() : [],
@@ -944,6 +961,7 @@ class PosRiderTrackingController extends Controller
             );
         }
 
+        $departure = \App\Services\PosOfflineRider::verify($baseTxn, $rider, $request->all());
         $evidence = null;
         $hasNewEvidence = $clientEventId !== '' || $request->hasAny([
             'lat', 'lng', 'accuracy_m', 'captured_at', 'place_type', 'place_label',
@@ -970,7 +988,7 @@ class PosRiderTrackingController extends Controller
                 return response()->json(['ok' => false, 'error' => 'bad_gps_time'], 422);
             }
             if ($capturedAt->gt(now()->addMinutes(2))
-                || $capturedAt->lt(now()->subMinutes(self::COMPLETION_CLIENT_MAX_AGE_MINUTES))) {
+                || ($departure === null && $capturedAt->lt(now()->subMinutes(self::COMPLETION_CLIENT_MAX_AGE_MINUTES)))) {
                 return response()->json(['ok' => false, 'error' => 'stale_gps'], 422);
             }
 
@@ -1020,7 +1038,7 @@ class PosRiderTrackingController extends Controller
         }
 
         try {
-            $result = DB::transaction(function () use ($rider, $txnId, $evidence, $hasEvidenceSchema, $cashData) {
+            $result = DB::transaction(function () use ($rider, $txnId, $evidence, $hasEvidenceSchema, $cashData, $request) {
                 $txn = PosTransaction::withoutGlobalScope('hide_archived')
                     ->where('company_id', $rider->company_id)
                     ->where('rider_id', $rider->id)
@@ -1030,6 +1048,7 @@ class PosRiderTrackingController extends Controller
                     ->find($txnId);
                 if (!$txn) return null;
 
+                $departure = \App\Services\PosOfflineRider::verify($txn, $rider, $request->all());
                 // Assignment and destination must be checked from the locked
                 // row. A reassignment or pin correction racing this request
                 // therefore cannot complete the stale assignment.
@@ -1151,6 +1170,9 @@ class PosRiderTrackingController extends Controller
                 if (isset($cashData['received_amount'])) {
                     abort_unless($lockedEvidence, 422, 'Delivery evidence is required to record payment.');
                     \App\Services\PosDeliveryAccount::record($txn, $rider, (string) $cashData['received_amount']);
+                }
+                if ($departure !== null) {
+                    $txn->forceFill(['offline_rider_claim'=>null,'offline_rider_departed_ms'=>$departure]);
                 }
                 $txn->update($upd);
 

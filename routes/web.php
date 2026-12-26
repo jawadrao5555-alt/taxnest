@@ -956,6 +956,8 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     });
     Route::post('/desktop/local-core-lease', [\App\Http\Controllers\Api\AgentCoreController::class, 'issueLease'])
         ->middleware('throttle:10,1')->name('pos.desktop.local-core-lease');
+    Route::post('/desktop/counter-offer-stock', \App\Http\Controllers\CounterOfferStockController::class)
+        ->middleware('throttle:30,1,counter-offer-stock')->name('pos.desktop.counter-offer-stock');
     Route::get('/desktop/local-core-scope', [PosController::class, 'desktopLocalCoreScope'])
         ->name('pos.desktop.local-core-scope');
     Route::get('/agent', [\App\Http\Controllers\AgentManagementController::class, 'show'])->name('pos.agent');
@@ -1630,6 +1632,7 @@ Route::middleware(['pos.auth', 'company.approval'])->prefix('pos')->group(functi
     // rider CRUD + login management is admin/manager only (PosAdminOnly below).
     Route::get('/deliveries', [\App\Http\Controllers\PosRiderController::class, 'deliveries'])->name('pos.deliveries');
     Route::match(['get', 'post'], '/deliveries/shop-cash', [\App\Http\Controllers\PosRiderController::class, 'shopCash'])->name('pos.deliveries.shop-cash');
+    Route::post('/deliveries/{id}/cancel-offline-claim', [\App\Http\Controllers\PosRiderController::class, 'cancelOfflineClaim'])->name('pos.deliveries.cancel-offline-claim');
     Route::post('/deliveries/{id}/assign', [\App\Http\Controllers\PosRiderController::class, 'assign'])->name('pos.deliveries.assign');
     Route::post('/deliveries/bulk-assign', [\App\Http\Controllers\PosRiderController::class, 'bulkAssign'])->name('pos.deliveries.bulk-assign');
     Route::post('/deliveries/{id}/status', [\App\Http\Controllers\PosRiderController::class, 'updateStatus'])->name('pos.deliveries.status');
@@ -3244,6 +3247,7 @@ Route::prefix('api/rider-app/v1')->middleware(['throttle:120,1'])->withoutMiddle
     Route::post('/collection-receipt', [\App\Http\Controllers\PosRiderTrackingController::class, 'appCollectionReceipt'])->name('riderapp.collection-receipt');
     Route::get('/deliveries/{txnId}/preview', [\App\Http\Controllers\RiderBillPreviewController::class, 'app'])->name('riderapp.preview');
     // Task #1160: rider marks his own bill delivered from the app (additive — old APKs unaffected).
+    Route::post('/deliveries/{txnId}/offline-grant', [\App\Http\Controllers\PosRiderTrackingController::class, 'appOfflineGrant'])->name('riderapp.offline-grant');
     Route::post('/deliveries/{txnId}/delivered', [\App\Http\Controllers\PosRiderTrackingController::class, 'appMarkDelivered'])->name('riderapp.delivered');
     Route::get('/version', [\App\Http\Controllers\PosRiderTrackingController::class, 'appVersion'])->name('riderapp.version');
     Route::post('/logout', [\App\Http\Controllers\PosRiderTrackingController::class, 'appLogout'])->name('riderapp.logout');

@@ -267,7 +267,7 @@ class AgentController extends Controller
      * date-style tags like v2026.2.0 are ignored so a mis-tagged release can
      * never trigger a downgrade/update loop.
      */
-    private function agentUpdateInfo(?string $agentVersion = null): ?array
+    private function agentUpdateInfo(?string $agentVersion = null, mixed $guard = null, ?Company $company = null, ?string $device = null): ?array
     {
         try {
             $info = AgentManagementController::latestReleaseInfo();
@@ -291,6 +291,34 @@ class AgentController extends Controller
                 && preg_match('/^v?(\d+)\.(\d+)\.(\d+)/', trim($agentVersion), $cv)
                 && version_compare("{$cv[1]}.{$cv[2]}.{$cv[3]}", $latest, '>=')) {
                 return null;
+            }
+
+            // Older clients can quit on receipt alone. The .68 bridge is a
+            // supervised installation. Both heartbeat paths require its idle
+            // guard and a compatible release before offering later updates.
+            if (version_compare($latest, '1.13.68', '>=')) {
+                $min = $info['compatibility']['min_agent_version'] ?? '';
+                $max = $info['compatibility']['max_agent_version'] ?? '';
+                if ($guard !== 'idle-v1'
+                    || !preg_match('/^v?(\d+\.\d+\.\d+)$/D', (string) $agentVersion, $installed)
+                    || !preg_match('/^\d+\.\d+\.\d+$/D', $min)
+                    || !preg_match('/^\d+\.\d+\.\d+$/D', $max)
+                    || version_compare($min, '1.13.68', '<')
+                    || version_compare($installed[1], $min, '<')
+                    || version_compare($installed[1], $max, '>')) {
+                    return null;
+                }
+                // A reservation may commit before its response or the next
+                // snapshot. Expiry and an empty outbox do not release the lot.
+                if (!$company) return null;
+                if (Schema::hasTable('pos_counter_offer_units') &&
+                    DB::table('pos_counter_offer_units as lot')
+                        ->join('pos_counter_writer_days as writer','writer.id','=','lot.writer_id')
+                        ->where('writer.company_id',$company->id)
+                        ->when($device !== null,fn($query) => $query->where('writer.device_uid',$device))
+                        ->whereNull('lot.released_at')->whereNull('lot.sale_uuid')->exists()) {
+                    return null;
+                }
             }
 
             $zip = $info['zip'] ?? null;
@@ -509,7 +537,7 @@ class AgentController extends Controller
             }
         }
         $liveOpsExtras = $this->liveOpsHeartbeatExtras($company, $deviceUid, $request->input('version'));
-        $offer = $this->agentUpdateInfo($request->input('version'));
+        $offer = $this->agentUpdateInfo($request->input('version'), $request->input('update_guard'), $company, $deviceUid);
         // 1.13.64 can quit on receipt of an offer. Even zero pending events
         // proves nothing about an unsaved counter cart or a printer callback.
         // Keep this one offline transition on the verified manual download path.
@@ -765,7 +793,7 @@ class AgentController extends Controller
             'repromoted' => $repromoted,
             'stuck_transaction_ids' => $stuckIds,
             'server_time' => now()->toIso8601String(),
-            'agent_update' => $this->agentUpdateInfo($request->input('version')),
+            'agent_update' => $this->agentUpdateInfo($request->input('version'), $request->input('update_guard'), $company, $this->requestDeviceUid($request)),
         ] + $this->localCoreHeartbeat($company, $request)
           + $this->liveOpsHeartbeatExtras($company, $this->requestDeviceUid($request), $request->input('version')));
     }

@@ -458,6 +458,9 @@ class PosAccessService
             return false;
         }
 
+        if ($action === 'order.line.correct') {
+            return $user->isPosAdmin() && (bool) $company->restaurant_mode && self::orderCancelAllowed($user, $company);
+        }
         if ($action === 'order.cancel') {
             return self::orderCancelAllowed($user, $company);
         }

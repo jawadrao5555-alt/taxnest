@@ -222,7 +222,7 @@ async function drainLocalKotQueue(domain, deps) {
     // do NOT print — the cloud is about to (or already may) own this slip.
     // Give it back explicitly so the cloud prints right away instead of
     // waiting out its own expiry. Checked BEFORE printing, also on restart.
-    if (handoffExpired(job, now(), handoffMs)) {
+    if (!job.correction && handoffExpired(job, now(), handoffMs)) {
       let acked = false;
       try { acked = ackLocalPrint(domain, job, false, 'local_kot_handoff_timeout', deps, now()); }
       catch (e) { log(`[local-kot] ${job.id} hand-back failed: ${e && e.message}`); }
@@ -231,7 +231,7 @@ async function drainLocalKotQueue(domain, deps) {
       out.handed_back += 1;
       continue;
     }
-    if (shouldHandBackToCloud(job, plan, false)) {
+    if (!job.correction && shouldHandBackToCloud(job, plan, false)) {
       let acked = false;
       try { acked = ackLocalPrint(domain, job, false, 'local_kot_printer_unavailable', deps, now()); }
       catch (e) { log(`[local-kot] ${job.id} instant hand-back failed: ${e && e.message}`); }
@@ -298,7 +298,7 @@ async function drainLocalKotQueue(domain, deps) {
       }
       else out.acked += 1;
       out.printed += 1;
-    } else if (shouldHandBackToCloud(job, plan, true)) {
+    } else if (!job.correction && shouldHandBackToCloud(job, plan, true)) {
       let acked = false;
       try { acked = ackLocalPrint(domain, job, false, lastError || 'local_printer_unavailable', deps, now()); }
       catch (e) { log(`[local-kot] ${job.id} failover hand-back failed: ${e && e.message}`); }

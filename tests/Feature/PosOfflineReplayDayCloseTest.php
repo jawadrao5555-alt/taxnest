@@ -174,7 +174,9 @@ class PosOfflineReplayDayCloseTest extends TestCase
 
     public static function cashierReplayScenarios(): array
     {
-        return ['pair head office inclusive'=>[false,false,true,true,true,1,2],
+        return ['noted pair head office'=>[false,false,true,true,true,1,2,true],
+            'noted single branch'=>[false,false,true,false,false,1,1,true],
+            'pair head office inclusive'=>[false,false,true,true,true,1,2],
             'pair branch exempt'=>[false,false,true,false,false,1,2],
             'multi-unit branch inclusive'=>[false,false,true,false,true,2],
             'multi-unit head office exempt'=>[false,false,true,true,false,2],
@@ -187,7 +189,7 @@ class PosOfflineReplayDayCloseTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('cashierReplayScenarios')]
-    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict, bool $delivery = false, bool $repeat = false, bool $office = false, bool $inclusiveRepeat = false, int $initial = 1, int $extra = 1): void
+    public function test_signed_inclusive_cash_journal_replays_once_through_real_checkout(bool $conflict, bool $delivery = false, bool $repeat = false, bool $office = false, bool $inclusiveRepeat = false, int $initial = 1, int $extra = 1, bool $noted = false): void
     {
         Http::preventStrayRequests();
         $company = $this->company();
@@ -209,7 +211,7 @@ class PosOfflineReplayDayCloseTest extends TestCase
         $lease = $leases->issue($company, $owner, $branch ?? 0, 'counter');
         $process = new \Symfony\Component\Process\Process(['node', 'tests/Fixtures/counter-inclusive-replay.cjs'], base_path());
         $process->setInput(json_encode([
-            'extra'=>$extra, 'initial'=>$initial, 'repeat'=>$repeat, 'inclusiveRepeat'=>$inclusiveRepeat, 'lease' => $lease, 'day' => PosBusinessDay::current($company->id),
+            'noted'=>$noted, 'extra'=>$extra, 'initial'=>$initial, 'repeat'=>$repeat, 'inclusiveRepeat'=>$inclusiveRepeat, 'lease' => $lease, 'day' => PosBusinessDay::current($company->id),
             'customer' => $delivery ? \App\Models\PosCustomer::create(['company_id'=>$company->id,'name'=>'Sample',
                 'phone'=>'03000000000','address'=>'Test street','is_active'=>true])->toArray() : null,
             'products' => array_map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => (float) $p->price,
@@ -286,6 +288,10 @@ class PosOfflineReplayDayCloseTest extends TestCase
                 $this->assertSame($inclusiveRepeat ? ($initial + $extra === 3 ? 520.69 : 390.52) : ($initial + $extra + 1) * 150.0, (float) $txn->subtotal);
                 $this->assertSame($inclusiveRepeat ? 20.0 : 19.0 - $initial - $extra, (float) DB::table('inventory_stocks')->where('product_id',$exempt->id)->value('quantity'));
                 $this->assertSame($inclusiveRepeat ? 19.0 - $initial - $extra : 20.0, (float) DB::table('inventory_stocks')->where('product_id',$taxable->id)->value('quantity'));
+                if ($noted) {
+                    $this->assertSame(['No nuts', 'No nuts, Less salt', 'No nuts'],
+                        DB::table('restaurant_order_items')->orderBy('id')->pluck('special_notes')->all());
+                }
                 $this->assertSame([$initial, $extra, 1], DB::table('restaurant_order_items')->orderBy('id')
                     ->pluck('quantity')->map(fn ($qty) => (int) $qty)->all());
                 continue;
@@ -492,6 +498,125 @@ class PosOfflineReplayDayCloseTest extends TestCase
         Http::assertNothingSent();
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('cashierOutlets')]
+    public function test_lan_cashier_online_redemption_binds_one_client_and_the_existing_host(bool $explicit): void
+    {
+        Http::preventStrayRequests();
+        $company=$this->company('save');
+        $company->forceFill(['agent_enabled'=>true,'agent_core_enabled'=>true,
+            'restaurant_mode'=>true,'agent_api_key'=>'host-test-key'])->save();
+        $branch=$explicit ? $this->branch($company,'Satellite test') : null;
+        $owner=$this->actor($company,$branch);
+        $cashier=$this->actor($company,$branch,false);
+        foreach (['primary','satellite'] as $device) {
+            DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>$device,'last_seen_at'=>now()]);
+        }
+        $lease=app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company,$owner,$branch ?? 0,'primary');
+        $journal=(string)Str::uuid();
+        $this->withToken('host-test-key')->postJson('/api/agent/v2/snapshot',[
+            'branch_id'=>$branch ?? 0,'device_uid'=>'primary','counter_journal'=>$journal,
+            'lease_id'=>$lease['lease_id'],'lease_token'=>$lease['token'],
+        ])->assertOk();
+        $headers=['X-NestPOS-Head-Office'=>'1','X-NestPOS-Counter-Resume'=>'1',
+            'X-NestPOS-Host'=>'primary','X-NestPOS-Journal'=>$journal,
+            'X-NestPOS-Invitation'=>hash('sha256','invitation'),'X-NestPOS-Credential'=>hash('sha256','fixture')];
+        $endpoint=fn ($user,$fields)=>$this->actingAs($user,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+            ->getJson('https://localhost/pos/desktop/local-core-scope',$fields+$headers);
+        $request=['X-NestPOS-Device-Uid'=>'satellite','X-NestPOS-Cashier'=>'request'];
+        $endpoint($cashier,['X-NestPOS-Device-Uid'=>'unregistered']+$request)->assertForbidden();
+        $endpoint($owner,$request)->assertForbidden();
+        $ticket=$endpoint($cashier,$request)->assertOk()->assertJsonMissingPath('lease')
+            ->assertJsonStructure(['desktop_resume'=>['key']])->json('cashier_ticket');
+        $this->assertDatabaseCount('agent_core_scope_leases',1);
+        $redeem=fn ($mode,$previous='')=>['X-NestPOS-Cashier'=>$mode,'X-NestPOS-Device-Uid'=>'primary',
+            'X-NestPOS-Primary'=>(string)$lease['lease_id'],'X-NestPOS-Previous'=>$previous,'X-NestPOS-Ticket'=>$ticket,
+            'X-NestPOS-Host-Proof'=>hash_hmac('sha256',implode('|',['cashier-v1',$mode,$ticket,$previous]),$lease['chain']['signing_secret'])];
+        foreach (['X-NestPOS-Host-Proof','X-NestPOS-Invitation','X-NestPOS-Credential','X-NestPOS-Journal'] as $field) {
+            $endpoint($owner,[$field=>hash('sha256','wrong')]+$redeem('redeem'))->assertForbidden();
+        }
+        $endpoint($cashier,$redeem('redeem'))->assertForbidden();
+        $grant=$endpoint($owner,$redeem('redeem'))->assertOk()
+            ->assertJsonPath('lease.scope.device_id','primary')->assertJsonPath('lease.scope.user_id',(string)$cashier->id)
+            ->assertJsonPath('client_uid','satellite')->assertJsonPath('shared_counter.journal',$journal)
+            ->assertJsonPath('lease.allowed_actions',['order.hold','order.settle'])->json('lease.lease_id');
+        $endpoint($owner,$redeem('redeem'))->assertForbidden();
+        foreach ([[$owner,'satellite'],[$cashier,'primary'],[$cashier,'satellite']] as [$login,$uid]) {
+            try {
+                app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company,$login,$branch ?? 0,$uid);
+                self::fail('A second writer was granted');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                self::assertArrayHasKey('scope',$error->errors());
+            }
+        }
+        DB::table('pos_agent_devices')->where('device_uid','satellite')->update(['last_seen_at'=>now()->subHour()]);
+        $check=$redeem('check',(string)$grant);
+        $endpoint($owner,$check)->assertOk()->assertJsonPath('current_lease',$grant)->assertJsonMissingPath('lease');
+        DB::table('agent_core_scope_leases')->where('id',$grant)->update(['revoked_at'=>now()]);
+        $endpoint($owner,$check)->assertForbidden();
+        $this->assertDatabaseCount('agent_core_scope_leases',2);
+        Http::assertNothingSent();
+    }
+
+    public function test_paired_cashiers_need_distinct_registered_clients_actors_and_drawers(): void
+    {
+        Http::preventStrayRequests();
+        $company = $this->company('save');
+        $company->forceFill(['agent_enabled'=>true, 'agent_core_enabled'=>true,
+            'restaurant_mode'=>true, 'agent_api_key'=>'paired-key'])->save();
+        $branch = $this->branch($company, 'Registered outlet');
+        $owner = $this->actor($company,$branch);
+        $first = $this->actor($company,$branch,false);
+        $second = $this->actor($company,$branch,false);
+        $other = $this->actor($company,$this->branch($company,'Other outlet'),false);
+        foreach (['primary','pc-a','pc-b'] as $uid) {
+            DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>$uid,'last_seen_at'=>now()]);
+        }
+        foreach (['A','B'] as $code) {
+            $drawers[] = (string)DB::table('pos_terminals')->insertGetId(['company_id'=>$company->id,
+                'terminal_name'=>$code,'terminal_code'=>$code,'is_active'=>true]);
+        }
+        [$a,$b] = $drawers;
+        $lease = app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company,$owner,$branch,'primary');
+        $journal = (string)Str::uuid();
+        $this->withToken('paired-key')->postJson('/api/agent/v2/snapshot',[
+            'branch_id'=>$branch, 'device_uid'=>'primary', 'counter_journal'=>$journal,
+            'lease_id'=>$lease['lease_id'], 'lease_token'=>$lease['token'],
+        ])->assertOk();
+        $pair = function ($cashier,$client,$drawer) use ($branch,$owner,$lease,$journal) {
+            $headers=['X-NestPOS-Host'=>'primary','X-NestPOS-Journal'=>$journal,
+                'X-NestPOS-Drawer'=>$drawer,'X-NestPOS-Counter-Resume'=>'1',
+                'X-NestPOS-Invitation'=>bin2hex(random_bytes(32)),'X-NestPOS-Credential'=>bin2hex(random_bytes(32))];
+            $endpoint=fn ($user,$fields)=>$this->actingAs($user,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+                ->getJson('https://localhost/pos/desktop/local-core-scope',$fields+$headers);
+            $response=$endpoint($cashier,['X-NestPOS-Device-Uid'=>$client,'X-NestPOS-Cashier'=>'request']);
+            if (!$response->isSuccessful()) return $response;
+            $ticket=$response->json('cashier_ticket');
+            return $endpoint($owner,['X-NestPOS-Cashier'=>'redeem','X-NestPOS-Device-Uid'=>'primary',
+                'X-NestPOS-Primary'=>(string)$lease['lease_id'],'X-NestPOS-Previous'=>'','X-NestPOS-Ticket'=>$ticket,
+                'X-NestPOS-Host-Proof'=>hash_hmac('sha256','cashier-v1|redeem|'.$ticket.'|',$lease['chain']['signing_secret'])]);
+        };
+        $pair($first,'pc-a',$a)->assertOk();
+        $pair($second,'pc-a',$b)->assertForbidden();
+        $pair($first,'pc-b',$b)->assertForbidden();
+        $pair($second,'pc-b',$a)->assertForbidden();
+        $pair($second,'pc-b','0'.$a)->assertForbidden();
+        $pair($other,'pc-b',$b)->assertStatus(422)->assertJsonPath('error','branch_unavailable')->assertJsonMissingPath('lease');
+        $plan = DB::table('pricing_plans')->insertGetId(['price'=>100,'name'=>'Counter limits','product_type'=>'pos',
+            'invoice_limit'=>-1,'max_terminals'=>2,'user_limit'=>3,'max_users'=>3,'offline_enabled'=>true]);
+        DB::table('subscriptions')->where('company_id',$company->id)->update(['pricing_plan_id'=>$plan]);
+        $pair($second,'pc-b',$b)->assertForbidden();
+        DB::table('pricing_plans')->where('id',$plan)->update(['max_terminals'=>3,'user_limit'=>2]);
+        $pair($second,'pc-b',$b)->assertForbidden();
+        DB::table('pricing_plans')->where('id',$plan)->update(['user_limit'=>3]);
+        $pair($second,'pc-b',$b)->assertOk()->assertJsonPath('lease.allowed_actions',['order.hold','order.settle']);
+        $this->assertDatabaseCount('agent_core_scope_leases',3);
+        foreach (['pc-a'=>$a,'pc-b'=>$b] as $client=>$drawer) {
+            $this->assertDatabaseHas('agent_core_scope_leases',['device_uid'=>'primary','cashier_client_uid'=>$client,
+                'cashier_drawer'=>$drawer,'cashier_journal'=>$journal,'branch_id'=>$branch]);
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_second_cashier_requires_the_same_enrolled_journal_and_gets_only_hold_and_cash_authority(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 29)->setTime(14, 0));
@@ -512,7 +637,8 @@ class PosOfflineReplayDayCloseTest extends TestCase
             $this->withToken('test-key-'.$company->id)->postJson('/api/agent/v2/snapshot', [
                 'branch_id' => $branch ?? 0, 'device_uid' => $device, 'counter_journal' => $journal,
                 'lease_id' => $lease['lease_id'], 'lease_token' => $lease['token'],
-            ])->assertOk()->assertJsonPath('payload.settings.counter_fence.restaurant', true);
+            ])->assertOk()->assertJsonPath('payload.settings.counter_fence.restaurant', true)
+                ->assertJsonPath('payload.settings.counter_fence.append_extra_note', true);
             $this->actingAs($secondary, 'pos')->withSession([BranchContextService::SESSION_KEY => $branch]);
             $url = '/pos/desktop/local-core-scope';
             $this->getJson($url, ['X-NestPOS-Shared-Counter' => (string) Str::uuid()] + $headers)
@@ -672,8 +798,22 @@ class PosOfflineReplayDayCloseTest extends TestCase
         return ['head office'=>[false], 'branch'=>[true]];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('cashierOutlets')]
-    public function test_cashier_reconnect_seals_only_after_original_cash_ack_and_closes_once(bool $explicit): void
+    public static function closeKitchenScenarios(): array
+    {
+        return self::cashierOutlets() + [
+            'recipe kitchen void'=>[true,true,5,5,true,'',true],
+            'recipe kitchen void waste drift'=>[true,true,5,5,true,'waste',true],
+            'kitchen void late preparation'=>[true,true,2,2,false,'late',true],
+            'kitchen void'=>[true,true,2,2,false,'',true],
+            'recipe kitchen prepared'=>[true,true,5,3,true,'prepared'],
+            'recipe kitchen stale version'=>[true,true,5,3,true,'version'],
+            'recipe kitchen waste drift'=>[true,true,5,3,true,'waste'],
+            'recipe kitchen reduction'=>[true,true,5,3,true], 'correction office'=>[false,true], 'correction branch'=>[true,true],
+            'correction five to two'=>[false,true,5,3], 'correction seven to three'=>[true,true,7,4]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('closeKitchenScenarios')]
+    public function test_cashier_reconnect_seals_only_after_original_cash_ack_and_closes_once(bool $explicit, bool $correct=false, int $initial=2, int $reduceBy=1, bool $recipe=false, string $conflict='', bool $voidAll=false): void
     {
         Http::preventStrayRequests();
         $company = $this->company('save');
@@ -688,12 +828,41 @@ class PosOfflineReplayDayCloseTest extends TestCase
         DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>'counter','last_seen_at'=>now()]);
         $lease = app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company, $owner, $branch ?? 0, 'counter');
         $input = new \Symfony\Component\Process\InputStream();
-        $input->write(json_encode(['lease'=>$lease,'day'=>$day,'repeat'=>true,'inclusiveRepeat'=>true,'extra'=>2,
+        $parts = [];
+        if ($recipe || $voidAll) {
+            $company->forceFill(['pos_printer_settings'=>['kot_printer'=>'Synthetic','silent_print_enabled'=>true]])->save();
+            if (\Schema::hasColumn('pos_products','branch_id')) $product->forceFill(['branch_id'=>$branch])->save();
+        }
+        if ($recipe) {
+            foreach ([['Milk',0.25,20,3,0.3],['Water',0.125,0,7,0.125]] as [$name,$needed,$waste,$version,$effective]) {
+                $ingredient = DB::table('ingredients')->insertGetId(['company_id'=>$company->id,'name'=>$name,
+                    'unit'=>'L','min_stock_level'=>0,'cost_per_unit'=>1,'current_stock'=>20]);
+                DB::table('ingredient_stocks')->insert(['company_id'=>$company->id,'branch_id'=>$branch,
+                    'ingredient_id'=>$ingredient,'quantity'=>20]);
+                DB::table('product_recipes')->insert(['company_id'=>$company->id,'ingredient_id'=>$ingredient,
+                    'product_id'=>$product->id,'quantity_needed'=>$needed,'waste_percent'=>$waste,'recipe_version'=>$version,'is_active'=>true]);
+                $parts[]=['stock_id'=>'ingredient-'.$ingredient,'quantity'=>$effective,'version'=>$version];
+            }
+            self::assertSame($parts,\App\Services\CounterRecipeStock::current($company->id,$product->id));
+        }
+        $input->write(json_encode(['parts'=>$parts,'lease'=>$lease,'day'=>$day,'repeat'=>true,'correct'=>$correct,'voidAll'=>$voidAll,'initial'=>$correct?$initial:1,'reduceBy'=>$reduceBy,'inclusiveRepeat'=>true,'extra'=>2,'noted'=>$explicit,
             'products'=>[['id'=>$product->id,'name'=>$product->name,'price'=>151,'is_tax_exempt'=>false]]], JSON_THROW_ON_ERROR)."\n");
         $process = new \Symfony\Component\Process\Process(['node','tests/Fixtures/counter-inclusive-replay.cjs','--close'],base_path());
         $process->setInput($input);
         $process->start();
         try {
+            $hello = '';
+            if ($recipe || $voidAll) {
+                $process->waitUntil(function ($type,$bytes) use (&$hello) {
+                    if ($type==='out') $hello.=$bytes;
+                    return str_contains($hello,"\n");
+                });
+                $this->assertNotEmpty($hello,$process->getErrorOutput());
+                $journal = json_decode($hello,true,512,JSON_THROW_ON_ERROR)['counter_journal'];
+                $snapshot = app(\App\Services\AgentCoreSnapshotService::class)
+                    ->build($company,$branch,'counter',$lease['lease_id'],$lease['token'],$journal);
+                $input->write(json_encode($snapshot,JSON_THROW_ON_ERROR)."\n");
+            }
             $first = '';
             $process->waitUntil(function ($type,$bytes) use (&$first) {
                 if ($type === 'out') $first .= $bytes;
@@ -708,9 +877,59 @@ class PosOfflineReplayDayCloseTest extends TestCase
                 ->from('/pos/day-close')->post('/pos/day-close',['date'=>$day]+$extra);
             $send = fn ()=>$this->withToken('test-counter')->postJson('/api/agent/v2/events',
                 ['version'=>1,'device_uid'=>'counter','events'=>$wire['events']])->assertOk();
-            $fetch();
+            $initialSnapshot = $fetch()->json();
+            if ($recipe) {
+                self::assertTrue($initialSnapshot['payload']['settings']['counter_fence']['recipe_correction']);
+                self::assertSame($parts,$initialSnapshot['payload']['recipes'][$product->id]);
+                self::assertSame($parts,$wire['events'][0]['payload']['data']['order_snapshot']['lines'][0]['recipe_snapshot']);
+                if (!$voidAll) self::assertSame($parts,$wire['events'][4]['payload']['data']['sale_snapshot']['items'][0]['recipe_snapshot']);
+            }
+            if ($conflict) {
+                $batch = fn($events)=>$this->withToken('test-counter')->postJson('/api/agent/v2/events',
+                    ['version'=>1,'device_uid'=>'counter','events'=>$events])->assertOk();
+                $n = $voidAll || $conflict==='waste' ? 4 : 2;
+                $batch(array_slice($wire['events'],0,$n))->assertJsonPath('results.'.($n-1).'.status','projected');
+                if ($conflict==='late') DB::table('restaurant_order_items')->update(['prepared_quantity'=>1]);
+                if ($conflict==='prepared') DB::table('restaurant_order_items')->update(['prepared_quantity'=>3]);
+                if ($conflict==='version') DB::table('product_recipes')->increment('recipe_version');
+                if ($conflict==='waste') DB::table('product_recipes')->update(['waste_percent'=>50]);
+                $batch([$wire['events'][$n]])->assertJsonPath('results.0.status','rejected');
+                if ($voidAll) {
+                    self::assertSame('held',DB::table('restaurant_orders')->sole()->status);
+                    self::assertSame(2,DB::table('pos_print_jobs')->where('status','done')->count());
+                    self::assertSame(20.0,(float)DB::table('inventory_stocks')->sole()->quantity);
+                }
+                self::assertSame($voidAll ? $initial : ($n===4 ? 2 : 5),(int)DB::table('restaurant_order_items')->sole()->quantity);
+                self::assertSame(0,DB::table('ingredient_movements')->count());
+                self::assertSame(0,DB::table('pos_payments')->count());
+                self::assertSame(0,DB::table('pos_day_close_reports')->count());
+                $input->write(json_encode(['conflict'=>true])."\n");
+                $input->close();
+                $process->wait();
+                self::assertTrue($process->isSuccessful(),$process->getErrorOutput());
+                return;
+            }
             $send(); // server committed, but the till received no reply
             $status = fn ()=>app(\App\Services\PosCounterWriterDay::class)->status($company->id,$branch,$day);
+            $kept = $correct ? $initial - $reduceBy : 4;
+            $cash = 151.0 * $kept;
+            $tax = [0=>0.0,1=>20.83,2=>41.66,3=>62.48,4=>83.31][$kept];
+            if ($correct) {
+                $this->assertSame($initial, $wire['events'][0]['payload']['data']['order_snapshot']['lines'][0]['quantity']);
+                $this->assertSame('order.line.correct',$wire['events'][2]['payload']['command_type']);
+                $this->assertSame($reduceBy,$wire['events'][2]['payload']['data']['reduce_by']);
+                $this->assertTrue($wire['events'][2]['payload']['data']['confirmed_unprepared']);
+                if ($voidAll) {
+                    $order = DB::table('restaurant_orders')->sole();
+                    $this->assertSame('cancelled',$order->status, json_encode(DB::table('agent_core_events')->pluck('projection_result')));
+                    $this->assertSame('Customer withdrew',$order->cancellation_reason);
+                    $this->assertSame(0.0,(float)DB::table('restaurant_order_items')->sole()->prepared_quantity);
+                    $this->assertNotNull(DB::table('restaurant_order_items')->sole()->prepared_quantity);
+                    $this->assertSame(20.0,(float)DB::table('inventory_stocks')->sole()->quantity);
+                }
+                $this->assertSame($voidAll ? $initial : $kept, (int) DB::table('restaurant_order_items')->sole()->quantity);
+                $this->assertSame(2,DB::table('pos_print_jobs')->where('status','done')->count());
+            }
             $post(['writer_action'=>'request','writer_version'=>$status()['version']])->assertSessionHas('success');
             $post()->assertSessionHas('error');
             $this->assertDatabaseCount('pos_day_close_reports',0);
@@ -720,11 +939,26 @@ class PosOfflineReplayDayCloseTest extends TestCase
             $input->close();
             $process->wait();
             $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
-            $proof = json_decode(trim(substr($process->getOutput(),strlen($first))),true,512,JSON_THROW_ON_ERROR);
+            $proof = json_decode(trim(substr($process->getOutput(),strlen($hello.$first))),true,512,JSON_THROW_ON_ERROR);
             $fetch(['counter_proof'=>$proof]);
             $this->assertSame(0,$status()['waiting']);
             $review = $this->actingAs($owner,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
                 ->get('/pos/day-close?date='.$day)->assertOk();
+            if ($voidAll) {
+                if ($recipe) {
+                    $this->assertSame([20.0,20.0],DB::table('ingredient_stocks')->pluck('quantity')->map(fn($q)=>(float)$q)->all());
+                    $this->assertDatabaseCount('ingredient_movements',0);
+                }
+                // No invoice means the existing close view has no report form.
+                $review->assertDontSee('name="counter_preview"',false);
+                $this->assertDatabaseCount('pos_transactions',0);
+                $this->assertDatabaseCount('pos_payments',0);
+                $this->assertDatabaseCount('pos_day_close_reports',0);
+                $this->assertDatabaseCount('agent_core_events',5);
+                $this->assertSame(2,DB::table('pos_print_jobs')->where('status','done')->count());
+                $this->assertSame(20.0,(float)DB::table('inventory_stocks')->sole()->quantity);
+                return;
+            }
             $this->assertSame(1,preg_match('/name="counter_preview" value="([a-f0-9]{64})"/',$review->getContent(),$m));
             $post(['counter_preview'=>$m[1]])->assertSessionHas('success');
             $post(['counter_preview'=>$m[1]])->assertSessionHas('error');
@@ -732,17 +966,168 @@ class PosOfflineReplayDayCloseTest extends TestCase
             $report = DB::table('pos_day_close_reports')->sole();
             $this->assertSame($branch ?? 0, (int) $report->branch_id);
             $this->assertSame(1, (int) $report->total_invoices);
-            $this->assertSame(604.0, (float) $report->cash_amount);
-            $this->assertSame(604.0, (float) $report->total_amount);
-            $this->assertSame(83.31, (float) $report->total_tax);
-            $this->assertSame(520.69, (float) $report->net_sales);
+            $this->assertSame($cash, (float) $report->cash_amount);
+            $this->assertSame($cash, (float) $report->total_amount);
+            $this->assertSame($tax, (float) $report->total_tax);
+            $this->assertSame(round($cash - $tax, 2), (float) $report->net_sales);
             $this->assertSame(0, (int) $report->pra_invoices);
-            $this->assertDatabaseCount('agent_core_events',7);
+            $this->assertDatabaseCount('agent_core_events',$correct ? 5 : 7);
             $this->assertDatabaseCount('restaurant_orders',1);
-            $this->assertSame(3,DB::table('pos_print_jobs')->where('type','kot')->count());
-            $this->assertSame(604.0,(float)DB::table('pos_transactions')->sole()->total_amount);
-            $this->assertSame(604.0,(float)DB::table('pos_payments')->sole()->amount);
-            $this->assertSame(16.0,(float)DB::table('inventory_stocks')->sole()->quantity);
+            $this->assertSame($correct ? 2 : 3,DB::table('pos_print_jobs')->where('type','kot')->count());
+            $this->assertSame($cash,(float)DB::table('pos_transactions')->sole()->total_amount);
+            $this->assertSame($cash,(float)DB::table('pos_payments')->sole()->amount);
+            $this->assertSame($recipe ? 20.0 : 20.0 - $kept,(float)DB::table('inventory_stocks')->sole()->quantity);
+            if ($recipe) {
+                self::assertSame(2,DB::table('ingredient_movements')->count());
+                foreach ($parts as $part) {
+                    $id = (int) substr($part['stock_id'],strlen('ingredient-'));
+                    $balance = 20.0 - $kept*$part['quantity'];
+                    self::assertSame($balance,(float)DB::table('ingredient_stocks')->where('ingredient_id',$id)->value('quantity'));
+                    self::assertSame($balance,(float)DB::table('ingredients')->where('id',$id)->value('current_stock'));
+                }
+            }
+            Http::assertNothingSent();
+        } finally {
+            $input->close();
+            $process->wait();
+        }
+    }
+
+    public static function lanCashierOutlets(): array
+    {
+        return self::cashierOutlets() + ['two numbered drawers'=>[true,true],'offline drawer close'=>[true,true,true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('lanCashierOutlets')]
+    public function test_lan_cashier_replay_seals_only_after_original_cash_ack_and_closes_once(bool $explicit, bool $dual=false, bool $offlineClose=false): void
+    {
+        Http::preventStrayRequests();
+        $company = $this->company('save');
+        $company->forceFill(['agent_enabled'=>true, 'agent_core_enabled'=>true, 'agent_api_key'=>'test-counter',
+            'restaurant_mode'=>true, 'pos_printer_settings'=>['silent_print_enabled'=>true,'kot_printer'=>'Fixture'], 'pos_tax_inclusive'=>true, 'pos_tax_pricing_mode'=>'inclusive', 'pos_tax_rate_cash'=>16])->save();
+        $branch = $explicit ? $this->branch($company, 'Shop') : null;
+        $owner = $this->actor($company, $branch);
+        $this->actingAs($owner, 'pos')->withSession([BranchContextService::SESSION_KEY=>$branch]);
+        $day = PosBusinessDay::current($company->id);
+        $product = $this->product($company, $branch);
+        $other=$this->product($company,$branch);
+        $other->forceFill(['is_tax_exempt'=>true])->save();
+        $cashier=$this->actor($company,$branch,false);
+        DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>'visitor','last_seen_at'=>now()]);
+        DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>'counter','last_seen_at'=>now()]);
+        $lease = app(\App\Services\AgentCoreScopeLeaseService::class)->issue($company, $owner, $branch ?? 0, 'counter');
+        $drawers=[];
+        $operators=[$cashier];
+        if ($dual) {
+            $operators[]=$this->actor($company,$branch,false);
+            DB::table('pos_agent_devices')->insert(['company_id'=>$company->id,'device_uid'=>'visitor2','last_seen_at'=>now()]);
+            foreach (['A','B'] as $code) {
+                $drawers[]=DB::table('pos_terminals')->insertGetId(['company_id'=>$company->id,
+                    'terminal_name'=>$code,'terminal_code'=>$code,'is_active'=>true]);
+            }
+        }
+        $count=count($operators);
+        $input = new \Symfony\Component\Process\InputStream();
+        $input->write(json_encode(['offlineClose'=>$offlineClose,'drawers'=>$drawers,'lease'=>$lease,'day'=>$day,
+            'products'=>[['id'=>$product->id,'name'=>$product->name,'price'=>150,'is_tax_exempt'=>false],
+                ['id'=>$other->id,'name'=>$other->name,'price'=>150,'is_tax_exempt'=>true]]], JSON_THROW_ON_ERROR)."\n");
+        $process = new \Symfony\Component\Process\Process(['node','tests/Fixtures/counter-inclusive-replay.cjs','--lan'],base_path());
+        $process->setInput($input);
+        $process->start();
+        try {
+            $read = function () use ($process,&$consumed) {
+                $line='';
+                $process->waitUntil(function ($type,$bytes) use (&$line) {
+                    if ($type==='out') $line.=$bytes;
+                    return str_contains($line,"\n");
+                });
+                $this->assertNotEmpty($line,$process->getErrorOutput());
+                $consumed+=strlen($line);
+                return json_decode($line,true,512,JSON_THROW_ON_ERROR);
+            };
+            $consumed=0;
+            $write=fn ($data)=>$input->write(json_encode($data,JSON_THROW_ON_ERROR)."\n");
+            $device=['branch_id'=>$branch ?? 0,'device_uid'=>'counter','lease_id'=>$lease['lease_id'],
+                'lease_token'=>$lease['token']]+$read();
+            $fetch=fn ($extra=[])=>$this->withToken('test-counter')->postJson('/api/agent/v2/snapshot',$device+$extra)->assertOk();
+            $write($fetch()->json());
+            foreach ($operators as $operator) foreach (['request'=>$operator,'redeem'=>$owner] as $mode=>$actor) {
+                $headers=$read()['headers'];
+                $this->assertSame($mode,$headers['X-NestPOS-Cashier']);
+                $grant=$this->actingAs($actor,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+                    ->getJson('https://localhost/pos/desktop/local-core-scope',$headers)->assertOk();
+                $write($grant->json());
+            }
+            $wire=$read();
+            $this->assertSame($device['counter_journal'],$wire['journal']);
+            $this->assertCount(3*$count+(int)$offlineClose,$wire['events']);
+            foreach ($operators as $index=>$operator) {
+                $batch=array_slice($wire['events'],$index*3,3);
+                $this->assertSame(['order.held','print.completed','order.settled'],array_column($batch,'event_type'));
+                $this->assertSame([(string)$operator->id,(string)$owner->id,(string)$operator->id],
+                    array_column(array_column($batch,'scope'),'user_id'));
+            }
+            $post = fn ($extra=[])=>$this->actingAs($owner,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+                ->from('/pos/day-close')->post('/pos/day-close',['date'=>$day]+$extra);
+            $send = fn ()=>$this->withToken('test-counter')->postJson('/api/agent/v2/events',
+                ['version'=>1,'device_uid'=>'counter','events'=>$wire['events']])->assertOk();
+            $fetch();
+            $send(); // server committed, but the till received no reply
+            $status = fn ()=>app(\App\Services\PosCounterWriterDay::class)->status($company->id,$branch,$day);
+            $post(['writer_action'=>'request','writer_version'=>$status()['version']])->assertSessionHas('success');
+            $post()->assertSessionHas('error');
+            $this->assertDatabaseCount('pos_day_close_reports',0);
+            $snapshot = $fetch()->json();
+            $reply = $send()->json();
+            $input->write(json_encode(compact('snapshot','reply'),JSON_THROW_ON_ERROR)."\n");
+            $proof = $read();
+            $fetch(['counter_proof'=>$proof]);
+            $this->assertSame(0,$status()['waiting']);
+            $review = $this->actingAs($owner,'pos')->withSession([BranchContextService::SESSION_KEY=>$branch])
+                ->get('/pos/day-close?date='.$day)->assertOk();
+            $this->assertSame(1,preg_match('/name="counter_preview" value="([a-f0-9]{64})"/',$review->getContent(),$m));
+            $reviewed=['counter_preview'=>$m[1]];
+            if ($offlineClose) {
+                $counted=$wire['events'][6]['payload']['data']['counted_cents'];
+                $this->assertSame(54000,$counted);
+                $reviewed['counted_cash']=$counted/100;
+            }
+            $post($reviewed)->assertSessionHas('success');
+            $post($reviewed)->assertSessionHas('error');
+            if ($offlineClose) {
+                $this->assertSame('day-close.created',$wire['events'][6]['event_type']);
+                $last=$this->withToken('test-counter')->postJson('/api/agent/v2/events',
+                    ['version'=>1,'device_uid'=>'counter','events'=>[$wire['events'][6]]])
+                    ->assertOk()->assertJsonPath('results.0.status','projected')->json();
+                $write($last);
+            }
+            $input->close();
+            $process->wait();
+            $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
+            $this->assertDatabaseCount('pos_day_close_reports',1);
+            $report = DB::table('pos_day_close_reports')->sole();
+            $this->assertSame($branch ?? 0, (int) $report->branch_id);
+            $this->assertSame($count, (int) $report->total_invoices);
+            $this->assertSame(270.0*$count, (float) $report->cash_amount);
+            if ($offlineClose) {
+                $this->assertSame(540.0,(float)$report->counted_cash);
+                $this->assertSame(540.0,(float)$report->expected_cash);
+                $this->assertNotNull($report->cash_variance);
+                $this->assertSame(0.0,(float)$report->cash_variance);
+            }
+            $this->assertSame(270.0*$count, (float) $report->total_amount);
+            $this->assertSame(18.62*$count, (float) $report->total_tax);
+            $this->assertSame(251.38*$count, (float) $report->net_sales);
+            $this->assertSame(0, (int) $report->pra_invoices);
+            $this->assertDatabaseCount('agent_core_events',3*$count+(int)$offlineClose);
+            $this->assertDatabaseCount('restaurant_orders',$count);
+            $this->assertSame($count,DB::table('pos_print_jobs')->where('type','kot')->count());
+            $this->assertDatabaseCount('pos_transactions',$count);
+            $this->assertDatabaseCount('pos_payments',$count);
+            $this->assertSame($count,DB::table('pos_transactions')->where('total_amount',270)->count());
+            $this->assertSame($count,DB::table('pos_payments')->where('amount',270)->count());
+            if ($dual) $this->assertEqualsCanonicalizing($drawers,DB::table('pos_transactions')->pluck('terminal_id')->all());
+            $this->assertSame(2,DB::table('inventory_stocks')->where('quantity',20-$count)->count());
             Http::assertNothingSent();
         } finally {
             $input->close();

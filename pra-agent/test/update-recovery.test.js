@@ -80,7 +80,9 @@ test('an uncertain or actively copying handoff blocks a second installer; termin
   assert.equal(recoveryPending(state,()=> 'preparing'),true);
   assert.equal(recoveryPending(state,()=> 'partial-or-unknown'),true);
   assert.equal(recoveryPending(state,()=>{throw Error('missing')}),true);
-  for(const result of ['installed','recovered_old_version','failed_copy_or_verify','failed_backup','failed_recovery_registration'])
+  for(const result of ['failed_copy_or_verify','failed_restore','recovery_waiting_for_agent'])
+    assert.equal(recoveryPending(state,()=>result),true);
+  for(const result of ['installed','recovered_old_version','recovered_before_copy','failed_backup','failed_recovery_registration'])
     assert.equal(recoveryPending(state,()=>result),false);
   assert.equal(recoveryPending({target:'legacy'},()=>{throw Error('must not read')}),false);
 });

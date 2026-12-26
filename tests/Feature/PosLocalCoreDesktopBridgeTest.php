@@ -17,9 +17,9 @@ class PosLocalCoreDesktopBridgeTest extends TestCase
 
         $this->assertStringContainsString("asset('js/nestpos-local-core.js')", $layout);
         $this->assertSame(1, substr_count($layout, "asset('js/nestpos-local-core.js')"));
-        $this->assertStringContainsString("asset('js/nestpos-local-core.js') }}?v=12\" defer", $layout);
+        $this->assertStringContainsString("asset('js/nestpos-local-core.js') }}?v=13\" defer", $layout);
         $adapter = file_get_contents(public_path('js/nestpos-local-core.js'));
-        $this->assertStringContainsString('repeatLine: function (order, quantity)', $adapter);
+        $this->assertStringContainsString('repeatLine: function (order, quantity, note)', $adapter);
         $this->assertStringContainsString('quantity === 2 && order.can_repeat_pair === true', $adapter);
         $this->assertStringContainsString('addition.repeat_quantity = 2', $adapter);
         $this->assertStringContainsString("order.local_revision + 1", $adapter);

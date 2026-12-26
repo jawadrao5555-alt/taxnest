@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('nestposDesktop', {
   localCore: Object.freeze({
     version: 1,
     draft: (request) => ipcRenderer.invoke('local-core-counter-draft-v1', request),
+    reserveOfferStock: row => ipcRenderer.invoke('local-core-reserve-offer-stock-v1',row),
     admission: (request) => ipcRenderer.invoke('local-core-admission-v1', request),
     command: (command) => ipcRenderer.invoke('local-core-command-v1', command),
     query: (query) => ipcRenderer.invoke('local-core-query-v1', query),

@@ -4,6 +4,7 @@
 // atomically-replaced file. Thus no observable state can contain a projection
 // without its event (or a high-water mark without both).
 const crypto = require('crypto');
+const held = require('./held-offers');
 const fs = require('fs');
 const path = require('path');
 const { validateCommand, validateDomainEvent, EVENT_SCHEMA_VERSION, EVENT_SCHEMAS } = require('./schemas');
@@ -30,6 +31,17 @@ function commandDigest(command) {
     return crypto.createHash('sha256').update(JSON.stringify(semantic)).digest('hex');
 }
 function fail(code, message) { const e = new Error(message); e.code = code; throw e; }
+// The current issuer signs immediate cash lots only. Neither a receipt quote
+// nor a renderer-supplied policy can authorize a held price or a replacement.
+function unissuedHeldTerms(row) {
+    return ['promotion_quote','promotion_snapshot','counter_offer','cash_offer','cash_proof',
+        'held_offer_policy','replacement_product_id','replacement_line','replacement_ticket','substitution']
+        .some(field => row?.[field] != null);
+}
+function unsupportedHeldTerms(row) {
+    return unissuedHeldTerms(row) || unissuedHeldTerms(row?.totals) ||
+        [row?.lines,row?.items].some(lines=>Array.isArray(lines) && lines.some(unissuedHeldTerms));
+}
 function cents(value, name) {
     if (!Number.isInteger(value) || value < 0 || value > 99999999999) fail('invalid_money', name + ' must be non-negative integer cents');
     return value;
@@ -102,6 +114,7 @@ class LocalCoreDomain {
                     ? Date.parse(suppliedAuthority.expires_at) : undefined),
             scope: suppliedAuthority.scope,
             token: suppliedAuthority.token,
+            head_office: suppliedAuthority.head_office === true,
             owner: suppliedAuthority.owner === true,
             staff_session_id: suppliedAuthority.staff_session_id,
             role: suppliedAuthority.role || null,
@@ -224,11 +237,14 @@ class LocalCoreDomain {
         const fence = state.settings?.counter_fence;
         if (!fence) return undefined;
         return { company: String(state.scope.company_id), branch: String(state.scope.branch_id),
-            day: fence.day, opens_ms: fence.opens_ms, cutoff_ms: fence.cutoff_ms, blocked: !!(fence.closed || fence.requests[fence.day]),
+            day: fence.day, journal:fence.journal, opens_ms: fence.opens_ms, cutoff_ms: fence.cutoff_ms, blocked: !!(fence.closed || fence.requests[fence.day]),
             // Both cashiers share the authenticated catalog, even if a
             // suspended renderer hasn't refreshed its own menu yet.
+            heldUnits: held.reservations(state.events),
             offerStarts: state.catalog?.offer_starts || [],
-            offerProducts: (state.catalog?.counter_offers || []).map(q => String(q.product_id)) };
+            cashOffers: (state.catalog?.counter_offers || []).filter(q=>q.cash_proof),
+            offerProducts: [...(state.catalog?.counter_offers || []), ...(state.catalog?.delegated_offers || [])]
+                .map(q => String(q.product_id)) };
     }
 
     _recoverTransaction() {
@@ -377,16 +393,63 @@ class LocalCoreDomain {
         });
     }
 
-    canRepeatLine(id, scope, quantity = 1) {
+    canEditOffer(id,scope) {
+        try {
+            const s=this.state, order=s.orders[id];
+            held.authorized(this,s,scope,order.business_date,order);
+            held.validateBasket(this,s,scope,order.lines,true);
+            return s.revisions[id]===1 && this._kitchenReceipts(s).has(order.kot_job_id);
+        } catch (_) {return false;}
+    }
+
+    offerReplacements(id,scope,sourceId) {
+        if (!this.canEditOffer(id,scope)) return [];
+        const lines=this.state.orders[id].lines;
+        const line=sourceId==null ? lines[0] : lines.find(l=>l.line_id===sourceId);
+        if (!line) return [];
+        return clone(this.state.catalog.counter_offers.filter(q=>{
+            try {
+                held.eligible(this,this.state,scope,q,line.quantity,false,lines.length>1);
+                held.basketTotals(lines.map(l=>l===line ? {...l,held_offer:q} : l));
+                return String(q.product_id)!==String(line.product_id) && q.lot!==line.held_offer.lot;
+            } catch (_) {return false;}
+        }));
+    }
+
+    canConfirmOffer(id,scope) {
+        try {
+            const s=this.state, order=s.orders[id];
+            held.authorized(this,s,scope,order.business_date,order);
+            return s.revisions[id]===2 && !!order.stop_ticket &&
+                !this._kitchenPending({...order,offer_received:true},this._kitchenReceipts(s));
+        } catch (_) {return false;}
+    }
+
+    missingOfferTickets(id,scope) {
+        try {
+            const s=this.state, order=s.orders[id];
+            held.authorized(this,s,scope,order.business_date,order,'print');
+            return [order.id,order.stop_ticket,order.replacement_ticket].filter(ticket=>{
+                if (!ticket || s.revisions['kot:'+ticket]) return false;
+                const job=s.print_queue['kot:'+ticket];
+                return job?.local_only && job.order_id===ticket &&
+                    (job.status==='completed' || (job.status==='claimed' &&
+                    job.print_phase==='transport_started' && job.print_process_id!==this.printProcessId));
+            });
+        } catch (_) {return [];}
+    }
+
+    canRepeatLine(id, scope, quantity = 1, correct = false, voidAll = false) {
         const order = this.state.orders[id];
-        if (!order || order.status !== 'open' || this.state.revisions[id] !== order.lines?.length || this.holdRejected(id) ||
+        if (!order || order.lines?.some(line=>line.held_offer) || order.status !== 'open' || this.state.revisions[id] !== order.lines?.length || this.holdRejected(id) ||
             !this.state.settings.counter_fence?.restaurant || !order.lines?.length ||
             this.state.settings.counter_fence.closed || this.state.settings.counter_fence.requests[order.business_date] ||
             !require('./counter-admission').tradingWindowOpen(this.state.settings.counter_fence, this.now()) ||
             this.eventStore.readOnly || this.eventStore.storageFull) return false;
         try {
-            const command = {scope, type:'order.line.add', aggregate_id:id, expected_revision:this.state.revisions[id],
-                at_ms:this.now(), payload:{business_date:order.business_date, repeat_line_id:order.lines[0].line_id, repeat_quantity:quantity}};
+            const command = {scope, type:correct ? 'order.line.correct' : 'order.line.add', aggregate_id:id, expected_revision:this.state.revisions[id],
+                at_ms:this.now(), payload:{business_date:order.business_date, repeat_line_id:order.lines[0].line_id, ...(correct ? {reduce_by:voidAll ? order.lines[0].quantity : 1,confirmed_unprepared:true,
+                    ...(voidAll ? {void_reason:'preview',prepared_quantity:0} : {})} : {repeat_quantity:quantity})}};
             this._authorize(command);
             this._project({...this.state, orders:{[id]:clone(order)}, stock:clone(this.state.stock),
                 print_queue:{...this.state.print_queue}},command);
@@ -406,7 +469,7 @@ class LocalCoreDomain {
                 return Object.assign({ duplicate: true }, clone(prior.result));
             }
             if (command.type.startsWith('order.') && this.state.events.some(e =>
-                (e.type === 'order.held' || e.payload.command_type === 'order.line.add') && e.aggregate_id === command.aggregate_id &&
+                (e.type === 'order.held' || ['order.line.add','order.line.correct'].includes(e.payload.command_type)) && e.aggregate_id === command.aggregate_id &&
                 this.eventStore.outboxState(e.id)?.state === 'rejected')) {
                 fail('reconciliation_required', 'Keep the rejected original for reconciliation.');
             }
@@ -425,6 +488,7 @@ class LocalCoreDomain {
             }
             if (fence && ['order.hold','order.settle'].includes(command.type)) {
                 const offers = new Set([
+                    ...(this.state.catalog.delegated_offers || []).map(q => String(q.product_id)),
                     ...(this.state.catalog.counter_offers || []).map(q => String(q.product_id)),
                     ...require('./counter-admission').offerBlocks(this.state.catalog.offer_starts, this.now()),
                 ]);
@@ -432,7 +496,7 @@ class LocalCoreDomain {
                 // while the kitchen was preparing it, even without another sync.
                 const held = command.type === 'order.hold' ? command.payload.order_snapshot :
                     this.state.orders[command.aggregate_id];
-                if (held?.lines?.some(line =>
+                if (!held?.lines?.[0]?.held_offer && held?.lines?.some(line =>
                     line.item_type === 'product' && offers.has(String(line.product_id)))) {
                     fail('offer_refresh_required', 'Refresh the offer online before holding or paying for this product.');
                 }
@@ -441,6 +505,11 @@ class LocalCoreDomain {
             if (['order.cancel', 'order.settle', 'order.claim'].includes(command.type) &&
                 next.orders[command.aggregate_id]?.reconciliation_required === 'stock') {
                 fail('reconciliation_required', 'Resolve the stock conflict before changing this order.');
+            }
+            // A claim or queued handoff can already be in the kitchen. Block new
+            // whole cancellations without rewriting previously committed events.
+            if (command.type === 'order.cancel' && next.orders[command.aggregate_id]?.kot_job_id && !next.orders[command.aggregate_id].void_ticket) {
+                fail('kot_lines_immutable', 'Reconcile the original kitchen ticket before releasing stock.');
             }
             const result = this._project(next, command);
             const revision = current + 1;
@@ -474,7 +543,7 @@ class LocalCoreDomain {
             if (this.fault) this.fault('after_marker');
             this.eventStore.append(canonical);
             if (this.fault) this.fault('after_event_append');
-            this.eventStore.setGeneration(next.generation);
+            this.eventStore.setGeneration(next.generation, this._saleFence(next));
             if (this.fault) this.fault('after_generation');
             this._persist(next);
             if (this.fault) this.fault('after_state_commit');
@@ -501,6 +570,7 @@ class LocalCoreDomain {
             scope: clone(authority.scope), role: authority.role || null,
             permissions: clone(authority.permissions || authority.allowed_actions),
             allowed_actions: clone(authority.allowed_actions), owner: authority.owner === true,
+            ...(authority.clientUid ? {clientUid:authority.clientUid,clientDrawer:authority.clientDrawer} : {}),
             staff_session_id: authority.staff_session_id || null, registered_at_ms: this.now(),
             revoked_at_ms: null, chain: { lease_id: authority.lease_id,
                 next_sequence: authority.next_sequence, prev_hash: authority.prev_hash },
@@ -546,7 +616,7 @@ class LocalCoreDomain {
     _limitPendingReservations(next, remote, pendingIds) {
         const ids = new Set();
         for (const event of this.state.events) {
-            if (!['order.hold', 'order.line.add', 'order.settle'].includes(event.payload.command_type)) continue;
+            if (!['order.hold', 'order.line.add', 'order.line.correct', 'order.settle', 'order.cancel'].includes(event.payload.command_type)) continue;
             const id = String(event.aggregate_id);
             if (pendingIds.has(event.id)) ids.add(id);
             // A terminal refusal is not a stock return. Local consumption
@@ -563,7 +633,7 @@ class LocalCoreDomain {
         const parts = new Map();
         for (const id of ids) {
             const order = next.orders[id];
-            if (!order || order.reservation_restored || order.status === 'cancelled') continue;
+            if (!order || order.reservation_restored || (order.status === 'cancelled' && !order.void_ticket)) continue;
             for (const part of order.reserved_consumptions || []) {
                 const key = String(part.stock_id);
                 const bucket = parts.get(key) || { used: 0, orders: [] };
@@ -633,10 +703,17 @@ class LocalCoreDomain {
             for (const field of fields) next[field] = clone(snapshot.payload[field] || {});
 
             const pendingIds = new Set(this.eventStore.pending(Number.MAX_SAFE_INTEGER).map((event) => event.id));
+            const receipts = this._kitchenReceipts(this.state);
             // A rejected parent is still our reconciliation evidence. Never
             // replace its address, order, reservation or claim with a refresh.
             for (const event of this.state.events) {
                 const rejectedHold=event.type==='order.held' && this.eventStore.outboxState(event.id)?.state==='rejected';
+                // Sync of the edit does not establish receipt of its ticket.
+                // Preserve the original reservation through unresolved transport.
+                const local = this.state.orders[event.aggregate_id];
+                if (local?.status==='open' && local.lines?.[0]?.held_offer && event.type==='order.held') pendingIds.add(event.id);
+                if (local?.status === 'open' && ['order.line.correct','order.line.add'].includes(event.payload?.command_type) &&
+                    (local.void_ticket || this._kitchenPending(local,receipts))) pendingIds.add(event.id);
                 if (!pendingIds.has(event.id) && !rejectedHold) continue;
                 const command = event.payload && event.payload.command_type;
                 const id = String(event.aggregate_id);
@@ -657,7 +734,7 @@ class LocalCoreDomain {
                 }
                 // Keep only this pending hold's reservations. Copying the whole
                 // old table map silently discarded unrelated new cloud claims.
-                if (['order.hold', 'order.line.add', 'order.cancel', 'order.settle'].includes(command)) {
+                if (['order.hold', 'order.line.add', 'order.line.correct', 'order.cancel', 'order.settle'].includes(command)) {
                     const order = next.orders[id];
                     if (rejectedHold && this.state.sales[id]) next.sales[id]=clone(this.state.sales[id]);
                     if (order && order.status === 'open') {
@@ -715,7 +792,7 @@ class LocalCoreDomain {
 
     _canonicalEvent(command, sequence, revision) {
         const types = {
-            'order.hold': 'order.held', 'order.line.add': 'order.updated',
+            'order.hold': 'order.held', 'order.line.add': 'order.updated', 'order.line.correct': 'order.updated',
             'order.claim': 'order.updated', 'order.cancel': 'order.cancelled', 'order.settle': 'order.settled',
             'table.claim': 'order.updated', 'table.release': 'order.updated', 'table.shift': 'order.updated',
             'stock.set': 'stock.adjusted', 'stock.adjust': 'stock.adjusted',
@@ -833,6 +910,11 @@ class LocalCoreDomain {
         const validateRecipe = (product, supplied, expectedRevision) => {
             let current = s.recipes[entityId(product.id)];
             if (current == null) current = product.recipe_snapshot == null ? product.recipe : product.recipe_snapshot;
+            if (s.settings?.counter_fence?.recipe_correction && supplied.some(p=>p.version != null) &&
+                (!Array.isArray(current) || supplied.some(p=>!Number.isSafeInteger(p.version) || p.version < 1 ||
+                    !current.some(row=>row.stock_id===p.stock_id && row.version===p.version)))) {
+                fail('recipe_conflict','Check the original ingredient versions.');
+            }
             if (current == null) return;
             const parts = Array.isArray(current) ? current : current.parts;
             if (!Array.isArray(parts)) fail('invalid_recipe', 'current product recipe is invalid');
@@ -861,10 +943,56 @@ class LocalCoreDomain {
             }
             validateRecipe(product, line.recipe_snapshot, line.recipe_revision);
         };
+        // Both correction and settlement validate the entire original
+        // reservation, not just the ingredients needed for the smaller bill.
+        const correctionReservation = (order,line,initial) => {
+            const deny = () => fail('correction_unavailable','Review the original reservation.');
+            const recipe = line.recipe_snapshot;
+            const direct = line.direct_consumption_snapshot;
+            if (!Array.isArray(recipe) || !Array.isArray(direct) || direct.length > 1 ||
+                line.was_made || Number(line.prepared_quantity)>0 || (recipe.length && direct.length)) deny();
+            const parts = recipe.length ? recipe : direct;
+            const current = s.recipes[entityId(line.product_id)];
+            if (recipe.length && (s.settings.counter_fence?.recipe_correction !== true || line.has_recipe !== true || !Array.isArray(current) ||
+                !order.counter_recipe_versions?.[line.product_id] || current.length !== recipe.length)) deny();
+            if (!recipe.length && line.has_recipe) deny();
+            if (parts.length !== order.reserved_consumptions.length) deny();
+            const checked = Object.create(null);
+            return parts.map((part,i)=>{
+                const key = part.stock_id;
+                if (recipe.length) {
+                    if (!/^ingredient-[1-9]\d*$/.test(key) || current[i].stock_id !== key ||
+                        !Number.isSafeInteger(part.version) || part.version < 1 || current[i].version !== part.version ||
+                        current[i].quantity !== part.quantity || Math.round(part.quantity*10000)/10000 !== part.quantity) deny();
+                } else if (key !== String(line.product_id) || part.quantity !== 1) deny();
+                if (checked[key]) deny();
+                validateConsumption(part,initial,checked);
+                const reserved = order.reserved_consumptions.find(row=>row.stock_id===key);
+                if (!reserved || reserved.quantity !== checked[key] || stockQuantity(key)<0) deny();
+                return {reserved,unit:part.quantity};
+            });
+        };
+        let receipts;
+        const confirmedKot = id => {
+            receipts ??= this._kitchenReceipts(s);
+            return receipts.has(id);
+        };
+        // Printer transport can succeed even if writing print.complete failed.
+        // A completed queue flag alone never authorizes the next kitchen step.
+        const additionsConfirmed = order => {
+            if (!order.addition_job_id) return true;
+            return confirmedKot(order.kot_job_id) && order.lines.slice(1).every((line,index)=>{
+                const id = KOT_JOB_PREFIX + line.line_id;
+                const job = s.print_queue[id];
+                return job?.parent_order_id === c.aggregate_id && job.parent_revision === index + 2 &&
+                    job.order_id === line.line_id && confirmedKot(id);
+            });
+        };
         const getOrder = () => {
             const order = s.orders[c.aggregate_id];
             if (!order) fail('not_found', 'order does not exist');
             if (order.reconciliation_required || this.holdRejected(c.aggregate_id)) fail('reconciliation_required', 'Conflicting shop and cloud records. Reconcile this order before continuing.');
+            if (order.void_ticket && c.type !== 'order.cancel') fail('void_pending','Confirm the kitchen stop before closing this order.');
             if (order.status !== 'open') fail('order_closed', 'order is immutable after settlement or cancellation');
             return order;
         };
@@ -873,11 +1001,18 @@ class LocalCoreDomain {
             if (!Array.isArray(p.products)) fail('invalid_catalog', 'catalog products are required');
             s.catalog = { id: c.aggregate_id, captured_at_ms: c.at_ms, products: clone(p.products), taxes: clone(p.taxes || []) };
             return s.catalog;
+        case 'order.line.correct':
         case 'order.line.add': {
+            const correcting = c.type === 'order.line.correct';
             // Each repeat creates one new revision of the original menu line. Derive
             // the price, ingredients and kitchen fields from the original.
             const order = getOrder();
             const line = order.lines?.[0];
+            if (line?.held_offer) {
+                held.check(correcting && !unissuedHeldTerms(p.replacement_line));
+                const hash=crypto.createHash('sha256').update(c.aggregate_id+'|2').digest('hex').slice(0,32);
+                return held.edit(this,s,c,order,confirmedKot,hash);
+            }
             const prior = s.print_queue[order.kot_job_id];
             const revision = c.expected_revision;
             // Revision counts tickets, not units on the first ticket.
@@ -892,7 +1027,9 @@ class LocalCoreDomain {
             const facts = line?.tax_snapshot;
             const basis = facts?.rate_basis_points;
             const taxAt = n => !inclusive || facts?.exempt ? 0 : Math.round(price*n*basis/(10000+basis));
-            if (!fence?.restaurant || !s.settings.allowed_actions?.includes(c.type) ||
+            if ((!correcting && Object.keys(p).some(k=>!['business_date','repeat_line_id','repeat_quantity','addition_note'].includes(k))) ||
+                unsupportedHeldTerms(order) || !confirmedKot(order.kot_job_id) || !additionsConfirmed(order) ||
+                !fence?.restaurant || !s.settings.allowed_actions?.includes(c.type) ||
                 order.business_date !== p.business_date || order.business_date !== fence.day ||
                 order.held_by_user_id !== c.scope.user_id || order.held_by_device_id !== c.scope.device_id ||
                 s.settings.session_identity?.user_id !== c.scope.user_id || order.reconciliation_required ||
@@ -904,6 +1041,7 @@ class LocalCoreDomain {
                 !['takeaway','dine_in'].includes(order.order_type) || line.skip_kitchen || line.deal_snapshot.length ||
                 line.promotion_quote || line.promotion_snapshot || line.item_discount?.amount_cents ||
                 require('./counter-admission').offerBlocks(s.catalog.offer_starts, this.now()).includes(String(line.product_id)) ||
+                s.catalog.delegated_offers?.some(q=>String(q.product_id)===String(line.product_id)) ||
                 s.catalog.counter_offers?.some(q=>String(q.product_id)===String(line.product_id)) ||
                 !product || Math.round(Number(product.price)*100) !== price || price <= 0 || price%100 ||
                 order.totals.discount_cents || !Number.isInteger(basis) || basis < 0 ||
@@ -920,6 +1058,57 @@ class LocalCoreDomain {
             checkRecipe(order,line,product);
             const ticket = 'extra-' + crypto.createHash('sha256').update(c.aggregate_id+'|'+(revision+1)).digest('hex').slice(0,32);
             if (ticket === line.line_id || s.print_queue[KOT_JOB_PREFIX+ticket]) fail('already_exists','Addition already exists');
+            if (correcting) {
+                const voidAll = p.reduce_by === initial;
+                const fields = ['business_date','repeat_line_id','reduce_by','confirmed_unprepared'];
+                if (voidAll) {
+                    fields.push('void_reason','prepared_quantity');
+                    if (!fence.kitchen_void || !(Number(c.scope.branch_id) > 0) || !s.settings.allowed_actions.includes('order.cancel') ||
+                        order.order_type !== 'takeaway' || order.table_id ||
+                        p.prepared_quantity !== 0 || typeof p.void_reason !== 'string' || p.void_reason !== p.void_reason.trim() ||
+                        !/^[\p{L}\p{M}\p{N} ,.!?()-]{3,160}$/u.test(p.void_reason)) {
+                        fail('correction_unavailable','Confirm no preparation and record the reason.');
+                    }
+                    this._authorize({...c,type:'order.cancel'});
+                }
+                // Only one completed original line, no edits or customer-supplied prices.
+                if (revision !== 1 || !Number.isSafeInteger(p.reduce_by) || p.reduce_by < 1 || p.reduce_by > initial ||
+                    p.confirmed_unprepared !== true || !confirmedKot(order.kot_job_id) ||
+                    Object.keys(p).some(k=>!fields.includes(k)) ||
+                    order.claimed_by || [false,0,'0'].includes(product.is_active) || product.deleted_at ||
+                    !Array.isArray(s.settings.allowed_actions) || !s.settings.allowed_actions.includes('order.line.correct')) {
+                    fail('correction_unavailable','Review the original printed quantity.');
+                }
+                correctionReservation(order,line,initial);
+                // Original signed hold and original KOT remain immutable.
+                const kept = initial - p.reduce_by;
+                order.correction_job_id = KOT_JOB_PREFIX + ticket;
+                if (voidAll) {
+                    order.void_ticket = ticket;
+                    order.void_reason = p.void_reason;
+                } else {
+                    order.lines[0] = {...line,quantity:kept};
+                    for (const key of ['line_subtotal_cents','net_line_cents']) {
+                        if (key in line) {
+                            if (line[key] !== price * initial) fail('correction_unavailable','Review original amount.');
+                            order.lines[0][key] = price * kept;
+                        }
+                    }
+                    for (const key of ['subtotal_cents','gross_subtotal_cents','total_cents']) {
+                        if (order.totals[key] != null) order.totals[key] = price * kept;
+                    }
+                    order.totals.tax_cents = taxAt(kept);
+                }
+                const document = {...clone(prior.document),order_id:ticket,
+                    order_label:(voidAll ? 'VOID - CANCEL ALL ' : 'CORRECTION - CANCEL ')+p.reduce_by+' OF '+initial+' - KEEP '+kept+' / '+(prior.document.order_label || c.aggregate_id),
+                    lines:[{...clone(prior.document.lines[0]),line_id:ticket,quantity:p.reduce_by}]};
+                s.print_queue[order.correction_job_id] = {
+                    status:'queued',kind:'kot',local_only:true,order_id:ticket,parent_order_id:c.aggregate_id,
+                    parent_revision:2, correction:true, kot_paper:prior.kot_paper,document,
+                    attempts:0,queued_at_ms:c.at_ms,last_error:null,next_attempt_at_ms:0,
+                };
+                return order;
+            }
             const addition = {...clone(line),line_id:ticket,line_uid:ticket,quantity:count};
             for (const field of ['line_subtotal_cents','net_line_cents']) {
                 if (field in line) {
@@ -927,9 +1116,25 @@ class LocalCoreDomain {
                     addition[field] = price * count;
                 }
             }
+            // Only annotate the extra portion. Never replace instructions on a ticket already sent.
+            if (Object.hasOwn(p,'addition_note')) {
+                const note = p.addition_note;
+                const original = line.special_notes ?? '';
+                const printed = prior.document.lines[0].special_notes ?? '';
+                if (typeof original !== 'string' || printed !== original || (line.notes ?? original) !== original ||
+                    typeof note !== 'string' ||
+                    (original && (fence.append_extra_note !== true || !note.startsWith(original + ', ') ||
+                        !note.slice(original.length + 2).trim())) || !note.trim() || note !== note.trim() ||
+                    !/^[\p{L}\p{M}\p{N} ,.!?()-]{1,80}$/u.test(note)) {
+                    fail('repeat_unavailable','Check the instructions for this extra item.');
+                }
+                addition.special_notes = note;
+                addition.notes = note;
+            }
             const document = {...clone(prior.document),order_id:ticket,
                 order_label:'ADD +'+count+' '+(prior.document.order_label || c.aggregate_id),
                 lines:[{...clone(prior.document.lines[0]),line_id:ticket,quantity:count}]};
+            if (p.addition_note) document.lines[0].special_notes = p.addition_note;
             // Run normal catalog, recipe, availability and print validation
             // inside this one projection. No second Hold, event or bill.
             const scratch = {...s,orders:{},tables:{}};
@@ -960,6 +1165,29 @@ class LocalCoreDomain {
                 !Array.isArray(snapshot.lines) || !snapshot.lines.length ||
                 !plainObject(snapshot.totals)) {
                 fail('invalid_order_snapshot', 'complete immutable order snapshot is required');
+            }
+            if (unissuedHeldTerms(p) || unsupportedHeldTerms(snapshot)) {
+                fail('held_terms_unavailable','No signed held promotion or replacement authority.');
+            }
+            const promo=snapshot.lines.some(line=>line?.held_offer!=null);
+            if (promo) {
+                held.authorized(this,s,c.scope,snapshot.business_date,null,'hold',snapshot);
+                const kot=p.kot_document;
+                if (snapshot.lines.length>1) {
+                    const {lines,...metadata}=snapshot;
+                    held.check(Buffer.byteLength(JSON.stringify(metadata))<=1536 &&
+                        Buffer.byteLength(JSON.stringify(snapshot.customer_ref ?? null))<=512);
+                }
+                held.check(snapshot.order_type==='takeaway' && snapshot.table_id==null && !snapshot.delivery_handoff &&
+                    kot?.lines?.length===snapshot.lines.length && snapshot.lines.every((line,i)=>{
+                        const printed=kot.lines[i];
+                        return printed?.line_id===line.line_id && printed.quantity===line.quantity &&
+                            printed.name===line.name && (printed.special_notes || '')===(line.special_notes || line.notes || '');
+                    }));
+                const t=held.validateBasket(this,s,c.scope,snapshot.lines);
+                held.check(Object.keys(t).every(k=>t[k]===snapshot.totals[k]) &&
+                    !snapshot.totals.item_discount_cents &&
+                    (snapshot.totals.gross_subtotal_cents??t.subtotal_cents)===t.subtotal_cents);
             }
             if (s.cash_days[snapshot.business_date] && s.cash_days[snapshot.business_date].closed) {
                 fail('business_day_closed', 'business date is closed');
@@ -1019,6 +1247,7 @@ class LocalCoreDomain {
                     }
                 }
                 validateRevision(line.product_revision, product, 'product');
+                if (promo) return; // Signed lot already debited the exact recipe.
                 validateRecipe(product, line.recipe_snapshot, line.recipe_revision);
                 line.recipe_snapshot.forEach((part) => validateConsumption(part, line.quantity, reserved));
                 line.direct_consumption_snapshot.forEach((part) => validateConsumption(part, line.quantity, reserved));
@@ -1101,6 +1330,14 @@ class LocalCoreDomain {
                 }
             }
             const immutable = clone(snapshot);
+            delete immutable.kitchen_pending;
+            delete immutable.offer_received;
+            delete immutable.stop_ticket;
+            delete immutable.replacement_ticket;
+            delete immutable.addition_job_id;
+            delete immutable.correction_job_id;
+            delete immutable.void_ticket;
+            delete immutable.void_reason;
             delete immutable.counter_recipe_versions;
             if (s.settings?.counter_fence) {
                 immutable.counter_recipe_versions = Object.fromEntries(immutable.lines
@@ -1128,6 +1365,7 @@ class LocalCoreDomain {
                     // Freeze presentation from the trusted snapshot, never the waiter payload.
                     // Printer assignment is still resolved at claim under the routing barrier.
                     kot_paper: ['58mm', '80mm'].includes(s.settings?.print?.kot_paper) ? s.settings.print.kot_paper : null,
+                    ...(promo ? {correction:true} : {}),
                     document: Object.assign(clone(kot), { order_id: c.aggregate_id }),
                     attempts: 0, queued_at_ms: c.at_ms, last_error: null, next_attempt_at_ms: 0,
                 };
@@ -1136,12 +1374,37 @@ class LocalCoreDomain {
         }
         case 'order.claim': {
             const o = getOrder();
+            if (o.lines?.[0]?.held_offer) held.check(false);
             if (o.claimed_by && o.claimed_by !== c.scope.device_id) fail('already_claimed', 'order was claimed by another device');
             o.claimed_by = c.scope.device_id; o.claimed_at_ms = o.claimed_at_ms || c.at_ms; return o;
         }
         case 'order.cancel': {
             const o = getOrder();
             if (s.cash_days[o.business_date] && s.cash_days[o.business_date].closed) fail('business_day_closed', 'business date is closed');
+            if (o.void_ticket) {
+                this._authorize({...c,type:'order.line.correct'});
+                const fence = s.settings.counter_fence;
+                if (c.expected_revision !== 2 || !fence?.kitchen_void || !fence.restaurant ||
+                    !s.settings.allowed_actions?.includes('order.line.correct') || !s.settings.allowed_actions.includes('order.cancel') ||
+                    o.held_by_device_id !== c.scope.device_id || o.held_by_user_id !== c.scope.user_id ||
+                    s.settings.session_identity?.user_id !== c.scope.user_id || o.business_date !== p.business_date ||
+                    fence.day !== p.business_date || p.void_ticket !== o.void_ticket ||
+                    p.kitchen_received !== true || p.prepared_quantity !== 0 ||
+                    Object.keys(p).some(k=>!['business_date','void_ticket','kitchen_received','prepared_quantity'].includes(k)) ||
+                    !confirmedKot(o.kot_job_id) || !confirmedKot(o.correction_job_id)) {
+                    fail('void_pending','Verify the kitchen stop and original counter.');
+                }
+                const line = o.lines[0];
+                const product = findEntity('products',line.product_id);
+                if (!product || [false,0,'0'].includes(product.is_active) || product.deleted_at)
+                    fail('void_pending','Reconcile the original menu item.');
+                checkRecipe(o,line,product);
+                correctionReservation(o,line,line.quantity);
+                // No local stock credit. Only an acknowledged cancellation followed by
+                // a fresh authorized snapshot may return availability.
+                o.status = 'cancelled';
+                return o;
+            }
             if (o.reservation_restored) fail('already_cancelled', 'order reservation was already restored');
             (o.reserved_consumptions || []).forEach((part) =>
                 setStockQuantity(part.stock_id, stockQuantity(part.stock_id) + part.quantity));
@@ -1153,6 +1416,21 @@ class LocalCoreDomain {
         case 'order.settle': {
             const o = getOrder();
             if (s.cash_days[o.business_date] && s.cash_days[o.business_date].closed) fail('business_day_closed', 'business date is closed');
+            if (!additionsConfirmed(o)) fail('addition_pending','Reconcile each kitchen ticket before payment.');
+            if (unsupportedHeldTerms(o.lines?.[0]?.held_offer ? {...o,replacement_ticket:null} : o) || unissuedHeldTerms(p) || unsupportedHeldTerms(p.sale_snapshot)) {
+                fail('held_terms_unavailable','Check the original non-promotional order.');
+            }
+            const promo=o.lines?.[0]?.held_offer;
+            if (promo) {
+                held.authorized(this,s,c.scope,o.business_date,o,'settle',p.sale_snapshot);
+                held.check(!this._kitchenPending(o,this._kitchenReceipts(s)) && !p.online_payment_confirmed);
+                held.settlement(s,o,p.sale_snapshot);
+            } else if (p.sale_snapshot?.items?.some?.(item=>item?.held_offer!=null)) held.check(false);
+            if (o.correction_job_id && (o.held_by_user_id !== c.scope.user_id || o.held_by_device_id !== c.scope.device_id ||
+                !confirmedKot(o.kot_job_id) || !confirmedKot(o.correction_job_id) ||
+                p.sale_snapshot?.payment?.method !== 'cash')) {
+                fail('correction_pending','Confirm the original correction ticket before cash.');
+            }
             if (o.delivery_handoff) fail('online_collection_required','Use the synced delivery order for collection.');
             const sale = p.sale_snapshot;
             if (!sale || typeof sale !== 'object' || Array.isArray(sale) ||
@@ -1186,7 +1464,7 @@ class LocalCoreDomain {
                     fail('sale_snapshot_conflict','Reload the original held order. No cash settlement was recorded.');
                 }
             }
-            if (s.settings?.counter_fence && sale.payment.method === 'cash') {
+            if (!promo && s.settings?.counter_fence && sale.payment.method === 'cash') {
                 // Revalidate the reserved units without consuming them again.
                 // A newer catalog cannot reprice or re-recipe an unpaid Hold.
                 const checked = Object.create(null);
@@ -1205,6 +1483,18 @@ class LocalCoreDomain {
                     for (const part of [...line.recipe_snapshot,...line.direct_consumption_snapshot]) {
                         validateConsumption(part,line.quantity,checked);
                     }
+                }
+            }
+            if (!promo && o.correction_job_id) {
+                const original = s.print_queue[o.kot_job_id].document.lines[0].quantity;
+                const released = s.print_queue[o.correction_job_id].document.lines[0].quantity;
+                const kept = o.lines[0].quantity;
+                if (o.lines.length !== 1 || !Number.isSafeInteger(released) || released < 1 ||
+                    kept < 1 || kept + released !== original) fail('reconciliation_required','Check the original reservation.');
+                for (const {reserved,unit} of correctionReservation(o,o.lines[0],original)) {
+                    const key = reserved.stock_id;
+                    reserved.quantity = Math.round(unit*kept*10000)/10000;
+                    setStockQuantity(key, Math.round((stockQuantity(key)+unit*released)*10000)/10000);
                 }
             }
             o.sale_snapshot = clone(sale);
@@ -1335,6 +1625,22 @@ class LocalCoreDomain {
         }
         case 'print.complete': case 'print.fail': {
             const job = s.print_queue[c.aggregate_id];
+            const parent=job?.local_only && s.orders[job.parent_order_id || job.order_id];
+            if (parent?.lines?.[0]?.held_offer) {
+                held.authorized(this,s,c.scope,parent.business_date,parent,'print');
+                held.check(c.type==='print.complete' &&
+                    (job.print_phase==='transport_started' || p.receipt_reference!=null));
+            }
+            if (p.receipt_reference!=null || p.kitchen_received!=null) {
+                const id=job?.parent_order_id || job?.order_id;
+                held.check(c.type==='print.complete' && p.kind==='kot' && p.kitchen_received===true &&
+                    typeof p.receipt_reference==='string' && /^[^\x00-\x1f\x7f]{3,80}$/u.test(p.receipt_reference) &&
+                    p.receipt_reference.trim()===p.receipt_reference && p.order_id===job?.order_id &&
+                    this.missingOfferTickets(id,c.scope).includes(p.order_id));
+                job.status='completed'; job.completed_at_ms=c.at_ms;
+                delete job.claim_token; delete job.claimed_by;
+                return job;
+            }
             if (!job || job.status !== 'claimed' || job.claim_token !== p.claim_token || job.claimed_by !== c.scope.device_id) {
                 fail('claim_conflict', 'print job claim does not match');
             }
@@ -1362,6 +1668,29 @@ class LocalCoreDomain {
         }
     }
 
+    _kitchenPending(order,receipts) {
+        if (order.lines?.[0]?.held_offer) {
+            return !receipts.has(order.kot_job_id) || !!(order.stop_ticket &&
+                (!order.offer_received || !receipts.has(order.correction_job_id) ||
+                (order.replacement_ticket && !receipts.has('kot:'+order.replacement_ticket))));
+        }
+        if (!order.addition_job_id && !order.correction_job_id) return false;
+        if (!receipts.has(order.kot_job_id)) return true;
+        if (order.correction_job_id) return !receipts.has(order.correction_job_id);
+        return order.lines.slice(1).some(line=>!receipts.has(KOT_JOB_PREFIX+line.line_id));
+    }
+
+    _kitchenReceipts(state) {
+        const receipts = new Set();
+        for (const event of state.events) {
+            if (event.type !== 'print.completed' || event.payload?.data?.kind !== 'kot') continue;
+            const job = state.print_queue[event.aggregate_id];
+            if (job?.status === 'completed' && job.order_id === event.payload.data.order_id &&
+                this.eventStore.outboxState(event.id)?.state !== 'rejected') receipts.add(event.aggregate_id);
+        }
+        return receipts;
+    }
+
     // A scoped cashier view is valid for one encrypted projection only.
     cashierGeneration() { return this.state.generation ?? 0; }
 
@@ -1375,8 +1704,14 @@ class LocalCoreDomain {
     snapshot() {
         const {counterDrafts, ...visible} = this.state;
         const copy=clone(visible);
+        let receipts;
+        for (const order of Object.values(copy.orders)) {
+            if (order.status !== 'open' || (!order.addition_job_id && !order.correction_job_id && !order.lines?.[0]?.held_offer)) continue;
+            receipts ??= this._kitchenReceipts(this.state);
+            order.kitchen_pending = this._kitchenPending(order,receipts);
+        }
         for (const event of this.state.events) {
-            if ((event.type!=='order.held' && event.payload?.command_type!=='order.line.add') ||
+            if ((event.type!=='order.held' && !['order.line.add','order.line.correct'].includes(event.payload?.command_type)) ||
                 this.eventStore.outboxState(event.id)?.state!=='rejected') continue;
             const key=event.aggregate_id;
             if (copy.orders[key]) copy.orders[key].reconciliation_required='hold_rejected';
@@ -1492,7 +1827,7 @@ class LocalCoreDomain {
     holdRejected(orderId) {
         const parent = this.state.print_queue[KOT_JOB_PREFIX + orderId]?.parent_order_id || orderId;
         return (this.state.events || []).some(event =>
-            (event.type === 'order.held' || event.payload?.command_type === 'order.line.add') &&
+            (event.type === 'order.held' || ['order.line.add','order.line.correct'].includes(event.payload?.command_type)) &&
             String(event.aggregate_id) === String(parent) && this.eventStore.outboxState(event.id)?.state === 'rejected');
     }
     localPrintJobs(nowMs) {
@@ -1511,7 +1846,7 @@ class LocalCoreDomain {
         if (!job || !job.order_id) return null;
         const held = (this.state.events || []).find((event) =>
             event && (job.parent_order_id
-                ? event.payload.command_type === 'order.line.add' && event.aggregate_id === job.parent_order_id &&
+                ? ['order.line.add','order.line.correct'].includes(event.payload.command_type) && event.aggregate_id === job.parent_order_id &&
                     event.revision === (job.parent_revision || 2)
                 : event.type === 'order.held' && String(event.aggregate_id) === String(job.order_id)));
         if (!held) return Number(job.queued_at_ms || 0) || null; // compacted away = old = treat as long synced

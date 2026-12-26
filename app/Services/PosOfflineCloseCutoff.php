@@ -44,6 +44,7 @@ final class PosOfflineCloseCutoff
     // that a disconnected counter has finished writing its journal.
     public function pending(int $company, ?int $branch, string $date): bool
     {
+        if (PosOfflineRider::pending($company, $branch, $date)) return true;
         if (!\Illuminate\Support\Facades\Schema::hasColumns('agent_core_events', [
             'company_id', 'event_scope', 'lease_id', 'projection_status', 'payload',
         ])) return false;

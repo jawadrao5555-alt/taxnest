@@ -224,7 +224,7 @@ function openPosWindow(config, opts = {}) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      preload: path.join(__dirname, slotNumber === 1 ? 'pos-preload.js' : 'pos-print-preload.js'),
+      preload: path.join(__dirname, slotNumber === 1 && !opts.cashierClient ? 'pos-preload.js' : 'pos-print-preload.js'),
       // Keep-alive (v1.5.2): the window keeps living hidden after "close",
       // so timers must NOT be throttled in the background — the sale screen's
       // incoming-orders poll + offline bill queue keep running at full speed.
@@ -507,4 +507,4 @@ function closeFbrWindow() {
   }
 }
 
-module.exports = { openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, closePosWindow, openFbrPosWindow, closeFbrWindow, isSecondaryPosPrintSender };
+module.exports = { getFbrWindowRef, openPosWindow, getPosWindowRef, isPosWindowOpen, applyKiosk, closePosWindow, openFbrPosWindow, closeFbrWindow, isSecondaryPosPrintSender };

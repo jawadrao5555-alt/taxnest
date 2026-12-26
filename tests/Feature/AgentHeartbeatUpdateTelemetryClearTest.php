@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use Tests\TestCase;
 use App\Models\Company;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
@@ -81,6 +82,72 @@ class AgentHeartbeatUpdateTelemetryClearTest extends TestCase
         $this->postJson('/api/agent/heartbeat', ['version' => $version], [
             'Authorization' => 'Bearer test-agent-key-1209',
         ])->assertOk();
+    }
+
+    public function test_updates_after_67_require_a_guarded_bridge_and_compatible_manifest(): void
+    {
+        $company = $this->makeCompany();
+        $offer = function ($from, $guard = 'idle-v1', $target = '1.13.69', $minimum = '1.13.68', $device = 'primary') {
+            Cache::put('taxnest_agent_latest_release', [
+                'available'=>true, 'product'=>'taxnest-pra-agent', 'tag'=>'v'.$target,
+                'source_sha'=>str_repeat('a',40), 'build_sha'=>str_repeat('a',40),
+                'compatibility'=>['min_agent_version'=>$minimum,'max_agent_version'=>'2.99.99'],
+                'zip'=>['name'=>'TaxNest-PRA-Agent-Windows.zip','size'=>42,'sha256'=>str_repeat('a',64),
+                    'url'=>'https://github.com/jawadrao5555-alt/nestpos-releases/releases/download/v'.$target.'/TaxNest-PRA-Agent-Windows.zip'],
+            ], 600);
+            return $this->postJson('/api/agent/heartbeat', [
+                'version'=>$from, 'update_guard'=>$guard, 'offline_mode'=>0, 'device_uid'=>$device,
+            ], ['Authorization'=>'Bearer test-agent-key-1209'])->assertOk()->json('agent_update');
+        };
+        foreach (['1.13.67','v1.13.67','1.13.68-beta',null] as $from) {
+            $this->assertNull($offer($from));
+        }
+        $this->assertNull($offer('1.13.67', null, '1.13.68', '1.3.0'));
+        $this->assertNull($offer('1.13.68', null));
+        $this->assertNull($offer('1.13.68', 'idle-v1', '1.13.69', '1.3.0'));
+        $this->assertNull($offer('1.13.68', 'idle-v1', '1.13.70', '1.13.69'));
+        $this->assertSame('1.13.69', $offer('1.13.68')['version']);
+        $this->assertNull($offer('1.13.69'));
+
+        Schema::create('pos_counter_writer_days', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->string('device_uid');
+        });
+        Schema::create('pos_counter_offer_units', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('writer_id');
+            $table->timestamp('released_at')->nullable();
+            $table->string('sale_uuid')->nullable();
+        });
+        $writers = DB::table('pos_counter_writer_days');
+        $lots = DB::table('pos_counter_offer_units');
+        $writers->insert(['id'=>1, 'company_id'=>$company->id + 1, 'device_uid'=>'primary']);
+        $lots->insert(['writer_id'=>1]);
+        $this->assertSame('1.13.69', $offer('1.13.68')['version']);
+        $writers->insert(['id'=>2, 'company_id'=>$company->id, 'device_uid'=>'primary']);
+        $lots->insert(['writer_id'=>2]);
+        $this->assertNull($offer('1.13.68'));
+        $this->assertNull($offer('1.13.68', device:null));
+        $this->assertSame('1.13.69', $offer('1.13.68', device:'other')['version']);
+
+        Schema::create('fbr_pos_transactions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->string('fbr_invoice_number')->nullable();
+            $table->string('fbr_status')->nullable();
+            $table->string('fbr_response_code')->nullable();
+            $table->string('invoice_mode')->nullable();
+            $table->timestamps();
+        });
+        Company::query()->update(['fbr_pos_enabled'=>true,'fbr_connection_mode'=>'fiscal_device']);
+        $this->assertNull($offer('1.13.68'));
+        (clone $lots)->where('writer_id',2)->update(['released_at'=>now()]);
+        $this->assertSame('1.13.69', $offer('1.13.68')['version']);
+        $lots->insert(['writer_id'=>2,'sale_uuid'=>'fully-redeemed']);
+        $this->assertNull($offer('1.13.67'));
+        $this->assertNull($offer('1.13.68', null));
+        $this->assertSame('1.13.69', $offer('1.13.68')['version']);
     }
 
     public function test_offline_64_reconnect_defers_65_even_with_an_empty_outbox(): void

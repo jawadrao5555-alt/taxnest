@@ -144,6 +144,7 @@ class PosReturnService
             $original = PosTransaction::withoutGlobalScope('hide_archived')
                 ->where('company_id', $companyId)
                 ->lockForUpdate()->findOrFail($originalId);
+            abort_if($original->offline_rider_claim !== null, 409, PosOfflineRider::WAIT);
             $original->load('items');
 
             $reason = self::returnableReason($original, $hotelCredit);

@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class PosTransaction extends Model
 {
+    protected $hidden = ['offline_rider_claim'];
+
     protected $fillable = [
         'has_delivery_items', 'rider_collection_amount',
         'hotel_money_from_folio',

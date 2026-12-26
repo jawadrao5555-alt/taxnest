@@ -17,7 +17,7 @@ class AgentCoreScopeLeaseService
 {
     public const TTL_HOURS = 12;
     public const SUPPORTED_ACTIONS = [
-        'order.hold', 'order.open', 'order.line.add', 'order.line.consume', 'order.claim', 'order.cancel', 'order.settle',
+        'order.hold', 'order.open', 'order.line.add', 'order.line.correct', 'order.line.consume', 'order.claim', 'order.cancel', 'order.settle',
         'table.claim', 'table.shift', 'table.release', 'stock.set', 'stock.adjust', 'customer.upsert', 'khata.debit',
         'wasooli.record', 'refund.record', 'cash.open', 'cash.expense', 'cash.close', 'staff.start',
         'staff.end', 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
@@ -91,6 +91,14 @@ class AgentCoreScopeLeaseService
 
     private function issueLocked(Company $company, User $user, int $branchId, string $deviceUid, bool $shared = false): array
     {
+        // Both paths serialize on the same company row. A satellite cannot
+        // become another writer by reopening POS or using another login.
+        if (AgentCoreScopeLease::where('company_id',$company->id)->where('expires_at','>',now())
+            ->whereNotNull('cashier_client_uid')->where(function ($query) use ($deviceUid,$user) {
+                $query->where('cashier_client_uid',$deviceUid)->orWhere('user_id',$user->id);
+            })->exists()) {
+            throw ValidationException::withMessages(['scope'=>['Reconcile the existing LAN cashier on its primary PC.']]);
+        }
         $registered = PosAgentDevice::query()->where('company_id', $company->id)
             ->where('device_uid', $deviceUid)->exists();
         if (!$registered || (int) $user->company_id !== (int) $company->id || !$user->is_active) {
@@ -106,8 +114,8 @@ class AgentCoreScopeLeaseService
             AgentCoreHeadOffice::assertEligible($company, $user);
             $actions = array_values(array_intersect($actions, [
                 'order.hold', 'order.settle',
-                // Head office permits only a repeat of a printed original.
-                ...($company->restaurant_mode ? ['order.line.add'] : []),
+                // Only scoped repeats and corrections of printed originals.
+                ...($company->restaurant_mode ? ['order.line.add', 'order.line.correct'] : []),
                 'print.enqueue', 'print.claim', 'print.complete', 'print.fail',
             ]));
             if (!in_array('order.settle', $actions, true)) {
@@ -148,7 +156,10 @@ class AgentCoreScopeLeaseService
         AgentCoreEventInboxService $inbox
     ): array {
         foreach ($events as $i => $candidate) {
-            if (($candidate['scope']['branch_id'] ?? null) !== '0') continue;
+            $office = ($candidate['scope']['branch_id'] ?? null) === '0';
+            $offer = isset($candidate['payload']['sale']['counter_offer']);
+            if (!$office && !$offer) continue;
+            if ($offer && ($candidate['payload']['schema'] ?? '') !== 'pra.manual-immediate.v1') $this->invalidChain();
             if (array_diff(array_keys($candidate['scope']), ['company_id','branch_id','device_id','user_id'])) {
                 $this->invalidChain();
             }
@@ -162,15 +173,15 @@ class AgentCoreScopeLeaseService
             $scope = $candidate['scope'];
             $lease = AgentCoreScopeLease::query()->whereKey((int) ($candidate['scope_lease_id'] ?? 0))
                 ->where('company_id', $company->id)->where('device_uid', $deviceUid)
-                ->where('branch_id', 0)->first();
+                ->where('branch_id', $office ? 0 : (int) ($scope['branch_id'] ?? -1))->first();
             if (!$lease || (string) $lease->user_id !== (string) $scope['user_id']
                 || !hash_equals($lease->token_hash, hash('sha256', (string) ($candidate['scope_lease'] ?? '')))
                 || !in_array('order.settle', $lease->allowed_actions, true)) {
-                throw ValidationException::withMessages(['scope_lease' => ['Invalid head office cash lease.']]);
+                throw ValidationException::withMessages(['scope_lease' => [$office ? 'Invalid head office cash lease.' : 'Invalid counter cash lease.']]);
             }
             // A delayed upload can reach the inbox after expiry, but cannot
             // post a new sale. Projection checks the stored grant under lock.
-            $events[$i]['scope']['_office_lease_id'] = $lease->id;
+            $events[$i]['scope'][$office ? '_office_lease_id' : '_offer_lease_id'] = $lease->id;
         }
         if (!Schema::hasColumn('agent_core_scope_leases', 'signing_secret')) {
             foreach ($events as &$event) {
@@ -241,6 +252,15 @@ class AgentCoreScopeLeaseService
                     $this->invalidChain();
                 }
 
+                if ($lease->cashier_drawer !== null) {
+                    $drawer = (int)$lease->cashier_drawer === 0 ? '' : (string)$lease->cashier_drawer;
+                    $key = $action === 'order.hold' ? 'order_snapshot' : 'sale_snapshot';
+                    $doc = $event['payload']['data'][$key] ?? null;
+                    if (!is_array($doc) || (string)($doc['terminal_id'] ?? '') !== $drawer ||
+                        ($action === 'order.settle' && (string)($doc['payment']['terminal_id'] ?? '') !== $drawer)) {
+                        $this->invalidChain();
+                    }
+                }
                 $canonical = $this->canonicalEvent($event, $leaseId, $sequence, $prev);
                 $expected = hash_hmac('sha256', $canonical, Crypt::decryptString($lease->signing_secret));
                 if (!hash_equals($expected, $signature)) $this->invalidChain();

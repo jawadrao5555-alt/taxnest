@@ -80,6 +80,15 @@ class PosController extends Controller
         // issued solely for an authenticated active user and a registered
         // company device; renderer-provided scope is never trusted.
         $deviceUid = (string) $request->header('X-NestPOS-Device-Uid', '');
+        if ($request->hasHeader('X-NestPOS-Cashier')) {
+            try {
+                $grant = app(\App\Services\PosLanCashier::class)->exchange($request,
+                    Company::findOrFail($response['company_id']), $user, (int)$branch, $deviceUid);
+                return response()->json($response + $grant)->header('Cache-Control','no-store');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return response()->json(['success'=>false,'error'=>'cashier_pairing_denied'],403);
+            }
+        }
         if ($shared) {
             try {
                 $grant = $leases->sharedRestaurant(Company::findOrFail($response['company_id']), $user,
@@ -2796,9 +2805,9 @@ class PosController extends Controller
         // but no UI badges are emitted.
         $inventoryOn = (bool)($company->inventory_enabled ?? false);
         if ($features->recipes && class_exists(ProductRecipe::class)) {
-            $recipeLookup = ProductRecipe::where('company_id', $companyId)
+            $recipeLookup = ProductRecipe::where('company_id', $companyId)->where('is_active',true)
                 ->whereIn('product_id', $productIds)->pluck('product_id')->unique()->toArray();
-            $recipes = ProductRecipe::where('company_id', $companyId)->with('ingredient')->get()->groupBy('product_id');
+            $recipes = ProductRecipe::where('company_id', $companyId)->where('is_active',true)->orderBy('ingredient_id')->with('ingredient')->get()->groupBy('product_id');
             foreach ($recipes as $productId => $productRecipes) {
                 $status = 'available';
                 $cost = 0;
@@ -3796,7 +3805,7 @@ class PosController extends Controller
             // A signed inclusive restaurant hold freezes menu gross. The
             // transaction header stores net just like PosTaxMath. Use the
             // original tax, never today's tax rate or a second deduction.
-            if ($taxInclusive && isset($agentCoreInventorySale['order_id'])
+            if ($taxInclusive && (isset($agentCoreInventorySale['order_id']) || $request->attributes->has('counter_verified_lots'))
                 && ($agentCoreInventorySale['payment_method'] ?? null) === 'cash') {
                 $headerSubtotal = round($headerSubtotal - $taxAmount, 2);
             }
@@ -15389,6 +15398,12 @@ class PosController extends Controller
             if (\Illuminate\Support\Facades\Schema::hasColumn('pos_transactions', 'delivered_by')) {
                 $upd['delivered_by'] = \Illuminate\Support\Facades\Auth::guard('pos')->id();
             }
+            if (\App\Services\PosOfflineRider::enabled()) {
+                return PosTransaction::whereKey($txnId)->where('company_id', $companyId)
+                    ->whereNull('offline_rider_claim')->whereNull('rider_settlement_id')
+                    ->where('rider_id', $txn->rider_id)->where('delivery_status', $txn->delivery_status)
+                    ->update($upd) === 1;
+            }
             $txn->update($upd);
 
             return true;
@@ -17396,6 +17411,7 @@ class PosController extends Controller
                 return;
             }
             $report = PosDayCloseReport::create($data);
+            \App\Services\CounterOfferStock::releaseUnused($companyId,$branchId,$date);
 
             // BACKLOG SWEEP (owner rule Jul 2026): wash covers bills up to AND
             // INCLUDING the close date, so local bills left over from earlier

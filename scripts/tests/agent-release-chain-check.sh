@@ -71,7 +71,7 @@ grep -q "Create canonical release manifest" "$BUILD" \
   && grep -q 'Get-FileHash -Algorithm SHA256' "$BUILD" \
   && grep -q 'source_sha = \$env:SOURCE_SHA' "$BUILD" \
     && grep -q 'build_sha = \$env:SOURCE_SHA' "$BUILD" \
-  && grep -q 'min_agent_version = "1.3.0"' "$BUILD" \
+  && grep -q 'min_agent_version = "1.13.68"' "$BUILD" \
     && ok "Agent build publishes a hash-bound exact-source canonical release manifest" \
   || bad "Agent canonical release manifest metadata is incomplete"
 
@@ -206,7 +206,7 @@ for needle in (
     '$exe = Get-Item (Join-Path "dist" $exeName) -ErrorAction Stop',
     'source_sha = $env:SOURCE_SHA.ToLowerInvariant()',
     'build_sha = $env:SOURCE_SHA.ToLowerInvariant()',
-    'min_agent_version = "1.3.0"',
+    'min_agent_version = "1.13.68"',
     'max_agent_version = "2.99.99"',
 ):
     if needle not in manifest_script:

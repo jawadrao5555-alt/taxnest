@@ -964,6 +964,35 @@ class RestaurantPosController extends Controller
         ]);
     }
 
+    // The transfer back to the cloud can leave a completed local job on an
+    // open order. Block only unresolved handoffs and unfinished kitchen voids.
+    // On writes use current locking reads after locking the order, including
+    // when payment opened a consistent read before a concurrent void.
+    private function kitchenConflict(RestaurantOrder $order, bool $locked = true): ?\Illuminate\Http\JsonResponse
+    {
+        if (Schema::hasTable('agent_core_aggregate_mappings')) {
+            $mappings = \App\Models\AgentCoreAggregateMapping::where('company_id', $order->company_id)
+                ->where('cloud_id', $order->id)->where('cloud_type', 'restaurant_order')
+                ->where('local_type', 'restaurant_order');
+            if ($locked) $mappings->lockForUpdate();
+            foreach ($mappings->get(['metadata']) as $mapping) {
+                if (!empty($mapping->metadata['held_grant'])) {
+                    return response()->json(['success'=>false,'code'=>'local_offer_reserved',
+                        'message'=>'Reconcile the signed offer at the original counter.'],409);
+                }
+                if (!empty($mapping->metadata['void_ticket'])) {
+                    return response()->json(['success' => false, 'code' => 'local_void_pending',
+                        'message' => 'Confirm the kitchen void on the original counter and sync before continuing.'], 409);
+                }
+            }
+        }
+        if (\App\Services\KotPrintService::hasUnresolvedLocalHandoff($order, $locked)) {
+            return response()->json(['success' => false, 'code' => 'local_kot_pending',
+                'message' => 'Check the kitchen ticket on the original counter and sync before continuing.'], 409);
+        }
+        return null;
+    }
+
     public function deleteOrder(Request $request, $orderId)
     {
         $companyId = app('currentCompanyId');
@@ -992,6 +1021,11 @@ class RestaurantPosController extends Controller
                 DB::commit();
                 return response()->json(['success' => true, 'message' => 'Order already cancelled',
                     'kot_void_queued' => false, 'kot_void_url' => null]);
+            }
+
+            if ($conflict = $this->kitchenConflict($order)) {
+                DB::rollBack();
+                return $conflict;
             }
 
             $company = Company::find($companyId);
@@ -1325,6 +1359,8 @@ class RestaurantPosController extends Controller
             return response()->json(['success' => false, 'message' => 'Order already paid'], 400);
         }
 
+        if ($conflict = $this->kitchenConflict($order, false)) return $conflict;
+
         // ── ONLINE-PAYMENT GATE (owner batch, 26 Aug 2026) ───────────────────
         // An order marked "paisay online aa rahay hain" is NOT final until a
         // human at the counter has actually seen the money land (customer's
@@ -1490,6 +1526,10 @@ class RestaurantPosController extends Controller
                     'success' => false,
                     'message' => 'This order was already settled or cancelled on another terminal — refresh the table board.',
                 ], 409);
+            }
+            if ($conflict = $this->kitchenConflict($freshOrder)) {
+                DB::rollBack();
+                return $conflict;
             }
             if (!$freshOrder->allowsHeldBillingStream($billStream)) {
                 DB::rollBack();
@@ -2379,6 +2419,8 @@ class RestaurantPosController extends Controller
             if (!$order) {
                 return response()->json(['success' => false, 'message' => __('pos.online_mark_failed')], 404);
             }
+
+            if ($conflict = $this->kitchenConflict($order)) return $conflict;
 
             if (!Schema::hasColumns('restaurant_orders', ['online_payment_awaited_at', 'online_payment_mark_revision'])) {
                 // Deploy-before-migrate window: fail loudly instead of pretending

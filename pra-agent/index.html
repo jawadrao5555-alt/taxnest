@@ -322,6 +322,18 @@
       <input type="checkbox" id="lanCoreTlsEnabled" style="width:auto; margin:0;">
       Native Waiter / multi-counter pinned TLS (Local Core heartbeat milne ke baad hi)
     </label>
+    <details style="color:white;margin:8px 0">
+      <summary>Pair a restaurant cashier PC</summary>
+      <p>Online setup only. Host requires an open Admin POS and LAN TLS. Use a separate enrolled PC, cashier and open drawer for each invitation. Without numbered drawers only one client is available. Enable Offline Mode and close POS on the client. Client mode disables independent sales. Reconcile originals before leaving the host.</p>
+      <label>Host drawer ID (blank if none)<input id="cashDrawer" inputmode="numeric"></label>
+      <button class="btn btn-secondary" id="cashInvite">Create invitation</button>
+      <button class="btn btn-secondary" id="cashRevoke">Revoke all cashier PCs</button>
+      <label>Private invitation · transfer directly to cashier PC
+        <textarea autocomplete="off" spellcheck="false" id="cashCode" rows="2" style="width:100%"></textarea>
+      </label>
+      <button class="btn btn-secondary" id="cashJoin">Use this PC only as cashier client</button>
+      <p role="status" id="cashStatus"></p>
+    </details>
     <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
       <label style="font-size:12px; color:#c4b5fd; margin:0;">Port</label>
       <input type="number" id="lanPort" value="8531" min="1" max="65535" style="width:110px; margin:0;">
@@ -696,6 +708,11 @@
       } else if (info.installerPermissionRequired) {
         $('updateBtn').style.display = 'inline-block';
         $('updateMsg').textContent = 'Windows automatic update allow nahi kar raha. Agent chalta rahega. Official installer download karein aur Windows administrator se install karwa lein.';
+      } else if (info.deferred) {
+        $('updateBtn').style.display = 'none';
+        $('updateMsg').textContent = info.deferred.startsWith('space_')
+          ? 'Update ruki hui hai. Disk ki khaali jagah check karein.'
+          : 'Update ruk gayi hai. Agent aur POS ka kaam mukammal hone dein.';
       } else if (info.preparing) {
         $('updateBtn').style.display = 'none';
         $('updateMsg').textContent = `Update v${info.latestBuild} download ho chuki hai. Files tayyar ho rahi hain. POS abhi use kar sakte hain.`;
@@ -964,6 +981,15 @@
     });
   }
 
+  for (const [id,action] of [['cashInvite','invite'],['cashJoin','client'],['cashRevoke','revoke']]) {
+    $(id).addEventListener('click',async()=>{
+      const response=await window.agentAPI.cashierSettings(action,
+        action==='invite'?$('cashDrawer').value.trim():$('cashCode').value.trim());
+      $('cashStatus').textContent=response.message;
+      $('cashCode').value=response.code||'';
+      if(response.code) setTimeout(()=>{if($('cashCode').value===response.code) $('cashCode').value='';},180000);
+    });
+  }
   async function loadLanSettings() {
     const s = await window.agentAPI.getLanSettings();
     $('lanEnabled').checked = !!s.enabled;

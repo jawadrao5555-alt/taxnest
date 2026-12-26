@@ -34,6 +34,7 @@ class AgentCoreSnapshotTest extends TestCase
             $t->timestamp('revoked_at')->nullable(); $t->text('signing_secret')->nullable(); $t->unsignedBigInteger('last_sequence')->default(0);
             $t->string('last_chain_hash', 64)->nullable(); $t->timestamps();
         });
+        (require base_path('database/migrations/2027_01_12_100000_bind_lan_cashier_to_host_lease.php'))->up();
         Schema::create('inventory_stocks', function (Blueprint $t) {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->unsignedBigInteger('branch_id');
             $t->unsignedBigInteger('product_id'); $t->decimal('quantity', 12, 4); $t->timestamps();

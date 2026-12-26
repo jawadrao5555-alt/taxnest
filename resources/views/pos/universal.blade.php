@@ -1690,6 +1690,23 @@ window.addEventListener('popstate', function() {
                                 <p class="text-sm font-bold text-gray-900 dark:text-white truncate flex items-center gap-1.5">
                                     <span class="truncate" x-text="item.item_name"></span>
                                     <span x-show="item.promotion_quote" class="text-[10px] text-purple-700 dark:text-purple-300" x-text="item.promotion_quote ? item.promotion_quote.title + ' −' + item.promotion_quote.percent + '%' : ''"></span>
+                                    @if($company->inventory_enabled && auth('pos')->user()?->role === 'company_admin')
+                                    <button type="button" class="text-xs underline" x-show="item.item_type === 'product' && !item.is_third_schedule && cart.some(i=>i.promotion_quote) && window.nestposDesktop?.localCore?.reserveOfferStock"
+                                        @click.stop="reserveOfferUnits(item)">Reserve this quantity offline</button>
+                                    <template x-if="offerReservation?.item === item">
+                                        <div class="space-y-1 rounded border p-2 text-sm" @click.stop>
+                                            <strong>Choose one counter for this quantity</strong>
+                                            <button type="button" class="block rounded border p-2"
+                                                @click="reserveOfferUnits(item,null)">This primary counter</button>
+                                            <template x-for="peer in offerReservation.choices" :key="peer.lease_id">
+                                                <button type="button" class="block rounded border p-2"
+                                                    @click="reserveOfferUnits(item,peer.lease_id)"
+                                                    x-text="peer.label"></button>
+                                            </template>
+                                            <button type="button" class="underline" @click="offerReservation=null">Cancel</button>
+                                        </div>
+                                    </template>
+                                    @endif
                                     <span x-show="item.fulfillment && !item.skip_kitchen" class="text-[10px] font-semibold" x-text="fulfillmentLabel(item.fulfillment)"></span>
                                     <template x-if="item._isQuickCreated">
                                         <span class="flex-shrink-0 whitespace-nowrap text-[8px] font-bold uppercase tracking-wider text-purple-700 bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300 px-1.5 py-0.5 rounded">{{ __('pos.no_recipe') }}</span>
@@ -2092,7 +2109,7 @@ window.addEventListener('popstate', function() {
                                 <p class="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase px-1">{{ __('pos.held_orders_no_table') }}</p>
                                 <div class="grid grid-cols-3 gap-2 mt-1.5">
                                     <template x-for="o in heldNoTable()" :key="'bh' + o.id">
-                                        <button type="button" @click="tableBoardOpen = false; heldMenu = o" class="rounded-lg border-2 px-2 py-1.5 text-left transition hover:scale-[1.02] border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200">
+                                        <button type="button" @click="openBoardHold(o)" class="rounded-lg border-2 px-2 py-1.5 text-left transition hover:scale-[1.02] border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200">
                                             <span class="flex items-center justify-between gap-1">
                                                 <span class="text-[11px] font-black truncate" x-text="o.order_number"></span>
                                                 <span class="text-[10px] font-bold whitespace-nowrap" x-text="'Rs ' + Math.round(o.total_amount || 0).toLocaleString()"></span>
@@ -2842,31 +2859,128 @@ window.addEventListener('popstate', function() {
                             </div>
                         </div>
                         <div class="flex flex-wrap gap-2 mt-2.5">
+                            <template x-if="order.local && canOrderCancel && order.can_void_kot">
+                                <div @click.stop class="flex flex-wrap items-center gap-2">
+                                    <label>Reason for stopping all portions
+                                        <input type="text" maxlength="160" x-model="order.voidReason" @keydown.stop class="rounded border p-2">
+                                    </label>
+                                    <button type="button" @click.stop="voidCounterOrder(order)" :disabled="submitting || !(order.voidReason?.trim().length >= 3)"
+                                        class="rounded border p-2 text-red-700">Send kitchen stop</button>
+                                </div>
+                            </template>
+                            <template x-if="order.local && order.void_ticket">
+                                <button type="button" @click.stop="voidCounterOrder(order)" :disabled="submitting || !canOrderCancel || !order.can_confirm_void"
+                                    class="rounded border p-2 text-red-700" x-text="order.can_confirm_void ? 'Confirm kitchen received stop' : 'Kitchen stop pending · check original ticket'"></button>
+                            </template>
+                            <template x-if="order.local && order.held_promo">
+                                <div @click.stop class="flex flex-wrap gap-2 text-sm">
+                                    <template x-for="q in order.offer_replacements" :key="q.lot">
+                                        <button type="button" class="rounded border p-2" :disabled="submitting"
+                                            @click="counterOfferAction(order,'swap',q.lot)"
+                                            x-text="'Replace with ' + order.items[0].quantity + ' × ' + q.product_name + ' (' + q.percent + '% off)'"></button>
+                                    </template>
+                                    <template x-if="order.mixed_offer && order.can_edit_offer">
+                                        <div class="w-full space-y-2">
+                                            <template x-for="item in order.items" :key="item.id">
+                                                <div class="space-y-1 rounded border p-2">
+                                                    <strong x-text="item.quantity + ' × ' + item.item_name"></strong>
+                                                    <div x-show="item.quantity > 1">
+                                                        <label>Cancel unprepared portions
+                                                            <input type="number" min="1" step="1" :max="item.quantity - 1" x-model.number="item.reduceBy" class="w-20 rounded border">
+                                                        </label>
+                                                        <button type="button" class="rounded border p-2"
+                                                            :disabled="submitting || !Number.isInteger(item.reduceBy) || item.reduceBy < 1 || item.reduceBy >= item.quantity"
+                                                            @click="reduceCounterPair(order,item.id)">Send correction</button>
+                                                    </div>
+                                                    <template x-for="q in item.offer_replacements" :key="q.lot">
+                                                        <button type="button" class="rounded border p-2" :disabled="submitting"
+                                                            @click="counterOfferAction(order,'swap',q.lot,item.id)"
+                                                            x-text="'Replace with ' + item.quantity + ' × ' + q.product_name + (q.percent ? ' (' + q.percent + '% off)' : '')"></button>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <template x-for="ticket in order.offer_missing_tickets" :key="ticket">
+                                        <div x-data="{ receipt: '' }" class="space-y-1">
+                                            <label>
+                                                <span x-text="'Kitchen receipt reference for ' + ticket"></span>
+                                                <input type="text" maxlength="80" x-model="receipt" class="block rounded border">
+                                            </label>
+                                            <button type="button" class="rounded border p-2" :disabled="submitting || receipt.trim().length < 3"
+                                                @click="counterOfferAction(order,'evidence',ticket,null,receipt)">Confirm kitchen received this ticket</button>
+                                        </div>
+                                    </template>
+                                    <button type="button" x-show="order.can_confirm_offer" class="rounded border p-2"
+                                        :disabled="submitting" @click="counterOfferAction(order,'confirm')">Confirm kitchen received correction</button>
+                                </div>
+                            </template>
+                            <template x-if="order.local && order.can_reduce_partial">
+                                <div @click.stop class="flex flex-wrap items-center gap-2 text-amber-700">
+                                    <label>Cancel unprepared portions
+                                        <input type="number" min="1" :max="order.items[0].quantity - 1" step="1"
+                                            class="w-20 rounded-lg border" x-model.number="order.reduceBy">
+                                    </label>
+                                    <button type="button" @click.stop="reduceCounterPair(order)"
+                                        :disabled="submitting || !!order.extraNote?.trim() || !Number.isInteger(order.reduceBy) || order.reduceBy < 1 || order.reduceBy >= order.items[0].quantity"
+                                        class="rounded-xl border px-3 py-2 font-bold"
+                                        x-text="'Correct ' + order.items[0].quantity + ' × ' + order.items[0].item_name"></button>
+                                </div>
+                            </template>
+                            <template x-if="order.local && order.can_reduce_pair">
+                                <button type="button" @click.stop="reduceCounterPair(order)" :disabled="submitting || !!order.extraNote?.trim()"
+                                    class="rounded-xl border px-3 py-2 text-amber-700 font-bold"
+                                    x-text="'Correct 2 → 1 · ' + order.items[0].item_name"></button>
+                            </template>
                             <template x-if="order.local && order.can_repeat_line && order.items?.length === order.local_revision">
-                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting"
+                                <button type="button" @click.stop="repeatCounterLine(order)" :disabled="submitting || !!order.extraNote?.trim()"
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send KOT'"></button>
                             </template>
                             <template x-if="order.local && order.can_repeat_line && order.can_repeat_pair && order.items?.length === order.local_revision">
-                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting"
+                                <button type="button" @click.stop="repeatCounterLine(order, 2)" :disabled="submitting || !!order.extraNote?.trim()"
                                     class="rounded-xl border border-purple-300 px-3 py-2 text-xs font-bold"
                                     x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send KOT'"></button>
                             </template>
-                            <button @click="recallOrder(order)" class="flex-1 py-2 text-xs font-bold text-purple-600 border border-purple-300 rounded-xl hover:bg-purple-50 transition">{{ __('pos.recall') }}</button>
+                            <template x-if="order.local && order.can_repeat_line && order.can_repeat_note">
+                                <details @click.stop class="w-full text-xs">
+                                    <summary class="cursor-pointer py-2">Add with kitchen instructions</summary>
+                                    <p x-show="order.items[0].special_notes" x-text="'Keep original instructions · ' + order.items[0].special_notes"></p>
+                                    <label class="block">Instructions apply to all added portions only (80 characters including original)
+                                        <input type="text" maxlength="80" x-model="order.extraNote" @keydown.stop class="w-full rounded border p-2">
+                                    </label>
+                                    <button type="button" @click.stop="repeatCounterLine(order, 1, order.extraNote)"
+                                        :disabled="submitting || !order.extraNote?.trim()" class="rounded-xl border px-3 py-2 font-bold"
+                                        x-text="'+1 ' + order.items[0].item_name + ' · Rs ' + order.items[0].unit_price + ' · Send with note'"></button>
+                                    <template x-if="order.can_repeat_pair">
+                                        <button type="button" @click.stop="repeatCounterLine(order, 2, order.extraNote)"
+                                            :disabled="submitting || !order.extraNote?.trim()" class="rounded-xl border px-3 py-2 font-bold"
+                                            x-text="'+2 ' + order.items[0].item_name + ' · Rs ' + (2 * order.items[0].unit_price) + ' · Send both with note'"></button>
+                                    </template>
+                                </details>
+                            </template>
+                            <p x-show="order.kitchen_pending && !order.void_ticket" class="text-amber-700 font-bold">
+                                Check the outstanding kitchen ticket before payment. Do not print again.
+                            </p>
+                            <p x-show="order.delegated_elsewhere" class="text-amber-700">Payment belongs to the assigned cashier and drawer.</p>
+                            <div x-show="!order.delegated_elsewhere && !order.void_ticket && !order.kitchen_pending" class="contents">
+                            <button x-show="!order.held_promo" @click="recallOrder(order)" class="flex-1 py-2 text-xs font-bold text-purple-600 border border-purple-300 rounded-xl hover:bg-purple-50 transition">{{ __('pos.recall') }}</button>
                             {{-- Task 1379: reprint gate — same split as the held-order
                                  menu. The KOT link can still be a FIRST ticket, so it
                                  only disappears once the kitchen has seen the order. --}}
                             @if($features->kot)
-                            <a x-show="canKotReprint || !order.kot_sent_at" :href="'/pos/restaurant/orders/' + order.id + '/kitchen-ticket'" target="_blank" title="{{ __('pos.ti_view_print_kot') }}" class="py-2 px-2 text-xs font-bold text-center text-orange-600 border border-orange-300 rounded-xl hover:bg-orange-50 transition">KOT</a>
-                            <button x-show="canKotReprint" @click="resendKitchen(order)" title="Re-send full order ticket to kitchen (marked REPRINT)." class="py-2 px-2 text-xs font-bold text-orange-700 border border-orange-400 rounded-xl bg-orange-50 hover:bg-orange-100 transition">{{ __('pos.resend_short') }}</button>
-                            <button x-show="canKotLastAddon" @click="reprintLastKot(order)" title="{{ __('pos.ti_kot_last_addon') }}" class="py-2 px-2 text-xs font-bold text-amber-700 border border-amber-400 rounded-xl bg-amber-50 hover:bg-amber-100 transition">{{ __('pos.kot_last_addon_short') }}</button>
+                            <template x-if="!order.held_promo">
+                                <a x-show="canKotReprint || !order.kot_sent_at" :href="'/pos/restaurant/orders/' + order.id + '/kitchen-ticket'" target="_blank" title="{{ __('pos.ti_view_print_kot') }}" class="py-2 px-2 text-xs font-bold text-center text-orange-600 border border-orange-300 rounded-xl hover:bg-orange-50 transition">KOT</a>
+                            </template>
+                            <button x-show="!order.held_promo && canKotReprint" @click="resendKitchen(order)" title="Re-send full order ticket to kitchen (marked REPRINT)." class="py-2 px-2 text-xs font-bold text-orange-700 border border-orange-400 rounded-xl bg-orange-50 hover:bg-orange-100 transition">{{ __('pos.resend_short') }}</button>
+                            <button x-show="!order.held_promo && canKotLastAddon" @click="reprintLastKot(order)" title="{{ __('pos.ti_kot_last_addon') }}" class="py-2 px-2 text-xs font-bold text-amber-700 border border-amber-400 rounded-xl bg-amber-50 hover:bg-amber-100 transition">{{ __('pos.kot_last_addon_short') }}</button>
                             @endif
                             {{-- ONLINE ADAIGI (owner, 26 Aug 2026): customer keh deta hai
                                  "paise online bhej deta hoon". Yeh nishan lagte hi proof
                                  bill par "NOT PAID" ki jagah ONLINE likha jata hai aur
                                  bill tab tak final nahi hota jab tak counter tasdeeq na
                                  kare ke paise aa gaye. --}}
-                            <button x-show="!order.online_payment_awaited_at" @click="toggleOnlinePayment(order, true)" :disabled="onlineMarkBusy === order.id"
+                            <button x-show="!order.held_promo && !order.online_payment_awaited_at" @click="toggleOnlinePayment(order, true)" :disabled="onlineMarkBusy === order.id"
                                     :title="{{ Js::from(__('pos.online_mark_btn')) }}"
                                     class="py-2 px-2.5 text-xs font-black rounded-xl border transition disabled:opacity-40"
                                     :class="'text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-900/20'">&#128179;</button>
@@ -2874,7 +2988,8 @@ window.addEventListener('popstate', function() {
                             <button @click="payHeldOrder(order.id)" class="flex-1 py-2 text-xs font-bold text-white rounded-xl transition"
                                     :class="order.online_payment_awaited_at ? 'bg-indigo-600 hover:bg-indigo-700 font-black' : 'bg-green-600 hover:bg-green-700'"
                                     x-text="order.online_payment_awaited_at ? window.TXT.online_payment_prefix + 'Rs ' + Math.round(order.total_amount || 0).toLocaleString() : {{ Js::from(__('pos.pay')) }}"></button>
-                            <button @click="deleteHeldOrder(order.id)" class="py-2 px-3 text-xs font-bold text-red-500 border border-red-300 rounded-xl hover:bg-red-50 transition">{{ __('pos.delete') }}</button>
+                            <button x-show="!order.held_promo && canOrderCancel" @click="deleteHeldOrder(order.id)" class="py-2 px-3 text-xs font-bold text-red-500 border border-red-300 rounded-xl hover:bg-red-50 transition">{{ __('pos.delete') }}</button>
+                            </div>
                         </div>
                     </div>
                 </template>
@@ -3149,6 +3264,10 @@ window.addEventListener('popstate', function() {
             </div>
             <div class="flex-1 overflow-y-auto">
                 <div x-init="restoreRiderChoices()" aria-live="polite" class="text-xs">
+                    <p x-show="riderChoiceStorageError" role="alert" class="p-2 text-amber-900">Cannot check pending rider choices. Restore access to device storage before dispatch.</p>
+                    <template x-for="billId in riderChoiceReview" :key="'review-' + billId">
+                        <p class="p-2 text-amber-900" x-text="'Bill ID ' + billId + ' · Saved choice unreadable. Reconcile the original online with the counter before dispatch or collection.'"></p>
+                    </template>
                     <template x-for="choice in riderChoices" :key="choice.id">
                         <div class="flex flex-wrap items-center gap-2 p-2 bg-amber-100 text-amber-950">
                             <span x-text="'Bill ID '+choice.id+' · Rider '+(deliveryRiders.find(r=>Number(r.id)===choice.rider)?.name || '#'+choice.rider)+' · Choice pending. Check before dispatch or collection.'"></span>
@@ -4867,7 +4986,7 @@ $productsJson = $products->map(function($p) use ($recipeLookup, $stockStatus, $r
         'hasRecipe' => in_array($p->id, $recipeLookup ?? []),
         'recipe_snapshot' => $recipes->get($p->id, collect())->map(fn ($r) => [
             'stock_id' => 'ingredient-' . (int) $r->ingredient_id,
-            'quantity' => $r->effectiveQuantity(),
+            'quantity' => $r->effectiveQuantity(), 'version' => (int) $r->recipe_version,
         ])->values(),
         'image' => $p->image ? asset('storage/products/' . $p->image) : null,
         'stockStatus' => $stockStatus[$p->id] ?? null,
@@ -5339,6 +5458,7 @@ function restaurantPos() {
         _kotStatusLoading: false,
         _kotNextPage: null,
         _localHeldRead: 0,
+        _pendingHeldNotes: null,
         _heldEtag: null,     // Task 1097: ETag from last held-orders poll (If-None-Match fast-path)
         _incomingEtag: null, // Task 1097: ETag from last incoming-orders poll
         _tableEtag: null,    // Task 1109: ETag from last table-status poll (If-None-Match fast-path)
@@ -5511,6 +5631,8 @@ function restaurantPos() {
         canAssignRider: false,
         riderAssignBusyId: null,
         riderChoices: [],
+        riderChoiceReview: [],
+        riderChoiceStorageError: false,
         bulkDeliveryIds: [],
         bulkDeliveryRider: '',
         localBillsRequestId: 0,
@@ -6923,12 +7045,104 @@ function restaurantPos() {
             this.clearCart();
             this.$nextTick(() => { this.$refs.customerPhoneInput?.focus(); });
         },
-        async repeatCounterLine(order, quantity = 1) {
-            if (this.submitting || !order.local || !order.can_repeat_line) return;
+        async voidCounterOrder(order) {
+            if (this.submitting || !this.canOrderCancel || !order.local || order.extraNote?.trim()) return;
+            const finish = !!order.void_ticket;
+            if (finish ? !order.can_confirm_void : !order.can_void_kot || !order.voidReason?.trim()) return;
+            const question = finish ? 'Did the kitchen receive the stop and confirm ZERO prepared portions? Cancel '
+                : 'Has the kitchen confirmed ZERO prepared portions? Send stop for ';
+            if (!window.confirm(question + order.items[0].quantity + ' × ' + order.items[0].item_name + '?')) return;
+            this.submitting = true;
+            try {
+                if (!await this._counterAdmission('order.hold',order.business_date)) return;
+                const reply = await window.NestPosLocal.heldOrder.voidKitchen(order,true);
+                if (!reply?.success) throw new Error('Kitchen stop refused');
+                this.showToast(finish ? 'Cancellation saved.' : 'Confirm receipt with the kitchen before cancellation.', 'success');
+            } catch (_) {
+                this.showToast('Check the original order and stop ticket before retrying.', 'error');
+            } finally {
+                this.submitting = false;
+                await this._mergeLocalCoreHeldOrders();
+            }
+        },
+        async counterOfferAction(order, action, ticket, lineId, receipt) {
+            if (this.submitting || !order?.local || !order.held_promo) return;
+            let reference;
+            if (action === 'swap') {
+                const item = order.mixed_offer ? order.items.find(i=>i.id===lineId) : order.items[0];
+                if (!item || !order.can_edit_offer) return;
+                const q = (order.mixed_offer ? item.offer_replacements : order.offer_replacements).find(q => q.lot === ticket);
+                const helpers = window.NestPosLocal.offlineHeld;
+                const next = helpers.offerLine(q, item.quantity, item.id, item.special_notes, order.business_date,order.mixed_offer);
+                if (!next) return;
+                const totals = order.mixed_offer ? helpers.basketTotals(order.items.map(i =>
+                    i.id === lineId ? next.line : i.local_line),order.business_date) : next.totals;
+                if (!totals) return this.showToast(this.promotionOnlineMessage,'error');
+                if (!window.confirm('Has the kitchen confirmed all original portions are unprepared? Replace ' +
+                    item.quantity + ' × ' + item.item_name + ' with ' + item.quantity + ' × ' + q.product_name +
+                    ' for an order total of Rs ' + totals.total_cents / 100 + ' and send both tickets?')) return;
+            } else if (action === 'evidence') {
+                if (!order.offer_missing_tickets?.includes(ticket)) return;
+                reference = receipt ?? window.prompt('Only after the kitchen confirms this exact ticket was received, enter its receipt reference for ' + ticket);
+                if (!reference?.trim()) return;
+            } else if (action !== 'confirm' || !order.can_confirm_offer || !window.confirm('Has the kitchen confirmed receipt of ' +
+                [order.stop_ticket, order.replacement_ticket].filter(Boolean).join(' and ') + '?')) return;
+            this.submitting = true;
+            try {
+                if (!await this._counterAdmission('order.hold',order.business_date)) return;
+                const reply = await window.NestPosLocal.heldOrder.offerAction(order,action,ticket,reference,lineId);
+                if (!reply?.success) throw new Error('Offer correction refused');
+                order.kitchen_pending = true;
+                order.can_edit_offer = order.can_confirm_offer = false;
+                this.showToast('Saved. Check the refreshed kitchen status before payment.', 'success');
+            } catch (_) {
+                this.showToast('Check the original order and kitchen tickets before retrying.', 'error');
+            } finally {
+                this.submitting = false;
+                await this._mergeLocalCoreHeldOrders();
+            }
+        },
+        async reduceCounterPair(order, lineId) {
+            if (this.submitting || !order.local || order.extraNote?.trim()) return;
+            const item = order.mixed_offer ? order.items.find(i=>i.id===lineId) : order.items[0];
+            if (!item || (order.mixed_offer ? !order.can_edit_offer : !order.can_reduce_pair && !order.can_reduce_partial)) return;
+            const total = item.quantity;
+            const reduceBy = order.mixed_offer ? item.reduceBy : (order.can_reduce_pair ? 1 : order.reduceBy);
+            if (!Number.isInteger(reduceBy) || reduceBy < 1 || reduceBy >= total) return;
+            if (!window.confirm('Has the kitchen confirmed all portions to cancel are unprepared? Cancel ' + reduceBy + ' of ' + total + ' × ' + item.item_name + ', keep ' + (total - reduceBy) + ' and send a correction ticket?')) return;
             this.submitting = true;
             try {
                 if (!await this._counterAdmission('order.hold', order.business_date)) return;
-                const reply = await window.NestPosLocal.heldOrder.repeatLine(order, quantity);
+                const reply = await window.NestPosLocal.heldOrder.reducePair(order, true, reduceBy,lineId);
+                if (!reply?.success) throw new Error('correction refused');
+                if (order.held_promo) {
+                    order.kitchen_pending = true;
+                    order.can_edit_offer = false;
+                }
+                order.can_reduce_pair = order.can_reduce_partial = false;
+                this.showToast('Correction queued. Confirm the ticket before taking cash.', 'success');
+            } catch (_) {
+                this.showToast('Check the original order and correction ticket before retrying.', 'error');
+            } finally {
+                this.submitting = false;
+                await this._mergeLocalCoreHeldOrders();
+            }
+        },
+        async repeatCounterLine(order, quantity = 1, note) {
+            if (this.submitting || !order.local || !order.can_repeat_line) return;
+            const originalNote = order.items?.[0]?.special_notes;
+            if (originalNote && note && Array.from(originalNote + ', ' + note.trim()).length > 80) {
+                this.showToast('Shorten the new instructions. Both notes together must fit 80 characters.', 'error');
+                return;
+            }
+            if (order.extraNote?.trim() && note !== order.extraNote) {
+                this.showToast('Send with the kitchen note or clear it first.', 'error');
+                return;
+            }
+            this.submitting = true;
+            try {
+                if (!await this._counterAdmission('order.hold', order.business_date)) return;
+                const reply = await window.NestPosLocal.heldOrder.repeatLine(order, quantity, note);
                 if (!reply?.success) throw new Error('repeat refused');
                 order.can_repeat_line = false;
                 this.showToast('Added ' + quantity + '. Kitchen ticket queued locally.', 'success');
@@ -7010,16 +7224,57 @@ function restaurantPos() {
             }
             return null;
         },
+        offerReservation: null,
+        async reserveOfferUnits(item, choice) {
+            const selected = this.offerReservation;
+            this.offerReservation = null;
+            const fingerprint = () => JSON.stringify([item.item_id,item.quantity,item.unit_price,item.promotion_quote]);
+            const original = fingerprint();
+            const catalog = await window.NestPosLocal?.query('catalog').catch(()=>null);
+            if (!catalog?.ok || !catalog.data?.products || original !== fingerprint() || !this.cart.includes(item)) {
+                this.showToast('Refresh the primary counter before reserving stock.', 'error');
+                return;
+            }
+            const choices = (catalog.data.offer_delegates || []).map(d=>({
+                lease_id:d.lease_id, label:(d.name || 'Cashier')+' (#'+d.user_id+') · '+d.client+' · drawer '+(d.drawer || 'shop')
+            }));
+            if (choices.length && choice === undefined) {
+                this.offerReservation = {item, original, choices};
+                return;
+            }
+            const peer = choices.find(d=>d.lease_id === choice);
+            if (choice !== undefined && (selected?.item !== item || selected.original !== original ||
+                (choice !== null && (!peer || !selected.choices.some(d=>d.lease_id===choice && d.label===peer.label))))) {
+                this.showToast('Cashier or quantity changed. Select the allocation again.', 'error');
+                return;
+            }
+            const destination = peer ? 'ONLY for '+peer.label+' to hold and settle for cash' : 'for offline cash sales on this primary counter';
+            if (!confirm('Reserve '+item.quantity+' × '+item.item_name+' '+destination+'? Unused stock stays reserved until a reconciled Day Close.')) return;
+            const quote=item.promotion_quote || {version:'regular-v1',percent:0};
+            const ok=await window.nestposDesktop.localCore.reserveOfferStock({
+                product_id:item.item_id,units:item.quantity,price:item.unit_price,percent:quote.percent,
+                ...(peer ? {delegate_lease_id:peer.lease_id} : {}),
+                version:quote.version,csrf:document.querySelector('meta[name=csrf-token]')?.content
+            }).catch(()=>false);
+            this.showToast(ok ? 'Reserved. Sync the primary counter before disconnecting.' : 'Reservation unconfirmed. Check the original counter online.',ok?'success':'error');
+        },
         async acceptLocalCoreSale(payload, method, savedTotal, skipReceipt = false, localFirst = false) {
             if (this._reviewedCloudKeys?.[payload.offline_uuid] || (payload.ims_fee_revision && payload.fbr_service_charge === 0)) return false;
-            if ((payload.items || []).some(item => item.promotion_quote)) { this.showToast(this.promotionOnlineMessage, 'error'); return false; }
+            const offerLine = (payload.items || []).find(item => item.promotion_quote);
+            const allocated = !!(offerLine && this._localCoreInventoryEnabled &&
+                payload.items.every(i=>i.type==='product' && !i.is_third_schedule && !i.item_discount_value && !i._manual));
+            if (offerLine && (!localFirst || method !== 'cash' || (!allocated && payload.items.length !== 1) ||
+                offerLine.item_discount_value || this.discountAmount || (!allocated && offerLine.is_tax_exempt && this.taxAmount) ||
+                !Number.isInteger(this.effectiveSubtotal) || this.effectiveSubtotal <= 0)) {
+                this.showToast(this.promotionOnlineMessage, 'error'); return false;
+            }
             if ((payload.items || []).some(item => item.type === 'deal')) return false;
             const bridge = window.nestposDesktop;
             if (!bridge || typeof bridge.acceptImmediateSale !== 'function') return false;
             // Deliberately narrow: immediate final universal sale only. Every
             // unsupported shape returns to the established IndexedDB path.
             if (this.imsFee > 0 || !['cash', 'card'].includes(method) || (!this.praEnabled && !localFirst) || payload.save_as_provisional ||
-                this._localCoreInventoryEnabled || payload.incoming_order_id ||
+                (this._localCoreInventoryEnabled && !allocated) || payload.incoming_order_id ||
                 payload.recalled_order_id || payload.table_id ||
                 payload.online_payment_confirmed || this.orderType === 'delivery' ||
                 this.orderType === 'dine_in') return false;
@@ -7035,7 +7290,7 @@ function restaurantPos() {
                 provisional: false,
                 pra_reporting_enabled: !!this.praEnabled,
                 ...(localFirst ? {local_first:true, business_date:this.bizToday || new Date().toISOString().slice(0, 10)} : {}),
-                inventory_enabled: false,
+                inventory_enabled: allocated,
                 order_type: null,
                 customer_credit: false,
                 incoming_order_id: null, recalled_order_id: null, table_id: null,
@@ -7047,16 +7302,20 @@ function restaurantPos() {
                 customer_name: payload.customer_name,
                 customer_id: payload.customer_id || null,
                 customer_phone: payload.customer_phone,
+                ...(allocated ? {cash_offer:payload.items.map(i=>({id:i.promotion_quote?.id ?? 0,version:i.promotion_quote?.version ?? 'regular-v1',
+                    percent:Number(i.promotion_quote?.percent ?? 0)}))} : offerLine ? {cash_offer:{id:offerLine.promotion_quote.id, version:offerLine.promotion_quote.version,
+                    percent:Number(offerLine.promotion_quote.percent)}} : {}),
                 items: payload.items.map((item) => ({
                     name: item.name, quantity: Number(item.quantity), unit_price: Number(item.unit_price),
-                    line_total: this.r2(Number(item.quantity) * Number(item.unit_price)),
+                    line_total: allocated ? this.r2(item.quantity*item.unit_price-this.r2(item.quantity*item.unit_price*(item.promotion_quote?.percent ?? 0)/100)) :
+                        offerLine ? this.effectiveSubtotal : this.r2(Number(item.quantity) * Number(item.unit_price)),
                     type: item.type, item_id: item.item_id, is_tax_exempt: !!item.is_tax_exempt,
                     _manual: !!item._manual,
                 })),
                 totals: {
                     subtotal: this.r2(this.effectiveSubtotal),
                     discount_amount: this.r2(this.discountAmount),
-                    tax_amount: this.r2(this.taxAmount),
+                    tax_amount: offerLine && !this.taxInclusive ? Math.round(this.taxAmount) : this.r2(this.taxAmount),
                     total_amount: Math.round(savedTotal || 0),
                     tax_inclusive: !!this.taxInclusive,
                 },
@@ -9873,8 +10132,18 @@ function restaurantPos() {
         },
         async _mergeLocalCoreHeldOrders(admitted = true) {
             const read = this._localHeldRead = (this._localHeldRead || 0) + 1;
-            const unavailable = () => {
+            const editorScope = () => JSON.stringify([this._offlineCompanyId, this._localCoreBranchId,
+                this._localCoreUserId, this.terminalId, this.bizToday]);
+            const scope = editorScope();
+            // Retain only unsent text and its identity while a busy journal
+            // prevents a consistent read. Never cache an actionable row.
+            const noteEntries = () => this.heldOrders.filter(o => o.local && o.can_repeat_note &&
+                o.extraNote?.trim()).map(o => [o.id, {extraNote:o.extraNote, local_revision:o.local_revision,
+                    business_date:o.business_date, line:o.items[0]?.id}]);
+            const unavailable = (busy = false) => {
                 if (read !== this._localHeldRead) return;
+                if (!busy || scope !== editorScope() || this._pendingHeldNotes?.scope !== scope) this._pendingHeldNotes = null;
+                if (busy && scope === editorScope() && !this._pendingHeldNotes) this._pendingHeldNotes = {scope, entries:noteEntries()};
                 this._heldRefreshSerial = (this._heldRefreshSerial || 0) + 1;
                 this.heldOrders = this.heldOrders.filter(o => !o.local && !o._counterMapped);
                 this._clampHeldCursor();
@@ -9893,7 +10162,7 @@ function restaurantPos() {
                     const rev = await core.query('revisions');
                     if (read !== this._localHeldRead) return;
                     if (!rev?.success || !rev.data || typeof rev.data !== 'object') return unavailable();
-                    // Shared cashier reads omit sequence on both replies.
+                    // Older shared clients omit sequence on both replies.
                     if (answer.sequence !== rev.sequence) continue;
                     orders = answer.data;
                     revisions = rev.data;
@@ -9905,7 +10174,8 @@ function restaurantPos() {
                 this.reportLocalCoreDown();
                 return;
             }
-            if (!orders) return unavailable();
+            if (scope !== editorScope()) return unavailable();
+            if (!orders) return unavailable(true);
             const tableNumber = (id) => {
                 if (id == null) return null;
                 const t = this.tablePickerFlat().find(x => String(x.id) === String(id));
@@ -9921,10 +10191,23 @@ function restaurantPos() {
                 // the frozen hold.
                 window.NestPosLocal.offlineHeld.rowFromProjection(o, {
                     revision: revisions[String(o.order_id || o.id)],
+                    user_id:String(this._localCoreUserId), drawer:String(this.terminalId || ''),
                     table_number: tableNumber,
                     staff_fallback: window.TXT.held_local_shop_pc,
                 }));
             const recalled = this.recalledOrderId ? String(this.recalledOrderId) : null;
+            // The 25-second poll must not erase unsent kitchen instructions or
+            // attach them to another revision. Only carry the editor text over.
+            const edits = new Map(this._pendingHeldNotes?.scope === scope ? this._pendingHeldNotes.entries : noteEntries());
+            this._pendingHeldNotes = null;
+            for (const row of rows) {
+                const edit = edits.get(row.id);
+                if (edit && row.can_repeat_line && row.can_repeat_note && row.local_revision > 0 &&
+                    edit.local_revision === row.local_revision && edit.business_date === row.business_date &&
+                    row.items[0]?.id && edit.line === row.items[0].id) {
+                    row.extraNote = edit.extraNote;
+                }
+            }
             // Cloud rows we already know stay (stale > empty); local rows refresh.
             const kept = this.heldOrders.filter(o => !o.local && (!o._counterMapped ||
                 (this.syncStatus==='online' && this.counterSummary?.transferred?.some(pair=>pair.id===o.id &&
@@ -10767,6 +11050,19 @@ function restaurantPos() {
         // Offline Mode (Sep 2026): shop-PC (local:true) orders always list here —
         // the table board is cloud-driven and cannot show them during an outage,
         // and the HELD window is the counter's only recall/settle surface then.
+        openBoardHold(order) {
+            this.tableBoardOpen = false;
+            if (order.held_promo || order.kitchen_pending || order.delegated_elsewhere || order.void_ticket) {
+                // The restricted row owns ticket recovery. Never expose a
+                // second print, void or payment route in the generic menu.
+                this.heldMenu = null;
+                this.heldSearch = '';
+                this.activeHeldIndex = Math.max(0, this.heldWindowList().findIndex(row => row.id === order.id));
+                this.showHeldOrders = true;
+                return;
+            }
+            this.heldMenu = order;
+        },
         heldNoTable() { return this.heldOrders.filter(o => o.local === true || (!o.table && o.source !== 'waiter')); },
         // 25 Aug 2026: HELD window ki list. Table companies par sirf bina-table
         // (takeaway/delivery) held orders — table wale orders board/tiles par
@@ -11820,7 +12116,15 @@ function restaurantPos() {
         },
 
         async _localCoreHold() {
-            if (this.cart.some(item => item.promotion_quote)) return { success: false, message: this.promotionOnlineMessage };
+            const promo = this.cart.find(item => item.promotion_quote != null);
+            if ((promo && (this.cart.length > 200 || !this._localCoreInventoryEnabled || !this.silentKotPrint ||
+                !this.counterReady || this.recalledOrderId || this.orderType !== 'takeaway' || this.discountAmount ||
+                this.cart.some(item => item.item_type !== 'product' || item.skip_kitchen || item.is_third_schedule ||
+                    item.item_discount_value || item._manual))) ||
+                this.cart.some(item => item.held_offer != null || item.promotion_snapshot != null ||
+                item.counter_offer != null || item.held_offer_policy != null || item.replacement_product_id != null)) {
+                return { success: false, message: this.promotionOnlineMessage };
+            }
             if (this.hasMixedService()) return { success: false, message: window.TXT.fulfill_online_required };
             if (!window.NestPosLocal) return null;
             const orderId = String(this.recalledOrderId ||
@@ -11833,7 +12137,7 @@ function restaurantPos() {
                 const unitPrice = Number(item.unit_price || item.price || 0);
                 const itemDiscount = Number(this.getItemDiscount(item) || 0);
                 const recipe = Array.isArray(item.recipe_snapshot)
-                    ? item.recipe_snapshot.map(part => ({ stock_id: String(part.stock_id), quantity: Number(part.quantity) }))
+                    ? item.recipe_snapshot.map(part => ({ stock_id: String(part.stock_id), quantity: Number(part.quantity), ...(part.version != null ? {version: Number(part.version)} : {}) }))
                     : (item.has_recipe ? null : []);
                 const deal = item.item_type === 'deal' && Array.isArray(item.deal_snapshot)
                     ? item.deal_snapshot.map(component => ({
@@ -11934,6 +12238,41 @@ function restaurantPos() {
             // exactly one ticket. Re-holds (recalled orders) keep the
             // cloud delta-KOT path — offline append is not designed yet.
             const kotDocument = (!this.recalledOrderId && this.silentKotPrint) ? this._localKotDocument(orderId, lines) : null;
+            if (promo) {
+                const original = JSON.stringify(this.cart);
+                const catalog = await window.NestPosLocal.query('catalog');
+                const mixed = lines.length > 1;
+                const denied = {success:false, message:this.promotionOnlineMessage};
+                if (!catalog?.ok || !kotDocument || JSON.stringify(this.cart) !== original) return denied;
+                for (const [index, item] of this.cart.entries()) {
+                    const line = lines[index];
+                    const quote = item.promotion_quote || {id:0, version:'regular-v1', percent:0};
+                    const q = catalog.data?.counter_offers?.find(q => q.id === quote.id && q.version === quote.version &&
+                        Number(q.percent) === Number(quote.percent) && String(q.product_id) === line.product_id &&
+                        Number(q.unit_price) === Number(item.unit_price) && q.partial_allowed &&
+                        (mixed ? q.basket_proof : q.held_proof));
+                    const priced = window.NestPosLocal.offlineHeld.offerLine(q, line.quantity, line.line_id,
+                        line.special_notes, snapshot.business_date, mixed);
+                    if (!priced || priced.line.name !== line.name || priced.line.tax_snapshot.exempt !== line.tax_snapshot.exempt)
+                        return denied;
+                    lines[index] = priced.line;
+                    if (!mixed) snapshot.totals = priced.totals;
+                }
+                if (lines.some(line=>line.held_offer.delegate)) {
+                    const assigned = lines[0].held_offer.delegate;
+                    if (!assigned || assigned.user_id !== String(this._localCoreUserId) ||
+                        assigned.drawer !== String(snapshot.terminal_id ?? '') ||
+                        lines.some(line => ['lease_id','user_id','client','drawer','primary_user'].some(
+                            key=>line.held_offer.delegate?.[key] !== assigned[key]))) {
+                        return {success:false,message:'Use the paired cashier and drawer assigned to this stock.'};
+                    }
+                }
+                if (mixed) snapshot.totals = window.NestPosLocal.offlineHeld.basketTotals(lines, snapshot.business_date);
+                if (!snapshot.totals || snapshot.totals.total_cents !== Math.round(Number(this.totalAmount)) * 100 ||
+                    snapshot.totals.discount_cents !== Math.round(Number(this.itemDiscountsTotal) * 100)) return denied;
+                snapshot.immutable_metadata.discount_type = 'amount';
+                snapshot.immutable_metadata.discount_value = snapshot.totals.discount_cents / 100;
+            }
             const answer = await window.NestPosLocal.heldOrder.hold(orderId, snapshot, revision, kotDocument);
             if (!answer || !answer.success) return answer;
             if (kotDocument) void this.loadKotAttention();
@@ -11943,7 +12282,7 @@ function restaurantPos() {
                 message: 'Order saved locally — sync pending',
                 kot_queued: !!kotDocument,
                 order: window.NestPosLocal.offlineHeld.rowFromProjection({
-                    ...snapshot, kot_job_id: kotDocument ? orderId : null,
+                    ...snapshot, kitchen_pending: !!promo, kot_job_id: kotDocument ? orderId : null,
                 }, {revision: revision + 1, table_number: () => this.selectedTable?.table_number}) };
         },
         _localKotDocument(orderId, lines) {
@@ -12927,6 +13266,7 @@ function restaurantPos() {
         async payHeldOrder(orderId) {
             if (this.submitting) return;
             const order = this.heldOrders.find(o => String(o.id) === String(orderId));
+            if (order?.delegated_elsewhere || order?.void_ticket || order?.kitchen_pending) return;
             if (order && order.online_payment_awaited_at) {
                 this.showHeldOrders = false;
                 await this.payHeldOrderDirect(orderId, 'qr_payment', order.total_amount || 0, false, order.order_type || null, false);
@@ -14142,7 +14482,8 @@ function restaurantPos() {
         // koi naya path nahi). Success = list refresh (bill assigned-section
         // mein chala jata hai, khata rider_id follow karta hai).
         canBulkAssign(bill) {
-            return !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
+            return !this.riderChoiceStorageError && !this.riderChoiceReview?.includes(Number(bill.id))
+                && !this.riderChoices?.some(c=>c.id===Number(bill.id)) && !bill.rider_settlement_id && !Number(bill.rider_partial_paid || 0)
                 && !['delivered', 'returned'].includes(bill.delivery_status);
         },
         deliveryCashReason(bill) {
@@ -14218,6 +14559,12 @@ function restaurantPos() {
         },
         async assignSelectedDeliveries() {
             const bills = this.bulkSelectedBills();
+            // Re-read any choices saved in a different tab before confirmation.
+            // Do not send an unexpectedly reduced group.
+            if (this._offlineCompanyId && (!this.restoreRiderChoices() || bills.some(b => !this.canBulkAssign(b)))) {
+                this.showToast('Review pending rider choices before assigning this group.', 'warning');
+                return;
+            }
             const riderId = this.bulkDeliveryRider;
             if (!bills.length || !riderId || this.riderAssignBusyId || this.localBillsLoading) return;
             if (bills.length > 2000) return this.showToast('Select at most 2,000 deliveries per assignment.');
@@ -14252,24 +14599,38 @@ function restaurantPos() {
         },
         restoreRiderChoices() {
             const prefix = this.riderChoicePrefix();
-            const pending = [];
+            const pending = [], review = [];
             try {
                 for (let i=0; i<localStorage.length; i++) {
                     const key=localStorage.key(i);
                     if (!key?.startsWith(prefix)) continue;
-                    const c=JSON.parse(localStorage.getItem(key));
+                    const suffix=key.slice(prefix.length);
+                    const billId=Number(suffix);
+                    if (!Number.isSafeInteger(billId) || billId<=0 || String(billId)!==suffix) continue;
+                    const raw=localStorage.getItem(key);
+                    if (raw===null) continue;
+                    let c;
+                    try { c=JSON.parse(raw); } catch (_) { review.push(billId); continue; }
                     if (Number.isSafeInteger(c?.id) && c.id>0 && Number.isSafeInteger(c.rider) && c.rider>0 &&
-                        key===prefix+c.id && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)) pending.push(c);
+                        key===prefix+c.id && typeof c.ticket==='string' && /^[0-9]{10}\.[a-f0-9]{64}$/.test(c.ticket)
+                        && (c.revision==null || typeof c.revision==='string')) pending.push(c);
+                    else review.push(billId);
                 }
                 this.riderChoices=pending;
-            } catch (_) { return false; }
+                this.riderChoiceReview=review;
+                this.riderChoiceStorageError=false;
+            } catch (_) {
+                this.riderChoiceStorageError=true;
+                return false;
+            }
             return true;
         },
         forgetRiderChoice(choice) {
             try {
                 const key=this.riderChoicePrefix()+choice.id;
                 const current=JSON.parse(localStorage.getItem(key));
-                if (current?.ticket===choice.ticket && current.rider===choice.rider) localStorage.removeItem(key);
+                if (current?.id===choice.id && current.ticket===choice.ticket && current.rider===choice.rider &&
+                    (current.revision??null)===(choice.revision??null)) localStorage.removeItem(key);
                 this.restoreRiderChoices();
             } catch (_) { this.showToast('Check the original assignment before dispatch.', 'warning'); }
         },
@@ -14278,12 +14639,17 @@ function restaurantPos() {
         },
         async resumeRiderChoice(choice) {
             if (!this.canAssignRider || this.riderAssignBusyId || !this.restoreRiderChoices() ||
-                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) return;
+                !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider && (c.revision??null)===(choice.revision??null))) return;
             await this.assignRider({id:choice.id,is_final:true,assignment_ticket:choice.ticket,
                 assignment_revision:choice.revision},choice.rider,true);
         },
         async assignRider(bill, riderId, recovering=false) {
             if (!bill || !riderId || this.riderAssignBusyId) return;
+            if (bill.is_final && this._offlineCompanyId && (!this.restoreRiderChoices() ||
+                this.riderChoiceReview.includes(Number(bill.id)))) {
+                this.showToast('Reconcile the saved rider choice before dispatch or collection.', 'warning');
+                return;
+            }
             if (bill.rider_id && Number(bill.rider_id) !== Number(riderId)
                 && !window.confirm(@json(__('pos.rider_word')) + ': ' + (bill.rider_name || '') + ' → '
                     + ((this.deliveryRiders.find(r => Number(r.id) === Number(riderId)) || {}).name || '') + '?')) return;
@@ -14297,7 +14663,7 @@ function restaurantPos() {
                 try {
                     const key=this.riderChoicePrefix()+choice.id;
                     if (!recovering && !localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(choice));
-                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider)) {
+                    if (!this.restoreRiderChoices() || !this.riderChoices.some(c=>c.id===choice.id && c.ticket===choice.ticket && c.rider===choice.rider && (c.revision??null)===(choice.revision??null))) {
                         this.showToast('Check the saved rider choice first.', 'warning');
                         return;
                     }
@@ -15021,15 +15387,20 @@ function restaurantPos() {
         _heldItemRecipeFacts(item) {
             if (Array.isArray(item.recipe_snapshot)) {
                 return { has_recipe: item.has_recipe == null ? item.recipe_snapshot.length > 0 : !!item.has_recipe,
-                    recipe_snapshot: item.recipe_snapshot.map(part => ({ stock_id: String(part.stock_id), quantity: Number(part.quantity) })) };
+                    recipe_snapshot: item.recipe_snapshot.map(part => ({ stock_id: String(part.stock_id), quantity: Number(part.quantity), ...(part.version != null ? {version: Number(part.version)} : {}) })) };
             }
             const product = (item.item_type || 'product') === 'product' && item.item_id != null
                 ? (this.allProducts || []).find(p => String(p.id) === String(item.item_id)) : null;
             const recipe = product && Array.isArray(product.recipe_snapshot)
-                ? product.recipe_snapshot.map(part => ({ stock_id: String(part.stock_id), quantity: Number(part.quantity) })) : [];
+                ? product.recipe_snapshot.map(part => ({ stock_id: String(part.stock_id), quantity: Number(part.quantity), ...(part.version != null ? {version: Number(part.version)} : {}) })) : [];
             return { has_recipe: recipe.length > 0, recipe_snapshot: recipe };
         },
         localHeldSaleSnapshot(orderId, heldOrd, method, savedTotal, payUuid, payOrderType, cashTender = Number(this.cashReceived)) {
+            if (heldOrd?.held_promo && (heldOrd.kitchen_pending || method !== 'cash' || heldOrd.delegated_elsewhere ||
+                heldOrd.items.some(item => {
+                    const assigned = item.local_line?.held_offer?.delegate;
+                    return assigned && (assigned.user_id !== String(this._localCoreUserId) || assigned.drawer !== String(this.terminalId || ''));
+                }))) return null;
             if (heldOrd?.items?.some(i => i.promotion_snapshot || i.promotion_quote)) return null;
             if (!['cash', 'card'].includes(method)) return null;
             if (!heldOrd || !Array.isArray(heldOrd.items) || !heldOrd.items.length) return null;
@@ -15193,6 +15564,7 @@ function restaurantPos() {
             // falling back to the widget could mislabel a dine_in as takeaway and
             // wrongly re-trigger the auto-KOT chain.
             const heldOrd = this.heldOrders.find(o => o.id === orderId);
+            if (heldOrd?.delegated_elsewhere || heldOrd?.void_ticket || heldOrd?.kitchen_pending) return false;
             if (heldOrd?._counterMapped && (this.syncStatus!=='online' || !this.counterSummary?.transferred?.some(
                 pair=>pair.id===orderId && pair.local===heldOrd.local_order_id))) {
                 this.showToast('Refresh the synced original online before payment.', 'error');
@@ -15487,6 +15859,7 @@ function restaurantPos() {
         },
 
         recallOrder(order) {
+            if (order?.held_promo || order?.void_ticket || order?.kitchen_pending) return;
             if (this.cart.length > 0 && !confirm(window.TXT.replace_cart_with_recalled)) return;
             // skip_kitchen wapas cart par: yehi nishan Delivery Charges line ko
             // dobara "_delivery" banata hai, warna recall ke baad woh aam manual

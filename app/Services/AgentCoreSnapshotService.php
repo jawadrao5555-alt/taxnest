@@ -118,6 +118,13 @@ class AgentCoreSnapshotService
                     : collect();
                 $payload['settings']['counter_fence'] = $fence + [
                     'restaurant' => (bool) $company->restaurant_mode,
+                    'kitchen_void' => $branchId > 0 && $company->restaurant_mode
+                        && !array_diff(['order.cancel','order.line.correct'], $lease->allowed_actions ?: [])
+                        && Schema::hasColumns('restaurant_order_items',['prepared_quantity','was_made'])
+                        && Schema::hasColumn('restaurant_orders','cancellation_reason'),
+                    'recipe_correction' => $company->restaurant_mode && $company->inventory_enabled
+                        && in_array('order.line.correct',$lease->allowed_actions ?: [],true),
+                    'append_extra_note' => $company->restaurant_mode && in_array('order.line.add', $lease->allowed_actions ?: [], true),
                     'open_terminals' => $terminals->isEmpty() ? null : $terminals->diff($closed)->map(fn ($id) => (string) $id)->values()->all(),
                 ];
             }
@@ -129,6 +136,15 @@ class AgentCoreSnapshotService
             $offers = PosPromotions::counterQuotes(
                 $company, $rows['pos_products'], $lease->expires_at->getTimestamp(), $quotedAt
             );
+            $delegates = $delegated = [];
+            if ($journal !== null && Schema::hasColumn('pos_transaction_items', 'promotion_snapshot')) {
+                $delegates = CounterOfferDelegate::choices($company,$lease,$journal,$fence['day']);
+                if ($delegates) $payload['catalog']['offer_delegates'] = array_values($delegates);
+            }
+            if ($offers && $journal !== null && Schema::hasColumn('pos_transaction_items', 'promotion_snapshot')) {
+                $offers = CounterOfferPrice::issue($company, $offers, $scope, $lease, $rows['pos_products'], $payload['recipes'], $journal, $fence['day'], $delegates, $delegated);
+                if ($delegated) $payload['catalog']['delegated_offers'] = $delegated;
+            }
             if ($offers) $payload['catalog']['counter_offers'] = $offers;
             // Optional empty maps must be absent. PHP serializes [] as a list,
             // which installed v1 readers correctly reject for keyed projections.
@@ -237,10 +253,11 @@ class AgentCoreSnapshotService
     private function recipes(array $rows): array
     {
         $out = [];
+        usort($rows, fn($a,$b) => $a['ingredient_id'] <=> $b['ingredient_id']);
         foreach ($rows as $row) {
             if (array_key_exists('is_active', $row) && !$row['is_active']) continue;
             $out[(string) $row['product_id']][] = [
-                'stock_id' => 'ingredient-'.$row['ingredient_id'], 'quantity' => (float) $row['quantity_needed'],
+                'stock_id' => 'ingredient-'.$row['ingredient_id'], 'quantity' => (new \App\Models\ProductRecipe)->newFromBuilder($row)->effectiveQuantity(),
                 'version' => (int) ($row['recipe_version'] ?? 1),
             ];
         }

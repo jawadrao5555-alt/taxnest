@@ -998,6 +998,330 @@ class RiderAppMarkDeliveredTest extends TestCase
         $this->assertSame($stamp, DB::table('pos_transactions')->find($id)->delivered_at);
     }
 
+    private function cancellationFixture(): array
+    {
+        Schema::table('companies', function (Blueprint $table) {
+            $table->string('product_type')->default('pos');
+            $table->text('feature_flags')->nullable();
+        });
+        $flags = json_encode(['kitchen'=>true,'tables'=>true,'kot'=>true,'delivery'=>true,'customer_profile'=>true]);
+        DB::table('companies')->where('id',1)->update(['feature_flags'=>$flags]);
+        DB::table('companies')->insert(['id'=>2,'is_internal_account'=>true,'feature_flags'=>$flags]);
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->timestamp('rider_settled_at')->nullable();
+            $table->string('status')->default('completed');
+            $table->date('business_date')->nullable();
+        });
+        Schema::create('pos_day_close_reports', function (Blueprint $table) {
+            $table->unsignedBigInteger('company_id');
+            $table->date('report_date');
+        });
+        (require database_path('migrations/2026_11_06_000001_create_pos_delivery_accounts.php'))->up();
+        (require database_path('migrations/2026_12_30_000004_reserve_offline_rider_collection.php'))->up();
+        app()->instance('currentCompanyId', 1);
+        $day = \App\Services\PosBusinessDay::current(1);
+        $revision = (string) \Illuminate\Support\Str::uuid();
+        $key = (string) \Illuminate\Support\Str::uuid();
+        $id = $this->makeBill(['branch_id'=>11,'total_amount'=>500,'business_date'=>$day,'order_type'=>'delivery',
+            'delivery_status'=>'assigned','rider_assignment_revision'=>$revision]);
+        $grant = fn ($nonce) => app(PosRiderTrackingController::class)->appOfflineGrant(Request::create(
+            '/api/rider-app/v1/deliveries/'.$id.'/offline-grant', 'POST', ['assignment_revision'=>$revision,
+            'offline_key'=>$nonce,'amount_cents'=>50000], [], [], ['HTTP_AUTHORIZATION'=>'Bearer '.self::TOKEN]), $id)->getData(true);
+        (require database_path('migrations/2026_12_30_000009_create_pos_rider_handovers.php'))->up();
+        (require database_path('migrations/2026_12_30_000010_create_pos_rider_claim_cancellations.php'))->up();
+        Schema::table('users', function (Blueprint $table) {
+            $table->string('role')->nullable();
+            $table->text('pos_custom_access')->nullable();
+        });
+        $grant($key);
+        $bill = \App\Models\PosTransaction::findOrFail($id);
+        $payload = [
+            'offline_claim' => hash('sha256', $bill->offline_rider_claim),
+            'cash_finding' => 'verified_no_cash',
+            'evidence_source' => 'signed_rider_statement',
+            'evidence_reference' => 'STATEMENT-0901',
+            'reason' => 'Rider returned before departing and signed the non-collection statement.',
+        ];
+        $url = route('pos.deliveries.cancel-offline-claim', $id);
+        return compact('bill', 'key', 'revision', 'day', 'payload', 'url', 'id');
+    }
+
+    private function loginClaimActor(string $role, int $company = 1): void
+    {
+        $this->actingAs(\App\Models\User::forceCreate([
+            'company_id' => $company, 'is_active' => true,
+            'role' => $role === 'company_admin' ? 'company_admin' : 'employee',
+            'pos_role' => $role === 'company_admin' ? 'pos_admin' : $role,
+        ]), 'pos');
+    }
+
+    public function test_no_cash_cancellation_requires_verified_evidence_and_retires_only_original_claim(): void
+    {
+        extract($this->cancellationFixture());
+        $this->loginClaimActor('pos_cashier');
+        $this->postJson($url, $payload)->assertForbidden();
+        $this->loginClaimActor('pos_manager');
+        $this->postJson($url, $payload)->assertStatus(409);
+        Carbon::setTestNow(now()->addHours(9));
+        $this->assertStringContainsString($url, view('pos.partials.rider-handover', compact('bill'))->render());
+        foreach (['cash_finding' => 'uncertain', 'reason' => ' ', 'evidence_source' => 'expired',
+            'evidence_reference' => '', 'received_amount' => '500'] as $field => $invalid) {
+            $this->postJson($url, [$field => $invalid] + $payload)->assertUnprocessable();
+        }
+        $this->assertDatabaseCount('pos_rider_claim_cancellations', 0);
+        $this->assertTrue(\App\Services\PosOfflineRider::pending(1, 11, $day));
+        $this->postJson($url, ['offline_claim'=>str_repeat('b',64)] + $payload)->assertStatus(409);
+        $this->postJson($url, $payload)->assertOk()->assertJson(['duplicate' => false]);
+        $this->postJson($url, $payload)->assertOk()->assertJson(['duplicate' => true]);
+        $this->postJson($url, ['reason'=>'Changed evidence'] + $payload)->assertStatus(409);
+        $this->assertDatabaseCount('pos_rider_claim_cancellations', 1);
+        $this->assertDatabaseHas('pos_rider_claim_cancellations', [
+            'original_claim' => $bill->offline_rider_claim, 'rider_id'=>1, 'transaction_id'=>$id,
+            'authority'=>'pos_manager', 'reason'=>$payload['reason'], 'cash_finding'=>'verified_no_cash',
+            'cancelled_by'=>auth('pos')->id(), 'evidence_reference'=>$payload['evidence_reference'],
+        ]);
+        $this->assertFalse(\App\Services\PosOfflineRider::pending(1, 11, $day));
+        $this->assertNotSame($revision, $bill->fresh()->rider_assignment_revision);
+        $this->assertDatabaseHas('pos_transactions', [
+            'id'=>$id, 'offline_rider_claim'=>null, 'rider_id'=>1, 'delivery_status'=>'assigned',
+            'rider_settlement_id'=>null, 'pra_invoice_number'=>$bill->pra_invoice_number, 'total_amount'=>500,
+        ]);
+        $this->assertDatabaseCount('pos_delivery_accounts', 0);
+        $this->assertDatabaseCount('pos_delivery_completions', 0);
+    }
+
+    public function test_no_cash_cancellation_is_scoped_and_a_late_collected_delivery_wins_once(): void
+    {
+        extract($this->cancellationFixture());
+        $issued = now()->getTimestampMs();
+        Carbon::setTestNow(now()->addMinutes(2));
+        $this->recordFix();
+        $data = ['offline_key'=>$key, 'departed_ms'=>$issued + 1000,
+            'captured_at'=>now()->getTimestampMs(), 'assignment_revision'=>$revision, 'received_amount'=>'500.00'];
+        Carbon::setTestNow(now()->addHours(9));
+        $this->loginClaimActor('company_admin', 2);
+        $this->postJson($url, $payload)->assertNotFound();
+        $this->loginClaimActor('pos_manager');
+        auth('pos')->user()->forceFill(['pos_custom_access'=>json_encode(['reports'])])->save();
+        $this->assertFalse(\App\Services\PosRiderClaimCancellation::allowed(auth('pos')->user(), 1));
+        $this->loginClaimActor('company_admin');
+        $context = \Mockery::mock(\App\Services\BranchContextService::class)->makePartial();
+        $context->shouldReceive('getActiveBranchId')->andReturn(22);
+        app()->instance(\App\Services\BranchContextService::class, $context);
+        try {
+            app()->instance('currentCompanyId', 1);
+            app(PosRiderController::class)->cancelOfflineClaim(Request::create($url, 'POST', $payload), $id);
+            $this->fail('Sibling outlet authorized cancellation.');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            $this->assertSame(\App\Models\PosTransaction::class, $e->getModel());
+        }
+        app()->forgetInstance(\App\Services\BranchContextService::class);
+        $this->assertSame($bill->offline_rider_claim, $bill->fresh()->offline_rider_claim);
+        $this->assertSame(200, $this->markDeliveredWithEvidence($id, $data)->status());
+        $this->postJson($url, $payload)->assertStatus(409);
+        $this->assertTrue($this->markDeliveredWithEvidence($id, $data)->getData(true)['duplicate']);
+        $this->assertDatabaseCount('pos_rider_claim_cancellations', 0);
+        $this->assertDatabaseCount('pos_delivery_accounts', 1);
+        $this->assertDatabaseCount('pos_delivery_completions', 1);
+    }
+
+    public function test_no_cash_cancellation_owner_decision_rejects_old_phone_replay_and_rolls_back_on_revision_failure(): void
+    {
+        extract($this->cancellationFixture());
+        $issued = now()->getTimestampMs();
+        Carbon::setTestNow(now()->addMinutes(2));
+        $this->recordFix();
+        $captured = now()->getTimestampMs();
+        Carbon::setTestNow(now()->addHours(9));
+        $this->loginClaimActor('company_admin');
+        DB::statement("CREATE TRIGGER prevent_rotation BEFORE UPDATE OF rider_assignment_revision ON pos_transactions BEGIN SELECT RAISE(ABORT, 'rotation unavailable'); END");
+        $this->postJson($url, $payload)->assertStatus(500);
+        DB::statement('DROP TRIGGER prevent_rotation');
+        $this->assertSame($bill->offline_rider_claim, $bill->fresh()->offline_rider_claim);
+        $this->assertDatabaseCount('pos_rider_claim_cancellations', 0);
+        $this->postJson($url, $payload)->assertOk();
+        $this->assertDatabaseHas('pos_rider_claim_cancellations', ['authority'=>'company_admin','transaction_id'=>$id]);
+        try {
+            $this->markDeliveredWithEvidence($id, ['offline_key'=>$key, 'departed_ms'=>$issued + 1000,
+                'captured_at'=>$captured, 'assignment_revision'=>$revision, 'received_amount'=>'500.00']);
+            $this->fail('Cancelled grant accepted a late payment');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(409, $e->getStatusCode());
+        }
+        $this->assertDatabaseCount('pos_delivery_accounts', 0);
+        $this->assertDatabaseCount('pos_delivery_completions', 0);
+        $this->assertSame('assigned', $bill->fresh()->delivery_status);
+    }
+
+    public function test_lost_phone_requires_expired_claim_and_one_counted_admin_handover(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->timestamp('rider_settled_at')->nullable();
+            $table->string('status')->default('completed');
+            $table->date('business_date')->nullable();
+        });
+        Schema::create('pos_day_close_reports', function (Blueprint $table) {
+            $table->unsignedBigInteger('company_id');
+            $table->date('report_date');
+        });
+        (require database_path('migrations/2026_11_06_000001_create_pos_delivery_accounts.php'))->up();
+        (require database_path('migrations/2026_12_30_000004_reserve_offline_rider_collection.php'))->up();
+        app()->instance('currentCompanyId', 1);
+        $day = \App\Services\PosBusinessDay::current(1);
+        $revision = (string) \Illuminate\Support\Str::uuid();
+        $key = (string) \Illuminate\Support\Str::uuid();
+        $id = $this->makeBill(['branch_id'=>11,'total_amount'=>500,'business_date'=>$day,'order_type'=>'delivery',
+            'delivery_status'=>'assigned','rider_assignment_revision'=>$revision]);
+        $grant = fn ($nonce) => app(PosRiderTrackingController::class)->appOfflineGrant(Request::create(
+            '/api/rider-app/v1/deliveries/'.$id.'/offline-grant', 'POST', ['assignment_revision'=>$revision,
+            'offline_key'=>$nonce,'amount_cents'=>50000], [], [], ['HTTP_AUTHORIZATION'=>'Bearer '.self::TOKEN]), $id)->getData(true);
+        (require database_path('migrations/2026_12_30_000009_create_pos_rider_handovers.php'))->up();
+        Schema::create('pos_rider_settlements', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->unsignedBigInteger('rider_id');
+            $table->unsignedBigInteger('settled_by');
+            $table->decimal('total_amount',12,2);
+            $table->integer('bill_count');
+            $table->string('notes');
+            $table->timestamps();
+        });
+        $grant($key);
+        $bill=\App\Models\PosTransaction::findOrFail($id);
+        $original=$bill->offline_rider_claim;
+        $payload=['offline_claim'=>hash('sha256',$original),'bill_ids'=>[$id],'received_amount'=>'500.00',
+            'handover_reference'=>'Receipt-0501','counted_original_cash'=>1];
+        $settle = function ($changes=[]) use ($payload) {
+            $request=Request::create('/pos/riders/1/settle','POST',$changes+$payload);
+            $request->headers->set('Accept','application/json');
+            return app(PosRiderController::class)->settle($request,1);
+        };
+        $deny = function ($code, $changes=[]) use ($settle) {
+            try { $settle($changes); $this->fail('Unproven cash accepted.'); }
+            catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                $this->assertSame($code,$e->getStatusCode());
+            }
+        };
+        $login = function ($role) {
+            auth('pos')->setUser(\App\Models\User::forceCreate(['company_id'=>1,'is_active'=>true,'pos_role'=>$role]));
+        };
+        $login('pos_cashier');
+        $deny(403);
+        $login('pos_admin');
+        $deny(409);
+        Carbon::setTestNow(now()->addHours(9));
+        $this->assertStringContainsString($payload['offline_claim'], view('pos.partials.rider-handover',compact('bill'))->render());
+        $deny(409,['received_amount'=>'499.99']);
+        $deny(409,['offline_claim'=>str_repeat('a',64)]);
+        $deny(422,['settle_all'=>1]);
+        try {
+            $settle(['counted_original_cash'=>0]);
+            $this->fail('Missing count attestation accepted');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertArrayHasKey('counted_original_cash', $e->errors());
+        }
+        $context = \Mockery::mock(\App\Services\BranchContextService::class)->makePartial();
+        $context->shouldReceive('getActiveBranchId')->andReturn(22);
+        app()->instance(\App\Services\BranchContextService::class, $context);
+        try {
+            $settle();
+            $this->fail('Sibling outlet accepted');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            $this->assertSame(\App\Models\PosTransaction::class,$e->getModel());
+        }
+        app()->forgetInstance(\App\Services\BranchContextService::class);
+        Schema::table('pos_day_close_reports', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->default(0);
+        });
+        DB::table('pos_day_close_reports')->insert(['company_id'=>1,'report_date'=>$day]);
+        $deny(409);
+        DB::table('pos_day_close_reports')->where('company_id',1)->update(['branch_id'=>11]);
+        $deny(409);
+        DB::table('pos_day_close_reports')->where('company_id',1)->update(['branch_id'=>22]);
+        DB::statement("CREATE TRIGGER fail_audit BEFORE INSERT ON pos_rider_handovers BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END");
+        try {
+            $settle();
+            $this->fail('Missing audit committed');
+        } catch (\Illuminate\Database\QueryException $e) {
+            $this->assertStringContainsString('audit unavailable',$e->getMessage());
+        }
+        DB::statement('DROP TRIGGER fail_audit');
+        $this->assertSame($original,$bill->fresh()->offline_rider_claim);
+        $this->assertTrue(app(\App\Services\PosOfflineCloseCutoff::class)->pending(1,null,$day));
+        $this->assertDatabaseCount('pos_rider_settlements',0);
+        $this->assertDatabaseCount('pos_delivery_accounts',0);
+        $this->assertTrue($settle()->getData(true)['success']);
+        $this->assertTrue($settle()->getData(true)['duplicate']);
+        $deny(409,['handover_reference'=>'RECEIPT-0502']);
+        $this->assertFalse(app(\App\Services\PosOfflineCloseCutoff::class)->pending(1,null,$day));
+        $this->assertDatabaseCount('pos_rider_settlements',1);
+        $this->assertDatabaseCount('pos_delivery_completions',0);
+        $this->assertDatabaseCount('pos_delivery_accounts',1);
+        $this->assertDatabaseHas('pos_delivery_accounts',['transaction_id'=>$id,'received_amount'=>500,'credit_amount'=>0]);
+        $this->assertDatabaseHas('pos_rider_handovers',['transaction_id'=>$id,'original_claim'=>$original,
+            'reference'=>'RECEIPT-0501','settlement_id'=>$bill->fresh()->rider_settlement_id]);
+        $this->assertDatabaseHas('pos_transactions',['id'=>$id,'delivery_status'=>'delivered','offline_rider_claim'=>null,
+            'pra_invoice_number'=>$bill->pra_invoice_number,'delivered_at'=>null,'rider_id'=>1]);
+        $this->assertSame(404,$this->markDelivered($id)->status());
+    }
+
+    public function test_reserved_rider_exclusively_reconciles_original_full_cash_after_outage(): void
+    {
+        Schema::table('pos_transactions', function (Blueprint $table) {
+            $table->unsignedBigInteger('branch_id')->nullable();
+            $table->string('status')->default('completed');
+            $table->date('business_date')->nullable();
+        });
+        Schema::create('pos_day_close_reports', function (Blueprint $table) {
+            $table->unsignedBigInteger('company_id');
+            $table->date('report_date');
+        });
+        (require database_path('migrations/2026_11_06_000001_create_pos_delivery_accounts.php'))->up();
+        (require database_path('migrations/2026_12_30_000004_reserve_offline_rider_collection.php'))->up();
+        app()->instance('currentCompanyId', 1);
+        $day = \App\Services\PosBusinessDay::current(1);
+        $revision = (string) \Illuminate\Support\Str::uuid();
+        $key = (string) \Illuminate\Support\Str::uuid();
+        $id = $this->makeBill(['total_amount'=>500,'business_date'=>$day,'order_type'=>'delivery',
+            'delivery_status'=>'assigned','rider_assignment_revision'=>$revision]);
+        $grant = fn ($nonce) => app(PosRiderTrackingController::class)->appOfflineGrant(Request::create(
+            '/api/rider-app/v1/deliveries/'.$id.'/offline-grant', 'POST', ['assignment_revision'=>$revision,
+            'offline_key'=>$nonce,'amount_cents'=>50000], [], [], ['HTTP_AUTHORIZATION'=>'Bearer '.self::TOKEN]), $id)->getData(true);
+        $locked = function ($operation) {
+            try { $operation(); $this->fail('An exclusive offline reservation was bypassed.'); }
+            catch (\Symfony\Component\HttpKernel\Exception\HttpException $error) { $this->assertSame(409,$error->getStatusCode()); }
+        };
+        $claim=$grant($key);
+        $this->assertTrue($claim['ok']);
+        $this->assertSame($claim,$grant($key));
+        $locked(fn ()=>$grant((string) \Illuminate\Support\Str::uuid()));
+        $locked(fn () => app(PosRiderController::class)->assign(Request::create('/assign','POST',['rider_id'=>2]),$id));
+        $this->assertTrue(app(\App\Services\PosOfflineCloseCutoff::class)->pending(1,null,$day));
+        $locked(fn ()=>$this->markDelivered($id));
+        Carbon::setTestNow(now()->addMinutes(2));
+        $this->recordFix();
+        $data=['offline_key'=>$key,'departed_ms'=>$claim['issued_ms']+1000,
+            'captured_at'=>now()->getTimestampMs(),'assignment_revision'=>$revision,'received_amount'=>'500.00'];
+        foreach (['offline_key'=>'bad','received_amount'=>'0','assignment_revision'=>'changed','departed_ms'=>1] as $field=>$bad) {
+            $locked(fn ()=>$this->markDeliveredWithEvidence($id,[$field=>$bad]+$data));
+        }
+        $this->assertDatabaseCount('pos_delivery_accounts',0);
+        Carbon::setTestNow(now()->addHours(9));
+        $locked(fn ()=>$this->markDeliveredWithEvidence($id,['captured_at'=>now()->getTimestampMs()]+$data));
+        $this->assertTrue(\App\Services\PosOfflineRider::pending(1,null,$day));
+        $response=$this->markDeliveredWithEvidence($id,$data);
+        $this->assertSame(200,$response->status(),$response->getContent());
+        $this->assertTrue($this->markDeliveredWithEvidence($id,$data)->getData(true)['duplicate']);
+        $this->assertFalse(\App\Services\PosOfflineRider::pending(1,null,$day));
+        $locked(fn () => app(PosRiderController::class)->assign(Request::create('/assign','POST',['rider_id'=>2]),$id));
+        $this->assertDatabaseHas('pos_transactions',['id'=>$id,'delivery_status'=>'delivered',
+            'offline_rider_departed_ms'=>$data['departed_ms'],'rider_settlement_id'=>null]);
+        $this->assertDatabaseCount('pos_delivery_accounts',1);
+        $this->assertDatabaseCount('pos_delivery_completions',1);
+    }
+
     public function test_signed_choice_then_disconnected_cash_replays_original_assignment_and_collection(): void
     {
         Schema::table('pos_transactions', function (Blueprint $table) {

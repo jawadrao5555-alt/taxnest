@@ -85,7 +85,7 @@ class AgentCoreProjectorRegistry
             }
 
             if (in_array($command, [
-                'order.hold', 'order.open', 'order.line.add', 'order.line.consume', 'order.claim',
+                'order.hold', 'order.open', 'order.line.add', 'order.line.correct', 'order.line.consume', 'order.claim',
                 'order.cancel', 'order.settle', 'table.claim', 'table.shift', 'table.release',
             ], true)) {
                 return $this->restaurant->project($company, $stored, $event, (array) $event['scope']);
@@ -125,7 +125,7 @@ class AgentCoreProjectorRegistry
             'order.held' => ['order.hold'],
             // Sequential order.open/line events remain ingestible for old Core clients.
             'order.created' => ['order.open'],
-            'order.updated' => ['order.line.add', 'order.line.consume', 'order.claim', 'table.claim', 'table.shift', 'table.release'],
+            'order.updated' => ['order.line.add', 'order.line.correct', 'order.line.consume', 'order.claim', 'table.claim', 'table.shift', 'table.release'],
             'order.settled' => ['order.settle'],
             'order.cancelled' => ['order.cancel'],
             'stock.adjusted' => ['stock.set', 'stock.adjust'],

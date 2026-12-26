@@ -138,6 +138,22 @@ class KotPrintService
         }
     }
 
+    /** A timeout or interrupted printer does not transfer authority to the cloud. */
+    public static function hasUnresolvedLocalHandoff(RestaurantOrder $order, bool $locked): bool
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('pos_print_jobs')) return false;
+        $jobs = PosPrintJob::where('company_id', $order->company_id)
+            ->where('restaurant_order_id', $order->id)->where('type', 'kot')
+            ->where('claim_token', 'like', 'ac:kot:%')
+            ->whereIn('status', [self::LOCAL_STATUS, 'failed']);
+        if ($locked) $jobs->lockForUpdate();
+        foreach ($jobs->get(['status', 'render_query', 'error']) as $job) {
+            if ($job->status === self::LOCAL_STATUS || $job->render_query === self::CONFIRM_LOCAL ||
+                \App\Support\KotPrintState::isActionRequiredError((string) $job->error)) return true;
+        }
+        return false;
+    }
+
     /**
      * Guarded lines remain quarantined until positive ACK or an explicit hand-back.
      */

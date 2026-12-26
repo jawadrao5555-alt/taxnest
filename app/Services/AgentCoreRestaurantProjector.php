@@ -26,6 +26,8 @@ use Illuminate\Validation\ValidationException;
  */
 final class AgentCoreRestaurantProjector
 {
+    use ProjectsHeldOffer;
+
     private const OPEN = ['held', 'preparing', 'ready'];
 
     public function __construct(
@@ -63,7 +65,7 @@ final class AgentCoreRestaurantProjector
         if ($command === 'order.line.add' && $this->branchId($event) === 0
             && (!$company->restaurant_mode || ($scope['branch_id'] ?? null) !== '0'
                 || !is_string($data['repeat_line_id'] ?? null) || $data['repeat_line_id'] === ''
-                || array_diff(array_keys($data), ['business_date', 'repeat_line_id', 'repeat_quantity']))) {
+                || array_diff(array_keys($data), ['business_date', 'repeat_line_id', 'repeat_quantity', 'addition_note']))) {
             return $this->reject($event, 'repeat_conflict', 'Head office may repeat only the original kitchen item.');
         }
         $nextRevision = $this->nextRevision($company, $event, $aggregate, $scope);
@@ -96,6 +98,7 @@ final class AgentCoreRestaurantProjector
                 'order.hold' => $this->hold($company, $event, $data, $scope, $domainAggregate),
                 'order.open', 'order.opened' => $this->open($company, $event, $data, $scope, $domainAggregate),
                 'order.amend', 'order.amended' => $this->amend($company, $event, $data, $scope, $domainAggregate),
+                'order.line.correct' => $this->repeatLine($company, $event, $data, $scope, $domainAggregate),
                 'order.line.add' => isset($data['repeat_line_id'])
                     ? $this->repeatLine($company, $event, $data, $scope, $domainAggregate)
                     : $this->addLine($company, $event, $data, $scope, $domainAggregate),
@@ -124,9 +127,26 @@ final class AgentCoreRestaurantProjector
         }
     }
 
+    // A signed command authenticates its sender. The immediate-cash proof
+    // does not grant pricing or replacement rights on a held order.
+    private function unsupportedHeldTerms(array $row): bool
+    {
+        $fields = ['promotion_quote','promotion_snapshot','counter_offer','cash_offer','cash_proof',
+            'held_offer_policy','replacement_product_id','replacement_line','replacement_ticket','substitution'];
+        foreach ([$row, $row['totals'] ?? [], ...array_values((array)($row['lines'] ?? [])),
+            ...array_values((array)($row['items'] ?? []))] as $part) {
+            if (!is_array($part)) continue;
+            foreach ($fields as $key) if (isset($part[$key])) return true;
+        }
+        return false;
+    }
+
     private function hold(Company $company, AgentCoreEvent $event, array $data, array $scope, string $aggregate): AgentCoreProjectionOutcome
     {
         $snapshot = (array) ($data['order_snapshot'] ?? []);
+        if ($this->unsupportedHeldTerms($data) || $this->unsupportedHeldTerms($snapshot)) {
+            return $this->reject($event,'held_terms_unavailable','No signed held promotion or replacement authority.');
+        }
         $userId = $this->scopeUser($company, $scope);
         $businessDate = (string) ($snapshot['business_date'] ?? '');
         $type = (string) ($snapshot['order_type'] ?? 'dine_in');
@@ -146,6 +166,27 @@ final class AgentCoreRestaurantProjector
                 return $this->reject($event, 'invalid_line', 'Every held line requires an opaque line_id.');
             }
         }
+        $heldGrant = null;
+        if (array_column($lineInput,'held_offer')) {
+            $tickets = $data['kot_document']['lines'] ?? null;
+            if (!array_is_list($lineInput) || $type !== 'takeaway' || !empty($snapshot['table_id'])
+                || !empty($snapshot['server_table_id']) || !is_array($tickets) || count($tickets) !== count($lineInput)) {
+                PosPromotions::stale();
+            }
+            foreach ($lineInput as $index=>$candidate) {
+                $row = $tickets[$index] ?? [];
+                if (($row['line_id'] ?? null) !== $candidate['line_id'] || ($row['name'] ?? '') !== ($candidate['name'] ?? null)
+                    || ($row['special_notes'] ?? '') !== ($candidate['special_notes'] ?? $candidate['notes'] ?? '')
+                    || ($row['quantity'] ?? null) !== ($candidate['quantity'] ?? null)) PosPromotions::stale();
+            }
+            $heldGrant = $this->heldTermsForLines($company,$event,$lineInput,$businessDate);
+            $this->heldOperator($company,$event,['held_grant'=>$heldGrant,'held_by'=>$userId,
+                'device_uid'=>$event->device_uid,'order_snapshot'=>$snapshot]);
+            foreach ($this->heldTotals($heldGrant) as $key=>$amount) {
+                if (($snapshot['totals'][$key] ?? null) !== $amount) PosPromotions::stale();
+            }
+            if (($snapshot['totals']['tax_inclusive'] ?? null) !== ($heldGrant['stock_mode'] !== 'exclusive')) PosPromotions::stale();
+        }
         $lineIds = array_map(fn (array $line) => (string) $line['line_id'], $lineInput);
         if (count($lineIds) !== count(array_unique($lineIds))) {
             return $this->reject($event, 'invalid_line', 'Held line identifiers must be unique.');
@@ -163,7 +204,9 @@ final class AgentCoreRestaurantProjector
         $total = isset($totals['total_cents'])
             ? ((int) $totals['total_cents']) / 100 : round((float) ($totals['total_amount'] ?? ($calculatedSubtotal - $discount + $tax)), 2);
         $expectedTotal = round($calculatedSubtotal - $discount + $tax, 2);
-        if (($totals['tax_inclusive'] ?? false) === true) {
+        if ($heldGrant) {
+            $expectedTotal = $heldGrant['total'];
+        } elseif (($totals['tax_inclusive'] ?? false) === true) {
             // Cash menu prices already include tax. Rebuild the exact split with
             // the same helper as storeInvoice before writing any order or KOT.
             $basis = $lineInput[0]['tax_snapshot']['rate_basis_points'] ?? null;
@@ -204,10 +247,10 @@ final class AgentCoreRestaurantProjector
         $snapshotHash = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
 
         $kotDocument = $data['kot_document'] ?? null;
-        $confirmBeforeRetry = ($data['handoff_policy'] ?? null) === 'confirm_before_retry';
+        $confirmBeforeRetry = $heldGrant !== null || ($data['handoff_policy'] ?? null) === 'confirm_before_retry';
         return DB::transaction(function () use (
             $company, $event, $aggregate, $snapshot, $snapshotHash, $userId, $type,
-            $lines, $lineInput, $discount, $tax, $total, $totals, $tableId, $tableAggregate, $kotDocument, $confirmBeforeRetry
+            $lines, $lineInput, $discount, $tax, $total, $totals, $tableId, $tableAggregate, $kotDocument, $confirmBeforeRetry, $heldGrant
         ): AgentCoreProjectionOutcome {
             Company::whereKey($company->id)->lockForUpdate()->first();
             $existingMap = $this->aggregates->resolve(
@@ -253,6 +296,11 @@ final class AgentCoreRestaurantProjector
             $order->status = 'held';
             $order->source = 'agent_core';
             $order->save();
+            if ($heldGrant) {
+                $reservations = $heldGrant['grants'] ?? [$heldGrant];
+                usort($reservations,fn($a,$b)=>$a['lot'] <=> $b['lot']);
+                foreach ($reservations as $lot) CounterOfferStock::reserveHeld($order->id,$lot);
+            }
             foreach ($lines as $index => $line) {
                 unset($line['id']);
                 $item = new RestaurantOrderItem($line);
@@ -311,6 +359,7 @@ final class AgentCoreRestaurantProjector
                     'aggregate_revision' => (int) (((array) $event->payload)['aggregate_revision'] ?? 1),
                     'local_kot_item_ids' => $handoffIds,
                     'held_by' => $userId,
+                    ...($heldGrant ? ['held_grant'=>$heldGrant] : []),
                     'snapshot_hash' => $snapshotHash,
                     'order_snapshot' => $snapshot,
                 ],
@@ -387,6 +436,14 @@ final class AgentCoreRestaurantProjector
         });
     }
 
+    // The printer may have received the original before its durable ACK.
+    // Keep original line IDs stable throughout that uncertainty.
+    private function kitchenHandoff(Company $company, AgentCoreEvent $event, string $aggregate, RestaurantOrder $order): bool
+    {
+        $mapping = $this->aggregates->resolve($company->id, $this->branchId($event), 'restaurant_order', $aggregate, 'restaurant_order');
+        return !empty($mapping?->metadata['local_kot_item_ids']) || $order->items()->whereNotNull('kot_printed_at')->exists();
+    }
+
     private function amend(Company $company, AgentCoreEvent $event, array $data, array $scope, string $aggregate): AgentCoreProjectionOutcome
     {
         if (!array_key_exists('lines', $data) && !array_key_exists('items', $data)) {
@@ -402,15 +459,38 @@ final class AgentCoreRestaurantProjector
             if (!$order || !in_array($order->status, self::OPEN, true)) {
                 return $this->reject($event, 'order_closed', 'Only an open order may be amended.');
             }
-            $printed = $order->items()->whereNotNull('kot_printed_at')->exists();
-            if ($printed) {
-                return $this->reject($event, 'kot_lines_immutable', 'Printed kitchen lines cannot be replaced without an explicit void workflow.');
+            if ($this->kitchenHandoff($company, $event, $aggregate, $order)) {
+                return $this->reject($event, 'kot_lines_immutable', 'Reconcile the original kitchen ticket before replacing lines.');
             }
             $this->replaceLines($order, $lines);
             $order->fill($this->orderFields($data, $order->order_type, (int) $order->created_by))->save();
             $this->recalculate($order, $data);
             return $this->done($event, ['order_id' => $order->id, 'order_status' => $order->status]);
         });
+    }
+
+    // A signed quantity reduction cannot change a recipe, convert it to a
+    // direct product, or release ingredients already marked as prepared.
+    private function correctionRecipeMatches(Company $company, array $line): bool
+    {
+        $product = (int)($line['product_id'] ?? 0);
+        $parts = $line['recipe_snapshot'] ?? [];
+        $current = CounterRecipeStock::current($company->id,$product);
+        if (!$current && !$parts) return empty($line['has_recipe']);
+        if (!$company->inventory_enabled || ($line['has_recipe'] ?? null) !== true
+            || !empty($line['direct_consumption_snapshot']) || !is_array($parts)
+            || count($parts) !== count($current)) return false;
+        $ids = [];
+        foreach ($current as $i=>$row) {
+            $part = $parts[$i] ?? [];
+            if (($part['stock_id'] ?? null) !== $row['stock_id']
+                || ($part['version'] ?? null) !== $row['version']
+                || (!is_int($part['quantity'] ?? null) && !is_float($part['quantity'] ?? null))
+                || (float)$part['quantity'] !== $row['quantity']) return false;
+            $ids[] = (int) substr($row['stock_id'],strlen('ingredient-'));
+        }
+        return count($ids) === DB::table('ingredients')->where('company_id',$company->id)
+            ->where('is_active',true)->whereIn('id',$ids)->count();
     }
 
     /** Repeat one or two original units. Never take a client price, recipe or order replacement. */
@@ -422,6 +502,9 @@ final class AgentCoreRestaurantProjector
             $branch = $this->branchId($event);
             $mapping = $this->aggregates->resolve($company->id, $branch, 'restaurant_order', $aggregate, 'restaurant_order');
             $meta = $mapping?->metadata ?? [];
+            if (!empty($meta['held_grant'])) {
+                return $this->editHeldOffer($company,$event,$order,$mapping,$data,$aggregate);
+            }
             $snapshot = $meta['amended_snapshot'] ?? $meta['order_snapshot'] ?? [];
             $revision = $meta['aggregate_revision'] ?? null;
             $line = $snapshot['lines'][0] ?? [];
@@ -429,6 +512,32 @@ final class AgentCoreRestaurantProjector
             $initial = $line['quantity'] ?? null;
             if (!is_int($initial) || $initial < 1 || $initial >= 200 || !is_int($revision) || $revision < 1 || $revision >= 200) {
                 return $this->reject($event, 'repeat_conflict', 'Reconcile the original quantity.');
+            }
+            $correcting = ($event->payload['command_type'] ?? null) === 'order.line.correct';
+            if ($this->unsupportedHeldTerms($snapshot) || (!$correcting &&
+                array_diff(array_keys($data), ['business_date','repeat_line_id','repeat_quantity','addition_note']))) {
+                return $this->reject($event,'repeat_conflict','Only a repeat of the original item is authorized.');
+            }
+            $voidAll = $correcting && ($data['reduce_by'] ?? null) === $initial;
+            if ($correcting) {
+                $fields = ['business_date','repeat_line_id','reduce_by','confirmed_unprepared'];
+                if ($voidAll) {
+                    array_push($fields,'void_reason','prepared_quantity');
+                    if (($data['prepared_quantity'] ?? null) !== 0 || !is_string($data['void_reason'] ?? null)
+                        || trim($data['void_reason']) !== $data['void_reason']
+                        || !preg_match('/\A[\p{L}\p{M}\p{N} ,.!?()-]{3,160}\z/u',$data['void_reason'])) {
+                        return $this->reject($event,'void_conflict','Record the reason and confirm no preparation.');
+                    }
+                }
+                $operator = \App\Models\User::where('company_id', $company->id)->find($this->scopeUser($company, $scope));
+                if (!PosAccessService::localCoreActionAllowed($operator, $company, 'order.line.correct')
+                    || $revision !== 1 || $order->status !== 'held' || !$this->correctionRecipeMatches($company,$line)
+                    || $order->assigned_cashier_id || $order->awaitingOnlinePayment()
+                    || !is_int($data['reduce_by'] ?? null) || $data['reduce_by'] < 1 || $data['reduce_by'] > $initial
+                    || ($data['confirmed_unprepared'] ?? null) !== true || !is_string($data['repeat_line_id'] ?? null)
+                    || array_diff(array_keys($data), $fields)) {
+                    return $this->reject($event, 'correction_conflict', 'Check the original quantity and correction authority.');
+                }
             }
             $count = array_key_exists('repeat_quantity', $data) ? $data['repeat_quantity'] : 1;
             if (!in_array($count, [1, 2], true)) {
@@ -457,6 +566,7 @@ final class AgentCoreRestaurantProjector
                 // The counter may repeat only a completed original. A mapped
                 // handoff by itself says nothing about dispatch or later edits.
                 !$old->first()->kot_printed_at || $old->first()->skip_kitchen ||
+                ($correcting && ($old->first()->was_made || (float)$old->first()->prepared_quantity > 0)) ||
                 $old->first()->item_type !== 'product' ||
                 (string) $old->first()->item_id !== (string) ($line['product_id'] ?? '') ||
                 round($old->first()->unit_price * 100) != $price ||
@@ -493,15 +603,76 @@ final class AgentCoreRestaurantProjector
             }
             // A later repeat cannot pass a missing acknowledgement, changed
             // kitchen instruction or replaced item from any previous batch.
+            if (!$this->additionsConfirmed($company,$event,$aggregate,(int)$order->id,$snapshot)) {
+                return $this->reject($event,'repeat_conflict','Confirm each prior addition before another ticket.');
+            }
             foreach ($old->slice(1) as $index => $prior) {
                 $expected = $snapshot['lines'][$index]['line_id'] ?? '';
                 if (!$prior->kot_printed_at || $prior->skip_kitchen || $prior->quantity != $snapshot['lines'][$index]['quantity'] ||
                     $prior->item_type !== 'product' || $prior->item_id != $old->first()->item_id ||
-                    $prior->special_notes !== $old->first()->special_notes ||
+                    (string) $prior->special_notes !== (string) ($snapshot['lines'][$index]['notes'] ?? $snapshot['lines'][$index]['special_notes'] ?? '') ||
                     round($prior->unit_price * 100) != $price || round($prior->subtotal * 100) != $price * $prior->quantity ||
                     $this->mappedLineId($company, $event, $aggregate, $expected) !== (int) $prior->id) {
                     return $this->reject($event, 'repeat_conflict', 'Reconcile the previous addition before another kitchen ticket.');
                 }
+            }
+            if ($correcting) {
+                // Preserve order_snapshot, the signed Hold and the first ticket forever.
+                // Only the current view and effective settlement snapshot change.
+                $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|2'), 0, 32);
+                $item = $old->first();
+                if ($voidAll && !$this->canStopKitchen($company,$event,$order,$meta,$aggregate,$actor)) {
+                    return $this->reject($event,'void_conflict','Verify the original unpaid takeaway and kitchen handoff.');
+                }
+                $kept = $initial - $data['reduce_by'];
+                $amount = $price * $kept;
+                $line['quantity'] = $kept;
+                foreach (['line_subtotal_cents','net_line_cents'] as $key) {
+                    if (isset($line[$key])) {
+                        if ($line[$key] !== $price * $initial) return $this->reject($event, 'correction_conflict', 'Original amount changed.');
+                        $line[$key] = $amount;
+                    }
+                }
+                $snapshot['lines'][0] = $line;
+                foreach (['subtotal_cents','gross_subtotal_cents','total_cents'] as $key) {
+                    if (isset($snapshot['totals'][$key])) $snapshot['totals'][$key] = $amount;
+                }
+                $snapshot['totals']['tax_cents'] = $taxAt($kept);
+                $job = KotPrintService::openLocalHandoff($company, $order, $ticket, [(int)$item->id], $event->device_uid, $actor, now(), true);
+                if (!$job || (int)$job->restaurant_order_id !== (int)$order->id || $job->printed_item_ids !== [(int)$item->id]
+                    || $job->status !== KotPrintService::LOCAL_STATUS) {
+                    throw ValidationException::withMessages(['kot' => 'Reconcile the original correction.']);
+                }
+                $this->aggregates->bind($company->id, $branch, 'restaurant_addition', $ticket, 'restaurant_order_item', $item->id,
+                    ['parent' => $aggregate, 'device_uid' => $event->device_uid, 'correction' => true, 'actor' => $actor]);
+                if ($voidAll) {
+                    $meta['void_ticket'] = $ticket;
+                    $meta['void_reason'] = $data['void_reason'];
+                    $meta['aggregate_revision'] = 2;
+                    $mapping->update(['metadata'=>$meta]);
+                    return $this->done($event,['order_id'=>$order->id,'void_pending'=>$ticket]);
+                }
+                $item->update(['quantity'=>$kept, 'subtotal'=>$amount/100]);
+                $order->update(['subtotal'=>$amount/100,'total_amount'=>$amount/100,'tax_amount'=>$taxAt($kept)/100]);
+                $meta['amended_snapshot'] = $snapshot;
+                $meta['aggregate_revision'] = 2;
+                $meta['correction_ticket'] = $ticket;
+                $mapping->update(['metadata'=>$meta]);
+                return $this->done($event, ['order_id'=>$order->id, 'correction'=>$ticket,'quantity'=>$kept]);
+            }
+            if (array_key_exists('addition_note', $data)) {
+                $note = $data['addition_note'];
+                if (!is_string($note) || $note !== trim($note) || !preg_match('/\A[\p{L}\p{M}\p{N} ,.!?()-]{1,80}\z/u', $note)) {
+                    return $this->reject($event, 'repeat_conflict', 'Check the extra item instructions.');
+                }
+                // The signed delta may extend, never replace, the printed instructions.
+                $original = $line['special_notes'] ?? '';
+                if (!is_string($original) || ($line['notes'] ?? $original) !== $original ||
+                    ($original !== '' && (!str_starts_with($note, $original.', ') ||
+                        trim(substr($note, strlen($original) + 2)) === ''))) {
+                    return $this->reject($event, 'repeat_conflict', 'Check the extra item instructions.');
+                }
+                $line['notes'] = $line['special_notes'] = $note;
             }
             $ticket = 'extra-'.substr(hash('sha256', $aggregate.'|'.($revision + 1)), 0, 32);
             $line['line_id'] = $line['line_uid'] = $ticket;
@@ -520,7 +691,7 @@ final class AgentCoreRestaurantProjector
                 throw ValidationException::withMessages(['kot' => 'Reconcile the additional kitchen ticket.']);
             }
             $this->aggregates->bind($company->id, $branch, 'restaurant_addition', $ticket, 'restaurant_order_item', $item,
-                ['parent' => $aggregate, 'device_uid' => $event->device_uid]);
+                ['parent' => $aggregate, 'device_uid' => $event->device_uid, 'print_ack_event'=>null]);
             $snapshot['lines'][] = $line;
             foreach (['subtotal_cents','gross_subtotal_cents','total_cents'] as $key) {
                 if (isset($snapshot['totals'][$key])) $snapshot['totals'][$key] += $price * $count;
@@ -538,6 +709,9 @@ final class AgentCoreRestaurantProjector
     {
         $order = $this->order($company, $event, $data, $aggregate);
         if (!$order) return $this->missingOrder($event, $aggregate);
+        if (isset($data['held_offer']) || $this->unsupportedHeldTerms($data)) {
+            return $this->reject($event,'held_terms_unavailable','Reconcile the original menu item.');
+        }
         $lineId = (string) ($data['line_id'] ?? '');
         if ($lineId === '') return $this->reject($event, 'invalid_line', 'line_id is required.');
         $resolved = $this->resolveLines($company, $event, [$data], $order->order_type);
@@ -626,6 +800,9 @@ final class AgentCoreRestaurantProjector
         $sale = $canonical
             ? (array) ($data['sale_snapshot'] ?? [])
             : (array) ($data['sale'] ?? $data['sale_snapshot'] ?? []);
+        if ($this->unsupportedHeldTerms($data) || $this->unsupportedHeldTerms($sale)) {
+            return $this->reject($event,'held_terms_unavailable','Check the original non-promotional order.');
+        }
         if ($canonical && !$sale) {
             return $this->reject($event, 'sale_snapshot_required', 'Settlement requires the complete immutable sale snapshot.');
         }
@@ -645,7 +822,17 @@ final class AgentCoreRestaurantProjector
             if ($order->awaitingOnlinePayment() && empty($data['online_payment_confirmed'])) {
                 return $this->reject($event, 'online_payment_awaited', 'Online payment must be confirmed before settlement.');
             }
+            $grant = null;
             if ($canonical) {
+                $meta = $this->aggregates->resolve($company->id,$this->branchId($event),'restaurant_order',$aggregate,'restaurant_order')?->metadata ?? [];
+                $grant = $meta['held_grant'] ?? null;
+                if ($grant) {
+                    $this->originalHeldItems($company,$event,$order,$meta,$aggregate);
+                    if (!empty($data['online_payment_confirmed']) || !in_array($meta['aggregate_revision'],[1,3],true)
+                        || ($meta['aggregate_revision'] === 3 && empty($meta['receipt_event']))
+                        || ($event->payload['aggregate_revision'] ?? null) !== $meta['aggregate_revision']+1
+                        || ($sale['order_type'] ?? null) !== 'takeaway') PosPromotions::stale();
+                } elseif (isset($sale['items'][0]['held_offer'])) PosPromotions::stale();
                 if (!$this->saleMatchesHeldSnapshot($company, $event, $aggregate, $sale)) {
                     return $this->reject($event, 'sale_snapshot_conflict', 'Sale snapshot does not match the frozen held order.');
                 }
@@ -657,7 +844,12 @@ final class AgentCoreRestaurantProjector
                     'scope' => $scope,
                     'payload' => ['schema' => 'pra.manual-immediate.v1', 'sale' => $sale],
                 ];
-                $saleResult = $this->sales->project($company, (string) $event->device_uid, $saleEvent);
+                if ($grant) {
+                    CounterOfferStock::releaseHeld($order->id,$grant['grants'] ?? [$grant]);
+                    $saleResult = $this->sales->project($company,(string)$event->device_uid,$saleEvent,$grant);
+                } else {
+                    $saleResult = $this->sales->project($company,(string)$event->device_uid,$saleEvent);
+                }
                 $transactionId = $this->numericId($saleResult['transaction_id'] ?? null);
                 if (!$transactionId) {
                     throw new \RuntimeException('Authoritative sale projection did not return a transaction.');
@@ -699,7 +891,9 @@ final class AgentCoreRestaurantProjector
                 }
                 $menuSubtotal += (float) $txn->tax_amount;
             }
-            if (abs($menuSubtotal - (float) $order->items()->sum('subtotal')) > 0.009) {
+            if ($grant && (abs((float)$txn->tax_amount-$grant['tax']) > 0.009 ||
+                abs((float)$txn->total_amount-$grant['total']) > 0.009)) PosPromotions::stale();
+            if (abs($menuSubtotal - (float) ($grant['net'] ?? $order->items()->sum('subtotal'))) > 0.009) {
                 return $this->reject($event, 'settlement_drift', 'Transaction lines no longer match the locked order.');
             }
             $canonicalTotal = isset($data['total_cents'])
@@ -729,6 +923,35 @@ final class AgentCoreRestaurantProjector
         }
     }
 
+    private function canStopKitchen(Company $company, AgentCoreEvent $event, RestaurantOrder $order,
+        array $meta, string $aggregate, int $actor): bool
+    {
+        $user = \App\Models\User::where('company_id',$company->id)->find($actor);
+        $snapshot = $meta['order_snapshot'] ?? [];
+        $line = $snapshot['lines'][0] ?? [];
+        $items = $order->items()->lockForUpdate()->get();
+        $item = $items->first();
+        return $this->branchId($event) > 0 && !empty($event->event_scope['_lease_id']) && $user
+            && PosAccessService::localCoreActionAllowed($user,$company,'order.line.correct')
+            && PosAccessService::localCoreActionAllowed($user,$company,'order.cancel')
+            && ($meta['held_by'] ?? null) === $actor && ($meta['device_uid'] ?? null) === $event->device_uid
+            && $order->status === 'held' && $order->order_type === 'takeaway' && !$order->table_id
+            && !$order->pos_transaction_id && !$order->assigned_cashier_id && !$order->awaitingOnlinePayment()
+            && !$order->cancellation_reason && !(float)$order->discount_amount
+            && Schema::hasColumns('restaurant_order_items',['was_made','prepared_quantity'])
+            && Schema::hasColumn('restaurant_orders','cancellation_reason')
+            && $items->count() === 1 && $item->prepared_quantity === null && $item->was_made === null
+            && $this->correctionRecipeMatches($company,$line) && $item->kot_printed_at && !$item->skip_kitchen
+            && ($meta['local_kot_item_ids'] ?? null) === [(int)$item->id]
+            && $item->item_type === 'product' && (string)$item->item_id === (string)($line['product_id'] ?? '')
+            && $item->quantity == $line['quantity'] && round($item->unit_price*100) == $line['unit_price_cents']
+            && (string)$item->special_notes === (string)($line['notes'] ?? $line['special_notes'] ?? '')
+            && round($item->subtotal*100) == $line['quantity']*$line['unit_price_cents']
+            && round($order->subtotal*100) == $snapshot['totals']['subtotal_cents']
+            && round($order->total_amount*100) == $snapshot['totals']['total_cents']
+            && $this->localHandoffRow($company,$aggregate)?->status === 'done';
+    }
+
     private function cancel(Company $company, AgentCoreEvent $event, array $data, array $scope, string $aggregate): AgentCoreProjectionOutcome
     {
         if (!$this->order($company, $event, $data, $aggregate)) return $this->missingOrder($event, $aggregate);
@@ -736,6 +959,29 @@ final class AgentCoreRestaurantProjector
             $order = $this->lockedOrder($company, $event, $data, $aggregate);
             if (!$order || !in_array($order->status, self::OPEN, true)) {
                 return $this->reject($event, 'order_closed', 'Only an open order may be cancelled.');
+            }
+            $mapping = $this->aggregates->resolve($company->id,$this->branchId($event),'restaurant_order',$aggregate,'restaurant_order');
+            $meta = $mapping?->metadata ?? [];
+            if (isset($meta['void_ticket']) || array_key_exists('void_ticket',$data)) {
+                $ticket = $meta['void_ticket'] ?? null;
+                $actor = $this->scopeUser($company,$scope);
+                if (!$ticket || !$actor || ($event->payload['command_type'] ?? null) !== 'order.cancel'
+                    || ($event->payload['aggregate_revision'] ?? null) !== 3 || $meta['aggregate_revision'] !== 2
+                    || ($data['void_ticket'] ?? null) !== $ticket || ($data['prepared_quantity'] ?? null) !== 0
+                    || ($data['business_date'] ?? null) !== $meta['order_snapshot']['business_date']
+                    || ($data['kitchen_received'] ?? null) !== true
+                    || array_diff(array_keys($data),['void_ticket','business_date','prepared_quantity','kitchen_received'])
+                    || !$this->canStopKitchen($company,$event,$order,$meta,$aggregate,$actor)
+                    || $this->localHandoffRow($company,$ticket)?->status !== 'done') {
+                    return $this->reject($event,'void_conflict','Check kitchen confirmation and original order.');
+                }
+                PosCancellationEvidence::record($order,\Illuminate\Http\Request::create('/','POST',[
+                    'cancellation_reason'=>$meta['void_reason'],'prepared_quantities'=>[$meta['local_kot_item_ids'][0]=>0],
+                ]));
+                $meta['aggregate_revision'] = 3;
+                $mapping->update(['metadata'=>$meta]);
+            } elseif ($this->kitchenHandoff($company, $event, $aggregate, $order)) {
+                return $this->reject($event, 'kot_lines_immutable', 'Reconcile the original kitchen ticket before cancelling.');
             }
             $fields = ['status' => 'cancelled'];
             if (Schema::hasColumn('restaurant_orders', 'cancelled_at')) $fields['cancelled_at'] = now();
@@ -864,9 +1110,32 @@ final class AgentCoreRestaurantProjector
         }
         return DB::transaction(function () use ($company, $event, $map, $ticket, $printed) {
             $order = $this->lockedOrder($company, $event, [], $map->metadata['parent']);
+            // Serialize duplicate acknowledgements under the parent order lock.
+            $map = $map->newQuery()->whereKey($map->id)->lockForUpdate()->firstOrFail();
             $id = (int) $map->cloud_id;
             if (!$order || !$order->items()->whereKey($id)->exists()) {
                 return $this->retry($event, 'kot-addition:'.$ticket, 'Reconcile the original kitchen item.');
+            }
+            if (isset($map->metadata['held_lease'])) {
+                if ((string)($event->event_scope['_lease_id'] ?? '') !== $map->metadata['held_lease']
+                    || $this->heldOperator($company,$event) !== $map->metadata['actor']) PosPromotions::stale();
+                $ref = $this->heldReceipt($event,$ticket);
+            }
+            if (!empty($map->metadata['correction'])) {
+                $job = $this->localHandoffRow($company, $ticket);
+                if (!$printed || !$job || (int)$job->restaurant_order_id !== (int)$order->id ||
+                    $job->printed_item_ids !== [$id] || $map->metadata['actor'] !== $this->scopeUser($company, $event->event_scope)) {
+                    return $this->reject($event, 'correction_conflict', 'Reconcile the original correction. Do not reprint.');
+                }
+                if ($job->status === KotPrintService::LOCAL_STATUS ||
+                    (isset($map->metadata['held_lease']) && $job->status === 'failed' && isset($ref))) {
+                    $job->update(['status'=>'done']);
+                }
+                if ($job->status !== 'done') return $this->retry($event,'kot-correction:'.$ticket,'Check correction outcome.');
+                if (empty($map->metadata['print_ack_event'])) {
+                    $map->update(['metadata'=>array_replace($map->metadata,['print_ack_event'=>$event->event_id])]);
+                }
+                return $this->done($event,['order_id'=>$order->id,'correction'=>$ticket]);
             }
             if (!$printed) {
                 // A terminal hand-back must never enqueue the entire parent order.
@@ -884,6 +1153,9 @@ final class AgentCoreRestaurantProjector
             }
             $ack = KotPrintService::acknowledgeLocalHandoff($company, $order, $ticket, $event->occurred_at ?: now(), [$id]);
             if (!empty($ack['reconcile_original'])) return $this->retry($event, 'kot-addition:'.$ticket, 'Check the addition ticket.');
+            if (empty($map->metadata['print_ack_event'])) {
+                $map->update(['metadata'=>array_replace($map->metadata,['print_ack_event'=>$event->event_id])]);
+            }
             return $this->done($event, ['order_id' => $order->id] + $ack);
         });
     }
@@ -892,7 +1164,7 @@ final class AgentCoreRestaurantProjector
     {
         $orderAggregate = $this->localKotOrderAggregate($aggregate, $data);
         if ($orderAggregate === '') return $this->reject($event, 'invalid_envelope', 'Local KOT ack must name its order.');
-        if (preg_match('/^extra-[a-f0-9]{32}$/D', $orderAggregate)) {
+        if (preg_match('/^(?:extra|swap)-[a-f0-9]{32}$/D', $orderAggregate)) {
             return $this->additionTicket($company, $event, $orderAggregate, true);
         }
         if (!$this->mappedOrderId($company, $event, $orderAggregate)) return $this->missingOrder($event, $orderAggregate);
@@ -905,6 +1177,10 @@ final class AgentCoreRestaurantProjector
             $metadata = (array) ($mapping?->metadata ?? []);
             if (!empty($metadata['device_uid']) && $metadata['device_uid'] !== $event->device_uid) {
                 return $this->reject($event, 'scope_mismatch', 'Only the original counter can acknowledge its kitchen ticket.');
+            }
+            if (isset($metadata['held_grant'])) {
+                $this->heldOperator($company,$event,$metadata);
+                $this->heldReceipt($event,$orderAggregate);
             }
             $original = $metadata['local_kot_item_ids'] ?? null;
             if ($original === null && !empty($metadata['order_snapshot']['lines'])) {
@@ -941,7 +1217,7 @@ final class AgentCoreRestaurantProjector
         if (($data['terminal'] ?? false) !== true) {
             return $this->done($event, ['order_aggregate_id' => $orderAggregate, 'ignored' => 'non_terminal']);
         }
-        if (preg_match('/^extra-[a-f0-9]{32}$/D', $orderAggregate)) {
+        if (preg_match('/^(?:extra|swap)-[a-f0-9]{32}$/D', $orderAggregate)) {
             return $this->additionTicket($company, $event, $orderAggregate, false);
         }
         $order = $this->order($company, $event, [], $orderAggregate);
@@ -1122,7 +1398,16 @@ final class AgentCoreRestaurantProjector
     {
         $id = $this->mappedOrderId($company, $event, $aggregate)
             ?? ($this->legacyCommand($event) ? $this->numericId($data['server_order_id'] ?? $aggregate) : null);
-        return $id ? RestaurantOrder::where('company_id', $company->id)->lockForUpdate()->find($id) : null;
+        $order = $id ? RestaurantOrder::where('company_id', $company->id)->lockForUpdate()->find($id) : null;
+        if ($order && !in_array($event->payload['command_type'] ?? null,['order.line.correct','order.settle','print.complete'],true)
+            && \App\Models\AgentCoreAggregateMapping::where('company_id',$company->id)->where('cloud_type','restaurant_order')
+                ->where('cloud_id',$id)->whereNotNull('metadata->held_grant')->lockForUpdate()->first()) PosPromotions::stale();
+        if ($order && !in_array($event->payload['command_type'] ?? null,['order.cancel','print.complete','print.fail'],true)
+            && \App\Models\AgentCoreAggregateMapping::where('company_id',$company->id)->where('cloud_type','restaurant_order')
+                ->where('cloud_id',$id)->whereNotNull('metadata->void_ticket')->lockForUpdate()->first()) {
+            throw ValidationException::withMessages(['order'=>'Kitchen stop awaiting confirmation.']);
+        }
+        return $order;
     }
 
     private function mappedOrderId(Company $company, AgentCoreEvent $event, string $aggregate): ?int
@@ -1169,6 +1454,26 @@ final class AgentCoreRestaurantProjector
         return $this->date($date) ? $date : null;
     }
 
+    private function additionsConfirmed(Company $company, AgentCoreEvent $event, string $aggregate, int $orderId, array $held): bool
+    {
+        foreach (array_slice($held['lines'],1) as $line) {
+            $ticket = $line['line_id'];
+            $addition = $this->aggregates->resolve($company->id,$this->branchId($event),
+                'restaurant_addition',$ticket,'restaurant_order_item');
+            if (($addition?->metadata['parent'] ?? null) !== $aggregate) return false;
+            // The first matching durable ACK outlives spool cleanup. Only older
+            // mappings may fall back to the exact completed handoff.
+            if (array_key_exists('print_ack_event',$addition->metadata)) {
+                if (empty($addition->metadata['print_ack_event'])) return false;
+                continue;
+            }
+            $job = $this->localHandoffRow($company,$ticket);
+            if (!$job || $job->status !== 'done' || (int)$job->restaurant_order_id !== $orderId
+                || $job->printed_item_ids !== [(int)$addition->cloud_id]) return false;
+        }
+        return true;
+    }
+
     private function saleMatchesHeldSnapshot(Company $company, AgentCoreEvent $event, string $aggregate, array $sale): bool
     {
         $mapping = $this->aggregates->resolve(
@@ -1176,6 +1481,18 @@ final class AgentCoreRestaurantProjector
             'restaurant_order', $aggregate, 'restaurant_order'
         );
         $held = (array) ($mapping?->metadata['amended_snapshot'] ?? $mapping?->metadata['order_snapshot'] ?? []);
+        if ($this->unsupportedHeldTerms($held)) return false;
+        if (isset($mapping?->metadata['amended_snapshot']) && empty($mapping->metadata['correction_ticket'])
+            // A signed basket starts with several original lines on one KOT.
+            // Its correction has separate receipt evidence, never add-on jobs.
+            && empty($mapping->metadata['held_grant']['grants'])
+            && !$this->additionsConfirmed($company,$event,$aggregate,(int)$mapping->cloud_id,$held)) return false;
+        if ($ticket = $mapping?->metadata['correction_ticket'] ?? null) {
+            if (!$this->correctionRecipeMatches($company,$held['lines'][0] ?? [])
+                || ($sale['payment_method'] ?? null) !== 'cash' || $this->localHandoffRow($company, $ticket)?->status !== 'done'
+                || $event->device_uid !== $mapping->metadata['device_uid']
+                || $mapping->metadata['held_by'] !== $this->scopeUser($company, $event->event_scope)) return false;
+        }
         if (isset($mapping?->metadata['amended_snapshot'])) {
             foreach (['subtotal_cents','discount_cents','tax_cents','total_cents'] as $field) {
                 if (($held['totals'][$field] ?? 0) !== ($sale['totals'][$field] ?? null)) return false;

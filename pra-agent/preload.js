@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('agentAPI', {
   onImsProgress: (callback) =>
     ipcRenderer.on('ims-progress', (event, p) => callback(p)),
   // LAN Mode (this PC as the shop's local server for tablets / caller phone).
+  cashierSettings: (action,value) => ipcRenderer.invoke('cashier-lan-settings',action,value),
   getLanSettings: () => ipcRenderer.invoke('get-lan-settings'),
   saveLanSettings: (s) => ipcRenderer.invoke('save-lan-settings', s),
   getLanStatus: () => ipcRenderer.invoke('get-lan-status'),

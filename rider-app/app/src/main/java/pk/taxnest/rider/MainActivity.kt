@@ -224,6 +224,13 @@ class MainActivity : AppCompatActivity() {
         screenResumed = true
         billPreviewSafety.resume()
         renderState()
+        Prefs.token(this)?.let { token ->
+            if (currentDeliveries.length() == 0) {
+                DeliveryOutbox.dispatch(this, token)?.optJSONObject("card")?.let {
+                    updateDeliveriesList(JSONArray().put(it), token)
+                }
+            }
+        }
         // Start both loops fresh (cancel any stale callbacks first).
         ui.removeCallbacks(localStateLoop)
         ui.removeCallbacks(meRefreshLoop)
@@ -858,6 +865,77 @@ class MainActivity : AppCompatActivity() {
      * Rebuilds the deliveries list from the JSONArray returned by /me.
      * Must be called on the main thread.
      */
+    private fun bindOffline(item: JSONObject, token: String, button: Button, delivered: Button) {
+        val id = item.optInt("id")
+        val grant = DeliveryOutbox.dispatch(this, token)
+        val card = grant?.optJSONObject("card")
+        if (DeliveryOutbox.completed(this, id) || grant?.optBoolean("blocked") == true) {
+            delivered.isEnabled = false
+            return
+        }
+        if (card?.optInt("id") != id) {
+            if (item.optBoolean("offline_reserved")) {
+                delivered.isEnabled = false
+                return
+            }
+            if (grant != null || !item.optBoolean("offline_eligible")) return
+        } else {
+            delivered.isEnabled = false
+            if (card == null || grant == null || card.optString("assignment_revision") != item.optString("assignment_revision") ||
+                grant.has("used")) return
+        }
+
+        button.visibility = View.VISIBLE
+        button.isEnabled = Prefs.duty(this)
+        if (grant != null && grant.has("until_ms")) {
+            val valid = System.currentTimeMillis() in grant.optLong("issued_ms")..grant.optLong("until_ms")
+            val departed = grant.has("departed_ms")
+            button.text = when {
+                !valid -> "Offline window closed • reconcile"
+                departed -> "Dispatched • full cash only"
+                else -> "Dispatch offline"
+            }
+            delivered.isEnabled = valid && departed && Prefs.duty(this)
+            button.isEnabled = valid && !departed && Prefs.duty(this)
+            button.setOnClickListener {
+                val now = System.currentTimeMillis()
+                if (Prefs.duty(this) && now in grant.optLong("issued_ms")..grant.optLong("until_ms") &&
+                    DeliveryOutbox.saveDispatch(this, token, grant.put("departed_ms", now))) {
+                    updateDeliveriesList(currentDeliveries, token)
+                }
+            }
+            return
+        }
+
+        button.text = if (grant == null) "Reserve full cash online" else "Retry reservation online"
+        button.setOnClickListener {
+            if (Prefs.token(this) != token || !Prefs.duty(this) || DeliveryOutbox.peek(this, token).length() > 0 ||
+                DeliveryOutbox.reviews(this, token).length() > 0) return@setOnClickListener
+            val cents = item.optString("amount").toBigDecimalOrNull()?.movePointRight(2)?.toLong()
+                ?: return@setOnClickListener
+            val minimal = JSONObject()
+            for (field in listOf("id", "amount", "invoice_number", "assignment_revision", "delivery_cash_entry",
+                "status", "payment_method", "offline_eligible")) minimal.put(field, item.opt(field))
+            val saved = grant ?: JSONObject().put("card", minimal).put("key", UUID.randomUUID().toString())
+            if (!DeliveryOutbox.saveDispatch(this, token, saved)) return@setOnClickListener
+            button.isEnabled = false
+            delivered.isEnabled = false
+            thread {
+                val request = JSONObject().put("offline_key", saved.getString("key"))
+                    .put("assignment_revision", item.optString("assignment_revision")).put("amount_cents", cents)
+                val (code, body) = ApiClient.post("/deliveries/$id/offline-grant", request, token)
+                runOnUiThread {
+                    if (Prefs.token(this) != token) return@runOnUiThread
+                    if (code in 200..299 && body != null && body.optBoolean("ok")) {
+                        DeliveryOutbox.saveDispatch(this, token, saved.put("issued_ms", body.optLong("issued_ms"))
+                            .put("until_ms", body.optLong("until_ms")))
+                    } else showMsg("Reservation unconfirmed. Retry online before dispatch.")
+                    updateDeliveriesList(currentDeliveries, token)
+                }
+            }
+        }
+    }
+
     private fun updateDeliveriesList(arr: JSONArray, expectedToken: String) {
         cardsToken = expectedToken
         deliveryCards.clear()
@@ -949,6 +1027,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 previewBtn.visibility = View.VISIBLE
                 previewBtn.setOnClickListener { loadBillPreview(item, previewBtn) }
+                bindOffline(item, expectedToken, row.findViewById<Button>(R.id.offlineDispatchBtn), deliveredBtn)
             } else {
                 deliveredBtn.visibility = View.GONE
                 previewBtn.visibility = View.GONE
@@ -1266,6 +1345,9 @@ class MainActivity : AppCompatActivity() {
         if (canEnterCash) {
             dialogView.findViewById<TextView>(R.id.cashEntryLabel).visibility = View.VISIBLE
             cashEdit.visibility = View.VISIBLE
+            if (DeliveryOutbox.dispatch(this, token)?.optJSONObject("card")?.optInt("id") == item.optInt("id")) {
+                cashEdit.isEnabled = false
+            }
             cashEdit.setText(cashDue?.stripTrailingZeros()?.toPlainString())
         }
 
@@ -1371,6 +1453,10 @@ class MainActivity : AppCompatActivity() {
             if (receivedAmount != null) put("received_amount", receivedAmount)
         }
 
+        if (rejected?.has("offline_key") == true) {
+            entry.put("offline_key", rejected.getString("offline_key"))
+            entry.put("departed_ms", rejected.getLong("departed_ms"))
+        }
         // Persist to outbox BEFORE network call.
         val saved = if (rejected == null) DeliveryOutbox.enqueue(this, token, entry)
             else DeliveryOutbox.recapture(this, token, rejected, entry)

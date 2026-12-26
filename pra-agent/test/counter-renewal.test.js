@@ -31,6 +31,7 @@ for (const branch of ['0','2']) {
     test('online renewal rotates only the enrolled actor '+branch,async()=>{
         const f=fixture(branch);
         assert.equal(await renewCounter(f),true);
+        assert.equal(f.actors[0].head_office,branch==='0');
         assert.equal(f.actors[0].expires_at_ms,f.clock+43200000);
         assert.equal(f.current.lease.lease_id,10);
         assert.deepEqual(f.calls,['capture']);

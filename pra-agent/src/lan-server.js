@@ -242,6 +242,7 @@ function createLanServer(options) {
         server: null,
         port: normalizePort(opts.port, DEFAULT_PORT),
         starting: false,
+        closing: 0,
         devices: loadDevices(devicesFile),             // token hash -> { name, kind, paired_at, last_seen }
         events: (readJsonFile(eventsFile, { events: [] }).events || []),
         nextEventId: 1,
@@ -640,7 +641,14 @@ function createLanServer(options) {
             const server = state.server;
             if (!server) { resolve(); return; }
             state.server = null;
-            try { server.close(function () { resolve(); }); } catch (e) { resolve(); }
+            // The UI timeout below is not proof that every connection closed.
+            state.closing++;
+            try {
+                server.close(function (error) {
+                    if (!error) state.closing--;
+                    resolve();
+                });
+            } catch (e) { resolve(); } // unknown until process restart
             // close() waits for keep-alive sockets; the shop should not.
             setTimeout(resolve, 1500);
         });
@@ -649,6 +657,7 @@ function createLanServer(options) {
     function status() {
         return {
             running: !!state.server,
+            transitioning: state.starting || state.closing !== 0,
             port: state.port,
             addresses: localAddresses(),
             urls: localAddresses().map(function (ip) { return 'http://' + ip + ':' + state.port; }),
@@ -729,7 +738,20 @@ function createLanServer(options) {
     };
 }
 
+// Admission only. Never prune, acknowledge or rewrite a caller's buffer.
+function hasPendingCallerEvents(dataDir) {
+    const file = path.join(dataDir, 'lan-caller-events.json');
+    let stat;
+    try { stat = fs.lstatSync(file); }
+    catch (error) { return error.code !== 'ENOENT'; }
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024) return true;
+    const buffer = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return !Array.isArray(buffer.events) || Object.keys(buffer).some(key => key !== 'events') ||
+        buffer.events.some(event => event?.synced !== true);
+}
+
 module.exports = {
+    hasPendingCallerEvents,
     createLanServer: createLanServer,
     isPrivateAddress: isPrivateAddress,
     isLoopbackAddress: isLoopbackAddress,

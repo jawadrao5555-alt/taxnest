@@ -220,11 +220,13 @@ assert.strictEqual(normalized.items[0].has_recipe, true);
     console.log('local-core-counter-settle: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
 
-for (const rejected of [false, true]) require('node:test')(rejected
+for (const scenario of ['normal','rejected','lost-ack','transport-started']) require('node:test')(
+    scenario==='lost-ack' || scenario==='transport-started' ? 'No duplicate or cash on uncertain second KOT '+scenario : scenario==='rejected'
     ? 'Rejected addition survives restart without another print or cash action'
     : 'Held Orders +1 with WAN hanging, three kitchen slips and a single cash journal across restart', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(),'counter-repeat-'));
-    const open = () => new LocalCoreDomain({ dataDir:dir, encryptionKey:KEY, authorityScope:scope,
+    let processNumber=0;
+    const open = () => new LocalCoreDomain({ dataDir:dir, encryptionKey:KEY, authorityScope:scope,printProcessId:String(++processNumber),
         authority:{...authority,next_sequence:1,prev_hash:'0'.repeat(64)} });
     let d = open();
     try {
@@ -244,6 +246,17 @@ for (const rejected of [false, true]) require('node:test')(rejected
         const original = {v:1,id:'original-command',type:'order.hold',scope,aggregate_id:id,expected_revision:0,at_ms:Date.now(),
             payload:{order_snapshot:snapshot,kot_document:{kind:'kot',order_id:id,order_type:'takeaway',order_label:'L-100',
                 lines:[{line_id:line.line_id,name:'Tea',quantity:1}]}}};
+        // No signed held policy exists, even for an apparently current cash grant.
+        for (const offset of [-1,0,1]) {
+            const grant={cash_proof:'immediate-only',valid_before_ms:Date.now()+offset};
+            for (const field of ['promotion_quote','counter_offer','held_offer_policy','promotion_snapshot']) {
+                const order_snapshot={...snapshot,lines:[{...line,[field]:grant}]};
+                assert.throws(()=>d.execute({...original,payload:{...original.payload,order_snapshot}}),
+                    e=>e.code==='held_terms_unavailable');
+            }
+        }
+        assert.equal(d.snapshot().stock['ingredient-9'],3);
+        assert.equal(d.localPrintJobs().length,0);
         d.execute(original);
         const slips = [];
         const drain = () => require('../src/local-kot').drainLocalKotQueue(d,{scope,deviceId:scope.device_id,
@@ -265,6 +278,64 @@ for (const rejected of [false, true]) require('node:test')(rejected
         const blade = fs.readFileSync(path.join(root,'resources/views/pos/universal.blade.php'),'utf8');
         const handler = vm.runInNewContext('({' + blade.slice(blade.indexOf('async repeatCounterLine('),
             blade.indexOf('async _counterAdmission(')) + '})',ctx);
+        // Exercise the 25-second Held Orders refresh through the real POS methods.
+        window.TXT = {};
+        const desktop = window.nestposDesktop.localCore;
+        const query = desktop.query;
+        desktop.query = async q => {
+            if (q.id != null) return query(q);
+            const data = d.snapshot()[q.projection];
+            if (q.projection === 'orders') Object.assign(data[id], {
+                can_repeat_line:d.canRepeatLine(id,scope),
+                can_repeat_note:d.canRepeatLine(id,scope) && !line.notes && !line.special_notes,
+            });
+            return {success:true, data};
+        };
+        const list = vm.runInNewContext('({' + blade.slice(blade.indexOf('async loadHeldOrders() {'),
+            blade.indexOf('async loadKotAttention(')) + '})',ctx);
+        const notices = [];
+        Object.assign(list, handler, {heldOrders:[], _counterAdmission:async()=>true,
+            _clampHeldCursor(){}, _refreshSyncedHolds(){}, showToast:text=>notices.push(text)});
+        await list.loadHeldOrders();
+        list.heldOrders[0].extraNote = 'No salt';
+        await list.loadHeldOrders();
+        assert.equal(list.heldOrders[0].extraNote,'No salt','Refresh erased unsent instructions');
+        await list.repeatCounterLine(list.heldOrders[0]);
+        assert.equal(commands.length,0,'Plain repeat must not silently omit an unsent note');
+        assert.match(notices.at(-1),/kitchen note/);
+        assert.equal(d.snapshot().revisions[id],1);
+        assert.equal(slips.length,1);
+        const stable = desktop.query;
+        const churn = async () => {
+            let sequence = 0;
+            desktop.query = async q => ({...await stable(q),sequence:++sequence});
+            await list.loadHeldOrders();
+            assert.equal(sequence,4);
+            assert.equal(list.heldOrders.length,0,'mixed rows must not remain actionable');
+            desktop.query = stable;
+        };
+        Object.assign(list,{_offlineCompanyId:1,_localCoreBranchId:0,_localCoreUserId:2});
+        await churn();
+        await churn();
+        await list.loadHeldOrders();
+        assert.equal(list.heldOrders[0].extraNote,'No salt','Journal churn erased unsent instructions');
+        await churn();
+        list._localCoreUserId=3;
+        await list.loadHeldOrders();
+        assert.equal(list.heldOrders[0].extraNote,undefined,'Note crossed cashier scope');
+        list._localCoreUserId=2;
+        list.heldOrders[0].extraNote='No salt';
+        await churn();
+        await list._mergeLocalCoreHeldOrders(false);
+        await list.loadHeldOrders();
+        assert.equal(list.heldOrders[0].extraNote,undefined,'Denied access retained an editor');
+        for (const change of [{local_revision:2}, {business_date:'2026-12-22'},
+            {items:[{id:'other-line'}]}, {id:'different-hold'}]) {
+            Object.assign(list.heldOrders[0], {extraNote:'No salt'}, change);
+            await list.loadHeldOrders();
+            assert.equal(list.heldOrders[0].extraNote,undefined,'Note crossed order, day, revision or line');
+        }
+        desktop.query = query;
         const card = read();
         const ui={_counterAdmission:async()=>true,showToast(){},_mergeLocalCoreHeldOrders:async()=>{}};
         assert.equal(d.canRepeatLine(id,scope,2),true);
@@ -272,13 +343,53 @@ for (const rejected of [false, true]) require('node:test')(rejected
         await handler.repeatCounterLine.call(ui,card,2);
         assert.equal(commands.length,0);
         assert.equal(d.snapshot().revisions[id],1);
+        await handler.repeatCounterLine.call(ui,card,1,'No salt');
+        assert.equal(commands.length,0); // old client cannot silently lose instructions
         await handler.repeatCounterLine.call(ui,card);
         assert.equal(d.snapshot().revisions[id],2);
         assert.equal(d.snapshot().stock['ingredient-9'],1);
         assert.throws(()=>d.execute({...commands[0],id:'another-cashier'}),e=>e.code==='revision_conflict');
         d.close(); d=open();
         assert.equal(d.execute(commands[0]).duplicate,true);
-        if (rejected) {
+        const extraJob=d.localPrintJobs()[0];
+        const blockedPayment=()=>assert.throws(()=>d.execute({...commands[0],id:'early-cash',type:'order.settle',
+            expected_revision:2,payload:{business_date:day}}),e=>e.code==='addition_pending');
+        blockedPayment();
+        assert.equal(read().kitchen_pending,true);
+        if (scenario==='lost-ack' || scenario==='transport-started') {
+            if (scenario==='lost-ack') {
+                // Printer returned success but no print.complete could be persisted.
+                const failed=await require('../src/local-kot').drainLocalKotQueue(d,{deviceId:scope.device_id,
+                    printHtml:async html=>{slips.push(html);return {success:true};}});
+                assert.equal(failed.printed,1);
+                assert.equal(failed.acked,0);
+                assert.equal(d.snapshot().print_queue[extraJob.id].status,'completed');
+            } else {
+                const claim=d.claimLocalPrint(extraJob.id,scope.device_id);
+                d.markLocalPrintTransport(extraJob.id,claim.claim_token);
+            }
+            d.close();d=open();
+            assert.equal(d.interruptedLocalPrints().length,scenario==='transport-started'?1:0);
+            d.eventStore.markSent(d.eventStore.pending(20).map(e=>e.id));
+            for (const revision of [2,3]) {
+                d.importSnapshot({schema:'local-core.snapshot.v1',scope,revision,hash:String(revision).repeat(64),
+                    payload:{catalog:d.snapshot().catalog,settings:d.snapshot().settings,recipes,stock:{'ingredient-9':3}}});
+                d.close();d=open();
+                assert.equal(d.snapshot().stock['ingredient-9'],1);
+                assert.equal(read().kitchen_pending,true);
+            }
+            assert.equal(d.canRepeatLine(id,scope),false);
+            blockedPayment();
+            assert.equal(read().kitchen_pending,true);
+            assert.equal(d.execute(commands[0]).duplicate,true);
+            await drain();await drain();
+            assert.equal(slips.length,scenario==='lost-ack'?2:1);
+            assert.equal(d.snapshot().stock['ingredient-9'],1);
+            assert.equal(Object.keys(d.snapshot().sales).length,0);
+            assert.equal(d.snapshot().orders[id].status,'open');
+            return;
+        }
+        if (scenario==='rejected') {
             const job = d.localPrintJobs()[0];
             const event = d.eventStore.pending(20).find(e => e.payload.command_type === 'order.line.add');
             d.eventStore.markRejected([event.id]);
@@ -292,11 +403,17 @@ for (const rejected of [false, true]) require('node:test')(rejected
             assert.equal(Object.keys(d.snapshot().sales).length, 0);
             return;
         }
+        // Claim persisted before transport. Only this unstarted addition can resume.
+        d.claimLocalPrint(extraJob.id,scope.device_id);
+        d.close();d=open();
+        assert.deepEqual(d.interruptedLocalPrints(),[]);
+        assert.deepEqual(d.localPrintJobs().map(job=>job.id),[extraJob.id]);
         await drain(); await drain();
         assert.equal(slips.length,2);
         assert.ok(slips[1].includes('ADD +1'));
         const secondCard=read();
         assert.equal(secondCard.total_amount,200);
+        assert.equal(secondCard.kitchen_pending,false);
         assert.equal(secondCard.can_repeat_line,true);
         assert.equal(d.canRepeatLine(id,scope,2),false); // just one ingredient left
         for (const quantity of [2,3,null,'2',0,-1,1.5]) {
@@ -305,6 +422,17 @@ for (const rejected of [false, true]) require('node:test')(rejected
         }
         assert.equal(d.snapshot().stock['ingredient-9'],1);
         assert.equal(d.snapshot().revisions[id],2);
+        assert.equal(d.localPrintJobs().length,0);
+        for (const change of [{replacement_product_id:7},{unit_price_cents:1},{tax_snapshot:{}},
+            {substitution:{original:5,replacement:7}},{held_offer_policy:{signed:true}},{repeat_quantity:1,counter_offer:{}}]) {
+            assert.throws(()=>d.execute({...commands[0],id:'replace-ignored',expected_revision:2,
+                payload:{...commands[0].payload,...change}}),e=>e.code==='repeat_unavailable');
+        }
+        for (const note of ['<svg>', 'No\nsalt', ' ', 'x'.repeat(81), false]) {
+            assert.throws(()=>d.execute({...commands[0],id:'bad-note-'+String(note).length,expected_revision:2,
+                payload:{...commands[0].payload,addition_note:note}}), e=>e.code==='repeat_unavailable');
+        }
+        assert.equal(d.snapshot().stock['ingredient-9'],1);
         assert.equal(d.localPrintJobs().length,0);
         const firstEdit=d.eventStore.pending(20).find(e=>e.payload.command_type==='order.line.add');
         d.eventStore.markSent([firstEdit.id]);

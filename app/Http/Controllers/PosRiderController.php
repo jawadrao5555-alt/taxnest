@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Company;
 use App\Models\PosCustomerPlace;
+use App\Services\PosOfflineRider;
 use App\Models\PosRider;
 use App\Models\PosRiderSettlement;
 use App\Models\PosTransaction;
@@ -1152,6 +1153,7 @@ class PosRiderController extends Controller
             app(\App\Services\BranchContextService::class)->applyToQuery($query);
         }
         $txn = $query->lockForUpdate()->findOrFail($txnId);
+        abort_if($txn->offline_rider_claim !== null || $txn->offline_rider_departed_ms !== null, 409, PosOfflineRider::WAIT);
 
         $hasAssignmentRevision = Schema::hasColumn('pos_transactions', 'rider_assignment_revision');
         $expectsAssignmentRevision = $hasAssignmentRevision && $request->has('assignment_revision');
@@ -1394,7 +1396,13 @@ class PosRiderController extends Controller
             if (Schema::hasColumn('pos_transactions', 'delivered_by')) {
                 $upd['delivered_by'] = auth('pos')->id();
             }
-            $txn->update($upd);
+            if (PosOfflineRider::enabled()) {
+                abort_unless(PosTransaction::whereKey($txn->id)->whereNull('rider_id')
+                    ->whereNull('delivery_status')->whereNull('offline_rider_claim')
+                    ->whereNull('rider_settlement_id')->update($upd) === 1, 409);
+            } else {
+                $txn->update($upd);
+            }
             if ($request->expectsJson()) {
                 return response()->json(['success' => true, 'delivery_status' => 'delivered', 'return_url' => null, 'auto_return_id' => null, 'auto_return_invoice' => null]);
             }
@@ -1451,7 +1459,12 @@ class PosRiderController extends Controller
         if ($newStatus === 'returned' && Schema::hasColumn('pos_transactions', 'returned_at')) {
             $upd['returned_at'] = now();
         }
-        $txn->update($upd);
+        DB::transaction(function () use ($txn, $upd) {
+            $fresh = PosTransaction::withoutGlobalScope('hide_archived')->lockForUpdate()->findOrFail($txn->id);
+            abort_if($fresh->offline_rider_claim !== null || $fresh->delivery_status !== $txn->delivery_status
+                || $fresh->rider_id != $txn->rider_id, 409, PosOfflineRider::WAIT);
+            $txn->update($upd);
+        });
 
         // Auto full return / credit note (Task 586): the moment a bill is
         // marked returned, the FULL return bill is created automatically via
@@ -1587,6 +1600,7 @@ class PosRiderController extends Controller
 
         // Task 353: bulk action only touches the current user's own stream.
         $openQuery = fn () => $this->applyStreamScope(PosTransaction::withoutGlobalScope('hide_archived')
+            ->when(PosOfflineRider::enabled(), fn ($q) => $q->whereNull('offline_rider_claim'))
             ->where('company_id', $companyId)
             ->where('rider_id', $rider->id)
             ->whereNull('rider_settlement_id')
@@ -1619,10 +1633,10 @@ class PosRiderController extends Controller
             $made = 0;
             $stampReturnedAt = Schema::hasColumn('pos_transactions', 'returned_at');
             foreach ($bills as $b) {
-                $b->update(array_merge(
+                if (!$openQuery()->whereKey($b->id)->update(array_merge(
                     ['delivery_status' => 'returned'],
                     $stampReturnedAt ? ['returned_at' => now()] : []
-                ));
+                ))) continue;
                 if ($this->attemptAutoReturn($b, $wastage)) {
                     $made++;
                 }
@@ -1648,6 +1662,22 @@ class PosRiderController extends Controller
         }
 
         return back()->with('success', $count . ' ' . ($count === 1 ? 'delivery' : 'deliveries') . ' marked ' . $newStatus . ' for ' . $rider->name . '.');
+    }
+
+    public function cancelOfflineClaim(Request $request, int $id)
+    {
+        $company = (int) app('currentCompanyId');
+        $actor = auth('pos')->user();
+        abort_unless(\App\Services\PosRiderClaimCancellation::allowed($actor, $company), 403);
+
+        $outcome = \App\Services\PosRiderClaimCancellation::cancel(
+            $request, $company, $actor, $id, $this->applyStreamScope(PosTransaction::query())
+        );
+        $message = $outcome['duplicate'] ? 'This cancellation was already recorded.'
+            : 'Offline claim cancelled. The original delivery remains open.';
+
+        return $request->expectsJson() ? response()->json(['success' => true] + $outcome)
+            : back()->with('success', $message);
     }
 
     /** Settle selected open CASH bills for one rider (partial = per-bill selection).
@@ -1711,6 +1741,15 @@ class PosRiderController extends Controller
         ]);
 
         return DB::transaction(function () use ($request, $rider, $companyId, $settleAll, $packedSelection) {
+            $handover = null;
+            if ($request->hasAny(['offline_claim', 'handover_reference', 'counted_original_cash'])) {
+                $handover = \App\Services\PosRiderHandover::lock($request, $companyId, $rider,
+                    $this->applyStreamScope(PosTransaction::withoutGlobalScope('hide_archived')));
+                if (!empty($handover['duplicate'])) {
+                    return $request->wantsJson() ? response()->json(['success' => true] + $handover)
+                        : back()->with('success', 'This rider handover was already recorded.');
+                }
+            }
             // Lock + re-verify each bill is genuinely open rider-cash for THIS rider.
             // Task 353: stream-scoped — a stream-locked manager can settle only
             // his own stream's cash (cross-stream bill_ids silently drop out and
@@ -1734,6 +1773,9 @@ class PosRiderController extends Controller
             }
             $bills = $query->orderBy('created_at')->orderBy('id')->lockForUpdate()->get();
 
+            if (!$handover && $bills->contains(fn ($bill) => $bill->offline_rider_claim !== null)) {
+                return $this->statusError($request, PosOfflineRider::WAIT);
+            }
             if ($packedSelection && $bills->count() !== count($request->input('bill_ids'))) {
                 return $this->statusError($request, 'The selected rider bills changed. Refresh and try again.');
             }
@@ -1852,7 +1894,14 @@ class PosRiderController extends Controller
                     'reference_filtered' => false,
                 ];
             }
+            if ($handover) {
+                abort_unless($settledIds === [$handover['transaction_id']] && !$partialBill, 409);
+                $settlementData['notes'] = 'Lost phone • original cash counted • ' . $handover['reference'];
+            }
             $settlement = PosRiderSettlement::create($settlementData);
+            if ($handover) {
+                \App\Services\PosRiderHandover::finish($handover, $bills->first(), $rider, $settlement->id);
+            }
 
             if ($settledIds) {
                 PosTransaction::withoutGlobalScope('hide_archived')
@@ -2001,6 +2050,7 @@ class PosRiderController extends Controller
         $written = PosTransaction::withoutGlobalScope('hide_archived')
             ->where('company_id', $companyId)
             ->where('id', $txn->id)
+            ->when(PosOfflineRider::enabled(), fn ($q) => $q->whereNull('offline_rider_claim'))
             ->where('payment_method', 'cash')
             ->when(Schema::hasColumn('pos_transactions', 'delivery_credit_amount'),
                 fn ($query) => $query->where('delivery_credit_amount', 0))
@@ -2208,6 +2258,7 @@ class PosRiderController extends Controller
                 ->where('rider_id', $rider->id)
                 ->whereIn('delivery_status', ['assigned', 'dispatched', 'delivered'])
                 ->lockForUpdate()->findOrFail($txnId);
+            abort_if($txn->offline_rider_claim !== null, 409, PosOfflineRider::WAIT);
 
             if ($txn->delivery_status === 'delivered') {
                 if (!isset($data['received_amount'])) throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(PosTransaction::class, [$txnId]);

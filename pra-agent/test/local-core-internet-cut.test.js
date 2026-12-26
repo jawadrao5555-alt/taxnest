@@ -8,7 +8,7 @@
 const assert = require('assert');
 const childProcess = require('child_process');
 const fs = require('fs');
-const http = require('http');
+const https = require('node:https');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
@@ -33,7 +33,7 @@ const scope = { company_id: '41', branch_id: '7', device_id: 'harness-device-01'
 const lease = {
   lease_id: 7001,
   token: 'L'.repeat(80),
-  expires_at: '2099-01-01T00:00:00.000Z',
+  expires_at: new Date(Date.now()+6*3600000).toISOString(),
   permission_version: crypto.createHash('sha256').update('harness-owner-permissions-v1').digest('hex'),
   allowed_actions: [
     'order.hold', 'order.claim', 'order.cancel', 'order.settle',
@@ -78,8 +78,63 @@ function filesUnder(dir) {
     return entry.isDirectory() ? filesUnder(target) : [target];
   });
 }
+// This profile alone trusts the ephemeral loopback certificate. No OS trust changes.
+function loopbackIdentity() {
+  const cert = path.join(root, 'loopback.pem');
+  const keyPath = path.join(root, 'loopback.key');
+  childProcess.execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes',
+    '-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1',
+    '-addext','extendedKeyUsage=serverAuth','-keyout',keyPath,'-out',cert],
+    {stdio:['ignore','pipe','pipe']});
+  const key=fs.readFileSync(keyPath);
+  fs.unlinkSync(keyPath);
+  return {key,cert:fs.readFileSync(cert)};
+}
+
+// Exercise the shipped table picker and preload admission IPC in the same document.
+function pickerScript() {
+  const blade = fs.readFileSync(path.join(__dirname,'../../resources/views/pos/universal.blade.php'),'utf8');
+  const methods = ['openTablePicker','loadTableStatus','_counterAdmission','tableStatusErrorMessage'].map(name=>{
+    const start=blade.search(new RegExp('^        (?:async )?'+name+'[(]','m'));
+    const end=blade.indexOf('\n        },',start);
+    assert.ok(start>=0 && end>start,name);
+    return blade.slice(start,end+11);
+  });
+  return `const page=crypto.randomUUID(), picker={
+    _offlineCompanyId:41,_localCoreBranchId:7,_localCoreUserId:19,praEnabled:true,offlineAllowed:true,
+    _tableRequestSerial:0,bizToday:${JSON.stringify(holdFixture.snapshot.business_date)},
+    showToast(t){this.toast=t;},${methods.join('\n')}
+  };
+  let probing=false, last='';
+  async function probe() {
+    if(probing || last==='ready') return;
+    probing=true;
+    try {
+      await picker.openTablePicker();
+      const status=picker.counterReady===true && !picker.tablesError &&
+        picker.tableFloors.some(f=>f.tables.some(t=>String(t.id)==='70')) ? 'ready' :
+        picker.counterReady===false && picker.tablesErrorKind==='counter' &&
+        picker.tableStatusErrorMessage().includes('POS 1 not ready') &&
+        picker.toast?.includes('Shop PC unavailable') ? 'blocked' : 'unexpected';
+      if(status==='ready') {
+        const action={company_id:'41',branch_id:'7',user_id:'19',business_date:picker.bizToday,
+          action:'order.hold',pra_reporting_enabled:true};
+        for(const foreign of [{user_id:'20'},{company_id:'42'},{branch_id:'8'},{pra_reporting_enabled:false}]) {
+          const denied=await window.nestposDesktop.localCore.admission({...action,...foreign});
+          if(denied?.selected!==true || denied.ready!==false) throw Error('foreign scope admitted');
+        }
+      }
+      if(status!==last) {
+        await fetch('/picker',{method:'POST',body:JSON.stringify({page,status})});
+        last=status;
+      }
+    } finally { probing=false; }
+  }
+  setInterval(probe,250);`;
+}
+
 function cloud() {
-  const state = { heartbeat: 0, scoped: 0, action: 'idle', reports: [], cut: false,
+  const state = { failedAt:0, blocked:null, ready:null, recoveredAt:0, restarting:false, heartbeat: 0, scoped: 0, action: 'idle', reports: [], cut: false,
     loseResponse: false, syncRequests: 0, snapshotRequests: 0, attempts: 0,
     projected: new Map(), chainHead: lease.chain.prev_hash, chainSequence: 0 };
   function verifyEvent(event) {
@@ -133,7 +188,8 @@ function cloud() {
           allowed_actions: lease.allowed_actions,
           permission_version: lease.permission_version,
           counter_fence: { journal: state.journal, day: holdFixture.snapshot.business_date, requests: [], closed: false },
-          session_identity: { user_id: scope.user_id, name: 'Harness Owner', role: 'owner' },
+          session_identity: { user_id: scope.user_id, name: 'Harness Cashier', role: 'pos_cashier' },
+          billing_scope:'both', pra_reporting_enabled:true,
         },
       },
     };
@@ -144,17 +200,24 @@ function cloud() {
       mode: 'full-refresh-merge',
     });
   }
-  const server = http.createServer((req, res) => {
+  const server = https.createServer(loopbackIdentity(), (req, res) => {
+    if (req.url.startsWith('/api/agent/')) req.url=req.url.slice('/api/agent'.length);
     const body = []; req.on('data', c => body.push(c)); req.on('end', () => {
       const json = () => { res.setHeader('content-type', 'application/json'); };
       const payload = body.length ? JSON.parse(Buffer.concat(body).toString()) : {};
       // The POS is sent through the same login redirect/cookie boundary used
       // by Laravel before its authenticated scope endpoint is allowed.
       if (req.url === '/pos/invoice/create' && !/(?:^|;\s*)pra_harness_session=ok(?:;|$)/.test(req.headers.cookie || '')) {
-        res.writeHead(302, { location: '/pos/login' }).end(); return;
+        // Hold first navigation until the registered heartbeat has already opened
+        // this journal. A successful initial runtime open must not mask a missed login.
+        const partition=crypto.createHash('sha256').update(scope.company_id+'\n'+scope.device_id).digest('hex');
+        eventually(()=>state.heartbeat && fs.existsSync(path.join(root,'local-core',partition)),
+          'registered primary journal',20000).then(()=>res.writeHead(302,{location:'/pos/login'}).end(),
+          ()=>res.writeHead(503).end());
+        return;
       }
       if (req.url === '/pos/login') {
-        res.writeHead(302, { location: '/pos/invoice/create', 'set-cookie': 'pra_harness_session=ok; Path=/; HttpOnly' }).end(); return;
+        res.writeHead(302, { location: '/pos/invoice/create', 'set-cookie': 'pra_harness_session=ok; Path=/; HttpOnly; Secure' }).end(); return;
       }
       if (req.url === '/pos/invoice/create') {
         res.setHeader('content-type', 'text/html');
@@ -162,7 +225,8 @@ function cloud() {
         // main IPC handler into the encrypted LocalCoreDomain.
         // Offline KOT (Sep 2026): the hold carries its kitchen slip as the 4th
         // argument exactly like the sale screen / waiter page do offline.
-        res.end('<!doctype html><script src="/nestpos-local-core.js"></script><script>let submitted=false;async function go(){let c=await fetch("/control").then(x=>x.json());if(c.action==="hold"&&!submitted&&window.NestPosLocal){submitted=true;let result=await window.NestPosLocal.heldOrder.hold(' +
+        res.end('<!doctype html><script src="/nestpos-local-core.js"></script><script>' +
+          (state.restarting ? '' : pickerScript()) + 'let submitted=false;async function go(){let c=await fetch("/control").then(x=>x.json());if(c.action==="hold"&&!submitted&&window.NestPosLocal){submitted=true;let result=await window.NestPosLocal.heldOrder.hold(' +
           JSON.stringify(holdFixture.aggregate_id) + ',' + JSON.stringify(holdFixture.snapshot) + ',' +
           JSON.stringify(holdFixture.revision) + ',' + JSON.stringify(kotDocument) + ');if(!result.success){await fetch("/renderer-report",{method:"POST",body:JSON.stringify({result})});return;}let replay=await window.NestPosLocal.heldOrder.hold(' +
           JSON.stringify(holdFixture.aggregate_id) + ',' + JSON.stringify(holdFixture.snapshot) + ',' +
@@ -183,6 +247,28 @@ function cloud() {
         res.end(fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'js', 'nestpos-local-core.js')));
         return;
       }
+      if (req.url === '/pos/desktop/agent-pairing') {
+        assert.equal(req.method,'GET');
+        json();res.end(JSON.stringify({success:true,company_id:scope.company_id,company_name:'Harness',
+          nonce:'A'.repeat(64),csrf_token:'fixture',agent_enabled:true,
+          credential_digest:crypto.createHash('sha256').update(token).digest('hex')}));
+        return;
+      }
+      if (req.url === '/picker') {
+        assert.match(req.headers.cookie || '',/(?:^|;\s*)pra_harness_session=ok(?:;|$)/);
+        assert.match(payload.page,/^[a-f0-9-]{36}$/);
+        if (payload.status==='blocked') {
+          assert.equal(state.scoped,0);
+          assert.equal(state.blocked,null);
+          state.blocked=payload.page;
+        } else {
+          assert.equal(payload.status,'ready');
+          assert.equal(payload.page,state.blocked,'recovery must not navigate or replace the cashier window');
+          assert.ok(state.snapshotRequests && state.recoveredAt>state.failedAt);
+          state.ready=payload.page;
+        }
+        json();res.end('{}');return;
+      }
       if (req.url === '/control') { json(); res.end(JSON.stringify({ action: state.action })); return; }
       if (req.url === '/renderer-report') { state.reports.push(payload); json(); res.end('{}'); return; }
       if (req.url === '/pos/desktop/local-core-scope') {
@@ -191,11 +277,23 @@ function cloud() {
         }
         assert.strictEqual(req.headers['x-nestpos-device-uid'], scope.device_id,
           'scope lease must be bound to the configured device');
+        if (!state.restarting) {
+          assert.ok(state.heartbeat>0);
+          assert.equal(state.scoped,0,'duplicate automatic authorization');
+          if (!state.failedAt) {
+            state.failedAt=state.heartbeat;
+            res.writeHead(503,{'cache-control':'no-store'}).end();return;
+          }
+          assert.ok(state.blocked && state.heartbeat>state.failedAt,'retry requires a new heartbeat');
+          state.recoveredAt=state.heartbeat;
+        }
         state.scoped++; json(); res.end(JSON.stringify({ success: true, company_id: scope.company_id,
           branch_id: scope.branch_id, user_id: scope.user_id, lease })); return;
       }
       if (req.headers.authorization !== 'Bearer ' + token) { res.writeHead(401).end(); return; }
       if (req.url === '/heartbeat') {
+        assert.equal(String(payload.company_id),scope.company_id);
+        assert.equal(payload.device_uid,scope.device_id);
         const capability = {
           enabled: true, device_registered: true, company_id: scope.company_id, device_uid: scope.device_id,
           scope_lease_id: lease.lease_id, permission_version: lease.permission_version,
@@ -339,19 +437,23 @@ function launch(origin) {
     }), /secure storage is unavailable/);
 
     await new Promise((resolve, reject) => mock.server.listen(0, '127.0.0.1', e => e ? reject(e) : resolve()));
-    const origin = 'http://127.0.0.1:' + mock.server.address().port;
+    const origin = 'https://127.0.0.1:' + mock.server.address().port;
     // electron-store is deliberately seeded as an isolated installation
     // profile; subsequent launches reuse it exactly like a shop installation.
     fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({
-      config: { serverUrl: origin, apiKey: token, companyId: scope.company_id },
+      config: { serverUrl: origin + '/api/agent', apiKey: token, companyId: scope.company_id },
       posSettings: { openOnStartup: false, kiosk: false, offlineMode: true },
       deviceUid: scope.device_id,
     }));
     app = launch(origin);
     await eventually(() => {
       if (app.exited) throw new Error('Electron exited before heartbeat');
-      return mock.state.heartbeat && mock.state.scoped && mock.state.snapshotRequests;
-    }, 'Electron heartbeat, scope, and canonical snapshot', 45000);
+      return mock.state.ready && mock.state.heartbeat && mock.state.scoped && mock.state.snapshotRequests;
+    }, 'Electron registered heartbeat, 503, same picker recovery and canonical snapshot', 90000);
+    assert.equal(mock.state.scoped,1);
+    assert.equal(mock.state.ready,mock.state.blocked);
+    assert.equal(mock.state.syncRequests,0,'nothing posted before the cashier acts');
+    console.log('PASS HTTPS POS 1 scope 503 recovered on a later heartbeat in the original picker');
     mock.state.cut = true; mock.state.action = 'hold';
     const held = await eventually(() => mock.state.reports[0], 'renderer production client order.hold');
     assert.strictEqual(held.result.success, true, JSON.stringify(held.result));
@@ -388,6 +490,8 @@ function launch(origin) {
       assert.strictEqual(bytes.includes('Burger Combo'), false, 'plaintext held order on disk');
       assert.strictEqual(bytes.includes(holdFixture.aggregate_id), false, 'plaintext identity on disk');
     }
+    assert.equal(mock.state.scoped,1,'cash and kitchen dispatch must use the recovered grant');
+    mock.state.restarting = true;
     mock.state.cut = false; mock.state.action = 'idle'; mock.state.loseResponse = true;
     app = launch(origin);
     await eventually(() => mock.state.attempts >= 1, 'first post-restart cloud attempt');

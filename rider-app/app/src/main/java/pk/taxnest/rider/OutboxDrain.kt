@@ -93,6 +93,10 @@ object OutboxDrain {
         if (revision.isNotBlank()) p.put("assignment_revision", revision)
         val receivedAmount = entry.optString("received_amount")
         if (receivedAmount.isNotBlank()) p.put("received_amount", receivedAmount)
+        if (entry.has("offline_key")) {
+            p.put("offline_key", entry.getString("offline_key"))
+            p.put("departed_ms", entry.getLong("departed_ms"))
+        }
         return p
     }
 }

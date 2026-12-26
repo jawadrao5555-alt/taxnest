@@ -524,7 +524,7 @@
                             {{-- Rider LOCKS once settled OR delivered/returned (terminal states) —
                                  reassign stays open only while assigned/dispatched so a rider who
                                  suddenly leaves can be swapped (khata follows rider_id). --}}
-                            @if($b->rider_settlement_id || in_array($b->delivery_status, ['delivered', 'returned']))
+                            @if($b->offline_rider_claim !== null || $b->rider_settlement_id || in_array($b->delivery_status, ['delivered', 'returned']))
                                 @if($b->rider_id)
                                     <span class="text-xs text-gray-600 dark:text-gray-300">{{ $b->rider->name ?? '—' }}</span>
                                 @else
@@ -626,7 +626,9 @@
                         </td>
                         @if($activeTab === 'pending' || ($activeTab === 'delivered' && $isAdminOrManager))
                         <td class="px-4 py-3 text-right whitespace-nowrap">
-                            @if($activeTab === 'pending' && $b->rider_id && !$b->rider_settlement_id)
+                            @if($activeTab === 'pending' && $b->offline_rider_claim !== null)
+                                @include('pos.partials.rider-handover', ['bill' => $b])
+                            @elseif($activeTab === 'pending' && $b->rider_id && !$b->rider_settlement_id)
                                 @if(in_array($st, ['assigned']))
                                 <form method="POST" action="{{ route('pos.deliveries.status', $b->id) }}" class="inline">
                                     @csrf<input type="hidden" name="delivery_status" value="dispatched">
@@ -665,7 +667,7 @@
                             {{-- Prepaid conversion button (Task 285, Aug 2026): admin/manager only,
                                  cash + unsettled + not returned — any tab (pending OR delivered).
                                  PRA-submitted bills get a different confirm dialog noting the PRA record is unchanged. --}}
-                            @if($isAdminOrManager && $b->payment_method === 'cash' && $b->rider_id && !$b->rider_settlement_id && $b->delivery_status !== 'returned')
+                            @if($b->offline_rider_claim === null && $isAdminOrManager && $b->payment_method === 'cash' && $b->rider_id && !$b->rider_settlement_id && $b->delivery_status !== 'returned')
                             @php
                                 $praNote = !empty($b->pra_invoice_number);
                                 $confirmMsg = $praNote

@@ -428,7 +428,11 @@ class EventStore {
         const cutoff = this.now() - this.sentRetentionMs;
         const remove = [];
         for (const [id, state] of this.outbox) {
-            if (state.state === 'sent' && state.updated_at_ms <= cutoff) remove.push(id);
+            if (state.state !== 'sent' || state.updated_at_ms > cutoff) continue;
+            // An acknowledged allocation debit still counts against the signed cap.
+            const lots = this.events.get(id)?.payload?.sale?.counter_offer;
+            if (Array.isArray(lots) && lots.some(row=>row?.lot && row.valid_before_ms > this.now())) continue;
+            remove.push(id);
         }
         const keptIds = new Set(Array.from(this.events.keys()).filter((id) => remove.indexOf(id) === -1));
         const outboxRecords = [];

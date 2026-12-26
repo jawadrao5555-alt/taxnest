@@ -43,7 +43,7 @@ async function renewCounter({current, runtime, origin, stillCurrent, invalidate,
             lease_id: next.lease_id, token: next.token, signing_secret: next.chain.signing_secret,
             next_sequence: next.chain.next_sequence, prev_hash: next.chain.prev_hash,
             allowed_actions: next.allowed_actions, expires_at_ms: expires,
-            owner:true, scope:next.scope, allow_rotation:true,
+            owner:true, head_office:next.head_office===true, scope:next.scope, allow_rotation:true,
         });
         current.lease = next;
         capture();

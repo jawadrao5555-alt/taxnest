@@ -14,7 +14,7 @@ use Illuminate\Validation\ValidationException;
 
 class AgentCoreSaleProjector
 {
-    public function project(Company $company, string $deviceUid, array $event): array
+    public function project(Company $company, string $deviceUid, array $event, ?array $approvedHeldOffer = null): array
     {
         if (($event['event_type'] ?? '') !== 'sale.created') {
             return ['event_id' => $event['event_id'], 'status' => 'accepted'];
@@ -62,6 +62,14 @@ class AgentCoreSaleProjector
         if (!in_array($sale['payment_method'] ?? null, ['cash', 'card'], true) || empty($sale['offline_uuid'])) {
             throw ValidationException::withMessages(['payload.sale' => ['Unsupported payment or missing offline_uuid.']]);
         }
+        // A counter sale lease authorizes neither Rider dispatch nor collection.
+        // Do not let an immediate replay acquire those effects in storeInvoice.
+        foreach (['rider_id', 'rider_assignment_revision', 'rider_settlement_id', 'rider_collection_amount',
+                  'rider_partial_paid', 'delivery_credit_amount', 'delivery_status', 'assignment_ticket'] as $field) {
+            if (isset($sale[$field])) {
+                throw ValidationException::withMessages(['payload.sale' => ['Reconcile the original rider assignment and payment separately.']]);
+            }
+        }
         // A Local/PRA change while offline requires reconciliation. Replaying
         // facts can never select or disable the company's reporting channel.
         if (array_key_exists('counter_reporting', $sale)
@@ -70,8 +78,23 @@ class AgentCoreSaleProjector
                 || !PosFeatureService::planAllows($company, 'offline_enabled'))) {
             throw ValidationException::withMessages(['payload.sale' => ['Counter reporting or authority changed. Review the original sale.']]);
         }
+        if (!$approvedHeldOffer && collect($sale['items'] ?? [])->contains(fn($row)=>isset($row['held_offer']))) {
+            PosPromotions::stale();
+        }
+        if ($approvedHeldOffer && !$company->inventory_enabled) PosPromotions::stale();
         if ($company->inventory_enabled) {
-            $this->validateInventorySaleSnapshot($company, $sale);
+            if ($approvedHeldOffer) {
+                $delegate = $approvedHeldOffer['delegate'] ?? $approvedHeldOffer['grants'][0]['delegate'] ?? null;
+                if ($delegate !== null && (($delegate['lease_id'] ?? null) !== (string)($scope['_lease_id'] ?? '')
+                    || ($delegate['user_id'] ?? null) !== (string)$user->id
+                    || ($delegate['drawer'] ?? null) !== (string)($sale['terminal_id'] ?? '')
+                    || ($delegate['drawer'] ?? null) !== (string)($sale['payment']['terminal_id'] ?? ''))) PosPromotions::stale();
+                $checked = CounterOfferPrice::heldCash($company,$user,$scope,$sale,$approvedHeldOffer);
+                $lots = $checked['grants'] ?? [$checked];
+            } else {
+                $lots = isset($sale['counter_offer']) ? CounterOfferPrice::verifyStock($company,$user,$event) : [];
+            }
+            $this->validateInventorySaleSnapshot($company, $sale, $lots);
             // Read-only expansion performs all tenant/id/quantity validation
             // before storeInvoice gets an opportunity to write anything.
             InventoryService::canonicalConsumptions((int) $company->id, $sale);
@@ -90,6 +113,11 @@ class AgentCoreSaleProjector
         $request = Request::create('/pos/invoice/store', 'POST', $requestData);
         $request->headers->set('Accept', 'application/json');
         $request->attributes->set('agent_core_sale_branch_id', $branchId);
+        if (!empty($lots)) {
+            $request->attributes->set('counter_verified_lots',$lots);
+        } elseif (isset($sale['counter_offer'])) {
+            $request->attributes->set('counter_verified_offer', CounterOfferPrice::verify($company, $user, $event));
+        }
         $saleFacts = array_diff_key($sale, array_flip([
             'offline_queued_at', 'offline_queued_by', 'offline_branch_id', 'save_as_provisional',
         ]));
@@ -111,7 +139,10 @@ class AgentCoreSaleProjector
             app()->instance('currentCompanyId', $company->id);
             app()->instance('currentBranchId', $branchId);
             $expected = (float) (($payload['sale']['totals']['total_amount'] ?? null));
-            $data = DB::transaction(function () use ($request, $expected) {
+            $data = DB::transaction(function () use ($request, $expected, $sale, $company, $branchId, $user) {
+                if ($lots = $request->attributes->get('counter_verified_lots')) {
+                    CounterOfferStock::redeem($lots,$sale,$user->id,$company->id,$branchId);
+                }
                 $response = app(PosController::class)->storeInvoice($request);
                 $decoded = method_exists($response, 'getData') ? (array) $response->getData(true) : [];
                 if (($response->getStatusCode() ?? 500) >= 400 || !($decoded['success'] ?? false)) {
@@ -121,6 +152,7 @@ class AgentCoreSaleProjector
                         'projection' => [(string) ($decoded['message'] ?? $decoded['error'] ?? 'Sale projection rejected.')],
                     ]);
                 }
+                if (!empty($lots) && !empty($decoded['replayed'])) PosPromotions::stale();
                 if (abs((float) ($decoded['total_amount'] ?? 0) - $expected) > 0.001) {
                     throw ValidationException::withMessages([
                         'payload.sale.totals' => ['Authoritative total no longer matches the accepted snapshot.'],
@@ -150,7 +182,7 @@ class AgentCoreSaleProjector
         ];
     }
 
-    private function validateInventorySaleSnapshot(Company $company, array $sale): void
+    private function validateInventorySaleSnapshot(Company $company, array $sale, array $lots): void
     {
         $items = $sale['items'] ?? null;
         $totals = $sale['totals'] ?? null;
@@ -160,7 +192,7 @@ class AgentCoreSaleProjector
             throw ValidationException::withMessages(['payload.sale' => ['Complete immutable items and totals are required.']]);
         }
         $subtotal = 0;
-        foreach ($items as $line) {
+        foreach ($items as $index => $line) {
             $tax = is_array($line) ? ($line['tax_snapshot'] ?? null) : null;
             if (!is_array($line)
                 || trim((string) ($line['line_id'] ?? '')) === ''
@@ -181,6 +213,7 @@ class AgentCoreSaleProjector
                 throw ValidationException::withMessages(['payload.sale.items' => ['Immutable line quantity, price, and recipe snapshot are invalid.']]);
             }
             $lineTotal = round((float) $line['quantity'] * (float) $line['unit_price'], 2);
+            if ($lots) $lineTotal = $lots[$index]['net'];
             if (isset($line['line_total']) && abs((float) $line['line_total'] - $lineTotal) > 0.001) {
                 throw ValidationException::withMessages(['payload.sale.items' => ['Immutable line total is inconsistent.']]);
             }

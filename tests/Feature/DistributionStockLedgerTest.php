@@ -20,6 +20,143 @@ class DistributionStockLedgerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_supplier_delete_cannot_orphan_a_distribution_receipt_or_prevent_original_credit(): void
+    {
+        [$owner, $warehouse, $item, $units] = $this->tenant('RETAIN');
+        [$other] = $this->tenant('SECOND');
+        $supplier = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Original', 'is_active' => true]);
+        $service = app(\App\Services\DistributionPurchasing::class);
+        $order = $service->order($owner, $supplier->id, $warehouse, $units['piece'], '2', 125, 'PKR', 'PO-1', (string) Str::uuid());
+        $receipt = $service->receive($owner, $order->id, '2', '0', null, 250, 'INV-1', (string) Str::uuid());
+
+        $url = route('suppliers.destroy', $supplier->id);
+        $this->actingAs($other)->deleteJson($url)->assertNotFound();
+        $this->actingAs($owner)->delete($url)->assertRedirect(route('suppliers.index'))
+            ->assertSessionHas('error', 'Cannot delete a supplier with Distribution purchase history.');
+        try {
+            DB::table('suppliers')->where('id', $supplier->id)->delete();
+            self::fail('A direct delete orphaned a Distribution receipt.');
+        } catch (QueryException $error) {
+            self::assertSame('23000', (string) $error->getCode());
+        }
+
+        self::assertSame('250', $service->payableMinor($owner, $supplier->id, 'PKR'));
+        $key = (string) Str::uuid();
+        $credit = fn () => $service->credit($owner, $receipt->id, 1, 125, 'CR-1', $key);
+        self::assertSame($credit()->id, $credit()->id);
+        self::assertSame('125', $service->payableMinor($owner, $supplier->id, 'PKR'));
+        self::assertDatabaseCount('distribution_stock_movements', 2);
+        self::assertDatabaseHas('distribution_stock_balances', ['warehouse_id' => $warehouse, 'item_id' => $item, 'quantity_base_units' => 1]);
+
+        $unused = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Unused', 'is_active' => true]);
+        $this->delete(route('suppliers.destroy', $unused->id))->assertSessionHas('success');
+        self::assertDatabaseMissing('suppliers', ['id' => $unused->id]);
+    }
+
+    public function test_operator_rehearsal_posts_and_reconciles_only_the_selected_supplier(): void
+    {
+        [$owner, $warehouse, $item, $units] = $this->tenant('OP');
+        [$other] = $this->tenant('OTHER');
+        $supplier = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Operator supplier', 'is_active' => true]);
+        $second = \App\Models\Supplier::create(['company_id' => $owner->company_id, 'name' => 'Second', 'is_active' => true]);
+        $url = route('distribution.purchase', $supplier->id);
+        $page = $url.'?currency=PKR';
+        $this->actingAs($other)->getJson($page)->assertNotFound();
+        $this->actingAs($owner)->get(route('suppliers.index'))->assertOk()->assertSee($page);
+        $screen = $this->get($page)->assertOk()->assertSee('Create purchase order')->assertSee('Payable 0 PKR');
+        self::assertSame(1, preg_match('/name="key" value="([^"]+)"/', $screen->getContent(), $matches));
+        $order = ['kind' => 'order', 'warehouse' => $warehouse, 'unit' => $units['pack'], 'quantity' => '1',
+            'amount' => '125', 'currency' => 'PKR', 'reference' => 'PO-X', 'key' => $matches[1]];
+        $this->post($url, $order)->assertRedirect($page);
+        $id = fn ($ref) => DB::table('distribution_purchase_documents')->where('reference', $ref)->value('id');
+        $invoice = ['kind' => 'receipt', 'parent' => $id('PO-X'), 'quantity' => '1', 'damaged' => '0.5',
+            'amount' => '375', 'currency' => 'PKR', 'reference' => 'INV-X', 'key' => (string) Str::uuid()];
+        $this->get($page)->assertOk()->assertSee('Receive against this order');
+        $this->postJson(route('distribution.purchase', $second->id), $invoice)->assertNotFound();
+        $this->postJson($url, ['currency' => 'USD'] + $invoice)->assertNotFound();
+        $this->postJson($url, ['amount' => '376'] + $invoice)->assertUnprocessable();
+        $this->assertDatabaseCount('distribution_stock_movements', 0);
+        $this->post($url, $invoice)->assertRedirect($page);
+        $this->post($url, $invoice)->assertRedirect($page);
+        $this->get($page)->assertOk()->assertSee('Return against this receipt')->assertSee('Payable 375 PKR');
+        $credit = ['kind' => 'credit', 'parent' => $id('INV-X'), 'quantity' => '2', 'amount' => '250',
+            'currency' => 'PKR', 'reference' => 'CR-X', 'key' => (string) Str::uuid()];
+        $this->postJson($url, ['quantity' => '2.5'] + $credit)->assertUnprocessable();
+        $this->post($url, $credit)->assertRedirect($page);
+        $this->post($url, $credit)->assertRedirect($page);
+        $this->get($page)->assertOk()->assertSee('Payable 125 PKR')->assertSee('CR-X')->assertSee('INV-X');
+        $this->get($url.'?currency=USD')->assertOk()->assertSee('Payable 0 USD')->assertDontSee('INV-X');
+        $this->app->instance('env', 'production');
+        try {
+            $this->getJson($page)->assertNotFound();
+            $this->postJson($url, ['_token' => session()->token()] + $order)->assertNotFound();
+        } finally {
+            $this->app->instance('env', 'testing');
+        }
+        $admin = \App\Models\AdminUser::create(['name' => 'Synthetic supervisor', 'role' => 'super_admin',
+            'email' => 'supervisor@example.test', 'password' => Str::random(32)]);
+        $this->actingAs($admin, 'admin')->actingAs($owner, 'web')->withSession(['impersonation' => [
+            'guard' => 'web', 'admin_id' => $admin->id, 'company_id' => $owner->company_id, 'readonly' => false,
+        ]])->postJson($url, $credit)->assertForbidden();
+        $this->assertDatabaseCount('distribution_purchase_documents', 3);
+        $this->assertDatabaseCount('distribution_stock_movements', 2);
+        $this->assertDatabaseHas('distribution_stock_balances', ['item_id' => $item, 'quantity_base_units' => 1]);
+    }
+
+    public function test_interrupted_receipt_and_credit_reconcile_after_retry(): void
+    {
+        [$actor, $warehouse, $item, $units] = $this->tenant('RECOVER');
+        \Tests\Support\DistributionPurchaseRecovery::verify($actor, $warehouse, $item, $units['piece']);
+    }
+
+    public function test_partial_invoice_receipt_and_original_credit_replay_exact_amounts_once(): void
+    {
+        [$owner,$warehouse,$item,$units]=$this->tenant('POST');
+        [$other,$elsewhere]=$this->tenant('FOREIGN');
+        $supplier=\App\Models\Supplier::create(['company_id'=>$owner->company_id,'name'=>'Supplier','is_active'=>true]);
+        $service=app(\App\Services\DistributionPurchasing::class);
+        $key=(string)Str::uuid();
+        $order=fn()=>$service->order($owner,$supplier->id,$warehouse,$units['pack'],'2',125,'PKR','PO-1',$key);
+        $po=$order();
+        self::assertSame($po->id,$order()->id);
+        self::assertSame(12,(int)$po->base_units);
+        self::assertSame('0',$service->payableMinor($owner,$supplier->id,'PKR'));
+        $this->assertStockAccessDenied(fn()=>$service->order($other,$supplier->id,$elsewhere,$units['pack'],'2',125,'PKR','PO-1',(string)Str::uuid()),404);
+        $this->assertStockAccessDenied(fn()=>$service->receive($other,$po->id,'1','0',null,750,'INV-1',(string)Str::uuid()),404);
+        $invoiceKey=(string)Str::uuid();
+        $expiry=now()->addMonth()->toDateString();
+        $post=fn()=>$service->receive($owner,$po->id,'1','0.5',$expiry,375,'INV-1',$invoiceKey);
+        $first=$post();
+        self::assertSame($first->movement_id,$post()->movement_id);
+        self::assertSame(3,(int)$first->damaged_units);
+        self::assertSame('375',$service->payableMinor($owner,$supplier->id,'PKR'));
+        foreach ([
+            ['1','0',$expiry,750,'INV-1',(string)Str::uuid()],
+            ['2','0',$expiry,1500,'INV-2',(string)Str::uuid()],
+            ['1','0',$expiry,751,'INV-2',(string)Str::uuid()],
+            ['1','0',today()->toDateString(),750,'INV-2',(string)Str::uuid()],
+            ['1','0',$expiry,750,'INV-2',$invoiceKey],
+        ] as $bad) {
+            $this->assertInvalid(fn()=>$service->receive($owner,$po->id,...$bad),'document');
+        }
+        self::assertDatabaseCount('distribution_stock_movements',1);
+        self::assertDatabaseCount('distribution_purchase_documents',2);
+        $service->receive($owner,$po->id,'1.5','0',null,1125,'INV-2',(string)Str::uuid());
+        $this->assertInvalid(fn()=>$service->credit($owner,$first->id,4,500,'CR-1',(string)Str::uuid()),'document');
+        $returnKey=(string)Str::uuid();
+        $credit=fn()=>$service->credit($owner,$first->id,2,250,'CR-1',$returnKey);
+        self::assertSame($credit()->id,$credit()->id);
+        self::assertSame('1250',$service->payableMinor($owner,$supplier->id,'PKR'));
+        self::assertSame('0',$service->payableMinor($owner,$supplier->id,'USD'));
+        $this->assertInvalid(fn()=>$service->credit($owner,$first->id,2,250,'CR-2',(string)Str::uuid()),'document');
+        self::assertDatabaseHas('distribution_stock_balances',['warehouse_id'=>$warehouse,'item_id'=>$item,'quantity_base_units'=>10]);
+        self::assertDatabaseCount('distribution_stock_movements',3);
+        self::assertDatabaseCount('distribution_purchase_documents',4);
+        self::assertSame(10,(int)DB::table('distribution_stock_movements')->sum('delta_base_units'));
+        DB::table('users')->where('id',$owner->id)->update(['is_active'=>false]);
+        $this->assertStockAccessDenied($credit,403);
+    }
+
     public function test_goods_receipt_reconciles_mixed_units_per_item_without_losing_line_evidence(): void
     {
         [$actor, $warehouse, $item, $units] = $this->tenant('RECON');

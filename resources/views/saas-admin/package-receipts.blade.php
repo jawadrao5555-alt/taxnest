@@ -85,7 +85,8 @@
 
             @foreach($termProofs as $proof)
                 <div class="flex flex-wrap items-center gap-3 text-sm text-gray-300">
-                    <a class="text-indigo-400 underline" href="{{ route('saas.admin.payment-proofs', ['company_id' => $company->id, 'status' => 'verified']) }}">Verified proof #{{ $proof->id }}</a>
+                    <span>Verified proof #{{ $proof->id }}</span>
+                    <a class="text-indigo-400 underline" href="{{ route('saas.admin.payment-proofs', ['company_id' => $company->id, 'status' => 'verified']) }}">View verified proofs for this company</a>
                     <span> Submitted PKR {{ number_format($proof->amount, 2) }} &middot; {{ $proof->payment_method ?: 'Method unrecorded' }}</span>
                     @if($canRecord && !$company->trashed())
                         <form method="POST" action="{{ route('saas.admin.companies.package-receipts.recover', [$company->id, $term->id, $proof->id]) }}">
